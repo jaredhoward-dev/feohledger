@@ -2811,6 +2811,48 @@ abstract class AppLocalizations {
   /// **'Tax ID'**
   String get orgSettingsTaxId;
 
+  /// No description provided for @orgSettingsCity.
+  ///
+  /// In en, this message translates to:
+  /// **'City'**
+  String get orgSettingsCity;
+
+  /// No description provided for @orgSettingsPostalCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Postal code'**
+  String get orgSettingsPostalCode;
+
+  /// No description provided for @orgSettingsCountryCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Country code'**
+  String get orgSettingsCountryCode;
+
+  /// No description provided for @orgSettingsCountryCodeHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Two letters, e.g. US or GB. Shown as the buyer on exported e-invoices.'**
+  String get orgSettingsCountryCodeHelp;
+
+  /// No description provided for @orgSettingsCountryCodeInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a two-letter country code, e.g. US or GB'**
+  String get orgSettingsCountryCodeInvalid;
+
+  /// No description provided for @orgSettingsContactEmail.
+  ///
+  /// In en, this message translates to:
+  /// **'Contact email'**
+  String get orgSettingsContactEmail;
+
+  /// No description provided for @orgSettingsEmailInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid email address'**
+  String get orgSettingsEmailInvalid;
+
   /// No description provided for @orgSettingsCurrency.
   ///
   /// In en, this message translates to:

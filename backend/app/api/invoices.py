@@ -974,31 +974,13 @@ async def regenerate_invoice_summary(
 
 
 def _buyer_identity_from_org(org: Organization, entity_name: str | None = None):
-    """Build the AccountingCustomerParty (buyer = us) identity from the org's
-    `settings["company"]` profile, named by `organizations.name` (§811) unless
-    an entity name overrides it.
+    """The buyer party (us) for an e-invoice export: the org's company profile
+    (`e_invoice.buyer_identity_from_company`, shared with the supplier portal's
+    export, decisions §817), named by `organizations.name` (§811) unless an
+    entity name overrides it."""
+    from app.services.e_invoice import buyer_identity_from_company
 
-    The company address is a single string in settings → split into lines by
-    the mapper. PII (tax id, address) lives inside the generated document by
-    design; it never enters a log line here.
-    """
-    from app.services.e_invoice import BuyerIdentity
-
-    company = (org.settings or {}).get("company") or {}
-    address = company.get("address")
-    address_lines = (
-        [line.strip() for line in address.splitlines() if line.strip()] if address else []
-    )
-    return BuyerIdentity(
-        # The workspace's one name, never `settings.company.name` (§811).
-        name=entity_name or org.name,
-        tax_id=company.get("tax_id"),
-        address_lines=address_lines,
-        city=company.get("city"),
-        postal_code=company.get("postal_code"),
-        country_code=company.get("country_code"),
-        email=company.get("email"),
-    )
+    return buyer_identity_from_company(entity_name or org.name, org.settings)
 
 
 @router.get("/{invoice_id}/einvoice")

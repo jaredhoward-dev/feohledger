@@ -20,6 +20,21 @@ class OrgSettings {
   // save doesn't drop the white-label logo the web app set.
   final String companyLogoUrl;
 
+  // The structured address and contact email the e-invoice buyer party reads
+  // (`settings.company.city` / `postal_code` / `country_code` / `email`,
+  // decisions §817). Blank when unset.
+  final String companyCity;
+  final String companyPostalCode;
+
+  /// ISO 3166-1 alpha-2, uppercase (the backend's rule); blank when unset.
+  final String companyCountryCode;
+  final String companyEmail;
+
+  // Carried through, not edited on mobile: the web sets them, and a
+  // company-subtree replace on save would otherwise drop them.
+  final String companyVatRegistrationNumber;
+  final String companyCompaniesHouseNumber;
+
   /// The org's REPORTING (base) currency — `settings.reporting_currency`, a
   /// bare top-level string rather than a block. Every cross-currency rollup
   /// the API serves is denominated in the code
@@ -68,6 +83,12 @@ class OrgSettings {
     required this.companyWebsite,
     required this.companyTaxId,
     required this.companyLogoUrl,
+    this.companyCity = '',
+    this.companyPostalCode = '',
+    this.companyCountryCode = '',
+    this.companyEmail = '',
+    this.companyVatRegistrationNumber = '',
+    this.companyCompaniesHouseNumber = '',
     this.reportingCurrency,
     this.paymentsHomeCurrency,
     this.configuredInvoiceCurrency,
@@ -125,6 +146,12 @@ class OrgSettings {
       companyWebsite: s(company, 'website'),
       companyTaxId: s(company, 'tax_id'),
       companyLogoUrl: s(company, 'logo_url'),
+      companyCity: s(company, 'city'),
+      companyPostalCode: s(company, 'postal_code'),
+      companyCountryCode: s(company, 'country_code'),
+      companyEmail: s(company, 'email'),
+      companyVatRegistrationNumber: s(company, 'vat_registration_number'),
+      companyCompaniesHouseNumber: s(company, 'companies_house_number'),
       reportingCurrency: settings['reporting_currency'] as String?,
       paymentsHomeCurrency: payments['home_currency'] as String?,
       configuredInvoiceCurrency: defaults['currency'] as String?,
@@ -148,6 +175,12 @@ class OrgSettingsUpdate {
   final String companyWebsite;
   final String companyTaxId;
   final String companyLogoUrl;
+  final String companyCity;
+  final String companyPostalCode;
+  final String companyCountryCode;
+  final String companyEmail;
+  final String companyVatRegistrationNumber;
+  final String companyCompaniesHouseNumber;
   final String defaultCurrency;
   final String defaultPaymentTerms;
   final String invoiceNumberPrefix;
@@ -161,6 +194,12 @@ class OrgSettingsUpdate {
     required this.companyWebsite,
     required this.companyTaxId,
     required this.companyLogoUrl,
+    this.companyCity = '',
+    this.companyPostalCode = '',
+    this.companyCountryCode = '',
+    this.companyEmail = '',
+    this.companyVatRegistrationNumber = '',
+    this.companyCompaniesHouseNumber = '',
     required this.defaultCurrency,
     required this.defaultPaymentTerms,
     required this.invoiceNumberPrefix,
@@ -180,6 +219,12 @@ class OrgSettingsUpdate {
         'website': companyWebsite,
         'tax_id': companyTaxId,
         'logo_url': companyLogoUrl,
+        'city': companyCity,
+        'postal_code': companyPostalCode,
+        'country_code': companyCountryCode,
+        'email': companyEmail,
+        'vat_registration_number': companyVatRegistrationNumber,
+        'companies_house_number': companyCompaniesHouseNumber,
       },
       'invoice_defaults': {
         'currency': defaultCurrency,
@@ -190,4 +235,19 @@ class OrgSettingsUpdate {
       },
     },
   };
+}
+
+/// A blank country, or two letters: the shape of the ISO 3166-1 alpha-2 code
+/// the backend stores (`CompanyProfile.country_code`, decisions §817). The
+/// backend also checks the code is assigned; this only catches a typo early.
+bool isCountryCodeShape(String? value) {
+  final v = (value ?? '').trim();
+  return v.isEmpty || RegExp(r'^[A-Za-z]{2}$').hasMatch(v);
+}
+
+/// A blank contact email, or one shaped like an address: the backend's
+/// permissive rule (`app/utils/emails.py::EMAIL_SHAPE_PATTERN`), mirrored.
+bool isContactEmailShape(String? value) {
+  final v = (value ?? '').trim();
+  return v.isEmpty || RegExp(r'^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$').hasMatch(v);
 }

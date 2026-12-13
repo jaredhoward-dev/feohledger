@@ -1656,6 +1656,28 @@ class AppLocalizationsJa extends AppLocalizations {
   String get orgSettingsTaxId => '税務ID';
 
   @override
+  String get orgSettingsCity => '市区町村';
+
+  @override
+  String get orgSettingsPostalCode => '郵便番号';
+
+  @override
+  String get orgSettingsCountryCode => '国コード';
+
+  @override
+  String get orgSettingsCountryCodeHelp =>
+      '2文字（例: JP、US）。エクスポートする電子請求書に買い手として記載されます。';
+
+  @override
+  String get orgSettingsCountryCodeInvalid => '2文字の国コードを入力してください（例: JP、US）';
+
+  @override
+  String get orgSettingsContactEmail => '連絡先メール';
+
+  @override
+  String get orgSettingsEmailInvalid => '有効なメールアドレスを入力してください';
+
+  @override
   String get orgSettingsCurrency => 'デフォルト通貨';
 
   @override

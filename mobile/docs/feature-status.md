@@ -467,6 +467,10 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   the web app exposes (company profile + invoice defaults) via `GET/PATCH
   /api/organization`. ERP credentials, payment/webhook secrets, extraction keys
   and SSO are deliberately NOT surfaced. Admin-only (More → Set up this
-  workspace → Workspace settings); the company `logo_url` set
-  on web is carried through unedited so a save doesn't drop it.
+  workspace → Workspace settings); the company `logo_url`, VAT registration
+  number and Companies House number set on web are carried through unedited
+  so a save doesn't drop them. The structured city, postal code, two-letter
+  country code and contact email the e-invoice buyer party reads are edited
+  here too (country and email shape-checked before the save; the backend's
+  rule is the authority, decisions §817).
 

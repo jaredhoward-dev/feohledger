@@ -257,6 +257,7 @@ export const enAudit = {
 	'audit.action.organization.match_rule_removed': "PO match rule removed",
 	'audit.action.organization.provider_config_updated': "Provider settings updated",
 	'audit.action.organization.device_sessions_updated': "Mobile app sign-in policy updated",
+	'audit.action.organization.company_profile_updated': "Company profile updated",
 	'audit.action.organization.residency_updated': "Data residency updated",
 	'audit.action.organization.scim_token_minted': "SCIM token issued",
 	'audit.action.organization.scim_token_revoked': "SCIM token revoked",

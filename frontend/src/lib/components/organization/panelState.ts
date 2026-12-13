@@ -1,3 +1,4 @@
+import { COMPANY_FIELD_INVALID } from '#lib/api/refusalCodes.ts';
 import { m } from '#lib/i18n/store.svelte.ts';
 import type { PaymentExecutionMode } from '#lib/types/paymentExecution.ts';
 import type { SsoProtocol } from '#lib/types/ssoSettings.ts';
@@ -22,6 +23,36 @@ export interface CompanyFields {
 	taxId: string;
 	vatNumber: string;
 	companiesHouseNumber: string;
+	/** The structured address and contact email the e-invoice buyer party
+	 *  reads (`settings.company.city` / `postal_code` / `country_code` /
+	 *  `email`, decisions §817). */
+	city: string;
+	postalCode: string;
+	countryCode: string;
+	email: string;
+}
+
+/** The `settings.company` keys whose refusal the company panel puts under
+ *  its own field (`organization_company_field_invalid`, decisions §817). */
+export type CompanyContactField = 'city' | 'postal_code' | 'country_code' | 'email';
+
+const COMPANY_CONTACT_FIELDS: readonly CompanyContactField[] = [
+	'city',
+	'postal_code',
+	'country_code',
+	'email'
+];
+
+/** The field a refused company-profile save names, when the refusal is the
+ *  backend's `organization_company_field_invalid` (`api/organization.py::
+ *  COMPANY_FIELD_INVALID`) and its `params.field` is one the panel shows. */
+export function companyRefusalField(err: {
+	code: string | null;
+	params: Record<string, unknown>;
+}): CompanyContactField | null {
+	if (err.code !== COMPANY_FIELD_INVALID) return null;
+	const field = err.params.field;
+	return COMPANY_CONTACT_FIELDS.find((f) => f === field) ?? null;
 }
 
 /** Organization → Invoice defaults (`settings.invoice_defaults`). */

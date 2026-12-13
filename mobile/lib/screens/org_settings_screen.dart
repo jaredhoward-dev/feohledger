@@ -8,7 +8,8 @@ import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
 
 /// Admin — organization settings. Reads + edits the safe subset of org settings
-/// the web app exposes: the company profile (address / phone / website / tax id)
+/// the web app exposes: the company profile (address, city, postal code,
+/// country, contact email / phone / website / tax id)
 /// and invoice defaults (currency / payment terms / number prefix / default GL /
 /// cost center). ERP credentials, payment/webhook secrets, extraction keys and
 /// SSO are deliberately NOT surfaced here. Admin-only (the backend PATCH is
@@ -28,6 +29,10 @@ class _OrgSettingsScreenState extends State<OrgSettingsScreen> {
   final _phone = TextEditingController();
   final _website = TextEditingController();
   final _taxId = TextEditingController();
+  final _city = TextEditingController();
+  final _postalCode = TextEditingController();
+  final _countryCode = TextEditingController();
+  final _email = TextEditingController();
   final _currency = TextEditingController();
   final _paymentTerms = TextEditingController();
   final _numberPrefix = TextEditingController();
@@ -55,6 +60,10 @@ class _OrgSettingsScreenState extends State<OrgSettingsScreen> {
       _phone,
       _website,
       _taxId,
+      _city,
+      _postalCode,
+      _countryCode,
+      _email,
       _currency,
       _paymentTerms,
       _numberPrefix,
@@ -73,6 +82,10 @@ class _OrgSettingsScreenState extends State<OrgSettingsScreen> {
     _phone.text = s.companyPhone;
     _website.text = s.companyWebsite;
     _taxId.text = s.companyTaxId;
+    _city.text = s.companyCity;
+    _postalCode.text = s.companyPostalCode;
+    _countryCode.text = s.companyCountryCode;
+    _email.text = s.companyEmail;
     _currency.text = s.defaultCurrency;
     _paymentTerms.text = s.defaultPaymentTerms;
     _numberPrefix.text = s.invoiceNumberPrefix;
@@ -119,6 +132,25 @@ class _OrgSettingsScreenState extends State<OrgSettingsScreen> {
                 _sectionHeader(l.orgSettingsSectionCompany),
                 _field(_name, l.orgSettingsName, requiredField: true),
                 _field(_address, l.orgSettingsAddress),
+                _field(_city, l.orgSettingsCity, maxLength: 120),
+                _field(_postalCode, l.orgSettingsPostalCode, maxLength: 20),
+                _field(
+                  _countryCode,
+                  l.orgSettingsCountryCode,
+                  helper: l.orgSettingsCountryCodeHelp,
+                  capitalization: TextCapitalization.characters,
+                  maxLength: 2,
+                  validator: (v) => isCountryCodeShape(v)
+                      ? null
+                      : l.orgSettingsCountryCodeInvalid,
+                ),
+                _field(
+                  _email,
+                  l.orgSettingsContactEmail,
+                  keyboard: TextInputType.emailAddress,
+                  validator: (v) =>
+                      isContactEmailShape(v) ? null : l.orgSettingsEmailInvalid,
+                ),
                 _field(
                   _phone,
                   l.orgSettingsPhone,
@@ -172,21 +204,30 @@ class _OrgSettingsScreenState extends State<OrgSettingsScreen> {
     String label, {
     bool requiredField = false,
     TextInputType? keyboard,
+    String? helper,
+    TextCapitalization capitalization = TextCapitalization.none,
+    int? maxLength,
+    String? Function(String?)? validator,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: TextFormField(
         controller: controller,
         keyboardType: keyboard,
+        textCapitalization: capitalization,
+        maxLength: maxLength,
         decoration: InputDecoration(
           labelText: requiredField ? '$label *' : label,
+          helperText: helper,
+          // The length cap is a guard, not news: no "0/120" under the field.
+          counterText: '',
           border: const OutlineInputBorder(),
         ),
         validator: requiredField
             ? (v) => (v == null || v.trim().isEmpty)
                   ? AppLocalizations.of(context).orgSettingsFieldRequired(label)
                   : null
-            : null,
+            : validator,
       ),
     );
   }
@@ -203,6 +244,13 @@ class _OrgSettingsScreenState extends State<OrgSettingsScreen> {
       companyTaxId: _taxId.text.trim(),
       // Preserve the web-set logo we don't edit on mobile.
       companyLogoUrl: _loaded?.companyLogoUrl ?? '',
+      companyCity: _city.text.trim(),
+      companyPostalCode: _postalCode.text.trim(),
+      companyCountryCode: _countryCode.text.trim().toUpperCase(),
+      companyEmail: _email.text.trim(),
+      // Web-set fields mobile does not edit, carried so the save keeps them.
+      companyVatRegistrationNumber: _loaded?.companyVatRegistrationNumber ?? '',
+      companyCompaniesHouseNumber: _loaded?.companyCompaniesHouseNumber ?? '',
       defaultCurrency: _currency.text.trim(),
       defaultPaymentTerms: _paymentTerms.text.trim(),
       invoiceNumberPrefix: _numberPrefix.text.trim(),

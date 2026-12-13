@@ -363,19 +363,6 @@ nobody re-reads outlives the thing it describes.
 
 ### Surfaced by PR #873 (2026-12-12, decisions §798–§814)
 
-- [ ] **(c) The e-invoice buyer reads company keys no screen writes.**
-      `api/invoices._buyer_identity` (and the portal export's twin) fill the
-      UBL/CII buyer party's city, postal code, country code and email from
-      `settings.company.city` / `postal_code` / `country_code` / `email`, but
-      `CompanyProfile` carries only one free-text `address`, so those keys
-      exist only when a raw `PATCH /api/organization` stored them, unchecked.
-      An outgoing e-invoice for most workspaces therefore lacks the buyer's
-      structured address and country, which PEPPOL BIS validators can require.
-      **Durable fix:** add structured `city` / `postal_code` / `country_code`
-      (ISO 3166-1, validated) and a contact email to `CompanyProfile`, the
-      web and mobile company panels and the audited PATCH, and read only
-      those; or drop the reads. **Trigger:** the next change to the
-      company-profile settings or to the e-invoice buyer mapping.
 
 ### Surfaced by the round of 2026-12-12 (PR #869)
 

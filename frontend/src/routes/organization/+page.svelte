@@ -62,10 +62,12 @@
 	import InvoiceDefaultsPanel from '#lib/components/organization/InvoiceDefaultsPanel.svelte';
 	import {
 		cardAutoProvider,
+		companyRefusalField,
 		extractionProviderLabel,
 		type BrandingFields,
 		type CardsFields,
 		type ChatFields,
+		type CompanyContactField,
 		type CompanyFields,
 		type ExtractionFields,
 		type NachaFields,
@@ -103,6 +105,12 @@
 		logo_url: string;
 		vat_registration_number?: string;
 		companies_house_number?: string;
+		// Structured address + contact email (decisions §817); absent on a
+		// profile saved before them.
+		city?: string;
+		postal_code?: string;
+		country_code?: string;
+		email?: string;
 	}
 
 	interface InvoiceDefaults {
@@ -151,7 +159,11 @@
 		website: '',
 		taxId: '',
 		vatNumber: '',
-		companiesHouseNumber: ''
+		companiesHouseNumber: '',
+		city: '',
+		postalCode: '',
+		countryCode: '',
+		email: ''
 	});
 	let invoiceDefaults = $state<InvoiceDefaultsFields>({
 		currency: 'USD',
@@ -565,7 +577,11 @@
 				website: data.settings.company.website,
 				taxId: data.settings.company.tax_id,
 				vatNumber: data.settings.company.vat_registration_number ?? '',
-				companiesHouseNumber: data.settings.company.companies_house_number ?? ''
+				companiesHouseNumber: data.settings.company.companies_house_number ?? '',
+				city: data.settings.company.city ?? '',
+				postalCode: data.settings.company.postal_code ?? '',
+				countryCode: data.settings.company.country_code ?? '',
+				email: data.settings.company.email ?? ''
 			};
 			invoiceDefaults = {
 				currency: data.settings.invoice_defaults.currency,
@@ -663,6 +679,7 @@
 	let savingProfile = $state(false);
 	/** The server's refusal of the workspace name, shown under the field (decisions §809). */
 	let companyNameError = $state('');
+	let companyFieldErrors = $state<Partial<Record<CompanyContactField, string>>>({});
 	let savingDefaults = $state(false);
 
 	// Security
@@ -902,6 +919,7 @@
 	async function saveProfile() {
 		savingProfile = true;
 		companyNameError = '';
+		companyFieldErrors = {};
 		try {
 			await patchSettings(m('org.section.companySaved'), {
 				company: {
@@ -911,6 +929,10 @@
 					tax_id: company.taxId,
 					vat_registration_number: company.vatNumber,
 					companies_house_number: company.companiesHouseNumber,
+					city: company.city,
+					postal_code: company.postalCode,
+					country_code: company.countryCode,
+					email: company.email,
 					logo_url: org?.settings.company.logo_url ?? '',
 				},
 			});
@@ -920,6 +942,14 @@
 				companyNameError = errorMessage(err, m('org.toast.saveFailed'));
 				await tick();
 				document.getElementById('org-company-name')?.focus();
+				return;
+			}
+			const field = err instanceof ApiError ? companyRefusalField(err) : null;
+			if (field) {
+				// Under the field it names, focused (WCAG 3.3.1, decisions §817).
+				companyFieldErrors = { [field]: errorMessage(err, m('org.toast.saveFailed')) };
+				await tick();
+				document.getElementById(`org-company-${field}`)?.focus();
 				return;
 			}
 			toast(errorMessage(err, m('org.toast.saveFailed')), 'error');
@@ -2047,6 +2077,7 @@
 					<CompanyProfilePanel
 						bind:fields={company}
 						bind:nameError={companyNameError}
+						bind:fieldErrors={companyFieldErrors}
 						saving={savingProfile}
 						onsave={saveProfile}
 					/>

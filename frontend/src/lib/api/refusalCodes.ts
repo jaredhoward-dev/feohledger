@@ -44,3 +44,10 @@ export const INVOICE_REQUIRED_FIELDS_MISSING = 'invoice_required_fields_missing'
  * provisioning each put it on their name field.
  */
 export const WORKSPACE_NAME_INVALID = 'workspace_name_invalid';
+
+/**
+ * A company-profile field the backend's rule refused (`api/organization.py::
+ * COMPANY_FIELD_INVALID`, decisions §817): `params.field` is the
+ * `settings.company` key, so the company panel puts it under that field.
+ */
+export const COMPANY_FIELD_INVALID = 'organization_company_field_invalid';

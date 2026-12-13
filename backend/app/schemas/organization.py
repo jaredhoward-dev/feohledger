@@ -3,9 +3,17 @@
 import re
 from typing import Annotated
 
-from pydantic import BaseModel, Field, StrictBool, WithJsonSchema, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    StrictBool,
+    ValidationError,
+    WithJsonSchema,
+    field_validator,
+)
 
 from app.schemas.auth import MFAStepUpRequest
+from app.utils.emails import looks_like_email
 
 # 3- or 6-digit hex color, with the leading '#'. White-label accent tokens are
 # injected verbatim into CSS custom properties on document.documentElement, so
@@ -74,8 +82,44 @@ class DeviceSessionPolicy(BaseModel):
     absolute_days: Annotated[int, Field(strict=True, ge=1)] | None = None
 
 
+# The structured postal address and contact email of the company profile —
+# what the e-invoice buyer party (UBL `AccountingCustomerParty`, CII
+# `BuyerTradeParty`) needs beside the free-text `address` lines: city, postal
+# code, ISO 3166-1 alpha-2 country and an email (decisions §817). One rule per
+# key, here; the PATCH validates what it stores with it and the e-invoice
+# readers re-check a stored value with it (`company_contact_fields`), so a
+# value written before the rule never reaches a document.
+COMPANY_CONTACT_KEYS: tuple[str, ...] = ("city", "postal_code", "country_code", "email")
+
+_MAX_CITY = 120
+_MAX_POSTAL_CODE = 20
+_MAX_COMPANY_EMAIL = 254
+# A single-line field: a control character (CR / LF above all) has no place in
+# a city or postal code, and the value is written into an XML element verbatim.
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _single_line(value: object, field: str, max_len: int) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a string")
+    v = value.strip()
+    if _CONTROL_CHAR_RE.search(v):
+        raise ValueError(f"{field} must be a single line of text")
+    if len(v) > max_len:
+        raise ValueError(f"{field} must be at most {max_len} characters")
+    return v
+
+
 class CompanyProfile(BaseModel):
     address: str = ""
+    # Structured address + contact email (decisions §817). Blank = not set; a
+    # set value is validated and normalized (trimmed; the country uppercased).
+    city: str = ""
+    postal_code: str = ""
+    country_code: str = ""
+    email: str = ""
     phone: str = ""
     website: str = ""
     tax_id: str = ""
@@ -87,6 +131,54 @@ class CompanyProfile(BaseModel):
     # vary by jurisdiction) rather than overloading `tax_id`.
     vat_registration_number: str = ""
     companies_house_number: str = ""
+
+    @field_validator("city", mode="before")
+    @classmethod
+    def _city(cls, v: object) -> str:
+        return _single_line(v, "city", _MAX_CITY)
+
+    @field_validator("postal_code", mode="before")
+    @classmethod
+    def _postal_code(cls, v: object) -> str:
+        return _single_line(v, "postal_code", _MAX_POSTAL_CODE)
+
+    @field_validator("country_code", mode="before")
+    @classmethod
+    def _country_code(cls, v: object) -> str:
+        # Imported here: the `e_invoice` package's own imports reach the ORM.
+        from app.services.e_invoice.codelists import ISO_3166_ALPHA2
+
+        code = _single_line(v, "country_code", 2).upper()
+        if code and code not in ISO_3166_ALPHA2:
+            raise ValueError("country_code must be an ISO 3166-1 alpha-2 country code")
+        return code
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, v: object) -> str:
+        email = _single_line(v, "email", _MAX_COMPANY_EMAIL)
+        if email and not looks_like_email(email):
+            raise ValueError("email must be an email address")
+        return email
+
+
+def company_contact_fields(company: object) -> dict[str, str | None]:
+    """The structured address and contact email of a stored company profile,
+    each key re-checked by `CompanyProfile`'s rule: a value that fails it (one
+    a raw PATCH stored before the rule) reads as `None`, as does a blank one.
+
+    The one reader of those keys (decisions §817): the staff and portal
+    e-invoice exports both build their buyer party from it.
+    """
+    stored = company if isinstance(company, dict) else {}
+    out: dict[str, str | None] = {}
+    for key in COMPANY_CONTACT_KEYS:
+        try:
+            value = getattr(CompanyProfile.model_validate({key: stored.get(key)}), key)
+        except ValidationError:
+            value = ""
+        out[key] = value or None
+    return out
 
 
 class InvoiceDefaults(BaseModel):

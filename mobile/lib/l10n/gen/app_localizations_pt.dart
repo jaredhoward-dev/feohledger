@@ -1788,6 +1788,30 @@ class AppLocalizationsPt extends AppLocalizations {
   String get orgSettingsTaxId => 'Identificação fiscal';
 
   @override
+  String get orgSettingsCity => 'Cidade';
+
+  @override
+  String get orgSettingsPostalCode => 'Código postal';
+
+  @override
+  String get orgSettingsCountryCode => 'Código do país';
+
+  @override
+  String get orgSettingsCountryCodeHelp =>
+      'Duas letras, p. ex. PT ou BR. Aparece como comprador nas faturas eletrónicas exportadas.';
+
+  @override
+  String get orgSettingsCountryCodeInvalid =>
+      'Introduza um código de país de duas letras, p. ex. PT ou BR';
+
+  @override
+  String get orgSettingsContactEmail => 'E-mail de contacto';
+
+  @override
+  String get orgSettingsEmailInvalid =>
+      'Introduza um endereço de e-mail válido';
+
+  @override
   String get orgSettingsCurrency => 'Moeda padrão';
 
   @override
@@ -7716,6 +7740,29 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get orgSettingsTaxId => 'Identificação fiscal';
+
+  @override
+  String get orgSettingsCity => 'Cidade';
+
+  @override
+  String get orgSettingsPostalCode => 'CEP';
+
+  @override
+  String get orgSettingsCountryCode => 'Código do país';
+
+  @override
+  String get orgSettingsCountryCodeHelp =>
+      'Duas letras, ex.: BR ou PT. Aparece como comprador nas faturas eletrônicas exportadas.';
+
+  @override
+  String get orgSettingsCountryCodeInvalid =>
+      'Informe um código de país de duas letras, ex.: BR ou PT';
+
+  @override
+  String get orgSettingsContactEmail => 'E-mail de contato';
+
+  @override
+  String get orgSettingsEmailInvalid => 'Informe um endereço de e-mail válido';
 
   @override
   String get orgSettingsCurrency => 'Moeda padrão';
