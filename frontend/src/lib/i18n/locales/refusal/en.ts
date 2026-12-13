@@ -85,6 +85,7 @@ export const enRefusal = {
 	'refusal.paymentBlocksDelete': "FeohLedger is already paying this invoice: it has a live payment. Cancel its payment run or void the payment before deleting the invoice.",
 	'refusal.cardBlocksDelete': "A virtual card has been issued to pay this invoice. Cancel the card before deleting the invoice.",
 	'refusal.erpReversalBlocksDelete': "A payment on this invoice is still being reversed in the accounting system, or its discount credit is still being booked there. Wait for the accounting system sync to finish it, or resolve the accounting system exception on this invoice, before deleting the invoice.",
+	'refusal.erpPossiblyPostedBlocksDelete': "An ERP push of this invoice may have left a bill in the accounting system. Retry the push so it finds that bill, or find and void it in the accounting system, before deleting the invoice.",
 	'refusal.peppolBlocksDelete': "This invoice has been sent over PEPPOL, and the receiver may hold it. Issue a credit note to cancel it; the invoice and its transmission record can't be deleted.",
 	'refusal.openExceptionBlocksDelete': "An open {type} exception blocks payment of this invoice. Resolve or dismiss it before deleting the invoice.",
 	'refusal.paymentRunSegregation': "Segregation of duties: the user who created this payment run cannot also approve or execute it. A different user must.",

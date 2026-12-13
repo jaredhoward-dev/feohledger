@@ -603,6 +603,9 @@ const BUILDERS: Record<string, Builder> = {
 	// unfinished, or the invoice went out over PEPPOL (decisions §580).
 	invoice_delete_erp_reversal_pending: fixed('refusal.erpReversalBlocksDelete'),
 	invoice_delete_peppol_transmitted: fixed('refusal.peppolBlocksDelete'),
+	// `DELETE /api/invoices/{id}` — a `failed` push may have left a bill in the
+	// ERP, and the cascade would delete its only local record (decisions §812).
+	invoice_delete_erp_possibly_posted: fixed('refusal.erpPossiblyPostedBlocksDelete'),
 	// `DELETE /api/invoices/{id}` — an open or escalated payment-blocking
 	// exception would be cascaded away with the invoice (decisions §810).
 	// `params.exception_type` names it; a missing one falls back to the server.

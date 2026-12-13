@@ -2773,6 +2773,18 @@ _ERP_PENDING_KEYS = (
     PENDING_WRITES_KEY,
 )
 
+#: A push whose bill may already be in the ERP (`services.erp.possibly_posted`:
+#: an outcome never learned, an unconfirmed ERP job, a bill an attempt left
+#: behind, or a confirmed reference) on an invoice that is deletable again — a
+#: `failed` push, or a recall from one. The cascade deletes the workflow state
+#: that is the only local record of that bill, and the bill would stand in the
+#: ERP, payable there, with nothing here naming it (decisions §812).
+INVOICE_DELETE_ERP_POSSIBLY_POSTED = "invoice_delete_erp_possibly_posted"
+_DELETE_ERP_POSSIBLY_POSTED_MESSAGE = (
+    "An ERP push of this invoice may have left a bill in the ERP. Retry the push so it "
+    "finds that bill, or find and void it in the ERP, before deleting the invoice."
+)
+
 #: Any outbound PEPPOL transmission not `failed` (`sending` counts: its outcome
 #: is unknown) is the local record of an e-invoice the receiver may hold. A
 #: transmitted e-invoice is corrected by a credit note, not erased — the rule
@@ -2800,7 +2812,7 @@ _DELETE_OPEN_EXCEPTION_MESSAGE = (
 async def _delete_refusals(db: AsyncSession, invoice_ids) -> dict[uuid.UUID, dict]:
     """The coded refusal, per invoice id, of everything that stops a hard delete
     beyond the status check: a live claim (§577), an unfinished ERP reversal
-    (§580), an unresolved payment-blocking exception (§810) and a PEPPOL
+    (§580), a bill an ERP push may have left (§812), an unresolved payment-blocking exception (§810) and a PEPPOL
     transmission (§580), named in that order — a claim is cleared first, and a
     transmission is never cleared."""
     ids = list(invoice_ids)
@@ -2821,10 +2833,16 @@ async def _delete_refusals(db: AsyncSession, invoice_ids) -> dict[uuid.UUID, dic
             .with_for_update()
         )
     ).all()
+    from app.services.erp import possibly_posted
+
     for inv_id, state in states:
         if inv_id not in refusals and any((state or {}).get(k) for k in _ERP_PENDING_KEYS):
             refusals[inv_id] = coded_refusal(
                 INVOICE_DELETE_ERP_REVERSAL_PENDING, _DELETE_ERP_REVERSAL_MESSAGE
+            )
+        elif inv_id not in refusals and possibly_posted(state):
+            refusals[inv_id] = coded_refusal(
+                INVOICE_DELETE_ERP_POSSIBLY_POSTED, _DELETE_ERP_POSSIBLY_POSTED_MESSAGE
             )
     # The same predicate the payment run reads (open or escalated), so a flag
     # that holds the money also holds the delete. Read after the invoice locks
