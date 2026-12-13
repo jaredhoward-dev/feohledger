@@ -216,7 +216,8 @@ def test_the_invoice_paths_take_their_locks_through_the_one_order():
     """Static guard: every path that holds an invoice and its payments
     (record-outside, both deletes, the exception queue's one-click ERP record
     and decision lock helpers, the exception agents' coordinator, the ERP
-    status sync, webhook and poll sweep, the run routes' helper) locks the
+    status sync, webhook, poll sweep and post-commit figure read (§816), the
+    run routes' helper) locks the
     invoice through `lock_payments_then_invoices` and takes any other lock
     (an exception row, a workflow instance) only after it."""
     from app.api import erp_webhook, exceptions, invoices, payments
@@ -231,6 +232,7 @@ def test_the_invoice_paths_take_their_locks_through_the_one_order():
         exceptions.lock_invoice_then_exception,
         exceptions.lock_invoices_then_exceptions,
         erp_status_sync.retry_erp_reported_payments,
+        erp_status_sync.record_held_unstated_figure,
         erp_status_sync.apply_bill_report,
         erp_webhook.erp_webhook,
         erp_status_poll_sweep._apply_one,

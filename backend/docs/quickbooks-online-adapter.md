@@ -153,13 +153,15 @@ also records `state_data.erp_realm`, the connection realm the bill lives in.
   from the exception (the one-click), the bill is read back
   (`erp_status_sync.read_back_unstated_figure`), and only the figure it
   states now is recorded, through the same amount and currency checks. The
-  one-click reads under the invoice lock its request took; the re-attempt
-  reads before it takes its own locks on the invoice's payments and the
-  invoice (its callers, the resolve routes (through `lock_invoice_then_exception`), the agent coordinator and the PO-match refresh's auto-close, already hold the invoice and the
-  exception row, so the read still runs under those; a tracked follow-up), then
-  re-reads the row and the bill the invoice names under those locks, and a
-  row or bill that changed during the read records nothing and points the
-  row at the one-click (`erp_paid_retry_failed`, decisions §813). A read
+  ERP is never read under a lock (decisions §816): the one-click reads before
+  it locks the invoice's payments and the invoice, and the re-attempt, whose
+  callers hold the invoice and the exception row, holds the row
+  payment-blocking in the decision's transaction and reads the bill in a
+  post-commit job holding nothing (`record_held_unstated_figure`). Either then
+  re-reads the row and the bill the invoice names under its locks, and a row
+  or bill that changed during the read records nothing: the one-click answers
+  409 `erp_paid_amount_unconfirmed` (the next click reads again), the job
+  leaves the row blocking for a person (`erp_paid_retry_failed`, §813). A read
   that fails, a bill no longer under this connection, or one that no longer
   reads as paid wholly in cash re-raises the row as a blocking
   `payment_reconciliation` (`refusal_code: erp_paid_amount_unconfirmed`) for a

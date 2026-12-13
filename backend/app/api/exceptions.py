@@ -995,7 +995,8 @@ async def record_erp_payment(
     from app.services.erp_status_sync import (
         ERP_PAID_AMOUNT_UNCONFIRMED,
         hold_unconfirmed_erp_payment,
-        read_back_unstated_figure,
+        posted_bill,
+        read_kept_figure_ahead,
         reported_payment_parts,
     )
     from app.services.exception_lifecycle import is_payment_blocking
@@ -1014,6 +1015,11 @@ async def record_erp_payment(
     found = (await db.execute(scoped)).scalar_one_or_none()
     if found is None:
         raise HTTPException(status_code=404, detail="Exception not found")
+    # A row that states no figure (a QuickBooks row kept before §393): its
+    # bill is read NOW, before any lock below, so the ERP's latency holds no
+    # void, dispatch or card webhook on the invoice (§816). What was read is
+    # re-checked under the locks, and counts only for that row and bill.
+    read_ahead = await read_kept_figure_ahead(db, found, org=org)
     invoice = None
     if found.invoice_id is not None:
         # The invoice's live payments, then the INVOICE, then the row: the
@@ -1060,12 +1066,26 @@ async def record_erp_payment(
     # beside it, and booked with it, so the 1099 splits a cheque-plus-card bill.
     stated_parts = rail_parts_from_json(facts.get("payment_parts")) if stated else ()
     if not stated and invoice is not None:
-        # No figure stated (a QuickBooks row kept before §393): the bill is
-        # read again under the invoice lock held above, and only the figure it
-        # states now is recorded, the re-attempt's rule. A read that confirms
-        # none is refused, and a non-blocking row is re-raised as blocking:
-        # the bill is paid in the ERP, so no run may pay it meanwhile.
-        figure = await read_back_unstated_figure(db, invoice=invoice, org=org, facts=facts)
+        # No figure stated (a QuickBooks row kept before §393): the bill was
+        # read before the locks above, and only the figure it states is
+        # recorded, the re-attempt's rule, and only if the row and the bill
+        # it names are still exactly what was read (§816). A row or bill
+        # that moved meanwhile is refused with nothing written: the next
+        # click reads again. A read that confirms none is refused, and a
+        # non-blocking row is re-raised as blocking: the bill is paid in the
+        # ERP, so no run may pay it meanwhile.
+        with db.no_autoflush:
+            bill_now = await posted_bill(db, invoice.id)
+        if read_ahead is None or not read_ahead.still_holds(row, bill_now):
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail=coded_refusal(
+                    ERP_PAID_AMOUNT_UNCONFIRMED,
+                    "The ERP's bill could not be read to confirm what was paid. "
+                    "Check the bill in the ERP, then try again.",
+                ),
+            )
+        figure = read_ahead.figure
         if figure.needed:
             if figure.amount is None:
                 if not is_payment_blocking(row.exception_type):
