@@ -324,6 +324,54 @@ async def test_one_workspace_on_its_own_domain_is_linked_but_not_named_by_slug(
     }
 
 
+async def test_one_workspace_whose_domain_is_suspended_is_linked_by_its_own_address(
+    realdb, links, third
+):
+    """A custom domain the workspace suspended (decisions §703: registered
+    by an admin who has since left) is treated as unregistered by every link
+    that signs someone in. The single-membership refusal links the
+    workspace's ordinary address instead, and so names its slug."""
+    from datetime import UTC, datetime
+
+    from app.models.workspace_config_write import WorkspaceConfigWrite
+    from app.services.config_suspension import KIND_CUSTOM_DOMAIN, REASON_MEMBER_ENDED
+
+    email = realdb.email("b", "ap_manager")
+    host = f"ap.{uuid.uuid4().hex[:8]}.example"
+    org_id = realdb.info("b").org_id
+    async with realdb.control_sessionmaker()() as s:
+        s.add(
+            WorkspaceConfigWrite(
+                organization_id=org_id,
+                kind=KIND_CUSTOM_DOMAIN,
+                item_key=host,
+                suspended_at=datetime.now(UTC),
+                suspended_reason=REASON_MEMBER_ENDED,
+            )
+        )
+        await s.commit()
+    try:
+        async with _org_settings(realdb, "b", brand={"custom_domains": [host]}):
+            r = await _login(realdb, third, email)
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                delete(WorkspaceConfigWrite).where(
+                    WorkspaceConfigWrite.organization_id == org_id,
+                    WorkspaceConfigWrite.item_key == host,
+                )
+            )
+            await s.commit()
+
+    assert r.status_code == 403
+    assert r.json()["detail"]["params"] == {
+        "sign_in_url": _link(realdb, "b", email),
+        "slug": realdb.info("b").slug,
+        "workspaces": [],
+    }
+    assert host not in r.text
+
+
 async def test_one_workspace_on_an_address_without_its_slug_is_not_named_by_slug(
     realdb, links, third
 ):
