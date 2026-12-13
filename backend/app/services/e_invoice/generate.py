@@ -37,6 +37,7 @@ from app.services.e_invoice.model import (
     EInvoiceParty,
     EInvoiceTax,
 )
+from app.utils.minor_units import input_step
 
 # Namespace URIs — mirror tests/fixtures/e_invoice/ubl_invoice.xml exactly.
 _NS_INVOICE = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
@@ -59,8 +60,23 @@ def _cac(parent: etree._Element, name: str) -> etree._Element:
     return etree.SubElement(parent, f"{{{_NS_CAC}}}{name}")
 
 
-def _amount_text(d: Decimal) -> str:
-    """Quantize a monetary amount to 2dp and stringify — never float."""
+def _amount_text(d: Decimal, currency: str | None) -> str:
+    """A monetary amount as text on ``currency``'s grid — never float.
+
+    Two places, as before, unless the currency carries a third and the amount
+    uses it: a KWD ``1.234`` is ``1.234`` on the document the buyer receives,
+    not ``1.23``; a KWD ``1.230`` and every two-decimal amount still read at
+    two places, so no document that was exact before changes (decisions §823).
+    An off-grid figure rounds as it always did here (``Decimal``'s default,
+    half-even); a stored amount is already on its grid."""
+    value = d.quantize(input_step(currency))
+    if value.as_tuple().exponent < -2 and value.as_tuple().digits[-1] == 0:
+        value = value.quantize(Decimal("0.01"))
+    return str(value)
+
+
+def _rate_text(d: Decimal) -> str:
+    """A percentage rate at two places (not money: no currency grid)."""
     return str(d.quantize(Decimal("0.01")))
 
 
@@ -76,7 +92,7 @@ def _amount_el(
     ``value`` is None so round-trip omits absent optional fields."""
     if value is None:
         return
-    el = _cbc(parent, name, _amount_text(value))
+    el = _cbc(parent, name, _amount_text(value, currency))
     if currency:
         el.set("currencyID", currency)
 
@@ -157,7 +173,7 @@ def _build_tax_subtotal(parent: etree._Element, tax: EInvoiceTax, currency: str 
     if tax.category:
         _cbc(category, "ID", tax.category)
     if tax.rate is not None:
-        _cbc(category, "Percent", _amount_text(tax.rate))
+        _cbc(category, "Percent", _rate_text(tax.rate))
     scheme = _cac(category, "TaxScheme")
     _cbc(scheme, "ID", "VAT")
 
@@ -188,7 +204,7 @@ def _build_line(root: etree._Element, line: EInvoiceLine, currency: str | None) 
         if line.tax_rate is not None:
             sub = _cac(line_tax, "TaxSubtotal")
             category = _cac(sub, "TaxCategory")
-            _cbc(category, "Percent", _amount_text(line.tax_rate))
+            _cbc(category, "Percent", _rate_text(line.tax_rate))
 
     if line.description or line.item_code or line.tax_category or line.tax_rate is not None:
         item = _cac(line_el, "Item")
@@ -205,7 +221,7 @@ def _build_line(root: etree._Element, line: EInvoiceLine, currency: str | None) 
             classified = _cac(item, "ClassifiedTaxCategory")
             _cbc(classified, "ID", line.tax_category)
             if line.tax_rate is not None:
-                _cbc(classified, "Percent", _amount_text(line.tax_rate))
+                _cbc(classified, "Percent", _rate_text(line.tax_rate))
             scheme = _cac(classified, "TaxScheme")
             _cbc(scheme, "ID", "VAT")
 

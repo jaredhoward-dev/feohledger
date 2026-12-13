@@ -289,3 +289,27 @@ def test_no_float_in_amount_text():
     # Decimal ROUND_HALF_EVEN: 100.005 -> 100.00.
     assert back.payable_amount == Decimal("100.00")
     assert isinstance(back.payable_amount, Decimal)
+
+
+def test_a_dinar_document_carries_its_fils():
+    """A KWD invoice of 1.234 went to the buyer as 1.23 (decisions §823)."""
+    doc = _full_doc()
+    doc.currency = "KWD"
+    doc.payable_amount = Decimal("1.234")
+    doc.tax_total = Decimal("0.230")
+    doc.lines[0].line_total = Decimal("1.004")
+    xml = generate_ubl(doc).decode()
+    assert '<cbc:PayableAmount currencyID="KWD">1.234</cbc:PayableAmount>' in xml
+    assert '<cbc:TaxAmount currencyID="KWD">0.23</cbc:TaxAmount>' in xml
+    assert ">1.004</cbc:LineExtensionAmount>" in xml
+    back = parse_ubl(generate_ubl(doc))
+    assert back.payable_amount == Decimal("1.234")
+
+
+def test_a_dollar_document_still_rounds_to_cents():
+    doc = _full_doc()
+    doc.currency = "USD"
+    doc.payable_amount = Decimal("1.236")
+    assert (
+        '<cbc:PayableAmount currencyID="USD">1.24</cbc:PayableAmount>' in generate_ubl(doc).decode()
+    )

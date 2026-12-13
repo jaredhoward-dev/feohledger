@@ -351,3 +351,34 @@ def test_no_float_in_amount_text():
     # Decimal ROUND_HALF_EVEN: 100.005 -> 100.00.
     assert back.payable_amount == Decimal("100.00")
     assert isinstance(back.payable_amount, Decimal)
+
+
+def test_a_dinar_document_carries_its_fils():
+    """A KWD invoice of 1.234 went to the buyer as 1.23 (decisions §823). A
+    fils amount keeps its third place; one whose third place is zero, and
+    every two-decimal amount, reads at two places as before."""
+    doc = _full_doc()
+    doc.currency = "KWD"
+    doc.payable_amount = Decimal("1.234")
+    doc.tax_total = Decimal("0.230")
+    doc.taxes[0].tax_amount = Decimal("0.234")
+    doc.lines[0].line_total = Decimal("1.004")
+    doc.lines[0].unit_price = Decimal("0.1004")
+    xml = generate_cii(doc).decode()
+    assert "<ram:DuePayableAmount>1.234</ram:DuePayableAmount>" in xml
+    assert ">0.23</ram:TaxTotalAmount>" in xml
+    assert "<ram:CalculatedAmount>0.234</ram:CalculatedAmount>" in xml
+    assert "<ram:LineTotalAmount>1.004</ram:LineTotalAmount>" in xml
+    assert "<ram:ChargeAmount>0.100</ram:ChargeAmount>" not in xml
+    assert "<ram:ChargeAmount>0.10</ram:ChargeAmount>" in xml
+    back = parse_cii(generate_cii(doc))
+    assert back.payable_amount == Decimal("1.234")
+    assert back.lines[0].line_total == Decimal("1.004")
+
+
+def test_a_dollar_document_still_rounds_to_cents():
+    doc = _full_doc()
+    doc.currency = "USD"
+    doc.payable_amount = Decimal("1.236")
+    xml = generate_cii(doc).decode()
+    assert "<ram:DuePayableAmount>1.24</ram:DuePayableAmount>" in xml
