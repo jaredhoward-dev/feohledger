@@ -555,6 +555,20 @@ export const messages = {
 	'org.security.mfaEnforcementInactive':
 		'この設定は保存されましたが、まだ適用されていません。このデプロイでは二要素認証がプラットフォーム全体で無効になっています。有効化されるまでユーザーに求められることはありません。',
 	'org.security.save': '保存',
+	'org.security.deviceSessions':
+		'モバイルアプリのサインイン',
+	'org.security.deviceSessionsHint':
+		'FeohLedger モバイルアプリは、スマートフォン自体の画面ロックで解除する形でサインインしたままにできます。ワークスペースでより頻繁なサインインが必要な場合は、オフにするか期間を短くしてください。',
+	'org.security.deviceSessionsEnabled':
+		'モバイルアプリのサインインを維持する',
+	'org.security.deviceIdleDays':
+		'未使用のままこの日数が過ぎたらサインアウト',
+	'org.security.deviceAbsoluteDays':
+		'合計でこの日数が過ぎたらサインアウト',
+	'org.security.deviceLimitHelp':
+		'1〜{max} 日。空欄の場合は {max} 日。',
+	'org.security.deviceSessionsChange':
+		'変更は、すでにサインインしているスマートフォンにも次回の使用時に適用されます。',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'シングルサインオン',
 	'orgSso.hint': 'メンバーが OpenID Connect または SAML で ID プロバイダー経由でサインインできるようにします。ここでの変更はすべて監査されます。',

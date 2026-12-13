@@ -556,6 +556,20 @@ export const messages = {
 	'org.security.mfaEnforcementInactive':
 		'Isso foi salvo, mas ainda não está em vigor — a autenticação de dois fatores está desativada em toda a plataforma nesta implantação. Os usuários não serão solicitados até que ela seja ativada.',
 	'org.security.save': 'Salvar',
+	'org.security.deviceSessions':
+		'Login no app móvel',
+	'org.security.deviceSessionsHint':
+		'O app móvel do FeohLedger pode permanecer conectado em um celular, desbloqueado pelo bloqueio de tela do próprio aparelho. Desative isso, ou encurte a duração, se o seu espaço de trabalho precisar que as pessoas entrem com mais frequência.',
+	'org.security.deviceSessionsEnabled':
+		'Manter o app móvel conectado',
+	'org.security.deviceIdleDays':
+		'Sair após este número de dias sem uso',
+	'org.security.deviceAbsoluteDays':
+		'Sair após este número de dias no total',
+	'org.security.deviceLimitHelp':
+		'De 1 a {max} dias. Deixe em branco para {max}.',
+	'org.security.deviceSessionsChange':
+		'Uma alteração se aplica aos celulares já conectados na próxima vez que forem usados.',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'Login único',
 	'orgSso.hint':

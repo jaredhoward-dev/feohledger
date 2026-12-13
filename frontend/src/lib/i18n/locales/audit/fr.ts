@@ -253,6 +253,7 @@ export const messages = {
 	'audit.action.organization.billing_drift_thresholds_updated': "Seuils de dérive de facturation modifiés",
 	'audit.action.organization.match_rule_removed': "Règle de rapprochement BC supprimée",
 	'audit.action.organization.provider_config_updated': "Paramètres du prestataire mis à jour",
+	'audit.action.organization.device_sessions_updated': "Règle de connexion à l'application mobile mise à jour",
 	'audit.action.organization.residency_updated': "Résidence des données mise à jour",
 	'audit.action.organization.scim_token_minted': "Jeton SCIM émis",
 	'audit.action.organization.scim_token_revoked': "Jeton SCIM révoqué",

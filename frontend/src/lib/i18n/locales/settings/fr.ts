@@ -556,6 +556,20 @@ export const messages = {
 	'org.security.mfaEnforcementInactive':
 		'Ce paramètre est enregistré, mais pas encore appliqué — l’authentification à deux facteurs est désactivée pour l’ensemble de la plateforme sur ce déploiement. Les utilisateurs n’y seront invités qu’une fois celle-ci activée.',
 	'org.security.save': 'Enregistrer',
+	'org.security.deviceSessions':
+		'Connexion à l\'application mobile',
+	'org.security.deviceSessionsHint':
+		'L\'application mobile FeohLedger peut rester connectée sur un téléphone, déverrouillée par le verrouillage d\'écran du téléphone. Désactivez-la, ou raccourcissez sa durée, si votre espace de travail exige des connexions plus fréquentes.',
+	'org.security.deviceSessionsEnabled':
+		'Garder l\'application mobile connectée',
+	'org.security.deviceIdleDays':
+		'Déconnecter après ce nombre de jours sans utilisation',
+	'org.security.deviceAbsoluteDays':
+		'Déconnecter après ce nombre de jours au total',
+	'org.security.deviceLimitHelp':
+		'De 1 à {max} jours. Laissez vide pour {max}.',
+	'org.security.deviceSessionsChange':
+		'Une modification s\'applique aux téléphones déjà connectés lors de leur prochaine utilisation.',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'Authentification unique',
 	'orgSso.hint':

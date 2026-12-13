@@ -556,6 +556,20 @@ export const messages = {
 	'org.security.mfaEnforcementInactive':
 		'Esto está guardado, pero aún no se aplica: la autenticación de dos factores está desactivada en toda la plataforma para este despliegue. Los usuarios no verán la solicitud hasta que se active.',
 	'org.security.save': 'Guardar',
+	'org.security.deviceSessions':
+		'Inicio de sesión en la app móvil',
+	'org.security.deviceSessionsHint':
+		'La app móvil de FeohLedger puede mantener la sesión iniciada en un teléfono y se desbloquea con el bloqueo de pantalla del propio teléfono. Desactívelo, o acorte su duración, si su espacio de trabajo necesita que las personas inicien sesión con más frecuencia.',
+	'org.security.deviceSessionsEnabled':
+		'Mantener la sesión iniciada en la app móvil',
+	'org.security.deviceIdleDays':
+		'Cerrar sesión tras estos días sin uso',
+	'org.security.deviceAbsoluteDays':
+		'Cerrar sesión tras estos días en total',
+	'org.security.deviceLimitHelp':
+		'De 1 a {max} días. Déjelo en blanco para {max}.',
+	'org.security.deviceSessionsChange':
+		'Un cambio se aplica a los teléfonos con la sesión ya iniciada la próxima vez que se usen.',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'Inicio de sesión único',
 	'orgSso.hint':

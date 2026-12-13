@@ -556,6 +556,20 @@ export const messages = {
 	'org.security.mfaEnforcementInactive':
 		'Dies ist gespeichert, wird aber noch nicht erzwungen – die Zwei-Faktor-Authentifizierung ist für dieses Deployment plattformweit deaktiviert. Nutzer werden erst dazu aufgefordert, wenn sie aktiviert wird.',
 	'org.security.save': 'Speichern',
+	'org.security.deviceSessions':
+		'Anmeldung in der Mobil-App',
+	'org.security.deviceSessionsHint':
+		'Die FeohLedger-Mobil-App kann auf einem Telefon angemeldet bleiben und wird mit der Bildschirmsperre des Telefons entsperrt. Schalten Sie dies aus oder verkürzen Sie die Dauer, wenn sich Personen in Ihrem Arbeitsbereich häufiger anmelden sollen.',
+	'org.security.deviceSessionsEnabled':
+		'Mobil-App angemeldet lassen',
+	'org.security.deviceIdleDays':
+		'Abmelden nach so vielen Tagen ohne Nutzung',
+	'org.security.deviceAbsoluteDays':
+		'Abmelden nach so vielen Tagen insgesamt',
+	'org.security.deviceLimitHelp':
+		'1 bis {max} Tage. Leer lassen für {max}.',
+	'org.security.deviceSessionsChange':
+		'Eine Änderung gilt für bereits angemeldete Telefone, sobald sie das nächste Mal genutzt werden.',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'Single Sign-On',
 	'orgSso.hint':

@@ -253,6 +253,7 @@ export const messages = {
 	'audit.action.organization.billing_drift_thresholds_updated': "Limites de desvio de cobrança alterados",
 	'audit.action.organization.match_rule_removed': "Regra de conciliação com PC removida",
 	'audit.action.organization.provider_config_updated': "Configurações do provedor atualizadas",
+	'audit.action.organization.device_sessions_updated': "Política de login no app móvel atualizada",
 	'audit.action.organization.residency_updated': "Residência de dados atualizada",
 	'audit.action.organization.scim_token_minted': "Token SCIM emitido",
 	'audit.action.organization.scim_token_revoked': "Token SCIM revogado",

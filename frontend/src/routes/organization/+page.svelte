@@ -50,6 +50,12 @@
 	import ExtractionPanel from '#lib/components/organization/ExtractionPanel.svelte';
 	import CardsPanel from '#lib/components/organization/CardsPanel.svelte';
 	import SecurityPanel from '#lib/components/organization/SecurityPanel.svelte';
+	import {
+		deviceSessionForm,
+		deviceSessionPatch,
+		type DeviceSessionForm,
+		type SecuritySettings
+	} from '#lib/types/deviceSessions.ts';
 	import PlanPanel from '#lib/components/organization/PlanPanel.svelte';
 	import DataSyncPanel from '#lib/components/organization/DataSyncPanel.svelte';
 	import GettingStartedPanel from '#lib/components/organization/GettingStartedPanel.svelte';
@@ -112,6 +118,7 @@
 		invoice_defaults: InvoiceDefaults;
 		erp?: StoredErpConfig;
 		fraud_rules?: Partial<FraudRules>;
+		security?: SecuritySettings;
 	}
 
 	interface OrgResponse {
@@ -591,6 +598,8 @@
 				| Record<string, unknown>
 				| undefined;
 			mfaRequired = (mfaCfg?.required as boolean) ?? false;
+			// The phone's device session (decisions §818).
+			deviceSessions = deviceSessionForm(data.settings.security);
 
 			// Fraud rules — this read carries only the org's OVERRIDES. The
 			// canonical defaults they layer onto come from an admin-only endpoint
@@ -658,6 +667,9 @@
 
 	// Security
 	let mfaRequired = $state(false);
+	let deviceSessions = $state<DeviceSessionForm>(deviceSessionForm(undefined));
+	// The platform's limits a workspace may shorten (admin read only).
+	let deviceSessionLimits = $derived(org?.settings.security?.device_session_limits);
 	let savingSecurity = $state(false);
 	// Advisory, computed server-side on every read (never persisted) — whether
 	// "require MFA" is actually enforced right now, or a silent no-op because
@@ -1046,6 +1058,7 @@
 		try {
 			await patchSettings(m('org.section.securitySaved'), {
 				mfa: { required: mfaRequired },
+				security: { device_sessions: deviceSessionPatch(deviceSessions) },
 			});
 		} catch (err) {
 			toast(errorMessage(err, m('org.toast.saveFailed')), 'error');
@@ -2239,6 +2252,8 @@
 				{#if section === 'security'}
 					<SecurityPanel
 						bind:mfaRequired
+						bind:deviceSessions
+						{deviceSessionLimits}
 						enforcementActive={mfaEnforcementActive}
 						{readOnly}
 						saving={savingSecurity}

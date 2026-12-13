@@ -567,6 +567,20 @@ export const enSettings = {
 	'org.security.mfaEnforcementInactive':
 		'This is saved, but not enforced yet — two-factor is off platform-wide for this deployment. Users will not be prompted until it is turned on.',
 	'org.security.save': 'Save',
+	'org.security.deviceSessions':
+		'Mobile app sign-in',
+	'org.security.deviceSessionsHint':
+		'The FeohLedger mobile app can stay signed in on a phone, unlocked with the phone\'s own screen lock. Turn this off, or shorten how long it lasts, if your workspace needs people to sign in more often.',
+	'org.security.deviceSessionsEnabled':
+		'Keep the mobile app signed in',
+	'org.security.deviceIdleDays':
+		'Sign out after this many days unused',
+	'org.security.deviceAbsoluteDays':
+		'Sign out after this many days in all',
+	'org.security.deviceLimitHelp':
+		'1 to {max} days. Leave blank for {max}.',
+	'org.security.deviceSessionsChange':
+		'A change applies to phones already signed in the next time they are used.',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'Single Sign-On',
 	'orgSso.hint':
