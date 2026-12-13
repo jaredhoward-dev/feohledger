@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.invoice import Invoice, InvoiceLineItem, InvoiceStatus
 from app.models.vendor import Vendor
 from app.models.workflow import WorkflowInstance
+from app.services.audit_dispatch import dispatch_audit
 from app.services.erp_adapters import (
     InvoicePayload,
     LineItemPayload,
@@ -736,6 +737,12 @@ async def send_to_erp_internal(
             return
         try:
             erp_ref = await _call_erp(db, invoice, erp_config, instance=instance)
+            # `_call_erp` committed the attempt stamp before the adapter call,
+            # which released the gate's lock: the outcome is written from the
+            # committed row, re-locked, never from this job's memory of it.
+            if not await _still_own_push(db, invoice, instance, owner):
+                await _record_post_after_lost_claim(db, invoice, erp_ref, actor_id=actor_id)
+                return
 
             await transition_invoice(
                 db,
@@ -896,6 +903,50 @@ async def _claim_push(
     return True
 
 
+async def _still_own_push(
+    db: AsyncSession,
+    invoice: Invoice,
+    instance: WorkflowInstance | None,
+    owner: str,
+) -> bool:
+    """After the adapter call: re-lock the row and check this job still owns
+    a push at `sending_to_erp` (§812). Every writer that moves a claimed push
+    off `sending_to_erp` checks the claim first, so this holds unless one
+    bypassed it; then the outcome is not written over whatever that writer
+    left (a `failed` a person may already have retried, a new job's claim)."""
+    if await _locked_push_status(db, invoice) is not InvoiceStatus.sending_to_erp:
+        return False
+    if instance is None:
+        return True
+    await db.refresh(instance, attribute_names=["state_data"])
+    return (instance.state_data or {}).get(PUSH_OWNER_KEY) == owner
+
+
+async def _record_post_after_lost_claim(
+    db: AsyncSession, invoice: Invoice, erp_ref: str, *, actor_id: uuid.UUID | None
+) -> None:
+    """The adapter posted, but the push was no longer this job's when it
+    returned. The status is left as the other writer set it; the bill the
+    ERP holds is recorded on the trail (an audit row, no transition) and
+    logged, so whoever looks at the invoice can find it there (§812)."""
+    logger.error(
+        "ERP push posted for invoice %s after it stopped owning the push; reference %s",
+        invoice.id,
+        erp_ref,
+    )
+    await dispatch_audit(
+        db,
+        correlation_id=invoice.correlation_id,
+        organization_id=invoice.organization_id,
+        actor_id=actor_id,
+        action="invoice.erp_posted_after_lost_claim",
+        entity_type="invoice",
+        entity_id=invoice.id,
+        details={"erp_reference": erp_ref, "status": invoice.status.value},
+    )
+    await db.commit()
+
+
 async def _fail_push(
     db: AsyncSession,
     invoice: Invoice,
@@ -997,6 +1048,10 @@ async def fail_erp_send_not_dispatched(
     if invoice.status != InvoiceStatus.sending_to_erp:
         await db.rollback()
         return
+    # An SQS send that raised may still have queued the message (a timeout
+    # after SQS accepted it): a job that already claimed the push owns it.
+    if await _claimed_by_another(db, invoice, await get_workflow_instance(db, invoice_id), None):
+        return
     await transition_invoice(
         db,
         invoice,
@@ -1014,7 +1069,11 @@ ERP_CREDENTIALS_UNAVAILABLE = "erp_credentials_unavailable"
 
 
 async def fail_erp_send_without_credentials(
-    db: AsyncSession, invoice: Invoice, *, actor_id: uuid.UUID | None
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    actor_id: uuid.UUID | None,
+    owner: str | None = None,
 ) -> None:
     """Land an in-flight send at `failed` because its credentials can't be opened.
 
@@ -1023,8 +1082,19 @@ async def fail_erp_send_without_credentials(
     to send with — and falling back to `None` would select the MOCK adapter and
     report the invoice posted. So the invoice goes to `failed`, where it is
     visible and `POST /{id}/retry-erp` can re-drive it once the store is back.
+
+    Only this job's own push is failed (decisions §812): the §410 gate under
+    the row lock, then the claim. A push another job has claimed (the sweep's
+    re-drive of a local job that was slow to unseal) is that job's, which may
+    be inside ``adapter.post_invoice`` right now; failing it here let a person
+    retry the `failed` invoice, the retry reset the claim, and a second job
+    posted a second bill. ``owner`` is the Lambda message's token, so a
+    redelivery of the claimant's own message still fails it.
     """
-    if invoice.status != InvoiceStatus.sending_to_erp:
+    if not await _push_gate_open(db, invoice):
+        return
+    instance = await get_workflow_instance(db, invoice.id)
+    if await _claimed_by_another(db, invoice, instance, owner):
         return
     await transition_invoice(
         db,
@@ -1039,6 +1109,27 @@ async def fail_erp_send_without_credentials(
         },
     )
     await db.commit()
+
+
+async def _claimed_by_another(
+    db: AsyncSession,
+    invoice: Invoice,
+    instance: WorkflowInstance | None,
+    owner: str | None,
+) -> bool:
+    """Under the gate's row lock: does a job other than ``owner`` hold this
+    push's claim (§812)? True after one warning and a rollback; the caller
+    leaves the push alone. Read from the committed row, as :func:`_claim_push`
+    reads it."""
+    if instance is None:
+        return False
+    await db.refresh(instance, attribute_names=["state_data"])
+    holder = (instance.state_data or {}).get(PUSH_OWNER_KEY)
+    if holder is None or (owner is not None and holder == owner):
+        return False
+    logger.warning("ERP push left alone: invoice %s is being pushed by another job", invoice.id)
+    await db.rollback()
+    return True
 
 
 async def _call_erp(
