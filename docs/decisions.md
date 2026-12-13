@@ -43733,7 +43733,9 @@ instance alone locked `workflow_instances` before `invoices`, the reverse of
   the invoice row and then re-reading the instance. Only when the push is
   still its own does it put the held writes back and confirm. `_call_erp`
   reports the bill it got (`_PostOutcome`: id, number, fingerprint) for the
-  other branch.
+  other branch, and whether its pre-call commit released the gate's lock; with
+  no such commit (no instance to stamp) the lock is still held, nothing can
+  have moved the push, and the check is skipped.
 - On a lost claim, `_record_post_after_lost_claim` re-reads the committed
   state and merges in only what describes the bill: `ORPHAN_DOCUMENT_ID_KEY`,
   the number, `ORPHAN_DOCUMENT_OWN_KEY = True` and the fingerprint. The
