@@ -43776,6 +43776,39 @@ an invoice deleted under a gated adapter leaves the audit row and the log.
 `backend/tests/test_invoice_delete_cascade.py` pins the delete refusal at both
 doors.
 
+**Amended a third time in review: the failure outcome and the confirmation
+withdrawal.** Two writes still came from the job's memory after the pre-call
+commit released the lock. (1) `send_to_erp_internal`'s `except` branch wrote a
+retryable failure's `erp_retries` / `last_error` and a final failure's
+`failed` transition from the state read before the call, with no ownership
+check, so a job whose claim was taken overwrote the new owner's claim (or an
+outcome-unknown flag) and failed an invoice it no longer owned. It now does
+what the success path does whenever `_PostOutcome.released_lock` is set (and
+the success path had not already adopted the outcome): hold the state aside,
+expire it, `_still_own_push`; on a lost claim
+`_record_failure_after_lost_claim` merges only what the failure said of a bill
+(its id as the orphan, own only when the adapter made it; a number alone; or,
+with no bill named and no outright refusal, the outcome-unknown flag) into the
+committed state, writes no transition, counter or error, and the job returns
+instead of retrying. `_call_erp` now records a failure's bill ids, ownership
+and `not_posted` on `_PostOutcome` for this. A failure before the pre-call
+commit (the export gate, the due-date refusal, ref resolution) still holds the
+gate's lock and an uncommitted claim, so it is written as before: a re-read
+there would find no claim and drop a legitimate failure. No new audit action
+is written for a lost failure (a warning log only): unlike a success, it
+adopts nothing, and the merged orphan keys are what the next attempt reads.
+(2) `withdraw_confirmation` added its `invoice.erp_bill_confirmation_withdrawn`
+row inside `_call_erp`, so a lost claim discarded the state that dropped the
+confirmation but committed the row with the lost-claim record. `_call_erp`
+now uses `erp_bill_confirm.take_confirmation` and carries the withdrawal on
+`_PostOutcome.withdrawal`; the caller writes it (`audit_withdrawal`) only when
+it applies the held state, on success or failure. Pinned beside the other
+§812 tests: a retryable and a final failure under a taken claim leave the
+status, the other owner's state and the counter, merge the orphan, and make
+one adapter call; a due-date refusal still lands `failed`; a lost claim on a
+success writes no withdrawal row and the confirmation stands, while a success
+that keeps its claim writes it.
+
 ## 813. The ERP payment re-attempt reads the bill before its locks; `/retry-failed` decides its skips under run, payment and invoice locks (closes two §803 follow-ups)
 
 **Problem.** Two doors on the §803 order still did part of their work on the

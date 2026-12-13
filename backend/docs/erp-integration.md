@@ -2078,7 +2078,13 @@ reasoning).
   `payment_reconciliation` exception names it; an invoice deleted meanwhile
   gets only the audit row (`invoice_deleted: true`) and an error log. A
   `failed` invoice whose push may have posted (`possibly_posted`) cannot be
-  deleted (409 `invoice_delete_erp_possibly_posted`). Tests: `tests/test_erp_auto_send_sweep.py` (§812
+  deleted (409 `invoice_delete_erp_possibly_posted`). A failure returned after the
+  pre-call commit is written the same way: on a lost claim only the bill it
+  reported (or, with none named and no outright refusal, the outcome-unknown
+  flag) is merged in, with no transition, counter or retry; a failure before
+  that commit is the job's own and lands at `failed` as before. A confirmation
+  withdrawal (`invoice.erp_bill_confirmation_withdrawn`) is held with the
+  state and written only when the state is applied. Tests: `tests/test_erp_auto_send_sweep.py` (§812
   section), `tests/test_erp_lambda.py`.
 - **A hand-off that raises lands at `failed`.** When `dispatch_erp` raises after
   the `sending_to_erp` commit (an SQS send), `start_erp_send` moves the invoice
