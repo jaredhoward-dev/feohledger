@@ -423,10 +423,14 @@ async def _keep_erp_paid_report(
         # held, not why a record was refused: whatever the record now refuses
         # replaces its reason and sentence. It stays blocking.
         held = _held_for_read(row)
+        # The unconfirmed-figure hold blocks too, but says nothing about paying
+        # twice: refreshed into an older double-pay row, that row keeps its
+        # own refusal and sentence, the reason a person must decide (§816).
+        double_pay = new_blocking and erp_report.get("refusal_code") != ERP_PAID_AMOUNT_UNCONFIRMED
         row.erp_report = _merged_report(
-            row.erp_report, erp_report, keep_refusal=not new_blocking and not held
+            row.erp_report, erp_report, keep_refusal=not double_pay and not held
         )
-        if new_blocking or held:
+        if double_pay or held:
             _set_finding(row, finding)
         await _supersede(db, invoice, others)
         return False
@@ -910,13 +914,10 @@ async def retry_erp_reported_payments(
                 # own: one live row per invoice (`_keep_erp_paid_report`), so
                 # a live blocking row here, which the hold would refresh in
                 # place, is a person's (a double-pay refusal) and stays so.
-                # Nor under a dispatcher's `dispatch_engine_scope` (the
-                # PO-match refresh runs in extraction's): post-commit work runs
-                # inline there while the committing session still holds the
-                # scope's one connection, so the job would wait out the pool
-                # timeout (`erp_send.queue_auto_send`). The row is held for
-                # the one-click, which reads the bill again.
-                read_queued = len(live) == len(fresh) and not in_dispatch_scope()
+                # Under a dispatcher's `dispatch_engine_scope` (the PO-match
+                # refresh runs in extraction's) the job waits for the scope's
+                # exit (`_queue_held_figure_read`).
+                read_queued = len(live) == len(fresh)
                 await hold_unconfirmed_erp_payment(
                     db, invoice, org=org, facts=facts, read_pending=read_queued
                 )
@@ -1010,7 +1011,18 @@ def _figure_read_back(facts: dict) -> bool:
 
 
 def _queue_held_figure_read(db: AsyncSession, *, org: Organization, invoice_id: uuid.UUID) -> None:
-    """Queue :func:`record_held_unstated_figure` to run once ``db`` commits."""
+    """Queue :func:`record_held_unstated_figure` to run once ``db`` commits.
+
+    Under a dispatcher's ``dispatch_engine_scope`` post-commit work runs
+    inline while the committing session still holds the scope's one
+    connection, so the job's own session would wait out the pool timeout
+    (the case ``erp_send.schedule_auto_send`` refuses). There the commit
+    hands the job to the scope's exit instead
+    (``database.defer_to_dispatch_scope_exit``), when the dispatcher's
+    session has closed: still after the commit, still holding no lock, and
+    still dropped with a decision that rolls back.
+    """
+    from app.database import defer_to_dispatch_scope_exit
     from app.services.post_commit import enqueue_post_commit
 
     org_id = org.id
@@ -1018,7 +1030,17 @@ def _queue_held_figure_read(db: AsyncSession, *, org: Organization, invoice_id: 
     async def _job() -> None:
         await record_held_unstated_figure(organization_id=org_id, invoice_id=invoice_id)
 
-    enqueue_post_commit(db, _job, name="erp-paid-figure-read")
+    if not in_dispatch_scope():
+        enqueue_post_commit(db, _job, name="erp-paid-figure-read")
+        return
+
+    async def _defer() -> None:
+        if not defer_to_dispatch_scope_exit(_job):
+            # The scope ended before the commit (never, for a dispatcher's
+            # own session): the hold stays for the one-click record.
+            logger.warning("ERP-reported payment figure read not queued: invoice=%s", invoice_id)
+
+    enqueue_post_commit(db, _defer, name="erp-paid-figure-read-deferred")
 
 
 async def _read_held_figure_ahead(
@@ -1243,6 +1265,20 @@ class ReadBackFigure:
     parts: tuple[RailPart, ...] = ()
 
 
+async def _end_read_transaction(db: AsyncSession) -> None:
+    """End a transaction that has only read, keeping what it loaded.
+
+    A commit, not a rollback: a rollback expires every loaded instance, and an
+    expired attribute read later in async code is a lazy load that raises. The
+    callers' sessions are ``expire_on_commit=False``, so a commit keeps them.
+    A session holding an unflushed write is a caller bug: committing would
+    write it, so it is refused rather than ended.
+    """
+    if db.new or db.dirty or db.deleted:
+        raise RuntimeError("ERP figure read-back reached with unflushed writes")
+    await db.commit()
+
+
 async def read_back_unstated_figure(
     db: AsyncSession, *, invoice: Invoice, org: Organization, facts: dict
 ) -> ReadBackFigure:
@@ -1263,7 +1299,10 @@ async def read_back_unstated_figure(
     org-wide unreachable hold): the row's ERP must be the one connected now,
     the invoice must name its bill and the company it was posted to, and that
     company must be the connected one. Anything short of a bill paid wholly in
-    cash, read now, is ``amount`` None. Never writes.
+    cash, read now, is ``amount`` None. Never writes, and is never called
+    holding a lock: it ENDS the caller's transaction (a commit of a
+    transaction that has only read) before the credentials and the ERP are
+    reached, so the round trip holds no pooled connection either.
     """
     from app.services.erp_adapters.dispatcher import (
         resolve_adapter_key,
@@ -1298,6 +1337,9 @@ async def read_back_unstated_figure(
         or realm != connection_realm(erp_config)
     ):
         return unconfirmed
+    # Every database read is done: end the caller's transaction so no pooled
+    # connection waits on the credential unseal or the ERP (§816).
+    await _end_read_transaction(db)
     # The adapter reads with the stored credentials (`settings.erp` holds none
     # of them), as `_bill_to_read`'s does.
     adapter = _adapter_or_none(await _credentialed_erp(org) or {})

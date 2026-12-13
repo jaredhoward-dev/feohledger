@@ -2981,8 +2981,12 @@ stays open for a person but is never recorded.
   Anything else leaves the row blocking for a person, pointed at the
   one-click; a record the gates refuse names its own reason on that row. A
   decision that rolls back drops the hold and the read. Inside a dispatcher's
-  `dispatch_engine_scope` (the PO-match refresh in extraction) nothing is
-  queued: the row is held for the one-click.
+  `dispatch_engine_scope` (the PO-match refresh in extraction) the commit
+  hands the job to the scope's exit (`database.defer_to_dispatch_scope_exit`),
+  once the dispatcher's session has handed back the scope's one connection.
+  A live double-pay row the hold refreshes in place keeps its own refusal and
+  sentence, and is never read for. The read itself ends its read-only
+  transaction before the round trip, so no pooled connection waits on the ERP.
 - *In one click.* `POST /api/exceptions/{id}/record-erp-payment`
   `{method, reference, paid_on, amount?}` (`payment.record_external`) records
   the payment as a user record and resolves the row as the caller, in one
@@ -2991,7 +2995,11 @@ stays open for a person but is never recorded.
   leaves the row open and ships no audit row even in `lambda` audit mode. A blocking row (the double-pay
   refusals) is only recorded this way, because it refuses `record-outside` on
   itself; the caller then also needs the exception queue's role and must pass
-  its segregation rule. The recorder's segregation rule always applies.
+  its segregation rule. The recorder's segregation rule always applies. On a
+  row that states no figure, everything but the blocking row's clearing
+  segregation check (which needs the workflow instance) is checked unlocked
+  before the bill is read, so a refused caller costs no ERP round trip; the
+  full verdict runs again under the locks.
   `GET /api/exceptions` (and the detail) report the caller's verdict as
   `record_erp_payment_refusal`. The record books the figure the row states
   (`erp_report.amount` / `amount_currency`), and its kept breakdown

@@ -849,7 +849,11 @@ uploads under the AI providers' rate limits. It declares its loop-local engines
 once via `dispatch_engine_scope`; every `control_session_factory()` /
 `get_tenant_engine()` underneath then resolves to those instead of the globals,
 with no per-call-site change. Engines the scope creates itself are disposed on
-exit; ones passed in are the caller's to dispose.
+exit; ones passed in are the caller's to dispose. Post-commit work runs inline
+there while the committing session still holds the scope's one connection, so
+work that needs a session of its own is handed to the scope's exit
+(`database.defer_to_dispatch_scope_exit`, from a post-commit job), which runs it
+on the scope's engines after the dispatcher's sessions have closed.
 
 `control_session_factory` is therefore a **function**, not the
 `async_sessionmaker` it used to be — every call site already spelled it

@@ -206,6 +206,8 @@ def record_erp_payment_refusal(
     user: User,
     org_settings: dict | None,
     instance: WorkflowInstance | None = None,
+    *,
+    precheck: bool = False,
 ) -> dict | None:
     """What ``POST /{id}/record-erp-payment`` would answer ``user`` before it
     reaches the money gates — ``None`` to offer the action, else a coded
@@ -222,6 +224,12 @@ def record_erp_payment_refusal(
 
     The invoice-state gates (another blocker, a live payment or card, ...) are
     left to the record itself, whose coded refusal says which one bit.
+
+    ``precheck``: the endpoint's look before it reads the ERP, unlocked
+    (§816). It skips only the blocking row's clearing segregation check,
+    which needs the workflow instance (not loaded ahead of the lock), so it
+    never refuses what the full verdict would take; the full verdict runs
+    again under the locks.
     """
     from app.api.refusals import coded_refusal, role_not_permitted
     from app.services.exception_lifecycle import is_payment_blocking, refusal_message
@@ -240,8 +248,12 @@ def record_erp_payment_refusal(
     if is_payment_blocking(exc.exception_type):
         if not holds_any_role(user, EXCEPTION_DECIDE_ROLES):
             return role_not_permitted()
-        code = segregation_refusal(
-            exc, inv, user.id, action="resolve", org_settings=org_settings, instance=instance
+        code = (
+            None
+            if precheck
+            else segregation_refusal(
+                exc, inv, user.id, action="resolve", org_settings=org_settings, instance=instance
+            )
         )
         if code:
             return coded_refusal(code, refusal_message(code))
@@ -951,6 +963,18 @@ async def resolve_exception(
     }
 
 
+def _raise_record_refusal(verdict: dict | None) -> None:
+    """:func:`record_erp_payment_refusal`'s verdict as the endpoint's answer:
+    409 for a row that is not (or no longer) one to record, else 403."""
+    if verdict is None:
+        return
+    status_code = {
+        EXCEPTION_NOT_ERP_PAID_REPORT: http_status.HTTP_409_CONFLICT,
+        EXCEPTION_NOT_ACTIONABLE: http_status.HTTP_409_CONFLICT,
+    }.get(verdict.get("code"), http_status.HTTP_403_FORBIDDEN)
+    raise HTTPException(status_code=status_code, detail=verdict)
+
+
 @router.post("/{exception_id}/record-erp-payment")
 async def record_erp_payment(
     exception_id: uuid.UUID,
@@ -1015,13 +1039,29 @@ async def record_erp_payment(
     found = (await db.execute(scoped)).scalar_one_or_none()
     if found is None:
         raise HTTPException(status_code=404, detail="Exception not found")
-    # A row that states no figure (a QuickBooks row kept before §393): its
-    # bill is read NOW, before any lock below, so the ERP's latency holds no
-    # void, dispatch or card webhook on the invoice (§816). What was read is
-    # re-checked under the locks, and counts only for that row and bill.
-    read_ahead = await read_kept_figure_ahead(db, found, org=org)
+    found_invoice_id = found.invoice_id
+    read_ahead = None
+    if found_invoice_id is not None and not (found.erp_report or {}).get("amount"):
+        # A row that states no figure (a QuickBooks row kept before §393): its
+        # bill is read NOW, before any lock below, so the ERP's latency holds
+        # no void, dispatch or card webhook on the invoice (§816). A caller
+        # the endpoint would refuse anyway is refused first, unlocked, so a
+        # refusal never costs an ERP round trip; the full verdict runs again
+        # under the locks. The read ends this transaction before it calls
+        # out, so no pooled connection waits on the ERP either. What was read
+        # is re-checked under the locks, and counts only for that row and bill.
+        _raise_record_refusal(
+            record_erp_payment_refusal(
+                found,
+                await db.get(Invoice, found_invoice_id),
+                user,
+                org.settings,
+                precheck=True,
+            )
+        )
+        read_ahead = await read_kept_figure_ahead(db, found, org=org)
     invoice = None
-    if found.invoice_id is not None:
+    if found_invoice_id is not None:
         # The invoice's live payments, then the INVOICE, then the row: the
         # order every ERP writer (`apply_bill_report`, the webhook, the
         # re-attempt) takes them in, so a click racing a sweep tick waits
@@ -1029,8 +1069,8 @@ async def record_erp_payment(
         # dispatch and card webhook take them (§800, §803).
         locked = await lock_payments_then_invoices(
             db,
-            select(Invoice).where(Invoice.id == found.invoice_id),
-            [found.invoice_id],
+            select(Invoice).where(Invoice.id == found_invoice_id),
+            [found_invoice_id],
             live_only=True,
         )
         invoice = locked[0] if locked else None
@@ -1041,18 +1081,14 @@ async def record_erp_payment(
             scoped.with_for_update(of=APException).execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    if row is None or row.invoice_id != found.invoice_id:
+    if row is None or row.invoice_id != found_invoice_id:
         raise HTTPException(status_code=404, detail="Exception not found")
 
-    verdict = record_erp_payment_refusal(
-        row, invoice, user, org.settings, await workflow_instance_for(db, row, invoice)
+    _raise_record_refusal(
+        record_erp_payment_refusal(
+            row, invoice, user, org.settings, await workflow_instance_for(db, row, invoice)
+        )
     )
-    if verdict is not None:
-        status_code = {
-            EXCEPTION_NOT_ERP_PAID_REPORT: http_status.HTTP_409_CONFLICT,
-            EXCEPTION_NOT_ACTIONABLE: http_status.HTTP_409_CONFLICT,
-        }.get(verdict.get("code"), http_status.HTTP_403_FORBIDDEN)
-        raise HTTPException(status_code=status_code, detail=verdict)
 
     # The ERP stated the cash it paid (decisions §386, §393): that figure is the
     # one recorded, never FeohLedger's own, so a row kept for

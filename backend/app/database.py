@@ -1,4 +1,5 @@
-from collections.abc import AsyncGenerator, Mapping
+import logging
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
 
@@ -114,6 +115,11 @@ def control_session_factory() -> AsyncSession:
     return maker()
 
 
+_ambient_scope_exit_jobs: ContextVar[list[Callable[[], Awaitable[None]]] | None] = ContextVar(
+    "ambient_scope_exit_jobs", default=None
+)
+
+
 def in_dispatch_scope() -> bool:
     """True when running under a `dispatch_engine_scope`.
 
@@ -125,6 +131,36 @@ def in_dispatch_scope() -> bool:
     delivery sweep) should take it instead.
     """
     return _ambient_control_sessionmaker.get() is not None
+
+
+def defer_to_dispatch_scope_exit(factory: Callable[[], Awaitable[None]]) -> bool:
+    """Run ``factory`` when the current `dispatch_engine_scope` exits, still
+    inside it; False (nothing queued) outside a scope.
+
+    For work a dispatcher's job must not do inline, because the job's own
+    session still holds the scope's one connection: by the time the scope
+    exits, the dispatcher's sessions have closed (they are opened inside it),
+    so the work checks the connection out and runs on the scope's engines and
+    loop. Queue it from a post-commit job, so a rolled-back transaction never
+    queues it. Best-effort: a job that raises is logged by class name and the
+    rest still run.
+    """
+    jobs = _ambient_scope_exit_jobs.get()
+    if jobs is None:
+        return False
+    jobs.append(factory)
+    return True
+
+
+async def _run_scope_exit_jobs(jobs: list[Callable[[], Awaitable[None]]]) -> None:
+    while jobs:
+        factory = jobs.pop(0)
+        try:
+            await factory()
+        except Exception as exc:  # noqa: BLE001 — best-effort; class name only, no PII
+            logging.getLogger(__name__).warning(
+                "dispatch scope exit job failed: %s", exc.__class__.__name__
+            )
 
 
 @asynccontextmanager
@@ -147,9 +183,17 @@ async def dispatch_engine_scope(
     borrowed = set(pool)
     control_token = _ambient_control_sessionmaker.set(control_sessionmaker)
     tenant_token = _ambient_tenant_engines.set(pool)
+    exit_jobs: list[Callable[[], Awaitable[None]]] = []
+    exit_token = _ambient_scope_exit_jobs.set(exit_jobs)
     try:
         yield
     finally:
+        try:
+            # Still in the scope (its engines, its loop), after every session
+            # opened inside it has closed: see `defer_to_dispatch_scope_exit`.
+            await _run_scope_exit_jobs(exit_jobs)
+        finally:
+            _ambient_scope_exit_jobs.reset(exit_token)
         _ambient_control_sessionmaker.reset(control_token)
         _ambient_tenant_engines.reset(tenant_token)
         for name, engine in pool.items():
