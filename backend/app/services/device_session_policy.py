@@ -85,11 +85,27 @@ def device_session_policy(org_settings: object) -> DevicePolicy:
     return DevicePolicy(True, idle, absolute)
 
 
-def validate_policy(raw: object) -> dict:
+def _stored_limits(stored: object) -> dict:
+    """The limits a stored block sets, ``{}`` when it is absent or unreadable."""
+    try:
+        policy = DeviceSessionPolicy.model_validate(stored)
+    except ValidationError:
+        return {}
+    return policy.model_dump()
+
+
+def validate_policy(raw: object, stored: object = None) -> dict:
     """The stored form of a `security.device_sessions` block a PATCH sends, or
     `ValueError` naming what is wrong. Each limit is a whole number of days
     from 1 to the platform's own, so a workspace can shorten and never
-    lengthen."""
+    lengthen.
+
+    ``stored`` is the block already saved. A limit the PATCH sends back
+    unchanged that is now above the platform's (the operator lowered
+    `FEOH_DEVICE_SESSION_*_DAYS` after the save) is not a lengthening: it is
+    accepted and stored as the platform's, which is how it was already read
+    (`device_session_policy`). Without this, every Security save that resends
+    the block, an MFA toggle included, would be refused (decisions §818)."""
     try:
         policy = DeviceSessionPolicy.model_validate(raw)
     except ValidationError as exc:
@@ -97,14 +113,38 @@ def validate_policy(raw: object) -> dict:
         raise ValueError(
             "security.device_sessions has invalid fields: " + ", ".join(fields) + "."
         ) from None
+    previous = _stored_limits(stored)
+    out = policy.model_dump()
     for name, ceiling in (
         ("idle_days", settings.device_session_idle_days),
         ("absolute_days", settings.device_session_absolute_days),
     ):
-        value = getattr(policy, name)
-        if value is not None and value > ceiling:
-            raise ValueError(
-                f"security.device_sessions.{name} must be between 1 and {ceiling}: a "
-                "workspace can shorten the platform's limit, not lengthen it."
-            )
-    return policy.model_dump()
+        value = out[name]
+        if value is None or value <= ceiling:
+            continue
+        if previous.get(name) == value:
+            out[name] = int(ceiling)
+            continue
+        raise ValueError(
+            f"security.device_sessions.{name} must be between 1 and {ceiling}: a "
+            "workspace can shorten the platform's limit, not lengthen it."
+        )
+    return out
+
+
+def clamped_block(stored: object) -> object:
+    """``stored`` as the admin read shows it: a readable block's limits capped
+    at the platform's, so the Security panel shows (and resends) the limits in
+    force. An unreadable block is returned as it is."""
+    try:
+        policy = DeviceSessionPolicy.model_validate(stored)
+    except ValidationError:
+        return stored
+    out = policy.model_dump()
+    for name, ceiling in (
+        ("idle_days", settings.device_session_idle_days),
+        ("absolute_days", settings.device_session_absolute_days),
+    ):
+        if out[name] is not None and out[name] > ceiling:
+            out[name] = int(ceiling)
+    return out

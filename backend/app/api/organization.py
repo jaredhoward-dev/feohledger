@@ -174,10 +174,19 @@ def _org_response(org: Organization, *, is_admin: bool, plan: str) -> Organizati
         # panel can say how far (decisions §818). Never stored: a PATCH that
         # sends it back has it dropped (`_validate_security_patch`). A copy of
         # the block, so the live settings dict is never touched.
+        # The stored block is shown capped at those limits: a limit saved
+        # before the operator lowered the platform's is in force as the
+        # platform's, and the panel resends what it shows on every Security
+        # save (an MFA toggle included), so it must show a valid one.
         security = raw.get("security")
+        security = dict(security) if isinstance(security, dict) else {}
+        if "device_sessions" in security:
+            security["device_sessions"] = device_session_policy.clamped_block(
+                security["device_sessions"]
+            )
         raw = dict(raw)
         raw["security"] = {
-            **(security if isinstance(security, dict) else {}),
+            **security,
             DEVICE_SESSION_LIMITS_KEY: {
                 "idle_days": settings.device_session_idle_days,
                 "absolute_days": settings.device_session_absolute_days,
@@ -318,12 +327,14 @@ _COMPANY_FIELD_MESSAGES = {
 DEVICE_SESSION_LIMITS_KEY = "device_session_limits"
 
 
-def _validate_security_patch(incoming: dict) -> None:
+def _validate_security_patch(incoming: dict, stored_settings: object = None) -> None:
     """`settings.security`: an object, and its `device_sessions` block a valid
     policy (`services/device_session_policy.validate_policy`: on/off and a
     shorter idle and absolute limit, never a longer one, decisions §818),
     stored in its canonical form. A malformed block is refused here rather
-    than stored, since the sign-in reads one it cannot parse as "off"."""
+    than stored, since the sign-in reads one it cannot parse as "off". A limit
+    resent unchanged from ``stored_settings`` that the platform's has since
+    dropped below is stored as the platform's, not refused."""
     if "security" not in incoming:
         return
     security = incoming["security"]
@@ -333,7 +344,7 @@ def _validate_security_patch(incoming: dict) -> None:
     if "device_sessions" in security:
         try:
             security["device_sessions"] = device_session_policy.validate_policy(
-                security["device_sessions"]
+                security["device_sessions"], _device_sessions_block(stored_settings)
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
@@ -345,7 +356,7 @@ def _device_sessions_block(org_settings: object) -> object:
     return security.get("device_sessions") if isinstance(security, dict) else None
 
 
-def _validate_settings_patch(incoming: dict) -> None:
+def _validate_settings_patch(incoming: dict, stored_settings: object = None) -> None:
     """Reject the specific type-confusion holes a careless PATCH can sneak
     through for the well-known settings sub-keys this endpoint understands.
 
@@ -375,7 +386,7 @@ def _validate_settings_patch(incoming: dict) -> None:
     Raises `HTTPException(422)` naming the offending field; returns `None`
     when everything present is well-typed.
     """
-    _validate_security_patch(incoming)
+    _validate_security_patch(incoming, stored_settings)
     if "company" in incoming:
         _validate_company_patch(incoming)
 
@@ -585,7 +596,7 @@ async def update_organization(
                     ),
                 ) from None
             body.settings["payments"] = {**incoming_payments, "nacha": carried}
-        _validate_settings_patch(body.settings)
+        _validate_settings_patch(body.settings, org.settings)
         # Two single keys have their own audited writer
         # (`api/organization_controls`); carry them, refuse a change.
         guard_owned_keys(body.settings, org.settings)

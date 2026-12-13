@@ -44250,7 +44250,12 @@ Security beside the MFA requirement.
   keeps the platform's. A longer value is refused 422 at save
   (`services/device_session_policy.validate_policy`). A value stored before the
   operator lowered the platform limit is read as the platform's, so the
-  platform limit stays the ceiling whichever moved last.
+  platform limit stays the ceiling whichever moved last. The admin read shows
+  it capped the same way, and a save that resends the stored value unchanged
+  is accepted and stores the platform's: the Security panel resends the block
+  on every save, an MFA toggle included, so refusing it would lock the panel
+  until someone retyped a limit they never changed. Only a new value above
+  the platform's is refused.
 * **One audited writer.** Written only through `PATCH /api/organization`, under
   the org row lock it already takes; a change writes
   `organization.device_sessions_updated` with the policy before and after,

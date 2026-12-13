@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.services.device_session_policy import (
+    clamped_block,
     device_session_policy,
     validate_policy,
 )
@@ -93,6 +94,30 @@ def test_validate_policy_refuses_lengthening():
     with patch.object(settings, "device_session_absolute_days", 90):
         with pytest.raises(ValueError, match="absolute_days"):
             validate_policy({"absolute_days": 91})
+
+
+def test_a_stored_limit_above_a_lowered_platform_limit_is_kept_as_the_platform_s():
+    """The operator lowered the platform limit after the save: the same value
+    resent is not a lengthening, and is stored as the platform's. A new value
+    above it, or one above it that differs from the stored one, is refused."""
+    stored = {"enabled": True, "idle_days": 20, "absolute_days": 60}
+    with (
+        patch.object(settings, "device_session_idle_days", 10),
+        patch.object(settings, "device_session_absolute_days", 45),
+    ):
+        assert validate_policy(dict(stored), stored) == {
+            "enabled": True,
+            "idle_days": 10,
+            "absolute_days": 45,
+        }
+        with pytest.raises(ValueError, match="idle_days"):
+            validate_policy({**stored, "idle_days": 21}, stored)
+        with pytest.raises(ValueError, match="absolute_days"):
+            validate_policy({"enabled": True, "absolute_days": 60}, None)
+        # The read shows the stored block capped the same way.
+        assert clamped_block(stored) == {"enabled": True, "idle_days": 10, "absolute_days": 45}
+        # An unreadable block is shown as it is (and read as off).
+        assert clamped_block({"enabled": "no"}) == {"enabled": "no"}
 
 
 # ---------------------------------------------------------------------------
@@ -197,3 +222,59 @@ async def test_patch_of_the_policy_is_admin_only(realdb):
             json={"settings": {"security": {"device_sessions": {"enabled": False}}}},
         )
     assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_save_resending_a_limit_the_platform_has_since_lowered_succeeds(realdb):
+    """A policy saved at 20 idle days, then the operator lowers the platform's
+    to 10: the admin read shows 10, and a Security save that resends the block
+    unchanged (an MFA toggle) is a 200 storing 10, not a 422 (decisions §818)."""
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.patch(
+                "/api/organization",
+                json={
+                    "settings": {
+                        "security": {"device_sessions": {"enabled": True, "idle_days": 20}}
+                    }
+                },
+            )
+            assert resp.status_code == 200, resp.text
+        with patch.object(settings, "device_session_idle_days", 10):
+            async with realdb.client(key="a", role="admin") as c:
+                read = await c.get("/api/organization")
+                assert read.status_code == 200, read.text
+                shown = read.json()["settings"]["security"]["device_sessions"]
+                assert shown["idle_days"] == 10
+                # An older client resending the stored value itself.
+                resp = await c.patch(
+                    "/api/organization",
+                    json={
+                        "settings": {
+                            "security": {"device_sessions": {"enabled": True, "idle_days": 20}},
+                        }
+                    },
+                )
+                assert resp.status_code == 200, resp.text
+                assert resp.json()["settings"]["security"]["device_sessions"]["idle_days"] == 10
+                # A new value above the platform's is still refused.
+                resp = await c.patch(
+                    "/api/organization",
+                    json={
+                        "settings": {
+                            "security": {"device_sessions": {"enabled": True, "idle_days": 11}}
+                        }
+                    },
+                )
+                assert resp.status_code == 422, resp.text
+        from app.models.organization import Organization
+
+        async with realdb.control_sessionmaker()() as s:
+            org = (
+                await s.execute(
+                    select(Organization).where(Organization.id == realdb.info("a").org_id)
+                )
+            ).scalar_one()
+            assert org.settings["security"]["device_sessions"]["idle_days"] == 10
+    finally:
+        await _clear(realdb)
