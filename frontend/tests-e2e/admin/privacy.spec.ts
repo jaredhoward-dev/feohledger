@@ -350,6 +350,49 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		await expect(page.getByText('Waiting on open records')).toHaveCount(2);
 	});
 
+	test('links each listable hold to its list, filtered to the person (decisions §819)', async ({
+		page
+	}) => {
+		const note = page.locator('tbody tr', { hasText: SUBJECT }).getByTestId('erasure-deferred');
+		const invoices = note.getByTestId('erasure-deferred-show-open_invoices');
+		const runs = note.getByTestId('erasure-deferred-show-open_payment_runs');
+		await expect(invoices).toHaveText('Show these invoices');
+		await expect(invoices).toHaveAttribute('href', `/invoices?held_by=${SUBJECT}`);
+		await expect(runs).toHaveText('Show these payment runs');
+		await expect(runs).toHaveAttribute('href', `/payments?tab=runs&held_by=${SUBJECT}`);
+		// A deferral with no counts on record links nowhere.
+		const bare = page.locator('tbody tr', { hasText: THIRD }).getByTestId('erasure-deferred');
+		await expect(bare.locator('a[href*="held_by="]')).toHaveCount(0);
+
+		// Followed, the runs list asks the server for that person's runs and says
+		// so with its chip. The subject is not a person in this workspace, so the
+		// real server answers an empty list rather than every run.
+		const listed = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === '/api/payments/runs/' &&
+				new URL(r.url()).searchParams.get('held_by') === SUBJECT
+		);
+		await runs.click();
+		await expect(page).toHaveURL(new RegExp(`/payments\\?(.*&)?held_by=${SUBJECT}`));
+		const resp = await listed;
+		expect(resp.status()).toBe(200);
+		expect(((await resp.json()) as { items: unknown[] }).items).toEqual([]);
+		const chip = page.getByTestId('held-by-filter');
+		await expect(chip).toHaveText(/Holding a person's removal/);
+
+		// The chip clears the filter: the next read and the URL drop it.
+		const unfiltered = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === '/api/payments/runs/' &&
+				!new URL(r.url()).searchParams.has('held_by')
+		);
+		await chip.click();
+		expect((await unfiltered).status()).toBe(200);
+		await expect(page.getByTestId('held-by-filter')).toHaveCount(0);
+		await expect(page).not.toHaveURL(/held_by=/);
+		await expect(page).toHaveURL(/tab=runs/);
+	});
+
 	test('Try again opens the erasure for that account id; the id can be copied', async ({
 		page,
 		context
