@@ -1886,8 +1886,14 @@ the runbook, no acceptance record on signup).
       than the invoice body still at `decimal_places=2` (payments, credit memos,
       expenses, line items, POs, contracts, approve-with-corrections); and the
       fixed-cent quantizers in analytics, budgets, requisitions / punch-out,
-      the exception-agent resolvers, the fixed-currency e-invoice country
-      formats (FatturaPA, DIAN) and the ERP payloads. The flush hook still
+      the exception-agent resolvers and the ERP payloads. An outbound
+      e-invoice (UBL, CII, the national formats, the portal download, the
+      PEPPOL send) whose amounts carry fils is refused, not exported: EN 16931
+      allows two decimals on every document, VAT-breakdown and line net amount
+      (BR-DEC-*), whatever the currency, so a three-decimal amount has no
+      conformant form and rounding it would misstate the money; such an
+      invoice is settled outside the e-invoice channel until a standard or
+      CIUS admits three decimals. The flush hook still
       leaves a line item or payment whose parent is not in the session,
       `payment_runs.total_amount` and `card_rebates` at three places
       unrounded. **Durable fix:** widen the `(18, 2)` columns to `(21, 3)`,
