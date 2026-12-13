@@ -940,7 +940,8 @@ async def regenerate_invoice_summary(
 
 def _buyer_identity_from_org(org: Organization, entity_name: str | None = None):
     """Build the AccountingCustomerParty (buyer = us) identity from the org's
-    `settings["company"]` profile, with an optional entity-name override.
+    `settings["company"]` profile, named by `organizations.name` (§811) unless
+    an entity name overrides it.
 
     The company address is a single string in settings → split into lines by
     the mapper. PII (tax id, address) lives inside the generated document by
@@ -954,7 +955,8 @@ def _buyer_identity_from_org(org: Organization, entity_name: str | None = None):
         [line.strip() for line in address.splitlines() if line.strip()] if address else []
     )
     return BuyerIdentity(
-        name=entity_name or company.get("name") or org.name,
+        # The workspace's one name, never `settings.company.name` (§811).
+        name=entity_name or org.name,
         tax_id=company.get("tax_id"),
         address_lines=address_lines,
         city=company.get("city"),

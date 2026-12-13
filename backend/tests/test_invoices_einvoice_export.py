@@ -198,7 +198,7 @@ async def test_export_cii_tax_invalid_422_pii_free(realdb):
     await _set_company(
         realdb,
         "a",
-        {"name": "Our Co", "tax_id": "DE12", "country_code": "DE"},  # malformed DE VAT
+        {"tax_id": "DE12", "country_code": "DE"},  # malformed DE VAT
     )
     mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id
@@ -346,7 +346,7 @@ async def test_export_national_format_fatturapa(realdb):
     await _set_company(
         realdb,
         "a",
-        {"name": "Nostra SRL", "tax_id": "IT12345678901", "country_code": "IT"},
+        {"tax_id": "IT12345678901", "country_code": "IT"},
     )
     mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id
@@ -442,9 +442,7 @@ async def test_export_national_format_cfdi(realdb):
     emisor + receptor RFC, so set an MX vendor + MX company identity."""
     from lxml import etree
 
-    await _set_company(
-        realdb, "a", {"name": "Nuestra SA", "tax_id": "XAXX010101000", "country_code": "MX"}
-    )
+    await _set_company(realdb, "a", {"tax_id": "XAXX010101000", "country_code": "MX"})
     mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id
     inv_id = await _add_national_invoice(
@@ -526,7 +524,7 @@ async def test_export_tax_invalid_422_pii_free(realdb):
     await _set_company(
         realdb,
         "a",
-        {"name": "Our Co", "tax_id": "DE12", "country_code": "DE"},  # malformed DE VAT
+        {"tax_id": "DE12", "country_code": "DE"},  # malformed DE VAT
     )
     mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id

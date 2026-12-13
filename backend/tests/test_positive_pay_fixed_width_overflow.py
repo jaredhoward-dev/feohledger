@@ -613,7 +613,6 @@ async def _set_check_account(realdb, org_id, account=_GOOD_ACCOUNT):
     async with mk() as s:
         org = (await s.execute(select(Organization).where(Organization.id == org_id))).scalar_one()
         settings = dict(org.settings or {})
-        settings["company"] = {**(settings.get("company") or {}), "name": "Acme Corp"}
         settings["payments"] = {
             **(settings.get("payments") or {}),
             "check_account_number": account,
@@ -628,7 +627,6 @@ async def _clear_settings(realdb, org_id):
         org = (await s.execute(select(Organization).where(Organization.id == org_id))).scalar_one()
         settings = dict(org.settings or {})
         settings.pop("payments", None)
-        settings.pop("company", None)
         org.settings = settings
         await s.commit()
 

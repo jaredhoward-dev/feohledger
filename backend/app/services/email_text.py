@@ -61,12 +61,10 @@ def as_email_name(value: object, *, fallback: str = "") -> EmailName:
 
 
 def org_name_for_email(org: object, *, fallback: str = "your customer") -> EmailName:
-    """The name a workspace goes by in mail, filtered: the company name its
-    admins set in settings, else the workspace's own name."""
-    settings = getattr(org, "settings", None) or {}
-    company = settings.get("company") if isinstance(settings, dict) else None
-    raw = (company or {}).get("name") if isinstance(company, dict) else None
-    return name_for_email(raw or getattr(org, "name", ""), fallback=fallback)
+    """The name a workspace goes by in mail, filtered: ``organizations.name``,
+    the one name every surface shows. A ``settings.company.name`` stored
+    before §811 is never read (decisions §811)."""
+    return name_for_email(getattr(org, "name", ""), fallback=fallback)
 
 
 def workspace_label_for_email(name: object, base_url: str | None) -> EmailName:

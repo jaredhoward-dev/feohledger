@@ -211,15 +211,18 @@ def test_the_workspace_label_carries_the_address_nobody_but_us_chose():
     _clean(label.replace("(acme.example)", ""))
 
 
-def test_org_name_for_email_prefers_the_company_name_and_filters_it():
-    org = SimpleNamespace(name="acme", settings={"company": {"name": HOSTILE}})
-    _clean(org_name_for_email(org))
+def test_org_name_for_email_reads_the_workspace_name_only_and_filters_it():
+    _clean(org_name_for_email(SimpleNamespace(name=HOSTILE, settings=None)))
+    # A `settings.company.name` stored before §811 is never read: the mail
+    # names the workspace by the one name every other surface shows.
+    legacy = SimpleNamespace(name="Acme Ltd", settings={"company": {"name": "Other Co"}})
+    assert org_name_for_email(legacy) == "Acme Ltd"
     assert org_name_for_email(SimpleNamespace(name="Acme Ltd", settings=None)) == "Acme Ltd"
     assert org_name_for_email(SimpleNamespace(name="", settings={})) == "your customer"
 
 
 def _hostile_org():
-    return SimpleNamespace(name=HOSTILE, slug="acme", settings={"company": {"name": HOSTILE}})
+    return SimpleNamespace(name=HOSTILE, slug="acme", settings={})
 
 
 def test_the_supplier_portal_invitation_and_reset_notice_filter_and_address_the_name():
@@ -378,7 +381,7 @@ async def test_the_supplier_chat_mail_filters_and_addresses_the_customer_name(mo
         id="o",
         name=HOSTILE,
         slug="acme",
-        settings={"company": {"name": HOSTILE}, "base_url": "https://acme.app.test"},
+        settings={"base_url": "https://acme.app.test"},
     )
     monkeypatch.setattr(supplier_chat, "tenant_base_url", lambda *_: "https://acme.app.test")
     await supplier_chat.notify_supplier_of_ap_message(

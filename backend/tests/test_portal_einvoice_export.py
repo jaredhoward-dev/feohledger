@@ -92,7 +92,7 @@ def _scoped_db_returning(invoice):
 
 
 def _ctrl_db_returning_org():
-    org = SimpleNamespace(name="Our Co", settings={"company": {"name": "Our Co"}})
+    org = SimpleNamespace(name="Our Co", settings={"company": {}})
     org_result = MagicMock()
     org_result.scalar_one_or_none = MagicMock(return_value=org)
     ctrl = AsyncMock()

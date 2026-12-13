@@ -535,7 +535,8 @@ async def download_vendor_1099(
         full_tax_id=vendor.tax_id,
         tax_year=year,
         form_type=form_type,
-        payer_name=company.get("name") or org.name,
+        # The workspace's one name, never `settings.company.name` (§811).
+        payer_name=org.name,
         payer_tax_id=company.get("tax_id"),
         payer_address=company.get("address"),
         recipient_address=vendor.address,

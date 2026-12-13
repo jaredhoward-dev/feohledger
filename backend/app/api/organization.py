@@ -670,6 +670,22 @@ async def update_organization(
                     "conflicts, and audited."
                 ),
             )
+        # A workspace has one name, `organizations.name`, written through the
+        # top-level `name` above under the stored-name rule (decisions §809).
+        # `settings.company` is the rest of the company profile and no screen
+        # sends a name in it; one stored there was a second, unchecked name the
+        # mails used to prefer. Refused, like every key with another writer,
+        # rather than dropped: a 200 that silently did not store what was sent
+        # would leave the caller believing the name changed (decisions §811).
+        incoming_company = body.settings.get("company")
+        if isinstance(incoming_company, dict) and "name" in incoming_company:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "company.name is not a setting: the workspace's name is the "
+                    "top-level `name` of this request."
+                ),
+            )
 
         # "Require MFA for all users" is a per-org toggle, but MFA itself only
         # runs when the platform master switch (`FEOH_MFA_ENABLED`) is on —

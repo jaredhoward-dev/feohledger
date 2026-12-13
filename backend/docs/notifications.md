@@ -552,8 +552,9 @@ the supplier-portal invitation, reset notice and forgot-password mail
 walks every mail-building module and fails on a workspace-name variable
 (`org_name`, `company_name`, ...) printed without first being bound from the
 filter, or on `org.name` printed directly. `org_name_for_email(org)` reads the name
-a workspace goes by in mail (its settings' company name, else its own) already
-filtered. **A reader outside the workspace also gets its address:** the supplier
+a workspace goes by in mail, `organizations.name` and nothing else (a
+`settings.company.name` is never read, and the settings PATCH refuses one,
+decisions §811), already filtered. **A reader outside the workspace also gets its address:** the supplier
 mails print `workspace_label_for_email(name, base_url)`, `Acme
 (acme.example.com)`, since the host is the part nobody but FeohLedger chose; the
 workspace-lookup mail already pairs every name with its sign-in link. Stored
