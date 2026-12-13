@@ -849,6 +849,7 @@ deletes its memberships, and deleting a membership deletes its role grants.
 - **Login**: `POST /api/auth/login` with email + password
 - **Token lifetime**: 30 minutes of inactivity (`FEOH_ACCESS_TOKEN_EXPIRE_MINUTES`); an active session renews, up to 12 hours after sign-in (`FEOH_SESSION_ABSOLUTE_MAX_MINUTES`) — `docs/authentication.md` § Session renewal
 - **Token revocation**: Redis-backed blocklist (tokens are blocklisted on logout)
+- **Phone device session**: the mobile app stays signed in for weeks on a device credential; an admin can turn it off for the workspace or shorten its limits in Organization → Security — `docs/authentication.md` § The phone's device session (decisions §818)
 - **Password hashing**: Bcrypt
 
 ## Users managed by an IdP (SCIM)
