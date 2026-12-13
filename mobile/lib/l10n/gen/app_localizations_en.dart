@@ -4263,6 +4263,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'The ERP holds bill $erpRef for this invoice, posted by a push that no longer owned it, so a second bill may exist there. Check the ERP for a duplicate before paying or retrying — this invoice is blocked from a new payment run until this is resolved.';
+  }
+
+  @override
   String exceptionDescriptionCardSettlementRefused(String lastFour) {
     return 'A settlement on the card ending $lastFour was refused because it stated no usable amount, so money may have moved on the card without being recorded. Check the charge with the card provider — the card cannot be cancelled and this invoice is blocked from a new payment run until this is resolved.';
   }

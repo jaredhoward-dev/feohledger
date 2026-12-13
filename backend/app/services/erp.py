@@ -1082,18 +1082,18 @@ async def _record_post_after_lost_claim(
     )
     if not already_recorded:
         from app.services.exception_service import create_exception
+        from app.services.invoice_warning_catalog import exception_finding
 
+        finding = exception_finding("erp_posted_after_lost_claim", erpRef=str(erp_ref))
         await create_exception(
             db,
             exception_type=LOST_CLAIM_EXCEPTION_TYPE,
             severity="error",
             invoice=invoice,
             organization_id=invoice.organization_id,
-            description=(
-                f"The ERP holds bill {erp_ref} for this invoice, posted by a push that "
-                "no longer owned it. Check the ERP for a second bill before paying or "
-                "retrying."
-            ),
+            description=finding["message"],
+            description_code=finding.get("code"),
+            description_params=finding.get("params"),
             raised_by_user_id=None,
         )
     await db.commit()

@@ -4296,6 +4296,11 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'L\'ERP contient la facture $erpRef pour cette facture, envoyée par une transmission qui n\'en était plus responsable : une seconde facture peut donc y exister. Vérifiez l\'ERP pour détecter un doublon avant de payer ou de réessayer — cette facture est exclue de toute nouvelle campagne de paiement jusqu\'à résolution.';
+  }
+
+  @override
   String exceptionDescriptionCardSettlementRefused(String lastFour) {
     return 'Un règlement sur la carte se terminant par $lastFour a été refusé car il n’indiquait aucun montant exploitable ; de l’argent a donc pu être débité sur la carte sans être enregistré. Vérifiez le débit auprès du fournisseur de la carte : la carte ne peut pas être annulée et cette facture est exclue des nouveaux lots de paiement jusqu’à résolution.';
   }

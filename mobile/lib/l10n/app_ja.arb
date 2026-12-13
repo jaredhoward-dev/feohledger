@@ -1158,6 +1158,7 @@
   "exceptionDescriptionPaymentCompletedAfterVoid": "支払い {paymentId} は、ここで取り消しまたはキャンセルされた後に決済代行会社で決済されたため、この請求書は二重に支払われた可能性があります。決済代行会社でその決済を確認し、この請求書の他の支払いと照合して重複分を回収してください。解決するまで、この請求書は新しい支払実行の対象外です。",
   "exceptionDescriptionPaymentCompletedAfterFailure": "支払い {paymentId} は、ここで失敗として記録された後に決済代行会社で決済されたため、この請求書は二重に支払われた可能性があります。決済代行会社でその決済を確認し、この請求書の他の支払いと照合して重複分を回収してください。解決するまで、この請求書は新しい支払実行の対象外です。",
   "exceptionDescriptionCardSettledAfterCancel": "末尾 {lastFour} のカードが取消後に請求されたため、この請求書は二重に支払われた可能性があります。カード発行会社でその請求を確認し、この請求書の他の支払いと照合して重複分を回収してください。解決するまで、この請求書は新しい支払実行の対象外です。",
+  "exceptionDescriptionErpPostedAfterLostClaim": "ERP にはこの請求書の伝票 {erpRef} があり、すでに担当ではなくなった送信によって登録されたため、ERP に二重の伝票が存在する可能性があります。支払いや再試行の前に ERP で重複を確認してください。解決するまで、この請求書は新しい支払実行の対象になりません。",
   "exceptionDescriptionCardSettlementRefused": "末尾 {lastFour} のカードの決済は有効な金額がなかったため拒否されました。記録されないままカードで資金が動いた可能性があります。カード発行会社でその請求を確認してください。解決するまで、このカードは取消できず、この請求書は新しい支払実行の対象外です。",
   "exceptionDescriptionCardClearingRefused": "末尾 {lastFour} のカードへの追加請求が記録されていないため、この請求書への支払額は表示より多い可能性があります。カード発行会社でその請求を確認し、差額を記録してください。解決するまで、この請求書は新しい支払実行の対象外です。",
   "exceptionDescriptionSettlementCurrencyMismatch": "決済通貨の不一致: 決済代行会社の報告は {settledAmount} {settledCurrency} ですが、この支払いの承認額は {authorizedAmount} {authorizedCurrency} です。承認されていない通貨で資金が移動しました。この請求書を解放する前に決済代行会社と照合してください。",

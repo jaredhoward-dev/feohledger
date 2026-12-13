@@ -4281,6 +4281,11 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'Das ERP enthält die Rechnung $erpRef zu dieser Rechnung, gebucht von einer Übertragung, die ihr nicht mehr gehörte, daher kann dort eine zweite Rechnung existieren. Prüfen Sie das ERP vor dem Bezahlen oder einem erneuten Versuch auf ein Duplikat – diese Rechnung ist für einen neuen Zahlungslauf gesperrt, bis dies geklärt ist.';
+  }
+
+  @override
   String exceptionDescriptionCardSettlementRefused(String lastFour) {
     return 'Eine Abrechnung der Karte mit der Endung $lastFour wurde abgelehnt, weil sie keinen verwertbaren Betrag enthielt; auf der Karte kann also Geld geflossen sein, ohne erfasst zu werden. Prüfen Sie die Belastung beim Kartenanbieter – die Karte kann nicht storniert werden, und diese Rechnung ist bis zur Klärung für neue Zahlungsläufe gesperrt.';
   }

@@ -4093,6 +4093,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'ERP にはこの請求書の伝票 $erpRef があり、すでに担当ではなくなった送信によって登録されたため、ERP に二重の伝票が存在する可能性があります。支払いや再試行の前に ERP で重複を確認してください。解決するまで、この請求書は新しい支払実行の対象になりません。';
+  }
+
+  @override
   String exceptionDescriptionCardSettlementRefused(String lastFour) {
     return '末尾 $lastFour のカードの決済は有効な金額がなかったため拒否されました。記録されないままカードで資金が動いた可能性があります。カード発行会社でその請求を確認してください。解決するまで、このカードは取消できず、この請求書は新しい支払実行の対象外です。';
   }

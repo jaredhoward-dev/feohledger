@@ -6140,6 +6140,12 @@ abstract class AppLocalizations {
   /// **'The card ending {lastFour} was charged after it was cancelled, so this invoice may have been paid twice. Check the charge with the card provider and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.'**
   String exceptionDescriptionCardSettledAfterCancel(String lastFour);
 
+  /// No description provided for @exceptionDescriptionErpPostedAfterLostClaim.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP holds bill {erpRef} for this invoice, posted by a push that no longer owned it, so a second bill may exist there. Check the ERP for a duplicate before paying or retrying — this invoice is blocked from a new payment run until this is resolved.'**
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef);
+
   /// No description provided for @exceptionDescriptionCardSettlementRefused.
   ///
   /// In en, this message translates to:

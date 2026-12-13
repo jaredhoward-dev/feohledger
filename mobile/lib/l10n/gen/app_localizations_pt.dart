@@ -4287,6 +4287,11 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'O ERP tem a fatura $erpRef desta fatura, lançada por um envio que já não era o responsável, por isso pode existir uma segunda fatura lá. Verifique se há duplicado no ERP antes de pagar ou tentar novamente — esta fatura fica bloqueada para uma nova execução de pagamentos até isto ser resolvido.';
+  }
+
+  @override
   String exceptionDescriptionCardSettlementRefused(String lastFour) {
     return 'Uma liquidação do cartão com final $lastFour foi recusada por não informar um valor utilizável, então pode ter havido movimentação de dinheiro no cartão sem registro. Confira a cobrança com o provedor do cartão — o cartão não pode ser cancelado e esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
   }
@@ -10209,6 +10214,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String exceptionDescriptionCardSettledAfterCancel(String lastFour) {
     return 'O cartão com final $lastFour foi cobrado depois de cancelado, então esta fatura pode ter sido paga duas vezes. Confira a cobrança com o provedor do cartão e os outros pagamentos desta fatura e recupere o valor duplicado — esta fatura fica bloqueada para novos lotes de pagamento até que isso seja resolvido.';
+  }
+
+  @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'O ERP tem a fatura $erpRef desta fatura, lançada por um envio que não era mais o responsável, então pode existir uma segunda fatura lá. Verifique se há duplicidade no ERP antes de pagar ou tentar de novo — esta fatura fica bloqueada para uma nova execução de pagamentos até que isso seja resolvido.';
   }
 
   @override

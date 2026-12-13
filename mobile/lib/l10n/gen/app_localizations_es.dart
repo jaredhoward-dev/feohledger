@@ -4287,6 +4287,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'El ERP tiene la factura $erpRef de esta factura, registrada por un envío que ya no le correspondía, así que puede existir una segunda factura allí. Revise el ERP en busca de un duplicado antes de pagar o reintentar: esta factura queda bloqueada para una nueva ejecución de pagos hasta que se resuelva.';
+  }
+
+  @override
   String exceptionDescriptionCardSettlementRefused(String lastFour) {
     return 'Se rechazó una liquidación de la tarjeta terminada en $lastFour porque no indicaba un importe utilizable, así que puede haberse movido dinero en la tarjeta sin registrarse. Revise el cargo con el proveedor de la tarjeta: la tarjeta no se puede cancelar y esta factura queda bloqueada para nuevas ejecuciones de pago hasta resolverlo.';
   }

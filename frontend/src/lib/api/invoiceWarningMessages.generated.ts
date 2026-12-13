@@ -390,6 +390,8 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.payment_completed_after_failure': 'exceptions.description.paymentCompletedAfterFailure',
 	// The card ending {lastFour} was charged after it was cancelled, so this invoice may have been paid twice. Check the charge with the card provider and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.
 	'exception.card_settled_after_cancel': 'exceptions.description.cardSettledAfterCancel',
+	// The ERP holds bill {erpRef} for this invoice, posted by a push that no longer owned it, so a second bill may exist there. Check the ERP for a duplicate before paying or retrying — this invoice is blocked from a new payment run until this is resolved.
+	'exception.erp_posted_after_lost_claim': 'exceptions.description.erpPostedAfterLostClaim',
 	// A settlement on the card ending {lastFour} was refused because it stated no usable amount, so money may have moved on the card without being recorded. Check the charge with the card provider — the card cannot be cancelled and this invoice is blocked from a new payment run until this is resolved.
 	'exception.card_settlement_refused': 'exceptions.description.cardSettlementRefused',
 	// A further charge on the card ending {lastFour} was not recorded, so the amount paid on this invoice may be more than shown. Check the charge with the card provider and record any difference — this invoice is blocked from a new payment run until this is resolved.
@@ -591,6 +593,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.payment_completed_after_void': { paymentId: 'text' },
 	'exception.payment_completed_after_failure': { paymentId: 'text' },
 	'exception.card_settled_after_cancel': { lastFour: 'text' },
+	'exception.erp_posted_after_lost_claim': { erpRef: 'text' },
 	'exception.card_settlement_refused': { lastFour: 'text' },
 	'exception.card_clearing_refused': { lastFour: 'text' },
 	'exception.settlement_currency_mismatch': { settledAmount: 'number', settledCurrency: 'text', authorizedAmount: 'number', authorizedCurrency: 'text' },
