@@ -835,3 +835,169 @@ async def test_locking_every_payment_first_leaves_the_refusal_unchanged(realdb):
             .all()
         )
     assert statuses == ["pending", "voided"]
+
+
+# ---------------------------------------------------------------------------
+# An open or escalated payment-blocking exception is a record a person must
+# still reconcile: a card that cleared after its cancel (§549), the hold a void
+# of a settled payment leaves (§646). Its void put the invoice back to
+# `approved`, so it was deletable, and the cascade deleted the flag with it.
+# Both doors now refuse (decisions §810).
+# ---------------------------------------------------------------------------
+
+
+async def _with_exception(mk, org_id, invoice_id: str, exception_type: str, status: str):
+    from app.models.exception import Exception as APException
+
+    async with mk() as s:
+        row = APException(
+            organization_id=org_id,
+            invoice_id=uuid.UUID(invoice_id),
+            exception_type=exception_type,
+            severity="error",
+            description="Card cleared after it was cancelled.",
+            status=status,
+        )
+        s.add(row)
+        await s.commit()
+        return row.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["open", "escalated"])
+async def test_delete_refuses_while_a_payment_blocking_exception_is_unresolved(realdb, status):
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    inv_id = await _seed_invoice(mk, org_id, number=f"DEL-OPEN-EXC-{status}")
+    await _with_exception(mk, org_id, inv_id, "payment_reconciliation", status)
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.delete(f"/api/invoices/{inv_id}")
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "invoice_delete_open_exception"
+    assert detail["params"] == {"exception_type": "payment_reconciliation"}
+    assert await _still_there(mk, inv_id)
+    assert await _deletion_rows(mk, inv_id) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exception_type", "status"),
+    [
+        ("payment_reconciliation", "resolved"),
+        ("payment_reconciliation", "dismissed"),
+        ("missing_data", "open"),
+    ],
+)
+async def test_delete_goes_through_past_a_cleared_or_non_blocking_exception(
+    realdb, exception_type, status
+):
+    """A cleared flag, or one that never blocked a payment, is not held: the
+    refusal is the payment gate's own predicate, nothing wider."""
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    inv_id = await _seed_invoice(mk, org_id, number=f"DEL-EXC-{exception_type}-{status}")
+    await _with_exception(mk, org_id, inv_id, exception_type, status)
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.delete(f"/api/invoices/{inv_id}")
+    assert resp.status_code == 204, resp.text
+    assert not await _still_there(mk, inv_id)
+
+
+@pytest.mark.asyncio
+async def test_bulk_delete_skips_an_invoice_with_an_open_payment_blocking_exception(realdb):
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    flagged = await _seed_invoice(mk, org_id, number="DEL-OPEN-EXC-B1")
+    free = await _seed_invoice(mk, org_id, number="DEL-OPEN-EXC-B2")
+    exc_id = await _with_exception(mk, org_id, flagged, "payment_reconciliation", "open")
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.post("/api/invoices/bulk/delete", json={"ids": [flagged, free]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"deleted": 1, "skipped": [flagged]}
+    assert await _still_there(mk, flagged)
+    assert not await _still_there(mk, free)
+    from app.models.exception import Exception as APException
+
+    async with mk() as s:
+        assert await s.get(APException, exc_id) is not None
+
+
+@pytest.mark.asyncio
+async def test_a_live_claim_is_named_before_an_open_exception(realdb):
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    inv_id = await _seed_invoice(mk, org_id, number="DEL-CLAIM-AND-EXC")
+    await _with_card(mk, org_id, inv_id, "active")
+    await _with_exception(mk, org_id, inv_id, "fraud_flag", "open")
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.delete(f"/api/invoices/{inv_id}")
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "invoice_delete_claimed"
+
+
+# ---------------------------------------------------------------------------
+# The detached card is named in the delete's own audit row (§810): the card
+# outlives the invoice, so the trail must say which delete left it invoice-less.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_delete_audit_names_the_cards_it_detaches(realdb):
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    inv_id = await _seed_invoice(mk, org_id, number="DEL-AUDIT-CARDS")
+    card_id = await _with_card(mk, org_id, inv_id, "cancelled")
+    async with mk() as s:
+        card = await s.get(VirtualCard, card_id)
+        card.last_four = "4242"
+        await s.commit()
+    plain = await _seed_invoice(mk, org_id, number="DEL-AUDIT-NO-CARDS")
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        assert (await c.delete(f"/api/invoices/{inv_id}")).status_code == 204
+        resp = await c.post("/api/invoices/bulk/delete", json={"ids": [plain]})
+        assert resp.json() == {"deleted": 1, "skipped": []}
+
+    (row,) = await _deletion_rows(mk, inv_id)
+    assert row.details["detached_cards"] == [{"id": str(card_id), "last_four": "4242"}]
+    (bulk_row,) = await _deletion_rows(mk, plain)
+    assert bulk_row.details["detached_cards"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_card_list_names_a_detached_cards_vendor(realdb):
+    """A detached card has no invoice to carry the payee's name; the list reads
+    it from the card's own vendor (§810)."""
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    inv_id = await _seed_invoice(mk, org_id, number="DEL-CARD-VENDOR")
+    async with mk() as s:
+        vendor = Vendor(name=f"Detached Payee {uuid.uuid4().hex[:6]}", organization_id=org_id)
+        s.add(vendor)
+        await s.flush()
+        card = VirtualCard(
+            organization_id=org_id,
+            invoice_id=uuid.UUID(inv_id),
+            vendor_id=vendor.id,
+            card_provider="mock",
+            provider_card_id=f"card_{uuid.uuid4().hex[:8]}",
+            amount_limit=Decimal("500.00"),
+            status="cancelled",
+        )
+        s.add(card)
+        await s.commit()
+        card_id, vendor_name = card.id, vendor.name
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        assert (await c.delete(f"/api/invoices/{inv_id}")).status_code == 204
+        resp = await c.get("/api/cards", params={"status": "cancelled", "page_size": 100})
+    assert resp.status_code == 200, resp.text
+    (item,) = [i for i in resp.json()["items"] if i["id"] == str(card_id)]
+    assert item["invoice_id"] is None
+    assert item["deleted_invoice_id"] == inv_id
+    assert item["vendor_name"] == vendor_name

@@ -1434,8 +1434,23 @@ the detached card writes `card.settled_after_cancel` (`invoice_id` null,
 **no invoice** (`exceptions.invoice_id` NULL), carrying `virtual_card_id` and
 `deleted_invoice_id` in `erp_report`, deduped by kind and card. It blocks no
 run, as there is no invoice left to pay; it is the record a person reconciles.
-`GET /api/cards` returns such a card with `invoice_id: null` and its
-`deleted_invoice_id`.
+It is stamped `raised_by_user_id` = the card's `invoice_deleted_by_id`, so the
+person whose delete left it without an invoice cannot resolve or dismiss it
+(403 `segregation_raiser`). `GET /api/cards` returns such a card with
+`invoice_id: null`, its `deleted_invoice_id` and the payee's `vendor_name`,
+read from the card's own `vendor_id`. The delete's `invoice.deleted` audit row
+lists the cards it detached (`detached_cards`: `id` and `last_four`).
+
+The delete keeps its hands off a flag that is still open, though: while an
+open or escalated payment-blocking exception (`payment_gates.
+PAYMENT_BLOCKING_EXCEPTION_TYPES`, the run gate's own predicate) is on the
+invoice, both delete doors refuse it (409 `invoice_delete_open_exception`,
+`params.exception_type`; bulk delete skips the row). That covers a
+`card_settled_after_cancel` flag a clearing opened while the invoice still
+existed and the §646 hold a void of a settled payment leaves; the cascade
+would otherwise delete them with the invoice. A clearing queued behind the
+delete's payment lock waits for the delete to commit and then opens the
+invoice-less flag above (`tests/test_card_lock_order.py`).
 
 **Provider event names** (checked 2026-11-25):
 

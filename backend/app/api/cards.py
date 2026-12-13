@@ -628,10 +628,14 @@ async def list_cards(
     # The minting payment's status rides along (many-to-one, so the outer join
     # adds no rows) for the row's `cancel_refusal` — the same rule the cancel
     # endpoint applies (`card_issuance.card_cancel_refusal`).
+    # A card detached from its deleted invoice (§810) has no invoice to name
+    # its payee, so the vendor rides along by the card's own `vendor_id` (also
+    # many-to-one); `_card_response` prefers the invoice's name when there is one.
     query = apply_entity_scope(
-        select(VirtualCard, Invoice, Payment.status)
+        select(VirtualCard, Invoice, Payment.status, Vendor)
         .outerjoin(Invoice, VirtualCard.invoice_id == Invoice.id)
-        .outerjoin(Payment, VirtualCard.payment_id == Payment.id),
+        .outerjoin(Payment, VirtualCard.payment_id == Payment.id)
+        .outerjoin(Vendor, VirtualCard.vendor_id == Vendor.id),
         VirtualCard,
         entity_id,
     )
@@ -650,7 +654,9 @@ async def list_cards(
     rows = result.all()
 
     return CardListResponse(
-        items=[_card_response(card, inv, payment_status=ps) for card, inv, ps in rows],
+        items=[
+            _card_response(card, inv, vendor, payment_status=ps) for card, inv, ps, vendor in rows
+        ],
         total=int(total),
         page=pagination.page,
         page_size=pagination.page_size,
@@ -1685,8 +1691,12 @@ async def _open_detached_card_flag(
         organization_id=card.organization_id,
         invoice_id=None,
         entity_id=card.entity_id,
-        # Raised from what the card processor reported, not by a person.
-        raised_by_user_id=None,
+        # Raised from what the card processor reported, but the reason no
+        # invoice is left to carry it is whoever deleted that invoice: their
+        # own act, so they may not be the one to clear the only record of the
+        # money that moved after it (the raiser axis of
+        # `exception_lifecycle.segregation_refusal`, §169, §810).
+        raised_by_user_id=card.invoice_deleted_by_id,
         erp_report={
             "kind": kind,
             "virtual_card_id": card_id,

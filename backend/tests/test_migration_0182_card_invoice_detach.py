@@ -86,6 +86,20 @@ def test_the_revision_and_the_model_agree():
     assert str(model_check.sqltext) == mig.CHECK
 
 
+def test_the_revision_is_squawk_shaped():
+    """The CHECK is added NOT VALID and then validated, and each deliberate
+    exception names its rule on the first line of its statement, the
+    convention `scripts/check_migrations.py` lints under (database.md §
+    Migration safety checks). `_shape` below reads `pg_get_constraintdef`,
+    which says NOT VALID on an unvalidated constraint, so the realdb test pins
+    that the VALIDATE really ran."""
+    src = REVISION.read_text()
+    assert ") NOT VALID" in src
+    assert "VALIDATE CONSTRAINT {CONSTRAINT}" in src
+    assert '"-- squawk-ignore ban-drop-not-null\\n"\n' in src
+    assert '"-- squawk-ignore constraint-missing-not-valid\\n"\n' in src
+
+
 @pytest.mark.asyncio
 async def test_0182_shapes_a_tenant_and_reverses(realdb):
     from app.database import _make_tenant_url
@@ -96,7 +110,7 @@ async def test_0182_shapes_a_tenant_and_reverses(realdb):
         fresh = await _shape(engine)  # create_all built it
         assert fresh["invoice_id_nullable"] == "YES"
         assert fresh["columns"] == sorted(COLUMNS)
-        assert fresh["check"] is not None
+        assert fresh["check"] is not None and "NOT VALID" not in fresh["check"]
 
         await _run(engine, mig.downgrade)
         down = await _shape(engine)

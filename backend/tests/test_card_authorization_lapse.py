@@ -549,12 +549,30 @@ async def test_a_clearing_after_the_invoice_was_deleted_is_still_flagged(realdb,
         )
     (flag,) = flags
     assert flag.invoice_id is None and flag.status == "open"
-    assert flag.raised_by_user_id is None
+    # Stamped with the deleter: their delete is why no invoice carries the
+    # clearing, so they may not be the one to clear it (§810).
+    deleter = realdb.info(TENANT).users["admin"]
+    assert card.invoice_deleted_by_id == deleter
+    assert flag.raised_by_user_id == deleter
     assert flag.description_code == "exception.card_settled_after_cancel"
     assert flag.erp_report["kind"] == "card_settled_after_cancel"
     assert flag.erp_report["deleted_invoice_id"] == str(invoice_id)
     assert flag.erp_report["settled_amount"] == "100.00"
     assert token not in json.dumps(flag.erp_report)
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        self_clear = await c.post(
+            f"/api/exceptions/{flag.id}/resolve",
+            json={"action": "resolve", "resolution": "Nothing to see."},
+        )
+    assert self_clear.status_code == 403, self_clear.text
+    assert self_clear.json()["detail"]["code"] == "segregation_raiser"
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        cleared = await c.post(
+            f"/api/exceptions/{flag.id}/resolve",
+            json={"action": "resolve", "resolution": "Refund requested from the merchant."},
+        )
+    assert cleared.status_code == 200, cleared.text
 
 
 @pytest.mark.parametrize(
