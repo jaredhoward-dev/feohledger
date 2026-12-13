@@ -42,6 +42,12 @@ drops only the jobs queued inside that savepoint. Before this, bulk approve
 open transaction, and a skipped row's rollback dropped whatever had been queued since
 (`docs/decisions.md` §304).
 
+**Every job belongs to a transaction.** Queueing onto a session that has not
+begun one begins it: a rollback with no transaction begun fires no rollback
+event, so such a job used to survive the rollback and run at the session's next
+commit. A transaction ended by `close()` (no commit, no rollback event) drops
+its queue too, from `after_transaction_end` (`docs/decisions.md` §821).
+
 Why it had to move: `transition_invoice` awaited the whole fan-out — one email
 per recipient, serially, then a chat POST with a 10-second `httpx` timeout —
 while the caller's transaction was still open. Two call sites make that

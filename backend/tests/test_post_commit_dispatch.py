@@ -105,6 +105,63 @@ async def test_job_is_dropped_when_the_transaction_rolls_back(realdb):
     assert ran == []
 
 
+async def test_a_job_queued_before_any_statement_is_dropped_by_the_rollback(realdb):
+    """A session with no transaction begun fires no rollback event, so a job
+    queued on it used to survive `rollback()` and run at the session's NEXT
+    commit, announcing a decision that rolled back alongside whatever the
+    next transaction did (decisions §821). Queueing begins the transaction."""
+    ran: list[str] = []
+
+    async def _job() -> None:
+        ran.append("rolled-back")
+
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        assert not s.in_transaction()
+        enqueue_post_commit(s, _job, name="unit-idle-rollback")
+        assert s.in_transaction()
+        await s.rollback()
+        # The same session goes on to commit an unrelated transaction.
+        await s.execute(select(func.count()).select_from(Invoice))
+        await s.commit()
+    await drain_post_commit()
+    assert ran == []
+
+
+async def test_a_job_queued_on_an_idle_session_still_runs_at_its_commit(realdb):
+    ran: list[str] = []
+
+    async def _job() -> None:
+        ran.append("yes")
+
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        enqueue_post_commit(s, _job, name="unit-idle-commit")
+        await s.commit()
+    await drain_post_commit()
+    assert ran == ["yes"]
+
+
+async def test_a_job_does_not_outlive_a_session_closed_without_commit(realdb):
+    """`close()` discards the transaction firing neither `after_commit` nor
+    `after_rollback`; the queue on `Session.info` must go with it, not run at
+    the next commit of the reused session."""
+    ran: list[str] = []
+
+    async def _job() -> None:
+        ran.append("closed")
+
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        await s.execute(select(func.count()).select_from(Invoice))
+        enqueue_post_commit(s, _job, name="unit-closed")
+        await s.close()
+        await s.execute(select(func.count()).select_from(Invoice))
+        await s.commit()
+    await drain_post_commit()
+    assert ran == []
+
+
 async def test_a_savepoint_rollback_drops_only_the_jobs_queued_inside_it(realdb):
     """SQLAlchemy fires `after_rollback` (and `after_commit`, on release) for a
     SAVEPOINT too. Bulk approve skips a
@@ -243,9 +300,6 @@ async def test_uncommitted_work_sees_a_queued_post_commit_job(realdb):
 
     mk = realdb.sessionmaker("a")
     async with mk() as s:
-        # Begin the transaction with a read first: a rollback with none begun
-        # fires no `after_rollback`, so it would leave the queue untouched.
-        await s.execute(select(func.count()).select_from(Invoice))
         assert uncommitted_work(s) is None
         enqueue_post_commit(s, _job, name="unit-uncommitted")
         assert uncommitted_work(s) == "queued post-commit jobs"

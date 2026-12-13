@@ -79,13 +79,37 @@ def enqueue_post_commit(
     `Session.info`) or a plain `Session`. Never raises: a session that cannot
     carry the queue runs the job... nowhere, which is the same best-effort
     contract the notification path already has.
+
+    A session with no transaction begun yet gets one here (see
+    :func:`_begin_if_idle`), so the job always belongs to a transaction whose
+    end decides it: committed, it runs; rolled back or closed, it is dropped.
     """
     try:
         info = session.info
     except Exception:  # noqa: BLE001 — a caller with no usable session
         logger.warning("post-commit: session has no info mapping; dropping job=%s", name)
         return
+    _begin_if_idle(session)
     info.setdefault(_JOBS_KEY, []).append((name, factory, _open_savepoint(session)))
+
+
+def _begin_if_idle(session) -> None:
+    """Begin `session`'s transaction if none has begun yet.
+
+    A job queued on an idle session belonged to no transaction: `rollback()`
+    there fires no rollback event, so nothing dropped it, and it ran at the
+    session's NEXT commit, for whatever that transaction did (decisions §821).
+    Beginning is right for every caller, where refusing would break the
+    never-raises contract above: it is what the caller's first statement
+    would do anyway (SQLAlchemy autobegins), it takes no connection (one is
+    checked out lazily, at the first statement), and no caller calls
+    `session.begin()` after queueing, the one thing an already begun
+    transaction refuses. A stand-in session (a test's MagicMock) has no
+    transaction to begin and is left alone.
+    """
+    sync = getattr(session, "sync_session", session)
+    if isinstance(sync, Session) and not sync.in_transaction():
+        sync.begin()
 
 
 def is_post_commit_queued(session, factory: Callable[[], Awaitable[None]]) -> bool:
@@ -249,6 +273,13 @@ def _on_orm_execute(state) -> None:  # noqa: ANN001
 def _on_transaction_end(session: Session, transaction) -> None:  # noqa: ANN001
     if transaction.parent is None:
         session.info.pop(_WROTE_KEY, None)
+        # A committed transaction drained its jobs in `after_commit`, which
+        # fires first, and a rolled-back one in `after_rollback`. Anything
+        # still queued now ended some other way: `close()` (also the end of an
+        # `async with` session block) discards the transaction firing only
+        # this event, and the queue on `Session.info` would otherwise outlive
+        # it and run at the session's next commit (decisions §821).
+        _drain(session)
 
 
 def uncommitted_work(session) -> str | None:
