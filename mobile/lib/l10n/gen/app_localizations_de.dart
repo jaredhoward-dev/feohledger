@@ -1782,6 +1782,30 @@ class AppLocalizationsDe extends AppLocalizations {
   String get orgSettingsTaxId => 'Steuernummer';
 
   @override
+  String get orgSettingsCity => 'Stadt';
+
+  @override
+  String get orgSettingsPostalCode => 'Postleitzahl';
+
+  @override
+  String get orgSettingsCountryCode => 'Ländercode';
+
+  @override
+  String get orgSettingsCountryCodeHelp =>
+      'Zwei Buchstaben, z. B. DE oder GB. Erscheint als Käufer auf exportierten E-Rechnungen.';
+
+  @override
+  String get orgSettingsCountryCodeInvalid =>
+      'Geben Sie einen zweistelligen Ländercode ein, z. B. DE oder GB';
+
+  @override
+  String get orgSettingsContactEmail => 'Kontakt-E-Mail';
+
+  @override
+  String get orgSettingsEmailInvalid =>
+      'Geben Sie eine gültige E-Mail-Adresse ein';
+
+  @override
   String get orgSettingsCurrency => 'Standardwährung';
 
   @override

@@ -1772,6 +1772,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get orgSettingsTaxId => 'Tax ID';
 
   @override
+  String get orgSettingsCity => 'City';
+
+  @override
+  String get orgSettingsPostalCode => 'Postal code';
+
+  @override
+  String get orgSettingsCountryCode => 'Country code';
+
+  @override
+  String get orgSettingsCountryCodeHelp =>
+      'Two letters, e.g. US or GB. Shown as the buyer on exported e-invoices.';
+
+  @override
+  String get orgSettingsCountryCodeInvalid =>
+      'Enter a two-letter country code, e.g. US or GB';
+
+  @override
+  String get orgSettingsContactEmail => 'Contact email';
+
+  @override
+  String get orgSettingsEmailInvalid => 'Enter a valid email address';
+
+  @override
   String get orgSettingsCurrency => 'Default currency';
 
   @override

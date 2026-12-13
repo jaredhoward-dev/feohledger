@@ -1792,6 +1792,29 @@ class AppLocalizationsFr extends AppLocalizations {
   String get orgSettingsTaxId => 'Numéro fiscal';
 
   @override
+  String get orgSettingsCity => 'Ville';
+
+  @override
+  String get orgSettingsPostalCode => 'Code postal';
+
+  @override
+  String get orgSettingsCountryCode => 'Code pays';
+
+  @override
+  String get orgSettingsCountryCodeHelp =>
+      'Deux lettres, par ex. FR ou BE. Figure comme acheteur sur les factures électroniques exportées.';
+
+  @override
+  String get orgSettingsCountryCodeInvalid =>
+      'Saisissez un code pays à deux lettres, par ex. FR ou BE';
+
+  @override
+  String get orgSettingsContactEmail => 'E-mail de contact';
+
+  @override
+  String get orgSettingsEmailInvalid => 'Saisissez une adresse e-mail valide';
+
+  @override
   String get orgSettingsCurrency => 'Devise par défaut';
 
   @override
