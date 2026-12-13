@@ -2057,9 +2057,20 @@ reasoning).
   re-driven as before; one that dies after it is an attempt (left inside the
   lookback, then failed possibly posted). The owner is a fresh token per local
   job; in Lambda mode it is the SQS message's `push_token`, the same on every
-  redelivery of that message, so a redelivery resumes the push.
-  `reset_erp_push_budget` drops the claim as every new push starts. Tests:
-  `tests/test_erp_auto_send_sweep.py` (§812 section).
+  redelivery of that message, so a redelivery resumes the push (a message
+  queued before the token existed gets `sqs:<messageId>` from
+  `erp_lambda.handler`, which SQS keeps across redeliveries). Two deliveries of
+  one message share the token, so the queue's visibility timeout must be at
+  least the Lambda's timeout (neither is defined in `infra/`).
+  `reset_erp_push_budget` drops the claim as every new push starts. The
+  failure writers respect the claim too: `fail_erp_send_without_credentials`
+  (credentials that cannot be opened) and `fail_erp_send_not_dispatched` take
+  the gate's row lock and leave a push another job claimed. After the adapter
+  returns, the job re-locks the row and re-reads the claim before writing any
+  outcome; a push no longer its own keeps the status it was moved to, and the
+  bill is recorded as an `invoice.erp_posted_after_lost_claim` audit row with
+  its `erp_reference`. Tests: `tests/test_erp_auto_send_sweep.py` (§812
+  section), `tests/test_erp_lambda.py`.
 - **A hand-off that raises lands at `failed`.** When `dispatch_erp` raises after
   the `sending_to_erp` commit (an SQS send), `start_erp_send` moves the invoice
   to `failed` with an `invoice.erp_failed` row (`error: "ERP send could not be

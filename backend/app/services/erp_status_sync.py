@@ -814,7 +814,11 @@ async def retry_erp_reported_payments(
     attempt locks the invoice's payments and the invoice, the way the bill
     match reads the bill before ``apply_bill_report`` locks (§813): an ERP
     round trip under those locks held every void, dispatch and card webhook on
-    the invoice for the ERP's whole latency. Under the locks the row and the
+    the invoice for the ERP's whole latency. That is this attempt's own locks
+    only: every caller that clears a blocker (the resolve routes, the agent
+    coordinator, the PO-match refresh's auto-close) reaches here already
+    holding the invoice and the exception row, so for them the read still runs
+    under the caller's locks (a tracked follow-up). Under the locks the row and the
     bill it names are read again and must be exactly what was read back; any
     change refuses the record (the row is pointed at the one-click record,
     which reads the bill again), never books a figure read for another state.
@@ -842,8 +846,11 @@ async def retry_erp_reported_payments(
         return False
     # The ERP read, when the kept row states no figure, BEFORE this attempt's
     # locks (§813), as the bill match reads before `apply_bill_report` locks:
-    # never a round trip while the payments and invoice are held here. What it
-    # read is re-checked under the locks below.
+    # never a round trip under the locks THIS attempt takes. A caller that
+    # cleared a blocker (the resolve routes, the agent coordinator, the
+    # PO-match refresh's auto-close) already holds the invoice and the
+    # exception row, so the read still runs under those (a tracked
+    # follow-up, §813). What it read is re-checked under the locks below.
     read_ahead: _ReadAhead | None = None
     try:
         read_ahead = await _read_unstated_figure_ahead(db, invoice_id=invoice_id, org=org)

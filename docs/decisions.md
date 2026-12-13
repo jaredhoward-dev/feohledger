@@ -43642,6 +43642,62 @@ content-based deduplication no longer collapses two sends of one invoice
 within five minutes. The FIFO group still runs them one after another, and the
 second finds the invoice moved or the claim held.
 
+**Amended in review: every writer that fails a push checks the claim, and the
+outcome is written from the re-locked row.** The claim closed only the path
+through `send_to_erp_internal`. `fail_erp_send_without_credentials`, which
+both dispatchers call when the org's sealed ERP credentials cannot be opened,
+still moved the push to `failed` with no row lock, no §410 gate and no claim
+check, from an unlocked read of the status. A local job slow to unseal could
+then fail a push the sweep's re-drive had claimed and was posting; a person
+retrying that `failed` invoice reset the claim (`reset_erp_push_budget`), a
+new job claimed and posted, and the re-drive finished by writing
+`sent_to_erp` over it from its own memory of the row: two bills on a
+look-up-then-create ERP. Now:
+
+- `fail_erp_send_without_credentials` takes the gate (`_push_gate_open`, the
+  row lock) and then `_claimed_by_another`: a push another job claimed is left
+  exactly as it is (one warning, a rollback). It takes the Lambda message's
+  `owner`, so a redelivery of the claimant's own message still fails it; a
+  local job has no token and fails only an unclaimed push.
+  `fail_erp_send_not_dispatched` makes the same check, since an SQS send that
+  raised (a timeout after SQS accepted it) may have queued a message whose job
+  already claimed the push. The sweep's `REDRIVE_CLAIMED_AT_KEY` needs no check
+  here: before the re-drive's job claims, failing the push is correct, and the
+  re-drive's gate then finds it moved.
+- After the adapter returns, `send_to_erp_internal` re-locks the row and
+  re-reads the claim (`_still_own_push`) before it writes any outcome. With
+  every writer above checking the claim nothing should move a claimed push,
+  so this is the backstop: if one ever does, the job writes no status over
+  what that writer left (a `failed` a person may already have retried, or a
+  new job's claim), and records the bill the ERP now holds as an
+  `invoice.erp_posted_after_lost_claim` audit row with its `erp_reference`,
+  plus an error log, so it is found rather than lost. Before, the transition
+  was validated against the in-memory status, which `_call_erp`'s pre-call
+  commit had already let go stale.
+- **A message from before the token** carries none, and each delivery minted a
+  fresh owner, so a redelivery after a mid-call death found its own earlier
+  claim foreign and stranded the push until the lookback. `erp_lambda.handler`
+  now gives such a record the token `sqs:<messageId>`; SQS keeps a message's
+  `messageId` across redeliveries.
+- **Two deliveries of one message share a token**, so the claim does not keep
+  them apart: that relies on the queue's visibility timeout being at least the
+  Lambda's timeout, so a message is never redelivered while its first
+  delivery is still running. Neither the ERP queue nor its Lambda is defined
+  in this repo's Terraform (`infra/` has no `aws_sqs_queue` or
+  `aws_lambda_function`; only `kms.tf` mentions SQS encryption), so the
+  setting cannot be checked here; whoever creates them must keep visibility
+  timeout ≥ Lambda timeout (AWS's own guidance for SQS event sources is six
+  times it). The FIFO message group already keeps a second message of the
+  invoice waiting behind an in-flight one.
+
+Pinned by `backend/tests/test_erp_auto_send_sweep.py` (a credentials failure
+arriving while a re-drive is inside the adapter leaves the push and the bill
+posts once; unclaimed or self-claimed, it still fails; a push moved under a
+job mid-call keeps the other writer's status and gains the audit row) and
+`backend/tests/test_erp_lambda.py` (the messageId token for a token-less
+body, the same on a redelivery; the credentials failure handed the message's
+owner).
+
 ## 813. The ERP payment re-attempt reads the bill before its locks; `/retry-failed` decides its skips under run, payment and invoice locks (closes two §803 follow-ups)
 
 **Problem.** Two doors on the §803 order still did part of their work on the
@@ -43701,7 +43757,10 @@ coordinator, the PO-match refresh's auto-close) already holds the invoice,
 and most of them its payments, when it reaches the re-attempt, so the
 read-ahead still runs under the CALLER's locks; what moved is the
 re-attempt's own locks (in the PO-refresh case, the payments). New follow-up
-below.
+below. The code comments and `backend/docs/payments.md` /
+`quickbooks-online-adapter.md` say "before this attempt's own locks" and name
+those callers, not "never a round trip while the invoice is held", which a
+review found they had overclaimed.
 
 Pinned by `backend/tests/test_erp_status_sync.py`: the re-attempt run in a
 transaction holding nothing else, with QuickBooks' `bill_report` probing the

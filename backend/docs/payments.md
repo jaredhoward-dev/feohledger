@@ -2968,9 +2968,11 @@ stays open for a person but is never recorded.
   `payment_reconciliation` as a first report would. The payment is dated from
   the report, not from the clear. Escalating records nothing. A row kept
   with no figure (QuickBooks, before §393) has its bill read back BEFORE the
-  re-attempt locks the invoice's payments and the invoice, and is recorded
-  only if the row and the bill are unchanged under those locks (decisions
-  §813).
+  re-attempt takes its own locks on the invoice's payments and the invoice,
+  and is recorded only if the row and the bill are unchanged under those locks
+  (decisions §813). Not before every lock: the resolve routes (through `lock_invoice_then_exception`), the agent coordinator and the PO-match refresh's auto-close reach the re-attempt
+  already holding the invoice and the exception row, so the read still runs
+  under the caller's locks (a tracked follow-up in `docs/followups.md`).
 - *In one click.* `POST /api/exceptions/{id}/record-erp-payment`
   `{method, reference, paid_on, amount?}` (`payment.record_external`) records
   the payment as a user record and resolves the row as the caller, in one
