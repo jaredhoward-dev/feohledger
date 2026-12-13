@@ -195,21 +195,29 @@ async def test_patch_stores_and_audits_a_shorter_policy(realdb):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "block",
+    ("block", "field"),
     [
-        {"enabled": True, "idle_days": 10_000},
-        {"enabled": True, "absolute_days": 0},
-        {"enabled": "no"},
+        ({"enabled": True, "idle_days": 10_000}, "idle_days"),
+        ({"enabled": True, "absolute_days": 0}, "absolute_days"),
+        ({"enabled": "no"}, "device_sessions"),
     ],
 )
-async def test_patch_refuses_a_longer_or_malformed_policy(realdb, block):
+async def test_patch_refuses_a_longer_or_malformed_policy(realdb, block, field):
     try:
         async with realdb.client(key="a", role="admin") as c:
             resp = await c.patch(
                 "/api/organization", json={"settings": {"security": {"device_sessions": block}}}
             )
         assert resp.status_code == 422, resp.text
-        assert "device_sessions" in resp.json()["detail"]
+        # A coded refusal naming the limit at fault, never the exception's text
+        # (`test_no_exception_text_in_detail`).
+        detail = resp.json()["detail"]
+        assert detail["code"] == "organization_device_sessions_invalid"
+        assert detail["params"]["field"] == field
+        if field == "device_sessions":
+            assert "max_days" not in detail["params"]
+        else:
+            assert isinstance(detail["params"]["max_days"], int)
     finally:
         await _clear(realdb)
 

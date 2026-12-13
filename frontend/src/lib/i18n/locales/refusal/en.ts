@@ -139,6 +139,8 @@ export const enRefusal = {
 	'refusal.organizationCompanyFieldInvalid.postalCode': "The postal code must be one line of at most 20 characters.",
 	'refusal.organizationCompanyFieldInvalid.countryCode': "Choose the country from the list (a two-letter ISO country code such as US or GB).",
 	'refusal.organizationCompanyFieldInvalid.email': "Enter a valid email address.",
+	'refusal.organizationDeviceSessionsInvalid.limit': "Enter a whole number of days from 1 to {max}.",
+	'refusal.organizationDeviceSessionsInvalid.shape': "The mobile app sign-in policy could not be saved as sent. Reload the page and try again.",
 	'refusal.billingDriftThresholdInvalid': "A billing-drift threshold is outside its allowed range ({min} to {max}).",
 	'refusal.billingDriftThresholdOwned': "The billing-drift thresholds are changed in Fraud Detection, which records the change. Leave them out of this save.",
 	'refusal.billingProviderUnavailable': "The billing provider is unavailable. Please try again.",

@@ -1049,6 +1049,15 @@ const BUILDERS: Record<string, Builder> = {
 		const key = COMPANY_FIELD_REFUSAL_KEYS[str(p, 'field') ?? ''];
 		return key ? t(key) : null;
 	},
+	// `api/organization.py` — a mobile-app sign-in policy limit outside 1 to the
+	// platform's own (decisions §818): `params.field` names the limit and
+	// `params.max_days` its ceiling; a block of the wrong shape names none.
+	organization_device_sessions_invalid: (p, t) => {
+		const field = str(p, 'field');
+		if ((field === 'idle_days' || field === 'absolute_days') && typeof p.max_days === 'number')
+			return t('refusal.organizationDeviceSessionsInvalid.limit', { max: p.max_days });
+		return field === 'device_sessions' ? t('refusal.organizationDeviceSessionsInvalid.shape') : null;
+	},
 	// `api/organization_billing_drift.py` — a billing-drift threshold outside
 	// its range (decisions §798, §804). The Fraud Detection panel also marks
 	// `params.field`; this is the sentence anywhere else.

@@ -142,6 +142,8 @@ export const messages = {
 	'refusal.organizationCompanyFieldInvalid.postalCode': "Die Postleitzahl muss eine Zeile mit höchstens 20 Zeichen sein.",
 	'refusal.organizationCompanyFieldInvalid.countryCode': "Wählen Sie das Land aus der Liste (ein zweistelliger ISO-Ländercode wie DE oder GB).",
 	'refusal.organizationCompanyFieldInvalid.email': "Geben Sie eine gültige E-Mail-Adresse ein.",
+	'refusal.organizationDeviceSessionsInvalid.limit': "Geben Sie eine ganze Zahl von Tagen zwischen 1 und {max} ein.",
+	'refusal.organizationDeviceSessionsInvalid.shape': "Die Anmelderichtlinie der mobilen App konnte so nicht gespeichert werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
 	'refusal.billingDriftThresholdInvalid': "Ein Schwellenwert für Abrechnungsabweichungen liegt außerhalb des zulässigen Bereichs ({min} bis {max}).",
 	'refusal.billingDriftThresholdOwned': "Die Schwellenwerte für Abrechnungsabweichungen werden unter Betrugserkennung geändert, wo die Änderung protokolliert wird. Lassen Sie sie bei diesem Speichern weg.",
 	'refusal.billingProviderUnavailable': "Der Abrechnungsanbieter ist nicht erreichbar. Bitte versuchen Sie es erneut.",

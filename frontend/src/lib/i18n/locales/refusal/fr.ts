@@ -142,6 +142,8 @@ export const messages = {
 	'refusal.organizationCompanyFieldInvalid.postalCode': "Le code postal doit tenir sur une ligne de 20 caractères au plus.",
 	'refusal.organizationCompanyFieldInvalid.countryCode': "Choisissez le pays dans la liste (un code ISO à deux lettres, comme FR ou BE).",
 	'refusal.organizationCompanyFieldInvalid.email': "Saisissez une adresse e-mail valide.",
+	'refusal.organizationDeviceSessionsInvalid.limit': "Saisissez un nombre entier de jours entre 1 et {max}.",
+	'refusal.organizationDeviceSessionsInvalid.shape': "La règle de connexion de l'application mobile n'a pas pu être enregistrée telle quelle. Rechargez la page et réessayez.",
 	'refusal.billingDriftThresholdInvalid': "Un seuil de dérive de facturation est hors de sa plage autorisée ({min} à {max}).",
 	'refusal.billingDriftThresholdOwned': "Les seuils de dérive de facturation se modifient dans Détection de fraude, qui consigne la modification. Laissez-les en dehors de cet enregistrement.",
 	'refusal.billingProviderUnavailable': "Le prestataire de facturation est indisponible. Veuillez réessayer.",

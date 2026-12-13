@@ -142,6 +142,8 @@ export const messages = {
 	'refusal.organizationCompanyFieldInvalid.postalCode': "郵便番号は20文字以内の1行で入力してください。",
 	'refusal.organizationCompanyFieldInvalid.countryCode': "一覧から国を選んでください（JP や US のような2文字の ISO 国コード）。",
 	'refusal.organizationCompanyFieldInvalid.email': "有効なメールアドレスを入力してください。",
+	'refusal.organizationDeviceSessionsInvalid.limit': "1 から {max} までの整数の日数を入力してください。",
+	'refusal.organizationDeviceSessionsInvalid.shape': "モバイルアプリのサインインポリシーを送信内容のまま保存できませんでした。ページを再読み込みしてもう一度お試しください。",
 	'refusal.billingDriftThresholdInvalid': "請求ドリフトのしきい値が許容範囲（{min}〜{max}）外です。",
 	'refusal.billingDriftThresholdOwned': "請求ドリフトのしきい値は変更が記録される「不正検知」で変更します。この保存には含めないでください。",
 	'refusal.billingProviderUnavailable': "請求プロバイダーを利用できません。もう一度お試しください。",

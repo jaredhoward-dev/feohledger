@@ -284,6 +284,10 @@ HOME_CURRENCY_SETTING_INVALID = "organization_home_currency_invalid"
 #: `country_code`, `email`) that fails its rule; `params.field` names it, so
 #: the company panel marks that field (decisions §817).
 COMPANY_FIELD_INVALID = "organization_company_field_invalid"
+#: A `security.device_sessions` block that fails its rule: `params.field` is
+#: the limit at fault (`idle_days` / `absolute_days`, with the platform's
+#: `max_days`) or `device_sessions` for a block of the wrong shape (§818).
+DEVICE_SESSIONS_INVALID = "organization_device_sessions_invalid"
 
 
 def _validate_company_patch(incoming: dict) -> None:
@@ -346,8 +350,19 @@ def _validate_security_patch(incoming: dict, stored_settings: object = None) -> 
             security["device_sessions"] = device_session_policy.validate_policy(
                 security["device_sessions"], _device_sessions_block(stored_settings)
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
+        except device_session_policy.DeviceSessionPolicyInvalid as exc:
+            params: dict[str, object] = {"field": exc.field}
+            if exc.max_days is not None:
+                params["max_days"] = exc.max_days
+            raise HTTPException(
+                status_code=422,
+                detail=coded_refusal(
+                    DEVICE_SESSIONS_INVALID,
+                    "The mobile app sign-in policy was refused: each limit is a whole "
+                    "number of days from 1 to the platform's own.",
+                    **params,
+                ),
+            ) from None
 
 
 def _device_sessions_block(org_settings: object) -> object:

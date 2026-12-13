@@ -142,6 +142,8 @@ export const messages = {
 	'refusal.organizationCompanyFieldInvalid.postalCode': "O CEP deve ter uma linha de no máximo 20 caracteres.",
 	'refusal.organizationCompanyFieldInvalid.countryCode': "Escolha o país na lista (um código ISO de duas letras, como BR ou PT).",
 	'refusal.organizationCompanyFieldInvalid.email': "Informe um endereço de e-mail válido.",
+	'refusal.organizationDeviceSessionsInvalid.limit': "Informe um número inteiro de dias entre 1 e {max}.",
+	'refusal.organizationDeviceSessionsInvalid.shape': "Não foi possível salvar a política de login do app móvel como enviada. Recarregue a página e tente novamente.",
 	'refusal.billingDriftThresholdInvalid': "Um limite de desvio de cobrança está fora do intervalo permitido ({min} a {max}).",
 	'refusal.billingDriftThresholdOwned': "Os limites de desvio de cobrança são alterados em Detecção de fraude, que registra a alteração. Deixe-os fora deste salvamento.",
 	'refusal.billingProviderUnavailable': "O provedor de cobrança está indisponível. Tente novamente.",

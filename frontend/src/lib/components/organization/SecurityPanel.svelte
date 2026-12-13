@@ -207,7 +207,7 @@
 		margin: 12px 0;
 	}
 
-	.limit-grid input {
+	.limit-grid input:not([type='checkbox']):not([type='radio']) {
 		padding: 7px 10px;
 		border: 1px solid var(--border);
 		border-radius: 6px;

@@ -94,6 +94,19 @@ def _stored_limits(stored: object) -> dict:
     return policy.model_dump()
 
 
+class DeviceSessionPolicyInvalid(ValueError):
+    """A `security.device_sessions` block the PATCH refuses. ``field`` is the
+    limit at fault (`idle_days` / `absolute_days`), or `device_sessions` for a
+    block of the wrong shape; ``max_days`` is the platform's ceiling for a
+    limit. Carries no value the caller sent, so the route can answer with a
+    coded refusal rather than this text (decisions §818)."""
+
+    def __init__(self, message: str, *, field: str, max_days: int | None = None) -> None:
+        super().__init__(message)
+        self.field = field
+        self.max_days = max_days
+
+
 def validate_policy(raw: object, stored: object = None) -> dict:
     """The stored form of a `security.device_sessions` block a PATCH sends, or
     `ValueError` naming what is wrong. Each limit is a whole number of days
@@ -110,8 +123,15 @@ def validate_policy(raw: object, stored: object = None) -> dict:
         policy = DeviceSessionPolicy.model_validate(raw)
     except ValidationError as exc:
         fields = sorted({".".join(str(p) for p in err["loc"]) or "value" for err in exc.errors()})
-        raise ValueError(
-            "security.device_sessions has invalid fields: " + ", ".join(fields) + "."
+        limit = next((f for f in fields if f in ("idle_days", "absolute_days")), None)
+        ceilings = {
+            "idle_days": settings.device_session_idle_days,
+            "absolute_days": settings.device_session_absolute_days,
+        }
+        raise DeviceSessionPolicyInvalid(
+            "security.device_sessions has invalid fields: " + ", ".join(fields) + ".",
+            field=limit or "device_sessions",
+            max_days=int(ceilings[limit]) if limit else None,
         ) from None
     previous = _stored_limits(stored)
     out = policy.model_dump()
@@ -125,9 +145,11 @@ def validate_policy(raw: object, stored: object = None) -> dict:
         if previous.get(name) == value:
             out[name] = int(ceiling)
             continue
-        raise ValueError(
+        raise DeviceSessionPolicyInvalid(
             f"security.device_sessions.{name} must be between 1 and {ceiling}: a "
-            "workspace can shorten the platform's limit, not lengthen it."
+            "workspace can shorten the platform's limit, not lengthen it.",
+            field=name,
+            max_days=int(ceiling),
         )
     return out
 

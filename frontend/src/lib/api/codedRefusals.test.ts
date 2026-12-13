@@ -321,6 +321,22 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('organization_company_field_invalid', {}, deT)).toBeNull();
 	});
 
+	it('states a refused device-session limit with its ceiling', () => {
+		expect(
+			codedRefusalText(
+				'organization_device_sessions_invalid',
+				{ field: 'idle_days', max_days: 30 },
+				deT
+			)
+		).toBe(de['refusal.organizationDeviceSessionsInvalid.limit'].replace('{max}', '30'));
+		expect(codedRefusalText('organization_device_sessions_invalid', { field: 'device_sessions' }, deT)).toBe(
+			de['refusal.organizationDeviceSessionsInvalid.shape']
+		);
+		// A limit without its ceiling, or an unknown field, falls back to the server's sentence.
+		expect(codedRefusalText('organization_device_sessions_invalid', { field: 'idle_days' }, deT)).toBeNull();
+		expect(codedRefusalText('organization_device_sessions_invalid', { field: 'x' }, deT)).toBeNull();
+	});
+
 	it('states a too-short password with its minimum, and only with one', () => {
 		expect(codedRefusalText('password_too_short', { min_length: 12 }, deT)).toBe(
 			de['refusal.passwordTooShort'].replace('{min}', '12')

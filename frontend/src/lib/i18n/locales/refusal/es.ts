@@ -142,6 +142,8 @@ export const messages = {
 	'refusal.organizationCompanyFieldInvalid.postalCode': "El código postal debe ser una sola línea de 20 caracteres como máximo.",
 	'refusal.organizationCompanyFieldInvalid.countryCode': "Elija el país de la lista (un código ISO de dos letras, como ES o MX).",
 	'refusal.organizationCompanyFieldInvalid.email': "Introduzca una dirección de correo válida.",
+	'refusal.organizationDeviceSessionsInvalid.limit': "Introduzca un número entero de días entre 1 y {max}.",
+	'refusal.organizationDeviceSessionsInvalid.shape': "No se pudo guardar la política de inicio de sesión de la app móvil tal como se envió. Recargue la página e inténtelo de nuevo.",
 	'refusal.billingDriftThresholdInvalid': "Un umbral de desviación de facturación está fuera de su rango permitido ({min} a {max}).",
 	'refusal.billingDriftThresholdOwned': "Los umbrales de desviación de facturación se cambian en Detección de fraude, que registra el cambio. Déjalos fuera de este guardado.",
 	'refusal.billingProviderUnavailable': "El proveedor de facturación no está disponible. Inténtelo de nuevo.",
