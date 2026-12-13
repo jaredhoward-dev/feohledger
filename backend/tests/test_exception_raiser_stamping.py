@@ -45,6 +45,10 @@ CALLEE = "create_exception"
 # Raise sites with no actor whose act this exception asks a second person to
 # review. Keyed by module path relative to `backend/`; the value is why.
 _NO_RAISING_ACTOR: dict[str, str] = {
+    "app/api/cards.py": (
+        "the card webhook's flag for a clearing on a card whose invoice was deleted "
+        "(decisions §810): the card processor reported it, no user acted"
+    ),
     "app/services/invoice_warnings.py": (
         "every finding is a detector's, attributable to the invoice's own contents; "
         "`refresh_warnings` takes no actor and is reached from fifteen doors "

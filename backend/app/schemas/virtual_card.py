@@ -14,7 +14,10 @@ class GenerateCardsRequest(BaseModel):
 
 class CardResponse(BaseModel):
     id: str
-    invoice_id: str
+    # None for a cancelled card whose invoice was deleted (decisions §810);
+    # `deleted_invoice_id` then names the invoice it paid.
+    invoice_id: str | None
+    deleted_invoice_id: str | None = None
     vendor_id: str | None
     card_provider: str
     last_four: str | None

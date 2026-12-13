@@ -65,7 +65,6 @@ from app.models.credit_memo import CreditMemo
 from app.models.discount import DiscountOffer
 from app.models.entity import Entity
 from app.models.exception import Exception as ExceptionModel
-from app.models.expense import CorporateCardTransaction
 from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceLineItem
 from app.models.invoice import InvoiceStatus as DBInvoiceStatus
 from app.models.invoice_status import POST_APPROVAL_LOCKED_STATUSES
@@ -81,7 +80,7 @@ from app.models.supplier_chat import (
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.models.vendor_statement_recon import VendorStatementReconLine
-from app.models.virtual_card import CardRebate, CardRevealToken, VirtualCard
+from app.models.virtual_card import CardRevealToken, VirtualCard
 from app.models.workflow import WorkflowInstance, WorkflowStep
 from app.schemas.invoice import (
     AuditSummaryResponse,
@@ -2927,16 +2926,26 @@ async def _delete_invoice_cascade(
         sa_delete(SupplierChatMessage).where(SupplierChatMessage.thread_id.in_(thread_ids_q))
     )
 
+    # Virtual cards outlive the invoice (decisions §810). Only a cancelled card
+    # reaches here (a live one refuses the delete, §577), and a merchant's force
+    # post can still clear it: the card webhook must find the row to open the
+    # settlement-after-cancel flag (§549), so the card is detached and stamped,
+    # the PEPPOL shape (§586), never deleted. Its payment is deleted below, so
+    # the card's link to it goes; its rebate, its corporate-card match and its
+    # transaction memory stay on the card. A reveal token is the vendor's link
+    # to a card that will never be spendable again, so it goes.
     card_ids_q = select(VirtualCard.id).where(VirtualCard.invoice_id == invoice_id)
     await db.execute(sa_delete(CardRevealToken).where(CardRevealToken.card_id.in_(card_ids_q)))
-    await db.execute(sa_delete(CardRebate).where(CardRebate.virtual_card_id.in_(card_ids_q)))
-    # A corporate-card statement transaction is an independently-imported
-    # bank feed row reconciled TO a virtual card, not owned by it — unlink
-    # rather than delete, mirroring the app's own /unmatch semantics.
     await db.execute(
-        sa_update(CorporateCardTransaction)
-        .where(CorporateCardTransaction.virtual_card_id.in_(card_ids_q))
-        .values(virtual_card_id=None)
+        sa_update(VirtualCard)
+        .where(VirtualCard.invoice_id == invoice_id)
+        .values(
+            invoice_id=None,
+            payment_id=None,
+            deleted_invoice_id=invoice_id,
+            invoice_deleted_by_id=actor_id,
+            invoice_deleted_at=func.now(),
+        )
     )
 
     # Workflow steps (child of workflow_instances).
@@ -2971,7 +2980,6 @@ async def _delete_invoice_cascade(
         CreditMemo,
         DiscountOffer,
         SupplierChatThread,
-        VirtualCard,
     ):
         await db.execute(sa_delete(model).where(model.invoice_id == invoice_id))
 
