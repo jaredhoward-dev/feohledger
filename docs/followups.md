@@ -363,35 +363,6 @@ nobody re-reads outlives the thing it describes.
 
 ### Surfaced by PR #873 (2026-12-12, decisions §798–§814)
 
-- [ ] **(c) A push that keeps its claim and then raises inside its own
-      transitions commits a half-landed success.**
-      `services/erp.send_to_erp_internal`: once the success path has adopted
-      its outcome (`adopted = True`), a non-final exception raised by the
-      second `transition_invoice` (`sent_to_erp` → `posted_in_erp` / `done`)
-      or by `complete_workflow` falls into the retry branch, which writes
-      `erp_retries` / `last_error` over the held state and commits: the first
-      transition (`sent_to_erp`) and the bill record land, the second does
-      not, `complete_workflow` never runs, and the loop's §410 gate then
-      returns because the invoice is no longer at `sending_to_erp`. A final
-      exception instead tries `sent_to_erp → failed` with the bill already
-      recorded as `erp_reference`. Pre-existing (not introduced by §812).
-      **Durable fix:** treat a raise after adoption as not the push's failure:
-      capture the adopted bill (`_PostOutcome` plus the held bill pair) at
-      adoption, roll back, re-lock with `_still_own_push`, merge the bill into
-      the committed state as the orphan (own only when
-      `posted.document_is_own`, the same merge
-      `_record_failure_after_lost_claim` does; on a lost claim call that
-      function), then run the ordinary retry / final-failure branch from that
-      state, so the next attempt adopts the bill and re-runs the transitions;
-      not a savepoint around the transitions: `transition_invoice` queues
-      outbound webhooks and notifications on the session to send after commit
-      (`post_commit`), and in `lambda` audit mode `dispatch_audit` sends to
-      SQS at once, so a rolled-back savepoint would still announce a
-      transition that never landed; a test raising from a patched
-      `transition_invoice` on its second call, beside the §812 tests in
-      `tests/test_erp_auto_send_sweep.py`. **Trigger:** the next change to
-      `send_to_erp_internal`'s success path, or any report of an invoice left
-      at `sent_to_erp` with an open workflow instance and `last_error` set.
 - [ ] **(c) A cleared blocker's ERP re-attempt still reads the ERP under its
       caller's locks.** `retry_erp_reported_payments` now reads a figureless
       kept row's bill before its own locks (§813), but every caller of

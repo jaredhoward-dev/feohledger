@@ -2093,6 +2093,30 @@ reasoning).
   withdrawal (`invoice.erp_bill_confirmation_withdrawn`) is held with the
   state and written only when the state is applied. Tests: `tests/test_erp_auto_send_sweep.py` (§812
   section), `tests/test_erp_lambda.py`.
+- **A raise after the push adopted its outcome is unwound, not written as a
+  failure** (decisions §815). Once the adapter posted and the job applied its
+  held writes, the transitions (`sent_to_erp`, then `posted_in_erp` / `done`),
+  `complete_workflow` and the commit can still raise. That used to fall into
+  the retry branch, which committed the first transition and the bill with the
+  error over them, and the next attempt's §410 gate then left the invoice at
+  `sent_to_erp` with its workflow open. Now `_unwind_adopted_push` rolls
+  everything since the pre-call commit back (the adopted state, the bill pair,
+  any transition, its audit row in local audit mode (in `lambda` mode it was
+  already sent to SQS) and the outbound jobs queued on the session),
+  re-locks the row and re-reads the claim (`_still_own_push`), and merges only
+  the bill into the committed state as the orphan (own only when the adapter
+  made it, `_merge_reported_bill`, the same merge a lost failure uses). The
+  unknown-outcome stamp is made final, and the raise is carried on as an
+  `ErpPostFailedError` naming the bill, so a final `invoice.erp_failed` row
+  names it with `possibly_posted: true`. With no workflow instance the bill id
+  stays on the invoice row (`erp_document_id`), which keeps the recall and the
+  delete refused. The
+  ordinary retry or final failure is then written from that state: the next
+  attempt (or a person's retry of the `failed` push) adopts the bill and runs
+  the transitions once. A claim lost between the rollback and the re-lock is
+  recorded as a lost claim's bill (`_record_failure_after_lost_claim`: the
+  orphan and the payment-blocking exception, no transition or counter). Tests:
+  `tests/test_erp_auto_send_sweep.py` (§815 section).
 - **A hand-off that raises lands at `failed`.** When `dispatch_erp` raises after
   the `sending_to_erp` commit (an SQS send), `start_erp_send` moves the invoice
   to `failed` with an `invoice.erp_failed` row (`error: "ERP send could not be
