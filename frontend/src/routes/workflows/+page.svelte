@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import type { WorkflowDefinition } from '#lib/types/workflow.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import { STEP_TYPE_LABELS } from '#lib/types/workflow.ts';
@@ -25,7 +26,9 @@
 	import { formatDate } from '#lib/utils/time.ts';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { pruneSelection } from '#lib/utils/selection.ts';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
+	import { untrack } from 'svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import TemplateLibraryModal from '#lib/components/workflow-mgmt/TemplateLibraryModal.svelte';
 	import VersionHistoryModal from '#lib/components/workflow-mgmt/VersionHistoryModal.svelte';
@@ -51,6 +54,12 @@
 	// actions): the first click arms the row's trash button, the second deletes.
 	let confirmDeleteId = $state<string | null>(null);
 	let deletingId = $state<string | null>(null);
+
+	// `?held_by=<user id>`: the active definitions naming that person, which
+	// hold their delete or erasure, from the refusal's "show these" link
+	// (decisions §820). The server resolves the set with the pass that counted
+	// it; the chip clears it.
+	let heldBy = $state(page.url.searchParams.get('held_by') ?? '');
 
 	/**
 	 * RBAC: redirect a non-admin instead of stranding them on this page.
@@ -93,7 +102,15 @@
 		// Fire-and-forget: the store loaders re-throw so an awaiting caller keeps
 		// its own handling, but nothing awaits here — the store's `errored` flag is
 		// what the UI renders. Swallow so a failed load isn't an unhandled rejection.
-		workflowStore.fetch().catch(() => {});
+		workflowStore.fetch({ heldBy }).catch(() => {});
+		// The URL is written, never read here: `page.url` untracked, or the
+		// replaceState would re-run this effect.
+		untrack(() => {
+			const url = new URL(page.url.href);
+			if (heldBy) url.searchParams.set('held_by', heldBy);
+			else url.searchParams.delete('held_by');
+			if (url.search !== page.url.search) replaceState(`${url.pathname}${url.search}`, {});
+		});
 	});
 
 	// The store re-throws; nothing else catches a Load more, so a failure was an
@@ -288,6 +305,16 @@
 		{/snippet}
 	</BulkBar>
 
+	{#if heldBy}
+		<div class="filter-row">
+			<RemovableFilterChip
+				label={m('workflows.filter.heldBy')}
+				onclear={() => (heldBy = '')}
+				testId="held-by-filter"
+			/>
+		</div>
+	{/if}
+
 	<!-- Four states. The mount effect swallows the load rejection (the store's
 	     `errored` flag is what the UI renders), so a 500 once left this page
 	     asserting "No workflows configured." — on the screen that decides whether
@@ -296,7 +323,7 @@
 	{#if workflowStore.errored && workflowStore.all.length === 0 && !workflowStore.loading}
 		<LoadError
 			message={m('workflows.list.loadFailed')}
-			onretry={() => workflowStore.fetch().catch(() => {})}
+			onretry={() => workflowStore.fetch({ heldBy }).catch(() => {})}
 			testId="workflows-load-error"
 		/>
 	{:else}
@@ -304,7 +331,7 @@
 	<DataTable
 		isEmpty={workflowStore.all.length === 0}
 		loading={workflowStore.loading}
-		empty={m('workflows.list.empty')}
+		empty={heldBy ? m('workflows.list.emptyHeldBy') : m('workflows.list.empty')}
 		colspan={6}
 		fixed
 	>
@@ -449,7 +476,7 @@
 		workflowId={versionsFor.id}
 		workflowName={versionsFor.name}
 		onclose={() => (versionsFor = null)}
-		onrestored={() => workflowStore.fetch()}
+		onrestored={() => workflowStore.fetch({ heldBy })}
 	/>
 {/if}
 

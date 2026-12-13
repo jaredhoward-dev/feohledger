@@ -45,14 +45,17 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.services.invoice_warning_catalog import exception_finding
 from app.services.numeric_bounds import fits_numeric
+from app.utils.minor_units import input_step
 
 # One cent — the same band `positive_pay.DEFAULT_AMOUNT_TOLERANCE` uses for its
 # altered-cheque call and `bank_reconciliation.AMOUNT_MATCH_TOLERANCE` uses for
 # its statement match. Kept identical on purpose: three reconcilers disagreeing
 # about what "the same amount" means is how a discrepancy hides in the gap.
+# A three-decimal currency (KWD, BHD, …) compares on its own grid instead: both
+# sides round to the fils and the band is one fils (`minor_units.input_step`),
+# so a ten-fils short settlement is not "the same amount" (decisions §823).
+# Every other currency is exactly as before: cents, one cent.
 SETTLEMENT_AMOUNT_TOLERANCE = Decimal("0.01")
-
-_CENTS = Decimal("0.01")
 
 OUTCOME_MATCHED = "matched"
 OUTCOME_AMOUNT_MISMATCH = "amount_mismatch"
@@ -145,12 +148,21 @@ class SettlementVerification:
         }
 
 
-def _q(value: Decimal) -> Decimal:
-    return Decimal(value).quantize(_CENTS, rounding=ROUND_HALF_UP)
+def _q(value: Decimal, currency: str | None = None) -> Decimal:
+    """``value`` on ``currency``'s comparison grid: cents, or the fils of a
+    three-decimal currency (`minor_units.input_step`)."""
+    return Decimal(value).quantize(input_step(currency), rounding=ROUND_HALF_UP)
 
 
-def usable_reported_amount(value) -> Decimal | None:
-    """The 2 dp form of a reported settlement figure, or ``None`` if unusable.
+def _band(tolerance: Decimal | None, currency: str | None) -> Decimal:
+    """The tolerance a comparison in ``currency`` uses: the caller's, else one
+    unit of the currency's grid (one cent, or one fils)."""
+    return tolerance if tolerance is not None else input_step(currency)
+
+
+def usable_reported_amount(value, currency: str | None = None) -> Decimal | None:
+    """The grid form of a reported settlement figure (2 dp, 3 for a
+    three-decimal ``currency``), or ``None`` if unusable.
 
     ``_q`` raises ``InvalidOperation`` on a non-finite ``Decimal`` (``NaN`` /
     ``Infinity``) and on a magnitude past the decimal context's precision. That
@@ -172,7 +184,7 @@ def usable_reported_amount(value) -> Decimal | None:
     if candidate is None or not candidate.is_finite():
         return None
     try:
-        return _q(candidate)
+        return _q(candidate, currency)
     except InvalidOperation:
         return None
 
@@ -216,9 +228,15 @@ def build_authorized_legs(
     duplicate is dropped so the verdict names one leg, not an arbitrary one
     of two identical ones.
     """
-    legs = [AuthorizedLeg(amount=_q(target_amount), currency=target_currency, leg="target")]
+    legs = [
+        AuthorizedLeg(
+            amount=_q(target_amount, target_currency), currency=target_currency, leg="target"
+        )
+    ]
     if source_amount is not None:
-        source = AuthorizedLeg(amount=_q(source_amount), currency=source_currency, leg="source")
+        source = AuthorizedLeg(
+            amount=_q(source_amount, source_currency), currency=source_currency, leg="source"
+        )
         if not (
             source.amount == legs[0].amount and _same_currency(source.currency, legs[0].currency)
         ):
@@ -234,7 +252,7 @@ def verify_settlement(
     target_currency: str | None,
     source_amount: Decimal | None = None,
     source_currency: str | None = None,
-    tolerance: Decimal = SETTLEMENT_AMOUNT_TOLERANCE,
+    tolerance: Decimal | None = None,
 ) -> SettlementVerification:
     """Compare what the processor says it settled against what AP authorized.
 
@@ -287,7 +305,7 @@ def verify_settlement(
             authorized_leg=target_leg.leg,
         )
 
-    usable = usable_reported_amount(reported_amount)
+    usable = usable_reported_amount(reported_amount, reported_currency or target_currency)
     if usable is None:
         # A visible blind spot, never a silent pass. The unusable figure itself
         # is carried through on `settled_amount` so it reaches
@@ -320,10 +338,11 @@ def verify_settlement(
         )
 
     for leg in candidates:
-        if abs(settled - leg.amount) <= tolerance:
+        ccy = leg.currency or reported_currency
+        if abs(settled - leg.amount) <= _band(tolerance, ccy):
             return SettlementVerification(
                 outcome=OUTCOME_MATCHED,
-                variance=_q(settled - leg.amount),
+                variance=_q(settled - leg.amount, ccy),
                 settled_amount=settled,
                 settled_currency=reported_currency,
                 authorized_amount=leg.amount,
@@ -335,7 +354,7 @@ def verify_settlement(
     return SettlementVerification(
         outcome=OUTCOME_AMOUNT_MISMATCH,
         reason=REASON_AMOUNT_DIFFERS,
-        variance=_q(settled - closest.amount),
+        variance=_q(settled - closest.amount, closest.currency or reported_currency),
         settled_amount=settled,
         settled_currency=reported_currency,
         authorized_amount=closest.amount,
@@ -362,16 +381,18 @@ REASON_COVERAGE_CURRENCY_UNKNOWN = "settled_currency_matches_no_authorized_leg"
 REASON_SETTLED_AMOUNT_UNSTORABLE = "settled_amount_exceeded_the_column"
 REASON_CARD_NOT_SPENT = "card_not_yet_charged"
 
-#: The shape of ``payments.settled_amount``. Kept beside the code that decides
-#: what may be written into it so the two cannot drift.
-SETTLED_AMOUNT_NUMERIC = (15, 2)
+#: What may be written into ``payments.settled_amount``. The column is
+#: ``NUMERIC(18, 3)`` since migration 0183; the bound keeps the 13 integer
+#: digits it always allowed (no legitimate settlement is wider) and takes the
+#: third decimal a fils amount needs.
+SETTLED_AMOUNT_NUMERIC = (16, 3)
 
 
 def persistable_settled_amount(amount: Decimal | None) -> tuple[Decimal | None, bool]:
     """Split a reported figure into ``(what to store, was it unstorable)``.
 
-    ``payments.settled_amount`` is ``NUMERIC(15, 2)``. A processor reporting
-    more than 13 integer digits used to parse, verify, and then raise
+    A processor reporting more than 13 integer digits (the bound
+    :data:`SETTLED_AMOUNT_NUMERIC` keeps) used to parse, verify, and then raise
     ``NumericValueOutOfRangeError`` at the flush — taking the whole webhook
     transaction with it, including the ``fraud_flag`` the verdict had already
     decided on and the record that the payment completed at all. The handler
@@ -435,7 +456,7 @@ def settlement_coverage(
     source_currency: str | None = None,
     settled_amount_unstorable: bool = False,
     awaiting_card_spend: bool = False,
-    tolerance: Decimal = SETTLEMENT_AMOUNT_TOLERANCE,
+    tolerance: Decimal | None = None,
 ) -> SettlementCoverage:
     """Decide whether a recorded settlement discharges the invoice.
 
@@ -514,21 +535,26 @@ def settlement_coverage(
     if not candidates:
         return SettlementCoverage(state=COVERAGE_UNCERTAIN, reason=REASON_COVERAGE_CURRENCY_UNKNOWN)
 
-    settled = _q(settled_amount)
     # Covering ANY authorized leg discharges the invoice — a cross-currency
     # payment legitimately settles on either side, and the processor chooses
-    # which one it reports.
-    if any(settled >= leg.amount - tolerance for leg in candidates):
+    # which one it reports. Each leg compares on its own currency's grid
+    # (`payment_settlement_record.payment_covered_sql` mirrors this exactly).
+    def reaches(leg: AuthorizedLeg) -> bool:
+        ccy = leg.currency or settled_currency
+        return _q(settled_amount, ccy) >= leg.amount - _band(tolerance, ccy)
+
+    if any(reaches(leg) for leg in candidates):
         return SettlementCoverage(state=COVERAGE_COVERED)
 
     # Short against every leg. Measure the gap against the SMALLEST one: that
     # is the most generous reading of what was owed, so the shortfall reported
     # is the least we can claim was missed.
-    smallest = min(leg.amount for leg in candidates)
+    smallest = min(candidates, key=lambda leg: leg.amount)
+    ccy = smallest.currency or settled_currency
     return SettlementCoverage(
         state=COVERAGE_SHORT,
         reason=REASON_SETTLED_SHORT,
-        shortfall=_q(smallest - settled),
+        shortfall=_q(smallest.amount - _q(settled_amount, ccy), ccy),
     )
 
 

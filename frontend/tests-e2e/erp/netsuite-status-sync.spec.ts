@@ -8,6 +8,7 @@ import {
 	expect,
 	signInAndWait,
 	tenantBase,
+	moneySql,
 	tenantPsql,
 	test
 } from '../fixtures/helpers';
@@ -195,7 +196,7 @@ async function postedBill(page: Page, prefix: string, amount: string) {
 /** Completed payments booked against an invoice: `[amount, provider]`. */
 function payments(invoiceId: string): string[][] {
 	return tenantPsql(
-		`SELECT amount::text || '|' || coalesce(provider, '') FROM payments ` +
+		`SELECT ${moneySql('amount')} || '|' || coalesce(provider, '') FROM payments ` +
 			`WHERE invoice_id='${invoiceId}' AND status='completed' ORDER BY created_at`
 	)
 		.split('\n')

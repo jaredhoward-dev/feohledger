@@ -41,8 +41,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from app.services.financing_adapters.base import FinancingFundingResult, FinancingQuote
 from app.services.financing_adapters.dispatcher import register_financing_adapter
 from app.utils.dates import utc_today
+from app.utils.minor_units import input_step
 
-_CENTS = Decimal("0.01")
 _PCT = Decimal("0.0001")  # 4dp on the percent so the math is exact
 _DEFAULT_ANNUAL_RATE_PERCENT = Decimal("6.0")
 _ZERO = Decimal("0.00")
@@ -104,8 +104,11 @@ class MockFinancingAdapter:
         fee_percent = (self.annual_rate_percent * Decimal(days_to_due) / Decimal(365)).quantize(
             _PCT, rounding=ROUND_HALF_UP
         )
-        fee_amount = (amount * fee_percent / Decimal(100)).quantize(_CENTS, rounding=ROUND_HALF_UP)
-        advance_amount = (amount - fee_amount).quantize(_CENTS, rounding=ROUND_HALF_UP)
+        # The currency's own grid: cents, or the fils of a three-decimal
+        # currency (decisions §823).
+        step = input_step(currency)
+        fee_amount = (amount * fee_percent / Decimal(100)).quantize(step, rounding=ROUND_HALF_UP)
+        advance_amount = (amount - fee_amount).quantize(step, rounding=ROUND_HALF_UP)
 
         return FinancingQuote(
             provider=self.provider_name,
@@ -156,7 +159,9 @@ class MockFinancingAdapter:
         pct = quote.fee_percent
         denom = Decimal(100) - pct
         fee_amount = (
-            (quote.advance_amount * pct / denom).quantize(_CENTS, rounding=ROUND_HALF_UP)
+            (quote.advance_amount * pct / denom).quantize(
+                input_step((quote.raw_response or {}).get("currency")), rounding=ROUND_HALF_UP
+            )
             if denom > 0
             else _ZERO
         )

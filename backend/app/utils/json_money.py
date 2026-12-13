@@ -10,9 +10,9 @@ somebody else's general ledger:
 
 * **Digits are lost past 15 significant figures.** ``Decimal("99999999999999.99")``
   serialises as ``99999999999999.98`` — a one-cent error posted to a customer's
-  ledger. Today's ``Numeric(15, 2)`` columns stay just inside the double's exact
-  range, so the protection is a coincidence of the current schema: widen one
-  money column and the corruption starts silently.
+  ledger. Since migration 0183 the money columns are ``Numeric(18, 3)``, past
+  the double's exact range at their widest; inputs hold 13 integer digits,
+  so this writer is what keeps the wider column exact on the wire.
 * **Scale is lost.** ``Decimal("1250.00")`` becomes ``1250.0``. Harmless to a
   parser, but it is no longer the amount the ledger recorded.
 * **Exponent notation appears.** ``float(Decimal("0.00001"))`` renders as

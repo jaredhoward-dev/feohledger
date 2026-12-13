@@ -51,6 +51,56 @@ def _facts(**over):
 # ---------------------------------------------------------------------------
 
 
+def _pre_0183_digest(amount_text: str) -> str:
+    """The digest the two-place canonical form produced before migration 0183,
+    built from the literal bytes it signed (no call into the module under test)."""
+    import hashlib
+    import hmac as _hmac
+
+    msg = (
+        '{"actor_id":"22222222-2222-2222-2222-222222222222",'
+        f'"amount":"{amount_text}",'
+        '"decision":"approved",'
+        '"invoice_id":"11111111-1111-1111-1111-111111111111",'
+        '"timestamp":"2026-06-17T12:00:00+00:00"}'
+    ).encode()
+    return _hmac.new(KEY.encode(), msg, hashlib.sha256).hexdigest()
+
+
+def test_a_signature_written_over_a_two_place_amount_still_verifies():
+    """Every stored signature predates the three-place column, so it was over
+    a two-place string. Read back as ``1234.560`` or ``1234.56`` it verifies."""
+    old = _pre_0183_digest("1234.56")
+    for amount in ("1234.56", "1234.560", "1234.5600"):
+        assert verify_approval(signing_key=KEY, signature=old, **_facts(amount=Decimal(amount)))
+    assert sign_approval(signing_key=KEY, **_facts()) == old
+
+
+def test_a_fils_edit_after_approval_breaks_the_digest():
+    """A KWD ``1.234`` approved then edited to ``1.230`` must not verify; the
+    two-place canonical form read both as ``1.23`` (decisions §823)."""
+    signed = sign_approval(signing_key=KEY, **_facts(amount=Decimal("1.234")))
+    assert verify_approval(signing_key=KEY, signature=signed, **_facts(amount=Decimal("1.234")))
+    for edited in ("1.230", "1.23", "1.235", "1.233"):
+        assert not verify_approval(
+            signing_key=KEY, signature=signed, **_facts(amount=Decimal(edited))
+        ), edited
+
+
+def test_canonical_amount_is_injective_over_three_places():
+    assert sig._canonical_amount(Decimal("1.234")) == "1.234"
+    assert sig._canonical_amount(Decimal("1.230")) == "1.23"
+    assert sig._canonical_amount(Decimal("100")) == "100.00"
+    assert sig._canonical_amount(Decimal("0")) == "0.00"
+    assert sig._canonical_amount(Decimal("-5.005")) == "-5.005"
+    seen = {}
+    for i in range(0, 3000):
+        d = Decimal(i).scaleb(-3)
+        c = sig._canonical_amount(d)
+        assert c not in seen, (d, seen.get(c))
+        seen[c] = d
+
+
 def test_sign_then_verify_roundtrips():
     facts = _facts()
     signature = sign_approval(signing_key=KEY, **facts)
@@ -840,3 +890,21 @@ async def test_sweep_does_not_see_another_tenants_approvals(realdb, monkeypatch)
         resp = await c.get(SWEEP, params=_today_range())
 
     assert resp.json()["approvals_checked"] == 0
+
+
+def test_the_approval_signs_the_flushed_amount():
+    """The money-grid hook rounds a written amount at flush (decisions §823), so
+    `approve_invoice` flushes before it builds the signature: the digest is over
+    the stored figure by construction, not because some earlier query happened
+    to autoflush. A source guard: the flush must sit between the last write and
+    the signature."""
+    import inspect
+
+    from app.services import review
+
+    src = inspect.getsource(review.approve_invoice)
+    sign_at = src.index("signature = build_signature_detail(")
+    flush_at = src.rfind("await db.flush()", 0, sign_at)
+    assert flush_at != -1, "approve_invoice must flush before signing"
+    between = src[flush_at:sign_at]
+    assert "invoice." not in between.replace("invoice.id", "").replace("invoice.amount", "")

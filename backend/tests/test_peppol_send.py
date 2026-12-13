@@ -831,3 +831,47 @@ async def test_settle_refuses_an_invoice_with_no_sending_row(realdb):
         with pytest.raises(SettleRefused) as exc:
             await settle_stale_sending(s, invoice_id=inv_id, peppol_config=None, now=_later())
     assert exc.value.code == "no_sending_transmission"
+
+
+async def test_send_refuses_a_fils_amount_before_persisting(realdb):
+    """EN 16931 allows two decimals on every document amount (BR-DEC-*). A KWD
+    119.004 invoice would have gone on the wire as 119.00; it is refused
+    instead, before any row is claimed (decisions §823)."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    inv_id = await _seed_invoice(mk, org_id)
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.currency = "KWD"
+        inv.amount = Decimal("119.004")
+        inv.subtotal = Decimal("100.004")
+        await s.commit()
+    _, items = await _load(mk, inv_id)
+
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        with pytest.raises(EInvoiceValidationError) as excinfo:
+            await send_invoice_over_peppol(
+                s,
+                invoice=inv,
+                line_items=items,
+                buyer=_BUYER,
+                sender_id=_SENDER,
+                receiver_id=_RECEIVER,
+                organization_id=org_id,
+                entity_id=inv.entity_id,
+                actor_id=uuid.uuid4(),
+                peppol_config=None,
+            )
+    assert "payable_amount: BR-DEC-18" in str(excinfo.value)
+    assert "119.004" not in str(excinfo.value)
+
+    async with mk() as s:
+        rows = (
+            await s.execute(
+                select(func.count())
+                .select_from(PeppolTransmission)
+                .where(PeppolTransmission.invoice_id == inv_id)
+            )
+        ).scalar_one()
+        assert rows == 0

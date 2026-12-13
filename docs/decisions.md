@@ -44482,3 +44482,369 @@ selected still lists every record counted),
 templates: an ended one and another author's are not listed),
 `frontend/src/lib/api/codedRefusals.test.ts` (the link per kind, all six
 locales).
+
+## 820. A refused removal links its requisitions, intake requests and workflows too (#614; follows §819)
+
+**Context.** §819 linked four kinds of a refused delete or erasure to their
+lists and left seven stated by count. Three of those seven had a list page
+and a one-table set, so nothing but time kept them unlinked:
+`open_requisitions`, `open_intake_requests` and `workflow_approver`.
+
+**Decision.** They take §819's shape exactly:
+
+| kind | list | endpoints |
+|---|---|---|
+| `workflow_approver` | `/workflows` | `GET /api/workflows` |
+| `open_requisitions` | `/requisitions` | `GET /api/requisitions`, `/summary` |
+| `open_intake_requests` | `/intake` | `GET /api/intake`, `/summary` |
+
+The requisition and intake passes pass `record=` to the tally; each list's
+own filter builder narrows by the ids `api/held_by.held_by_ids` returns, so
+the table and its KPI summary describe one set; `held_by_entity_scope`
+makes the view workspace-wide; only `user.manage` may ask. Each page keeps
+`held_by` in the URL with its other filters and shows it as a chip that
+clears it, and `codedRefusals.OPEN_RECORD_LISTS` gains the three rows.
+
+- **Workflow definitions get a pass of their own.** `_in_flight` counted
+  open approval steps (`open_approvals`) and active definitions
+  (`workflow_approver`) in one function, and `open_record_ids` runs a
+  kind's whole pass. Split out, `_workflow_definitions` selects the ids it
+  used to count (the same `steps_config::text LIKE` match), so the list is
+  exactly the definitions counted and a list read does not also scan
+  workflow steps.
+- **A narrowed workflow list never creates the default definition.**
+  `GET /api/workflows` creates one when an org has none. A `held_by` view
+  that matches nothing is a read that found nothing, not that case; the
+  auto-create runs only without `held_by`.
+- **The workflow store carries the filter per fetch.** `workflowStore` is
+  shared by the builder and `/invoices`, so `fetch({ heldBy })` sets the
+  filter for that load and its Load more, and a bare `fetch()` always reads
+  the whole list: the filter cannot leak from `/workflows` into another
+  page that reads the store.
+- **The client and the server cannot drift.** A vitest reads
+  `segregation_holds.LISTABLE_KINDS` from the backend source and pins
+  `OPEN_RECORD_LISTS` to the same kinds: a kind linked but not listable
+  would fail its list with an unknown kind, and a kind listable but not
+  linked is a count the admin cannot open.
+
+**Still not linked.** `open_receiving`, `open_approvals`, `open_expenses`
+and `open_vendor_reviews` mix two or three kinds of row under one count, so
+no single list shows them; each needs a split (or, for receiving, a list of
+its own) first. Tracked in `docs/followups.md`.
+
+Tests: `backend/tests/test_held_by_procurement_lists.py` (per kind: the
+list and its summary are exactly the counted records, with and without a
+sibling entity selected; a closed record, another person's and another
+workspace's are not listed; 403 without `user.manage`; an empty narrowed
+workflow list creates no definition),
+`frontend/src/lib/api/codedRefusals.test.ts` (the seven links in all six
+locales; the links match `LISTABLE_KINDS`),
+`frontend/src/lib/stores/workflows.svelte.test.ts` (the filter rides Load
+more and a bare fetch drops it), `frontend/tests-e2e/admin/privacy.spec.ts`
+(the three links from a deferred erasure, followed, chip cleared).
+
+## 821. A post-commit job always belongs to a transaction: queueing begins one, and a transaction that ends without commit drops its queue (closes a §816 follow-up)
+
+**Context.** `services/post_commit.enqueue_post_commit` appends a job to
+`Session.info` and relies on SQLAlchemy's events to decide it: `after_commit`
+runs it, `after_rollback` drops it. Two ways a transaction can end fire
+neither. A session with no transaction begun yet fires no event on
+`rollback()`, so a job queued before the caller's first statement survived
+the rollback and ran at the session's next commit, announcing a decision
+that never happened alongside whatever the next transaction did. And
+`close()` (also the end of an `async with` session block) discards an open
+transaction firing only `after_transaction_end`, so a queue left on a closed
+session ran at that session's next commit if it was used again. Every caller
+today queues after a write or read has begun the transaction, so neither was
+known to be reached; the first was found while pinning `uncommitted_work`
+(§816).
+
+**Decision.**
+
+- **Queueing on an idle session begins its transaction**
+  (`post_commit._begin_if_idle`, `Session.begin()` on the sync session). The
+  job then belongs to that transaction: committed, it runs; rolled back, the
+  rollback event drops it.
+- **The outermost `after_transaction_end` drops whatever is still queued.**
+  A commit has drained its jobs in `after_commit` by then and a rollback in
+  `after_rollback`, so only a transaction that ended some other way (close)
+  still holds any. Savepoints are untouched: the listener acts only on the
+  root transaction, and savepoint rollbacks still drop only the jobs queued
+  inside them (§304).
+- A queued job, a rollback, then a later commit on the same session: covered
+  by both, since the rollback now always ends the job's own transaction.
+
+**Why begin, not refuse.** Every caller was checked
+(`notification_dispatch`, `vendor_notifications`, `webhooks/dispatch`,
+`erp_send`, `erp_status_sync`, `commerce_sync`, `invoice_objects`,
+`delegation` via the membership flush hook and `memberships` /
+`privacy_erasure`, `tenant_deletion`). Refusing would break the function's
+never-raises contract and turn a best-effort email into a failed request for
+any future caller that queues first and writes second, which is a legitimate
+order. Beginning is what the caller's first statement would do
+anyway: it takes no connection (SQLAlchemy checks one out at the first
+statement), emits no SQL, and the one thing an already begun transaction
+refuses, a later `session.begin()`, is called after queueing by no caller
+(the only session `begin()` in `app/`, `tenant_deletion`'s, opens its own
+fresh session). A stand-in session (a test's `MagicMock`) is not a
+`Session` and is left alone.
+
+**Alternatives rejected.**
+
+- *Record the transaction at queue time and run only jobs whose
+  transaction is the one committing.* It would have to decide what a job
+  queued on an idle session belongs to anyway, and the answer is the next
+  transaction: beginning it makes that explicit with no bookkeeping.
+- *Drop on `after_soft_rollback` or on session close only.* Neither fires
+  for a rollback on an idle session, the hole this closes.
+
+Tests: `backend/tests/test_post_commit_dispatch.py`
+(`test_a_job_queued_before_any_statement_is_dropped_by_the_rollback`: an
+idle session's queued job is not run by the same session's later commit;
+`test_a_job_queued_on_an_idle_session_still_runs_at_its_commit`;
+`test_a_job_does_not_outlive_a_session_closed_without_commit`). The first
+and third fail on the previous code.
+
+## 822. The extraction Lambda runs under a dispatch scope, and the status-sync sweep backstops a held figure read whose job never ran (closes a §816 follow-up)
+
+**Problem.** §816 holds a cleared blocker's kept `paid_not_recorded` row
+payment-blocking (marked `figure_read_pending_at`) and queues
+`record_held_unstated_figure` to read the bill after the decision commits.
+`_queue_held_figure_read` hands that job to the scope's exit under a
+`dispatch_engine_scope`, and otherwise to the app loop's post-commit task
+spawn. `extraction_lambda._process_message` ran outside any scope, so a
+decision committed there (the PO-match refresh's auto-close inside
+extraction) spawned the read as a task on the Lambda worker's loop, which
+the end of the invocation freezes or drops. The row stayed blocking (fail
+closed), but its mark never cleared, so its sentence kept promising an
+automatic record that would never come. The same handler also resolved
+every `control_session_factory()` / `get_tenant_engine()` underneath
+(transition hooks) to the app-loop globals, the cross-loop hazard the scope
+exists to close for `local` mode.
+
+**Decision.** Both, because neither alone is durable:
+
+- *The handler runs under the scope.* `_process_message` wraps the
+  extraction in `dispatch_engine_scope(control_sessionmaker=…,
+  tenant_engines={org.db_name: tenant_engine})`, as `local` mode's
+  `_run_local` does, with the tenant session closing before the scope exits.
+  Work deferred to the scope's exit (the held read) therefore runs before the
+  handler returns and before its engines are disposed. `app.database` is
+  imported inside the function, like `run_extraction`, so the module's
+  import-time graph stays off `app.config`.
+- *A sweep backstop.* A job can still never run: a Lambda timeout or crash
+  between the commit and the scope's exit, an app process stopped with the
+  task queued. `erp_status_sync.resume_held_figure_reads(org, now)` runs as a
+  step of `sync_org` (each status-sync pass, after the suspension check and
+  the pass's own reports, before the pending writes) and calls
+  `record_held_unstated_figure` for every live `paid_not_recorded` row whose
+  mark is older than `HELD_FIGURE_READ_GRACE` (15 minutes, AWS Lambda's
+  longest invocation, so no live job can still own a mark that old; an
+  undatable mark counts as stale). The job is unchanged: it reads with no
+  lock, re-checks under its locks, and records or releases the row to a
+  person. Running it twice is safe: whichever commits first clears the mark
+  and the other finds no held row.
+
+**Why extend the status-sync sweep rather than add one.** A held read
+exists only for an ERP whose bills read back (QuickBooks, Xero), and only
+where status sync is on: with `FEOH_ERP_STATUS_SYNC_ENABLED` off, a push to
+those ERPs closes at `done` and no `paid_not_recorded` report arises. So the
+sweep that can produce the hold is the one already running wherever a hold
+can exist; it already resumes other work whose outcome went unrecorded
+(§584's pending writes, voids, credits); and it already respects a suspended
+ERP credential (§703), which the read must too. No new setting: a new sweep
+would default off (the repo's convention) and add a second flag an operator
+must remember for the same deployments. If status sync is switched off after
+a hold was stranded, the row stays payment-blocking and the one-click record
+still works: fail closed.
+
+**Alternatives rejected.**
+
+- *Only the scope.* A timeout or crash after the commit still strands the
+  mark; Lambda gives no hook that runs after a timeout.
+- *Only the sweep.* Every Lambda-mode hold would wait up to a sweep interval
+  (6 h by default) instead of seconds, and the handler would keep touching
+  the app-loop engines from its own loop.
+- *Clear the mark when the job is lost.* Nothing observes the loss; the
+  mark's age is the only signal.
+
+Tests: `backend/tests/test_extraction_lambda.py` (the extraction runs in a
+scope bound to the handler's engines; a scope-exit job runs before both
+engines are disposed), `backend/tests/test_erp_status_sync.py` (a hold whose
+job was lost: a fresh mark is left alone, a stale one is read and the bill's
+figure booked, a second run reads nothing; a stale hold whose read fails is
+released to a person with nothing booked; the backstop is a step of
+`sync_org` after the suspension check; the mark's staleness bound).
+
+**Addendum (review fixes).**
+
+- **A failing backstop attempt backs off.** `resume_held_figure_reads` re-ran
+  `record_held_unstated_figure` on every status-sync pass for a row whose
+  record kept raising, one ERP bill read per pass per row. After each attempt
+  the sweep now restamps a live row's `figure_read_pending_at` to the pass's
+  `now` when the row still carries the exact mark the sweep read before the
+  attempt (`_restamp_unreached_marks`): the job never reached it under its
+  lock. The row is then retried once per `HELD_FIGURE_READ_GRACE`. The
+  restamp matches the old mark and a live status, so a row a concurrent job
+  recorded or released is untouched. It locks only that one exception row,
+  for one UPDATE in its own transaction, holding nothing else, so it adds no
+  lock-order edge (§803). Reusing the mark was chosen over an attempt counter:
+  the mark already gates the sweep, and a counter would need its own
+  threshold. Restamping *before* the attempt (a claim) was rejected: the
+  late original job compares the row's facts byte for byte
+  (`_ReadAhead.still_holds`), so a pre-attempt restamp would have made a
+  healthy original release the row to a person.
+- **The step cannot stall payment-write recovery.** `sync_org` now catches
+  and logs a failure of `resume_held_figure_reads` (its listing query, a
+  restamp), so `resume_pending_writes`, `resume_pending_voids` and
+  `resume_pending_credits` still run for that org and the mark still moves.
+  The step stays before them, so a figure the bill confirms is booked in the
+  pass that read it; a held row does not depend on those resumes.
+- **The sweep and a late original book one payment.** Pinned by a realdb test
+  that runs both at once against an invoice lock held until Postgres reports
+  both waiting.
+- **Scope, stated in the docs.** The backstop runs only where the sweep runs:
+  `FEOH_ERP_STATUS_SYNC_ENABLED` on (default off; a pass every
+  `FEOH_ERP_STATUS_SYNC_INTERVAL_SECONDS`, default 21600) and, per tenant, an
+  adapter that reports status back with an unsuspended ERP credential.
+  Elsewhere a lost job's row stays payment-blocking for the one-click record.
+
+## 823. Three-decimal currencies are stored to the fils (closes the §618 round-55 entry in part)
+
+**Context.** Every tenant money column was `Numeric(15, 2)`, so a BHD / IQD /
+JOD / KWD / LYD / OMR / TND amount lost its third decimal at write, and
+`minor_units.quantize_money` capped those currencies at two places to match.
+
+**Decision.**
+
+1. Migration 0183 widens the 58 tenant money columns to `Numeric(18, 3)`: the
+   third decimal, and 15 integer digits (never fewer than before). One
+   `ALTER TABLE` per table so each is rewritten once; `-- squawk-ignore
+   changing-column-type` because the change is a widening and the tables are
+   small per tenant today. Downgrade refuses while a value would be rounded.
+   `MONEY_COLUMN_SCALE` is 3.
+2. **Two-decimal currencies must not change.** Postgres used to round every
+   write to cents; it no longer does. Two mechanisms replace that, both in
+   `app/models/money_grid.py`:
+   - a `before_flush` hook rounds each written money attribute half-up (what
+     the old column did, both signs) to the row's currency grid: cents for
+     every currency except the three-decimal ones, which keep the fils. The
+     currency is the row's own code column (or the named one for a second
+     figure, e.g. `reporting_amount` → `reporting_currency`), else a loaded
+     parent's. A row whose code needs a query (`payments.amount`, an unloaded
+     parent) is left to the column's three places: rounding it to cents would
+     reintroduce the defect for dinars.
+   - `Money`, the column type (a `Numeric(18, 3)` subclass, identical to DDL
+     and Alembic), reads a zero third place back at two: `100.000` →
+     `100.00`. Every string a `Decimal` becomes (audit details, exports, ERP
+     payloads, `json_money_string`) therefore reads as before for a
+     two-decimal amount. A KWD `1.230` reads as `1.23` — the same value; a
+     client formats by the currency's own minor unit.
+3. **Input.** A body's money may carry `max(2, exponent_for(currency))`
+   places (`minor_units.input_places`): three for a three-decimal currency,
+   two for every other — zero-decimal currencies keep the two places they
+   were accepted at, so nothing accepted before is refused now. Applied to
+   the invoice create / PATCH bodies; a PATCH without its `currency` is held
+   to two places.
+4. **Reconcilers.** Settlement verification and coverage (and the SQL twin
+   `payment_covered_sql`) and the line-total check round to the currency's
+   input grid and use one unit of it as the band: one cent as before, one
+   fils for a three-decimal currency (ten fils is not rounding).
+   `SETTLED_AMOUNT_NUMERIC` keeps its 13 integer digits and takes 3 places.
+5. `/api/invoices/counts` `totals[].amount` is an exact decimal string, as
+   `/api/exceptions` `amount` is; the phone's `exactMoneyFromJson` keeps a
+   third decimal a legacy number carries.
+
+**Rejected.** Rounding currency-less rows to cents (loses dinar payments);
+per-currency column scale (no such Postgres type); a `TypeDecorator` that
+rounds on bind (the bind has no row, so no currency).
+
+**Not done here** (follow-ups): the `Numeric(18, 2)` columns (bank statements,
+Positive Pay, vendor statement reconciliation) and their one-cent tolerances;
+the other request schemas still at `decimal_places=2`; `approval_signature`'s
+2-dp canonical amount; the remaining fixed-cent quantizers (analytics, tax,
+financing, ERP and e-invoice payloads, budgets, requisitions, punch-out).
+
+**Addendum (review fixes).**
+
+- **Signature canonical form.** `approval_signature._canonical_amount` is now
+  two places unless the third is used, then three (`1.234` → `"1.234"`,
+  `1.230` / `100` → `"1.23"` / `"100.00"`). Every signature written before
+  0183 was over a `Numeric(15, 2)` amount, whose third place is zero, so it
+  re-derives byte-identically with no version field. The form is injective
+  over the column's three places (a non-zero third place always yields three
+  digits ending non-zero, every other value two), so a fils edit after
+  approval breaks the digest. A versioned canonical form was rejected: it
+  would add a field every verifier must branch on for no stored row that
+  needs it.
+- **Parent currency from the identity map.** Production builds line items
+  with the foreign key only (extraction, PUT line-items, the portal, PO
+  lines), so the hook found no loaded parent and rounded nothing. It now
+  reads the loaded relationship, else the session's own parent row by
+  foreign key (identity map, or pending in `session.new`): no IO, and it
+  covers every future construction site. A parent not in the session keeps
+  the column's three places (never cents). `payments.amount` rounds on its
+  invoice found the same way; a settlement with no reported currency rounds
+  on the leg the verifier compared it on when every candidate leg shares one
+  grid, else keeps three places. Attributes are read from the row's loaded
+  state only, never by a load inside the flush.
+- **Currency-change rule.** A PATCH that re-codes an invoice is judged
+  against the new code for every header and line figure it governs, touched
+  or not, and a figure that would lose a place is a 422 naming the field
+  (`amount has more decimal places than USD allows`): money nobody edited is
+  never silently rounded. A PATCH without `currency` is judged against the
+  invoice's stored code (an amount-only KWD correction is no longer refused).
+  For every other writer the flush hook re-rounds the governed figures, its
+  in-session lines included, so no row holds a figure off its own grid.
+- Core inserts onto money columns (`insert_card_txn_once`, the card
+  transaction memory) round through `money_grid.round_money_values`.
+- **Outbound e-invoices refuse a fils amount.** EN 16931 caps every
+  document, VAT-breakdown and line net amount at two decimals (BR-DEC-09 to
+  -14, -18, -19, -20, -23; checked against the EN 16931 schematron), whatever
+  the currency, and PEPPOL BIS Billing 3.0 carries those rules. Stating
+  `1.234` breaks a strict validator; stating `1.23` misstates the money. So
+  the generators stay at two places (byte-identical for every cent-grid
+  invoice, `1.230` included), and the staff export in every format, the
+  supplier-portal download and the PEPPOL send refuse an invoice with an
+  amount past the cent with a PII-free 422 naming the BR-DEC rule
+  (`en16931_rules.assert_two_decimal_amounts`). The item net price and a
+  line's tax amount have no BR-DEC cap but are still stated at two places, so
+  they are refused as `malformed`. Received documents are not judged by it.
+- **Money input bounds.** A money request field declares two or three places
+  and exactly 13 integer digits (what `Numeric(15, 2)` took): never more than
+  the `Numeric(18, 3)` column, never fewer than before. The invoice body had
+  `max_digits=15, decimal_places=3`, twelve integer digits, which refused a
+  13-digit invoice; it is `16, 3`. Non-money columns keep the exact-match
+  rule.
+
+**Addendum (second review).**
+
+- **A NULL code is no grid.** The hook read a NULL or blank governing code as
+  `input_step(None)`, cents. Email and portal intake create an invoice with no
+  currency; extraction then writes `1234.567`, an autoflush rounded it (and
+  any line built by foreign key) to `1234.57`, and a vendor prior that set KWD
+  afterwards left a `1234.570` KWD payable seven fils short, silently. A NULL
+  or blank code now keeps the column's three places, for the header, a line
+  whose parent has no code, a payment on a code-less invoice, a card
+  transaction or event with `currency=None`, and `round_money_values`; the
+  currency-change backstop rounds the figures when a real code arrives. An
+  attribute a pending row (or a Core insert) never set takes its column's
+  Python default at INSERT, so that default is its code (`USD` on a card row).
+- **Coding a NULL invoice through the PATCH door is a 422, not a round.**
+  `refuse_places_beyond_currency` already judges an untouched figure against
+  the new code when the code changes, and NULL → USD is such a change, so a
+  `1234.567` nobody re-entered is refused naming the field. Skipping the
+  check because the figure "was never on a grid" was rejected: the reviewer
+  sees `1234.567` on the screen, and quietly storing `1234.57` when they pick
+  USD would change a figure they can see without telling them. The same
+  PATCH stating the amount on the new grid goes through. Every other writer
+  (extraction, priors) keeps the backstop's rounding.
+- **A re-read that re-codes keeps no line off grid.** A read that finds no
+  lines keeps the hand-keyed ones, which are not in its session, so the hook
+  could not re-round them. `run_extraction` now loads every line of an
+  invoice whose code the read or a vendor prior changed and rounds each on the
+  new code, so the hook docstring's "no row holds a figure off its own grid"
+  holds on that path too.
+- **The approval signs the flushed amount.** `approve_invoice` flushes before
+  `build_signature_detail`, so the digest is over the stored, grid-rounded
+  figure by construction rather than because an earlier query autoflushed.

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-import { API_BASE, authedTenantHeaders, deleteInvoicesWhere, expect, tenantPsql, test } from '../fixtures/helpers';
+import { API_BASE, authedTenantHeaders, deleteInvoicesWhere, expect, moneySql, tenantPsql, test } from '../fixtures/helpers';
 
 /**
  * Contract Lifecycle Management — the critical money/control paths that the
@@ -392,7 +392,7 @@ test.describe('contract → PO creation', () => {
 			expect(po.status).toBe('open');
 
 			// The DB stores it as Numeric (exact) — confirm no float drift.
-			const dbTotal = tenantPsql(`SELECT total FROM purchase_orders WHERE id='${po.id}'`).trim();
+			const dbTotal = tenantPsql(`SELECT ${moneySql('total')} FROM purchase_orders WHERE id='${po.id}'`).trim();
 			expect(dbTotal).toBe('500.00');
 
 			// Audit row written against the CONTRACT entity.

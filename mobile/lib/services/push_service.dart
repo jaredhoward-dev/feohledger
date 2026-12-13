@@ -39,6 +39,17 @@ class PushService {
   @visibleForTesting
   int debugPermissionRequests = 0;
 
+  /// Test seam over the OS permission prompt, which a unit test cannot drive
+  /// (`FirebaseMessaging.instance` needs a Firebase app): answers in place of
+  /// `requestPermission` when set.
+  @visibleForTesting
+  static Future<AuthorizationStatus> Function()? debugPermissionAnswer;
+
+  /// Test seam: forget a refusal recorded by an earlier [init] on this
+  /// singleton, as a fresh launch would.
+  @visibleForTesting
+  void debugResetPermission() => _permissionDenied = false;
+
   /// Root navigator key, wired into `MaterialApp.navigatorKey` in main.dart.
   static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -195,13 +206,16 @@ class PushService {
     try {
       // Request permission (iOS prompts user, Android 13+ prompts too)
       debugPermissionRequests++;
-      final settings = await FirebaseMessaging.instance.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
+      final answer = debugPermissionAnswer;
+      final status = answer != null
+          ? await answer()
+          : (await FirebaseMessaging.instance.requestPermission(
+              alert: true,
+              badge: true,
+              sound: true,
+            )).authorizationStatus;
 
-      if (settings.authorizationStatus == AuthorizationStatus.denied) {
+      if (status == AuthorizationStatus.denied) {
         debugPrint('[push] Notification permission denied');
         _permissionDenied = true;
         return;

@@ -459,6 +459,7 @@ export const messages = {
 	'common.all': 'Todas',
 	'common.search': 'Pesquisar',
 	'common.clear': 'Limpar',
+	'common.filter.clear': 'Remover filtro: {label}',
 	'common.apply': 'Aplicar',
 	'common.tableRegion': 'Tabela de dados',
 
@@ -2726,6 +2727,7 @@ export const messages = {
 	'requisitions.action.new': '+ Nova requisição',
 	'requisitions.search.placeholder': 'Pesquisar requisições…',
 	'requisitions.search.aria': 'Pesquisar requisições',
+	'requisitions.filter.heldBy': 'Impedem a remoção de uma pessoa',
 	'requisitions.kpi.openTotal': 'Total em aberto',
 	'requisitions.kpi.requisitions': 'Requisições',
 	'requisitions.kpi.pendingApproval': 'Aguardando aprovação',
@@ -2836,6 +2838,7 @@ export const messages = {
 	'intake.action.new': '+ Nova solicitação',
 	'intake.search.placeholder': 'Pesquisar no recebimento…',
 	'intake.search.aria': 'Pesquisar solicitações de recebimento',
+	'intake.filter.heldBy': 'Impedem a remoção de uma pessoa',
 	'intake.kpi.requests': 'Solicitações',
 	'intake.kpi.open': 'Em aberto',
 	'intake.kpi.inReview': 'Em análise',
@@ -4137,6 +4140,7 @@ export const messages = {
 	'workflows.list.deleted': 'Workflow excluído',
 	'workflows.list.editAria': 'Editar o workflow {name}',
 	'workflows.list.empty': 'Nenhum workflow configurado.',
+	'workflows.list.emptyHeldBy': 'Nenhum fluxo ativo nomeia esta pessoa.',
 	'workflows.list.fail.active': 'o workflow está ativo — desative-o primeiro',
 	'workflows.list.fail.blocked': 'bloqueado',
 	'workflows.list.fail.default': 'não é possível excluir o workflow padrão',
@@ -4145,6 +4149,7 @@ export const messages = {
 	'workflows.list.import': 'Importar',
 	'workflows.list.inactive': 'Inativo',
 	'workflows.list.loadFailed': 'Não foi possível carregar os fluxos de trabalho.',
+	'workflows.filter.heldBy': 'Impedem a remoção de uma pessoa',
 	'workflows.list.loadMoreFailed': 'Não foi possível carregar mais fluxos de trabalho.',
 	'workflows.list.loadMore': 'Carregar mais ({shown} de {total})',
 	'workflows.list.modal.aria': 'Criar workflow',
@@ -4888,7 +4893,7 @@ export const messages = {
 	'invoices.modal.activity.title': 'Atividade',
 	'invoices.modal.approverNone': 'Não há mais ninguém para atribuir como revisor. Ao enviar, esta fatura vai para a fila de revisão sem atribuição. Enquanto a segregação de funções estiver ativada na etapa de aprovação, você não pode aprovar uma fatura que criou: convide uma segunda pessoa para aprová-la.',
 	'invoices.modal.review.soleUserInvite': "Convidar uma pessoa",
-	'invoices.modal.review.soleUserWorkflows': "Abrir fluxos de aprovação",
+	'invoices.modal.review.soleUserWorkflows': "Abrir fluxos de trabalho",
 	'invoices.modal.review.assignLabel': "Atribuir para revisão",
 	'invoices.modal.review.assign': "Atribuir",
 	'invoices.modal.review.assigning': "Atribuindo…",
@@ -5171,6 +5176,26 @@ export const messages = {
 		'Uma fatura com valor a pagar precisa de uma data de vencimento ou de condições de pagamento.',
 	'invoices.modal.einvoice.rule.brCo26':
 		'O fornecedor precisa de um número de registro legal ou de um identificador de IVA.',
+	'invoices.modal.einvoice.rule.brDec09':
+		'A soma dos valores líquidos das linhas pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec10':
+		'A soma dos descontos do documento pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec11':
+		'A soma dos encargos do documento pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec12':
+		'O total sem IVA pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec13':
+		'O valor total do IVA pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec14':
+		'O total com IVA pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec18':
+		'O valor a pagar pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec19':
+		'A base tributável de uma categoria de IVA pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec20':
+		'O valor do imposto de uma categoria de IVA pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec23':
+		'O valor líquido de uma linha pode ter no máximo duas casas decimais em uma fatura eletrônica.',
 	'invoices.modal.einvoice.rule.brS05':
 		'Uma linha com alíquota padrão precisa de uma alíquota de IVA acima de zero.',
 	'invoices.modal.einvoice.rule.peppolEn16931R120':

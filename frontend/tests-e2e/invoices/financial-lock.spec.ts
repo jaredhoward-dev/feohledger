@@ -3,6 +3,7 @@ import {
 	authedTenantHeaders,
 	deleteInvoicesWhere,
 	expect,
+	moneySql,
 	tenantPsql,
 	test
 } from '../fixtures/helpers';
@@ -119,7 +120,7 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 		}
 		expect(body.description).toBe('Retry after the ERP outage');
 		expect((await patch.response).status()).toBe(200);
-		expect(tenantPsql(`SELECT amount FROM invoices WHERE id='${id}'`).trim()).toBe('42.17');
+		expect(tenantPsql(`SELECT ${moneySql('amount')} FROM invoices WHERE id='${id}'`).trim()).toBe('42.17');
 	});
 
 	test('past the recall (sent to the ERP), the lock states the freeze without promising a recall', async ({
@@ -247,7 +248,7 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 			'amount'
 		);
 		expect((await patch.response).status()).toBe(200);
-		expect(tenantPsql(`SELECT amount FROM invoices WHERE id='${id}'`).trim()).toBe('43.50');
+		expect(tenantPsql(`SELECT ${moneySql('amount')} FROM invoices WHERE id='${id}'`).trim()).toBe('43.50');
 	});
 
 	test('until the verdict arrives, the money fields and Save are locked', async ({ page }) => {

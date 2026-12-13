@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import type { IntakeRequest } from '#lib/types/intake.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import {
@@ -76,6 +77,10 @@
 	let search = $state(page.url.searchParams.get('search') ?? '');
 	let statusFilter = $state<string>(page.url.searchParams.get('status') ?? 'all');
 	let typeFilter = $state<string>(page.url.searchParams.get('type') ?? 'all');
+	// `?held_by=<user id>`: the intake requests holding that person's delete or
+	// erasure, from the refusal's "show these" link (decisions §820). The server
+	// resolves the set with the pass that counted it; the chip clears it.
+	let heldBy = $state(page.url.searchParams.get('held_by') ?? '');
 
 	let showCreate = $state(false);
 	let editing = $state<IntakeRequest | null>(null);
@@ -143,8 +148,9 @@
 	// still reads the CURRENT value, so the request carries the live search
 	// term; it just stops the read registering as the caller's dependency.
 	function buildParams() {
-		const params: { status?: string; type?: string; search?: string } = {};
+		const params: { status?: string; type?: string; search?: string; held_by?: string } = {};
 		if (statusFilter !== 'all') params.status = statusFilter;
+		if (heldBy) params.held_by = heldBy;
 		if (typeFilter !== 'all') params.type = typeFilter;
 		const currentSearch = untrack(() => search);
 		if (currentSearch.trim()) params.search = currentSearch.trim();
@@ -171,6 +177,8 @@
 			else url.searchParams.delete('type');
 			if (search.trim()) url.searchParams.set('search', search.trim());
 			else url.searchParams.delete('search');
+			if (heldBy) url.searchParams.set('held_by', heldBy);
+			else url.searchParams.delete('held_by');
 			replaceState(`${url.pathname}${url.search}`, {});
 		});
 	}
@@ -226,6 +234,7 @@
 	$effect(() => {
 		statusFilter;
 		typeFilter;
+		heldBy;
 		syncUrl();
 		load();
 	});
@@ -402,6 +411,13 @@
 	<div class="filter-row">
 		<SearchBox bind:value={search} placeholder={m('intake.search.placeholder')} ariaLabel={m('intake.search.aria')} />
 		<FilterChips chips={STATUS_CHIPS} bind:active={statusFilter} />
+		{#if heldBy}
+			<RemovableFilterChip
+				label={m('intake.filter.heldBy')}
+				onclear={() => (heldBy = '')}
+				testId="held-by-filter"
+			/>
+		{/if}
 	</div>
 	<div class="filter-row">
 		<FilterChips chips={TYPE_CHIPS} bind:active={typeFilter} />

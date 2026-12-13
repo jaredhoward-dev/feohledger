@@ -34,7 +34,7 @@ class IntakeRequestBase(BaseModel):
     title: str = Field(..., max_length=255)
     request_type: IntakeType = IntakeType.other
     description: str | None = None
-    # Digits match `intake_requests.estimated_amount` Numeric(15, 2).
+    # Digits match `intake_requests.estimated_amount` Numeric(18, 3).
     estimated_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
     currency: CurrencyCode = "USD"
     vendor_name: str | None = Field(default=None, max_length=255)
@@ -63,7 +63,7 @@ class IntakeRequestUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=255)
     request_type: IntakeType | None = None
     description: str | None = None
-    # Digits match `intake_requests.estimated_amount` Numeric(15, 2).
+    # Digits match `intake_requests.estimated_amount` Numeric(18, 3).
     estimated_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
     currency: OptionalCurrencyCode = None
     vendor_name: str | None = Field(default=None, max_length=255)

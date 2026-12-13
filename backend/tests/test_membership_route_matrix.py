@@ -338,6 +338,103 @@ async def test_me_answers_for_the_tokens_own_membership_whatever_workspace_is_na
         assert other.slug not in resp.text.replace(body["email"], "")
 
 
+def test_no_app_code_reads_the_tenant_selector_from_the_raw_headers():
+    """The check above reads what a route DECLARES (a ``Header`` parameter,
+    ``get_tenant_slug``, ``get_tenant_db``). A handler that read
+    ``request.headers["X-Tenant-Slug"]`` itself would declare nothing and pass
+    it, while acting on whichever workspace the header named. So no module
+    under ``app/`` spells the header name as a string (the only way to look
+    it up raw): ``get_tenant_slug`` declares it as a parameter, and
+    everything else depends on that."""
+    import ast
+    from pathlib import Path
+
+    app_root = Path(__file__).resolve().parent.parent / "app"
+    offenders = []
+    for src in sorted(app_root.rglob("*.py")):
+        for node in ast.walk(ast.parse(src.read_text(), filename=str(src))):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            if node.value.strip().lower().replace("_", "-") == "x-tenant-slug":
+                offenders.append(f"{src.relative_to(app_root.parent)}:{node.lineno}")
+    assert not offenders, (
+        "the tenant selector read as a string literal (a raw header lookup) rather than "
+        "through `get_tenant_slug`:\n  " + "\n  ".join(offenders)
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_write_on_a_route_that_resolves_no_tenant_lands_in_the_tokens_own_workspace(
+    realdb, two_workspace_clerk
+):
+    """Case 1b for writes, not only reads. The account's b (admin) session
+    naming a creates a custom role in b and nowhere else; its a (clerk)
+    session naming b changes its notification preferences in a, and b's
+    membership keeps its own."""
+    f = two_workspace_clerk
+    a, b = f["a"], f["b"]
+    name = f"Slug blind {uuid.uuid4().hex[:8]}"
+    outcomes = _Outcomes()
+    try:
+        async with _production_chain_client(
+            realdb, token=f["token_b"], slug=a.slug, outcomes=outcomes
+        ) as c:
+            created = await c.post("/api/admin/roles", json={"name": name, "permissions": []})
+        assert created.status_code == 201, created.text
+        assert outcomes.tenant_slug is None, "POST /api/admin/roles resolved a tenant"
+        async with realdb.control_sessionmaker()() as s:
+            owners = (
+                (await s.execute(select(Role.organization_id).where(Role.name == name)))
+                .scalars()
+                .all()
+            )
+        assert owners == [b.org_id]
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(Role).where(Role.name == name))
+            await s.commit()
+
+    async def prefs_by_org() -> dict:
+        async with realdb.control_sessionmaker()() as s:
+            return dict(
+                (
+                    await s.execute(
+                        select(Membership.organization_id, Membership.notification_prefs).where(
+                            Membership.user_id == f["user_id"]
+                        )
+                    )
+                ).all()
+            )
+
+    before = await prefs_by_org()
+    outcomes = _Outcomes()
+    try:
+        async with _production_chain_client(
+            realdb, token=f["token_a"], slug=b.slug, outcomes=outcomes
+        ) as c:
+            changed = await c.patch(
+                "/api/notifications/preferences",
+                json={"invoice_paid": {"email": False, "in_app": True}},
+            )
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["invoice_paid"] == {"email": False, "in_app": True}
+        assert outcomes.tenant_slug is None, (
+            "PATCH /api/notifications/preferences resolved a tenant"
+        )
+        after = await prefs_by_org()
+        assert (after[a.org_id] or {}).get("invoice_paid") == {"email": False, "in_app": True}
+        assert after[b.org_id] == before[b.org_id]
+    finally:
+        # The harness clerk is shared by later tests.
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Membership)
+                .where(Membership.id == f["membership_a"])
+                .values(notification_prefs=before[a.org_id])
+            )
+            await s.commit()
+
+
 @pytest.mark.asyncio
 async def test_no_route_that_resolves_no_tenant_answers_with_the_named_workspace(
     realdb, marked_workspaces

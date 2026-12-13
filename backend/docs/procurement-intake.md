@@ -132,8 +132,8 @@ duplicate supplier record.
 
 | Method + path | Roles | Notes |
 |---|---|---|
-| `GET /intake` | admin / ap_manager / ap_clerk / cfo | paginated, entity-scoped; filter `?status=`, `?type=`, search `?search=` (number/title/vendor_name) |
-| `GET /intake/summary` | admin / ap_manager / ap_clerk / cfo | whole-set `by_status` counts, sharing `_intake_list_filters` with the list so the page's `openCount` / `reviewCount` KPIs can't describe only the loaded page |
+| `GET /intake` | admin / ap_manager / ap_clerk / cfo | paginated, entity-scoped; filter `?status=`, `?type=`, search `?search=` (number/title/vendor_name). `?held_by=<user id>`: exactly the open intake requests holding that person's delete or erasure (`api/held_by.held_by_ids`), workspace-wide whatever entity is selected; 403 without `user.manage` (decisions §820) |
+| `GET /intake/summary` | admin / ap_manager / ap_clerk / cfo | whole-set `by_status` counts, sharing `_intake_list_filters` with the list so the page's `openCount` / `reviewCount` KPIs can't describe only the loaded page; honours `?held_by=` the same way (decisions §820) |
 | `POST /intake` | admin / ap_manager / ap_clerk / cfo | `request_number` auto-generated (`INTK-<year>-<seq>`) when omitted. `requester_user_id` is **always the authenticated caller** — see below. `vendor_id` is resolved entity-scoped (`404` on unknown / out-of-entity) |
 | `GET /intake/{id}` | admin / ap_manager / ap_clerk / cfo | |
 | `PATCH /intake/{id}` | admin / ap_manager / ap_clerk / cfo | open-only (`422` otherwise); `vendor_id` re-resolved the same way |
@@ -199,7 +199,7 @@ No backfill: edits made before 0159 implicate nobody (decisions §141). Pinned i
 ## Invariants honoured
 
 - **Money is exact** — `estimated_amount` / requisition `total` use `Decimal` in
-  and `Numeric(15, 2)` at rest; responses serialise `float` only.
+  and `Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) at rest; responses serialise `float` only.
 - **Audit on every status change** — `intake.{created,updated,deleted,submitted,
   approved,rejected,reopened,cancelled,converted_to_requisition}` rows via
   `dispatch_audit`.

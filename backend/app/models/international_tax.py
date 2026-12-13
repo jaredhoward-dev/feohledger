@@ -22,6 +22,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
+from app.models.money_grid import Money
 
 
 class TaxKind(enum.StrEnum):
@@ -45,13 +46,13 @@ class IntlTaxRecord(Base):
     region: Mapped[str | None] = mapped_column(String(10))
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
 
-    net_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    net_amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     tax_rate: Mapped[Decimal] = mapped_column(Numeric(7, 4), nullable=False)
-    tax_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    tax_amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     # For VAT this is what's actually owed in cash to the supplier (0 under
     # reverse charge); for withholding it's the net paid to the supplier.
     # NULL when not applicable to the kind.
-    settled_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    settled_amount: Mapped[Decimal | None] = mapped_column(Money())
     # True for reverse-charge VAT rows (reportable but no cash VAT).
     reverse_charge: Mapped[bool] = mapped_column(default=False, nullable=False)
     # Component breakdown for GST (cgst/sgst/igst/pst) — Decimals serialised

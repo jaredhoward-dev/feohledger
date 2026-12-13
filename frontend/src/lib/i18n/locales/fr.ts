@@ -458,6 +458,7 @@ export const messages = {
 	'common.all': 'Toutes',
 	'common.search': 'Rechercher',
 	'common.clear': 'Effacer',
+	'common.filter.clear': 'Retirer le filtre : {label}',
 	'common.apply': 'Appliquer',
 	'common.tableRegion': 'Tableau de données',
 
@@ -2725,6 +2726,7 @@ export const messages = {
 	'requisitions.action.new': '+ Nouvelle demande',
 	'requisitions.search.placeholder': 'Rechercher des demandes…',
 	'requisitions.search.aria': 'Rechercher des demandes d’achat',
+	'requisitions.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'requisitions.kpi.openTotal': 'Total ouvert',
 	'requisitions.kpi.requisitions': 'Demandes d’achat',
 	'requisitions.kpi.pendingApproval': 'En attente d’approbation',
@@ -2836,6 +2838,7 @@ export const messages = {
 	'intake.action.new': '+ Nouvelle requête',
 	'intake.search.placeholder': 'Rechercher dans la réception…',
 	'intake.search.aria': 'Rechercher des requêtes de réception',
+	'intake.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'intake.kpi.requests': 'Requêtes',
 	'intake.kpi.open': 'Ouvertes',
 	'intake.kpi.inReview': 'En cours d’examen',
@@ -4142,6 +4145,7 @@ export const messages = {
 	'workflows.list.deleted': 'Workflow supprimé',
 	'workflows.list.editAria': 'Modifier le workflow {name}',
 	'workflows.list.empty': 'Aucun workflow configuré.',
+	'workflows.list.emptyHeldBy': 'Aucun workflow actif ne nomme cette personne.',
 	'workflows.list.fail.active': 'le workflow est actif — désactivez-le d\'abord',
 	'workflows.list.fail.blocked': 'bloqué',
 	'workflows.list.fail.default': 'impossible de supprimer le workflow par défaut',
@@ -4150,6 +4154,7 @@ export const messages = {
 	'workflows.list.import': 'Importer',
 	'workflows.list.inactive': 'Inactif',
 	'workflows.list.loadFailed': 'Impossible de charger les flux de travail.',
+	'workflows.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'workflows.list.loadMoreFailed': 'Impossible de charger plus de flux de travail.',
 	'workflows.list.loadMore': 'Charger plus ({shown} sur {total})',
 	'workflows.list.modal.aria': 'Créer un workflow',
@@ -5177,6 +5182,26 @@ export const messages = {
 		'Une facture comportant un montant à payer nécessite une date d’échéance ou des conditions de paiement.',
 	'invoices.modal.einvoice.rule.brCo26':
 		'Le vendeur doit disposer d’un numéro d’immatriculation légale ou d’un numéro de TVA.',
+	'invoices.modal.einvoice.rule.brDec09':
+		'La somme des montants nets des lignes ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec10':
+		'La somme des remises au niveau du document ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec11':
+		'La somme des frais au niveau du document ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec12':
+		'Le total hors TVA ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec13':
+		'Le montant total de TVA ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec14':
+		'Le total TTC ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec18':
+		'Le montant à payer ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec19':
+		'La base imposable d\'une catégorie de TVA ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec20':
+		'Le montant de TVA d\'une catégorie ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec23':
+		'Le montant net d\'une ligne ne peut comporter que deux décimales au plus dans une facture électronique.',
 	'invoices.modal.einvoice.rule.brS05':
 		'Une ligne au taux normal nécessite un taux de TVA supérieur à zéro.',
 	'invoices.modal.einvoice.rule.peppolEn16931R120':

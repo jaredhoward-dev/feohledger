@@ -514,9 +514,12 @@ below or in `## Project invariants` — this is the index.)
    `FEOH_FULL_SUITE=1` for the no-bounded-caller-set case.
    **The drift guards need no database: run them even when Postgres is down.**
    `tests/test_rbac.py`, `test_sod_endpoint_wiring.py`,
-   `test_settings_writers_lock_the_org_row.py`, `test_whole_set_kpi_rollups.py`
-   and `test_legal_acceptance_gate.py` walk the route table or the source and
-   finish in seconds. A change that adds or re-gates a route, writes
+   `test_settings_writers_lock_the_org_row.py`, `test_whole_set_kpi_rollups.py`,
+   `test_legal_acceptance_gate.py` and `test_no_exception_text_in_detail.py`
+   walk the route table or the source and finish in seconds; the whole
+   frontend vitest run (about two minutes, incl. `targetSizeAudit.test.ts`,
+   which reads every stylesheet) is the web side's equivalent. A change that
+   raises an `HTTPException` or adds CSS runs those too. A change that adds or re-gates a route, writes
    `Organization.settings`, adds a permission check or a `/counts` endpoint
    runs them before committing. Round lanes skipped them as "needs Postgres"
    and they failed in CI three times in one PR (#768), each round trip about

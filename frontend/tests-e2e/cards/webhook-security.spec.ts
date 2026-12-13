@@ -6,6 +6,7 @@ import {
 	API_BASE,
 	expect,
 	putProviderCredentials,
+	moneySql,
 	tenantPsql,
 	test
 } from '../fixtures/helpers';
@@ -169,7 +170,7 @@ test.describe('card webhook signature + dedup', () => {
 
 			// amount_charged = 100000 cents / 100 = 1000.00 (exact Decimal).
 			const charged = tenantPsql(
-				`SELECT amount_charged FROM virtual_cards WHERE id = '${cardId}'`
+				`SELECT ${moneySql('amount_charged')} FROM virtual_cards WHERE id = '${cardId}'`
 			).trim();
 			expect(charged).toBe('1000.00');
 
@@ -208,7 +209,7 @@ test.describe('card webhook signature + dedup', () => {
 			expect(cardStatus(cardId)).toBe('active');
 			// No charge amount, no rebate.
 			const charged = tenantPsql(
-				`SELECT amount_charged FROM virtual_cards WHERE id = '${cardId}'`
+				`SELECT ${moneySql('amount_charged')} FROM virtual_cards WHERE id = '${cardId}'`
 			).trim();
 			expect(charged).toBe(''); // NULL
 			const rebates = tenantPsql(
@@ -252,7 +253,7 @@ test.describe('card webhook signature + dedup', () => {
 			expect(resp.status()).toBe(204);
 			expect(cardStatus(cardId)).toBe('charged');
 			const charged = tenantPsql(
-				`SELECT amount_charged FROM virtual_cards WHERE id = '${cardId}'`
+				`SELECT ${moneySql('amount_charged')} FROM virtual_cards WHERE id = '${cardId}'`
 			).trim();
 			// $50.50 stays $50.50 — NOT $0.51 (the /100 bug).
 			expect(charged).toBe('50.50');

@@ -164,6 +164,21 @@ The `EInvoiceDocument` model is a full bidirectional representation, so outbound
 generation reuses it as-is — **no model change**. Pure modules (no DB, no
 network, on by default, no new dependency):
 
+### Amounts past the cent are refused, not rounded (BR-DEC)
+
+EN 16931 allows two decimals on every document, VAT-breakdown and line net
+amount (BR-DEC-09 to -14, -18, -19, -20, -23), whatever the currency, and the
+generators below state amounts at two places. A three-decimal currency amount
+with fils (KWD `1.234`) therefore has no conformant form, and stating it as
+`1.23` would misstate the money. `en16931_rules.assert_two_decimal_amounts`
+refuses such a document before generation at every outbound door: the staff
+export (`GET /api/invoices/{id}/einvoice`, every format), the supplier-portal
+download and the PEPPOL send. The 422 is the usual structured body, one item
+per amount, typed with its BR-DEC rule id (the item net price and a line's tax
+amount, which have no BR-DEC cap but are still stated at two places, are
+`malformed`). A cent-grid amount, `1.230` included, exports byte-identically.
+Inbound documents are not judged by it (decisions §823).
+
 ### `generate_ubl(doc) -> bytes`
 
 Serializes an `EInvoiceDocument` to UBL 2.1 Invoice XML (UTF-8 + declaration).
@@ -464,7 +479,7 @@ end to end.
 | Route | Auth | Behaviour |
 |-------|------|-----------|
 | `GET /api/invoices/{id}/einvoice?format=ubl` | employee JWT + `require_roles(admin, ap_manager, cfo, ap_clerk)`, `get_tenant_db` + `get_tenant` | Maps the tenant invoice → doc, resolves `BuyerIdentity` from `org.settings["company"]` (`buyer_identity_from_company`, decisions §817), named by `organizations.name` (+ `Entity.name` override when `invoice.entity_id` is set; a `settings.company.name` is never read, decisions §811), **asserts tax-valid (422 on failure** — an AP user must not emit a non-compliant invoice; body is the PII-free STRUCTURED error list, see § The 422 body), then returns the e-invoice as an `application/xml` attachment. Unknown invoice → 404. `format` selects the dialect: `ubl` (default) or `cii` (UN/CEFACT CII) take the **built-in** path (shared normalized model + the same `assert_valid` tax guard, only the generator differs); `fatturapa` (IT) / `cfdi` (MX) / `nfe` (BR) / `dian` (CO) select a **national format** via the country-format registry (see below); an unknown token → 400. The `ubl` download is `einvoice-<n>.xml`; every other dialect is format-tagged (`einvoice-<n>-<format>.xml`) so they don't collide. National exports validate via the format's own `validate(doc)` (422 PII-free on failure). |
-| `GET /portal/invoices/{id}/einvoice` | vendor JWT (`get_current_vendor_user`) | **Vendor-scoped**: the query is `WHERE Invoice.id == id AND Invoice.vendor_id == vu.vendor_id` — a foreign or unknown invoice returns 404 (never a foreign document). Resolves the buyer `Organization` via the injected control session (`get_control_db`) by `invoice.organization_id` (same pattern as the remittance route), and its party through the same `buyer_identity_from_company` the staff export uses (decisions §817). Does **not** 422 the supplier on a tax soft-warning — the UBL is always returned and any validation issue is logged field-only, never surfaced to the vendor. |
+| `GET /portal/invoices/{id}/einvoice` | vendor JWT (`get_current_vendor_user`) | **Vendor-scoped**: the query is `WHERE Invoice.id == id AND Invoice.vendor_id == vu.vendor_id` — a foreign or unknown invoice returns 404 (never a foreign document). Resolves the buyer `Organization` via the injected control session (`get_control_db`) by `invoice.organization_id` (same pattern as the remittance route), and its party through the same `buyer_identity_from_company` the staff export uses (decisions §817). Does **not** 422 the supplier on a tax soft-warning — a tax finding is logged field-only, never surfaced to the vendor. It **does** 422 an amount stored past the cent (BR-DEC-*, `assert_two_decimal_amounts`, decisions §823): a fils amount has no two-decimal UBL form and is never rounded on the wire. The body is the same PII-free `[{loc, type, msg}]` list as the staff export (§ The 422 body), which the portal localizes rule by rule. |
 
 ### Country tax validation (`tax_rules.py`)
 

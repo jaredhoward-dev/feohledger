@@ -455,6 +455,7 @@ export const messages = {
 	'common.all': 'Alle',
 	'common.search': 'Suchen',
 	'common.clear': 'Löschen',
+	'common.filter.clear': 'Filter entfernen: {label}',
 	'common.apply': 'Anwenden',
 	'common.tableRegion': 'Datentabelle',
 
@@ -2725,6 +2726,7 @@ export const messages = {
 	'requisitions.action.new': '+ Neue Anforderung',
 	'requisitions.search.placeholder': 'Anforderungen suchen...',
 	'requisitions.search.aria': 'Anforderungen suchen',
+	'requisitions.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'requisitions.kpi.openTotal': 'Offene Summe',
 	'requisitions.kpi.requisitions': 'Anforderungen',
 	'requisitions.kpi.pendingApproval': 'Genehmigung ausstehend',
@@ -2836,6 +2838,7 @@ export const messages = {
 	'intake.action.new': '+ Neue Anfrage',
 	'intake.search.placeholder': 'Anfragen suchen...',
 	'intake.search.aria': 'Anfragen suchen',
+	'intake.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'intake.kpi.requests': 'Anfragen',
 	'intake.kpi.open': 'Offen',
 	'intake.kpi.inReview': 'In Prüfung',
@@ -4141,6 +4144,7 @@ export const messages = {
 	'workflows.list.deleted': 'Workflow gelöscht',
 	'workflows.list.editAria': 'Workflow {name} bearbeiten',
 	'workflows.list.empty': 'Keine Workflows konfiguriert.',
+	'workflows.list.emptyHeldBy': 'Kein aktiver Workflow nennt diese Person.',
 	'workflows.list.fail.active': 'Workflow ist aktiv — zuerst deaktivieren',
 	'workflows.list.fail.blocked': 'blockiert',
 	'workflows.list.fail.default': 'Standard-Workflow kann nicht gelöscht werden',
@@ -4149,6 +4153,7 @@ export const messages = {
 	'workflows.list.import': 'Importieren',
 	'workflows.list.inactive': 'Inaktiv',
 	'workflows.list.loadFailed': 'Workflows konnten nicht geladen werden.',
+	'workflows.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'workflows.list.loadMoreFailed': 'Weitere Workflows konnten nicht geladen werden.',
 	'workflows.list.loadMore': 'Mehr laden ({shown} von {total})',
 	'workflows.list.modal.aria': 'Workflow erstellen',
@@ -5177,6 +5182,26 @@ export const messages = {
 		'Eine Rechnung mit einem Zahlbetrag benötigt ein Fälligkeitsdatum oder Zahlungsbedingungen.',
 	'invoices.modal.einvoice.rule.brCo26':
 		'Der Verkäufer benötigt eine Handelsregisternummer oder eine USt-IdNr.',
+	'invoices.modal.einvoice.rule.brDec09':
+		'Die Summe der Nettobeträge der Positionen darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec10':
+		'Die Summe der Nachlässe auf Belegebene darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec11':
+		'Die Summe der Zuschläge auf Belegebene darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec12':
+		'Der Gesamtbetrag ohne USt. darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec13':
+		'Der USt.-Gesamtbetrag darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec14':
+		'Der Gesamtbetrag mit USt. darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec18':
+		'Der fällige Betrag darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec19':
+		'Der steuerpflichtige Betrag einer USt.-Kategorie darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec20':
+		'Der Steuerbetrag einer USt.-Kategorie darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec23':
+		'Der Nettobetrag einer Position darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
 	'invoices.modal.einvoice.rule.brS05':
 		'Eine regelbesteuerte Position benötigt einen USt-Satz über null.',
 	'invoices.modal.einvoice.rule.peppolEn16931R120':

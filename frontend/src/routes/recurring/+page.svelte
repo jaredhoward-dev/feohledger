@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import type { RecurringTemplate } from '#lib/types/recurring.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
@@ -533,15 +534,11 @@
 				<FilterChips chips={GL_CHIPS} bind:active={glFilter} />
 			{/if}
 			{#if heldBy}
-				<button
-					type="button"
-					class="filter-chip active"
-					aria-pressed="true"
-					onclick={() => (heldBy = '')}
-					data-testid="held-by-filter"
-				>
-					{m('recurring.filter.heldBy')} <span aria-hidden="true">✕</span>
-				</button>
+				<RemovableFilterChip
+					label={m('recurring.filter.heldBy')}
+					onclear={() => (heldBy = '')}
+					testId="held-by-filter"
+				/>
 			{/if}
 			<HelpTip term="recurring-invoice" />
 		</div>

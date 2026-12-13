@@ -498,7 +498,10 @@ test.describe('/admin a refused removal links to the records that hold it', () =
 
 			const chip = page.getByTestId('held-by-filter');
 			await expect(chip).toHaveText(/Holding a person's removal/);
-			await expect(chip).toHaveAttribute('aria-pressed', 'true');
+			// It only ever clears, so it is no toggle (no aria-pressed) and its
+			// name says so while keeping the visible words (WCAG 2.5.3).
+			await expect(chip).not.toHaveAttribute('aria-pressed');
+			await expect(chip).toHaveAccessibleName(/^Clear filter: Holding a person's removal/);
 			// Exactly the records the refusal counted, and nothing else.
 			const rows = page.locator('table tbody tr');
 			await expect(rows).toHaveCount(2);
@@ -516,6 +519,8 @@ test.describe('/admin a refused removal links to the records that hold it', () =
 			await chip.click();
 			await unfiltered;
 			await expect(page.getByTestId('held-by-filter')).toHaveCount(0);
+			// Focus moves to the page heading, not to <body> (WCAG 2.4.3).
+			await expect(page.locator('main h1, h1').first()).toBeFocused();
 			await expect(page).not.toHaveURL(/held_by=/);
 		} finally {
 			deleteInvoicesWhere(`vendor_name='${vendor}'`);

@@ -584,3 +584,53 @@ def test_the_mapper_survives_every_currency_a_tenant_might_configure(currency):
     ]
     doc = _mapped(_orm_invoice(currency=currency), lines)
     assert "BR-CL-03" not in _codes(bis3_conformance_errors(doc))
+
+
+# ---------------------------------------------------------------------------
+# BR-DEC — outbound amounts are stated to two decimals (decisions §823)
+# ---------------------------------------------------------------------------
+
+
+def test_a_cent_grid_document_has_no_decimal_errors():
+    from app.services.e_invoice.en16931_rules import decimal_errors
+
+    doc = _doc()
+    doc.payable_amount = Decimal("1.230")  # three places, but on the cent grid
+    assert decimal_errors(doc) == []
+
+
+def test_a_fils_amount_names_its_br_dec_rule():
+    from app.services.e_invoice.en16931_rules import assert_two_decimal_amounts, decimal_errors
+    from app.services.e_invoice.validate import EInvoiceValidationError
+
+    doc = _doc()
+    doc.currency = "KWD"
+    doc.payable_amount = Decimal("1.234")
+    doc.tax_inclusive_amount = Decimal("1.234")
+    doc.lines[0].line_total = Decimal("1.004")
+    doc.lines[0].unit_price = Decimal("0.1004")
+    found = {(e.field, e.code) for e in decimal_errors(doc)}
+    assert ("payable_amount", "BR-DEC-18") in found
+    assert ("tax_inclusive_amount", "BR-DEC-14") in found
+    assert ("lines[0].line_total", "BR-DEC-23") in found
+    assert ("lines[0].unit_price", "malformed") in found
+    with pytest.raises(EInvoiceValidationError):
+        assert_two_decimal_amounts(doc)
+
+
+def test_the_br_dec_ids_reach_the_client_catalogue():
+    from app.services.e_invoice.rule_catalog import rule_codes
+
+    ids = {entry.code for entry in rule_codes()}
+    assert {
+        "BR-DEC-09",
+        "BR-DEC-10",
+        "BR-DEC-11",
+        "BR-DEC-12",
+        "BR-DEC-13",
+        "BR-DEC-14",
+        "BR-DEC-18",
+        "BR-DEC-19",
+        "BR-DEC-20",
+        "BR-DEC-23",
+    } <= ids

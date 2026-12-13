@@ -439,9 +439,12 @@ record that is still open in this workspace rests on the person's account id
 (`services/segregation_holds`, decisions §754). `params.holds` is
 `{kind: count}`; no record and no other person is named. The admin page's
 deferred row links the `open_invoices`, `open_exceptions`,
-`open_payment_runs` and `recurring_templates` kinds to their list pages with `held_by=<user id>`: the
-records that count counted, in this workspace only (`user.manage` only;
-decisions §819):
+`workflow_approver`, `open_payment_runs`, `open_requisitions`,
+`recurring_templates` and `open_intake_requests` kinds to their list pages
+with `held_by=<user id>`: the records that count counted, in this workspace
+only (`user.manage` only; decisions §819, §820). `open_receiving`,
+`open_approvals`, `open_expenses` and `open_vendor_reviews` each mix two or
+three kinds of row under one count and are stated, not linked:
 
 | `kind` | Counts | How it is cleared |
 |---|---|---|

@@ -64,7 +64,7 @@ class ExpenseBase(BaseModel):
     # Must be strictly positive — a negative "expense" would net a report under
     # the CFO approval threshold while hiding a genuinely large line (a credit
     # is a credit memo, not an expense). See issue #156.
-    # Digits match `expenses.amount` Numeric(15, 2) — see the module docstring.
+    # Digits match `expenses.amount` Numeric(18, 3) — see the module docstring.
     amount: Decimal = Field(gt=0, max_digits=15, decimal_places=2)
     currency: CurrencyCode = "USD"
     gl_account_id: str | None = None
@@ -443,7 +443,7 @@ class CorporateCardTransactionBase(BaseModel):
     txn_date: date
     posted_date: date | None = None
     merchant: str | None = Field(default=None, max_length=255)
-    # Digits match `corporate_card_transactions.amount` Numeric(15, 2).
+    # Digits match `corporate_card_transactions.amount` Numeric(18, 3).
     # Deliberately NOT `ge=0`: a card refund / merchant credit is a genuine
     # negative line on the feed, and rejecting it would drop real transactions.
     amount: Decimal = Field(max_digits=15, decimal_places=2)
@@ -528,7 +528,7 @@ class CorporateCardTransactionCounts(BaseModel):
 
 class ExpensePreapprovalBase(BaseModel):
     title: str = Field(..., max_length=255)
-    # Digits match `expense_preapprovals.estimated_amount` Numeric(15, 2).
+    # Digits match `expense_preapprovals.estimated_amount` Numeric(18, 3).
     estimated_amount: Decimal = Field(ge=0, max_digits=15, decimal_places=2)
     currency: CurrencyCode = "USD"
     category: str | None = Field(default=None, max_length=100)

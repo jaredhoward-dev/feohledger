@@ -1755,6 +1755,11 @@ and `bank_reconciliation.AMOUNT_MATCH_TOLERANCE` use. Three reconcilers
 disagreeing about what "the same amount" means is how a discrepancy hides in
 the gap. `variance` is signed and 2 dp: **positive means the processor moved
 MORE than we authorized**, matching `bank_reconciliation.match_variance`.
+A three-decimal currency (KWD, BHD, OMR, JOD, TND, LYD, IQD) compares on the
+fils instead: both sides round to three places, the band is one fils and
+`variance` is 3 dp, in `verify_settlement`, `settlement_coverage` and the SQL
+twin `payment_covered_sql` alike (decisions §823). Positive Pay and bank
+reconciliation still use one cent for every currency (open follow-up).
 
 **What a discrepancy does, and deliberately does not, do.**
 
@@ -2984,6 +2989,25 @@ stays open for a person but is never recorded.
   `dispatch_engine_scope` (the PO-match refresh in extraction) the commit
   hands the job to the scope's exit (`database.defer_to_dispatch_scope_exit`),
   once the dispatcher's session has handed back the scope's one connection.
+  Both extraction dispatchers run under one (`local` mode's worker, and the
+  `lambda` handler `extraction_lambda`), so the read finishes before the job
+  returns, never as a task the end of a Lambda invocation can drop. A job
+  that never ran anyway (a Lambda timeout or crash after the commit, a
+  stopped process) is not stranded: each pass of the status-sync sweep
+  (`erp_status_sync.resume_held_figure_reads`, a step of `sync_org`) runs the
+  same job for every row whose mark is older than
+  `HELD_FIGURE_READ_GRACE` (15 minutes, Lambda's longest invocation), so the
+  row is recorded or released to a person as the job would have (§822). A
+  second run is harmless: whichever commits first clears the mark. The
+  backstop runs only where the sweep runs: `FEOH_ERP_STATUS_SYNC_ENABLED` on
+  (default off; a pass every `FEOH_ERP_STATUS_SYNC_INTERVAL_SECONDS`, default
+  21600, six hours) and, per tenant, an adapter that reports status back
+  (`reports_status_back`) with an ERP credential not suspended (§703).
+  Anywhere else a lost job's row stays payment-blocking for the one-click
+  record below. An attempt that fails before reaching the row (the record
+  raising) restamps the mark to that pass, so the row is read again once per
+  `HELD_FIGURE_READ_GRACE`, not every pass; the step's own failure is logged
+  and never stops the pass's `resume_pending_writes` / `_voids` / `_credits`.
   A live double-pay row the hold refreshes in place keeps its own refusal and
   sentence, and is never read for. The read itself ends its read-only
   transaction before the round trip, so no pooled connection waits on the ERP.
@@ -3161,8 +3185,8 @@ minted virtual card is spendable, so it is a payment by another door.
 
 Both amount bounds are parsed as `Decimal`, never `float` — money is exact
 (root `CLAUDE.md` § Project invariants), and a bound routed through a double is
-re-rounded before it ever reaches the `Numeric(15, 2)` column it is compared
-against. They are then snapped onto that column's own two-decimal grid in the
+re-rounded before it ever reaches the `Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) column it is compared
+against. They are then snapped onto that column's own grid (its scale, three places) in the
 direction of the comparison (`amount_min` rounds up, `amount_max` rounds down,
 via `app/api/money_filters.py`), because SQLAlchemy casts the bind parameter to
 the column's scale — so an over-precise bound would otherwise be rounded to

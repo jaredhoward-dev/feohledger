@@ -64,7 +64,15 @@ Already implemented in `backend/app/services/extraction_lambda.py`.
 **How it works:**
 1. API receives invoice upload and writes the file to S3
 2. When `extraction_mode = "lambda"`, `extraction_dispatch.py` sends a message to SQS
-3. Lambda picks up the message, runs extraction, and writes results back to the tenant DB
+3. Lambda picks up the message, runs extraction, and writes results back to the tenant DB.
+   The whole message runs under a `dispatch_engine_scope`, so work queued for the scope's
+   exit (the held ERP figure read, decisions §816) finishes before the handler returns. A
+   timeout or crash after a commit leaves that read to the ERP status-sync sweep
+   (`FEOH_ERP_STATUS_SYNC_ENABLED`, default off; a pass every
+   `FEOH_ERP_STATUS_SYNC_INTERVAL_SECONDS`, default 21600; per tenant only for an adapter
+   that reports status back with an unsuspended ERP credential. A held read only arises
+   where status sync is on, since with it off a QuickBooks / Xero push closes at `done`; switched off later, the row stays
+   payment-blocking for a person's one-click record), decisions §822
 4. Configurable via `extraction_mode` and `sqs_extraction_queue_url` in `app/config.py`
 
 **Recommended configuration:**

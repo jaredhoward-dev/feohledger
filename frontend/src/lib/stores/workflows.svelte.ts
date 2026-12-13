@@ -65,6 +65,12 @@ function createWorkflowStore() {
 	// an awaiting caller keeps its own handling. Mirrors `stores/invoices`.
 	let errored = $state(false);
 
+	// `held_by=<user id>` of the newest fresh load, reused by Load more: the
+	// active definitions holding that person's delete or erasure (decisions
+	// §820). Every `fetch()` sets it, so a caller that passes none (the
+	// builder, /invoices) always reads the whole list.
+	let heldBy = '';
+
 	async function load(opts: { append?: boolean; nextPage?: number } = {}) {
 		const nextPage = opts.nextPage ?? 1;
 		const token = fetchSequence.start();
@@ -74,9 +80,9 @@ function createWorkflowStore() {
 		// is about to succeed. Load more leaves it alone — it never set it.
 		if (!opts.append) errored = false;
 		try {
-			const res = await api.get<WorkflowListResponse>(
-				`/api/workflows?page=${nextPage}&page_size=${PAGE_SIZE}`
-			);
+			const qs = new URLSearchParams({ page: String(nextPage), page_size: String(PAGE_SIZE) });
+			if (heldBy) qs.set('held_by', heldBy);
+			const res = await api.get<WorkflowListResponse>(`/api/workflows?${qs}`);
 			// Superseded by a newer load, or by a local mutation.
 			if (!fetchSequence.canCommit(token)) return;
 			workflows = opts.append ? appendUnique(workflows, res.items) : res.items;
@@ -104,7 +110,8 @@ function createWorkflowStore() {
 		}
 	}
 
-	async function fetch() { // noqa: raw-fetch-in-component — store method name; routes through api.get
+	async function fetch(opts: { heldBy?: string } = {}) { // noqa: raw-fetch-in-component — store method name; routes through api.get
+		heldBy = opts.heldBy ?? '';
 		await load();
 	}
 
@@ -116,15 +123,28 @@ function createWorkflowStore() {
 		return api.get<WorkflowDefinition>(`/api/workflows/${id}`);
 	}
 
+	// A new definition joins the list it was created from — unless that list is
+	// narrowed by `?held_by=` (decisions §820): then whether it belongs is the
+	// server's call (a fresh definition names nobody, so it usually does not),
+	// so re-read the filtered list instead of appending a row the filter would
+	// never return. A failed re-read sets `errored`; the create itself stood.
+	async function addCreated(created: WorkflowDefinition): Promise<void> {
+		if (heldBy) {
+			await load().catch(() => {});
+			return;
+		}
+		fetchSequence.supersedeInFlight();
+		workflows = [...workflows, created];
+		total += 1;
+	}
+
 	async function create(data: {
 		name: string;
 		description?: string;
 		steps: WorkflowStep[];
 	}): Promise<WorkflowDefinition> {
 		const created = await api.post<WorkflowDefinition>('/api/workflows', data);
-		fetchSequence.supersedeInFlight();
-		workflows = [...workflows, created];
-		total += 1;
+		await addCreated(created);
 		return created;
 	}
 
@@ -178,9 +198,7 @@ function createWorkflowStore() {
 			template_key: key,
 			name,
 		});
-		fetchSequence.supersedeInFlight();
-		workflows = [...workflows, created];
-		total += 1;
+		await addCreated(created);
 		return created;
 	}
 
@@ -229,9 +247,7 @@ function createWorkflowStore() {
 		definition: WorkflowExport;
 	}): Promise<WorkflowDefinition> {
 		const created = await api.post<WorkflowDefinition>('/api/workflows/import', payload);
-		fetchSequence.supersedeInFlight();
-		workflows = [...workflows, created];
-		total += 1;
+		await addCreated(created);
 		return created;
 	}
 

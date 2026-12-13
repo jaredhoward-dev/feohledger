@@ -55,7 +55,8 @@ class InvoiceTotalByCurrency {
   final String? currency;
 
   /// The exact decimal string of the face sum (`exactMoneyFromJson`): the wire
-  /// sends a JSON number, and it never becomes a `double` here.
+  /// sends a string (a number from an older backend), and it never becomes a
+  /// `double` here.
   final String amount;
 
   final int count;

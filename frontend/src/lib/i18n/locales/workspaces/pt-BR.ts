@@ -54,7 +54,7 @@ export const messages = {
 	'workspaces.account.blocker.openReceiving': "{name}: {n, plural, one {# fatura não paga} other {# faturas não pagas}} cujo recebimento ou inspeção você registrou.",
 	'workspaces.account.blocker.openExceptions': "{name}: {n, plural, one {# retenção de pagamento aberta gerada} other {# retenções de pagamento abertas geradas}} por uma ação sua.",
 	'workspaces.account.blocker.openApprovals': "{name}: {n, plural, one {# fatura ou etapa de aprovação aguarda} other {# faturas ou etapas de aprovação aguardam}} sua decisão.",
-	'workspaces.account.blocker.workflowApprover': "{name}: {n, plural, one {# fluxo de aprovação ativo nomeia} other {# fluxos de aprovação ativos nomeiam}} você.",
+	'workspaces.account.blocker.workflowApprover': "{name}: {n, plural, one {# fluxo de trabalho ativo nomeia} other {# fluxos de trabalho ativos nomeiam}} você.",
 	'workspaces.account.blocker.openPaymentRuns': "{name}: {n, plural, one {# lote de pagamentos que você criou não foi concluído} other {# lotes de pagamentos que você criou não foram concluídos}}.",
 	'workspaces.account.blocker.openExpenses': "{name}: {n, plural, one {# relatório de despesas ou pré-aprovação seu aguarda} other {# relatórios de despesas ou pré-aprovações seus aguardam}} decisão.",
 	'workspaces.account.blocker.openRequisitions': "{name}: {n, plural, one {# requisição de compra ainda não aprovada} other {# requisições de compra ainda não aprovadas}} que você solicitou ou editou.",

@@ -104,3 +104,29 @@ export function parseEInvoiceIssues(detail: string): EInvoiceValidationIssue[] {
 	}
 	return issues;
 }
+
+/**
+ * The reader-language sentence for a whole e-invoice refusal, for a surface
+ * with no room for `EInvoiceIssueList`'s per-row list — the supplier portal's
+ * one-line action error, whose download now refuses an amount past the cent
+ * (BR-DEC, decisions §823).
+ *
+ * Each issue renders as its localized rule sentence when the catalogue has
+ * one, else as the server's own sentence (which already leads with the rule
+ * id); joined with `'; '`. `null` when `detail` is not the validation shape —
+ * the caller then shows its message verbatim. `translate` is injected so this
+ * module keeps importing nothing that needs the browser i18n store.
+ */
+export function localizeEInvoiceRefusal(
+	detail: string,
+	translate: (key: MessageKey) => string
+): string | null {
+	const issues = parseEInvoiceIssues(detail);
+	if (issues.length === 0) return null;
+	return issues
+		.map((issue) => {
+			const key = einvoiceRuleMessageKey(issue);
+			return key ? translate(key) : issue.message;
+		})
+		.join('; ');
+}

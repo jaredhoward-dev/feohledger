@@ -212,6 +212,25 @@ this document, so its replacement must not be approved unattended. See
 A new option belongs on `ExtractionOptions` rather than as another positional
 tuple slot, so the queue tuple's shape stops changing.
 
+### Both dispatchers run the job under a `dispatch_engine_scope`
+
+`local` mode's worker (`extraction_dispatch._run_local`) and the `lambda`
+handler (`extraction_lambda._process_message`) each run the whole extraction
+under `database.dispatch_engine_scope`, bound to the engines they built on
+their own loop. Two things follow. Every `control_session_factory()` /
+`get_tenant_engine()` underneath (the transition hooks' notification, audit
+and webhook sessions) resolves to those engines, never the app-loop globals.
+And work a commit hands to the scope's exit
+(`database.defer_to_dispatch_scope_exit`) runs before the job returns: the
+held ERP figure read a PO-match auto-close can queue (decisions §816) runs
+before the Lambda invocation ends, not as a task its end can drop. A job that
+dies after the commit anyway (a Lambda timeout or crash) is picked up by the
+status-sync sweep (`backend/docs/payments.md` § Recording it later, §822), which
+runs only with `FEOH_ERP_STATUS_SYNC_ENABLED` on (default off, a pass every 21600 s
+by default) and only for a tenant whose adapter reports status back with an
+unsuspended ERP credential; otherwise the row stays payment-blocking for a
+person's one-click record.
+
 ### Which separator is the decimal point
 
 A vision model transcribes what the page says, and an invoice printed in most of

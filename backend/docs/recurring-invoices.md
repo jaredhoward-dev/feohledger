@@ -17,7 +17,7 @@ Invoices**.
 `RecurringInvoiceTemplate` (`app/models/recurring_invoice.py`, table
 `recurring_invoice_templates`, migration `0046_recurring_invoices`,
 tenant-scoped + `EntityMixin` + `TimestampMixin`). Money is exact: `amount` is
-`Numeric(15, 2)` — never float.
+`Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) — never float.
 
 | Field | Type | Notes |
 |-------|------|-------|

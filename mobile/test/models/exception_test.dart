@@ -32,6 +32,13 @@ void main() {
       expect(ApException.fromJson(_json(1234.5)).amount, '1234.50');
     });
 
+    test('a number with a third decimal keeps it (a KWD fils amount)', () {
+      expect(exactMoneyFromJson(1.234), '1.234');
+      expect(exactMoneyFromJson(1.23), '1.23');
+      expect(exactMoneyFromJson(1.230), '1.23');
+      expect(exactMoneyFromJson(double.nan), isNull);
+    });
+
     test('no figure stays no figure', () {
       expect(ApException.fromJson(_json(null)).amount, isNull);
       expect(ApException.fromJson(_json('  ')).amount, isNull);

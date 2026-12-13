@@ -348,15 +348,21 @@ class PoRematchClears {
 ///
 /// * a string passes through verbatim (trimmed), never via `double`, so no
 ///   digit of the server's figure can be rounded away;
-/// * a number is rendered to the column's two decimal places
-///   (`Numeric(15, 2)`), which is the string the newer backend would have
-///   sent for it — so `250` and `"250.00"` display identically;
+/// * a number is rendered to at least two decimal places, and to three when
+///   the number sent has a third — the money columns hold three since
+///   migration 0183, so a KWD `1.234` keeps its fils while `250` and
+///   `"250.00"` still display identically (decisions §823);
 /// * `null`, an empty string, or any other type reads as no figure.
 String? exactMoneyFromJson(Object? raw) {
   if (raw is String) {
     final text = raw.trim();
     return text.isEmpty ? null : text;
   }
-  if (raw is num) return raw.toStringAsFixed(2);
+  if (raw is num) {
+    if (!raw.isFinite) return null;
+    final three = raw.toStringAsFixed(3);
+    // A third decimal that is not zero was sent; keep it. Otherwise two.
+    return three.endsWith('0') ? raw.toStringAsFixed(2) : three;
+  }
   return null;
 }

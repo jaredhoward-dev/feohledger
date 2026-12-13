@@ -119,6 +119,23 @@ async def test_mock_quote_advance_equals_amount_minus_fee():
 
 
 @pytest.mark.asyncio
+async def test_mock_quote_keeps_a_three_decimal_currencys_fils():
+    """A KWD fee and advance round to the fils, not the cent, and the funding
+    recovers the fee on the same grid (decisions §823)."""
+    adapter = _mock()
+    amount = Decimal("10000.000")
+    quote = await adapter.quote(
+        invoice_amount=amount, currency="KWD", due_date=_DUE, vendor_name="V"
+    )
+    pct = (Decimal("6.0") * Decimal(_DAYS) / Decimal(365)).quantize(Decimal("0.0001"))
+    fee = (amount * pct / Decimal(100)).quantize(Decimal("0.001"))
+    assert quote.advance_amount == amount - fee
+    assert quote.advance_amount.as_tuple().exponent == -3
+    funded = await adapter.request_funding(quote=quote, idempotency_key="kwd-1")
+    assert funded.fee_amount.as_tuple().exponent == -3
+
+
+@pytest.mark.asyncio
 async def test_mock_fee_scales_with_days_to_due():
     adapter = _mock()
     near = await adapter.quote(

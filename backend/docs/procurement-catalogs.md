@@ -33,7 +33,7 @@ Two tables (already shipped in migration `0041_procurement`):
 ### `catalog_items` (`CatalogItem`)
 
 A purchasable line in an `internal` catalog: `sku`, `name`, `description`,
-`unit_price` (`Numeric(15,2)` — money is exact, never float), `currency`,
+`unit_price` (`Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) — money is exact, never float), `currency`,
 `uom`, `vendor_id`, `gl_account_id`, `category`, `is_active`. Items cascade on
 catalog delete (`delete-orphan`).
 
@@ -232,7 +232,7 @@ visibly wrong to the buyer approving the requisition, a tax-priced one is not.
 `buyer_cookie` (unique correlation token), `status`
 (`pending → returned → converted`, plus `expired` / `cancelled`),
 `requested_by_user_id`, `start_url`, the returned `cart_items` (JSONB — money as
-string-Decimal, no PII), `cart_total` (`Numeric(15,2)`), `currency`, and
+string-Decimal, no PII), `cart_total` (`Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183)), `currency`, and
 `converted_requisition_id`. `org_id` + `entity_id` scope it like every other
 procurement row.
 
@@ -329,7 +329,7 @@ refused (`PunchoutError("invalid_cart_line")` → silent 204, session stays
   requisition schema's own rule is that a credit is a credit memo;
 - **not finite** — `NaN` / `Infinity` were stored as the cart total;
 - **beyond the column** — quantity ≥ 10⁸ (`Numeric(12, 4)`), unit price, line
-  total or cart total ≥ 10¹³ (`Numeric(15, 2)`). An oversized price raised a
+  total or cart total ≥ 10¹³ (the old `Numeric(15, 2)` bound, which the cart validation still applies; the columns are `Money()` / `Numeric(18, 3)` since `database.md` § 0183). An oversized price raised a
   numeric overflow out of the public handler as a 500; an oversized quantity
   was stored on the session and failed later, on convert;
 - **finer than the column** — more than 4 dp of quantity or 2 dp of price.

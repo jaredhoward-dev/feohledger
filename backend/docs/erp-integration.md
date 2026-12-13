@@ -576,6 +576,21 @@ Decisions §295; the phase-by-phase account is
   keeps). The dedup store unreachable is our failure, a bodyless 503; any
   event claim the delivery took before the failure is released first, so
   Intuit's redelivery is not deduped away.
+- **Held figure reads (decisions §816, §822).** A cleared blocker's kept
+  ERP-paid row that states no figure is held payment-blocking
+  (`figure_read_pending_at`) and its bill read by a post-commit job. A job
+  that never ran is picked up by the status-sync sweep
+  (`resume_held_figure_reads`, a step of `sync_org`) once the mark is 15
+  minutes old. That backstop runs **only** where the sweep runs: with
+  `FEOH_ERP_STATUS_SYNC_ENABLED` on (default off; a pass every
+  `FEOH_ERP_STATUS_SYNC_INTERVAL_SECONDS`, default 21600, six hours), and per
+  tenant only for an adapter that reports status back
+  (`reports_status_back`) with an ERP credential that is not suspended
+  (§703). Anywhere else the row stays payment-blocking for a person's
+  one-click record. An attempt that fails before reaching the row restamps
+  the mark, so it is retried once per 15 minutes, not every pass, and a
+  failure of the step itself is logged and does not stop the pass's
+  payment-write, void and credit resumes.
 - **How a bill's payments are found.** A Bill names each BillPayment applied
   to it in its `LinkedTxn`, typed by how it was paid: `BillPaymentCheck` (a
   bank/cheque payment, which is what Pay Bills from a bank account records) or

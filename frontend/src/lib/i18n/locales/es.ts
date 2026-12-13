@@ -457,6 +457,7 @@ export const messages = {
 	'common.all': 'Todas',
 	'common.search': 'Buscar',
 	'common.clear': 'Limpiar',
+	'common.filter.clear': 'Quitar filtro: {label}',
 	'common.apply': 'Aplicar',
 	'common.tableRegion': 'Tabla de datos',
 
@@ -2723,6 +2724,7 @@ export const messages = {
 	'requisitions.action.new': '+ Nueva solicitud',
 	'requisitions.search.placeholder': 'Buscar solicitudes…',
 	'requisitions.search.aria': 'Buscar solicitudes de compra',
+	'requisitions.filter.heldBy': 'Retienen la eliminación de una persona',
 	'requisitions.kpi.openTotal': 'Total abierto',
 	'requisitions.kpi.requisitions': 'Solicitudes de compra',
 	'requisitions.kpi.pendingApproval': 'Pendiente de aprobación',
@@ -2833,6 +2835,7 @@ export const messages = {
 	'intake.action.new': '+ Nueva petición',
 	'intake.search.placeholder': 'Buscar en recepción…',
 	'intake.search.aria': 'Buscar peticiones de recepción',
+	'intake.filter.heldBy': 'Retienen la eliminación de una persona',
 	'intake.kpi.requests': 'Peticiones',
 	'intake.kpi.open': 'Abiertas',
 	'intake.kpi.inReview': 'En revisión',
@@ -4133,6 +4136,7 @@ export const messages = {
 	'workflows.list.deleted': 'Workflow eliminado',
 	'workflows.list.editAria': 'Editar el workflow {name}',
 	'workflows.list.empty': 'No hay workflows configurados.',
+	'workflows.list.emptyHeldBy': 'Ningún flujo activo nombra a esta persona.',
 	'workflows.list.fail.active': 'el workflow está activo — desactívelo primero',
 	'workflows.list.fail.blocked': 'bloqueado',
 	'workflows.list.fail.default': 'no se puede eliminar el workflow predeterminado',
@@ -4141,6 +4145,7 @@ export const messages = {
 	'workflows.list.import': 'Importar',
 	'workflows.list.inactive': 'Inactivo',
 	'workflows.list.loadFailed': 'No se pudieron cargar los flujos de trabajo.',
+	'workflows.filter.heldBy': 'Retienen la eliminación de una persona',
 	'workflows.list.loadMoreFailed': 'No se pudieron cargar más flujos de trabajo.',
 	'workflows.list.loadMore': 'Cargar más ({shown} de {total})',
 	'workflows.list.modal.aria': 'Crear workflow',
@@ -4886,7 +4891,7 @@ export const messages = {
 	'invoices.modal.activity.title': 'Actividad',
 	'invoices.modal.approverNone': 'No hay nadie más a quien asignar como revisor. Al enviarla, esta factura pasa a la cola de revisión sin asignar. Mientras la segregación de funciones esté activada en el paso de aprobación, no puedes aprobar una factura que creaste: invita a una segunda persona para aprobarla.',
 	'invoices.modal.review.soleUserInvite': "Invitar a una persona",
-	'invoices.modal.review.soleUserWorkflows': "Abrir flujos de aprobación",
+	'invoices.modal.review.soleUserWorkflows': "Abrir flujos de trabajo",
 	'invoices.modal.review.assignLabel': "Asignar para revisión",
 	'invoices.modal.review.assign': "Asignar",
 	'invoices.modal.review.assigning': "Asignando…",
@@ -5170,6 +5175,26 @@ export const messages = {
 		'Una factura con importe a pagar necesita una fecha de vencimiento o condiciones de pago.',
 	'invoices.modal.einvoice.rule.brCo26':
 		'El vendedor necesita un número de registro legal o un identificador de IVA.',
+	'invoices.modal.einvoice.rule.brDec09':
+		'La suma de los importes netos de las líneas puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec10':
+		'La suma de los descuentos del documento puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec11':
+		'La suma de los cargos del documento puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec12':
+		'El total sin IVA puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec13':
+		'El importe total del IVA puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec14':
+		'El total con IVA puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec18':
+		'El importe a pagar puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec19':
+		'La base imponible de una categoría de IVA puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec20':
+		'El importe del impuesto de una categoría de IVA puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec23':
+		'El importe neto de una línea puede tener como máximo dos decimales en una factura electrónica.',
 	'invoices.modal.einvoice.rule.brS05':
 		'Una línea con tipo general necesita un tipo de IVA superior a cero.',
 	'invoices.modal.einvoice.rule.peppolEn16931R120':

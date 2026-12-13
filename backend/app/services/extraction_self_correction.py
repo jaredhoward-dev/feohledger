@@ -229,6 +229,7 @@ def _check_line_items_sum(
         tax_amount=_to_decimal(result.tax_amount.value, convention),
         shipping_amount=_to_decimal(result.shipping_amount.value, convention),
         discount_amount=_to_decimal(result.discount_amount.value, convention),
+        currency=result.currency.value if isinstance(result.currency.value, str) else None,
     ):
         report.violations.append(
             {

@@ -145,3 +145,55 @@ async def test_extraction_with_no_line_items_keeps_the_hand_keyed_ones(realdb):
     rows = await _line_items(mk, inv_id)
     assert len(rows) == 2, "an empty extraction must not wipe hand-keyed line items"
     assert {r.description for r in rows} == {"Hand-keyed A", "Hand-keyed B"}
+
+
+@pytest.mark.asyncio
+async def test_a_re_read_that_re_codes_the_invoice_re_rounds_the_kept_lines(realdb):
+    """A read that finds no lines keeps the hand-keyed ones; when it changes the
+    invoice's currency, those lines (never loaded into the read's session) are
+    put on the new grid too: a KWD 10.005 line must not stay 10.005 under USD
+    (decisions §823)."""
+    from decimal import Decimal
+
+    from sqlalchemy import update
+
+    from app.services.extraction_adapters.base import ExtractedField, ExtractionResult
+
+    mk = realdb.sessionmaker("a")
+    inv_id = await _seed_invoice_with_hand_keyed_lines(realdb, number="LIREPL-3")
+    async with mk() as s:
+        await s.execute(update(Invoice).where(Invoice.id == inv_id).values(currency="KWD"))
+        await s.execute(
+            update(InvoiceLineItem)
+            .where(InvoiceLineItem.invoice_id == inv_id)
+            .values(unit_price=Decimal("750.005"), total=Decimal("750.005"))
+        )
+        await s.commit()
+
+    class _UsdNoLinesAdapter:
+        provider_name = "mock"
+
+        async def extract(self, **_kwargs):
+            return ExtractionResult(
+                success=True,
+                overall_confidence=0.95,
+                vendor_name=ExtractedField("Line Replace Vendor", 0.95),
+                invoice_number=ExtractedField("LIREPL-3", 0.95),
+                amount=ExtractedField("1500.01", 0.95),
+                currency=ExtractedField("USD", 0.95),
+                line_items=[],
+                provider="mock",
+            )
+
+    with patch(
+        "app.services.extraction_adapters.get_extraction_adapter",
+        return_value=_UsdNoLinesAdapter(),
+    ):
+        await _run_extraction(mk, inv_id)
+
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+    assert inv.currency == "USD"
+    rows = await _line_items(mk, inv_id)
+    assert len(rows) == 2
+    assert {(r.unit_price, r.total) for r in rows} == {(Decimal("750.01"), Decimal("750.01"))}

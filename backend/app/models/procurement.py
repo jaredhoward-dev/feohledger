@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import Money
 from app.utils.currency_code import iso_currency_or_none
 
 #: PO statuses that no longer represent a live commitment. `PurchaseOrder.status`
@@ -110,7 +111,7 @@ class PurchaseOrder(Base, EntityMixin, TimestampMixin):
     vendor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("vendors.id"), index=True
     )
-    total: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    total: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     # The currency `total` (and every line figure) is denominated in — the code
     # the PO's SOURCE knows: its requisition's, its contract's, the ERP
     # payload's. NULL means no source said, and is rendered bare; there is
@@ -168,8 +169,8 @@ class POLineItem(Base, TimestampMixin):
     )
     description: Mapped[str | None] = mapped_column(Text)
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
-    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    total: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    unit_price: Mapped[Decimal | None] = mapped_column(Money())
+    total: Mapped[Decimal | None] = mapped_column(Money())
     # WHAT was ordered, not just how it was described (migration 0111): the
     # internal catalog item a line was bought from, and the SKU as it stood when
     # the line was written. `sku` is a SNAPSHOT, not a join — a catalog edit must
@@ -271,7 +272,7 @@ class GRLineItem(Base, TimestampMixin):
 # ---------------------------------------------------------------------------
 # Six tenant-scoped tables added in migration 0041_procurement. All carry an
 # inline ``organization_id`` (TenantMixin shape) + ``EntityMixin`` (subsidiary
-# scope) + ``TimestampMixin``. Money is always ``Numeric(15, 2)`` (never float).
+# scope) + ``TimestampMixin``. Money is always ``Numeric(18, 3)`` (never float).
 # Status fields are StrEnum mapped to ``Enum(..., native_enum=False)`` String
 # columns (matches contract.py / expense.py). No circular FKs — create order is
 # catalogs → catalog_items → budgets → purchase_requisitions →
@@ -368,7 +369,7 @@ class CatalogItem(Base, EntityMixin, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text)
 
     # --- Money (Numeric, never float) -------------------------------------
-    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    unit_price: Mapped[Decimal | None] = mapped_column(Money())
     currency: Mapped[str] = mapped_column(String(3), default="USD")
 
     uom: Mapped[str | None] = mapped_column(String(20))
@@ -410,7 +411,7 @@ class Budget(Base, EntityMixin, TimestampMixin):
     period_end: Mapped[date | None] = mapped_column(Date)
 
     # --- Money (Numeric, never float) -------------------------------------
-    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     notes: Mapped[str | None] = mapped_column(Text)
 
@@ -538,7 +539,7 @@ class PurchaseRequisition(Base, EntityMixin, TimestampMixin):
     )
 
     # --- Money (Numeric, never float) -------------------------------------
-    total: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"), nullable=False)
+    total: Mapped[Decimal] = mapped_column(Money(), default=Decimal("0"), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     notes: Mapped[str | None] = mapped_column(Text)
 
@@ -587,8 +588,8 @@ class RequisitionLineItem(Base, TimestampMixin):
     item_code: Mapped[str | None] = mapped_column(String(100))
     description: Mapped[str | None] = mapped_column(Text)
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
-    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    total: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    unit_price: Mapped[Decimal | None] = mapped_column(Money())
+    total: Mapped[Decimal | None] = mapped_column(Money())
     gl_account_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("gl_accounts.id"), index=True
     )
@@ -616,7 +617,7 @@ class PunchoutSession(Base, EntityMixin, TimestampMixin):
     converts a ``returned`` session into a :class:`PurchaseRequisition`
     (``converted_requisition_id`` links the result, idempotency guard).
 
-    Money is ``Numeric(15, 2)`` (never float); the cart line detail rides in the
+    Money is ``Numeric(18, 3)`` (never float); the cart line detail rides in the
     ``cart_items`` JSONB blob (advisory shape — qty / unit_price / description /
     sku / uom — no PII). See ``backend/docs/procurement-catalogs.md``."""
 
@@ -645,7 +646,7 @@ class PunchoutSession(Base, EntityMixin, TimestampMixin):
     # unit_price (string-Decimal) / uom / currency). Advisory; no PII.
     cart_items: Mapped[list | None] = mapped_column(JSONB)
     # --- Money (Numeric, never float) -------------------------------------
-    cart_total: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    cart_total: Mapped[Decimal | None] = mapped_column(Money())
     # The returned cart's currency, written only by
     # ``catalog_service.apply_returned_cart``. NULL until a cart returns: a
     # session the buyer has only started has stated no currency (decisions §650;
@@ -680,7 +681,7 @@ class IntakeRequest(Base, EntityMixin, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text)
 
     # --- Money (Numeric, never float) -------------------------------------
-    estimated_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    estimated_amount: Mapped[Decimal | None] = mapped_column(Money())
     currency: Mapped[str] = mapped_column(String(3), default="USD")
 
     # The vendor may not exist as a row yet — capture the name, link if known.

@@ -111,7 +111,7 @@ from app.schemas.invoice import (
     InvoiceUpdate,
     RouteIntercompanyRequest,
 )
-from app.schemas.money import json_money
+from app.schemas.money import json_money, json_money_string
 from app.services import audit_summary
 from app.services.applied_credit_integrity import refuse_edit_stranding_applied_credits
 from app.services.audit_access import build_field_diff
@@ -171,6 +171,7 @@ from app.tenant import (
 from app.utils.body_limits import read_upload_or_413
 from app.utils.dates import resolve_day_first_preference, utc_today
 from app.utils.http import content_disposition_attachment, detail_text
+from app.utils.minor_units import excess_places
 from app.utils.search import ilike_contains
 
 # Past approval and handed onward: no edit, delete or bulk change. One set,
@@ -614,7 +615,7 @@ async def invoice_counts(
         fold[0] += Decimal(str(amount))
         fold[1] += count
     totals = [
-        InvoiceTotalByCurrency(currency=currency, amount=amount, count=n)
+        InvoiceTotalByCurrency(currency=currency, amount=json_money_string(amount), count=n)
         # Coded currencies in order, the unknown-currency group last.
         for currency, (amount, n) in sorted(
             by_currency.items(), key=lambda kv: (kv[0] is None, kv[0] or "")
@@ -1016,6 +1017,7 @@ async def export_einvoice(
     from app.models.entity import Entity
     from app.services.e_invoice import (
         EInvoiceValidationError,
+        assert_two_decimal_amounts,
         assert_valid,
         error_payload,
         generate_cii,
@@ -1062,6 +1064,15 @@ async def export_einvoice(
 
     buyer = _buyer_identity_from_org(org, entity_name=entity_name)
     doc = invoice_to_einvoice_document(invoice, line_items, buyer)
+
+    # Every amount must be on the cent grid: EN 16931 allows two decimals
+    # (BR-DEC-*) and every generator states amounts at two, so a fils amount
+    # would otherwise be rounded on a document a third party receives
+    # (decisions §823). Same structured 422 body as the checks below.
+    try:
+        assert_two_decimal_amounts(doc)
+    except EInvoiceValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.payload) from exc
 
     base = invoice.invoice_number or invoice.id
     if country_format is None:
@@ -1389,7 +1400,8 @@ class _LineItemInput(BaseModel):
     in debug mode). Defining the shape moves shape errors to a clean 422.
 
     Digits match ``invoice_line_items`` — ``quantity`` ``Numeric(12, 4)``, the
-    money columns ``Numeric(15, 2)``. Unbounded, an over-range value cleared
+    money columns ``Numeric(18, 3)`` (13 integer digits at the input). Unbounded,
+    an over-range value cleared
     validation and raised ``NumericValueOutOfRangeError`` at the flush: the same
     500-that-should-be-a-422 the schema modules carried. Deliberately NOT
     ``ge=0`` — a line can legitimately be a credit or a rebate.
@@ -1944,6 +1956,63 @@ async def delete_invoice_file(
     return InvoiceResponse.from_db(invoice)
 
 
+#: Header and line money an invoice's currency governs (decisions §823).
+_HEADER_MONEY = ("amount", "subtotal", "tax_amount", "discount_amount", "shipping_amount")
+_LINE_MONEY = ("unit_price", "tax", "total")
+
+
+def _places_refusal(field: str, currency: str | None) -> HTTPException:
+    # The shape a body-level refusal of the same rule has (`InvoiceUpdate`).
+    return HTTPException(
+        status_code=422,
+        detail=[
+            {
+                "type": "value_error",
+                "loc": ["body", field],
+                "msg": f"{field} has more decimal places than {currency or 'the currency'} allows",
+            }
+        ],
+    )
+
+
+async def refuse_places_beyond_currency(
+    db: AsyncSession, invoice: Invoice, update_data: dict
+) -> None:
+    """Hold every money figure to the currency the invoice will have after
+    this edit: the body's, else its stored one (decisions §823).
+
+    A body without a currency cannot be checked by the schema, so an amount of
+    ``1.234`` on a stored KWD invoice is accepted here and on a USD one
+    refused. A currency change re-judges the figures the edit does NOT touch,
+    header and lines: re-coding a KWD ``1234.567`` invoice to USD is a 422
+    naming the field, never a silent round to ``1234.57`` of money nobody
+    edited."""
+    currency = update_data.get("currency", invoice.currency)
+    recoded = "currency" in update_data and currency != invoice.currency
+    for name in _HEADER_MONEY:
+        if name in update_data:
+            value = update_data[name]
+        elif recoded:
+            value = getattr(invoice, name)
+        else:
+            continue
+        if excess_places(value, currency):
+            raise _places_refusal(name, currency)
+    if not recoded:
+        return
+    rows = (
+        await db.execute(
+            select(*(getattr(InvoiceLineItem, n) for n in _LINE_MONEY)).where(
+                InvoiceLineItem.invoice_id == invoice.id
+            )
+        )
+    ).all()
+    for row in rows:
+        for name, value in zip(_LINE_MONEY, row, strict=True):
+            if excess_places(value, currency):
+                raise _places_refusal(f"line_items.{name}", currency)
+
+
 @router.patch("/{invoice_id}", response_model=InvoiceResponse)
 async def update_invoice(
     invoice_id: uuid.UUID,
@@ -2016,6 +2085,7 @@ async def update_invoice(
     # so a legacy row already holding `""` stays editable for everything else.
     if "currency" in update_data:
         update_data["currency"] = invoice_currency(update_data["currency"])
+    await refuse_places_beyond_currency(db, invoice, update_data)
     # Map frontend field name to DB column
     if "vendor" in update_data:
         update_data["vendor_name"] = update_data.pop("vendor")

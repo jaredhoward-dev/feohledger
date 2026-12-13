@@ -28,6 +28,17 @@ def _load():
     return module
 
 
+def _load_money_widening():
+    """0183 widened every tenant money column after this revision; re-running
+    this revision's upgrade recreates its money column at ``Numeric(15, 2)``,
+    so the test re-applies 0183 to leave the shared tenant at head shape."""
+    path = REVISION.parent / "0183_money_three_decimals.py"
+    spec = importlib.util.spec_from_file_location("_mig_0183_from_0148", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 async def _run(engine, fn) -> None:
     from alembic.operations import Operations
     from alembic.runtime.migration import MigrationContext
@@ -89,6 +100,7 @@ async def test_0148_creates_the_table_on_a_tenant(realdb):
         assert on_delete == "c"  # ON DELETE CASCADE: an invoice delete clears it
     finally:
         await _run(engine, mig.upgrade)
+        await _run(engine, _load_money_widening().upgrade)
         await engine.dispose()
 
 

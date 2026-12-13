@@ -157,7 +157,10 @@ also records `state_data.erp_realm`, the connection realm the bill lives in.
   it locks the invoice's payments and the invoice, and the re-attempt, whose
   callers hold the invoice and the exception row, holds the row
   payment-blocking in the decision's transaction and reads the bill in a
-  post-commit job holding nothing (`record_held_unstated_figure`). Either then
+  post-commit job holding nothing (`record_held_unstated_figure`; a job that
+  never ran is run by the status-sync sweep once the row's mark is 15
+  minutes old, §822; only with `FEOH_ERP_STATUS_SYNC_ENABLED` on, default
+  off, a pass every 21600 s by default, and an unsuspended credential). Either then
   re-reads the row and the bill the invoice names under its locks, and a row
   or bill that changed during the read records nothing: the one-click answers
   409 `erp_paid_amount_unconfirmed` (the next click reads again), the job

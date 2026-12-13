@@ -65,6 +65,7 @@ def _make_invoice(*, status_value="pending"):
         file_key="invoices/test.pdf",
         status=InvoiceStatus(status_value),
         amount=None,
+        currency=None,
         vendor_name="Acme Corp",
         # `Invoice.vendor_id` is a real column on the ORM row this namespace
         # stands in for, and `run_extraction` caches it before its `try` (the

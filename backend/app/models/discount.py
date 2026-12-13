@@ -22,11 +22,12 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String
+from sqlalchemy import Date, DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import Money
 
 # Lifecycle states.
 OFFER_STATUS_OFFERED = "offered"
@@ -73,7 +74,7 @@ class DiscountOffer(Base, EntityMixin, TimestampMixin):
 
     # Amount the discount applies to (invoice amount, or the summed open
     # balance for a vendor-scoped bulk offer). Currency for display/rollup.
-    base_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    base_amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
 
     valid_from: Mapped[date | None] = mapped_column(Date)
@@ -86,7 +87,7 @@ class DiscountOffer(Base, EntityMixin, TimestampMixin):
 
     # Realized discount once captured (status → captured). Lets analytics sum
     # actual savings without recomputing against the tier table.
-    captured_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    captured_amount: Mapped[Decimal | None] = mapped_column(Money())
     captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The settled payment that realized the capture (migration 0104). Lets a
     # void reverse exactly the capture its own payment made instead of

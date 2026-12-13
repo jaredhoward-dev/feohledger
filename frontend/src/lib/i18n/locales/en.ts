@@ -497,6 +497,7 @@ export const en = {
 	'common.all': 'All',
 	'common.search': 'Search',
 	'common.clear': 'Clear',
+	'common.filter.clear': 'Clear filter: {label}',
 	'common.apply': 'Apply',
 	// Accessible name of a <DataTable>'s scroll region (ui/DataTable.svelte) when
 	// the page passes none — what a screen reader announces on its tab stop.
@@ -2887,6 +2888,7 @@ export const en = {
 	'requisitions.action.new': '+ New Requisition',
 	'requisitions.search.placeholder': 'Search requisitions...',
 	'requisitions.search.aria': 'Search requisitions',
+	'requisitions.filter.heldBy': "Holding a person's removal",
 	'requisitions.kpi.openTotal': 'Open total',
 	'requisitions.kpi.requisitions': 'Requisitions',
 	'requisitions.kpi.pendingApproval': 'Pending approval',
@@ -2997,6 +2999,7 @@ export const en = {
 	'intake.action.new': '+ New Request',
 	'intake.search.placeholder': 'Search intake...',
 	'intake.search.aria': 'Search intake requests',
+	'intake.filter.heldBy': "Holding a person's removal",
 	'intake.kpi.requests': 'Requests',
 	'intake.kpi.open': 'Open',
 	'intake.kpi.inReview': 'In review',
@@ -4323,6 +4326,7 @@ export const en = {
 	'workflows.list.deleted': 'Workflow deleted',
 	'workflows.list.editAria': 'Edit workflow {name}',
 	'workflows.list.empty': 'No workflows configured.',
+	'workflows.list.emptyHeldBy': 'No active workflow names this person.',
 	'workflows.list.fail.active': 'workflow is active — deactivate it first',
 	'workflows.list.fail.blocked': 'blocked',
 	'workflows.list.fail.default': 'cannot delete the default workflow',
@@ -4331,6 +4335,7 @@ export const en = {
 	'workflows.list.import': 'Import',
 	'workflows.list.inactive': 'Inactive',
 	'workflows.list.loadFailed': 'Couldn’t load workflows.',
+	'workflows.filter.heldBy': "Holding a person's removal",
 	'workflows.list.loadMoreFailed': 'Couldn’t load more workflows.',
 	'workflows.list.loadMore': 'Load more ({shown} of {total})',
 	'workflows.list.modal.aria': 'Create workflow',
@@ -5364,6 +5369,26 @@ export const en = {
 		'An invoice with an amount due needs a due date or payment terms.',
 	'invoices.modal.einvoice.rule.brCo26':
 		'The seller needs a legal registration number or a VAT identifier.',
+	'invoices.modal.einvoice.rule.brDec09':
+		'The sum of line net amounts can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec10':
+		'The sum of document allowances can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec11':
+		'The sum of document charges can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec12':
+		'The total without VAT can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec13':
+		'The total VAT amount can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec14':
+		'The total with VAT can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec18':
+		'The amount due can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec19':
+		'A VAT category\'s taxable amount can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec20':
+		'A VAT category\'s tax amount can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec23':
+		'A line\'s net amount can have at most two decimal places in an e-invoice.',
 	'invoices.modal.einvoice.rule.brS05': 'A standard-rated line needs a VAT rate above zero.',
 	'invoices.modal.einvoice.rule.peppolEn16931R120':
 		'A line net amount must equal its quantity times its unit price.',

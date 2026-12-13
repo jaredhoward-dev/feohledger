@@ -3,6 +3,7 @@ import {
 	authedTenantHeaders,
 	deleteInvoicesWhere,
 	expect,
+	moneySql,
 	tenantPsql,
 	test
 } from '../fixtures/helpers';
@@ -200,7 +201,7 @@ test.describe('/invoices modal amount precision + no-op save', () => {
 		expect(body.description).toBeNull();
 
 		expect(
-			tenantPsql(`SELECT amount FROM invoices WHERE invoice_number = '${number}'`).trim()
+			tenantPsql(`SELECT ${moneySql('amount')} FROM invoices WHERE invoice_number = '${number}'`).trim()
 		).toBe('77.10');
 		// The changes themselves, not a count, so a failure names the field.
 		expect(

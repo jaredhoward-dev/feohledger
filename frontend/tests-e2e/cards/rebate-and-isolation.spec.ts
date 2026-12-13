@@ -7,6 +7,7 @@ import {
 	authedTenantHeaders,
 	expect,
 	putProviderCredentials,
+	moneySql,
 	tenantPsql,
 	test
 } from '../fixtures/helpers';
@@ -91,10 +92,10 @@ test.describe('card rebate math + tenant isolation', () => {
 			);
 
 			const row = tenantPsql(
-				`SELECT amount || '|' || rate FROM card_rebates WHERE virtual_card_id = '${cardId}'`
+				`SELECT ${moneySql('amount')} || '|' || rate FROM card_rebates WHERE virtual_card_id = '${cardId}'`
 			).trim();
 			const [amount, rate] = row.split('|');
-			// 1234.56 × 0.0100 = 12.3456 → Numeric(15,2) → 12.35. Exact, no float drift.
+			// 1234.56 × 0.0100 = 12.3456 → rounded to the cent → 12.35. Exact, no float drift.
 			expect(amount).toBe('12.35');
 			expect(rate).toBe('0.0100');
 		} finally {

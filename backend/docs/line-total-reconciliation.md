@@ -39,9 +39,10 @@ tax_amount, shipping_amount, discount_amount)` — pure, no DB, returns a bool �
 is **the** definition of "the lines reconcile", and
 `reconcile_line_totals(invoice, line_total)` wraps it to build the mismatch
 payload. A sum reconciles when it matches, within a **one-cent**
-tolerance (`LINE_TOTAL_TOLERANCE`; every money column is `Numeric(15, 2)` so a
-sum of them is exact — the tolerance only absorbs rounding in the derived
-figure), **any** of:
+tolerance (`LINE_TOTAL_TOLERANCE`; every stored amount sits on its currency's
+grid so a sum of them is exact — the tolerance only absorbs rounding in the
+derived figure; a three-decimal currency's band is one fils,
+`line_total_tolerance(currency)`, decisions §823), **any** of:
 
 | Basis | When it applies |
 |-------|-----------------|
@@ -219,8 +220,9 @@ Covered by `backend/tests/test_extraction_line_items_replace.py`.
   request's `Decimal("1")`), so re-saving an identical payload writes no row and
   the trail doesn't fill with no-ops.
 - **Every posted `Decimal` is digit-bounded to its column** — `_LineItemInput`
-  declares `quantity` `Numeric(12, 4)` and `unit_price` / `tax` / `total`
-  `Numeric(15, 2)`, matching `invoice_line_items`. Unbounded, an over-range line
+  declares `quantity` `Numeric(12, 4)` and `unit_price` / `tax` / `total` at
+  the two-place request shape `(15, 2)`, which fits `invoice_line_items`'
+  `Money()` / `Numeric(18, 3)` columns (`database.md` § 0183). Unbounded, an over-range line
   cleared validation and raised `NumericValueOutOfRangeError` at the flush (a
   500 for bad caller input); an over-scale one was silently rounded. Both are
   now a clean 422. Deliberately **not** `ge=0` — a line can legitimately be a

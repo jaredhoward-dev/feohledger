@@ -26,7 +26,7 @@ class ContractLineItemBase(BaseModel):
     item_code: str | None = Field(default=None, max_length=100)
     description: str | None = None
     # Digits match `contract_line_items` — quantity Numeric(12, 4), the money
-    # columns Numeric(15, 2). Deliberately NOT `ge=0`: a contract line can
+    # columns Numeric(18, 3). Deliberately NOT `ge=0`: a contract line can
     # carry a credit / rebate, so a negative is real data, not bad input.
     quantity: Decimal | None = Field(default=None, max_digits=12, decimal_places=4)
     unit_price: Decimal | None = Field(default=None, max_digits=15, decimal_places=2)
@@ -48,7 +48,7 @@ class ContractBase(BaseModel):
     # refused rather than given USD. The web form refuses a blank before
     # sending; the mobile app does not create contracts.
     currency: CurrencyCode
-    # Digits match `contracts.total_value` / `.spend_limit` Numeric(15, 2). A
+    # Digits match `contracts.total_value` / `.spend_limit` Numeric(18, 3). A
     # contract value / spend cap is never negative.
     total_value: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
     spend_limit: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)

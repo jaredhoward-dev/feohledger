@@ -24,7 +24,7 @@ All five tables are tenant-scoped (live in each `feoh_<slug>` DB), carry an
 explicit `organization_id uuid NOT NULL` (indexed) and the nullable
 `entity_id` FK from `EntityMixin` (multi-entity Phase 2), and `created_at` /
 `updated_at` from `TimestampMixin`. Money is `Decimal` in Python /
-`Numeric(15, 2)` in columns — never float. Status types are `enum.StrEnum`
+`Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) in columns — never float. Status types are `enum.StrEnum`
 mapped to `varchar` columns (`native_enum=False`). All five live in
 `backend/app/models/expense.py`.
 
@@ -619,8 +619,8 @@ being pure and deterministic.
 
 Every request-side `Decimal` in `app/schemas/expense.py` carries `max_digits` /
 `decimal_places` matching the `Numeric(precision, scale)` of the column it lands
-in: `Expense.amount` and the four `ExpensePolicy` money thresholds are
-`Numeric(15, 2)`, `mileage_miles` is `Numeric(10, 2)`, `mileage_rate` is
+in: `Expense.amount` and the four `ExpensePolicy` money thresholds are bounded
+at the two-place request shape `(15, 2)`, which fits their `Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) columns; `mileage_miles` is `Numeric(10, 2)`, `mileage_rate` is
 `Numeric(10, 4)`.
 
 Unbounded, `POST /api/expenses {"amount": "99999999999999999999.00"}` passed

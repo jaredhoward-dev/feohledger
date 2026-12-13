@@ -104,6 +104,7 @@ invoice_to_einvoice_document(invoice, line_items, BuyerIdentity)
   → assert_valid(doc)              # check_tax=True → hard reject (422)
   → stamp EndpointIDs from the participant ids
   → assert_bis3_conformant(doc)    # profile claim → hard reject (422)
+  → assert_two_decimal_amounts(doc) # BR-DEC-*: amount past the cent → hard reject (422), never rounded (decisions §823)
   → generate_ubl(doc) -> bytes
 ```
 
@@ -139,7 +140,7 @@ it from the participant/doc-type/process metadata + the UBL), never in the
 
 `PeppolTransmission` (`peppol_transmissions`, tenant-scoped — `EntityMixin` +
 `TimestampMixin` + explicit `organization_id`). Money (`amount`) is
-`Numeric(15,2)` — never float. PII (`participant_value` = supplier tax/org id)
+`Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) — never float. PII (`participant_value` = supplier tax/org id)
 lives on the row legitimately but never in a log or error body.
 
 Idempotency is enforced at the **data layer**, not by application code:

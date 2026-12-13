@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import { tick, untrack } from 'svelte';
 	import { page as pageStore } from '$app/state';
 	import { afterNavigate, replaceState } from '$app/navigation';
@@ -1245,15 +1246,11 @@
 			     chip and the rows it filters cannot name one severity two ways. -->
 			<FilterChips chips={severityChips} bind:active={severityFilter} />
 			{#if heldBy}
-				<button
-					type="button"
-					class="filter-chip active"
-					aria-pressed="true"
-					onclick={() => (heldBy = '')}
-					data-testid="held-by-filter"
-				>
-					{m('exceptions.filter.heldBy')} <span aria-hidden="true">✕</span>
-				</button>
+				<RemovableFilterChip
+					label={m('exceptions.filter.heldBy')}
+					onclear={() => (heldBy = '')}
+					testId="held-by-filter"
+				/>
 			{/if}
 		</div>
 

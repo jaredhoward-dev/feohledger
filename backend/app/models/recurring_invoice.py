@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import Money
 
 # Cadence — how often the template generates an invoice.
 CADENCE_MONTHLY = "monthly"
@@ -132,7 +133,7 @@ class RecurringInvoiceTemplate(Base, EntityMixin, TimestampMixin):
     description: Mapped[str | None] = mapped_column(String(500))
 
     # Fixed amount stamped onto each generated invoice. Required to generate.
-    amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    amount: Mapped[Decimal | None] = mapped_column(Money())
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
 
     # Pre-coding carried onto every generated invoice.

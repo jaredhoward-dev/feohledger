@@ -227,8 +227,10 @@ def test_discount_savings_rounds_half_up():
         # Two-decimal and unknown currencies keep cents.
         ("USD", Decimal("2469.14")),
         (None, Decimal("2469.14")),
-        # Three-decimal currencies round to the two places the column holds.
-        ("KWD", Decimal("2469.14")),
+        # Three-decimal currencies keep the fils: the columns hold three
+        # places since migration 0183 (decisions §823).
+        ("KWD", Decimal("2469.140")),
+        ("BHD", Decimal("2469.140")),
     ],
 )
 def test_discount_savings_rounds_to_the_currency_minor_unit(currency, expected):

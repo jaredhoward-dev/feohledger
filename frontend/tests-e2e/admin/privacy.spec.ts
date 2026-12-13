@@ -304,7 +304,15 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 						row({
 							id: 'r3',
 							status: 'deferred',
-							record_counts: { held_by: { open_invoices: 2, open_payment_runs: 1 } }
+							record_counts: {
+								held_by: {
+									open_invoices: 2,
+									workflow_approver: 1,
+									open_payment_runs: 1,
+									open_requisitions: 1,
+									open_intake_requests: 1
+								}
+							}
 						}),
 						row({ id: 'r4', status: 'deferred', subject_id: THIRD, record_counts: null }),
 						row({
@@ -391,6 +399,62 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		await expect(page.getByTestId('held-by-filter')).toHaveCount(0);
 		await expect(page).not.toHaveURL(/held_by=/);
 		await expect(page).toHaveURL(/tab=runs/);
+	});
+
+	test('links requisitions, intake requests and workflows the same way (decisions §820)', async ({
+		page
+	}) => {
+		const note = page.locator('tbody tr', { hasText: SUBJECT }).getByTestId('erasure-deferred');
+		const links = [
+			['open_requisitions', 'Show these requisitions', `/requisitions?held_by=${SUBJECT}`],
+			['open_intake_requests', 'Show these intake requests', `/intake?held_by=${SUBJECT}`],
+			['workflow_approver', 'Show these workflows', `/workflows?held_by=${SUBJECT}`]
+		] as const;
+		for (const [kind, text, href] of links) {
+			const link = note.getByTestId(`erasure-deferred-show-${kind}`);
+			await expect(link).toHaveText(text);
+			await expect(link).toHaveAttribute('href', href);
+		}
+
+		// Followed, each list asks the server for that person's records (none:
+		// the subject is not a person in this workspace) and shows the chip;
+		// the chip clears the filter from the next read and the URL.
+		const routes = [
+			['open_requisitions', '/api/requisitions', /\/requisitions/],
+			['open_intake_requests', '/api/intake', /\/intake/],
+			['workflow_approver', '/api/workflows', /\/workflows/]
+		] as const;
+		for (const [kind, api, path] of routes) {
+			await page.goto('/admin/privacy');
+			const link = page
+				.locator('tbody tr', { hasText: SUBJECT })
+				.getByTestId(`erasure-deferred-show-${kind}`);
+			const listed = page.waitForResponse(
+				(r) =>
+					new URL(r.url()).pathname === api &&
+					new URL(r.url()).searchParams.get('held_by') === SUBJECT
+			);
+			await link.click();
+			await expect(page).toHaveURL(path);
+			await expect(page).toHaveURL(new RegExp(`held_by=${SUBJECT}`));
+			const resp = await listed;
+			expect(resp.status(), kind).toBe(200);
+			expect(((await resp.json()) as { items: unknown[] }).items, kind).toEqual([]);
+			const chip = page.getByTestId('held-by-filter');
+			await expect(chip).toHaveText(/Holding a person's removal/);
+
+			const unfiltered = page.waitForResponse(
+				(r) =>
+					new URL(r.url()).pathname === api && !new URL(r.url()).searchParams.has('held_by')
+			);
+			await expect(chip).not.toHaveAttribute('aria-pressed');
+			await chip.click();
+			expect((await unfiltered).status(), kind).toBe(200);
+			await expect(page.getByTestId('held-by-filter')).toHaveCount(0);
+			// The chip unmounted; focus went to the page heading, not <body>.
+			await expect(page.locator('main h1, h1').first(), kind).toBeFocused();
+			await expect(page).not.toHaveURL(/held_by=/);
+		}
 	});
 
 	test('Try again opens the erasure for that account id; the id can be copied', async ({
