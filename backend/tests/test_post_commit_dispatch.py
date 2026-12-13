@@ -30,11 +30,11 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, insert, select, update
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.notification import EVENT_INVOICE_APPROVED, Notification
-from app.services.post_commit import drain_post_commit, enqueue_post_commit
+from app.services.post_commit import drain_post_commit, enqueue_post_commit, uncommitted_work
 from app.services.workflow_engine import transition_invoice
 
 
@@ -151,6 +151,168 @@ async def test_a_failing_job_never_propagates(realdb):
         enqueue_post_commit(s, _boom, name="unit-boom")
         await s.commit()  # must not raise
     await drain_post_commit()
+
+
+# ---------------------------------------------------------------------------
+# uncommitted_work: may a "read-only" caller commit this session? (§816)
+# ---------------------------------------------------------------------------
+
+
+def _bare_invoice(org_id, uploaded_by_id) -> Invoice:
+    return Invoice(
+        organization_id=org_id,
+        invoice_number=f"INV-{uuid.uuid4().hex[:6]}",
+        vendor_name="Globex Corp",
+        amount=Decimal("500.00"),
+        currency="USD",
+        status=InvoiceStatus.ready_for_review,
+        uploaded_by_id=uploaded_by_id,
+    )
+
+
+async def test_uncommitted_work_is_none_for_a_read_only_session(realdb):
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        assert uncommitted_work(s) is None
+        await s.execute(select(func.count()).select_from(Invoice))
+        assert uncommitted_work(s) is None
+        # The sync Session behind it answers the same.
+        assert uncommitted_work(s.sync_session) is None
+
+
+async def test_uncommitted_work_sees_an_unflushed_add(realdb):
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    async with mk() as s:
+        s.add(_bare_invoice(info.org_id, info.users["ap_clerk"]))
+        assert uncommitted_work(s) == "unflushed writes"
+        await s.rollback()
+        assert uncommitted_work(s) is None
+
+
+async def test_uncommitted_work_remembers_a_flushed_write(realdb):
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    async with mk() as s:
+        s.add(_bare_invoice(info.org_id, info.users["ap_clerk"]))
+        await s.flush()
+        # Nothing pending on the session any more, but the transaction wrote.
+        assert not (s.new or s.dirty or s.deleted)
+        assert uncommitted_work(s) == "flushed writes"
+        await s.rollback()
+
+
+@pytest.mark.parametrize("kind", ["insert", "update", "delete"])
+async def test_uncommitted_work_sees_an_orm_dml_statement(realdb, kind):
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    async with mk() as s:
+        if kind == "insert":
+            stmt = insert(Invoice).values(
+                organization_id=info.org_id,
+                invoice_number=f"INV-{uuid.uuid4().hex[:6]}",
+                vendor_name="Globex Corp",
+                amount=Decimal("1.00"),
+                currency="USD",
+                status=InvoiceStatus.ready_for_review,
+                uploaded_by_id=info.users["ap_clerk"],
+            )
+        elif kind == "update":
+            stmt = (
+                update(Invoice)
+                .where(Invoice.vendor_name == "no-such-vendor")
+                .values(vendor_name="x")
+                .execution_options(synchronize_session=False)
+            )
+        else:
+            stmt = (
+                delete(Invoice)
+                .where(Invoice.vendor_name == "no-such-vendor")
+                .execution_options(synchronize_session=False)
+            )
+        assert uncommitted_work(s) is None
+        await s.execute(stmt)
+        # Even a statement that matched no row counts: the check is conservative.
+        assert uncommitted_work(s) == "flushed writes"
+        await s.rollback()
+
+
+async def test_uncommitted_work_sees_a_queued_post_commit_job(realdb):
+    async def _job() -> None:
+        return None
+
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        # Begin the transaction with a read first: a rollback with none begun
+        # fires no `after_rollback`, so it would leave the queue untouched.
+        await s.execute(select(func.count()).select_from(Invoice))
+        assert uncommitted_work(s) is None
+        enqueue_post_commit(s, _job, name="unit-uncommitted")
+        assert uncommitted_work(s) == "queued post-commit jobs"
+        await s.rollback()
+        assert uncommitted_work(s) is None
+
+
+async def test_uncommitted_work_sees_an_open_savepoint(realdb):
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        async with s.begin_nested():
+            assert uncommitted_work(s) == "an open savepoint"
+        # Released, and nothing was written inside it.
+        assert uncommitted_work(s) is None
+        await s.rollback()
+
+
+async def test_the_write_flag_clears_on_the_outermost_commit(realdb):
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    async with mk() as s:
+        s.add(_bare_invoice(info.org_id, info.users["ap_clerk"]))
+        await s.flush()
+        assert uncommitted_work(s) == "flushed writes"
+        await s.commit()
+        assert uncommitted_work(s) is None
+
+
+async def test_the_write_flag_clears_on_the_outermost_rollback(realdb):
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        await s.execute(
+            update(Invoice)
+            .where(Invoice.vendor_name == "no-such-vendor")
+            .values(vendor_name="x")
+            .execution_options(synchronize_session=False)
+        )
+        assert uncommitted_work(s) == "flushed writes"
+        await s.rollback()
+        assert uncommitted_work(s) is None
+
+
+async def test_the_write_flag_survives_the_end_of_a_savepoint(realdb):
+    """A savepoint ending ends nothing the caller could commit away: the outer
+    transaction still holds the write, released or rolled back."""
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    async with mk() as s:
+        async with s.begin_nested():
+            s.add(_bare_invoice(info.org_id, info.users["ap_clerk"]))
+        # Released: the write is in the outer transaction now.
+        assert uncommitted_work(s) == "flushed writes"
+        try:
+            async with s.begin_nested():
+                await s.execute(
+                    update(Invoice)
+                    .where(Invoice.vendor_name == "no-such-vendor")
+                    .values(vendor_name="x")
+                    .execution_options(synchronize_session=False)
+                )
+                raise RuntimeError("refused")
+        except RuntimeError:
+            pass
+        # Rolled back: still counted (conservative), and the first write stands.
+        assert uncommitted_work(s) == "flushed writes"
+        await s.rollback()
+        assert uncommitted_work(s) is None
 
 
 # ---------------------------------------------------------------------------
