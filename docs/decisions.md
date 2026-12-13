@@ -43992,7 +43992,11 @@ failure branch:
   state would hold the confirmation beside the orphan and the next attempt
   would be handed both. So `take_confirmation` is re-applied to the committed
   state and `audit_withdrawal` writes the
-  `invoice.erp_bill_confirmation_withdrawn` row again. The raise is carried
+  `invoice.erp_bill_confirmation_withdrawn` row again, but only while the
+  committed confirmation is still the one the success refuted
+  (`confirmed_bill_id(state) == posted.withdrawal[0]`): a person may have
+  confirmed yet another bill between the rollback and the re-lock, and
+  nothing refuted that one. The raise is carried
   on as an `ErpPostFailedError` naming the bill, so the `invoice.erp_failed`
   row of a final failure names it and carries `possibly_posted: true`. Its
   message names the raise by type only (`ERP push posted but did not land:
@@ -44034,7 +44038,15 @@ failure branch:
   recorder also puts the bill id (and its link) on the invoice row when that
   holds none, so `review.recall_refusal` refuses the recall while the ERP may
   hold a payable bill. With an instance the confirmation withdrawal is not
-  re-applied, as on any lost claim (§812).
+  re-applied, as on any lost claim (§812). The recorder's own "already
+  recorded" test reads a landed commit as `_already_landed` does: a committed
+  `erp_reference` naming this bill (its id, or the number a number-only
+  success adopts; never `UNKNOWN`), at any status. Without that, a
+  number-only success whose commit landed and whose invoice moved on to
+  `payment_scheduled` or `paid` before the re-lock (off the landed statuses,
+  so `_already_landed` says no) had the invoice's own bill re-filed as an
+  orphan number and a blocking exception opened on it. The audit row is
+  still written.
 
 **No workflow instance.** There is no state to hold the orphan, and the
 rollback cleared the bill pair on the invoice. A final failure would then have
@@ -44100,10 +44112,13 @@ no instance, the sweep failing the push between the rollback and the re-lock
 leaves the bill on the invoice row with the audit row and the exception; a
 number-only success whose commit landed and then raised ends `done` with
 nothing more written, and so does a push with no instance whose commit
-landed with the bill id on the row; an unnamed (`UNKNOWN`) success whose
+landed with the bill id on the row; a number-only success whose commit
+landed and whose invoice then moved on to `payment_scheduled` gets no orphan
+and no exception; an unnamed (`UNKNOWN`) success whose
 commit landed is still flagged, with the audit row and the exception; a standing confirmation of another bill is withdrawn,
 with its row, on an unwound last attempt, and the retry is handed the orphan
-alone; the no-instance failure restores the bill's link with its id; the
+alone, while a confirmation of a third bill made between the rollback and the
+re-lock stands, with no withdrawal row; the no-instance failure restores the bill's link with its id; the
 failure's error names the raise's type, never its text. The retry and
 final-failure tests fail on the code before this change, and the later ones
 on the first version of the unwind.
@@ -44177,10 +44192,19 @@ blocks). Only a double-pay refusal replaces a double-pay row's reason.
 
 *Neither read holds a connection.* `read_back_unstated_figure` ends the
 caller's transaction (a commit of a transaction that has only read, so nothing
-loaded is expired for a later async lazy load; a session with an unflushed
-write is refused) after its last database read and before the credential
-unseal and the ERP round trip. The job's session and the request's are both
-`expire_on_commit=False`.
+loaded is expired for a later async lazy load) after its last database read
+and before the credential unseal and the ERP round trip. The job's session and
+the request's are both `expire_on_commit=False`. Because that commit would
+write whatever the caller had pending, both readers (`read_kept_figure_ahead`,
+`_read_held_figure_ahead`) refuse with `RuntimeError` before their first
+query a session that has written anything: a pending change, a write already
+flushed in the transaction (`post_commit.uncommitted_work`, which records a
+flush or an ORM INSERT / UPDATE / DELETE from session events until the
+outermost transaction ends), a queued post-commit job (the commit would fire
+it early), or an open savepoint. They read with autoflush off, and the commit
+re-checks the same. A first cut checked only for unflushed changes, at the
+commit: the readers' own queries had autoflushed a pending write into the
+transaction by then, so the check saw nothing and the commit wrote it.
 
 *The one-click reads first.* `read_kept_figure_ahead` reads the row's bill
 before `lock_payments_then_invoices`. Under the locks the route re-reads the
@@ -44238,8 +44262,16 @@ the figure is booked at the scope's exit; a rollback there reads nothing. A
 double-pay row refreshed by the hold keeps its refusal code and sentence. A
 one-click refused for a resolved row, or for a CFO (who may record but not
 clear a blocking row), reads nothing, and the request's session is out of its
-transaction during the read. `tests/test_dispatch_engine_scope.py` pins the
-scope-exit queue itself.
+transaction during the read. Both readers, handed a session with a pending
+write, a flushed write, a queued post-commit job or an open savepoint, raise
+before reading the ERP, the job never runs and the row in the database is
+unchanged. `tests/test_dispatch_engine_scope.py` pins the scope-exit queue
+itself.
+
+In Lambda extraction mode (`extraction_lambda.py`, outside any dispatcher
+scope) the read is spawned on the handler's own loop and may be cancelled
+with it: the row stays blocking, but its mark does not clear. Tracked in
+`docs/followups.md` (c), to fix before Lambda extraction is enabled.
 
 ## 817. The e-invoice buyer's address and country are company-profile fields, validated where they are written and re-checked where they are read (follow-up from §811)
 
