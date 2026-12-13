@@ -131,6 +131,8 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("discount_offers", "accepted_by"): (NOT_A_SET, "recorded, never compared"),
     ("peppol_transmissions", "invoice_deleted_by_id"): (NOT_A_SET, "recorded, never compared"),
     ("peppol_transmissions", "deleted_invoice_id"): (NOT_A_SET, "an invoice"),
+    ("virtual_cards", "invoice_deleted_by_id"): (NOT_A_SET, "recorded, never compared"),
+    ("virtual_cards", "deleted_invoice_id"): (NOT_A_SET, "an invoice"),
     ("vendor_user_legal_acceptances", "vendor_user_id"): (NOT_A_SET, "a supplier-portal login"),
     ("extraction_usage", "invoice_id"): (NOT_A_SET, "an invoice"),
     ("intl_tax_records", "invoice_id"): (NOT_A_SET, "an invoice"),
