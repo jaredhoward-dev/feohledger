@@ -1400,7 +1400,8 @@ class _LineItemInput(BaseModel):
     in debug mode). Defining the shape moves shape errors to a clean 422.
 
     Digits match ``invoice_line_items`` — ``quantity`` ``Numeric(12, 4)``, the
-    money columns ``Numeric(18, 3)`` (13 integer digits at the input). Unbounded, an over-range value cleared
+    money columns ``Numeric(18, 3)`` (13 integer digits at the input). Unbounded,
+    an over-range value cleared
     validation and raised ``NumericValueOutOfRangeError`` at the flush: the same
     500-that-should-be-a-422 the schema modules carried. Deliberately NOT
     ``ge=0`` — a line can legitimately be a credit or a rebate.

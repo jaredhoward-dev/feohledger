@@ -21,8 +21,8 @@ earlier version of this docstring said it did.
 For JavaScript clients that need *exact* arithmetic on these values,
 switch to ``Decimal | None`` with Pydantic's default string
 serialisation. JS ``Number`` is fine for display + comparison up to
-roughly 2**53 minor units (~$90 trillion in cents, ~9 trillion in fils); accounts-payable amounts sit
-comfortably below that.
+roughly 2**53 minor units (~$90 trillion in cents, ~9 trillion in fils);
+accounts-payable amounts sit comfortably below that.
 """
 
 from __future__ import annotations
