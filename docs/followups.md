@@ -1896,7 +1896,17 @@ the runbook, no acceptance record on signup).
       CIUS admits three decimals. The flush hook still
       leaves a line item or payment whose parent is not in the session,
       `payment_runs.total_amount` and `card_rebates` at three places
-      unrounded. **Durable fix:** widen the `(18, 2)` columns to `(21, 3)`,
+      unrounded. Still at two places with the fils stored: the line-item PUT
+      and approve-with-corrections bodies (`decimal_places=2`) now 422 when a
+      client echoes back an unchanged extracted KWD line with fils (nearer
+      trigger: the first KWD extraction, since every edit of that invoice's
+      lines is then refused); `payment_adapters/base.parse_amount` quantizes
+      every processor amount to cents (half-even), so a fils settlement is
+      reported to the verifier already rounded; the discount column of
+      `GET /api/payments` (`api/payments.py`, the `discount_amount`
+      quantize) shows a dinar discount to the cent; and a credit memo or
+      contract re-coded to another currency is re-rounded by the flush hook
+      with no 422 door like the invoice PATCH's. **Durable fix:** widen the `(18, 2)` columns to `(21, 3)`,
       apply `minor_units.input_places` to every money input, and route the
       remaining quantizers through `quantize_money`. **Trigger:** the first
       tenant or vendor invoicing in a three-decimal currency, or a Gulf-state
