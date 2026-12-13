@@ -10,7 +10,11 @@
  * rather than to nothing.
  */
 import { describe, expect, it } from 'vitest';
-import { einvoiceRuleMessageKey, parseEInvoiceIssues } from './einvoiceIssues';
+import {
+	einvoiceRuleMessageKey,
+	localizeEInvoiceRefusal,
+	parseEInvoiceIssues,
+} from './einvoiceIssues';
 import {
 	E_INVOICE_OPAQUE_CODES,
 	E_INVOICE_RULE_MESSAGE_KEYS
@@ -92,6 +96,28 @@ describe('einvoiceRuleMessageKey', () => {
 	it('degrades to null — never a blank row — for a code this build predates', () => {
 		expect(einvoiceRuleMessageKey(issue('BR-NEW-99'))).toBeNull();
 		expect(einvoiceRuleMessageKey(issue(null))).toBeNull();
+	});
+});
+
+describe('localizeEInvoiceRefusal', () => {
+	const translate = (key: string) => `<${key}>`;
+
+	it('localizes a BR-DEC refusal (the portal download, decisions §823)', () => {
+		const detail = 'amount: BR-DEC-09: an amount has more than two decimals';
+		expect(localizeEInvoiceRefusal(detail, translate)).toBe(
+			'<invoices.modal.einvoice.rule.brDec09>'
+		);
+	});
+
+	it("keeps the server's sentence for a code the catalogue lacks", () => {
+		const detail = 'amount: BR-DEC-09: past the cent; lines[0].amount: BR-NEW-99: new rule';
+		expect(localizeEInvoiceRefusal(detail, translate)).toBe(
+			'<invoices.modal.einvoice.rule.brDec09>; BR-NEW-99: new rule'
+		);
+	});
+
+	it('returns null for a detail that is not the validation shape', () => {
+		expect(localizeEInvoiceRefusal('Invoice not found', translate)).toBeNull();
 	});
 });
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import type { IntakeRequest } from '#lib/types/intake.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import {
@@ -411,15 +412,11 @@
 		<SearchBox bind:value={search} placeholder={m('intake.search.placeholder')} ariaLabel={m('intake.search.aria')} />
 		<FilterChips chips={STATUS_CHIPS} bind:active={statusFilter} />
 		{#if heldBy}
-			<button
-				type="button"
-				class="filter-chip active"
-				aria-pressed="true"
-				onclick={() => (heldBy = '')}
-				data-testid="held-by-filter"
-			>
-				{m('intake.filter.heldBy')} <span aria-hidden="true">✕</span>
-			</button>
+			<RemovableFilterChip
+				label={m('intake.filter.heldBy')}
+				onclear={() => (heldBy = '')}
+				testId="held-by-filter"
+			/>
 		{/if}
 	</div>
 	<div class="filter-row">

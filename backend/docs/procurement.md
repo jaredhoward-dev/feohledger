@@ -19,7 +19,7 @@ This is the umbrella doc. Each vertical has its own focused doc:
 Six tenant-scoped tables in `app/models/procurement.py` (alongside the existing
 `PurchaseOrder` / `GoodsReceipt` tables). All carry an inline `organization_id`
 + `EntityMixin` (subsidiary scope) + `TimestampMixin`. Money is always
-`Numeric(15, 2)` (never float). Status fields are `StrEnum` mapped to
+`Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) (never float). Status fields are `StrEnum` mapped to
 `Enum(..., native_enum=False)` String columns. No circular FKs — create order is
 `catalogs → catalog_items → budgets → purchase_requisitions →
 requisition_line_items → intake_requests` (`purchase_orders` / `contracts` /

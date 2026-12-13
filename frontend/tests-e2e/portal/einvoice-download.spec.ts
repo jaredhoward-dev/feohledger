@@ -94,3 +94,52 @@ test('a supplier can download the structured e-invoice for their own invoice', a
 		cleanup();
 	}
 });
+
+test('an amount past the cent is refused in the reader’s language, not raw English', async ({
+	page
+}) => {
+	// The download now 422s an amount stored past the cent (BR-DEC, decisions
+	// §823). Its `[{loc, type, msg}]` detail must reach the supplier through the
+	// staff side's rule catalogue — never as the server's `BR-DEC-23: …` English.
+	const { vendorId, orgId } = portalVendor();
+	cleanup();
+	const num = `${MARKER}-DEC-${Date.now()}`;
+
+	try {
+		const invId = crypto.randomUUID();
+		tenantPsql(
+			`INSERT INTO invoices
+			   (id, correlation_id, invoice_number, vendor_name, amount, currency, status,
+			    invoice_date, organization_id, vendor_id, created_at, updated_at)
+			 VALUES ('${invId}', gen_random_uuid(), '${num}', 'E2E Portal Vendor',
+			         420.005, 'USD', 'approved', DATE '2026-01-15', '${orgId}', '${vendorId}',
+			         now() + interval '1 hour', now())`
+		);
+		tenantPsql(
+			`INSERT INTO invoice_line_items
+			   (id, invoice_id, line_number, description, quantity, unit_price, total,
+			    created_at, updated_at)
+			 VALUES (gen_random_uuid(), '${invId}', 1, 'Consulting', 1.0000, 420.00, 420.005,
+			         now(), now())`
+		);
+
+		await portalSignIn(page);
+
+		const row = page.locator('tr.clickable', { hasText: num });
+		await expect(row).toHaveCount(1, { timeout: 10_000 });
+
+		const refused = page.waitForResponse(
+			(r) => r.url().includes(`/api/portal/invoices/${invId}/einvoice`) && r.status() === 422
+		);
+		await row.getByTestId('portal-einvoice-download').click();
+		await refused;
+
+		const banner = page.locator('.error[role="alert"]');
+		await expect(banner).toContainText(
+			"A line's net amount can have at most two decimal places in an e-invoice."
+		);
+		await expect(banner).not.toContainText('BR-DEC-23:');
+	} finally {
+		cleanup();
+	}
+});

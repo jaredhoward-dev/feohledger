@@ -450,6 +450,7 @@ export const messages = {
 	'common.all': 'すべて',
 	'common.search': '検索',
 	'common.clear': 'クリア',
+	'common.filter.clear': 'フィルターを解除: {label}',
 	'common.apply': '適用',
 	'common.tableRegion': 'データ表',
 

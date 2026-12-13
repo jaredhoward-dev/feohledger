@@ -187,7 +187,10 @@ its first request.
 internal `Invoice` ORM model — adding an internal column does **not** change the
 v1 response; fields must be added here explicitly. **Money (`amount`) serialises
 as a JSON string** (e.g. `"123.45"`) so external clients get exact arithmetic
-with no float rounding — stricter than the SPA-facing `MoneyAmount` type, which
+with no float rounding. Its places follow the currency's minor units, not a fixed
+two: a cent-grid currency reads `"123.45"`, a three-decimal one keeps its fils
+(KWD `"1.234"`), since the column is `Numeric(18, 3)` and reads a zero third
+place back at two (decisions §823) — stricter than the SPA-facing `MoneyAmount` type, which
 emits a JSON number. The value is `Decimal` end to end in Python (money-is-exact
 invariant).
 

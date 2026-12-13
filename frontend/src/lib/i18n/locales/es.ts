@@ -457,6 +457,7 @@ export const messages = {
 	'common.all': 'Todas',
 	'common.search': 'Buscar',
 	'common.clear': 'Limpiar',
+	'common.filter.clear': 'Quitar filtro: {label}',
 	'common.apply': 'Aplicar',
 	'common.tableRegion': 'Tabla de datos',
 
@@ -4890,7 +4891,7 @@ export const messages = {
 	'invoices.modal.activity.title': 'Actividad',
 	'invoices.modal.approverNone': 'No hay nadie más a quien asignar como revisor. Al enviarla, esta factura pasa a la cola de revisión sin asignar. Mientras la segregación de funciones esté activada en el paso de aprobación, no puedes aprobar una factura que creaste: invita a una segunda persona para aprobarla.',
 	'invoices.modal.review.soleUserInvite': "Invitar a una persona",
-	'invoices.modal.review.soleUserWorkflows': "Abrir flujos de aprobación",
+	'invoices.modal.review.soleUserWorkflows': "Abrir flujos de trabajo",
 	'invoices.modal.review.assignLabel': "Asignar para revisión",
 	'invoices.modal.review.assign': "Asignar",
 	'invoices.modal.review.assigning': "Asignando…",

@@ -72,6 +72,25 @@ goes to [decisions.md](decisions.md).
 
 ---
 
+## A requisition or punch-out line in a three-decimal currency loses its fils
+
+**Diagnosed 2026-12-13 (doc review of decisions §823); not fixed.** Migration
+0183 widened the requisition and punch-out money columns to `Money()` /
+`Numeric(18, 3)`, but `requisition_service.line_total` still quantizes
+`quantity × unit_price` to `_MONEY_QUANT = 0.01`, and `catalog_service`'s cart
+validation still bounds price and total at the old `(15, 2)` shape. A KWD
+requisition line `1 × 1.234` is therefore stored as `1.230`: the fils are
+dropped before the flush hook, which would have kept them, ever sees the
+value; the header, summed from the rounded lines, follows. Two-decimal
+currencies are unaffected (cents is their grid).
+
+**Durable fix:** quantize each line to its requisition's currency grid
+(`utils/minor_units.input_step(currency)`), the grid `models/money_grid` rounds
+every other money write to, and give the punch-out cart the same rule; pin a
+KWD line and header in `tests/test_requisition_*`. **Trigger:** the first
+three-decimal-currency tenant using requisitions or punch-out, or the next
+change to `requisition_service`.
+
 ## Re-adding an address after its account is gone gives a new account id: what the open-records hold does not reach
 
 **Found:** 2026-12-10, by the money-path review of #614's per-workspace

@@ -497,6 +497,7 @@ export const en = {
 	'common.all': 'All',
 	'common.search': 'Search',
 	'common.clear': 'Clear',
+	'common.filter.clear': 'Clear filter: {label}',
 	'common.apply': 'Apply',
 	// Accessible name of a <DataTable>'s scroll region (ui/DataTable.svelte) when
 	// the page passes none — what a screen reader announces on its tab stop.

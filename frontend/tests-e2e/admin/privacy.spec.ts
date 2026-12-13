@@ -447,9 +447,12 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 				(r) =>
 					new URL(r.url()).pathname === api && !new URL(r.url()).searchParams.has('held_by')
 			);
+			await expect(chip).not.toHaveAttribute('aria-pressed');
 			await chip.click();
 			expect((await unfiltered).status(), kind).toBe(200);
 			await expect(page.getByTestId('held-by-filter')).toHaveCount(0);
+			// The chip unmounted; focus went to the page heading, not <body>.
+			await expect(page.locator('main h1, h1').first(), kind).toBeFocused();
 			await expect(page).not.toHaveURL(/held_by=/);
 		}
 	});

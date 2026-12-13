@@ -86,7 +86,7 @@ caller's selected entity on create (its own vendors ∪ unstamped ones), and a
 `services/vendor_matching.get_vendor_in_scope`; another subsidiary's vendor is
 the same `404 "Vendor not found"` as an unknown id, and nothing is written.
 Money is exact: every currency column is
-`Numeric(15, 2)` — never float.
+`Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) — never float.
 
 ### `Contract` (`contracts`)
 

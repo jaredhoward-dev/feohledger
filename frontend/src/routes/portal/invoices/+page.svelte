@@ -8,6 +8,7 @@
 		type PortalInvoiceListItem,
 	} from '#lib/portalApi.ts';
 	import { ApiError } from '#lib/api.ts';
+	import { localizeEInvoiceRefusal } from '#lib/api/einvoiceIssues.ts';
 	import { portalAuth } from '#lib/stores/portalAuth.svelte.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import { page } from '$app/state';
@@ -339,8 +340,10 @@
 	 * from the invoice as the customer now holds it — what a supplier's own
 	 * accounting system can ingest, and the record of what the customer
 	 * actually booked. Unlike the AP-side export it never 422s the supplier on
-	 * a tax soft-warning; the UBL is always returned. Same blob-download shape
-	 * as the remittance + source-file downloads. */
+	 * a tax soft-warning — but an amount stored past the cent IS a 422 (BR-DEC,
+	 * decisions §823), its `[{loc, type, msg}]` detail localized rule by rule
+	 * through the staff side's catalogue. Same blob-download shape as the
+	 * remittance + source-file downloads. */
 	async function downloadEinvoice(inv: PortalInvoice) {
 		downloadingEinvoiceId = inv.id;
 		error = '';
@@ -355,7 +358,13 @@
 			a.remove();
 			URL.revokeObjectURL(url);
 		} catch (err) {
-			error = err instanceof Error ? err.message : m('portal.invoices.einvoiceDownloadFailed');
+			const refusal =
+				err instanceof ApiError && err.status === 422
+					? localizeEInvoiceRefusal(err.message, m)
+					: null;
+			error =
+				refusal ??
+				(err instanceof Error ? err.message : m('portal.invoices.einvoiceDownloadFailed'));
 		} finally {
 			downloadingEinvoiceId = null;
 		}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import type { Payment, PaymentMethod, PaymentStatus } from '#lib/types/payment.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import { queueBlockedReasonKey } from '#lib/types/paymentQueue.ts';
@@ -3311,15 +3312,11 @@
 
 	{:else if activeTab === 'runs'}
 		{#if runsHeldBy}
-			<button
-				type="button"
-				class="filter-chip active"
-				aria-pressed="true"
-				onclick={() => (runsHeldBy = '')}
-				data-testid="held-by-filter"
-			>
-				{m('payments.runs.filter.heldBy')} <span aria-hidden="true">✕</span>
-			</button>
+			<RemovableFilterChip
+				label={m('payments.runs.filter.heldBy')}
+				onclear={() => (runsHeldBy = '')}
+				testId="held-by-filter"
+			/>
 		{/if}
 		{#if runsErrored}
 			<!-- A failed load is a dead end without a way back: the toast that

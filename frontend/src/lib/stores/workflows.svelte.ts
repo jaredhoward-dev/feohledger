@@ -123,15 +123,28 @@ function createWorkflowStore() {
 		return api.get<WorkflowDefinition>(`/api/workflows/${id}`);
 	}
 
+	// A new definition joins the list it was created from — unless that list is
+	// narrowed by `?held_by=` (decisions §820): then whether it belongs is the
+	// server's call (a fresh definition names nobody, so it usually does not),
+	// so re-read the filtered list instead of appending a row the filter would
+	// never return. A failed re-read sets `errored`; the create itself stood.
+	async function addCreated(created: WorkflowDefinition): Promise<void> {
+		if (heldBy) {
+			await load().catch(() => {});
+			return;
+		}
+		fetchSequence.supersedeInFlight();
+		workflows = [...workflows, created];
+		total += 1;
+	}
+
 	async function create(data: {
 		name: string;
 		description?: string;
 		steps: WorkflowStep[];
 	}): Promise<WorkflowDefinition> {
 		const created = await api.post<WorkflowDefinition>('/api/workflows', data);
-		fetchSequence.supersedeInFlight();
-		workflows = [...workflows, created];
-		total += 1;
+		await addCreated(created);
 		return created;
 	}
 
@@ -185,9 +198,7 @@ function createWorkflowStore() {
 			template_key: key,
 			name,
 		});
-		fetchSequence.supersedeInFlight();
-		workflows = [...workflows, created];
-		total += 1;
+		await addCreated(created);
 		return created;
 	}
 
@@ -236,9 +247,7 @@ function createWorkflowStore() {
 		definition: WorkflowExport;
 	}): Promise<WorkflowDefinition> {
 		const created = await api.post<WorkflowDefinition>('/api/workflows/import', payload);
-		fetchSequence.supersedeInFlight();
-		workflows = [...workflows, created];
-		total += 1;
+		await addCreated(created);
 		return created;
 	}
 
