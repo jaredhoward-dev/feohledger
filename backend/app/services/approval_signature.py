@@ -30,7 +30,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 # The HMAC algorithm label persisted alongside the digest, so a future
 # key/algorithm migration can be versioned without re-reading every row blind.
@@ -53,12 +53,23 @@ SIGNED_FIELDS = ["invoice_id", "amount", "actor_id", "decision", "timestamp"]
 def _canonical_amount(amount: Decimal) -> str:
     """Serialise money as an exact, normalized string (never float).
 
-    ``Decimal("100.00")`` and ``Decimal("100.0")`` both normalise to the same
-    canonical string so a trivially-different-but-equal amount can't shift the
-    digest. Uses a fixed 2-dp quantize then ``str`` — invoice amounts are
-    ``Numeric(15, 2)``, so 2dp is lossless.
+    Two places unless the third is used, then three: ``100``, ``100.0`` and
+    ``100.000`` all read ``"100.00"``; a KWD ``1.234`` reads ``"1.234"``.
+
+    Every signature written before migration 0183 was over a ``Numeric(15, 2)``
+    amount, whose third place is always zero, so its canonical string is the
+    two-place one it was signed with and its digest still re-derives. The form
+    is injective over the column's three places: a value with a non-zero third
+    place always yields three digits ending non-zero, any other value two, so
+    no two different amounts share a string — a fils edit (``1.234`` →
+    ``1.230``) changes the canonical bytes and breaks the digest (decisions
+    §823). A finer input is rounded half-up to the column's three places, the
+    value the column stores.
     """
-    return str(Decimal(str(amount)).quantize(Decimal("0.01")))
+    value = Decimal(str(amount)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    if value.as_tuple().digits[-1] != 0:
+        return str(value)
+    return str(value.quantize(Decimal("0.01")))
 
 
 def _canonical_payload(
