@@ -130,6 +130,7 @@ from app.services.invoice_warnings import (
 )
 from app.services.memberships import bound_members, members_query
 from app.services.open_ap_due import overdue_invoice_ids
+from app.services.payment_runs import blocking_exception_types
 from app.services.report_export import csv_safe_cell
 from app.services.storage import (
     invoice_file_display_name,
@@ -2783,11 +2784,25 @@ _DELETE_PEPPOL_MESSAGE = (
 )
 
 
+#: An open or escalated payment-blocking exception on the invoice
+#: (`payment_gates.PAYMENT_BLOCKING_EXCEPTION_TYPES`) is the record of something
+#: a person must still reconcile — a card that cleared after its cancel (§549), a
+#: settled payment that was voided (§646), a duplicate or fraud flag. The cascade
+#: would delete it with the invoice, so the delete waits until it is resolved or
+#: dismissed by someone the segregation rule allows (decisions §810).
+INVOICE_DELETE_OPEN_EXCEPTION = "invoice_delete_open_exception"
+_DELETE_OPEN_EXCEPTION_MESSAGE = (
+    "This invoice has an open exception that blocks its payment. Resolve or dismiss "
+    "the exception before deleting the invoice."
+)
+
+
 async def _delete_refusals(db: AsyncSession, invoice_ids) -> dict[uuid.UUID, dict]:
     """The coded refusal, per invoice id, of everything that stops a hard delete
-    beyond the status check: a live claim (§577), an unfinished ERP reversal and
-    a PEPPOL transmission (§580), named in that order — a claim is cleared
-    first, and a transmission is never cleared."""
+    beyond the status check: a live claim (§577), an unfinished ERP reversal
+    (§580), an unresolved payment-blocking exception (§810) and a PEPPOL
+    transmission (§580), named in that order — a claim is cleared first, and a
+    transmission is never cleared."""
     ids = list(invoice_ids)
     if not ids:
         return {}
@@ -2811,6 +2826,20 @@ async def _delete_refusals(db: AsyncSession, invoice_ids) -> dict[uuid.UUID, dic
             refusals[inv_id] = coded_refusal(
                 INVOICE_DELETE_ERP_REVERSAL_PENDING, _DELETE_ERP_REVERSAL_MESSAGE
             )
+    # The same predicate the payment run reads (open or escalated), so a flag
+    # that holds the money also holds the delete. Read after the invoice locks
+    # the doors hold: the card webhook takes payment then invoice (§803), so a
+    # flag it is opening on this invoice has committed before this read, or
+    # waits and finds the card detached (§810).
+    for inv_id, exception_type in (await blocking_exception_types(db, ids)).items():
+        refusals.setdefault(
+            inv_id,
+            coded_refusal(
+                INVOICE_DELETE_OPEN_EXCEPTION,
+                _DELETE_OPEN_EXCEPTION_MESSAGE,
+                exception_type=exception_type,
+            ),
+        )
     transmitted = (
         await db.execute(
             select(PeppolTransmission.invoice_id)
@@ -2858,8 +2887,9 @@ async def delete_invoice(
     # `_delete_invoice_cascade` deliberately does not touch `audit_log`, so this
     # row (and the invoice's whole prior trail) survives the delete — which is
     # the point. A hard delete that cascades exceptions, payments, workflow
-    # instances, extraction results, chat threads and virtual cards was the one
-    # destructive tenant operation leaving no record of who did it.
+    # instances, extraction results and chat threads (and detaches cancelled
+    # virtual cards, §810) was the one destructive tenant operation leaving no
+    # record of who did it.
     await _audit_invoice_deleted(db, invoice, actor_id=user.id, bulk=False)
     await _delete_invoice_cascade(db, invoice_id, actor_id=user.id)
     await db.commit()
@@ -2871,10 +2901,20 @@ async def _audit_invoice_deleted(
     """PII-free terminal record for a hard invoice delete.
 
     Carries the invoice NUMBER and status — the business reference an auditor
-    needs to tie the deletion to the document — and nothing else. No vendor
-    address, no tax id, no bank details; the same posture as the chat and
-    approval rows above.
+    needs to tie the deletion to the document — and the cancelled virtual cards
+    the cascade detaches rather than deletes (decisions §810): their ids and last
+    four, the same reference a card row's own audit carries, so the trail shows
+    which surviving cards this delete left without an invoice. No vendor
+    address, no tax id, no bank details, no full card number; the same posture
+    as the chat and approval rows above.
     """
+    detached = (
+        await db.execute(
+            select(VirtualCard.id, VirtualCard.last_four)
+            .where(VirtualCard.invoice_id == invoice.id)
+            .order_by(VirtualCard.id)
+        )
+    ).all()
     await dispatch_audit(
         db,
         correlation_id=invoice.correlation_id,
@@ -2887,6 +2927,9 @@ async def _audit_invoice_deleted(
             "invoice_number": invoice.invoice_number,
             "status": getattr(invoice.status, "value", str(invoice.status)),
             "bulk": bulk,
+            "detached_cards": [
+                {"id": str(card_id), "last_four": last_four} for card_id, last_four in detached
+            ],
         },
     )
 
@@ -2905,7 +2948,10 @@ async def _delete_invoice_cascade(
     IntegrityError (500) the moment an invoice with one of those child rows
     is deleted, rather than a clean error or a real cascade. Records genuinely
     OWNED BY the invoice (created because of it) are deleted outright, same
-    as the original six tables below. Records that independently reference
+    as the original six tables below — except a virtual card: only a cancelled
+    one reaches here (§577), and it is detached and stamped, never deleted, so
+    a late clearing on it still finds the row (decisions §810). Records that
+    independently reference
     the invoice from an external/reconciliation feed — a corporate-card
     statement import, a vendor-statement reconciliation line, the other side
     of an inter-company mirror pair — are unlinked (FK set NULL) instead,
@@ -2918,8 +2964,8 @@ async def _delete_invoice_cascade(
     reaching here are only ``failed`` ones — `_delete_refusals` refuses any
     other (§580) — and are deleted: they never left.
     """
-    # Grandchildren first: supplier chat messages (child of chat threads),
-    # and virtual card reveal tokens / rebates (children of virtual_cards).
+    # Grandchildren first: supplier chat messages (child of chat threads) and
+    # virtual card reveal tokens (children of the cards detached below).
     thread_ids_q = select(SupplierChatThread.id).where(SupplierChatThread.invoice_id == invoice_id)
     # Its stored documents go too, once this transaction commits: the folders
     # are queued in it, so a rolled-back delete keeps them (decisions §592).
