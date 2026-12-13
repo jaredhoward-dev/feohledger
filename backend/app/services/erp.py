@@ -746,19 +746,22 @@ async def send_to_erp_internal(
             # the push is known to be still this job's: flushed first, they
             # would write this job's own claim back over another's, and pass
             # the check that reads it (§812, amended in review).
-            held_document = (invoice.erp_document_id, invoice.erp_document_url)
-            held_state = instance.state_data if instance is not None else None
-            db.expire(invoice, ["erp_document_id", "erp_document_url"])
-            if instance is not None:
-                db.expire(instance, ["state_data"])
-            if not await _still_own_push(db, invoice, instance, owner):
-                await _record_post_after_lost_claim(
-                    db, invoice, instance, erp_ref, posted, actor_id=actor_id
-                )
-                return
-            invoice.erp_document_id, invoice.erp_document_url = held_document
-            if instance is not None:
-                instance.state_data = held_state
+            # With no commit since the gate (no instance to stamp), the gate's
+            # lock is still held and nothing can have moved the push.
+            if posted.released_lock:
+                held_document = (invoice.erp_document_id, invoice.erp_document_url)
+                held_state = instance.state_data if instance is not None else None
+                db.expire(invoice, ["erp_document_id", "erp_document_url"])
+                if instance is not None:
+                    db.expire(instance, ["state_data"])
+                if not await _still_own_push(db, invoice, instance, owner):
+                    await _record_post_after_lost_claim(
+                        db, invoice, instance, erp_ref, posted, actor_id=actor_id
+                    )
+                    return
+                invoice.erp_document_id, invoice.erp_document_url = held_document
+                if instance is not None:
+                    instance.state_data = held_state
 
             await transition_invoice(
                 db,
@@ -951,6 +954,9 @@ class _PostOutcome:
     document_id: str | None = None
     document_number: str | None = None
     fingerprint: object = None
+    #: Set once ``_call_erp`` committed before the adapter call, releasing the
+    #: gate's row lock: only then can another writer have moved the push.
+    released_lock: bool = False
 
 
 #: The exception a bill posted after its push was lost raises (§812).
@@ -1368,6 +1374,8 @@ async def _call_erp(
             ATTEMPT_STARTED_AT_KEY: attempt_started,
         }
         await db.commit()
+        if outcome is not None:
+            outcome.released_lock = True
     try:
         result = await adapter.post_invoice(payload)
     except BaseException:
