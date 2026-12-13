@@ -1,4 +1,4 @@
-import { API_BASE, authedTenantHeaders, expect, tenantPsql, test } from '../fixtures/helpers';
+import { API_BASE, authedTenantHeaders, expect, moneySql, tenantPsql, test } from '../fixtures/helpers';
 
 /**
  * Invoice lifecycle money path — the end-to-end state machine.
@@ -189,7 +189,7 @@ test.describe('/invoices lifecycle — forward money path', () => {
 			const afterApprove = await getInvoice(page, inv.id);
 			// Money survives the transition byte-for-byte (Numeric, no drift).
 			expect(afterApprove.amount).toBe(4242.42);
-			expect(tenantPsql(`select amount from invoices where id='${inv.id}'`).trim()).toBe(
+			expect(tenantPsql(`select ${moneySql('amount')} from invoices where id='${inv.id}'`).trim()).toBe(
 				'4242.42'
 			);
 

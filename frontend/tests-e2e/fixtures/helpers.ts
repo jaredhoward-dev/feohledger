@@ -572,6 +572,15 @@ export async function authedTenantHeaders(
 	return tenantHeaders(await authToken(page), slug);
 }
 
+/** SQL that renders a money column as the app reads it: `Numeric(18, 3)`
+ *  since migration 0183, so raw `psql` prints `612.340`; the `Money` type
+ *  reads a zero third place back at two (`612.34`) and keeps a used one
+ *  (`1.234`). Use it wherever a spec reads a money column straight from the
+ *  database (decisions §823). */
+export function moneySql(column: string): string {
+	return `(CASE WHEN ${column} = round(${column}, 2) THEN round(${column}, 2)::text ELSE ${column}::text END)`;
+}
+
 /** Run a synchronous `psql -c <query>` against a tenant DB. Defaults to
  *  the current worker's tenant. Used by specs that need to set up /
  *  inspect state the API doesn't expose (e.g. clobbering
