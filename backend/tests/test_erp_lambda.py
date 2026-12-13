@@ -137,8 +137,8 @@ async def test_process_message_routes_to_tenant_db_and_sends():
 @pytest.mark.parametrize("token", ["a1b2c3", None])
 async def test_the_message_s_token_owns_the_push(token):
     """A redelivery carries the same body, so the same token: it resumes the
-    push as its owner. A message from before the token existed passes none
-    and the push gives it a fresh owner (decisions §812)."""
+    push as its owner. A body with none passes none here; ``handler`` gives
+    such a message one from its SQS messageId first (decisions §812)."""
     body = _body(**({"push_token": token} if token else {}))
     invoice = SimpleNamespace(id=uuid.UUID(body["invoice_id"]))
     org = SimpleNamespace(id=uuid.UUID(body["org_id"]), db_name="feoh_acme", settings={})
@@ -184,3 +184,47 @@ def test_handler_processes_each_record_and_reports_no_failures():
         result = erp_lambda.handler(event, None)
     assert result == {"batchItemFailures": []}
     assert [b["invoice_id"] for b in seen] == [b["invoice_id"] for b in bodies]
+
+
+def test_a_message_from_before_the_token_is_owned_by_its_message_id():
+    """A message queued before ``push_token`` existed gets one derived from
+    its SQS ``messageId``, which every redelivery of it carries, so a
+    redelivery resumes its own push instead of finding its own earlier claim
+    foreign. A body's own token is kept (decisions §812)."""
+    old = _body()
+    new = _body(push_token="t-1")
+    event = {
+        "Records": [
+            {"messageId": "m-1", "body": json.dumps(old)},
+            {"messageId": "m-1", "body": json.dumps(old)},  # a redelivery
+            {"messageId": "m-2", "body": json.dumps(new)},
+        ]
+    }
+    seen: list[dict] = []
+    with patch.object(erp_lambda, "_process_message", new=AsyncMock(side_effect=seen.append)):
+        result = erp_lambda.handler(event, None)
+    assert result == {"batchItemFailures": []}
+    assert [b["push_token"] for b in seen] == ["sqs:m-1", "sqs:m-1", "t-1"]
+
+
+@pytest.mark.parametrize("token", ["a1b2c3", None])
+async def test_a_credentials_failure_names_the_message_s_owner(token):
+    """The credentials failure only fails the push its own job owns, so it is
+    handed the message's token too (decisions §812)."""
+    body = _body(**({"push_token": token} if token else {}))
+    invoice = SimpleNamespace(id=uuid.UUID(body["invoice_id"]))
+    org = SimpleNamespace(id=uuid.UUID(body["org_id"]), db_name="feoh_acme", settings={})
+    from app.services.credential_crypto import CredentialCryptoError
+
+    fail = AsyncMock()
+    with (
+        _harness(org=org, invoice=invoice) as h,
+        patch(
+            "app.services.provider_credentials.provider_config",
+            new=AsyncMock(side_effect=CredentialCryptoError("sealed")),
+        ),
+        patch("app.services.erp.fail_erp_send_without_credentials", new=fail),
+    ):
+        await erp_lambda._process_message(body)
+    assert fail.await_args.kwargs["owner"] == token
+    h.send.assert_not_awaited()

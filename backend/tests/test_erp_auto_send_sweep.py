@@ -1161,3 +1161,93 @@ def test_a_claim_alone_reads_as_an_attempt():
     assert (
         sweep._attempt_started_at({PUSH_CLAIMED_AT_KEY: _ago(hours=1).isoformat()}, started) is None
     )
+
+
+async def _fail_unsealed(realdb, inv_id, owner=None) -> None:
+    """What a dispatcher does when the org's ERP credentials cannot be opened."""
+    from app.services.erp import fail_erp_send_without_credentials
+
+    async with realdb.sessionmaker(TENANT)() as s:
+        inv = await s.get(Invoice, inv_id)
+        await fail_erp_send_without_credentials(s, inv, actor_id=None, owner=owner)
+
+
+async def test_a_credentials_failure_beside_a_re_drive_leaves_the_claimed_push(realdb, monkeypatch):
+    """The local job is slow unsealing credentials, so the sweep re-drives the
+    push; the re-drive claims it and is inside the adapter when the original's
+    unseal fails. Failing the push then let a person retry the `failed`
+    invoice and a second job post a second bill while the first was still
+    posting. The failure is the original's own only: it leaves a push another
+    job claimed, and the re-drive lands it once (§812)."""
+    import asyncio
+
+    from app.services import erp as erp_service
+
+    adapter = _GatedAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+
+    async def _run(invoice_id, org_id, actor_id, *, inline=False):
+        await _push(realdb, invoice_id)
+
+    monkeypatch.setattr("app.services.erp_auto_send_sweep.dispatch_erp", _run)
+    await _write_erp(realdb, LIVE_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    tick = asyncio.create_task(sweep.run_auto_send_sweep_once())
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    await asyncio.wait_for(_fail_unsealed(realdb, inv_id), timeout=15)  # the original
+    assert await _status(realdb, inv_id) == InvoiceStatus.sending_to_erp
+    assert await _audit(realdb, inv_id, "invoice.erp_failed") == []
+    adapter.release.set()
+    await asyncio.wait_for(tick, timeout=15)
+
+    assert adapter.calls == 1
+    assert len(await _audit(realdb, inv_id, "invoice.erp_confirmed")) == 1
+
+
+@pytest.mark.parametrize("claim", [None, "this-message"])
+async def test_a_credentials_failure_fails_its_own_push(realdb, claim):
+    """Unclaimed, or claimed by this same message (a redelivery), the push is
+    the failing job's own and lands at `failed` as before (§812)."""
+    from app.services.erp import PUSH_OWNER_KEY
+
+    await _write_erp(realdb, MOCK_ERP)
+    state = {"erp_retries": 1, PUSH_OWNER_KEY: claim} if claim else None
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10), state_data=state)
+
+    await _fail_unsealed(realdb, inv_id, owner="this-message")
+
+    assert await _status(realdb, inv_id) == InvoiceStatus.failed
+    assert len(await _audit(realdb, inv_id, "invoice.erp_failed")) == 1
+
+
+async def test_a_post_after_the_push_was_taken_away_writes_no_status(realdb, monkeypatch):
+    """If a writer ever moves a claimed push while its job is inside the
+    adapter, the job's outcome is written from the re-locked row, not its
+    memory: the status that writer left stays, and the bill the ERP now holds
+    is recorded on the trail rather than lost (§812)."""
+    import asyncio
+
+    from sqlalchemy import update
+
+    from app.services import erp as erp_service
+
+    adapter = _GatedAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    job = asyncio.create_task(_push(realdb, inv_id))
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    async with realdb.sessionmaker(TENANT)() as s:
+        await s.execute(
+            update(Invoice).where(Invoice.id == inv_id).values(status=InvoiceStatus.failed)
+        )
+        await s.commit()
+    adapter.release.set()
+    await asyncio.wait_for(job, timeout=15)
+
+    assert await _status(realdb, inv_id) == InvoiceStatus.failed
+    assert await _audit(realdb, inv_id, "invoice.erp_confirmed") == []
+    [row] = await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")
+    assert row.details["erp_reference"] == "NS-BILL-1"
