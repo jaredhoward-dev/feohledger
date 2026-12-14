@@ -40,6 +40,7 @@ from app.services.exception_agents.base import (
 )
 from app.services.exception_agents.llm_rationale import build_rationale
 from app.services.po_matching import CURRENCY_SAME
+from app.utils.minor_units import input_step
 
 # Default auto-fix tolerance. The PO-matcher's own warning tolerance is 5%
 # (po_matching); the AGENT only auto-fixes a *tighter* band so it never
@@ -121,8 +122,11 @@ class AmountMismatchResolver(ExceptionResolver):
                 ),
             )
 
-        po_total = Decimal(str(po_total_raw)).quantize(Decimal("0.01"))
-        current = Decimal(str(invoice.amount)).quantize(Decimal("0.01"))
+        # On the invoice's money grid (cents, or the fils of a three-decimal
+        # currency; decisions §825): the PO is proven to be in that currency.
+        step = input_step(invoice.currency)
+        po_total = Decimal(str(po_total_raw)).quantize(step)
+        current = Decimal(str(invoice.amount)).quantize(step)
 
         if po_total <= 0:
             return AgentEvaluation(
@@ -248,7 +252,7 @@ class AmountMismatchResolver(ExceptionResolver):
             or recheck.currency_check != CURRENCY_SAME
         ):
             raise _NotApprovable(locked.status)
-        live_po_total = Decimal(str(recheck.po_total)).quantize(Decimal("0.01"))
+        live_po_total = Decimal(str(recheck.po_total)).quantize(input_step(locked.currency))
         if live_po_total != new_amount:
             raise _NotApprovable(locked.status)
 

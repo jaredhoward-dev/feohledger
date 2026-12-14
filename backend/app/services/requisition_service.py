@@ -26,6 +26,7 @@ from app.models.procurement import (
     RequisitionStatus,
     po_currency_code,
 )
+from app.utils.minor_units import input_step
 
 # Allowed source → target requisition status transitions. An invalid source
 # status is a 422 at the route boundary (never a silent no-op). ``converted``
@@ -56,35 +57,36 @@ VALID_TRANSITIONS: dict[RequisitionStatus, set[RequisitionStatus]] = {
 }
 
 
-#: The precision every requisition / PO money column actually holds
-#: (``Numeric(15, 2)``). ``quantity`` is ``Numeric(12, 4)``, so the raw product
-#: can carry six decimal places — a figure no column on either side of the
-#: conversion can store.
-_MONEY_QUANT = Decimal("0.01")
-
-
-def line_total(quantity: Decimal | None, unit_price: Decimal | None) -> Decimal | None:
-    """``quantity * unit_price``, quantized to the 2 dp the column stores.
+def line_total(
+    quantity: Decimal | None, unit_price: Decimal | None, currency: str | None
+) -> Decimal | None:
+    """``quantity * unit_price``, rounded to the grid ``currency``'s money is stored on.
 
     Returns ``None`` when either side is absent (a description-only line carries
     no money).
 
-    **The quantize is load-bearing, not cosmetic.** ``line_items.total`` and
-    ``purchase_requisitions.total`` are both ``Numeric(15, 2)`` while the product
-    can carry 6 dp, so returning the raw product meant Postgres rounded each
-    line on the way in while :func:`recompute_total` summed the UNROUNDED
-    values: the header became the rounding of a sum and the lines a sum of
-    roundings. Twelve lines of ``1.5 x 10.01`` stored a header of ``180.18``
-    against lines summing to ``180.24`` — six cents apart in one response,
-    growing linearly with the line count, and carried onto the
-    ``PurchaseOrder`` that ``po_matching`` runs its tolerance gate against.
-    Rounding here means the figure summed is the figure stored.
+    **The rounding is load-bearing, not cosmetic.** ``quantity`` carries 4 dp,
+    so the raw product can carry six — a figure no money column holds. Before
+    this rounded, the column rounded each line on the way in while
+    :func:`recompute_total` summed the UNROUNDED values: the header became the
+    rounding of a sum and the lines a sum of roundings. Twelve lines of
+    ``1.5 x 10.01`` stored a header of ``180.18`` against lines summing to
+    ``180.24``, and that header is carried onto the ``PurchaseOrder`` that
+    ``po_matching`` runs its tolerance gate against. Rounding here means the
+    figure summed is the figure stored.
 
-    ``ROUND_HALF_UP``, matching every other money quantize in the codebase.
+    The grid is the requisition's currency's
+    (:func:`app.utils.minor_units.input_step`): cents for every currency but
+    the three-decimal ones, which keep the fils — the grid the flush hook
+    (``models/money_grid``) rounds the stored line to, so the hook never moves
+    the figure this computed. ``ROUND_HALF_UP``, as there (decisions §823,
+    §825).
     """
     if quantity is None or unit_price is None:
         return None
-    return (Decimal(quantity) * Decimal(unit_price)).quantize(_MONEY_QUANT, rounding=ROUND_HALF_UP)
+    return (Decimal(quantity) * Decimal(unit_price)).quantize(
+        input_step(currency), rounding=ROUND_HALF_UP
+    )
 
 
 def recompute_total(req: PurchaseRequisition) -> Decimal:
@@ -101,10 +103,11 @@ def recompute_total(req: PurchaseRequisition) -> Decimal:
     return total
 
 
-def build_line_items(rows: list) -> list[RequisitionLineItem]:
+def build_line_items(rows: list, currency: str | None) -> list[RequisitionLineItem]:
     """Build ``RequisitionLineItem`` rows from create/update payload items,
-    stamping each line's exact ``total``. ``rows`` are
-    ``RequisitionLineItemCreate`` schema instances."""
+    stamping each line's exact ``total`` on ``currency``'s grid (the
+    requisition's own code). ``rows`` are ``RequisitionLineItemCreate`` schema
+    instances."""
     out: list[RequisitionLineItem] = []
     for idx, row in enumerate(rows, start=1):
         catalog_item_uuid = _opt_uuid(row.catalog_item_id, "catalog_item_id")
@@ -117,7 +120,7 @@ def build_line_items(rows: list) -> list[RequisitionLineItem]:
                 description=row.description,
                 quantity=row.quantity,
                 unit_price=row.unit_price,
-                total=line_total(row.quantity, row.unit_price),
+                total=line_total(row.quantity, row.unit_price, currency),
                 gl_account_id=gl_uuid,
                 uom=row.uom,
             )

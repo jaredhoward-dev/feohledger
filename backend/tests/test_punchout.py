@@ -966,3 +966,72 @@ async def test_convert_refuses_a_session_with_no_currency(realdb):
             await s.execute(select(func.count()).select_from(PurchaseRequisition))
         ).scalar_one()
         assert after == before
+
+
+# ---------------------------------------------------------------------------
+# Three-decimal currencies (decisions §825): a KWD cart keeps its fils
+# ---------------------------------------------------------------------------
+
+
+def _kwd_cart(price: str, quantity: str = "1.5", currency: str = "KWD"):
+    from app.services.punchout_adapters.base import PunchoutCart, PunchoutCartItem
+
+    return PunchoutCart(
+        buyer_cookie="cookie-kwd",
+        items=[
+            PunchoutCartItem(
+                description=f"Reel {i}",
+                quantity=Decimal(quantity),
+                unit_price=Decimal(price),
+                currency=currency,
+            )
+            for i in range(3)
+        ],
+        currency=currency,
+    )
+
+
+def test_a_kwd_cart_line_total_and_requisition_lines_keep_their_fils():
+    """Pre-fix a KWD price of 1.234 was refused as sub-cent, and 1.5 x 0.33
+    was rounded to 0.50 before the flush hook (which keeps the fils) saw it."""
+    from app.services.catalog_service import (
+        apply_returned_cart,
+        build_requisition_lines_from_cart,
+    )
+
+    session = PunchoutSession(status=PunchoutSessionStatus.pending)
+    assert apply_returned_cart(session, _kwd_cart("0.33")) == Decimal("1.485")
+    assert session.cart_total == Decimal("1.485")
+    assert [li.total for li in build_requisition_lines_from_cart(session)] == [
+        Decimal("0.495")
+    ] * 3
+
+    fils_price = PunchoutSession(status=PunchoutSessionStatus.pending)
+    assert apply_returned_cart(fils_price, _kwd_cart("1.234", quantity="1")) == Decimal("3.702")
+    assert {i["unit_price"] for i in fils_price.cart_items} == {"1.234"}
+
+
+def test_a_usd_cart_still_rounds_to_the_cent_and_refuses_a_third_place():
+    from app.services.catalog_service import apply_returned_cart
+    from app.services.punchout_adapters.base import PunchoutError
+
+    session = PunchoutSession(status=PunchoutSessionStatus.pending)
+    assert apply_returned_cart(session, _kwd_cart("0.33", currency="USD")) == Decimal("1.50")
+    with pytest.raises(PunchoutError) as exc:
+        apply_returned_cart(
+            PunchoutSession(status=PunchoutSessionStatus.pending),
+            _kwd_cart("1.234", quantity="1", currency="USD"),
+        )
+    assert str(exc.value) == "invalid_cart_line"
+
+
+def test_a_kwd_cart_still_refuses_a_fourth_place():
+    from app.services.catalog_service import apply_returned_cart
+    from app.services.punchout_adapters.base import PunchoutError
+
+    with pytest.raises(PunchoutError) as exc:
+        apply_returned_cart(
+            PunchoutSession(status=PunchoutSessionStatus.pending),
+            _kwd_cart("1.2345", quantity="1"),
+        )
+    assert str(exc.value) == "invalid_cart_line"

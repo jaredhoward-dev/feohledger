@@ -5,7 +5,7 @@ has been spent or committed against it is derived live from the procurement +
 AP tables, so the numbers never drift out of sync with the underlying activity.
 
 Money is exact end-to-end: every aggregate is a Postgres ``SUM`` over a
-``Numeric(15, 2)`` column coerced to ``Decimal`` (never float). The API layer
+``Money()`` column coerced to ``Decimal`` (never float). The API layer
 serialises the resulting ``Decimal`` to ``float`` for display only — mirroring
 the expense-reporting rollup (``api/expenses.py::report_summary``).
 
@@ -99,6 +99,7 @@ from app.models.procurement import (
     PurchaseRequisition,
     RequisitionStatus,
 )
+from app.utils.minor_units import input_step
 
 # Requisition statuses that represent a live, un-converted commitment against a
 # budget. ``converted`` is intentionally excluded — its spend is counted via the
@@ -199,15 +200,18 @@ class BudgetSpend:
     unverifiable_po_count: int = 0
 
 
-def _q(value) -> Decimal:
-    """Coerce a possibly-``None`` SUM result to a 2dp ``Decimal``.
+def _q(value, currency: str | None) -> Decimal:
+    """Coerce a possibly-``None`` SUM result to ``currency``'s money grid.
 
     The quantize is load-bearing, not cosmetic: a ``coalesce(SUM(...), 0)`` over
     an empty set comes back as the integer ``0``, so an un-quantized leg
     serialised as ``"0"`` next to a sibling's ``"260.05"`` in the same rollup.
-    Every money column behind these SUMs is ``Numeric(15, 2)``, so 2dp is the
-    scale the data already has — this only pins the empty case to it."""
-    return Decimal(value if value is not None else 0).quantize(Decimal("0.01"))
+    Every leg sums only rows in the budget's own currency, each already stored
+    on that currency's grid (``minor_units.input_step``: cents, or the fils of
+    a three-decimal currency), so this changes no non-empty figure — it pins
+    the empty case to the grid and keeps a KWD budget's fils (decisions
+    §825)."""
+    return Decimal(value if value is not None else 0).quantize(input_step(currency))
 
 
 # Why the two `budget_id`-keyed legs below are NOT entity-scoped, unlike the
@@ -254,7 +258,11 @@ async def _collect_legs(db: AsyncSession, query) -> dict[uuid.UUID, _Leg]:
     rows = (await db.execute(query)).all()
     # The PO leg selects a fourth column, its unverifiable-PO count.
     return {
-        bid: _Leg(_q(total), int(excluded or 0), int(rest[0] or 0) if rest else 0)
+        bid: _Leg(
+            Decimal(total if total is not None else 0),
+            int(excluded or 0),
+            int(rest[0] or 0) if rest else 0,
+        )
         for bid, total, excluded, *rest in rows
     }
 
@@ -539,9 +547,9 @@ async def _actual_invoice_legs(
 
 def _assemble_spend(budget: Budget, req: _Leg, po: _Leg, actual_leg: _Leg) -> BudgetSpend:
     """The arithmetic, once. Decimal only — never float."""
-    allocated = _q(budget.amount)
-    committed = req.total + po.total
-    actual = actual_leg.total
+    allocated = _q(budget.amount, budget.currency)
+    committed = _q(req.total, budget.currency) + _q(po.total, budget.currency)
+    actual = _q(actual_leg.total, budget.currency)
     remaining = allocated - committed - actual
 
     if allocated > 0:

@@ -1192,3 +1192,67 @@ def test_exception_counts_on_the_cfo_dashboard_are_never_soft_failed_to_zero():
                 if isinstance(t, ast.Name)
             }
             assert not assigned & {"exc_count", "open_exceptions"}, (name, handler.lineno)
+
+
+# ---------------------------------------------------------------------------
+# Three-decimal currencies (decisions §825): a KWD figure keeps its fils
+# ---------------------------------------------------------------------------
+
+
+def test_kwd_analytics_figures_keep_their_fils_and_usd_is_unchanged():
+    from app.services.analytics import (
+        ReceivedPO,
+        compute_accruals_by_currency,
+        compute_forecast_variance,
+        compute_rebate_yield,
+        compute_supplier_concentration,
+        value_received_goods,
+    )
+
+    # Accruals, netted per currency: the KWD row keeps the fils, USD its cents.
+    rows = {
+        r.currency: r
+        for r in compute_accruals_by_currency(
+            open_po_amounts={"KWD": Decimal("10.125"), "USD": Decimal("10.125")},
+            received_amounts={"KWD": Decimal("1.001")},
+            unposted_invoice_amounts={"KWD": Decimal("0.500")},
+        )
+    }
+    assert rows["KWD"].open_po_amount == Decimal("10.125")
+    assert rows["KWD"].total_accrual == Decimal("10.626")
+    assert rows["USD"].open_po_amount == Decimal("10.12")  # half-even, as before
+
+    # Received goods: one third of a 10.000 KWD PO is 3.333 KWD, not 3.33.
+    third = [ReceivedPO(Decimal("10.000"), Decimal("3"), Decimal("1"))]
+    assert value_received_goods(third, "KWD") == Decimal("3.333")
+    assert value_received_goods(third, "USD") == Decimal("3.33")
+    assert value_received_goods(third) == Decimal("3.33")
+
+    spend = [{"vendor": "A", "amount": Decimal("1.234")}, {"vendor": "B", "amount": "2.001"}]
+    assert compute_supplier_concentration(spend, currency="KWD").total_spend == Decimal("3.235")
+
+    rebate = compute_rebate_yield(
+        rebates_total=Decimal("1.001"), total_spend=Decimal("100.005"), currency="KWD"
+    )
+    assert rebate["rebates_total"] == Decimal("1.001")
+    assert rebate["total_spend"] == Decimal("100.005")
+    assert rebate["annualised_rebates"] == Decimal("1.001")
+
+    (row,) = compute_forecast_variance(
+        [{"month": "2026-06", "forecast": "1.000", "actual": "1.234"}], "KWD"
+    )
+    assert (row["forecast"], row["actual"], row["variance"]) == (
+        Decimal("1.000"),
+        Decimal("1.234"),
+        Decimal("0.234"),
+    )
+
+
+def test_kwd_cash_flow_buckets_keep_their_fils():
+    rows = [_commit(date(2026, 6, 1), "1.234"), _commit(date(2026, 6, 3), "2.001")]
+    (kwd,) = bucket_outflows(rows, granularity="week", currency="KWD")
+    assert kwd["scheduled_amount"] == Decimal("3.235")
+    (usd,) = bucket_outflows(rows, granularity="week", currency="USD")
+    assert usd["scheduled_amount"] == Decimal("3.24")
+    (none,) = bucket_outflows(rows, granularity="week")
+    assert none["scheduled_amount"] == Decimal("3.24")

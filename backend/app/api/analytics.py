@@ -86,6 +86,7 @@ from app.tenant import (
     lock_organization,
 )
 from app.utils.dates import utc_today
+from app.utils.minor_units import input_step
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +184,12 @@ async def get_cashflow_forecast(
         entity_id=entity_id,
         reporting_currency=resolve_reporting_currency(org.settings),
     )
-    periods = bucket_outflows(rows, granularity=granularity, today=today)
+    periods = bucket_outflows(
+        rows,
+        granularity=granularity,
+        today=today,
+        currency=resolve_reporting_currency(org.settings),
+    )
     totals = {
         "scheduled_amount": _money(sum((p["scheduled_amount"] for p in periods), Decimal("0"))),
         "committed_amount": _money(sum((p["committed_amount"] for p in periods), Decimal("0"))),
@@ -286,6 +292,7 @@ async def get_cashflow_whatif(
                 granularity=granularity,
                 grace_days=grace_days,
                 today=today,
+                currency=resolve_reporting_currency(org.settings),
             )
         )
         for name in ("early", "on_time", "late")
@@ -353,7 +360,10 @@ async def get_cash_position(
         entity_id=entity_id,
         reporting_currency=resolve_reporting_currency(org.settings),
     )
-    periods = bucket_outflows(rows, granularity=granularity, today=today)
+    reporting_currency = resolve_reporting_currency(org.settings)
+    periods = bucket_outflows(
+        rows, granularity=granularity, today=today, currency=reporting_currency
+    )
 
     balance = await resolve_opening_balance(
         org_settings=org.settings,
@@ -371,9 +381,13 @@ async def get_cash_position(
     if threshold is None:
         # No per-request override → fall back to the org's persisted threshold.
         threshold = resolve_cash_thresholds(org.settings).min_balance_threshold
-    position = compute_cash_position(opening, periods, min_balance_threshold=threshold)
+    position = compute_cash_position(
+        opening, periods, min_balance_threshold=threshold, currency=reporting_currency
+    )
     breaches = (
-        detect_threshold_breaches(position, min_balance_threshold=threshold)
+        detect_threshold_breaches(
+            position, min_balance_threshold=threshold, currency=reporting_currency
+        )
         if threshold is not None
         else []
     )
@@ -820,7 +834,7 @@ async def get_cfo_analytics(
     reporting_paid_in_period_raw, reporting_paid_unconverted_count = reporting_paid_q.one()
     reporting_paid_in_period = Decimal(str(reporting_paid_in_period_raw or 0))
     reporting_avg_daily_outflow = (reporting_paid_in_period / Decimal(days_in_period)).quantize(
-        Decimal("0.01")
+        input_step(reporting_currency)
     )
     reporting_wc_impact_5d = compute_working_capital_impact(
         avg_daily_outflow=reporting_avg_daily_outflow, days_extended=5
@@ -859,7 +873,7 @@ async def get_cfo_analytics(
     # passes the full list and slices only for display; this now matches. The
     # SQL `GROUP BY` above returns every vendor for the same reason.
     vendor_spend = [{"vendor": e.vendor, "amount": e.amount} for e in vendor_entries]
-    concentration = compute_supplier_concentration(vendor_spend)
+    concentration = compute_supplier_concentration(vendor_spend, currency=reporting_currency)
     # How many of the invoices behind `concentration` were added at FACE value
     # because no rate lock bridged them into `reporting_currency`. Zero on a
     # single-currency tenant. Reported rather than absorbed: a part-converted
@@ -972,6 +986,7 @@ async def get_cfo_analytics(
         # one (x12 instead of x6.1) — and `period_days >= 30` already keeps
         # this at or above 1, so the `max(..., 1)` guard it needed is gone.
         months_in_period=Decimal(period_days) / Decimal(30),
+        currency=reporting_currency,
     )
 
     # ----- Unrealized FX gain/loss on OPEN foreign-currency invoices -----
@@ -1312,7 +1327,7 @@ async def _received_amounts(
     everything = [r for group in receipts_by_code.values() for r in group]
     return (
         value_received_goods(everything),
-        {code: value_received_goods(group) for code, group in receipts_by_code.items()},
+        {code: value_received_goods(group, code) for code, group in receipts_by_code.items()},
         unverifiable,
     )
 
@@ -1722,7 +1737,12 @@ async def export_report(
             entity_id=entity_id,
             reporting_currency=resolve_reporting_currency(org.settings),
         )
-        periods = bucket_outflows(rows, granularity=granularity, today=today)
+        periods = bucket_outflows(
+            rows,
+            granularity=granularity,
+            today=today,
+            currency=resolve_reporting_currency(org.settings),
+        )
         payload = EXPORTERS[report](periods)
     elif report == "invoice_register":
         rows = await db.execute(
@@ -1946,7 +1966,7 @@ async def post_forecast_variance(
                 "unconverted_count": int(unconverted or 0),
             }
         )
-    result = compute_forecast_variance(augmented)
+    result = compute_forecast_variance(augmented, reporting_currency)
     return {
         "reporting_currency": reporting_currency,
         "rows": [
