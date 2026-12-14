@@ -28,10 +28,11 @@ class StatementLineInput(BaseModel):
 
     invoice_number: str | None = Field(default=None, max_length=100)
     invoice_date: date | None = None
-    # Digits match `vendor_statement_recon_lines.statement_amount` Numeric(21, 3).
+    # `vendor_statement_recon_lines.statement_amount` is Numeric(21, 3); the
+    # input keeps the 16 integer digits Numeric(18, 2) took before 0184.
     # Up to three places here; the run's currency then holds each line to its
     # own (`ReconciliationCreate._places_fit_currency`, decisions §826).
-    amount: MoneyAmount | None = Field(default=None, ge=0, max_digits=21, decimal_places=3)
+    amount: MoneyAmount | None = Field(default=None, ge=0, max_digits=19, decimal_places=3)
     status: str | None = Field(default=None, max_length=40)
 
 

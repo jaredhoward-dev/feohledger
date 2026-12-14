@@ -237,7 +237,7 @@ reconciles normally. Unbounded, such a value parsed cleanly and then raised
 Because `parse_amount` is the **shared** parser, that one bound covers the CSV
 upload and the PDF/extraction path alike. The manual-entry path is bounded
 separately and more strictly, at its Pydantic schema
-(`StatementLineInput.amount`, `max_digits=21, decimal_places=3`, then held to
+(`StatementLineInput.amount`, `max_digits=19, decimal_places=3`, then held to
 the run currency's places, so a USD `1.234` is a 422 and a KWD one is kept): a
 client authored that one value and can correct it, whereas a supplier's own
 statement is not ours to refuse over an extra decimal. Extra decimal places are

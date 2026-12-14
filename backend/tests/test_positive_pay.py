@@ -421,7 +421,10 @@ def test_a_kwd_cheque_altered_by_ten_fils_is_altered():
     so a cheque presented ten fils over is an altered item; a dollar file keeps
     its one-cent band (decisions §826)."""
     issued = [IssuedItem("1001", Decimal("500.000")), IssuedItem("1002", Decimal("500.000"))]
-    presented = [PresentedItem("1001", Decimal("500.001")), PresentedItem("1002", Decimal("500.010"))]
+    presented = [
+        PresentedItem("1001", Decimal("500.001")),
+        PresentedItem("1002", Decimal("500.010")),
+    ]
     result = classify_presented_items(presented, issued, currency="KWD")
     assert [r.classification for r in result.results] == [CLASS_MATCHED_OK, CLASS_AMOUNT_MISMATCH]
     usd = classify_presented_items(
