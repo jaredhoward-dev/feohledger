@@ -18,7 +18,7 @@ erasure is the last writer of a tombstoned row in practice, so ``updated_at``
 is the best recorded time; ``now()`` only where it is NULL.
 
 Revision ID: 0185_users_erased_at
-Revises: 0183_money_three_decimals
+Revises: 0184_bank_money_three_decimals
 Create Date: 2026-12-13
 
 20 characters (``alembic_version.version_num`` is ``VARCHAR(32)``); the filename
@@ -35,7 +35,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0185_users_erased_at"
-down_revision = "0183_money_three_decimals"
+down_revision = "0184_bank_money_three_decimals"
 branch_labels = None
 depends_on = None
 

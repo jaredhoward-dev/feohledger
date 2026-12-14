@@ -58,10 +58,10 @@ async def _column(engine) -> tuple | None:
         ).one_or_none()
 
 
-def test_0185_follows_0183():
+def test_0185_follows_0184():
     mig = _load()
     assert mig.revision == "0185_users_erased_at"
-    assert mig.down_revision == "0183_money_three_decimals"
+    assert mig.down_revision == "0184_bank_money_three_decimals"
     assert len(mig.revision) <= 32
 
 
