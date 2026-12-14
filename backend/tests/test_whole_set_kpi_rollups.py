@@ -619,55 +619,50 @@ def test_a_counts_endpoint_is_gated_exactly_like_its_list(pair):
 # applying them through the same code
 # ---------------------------------------------------------------------------
 
-#: `(builder, list_fn, counts_fn)` per module owning a list + `/counts` pair.
-#: Hand-maintained like `_SHARED_BUILDER_MODULES`, and held in step with
-#: discovery by `test_every_discovered_counts_surface_is_wired_or_exempt`.
-#:
-#: One pair per module, because no module has two today. It fails SAFE if that
-#: changes: `/api/vendors/change-requests` gaining a narrowing filter breaks
-#: its exemption test first, and the value here would need to become a list of
-#: tuples before a second vendors entry could be added.
+#: `(builder, list_fn, counts_fn)` per module owning a list + `/counts` pair,
+#: keyed by `(module, sub-path under the router prefix)` so one module can own
+#: two pairs (vendors: the vendor list, and the change-request queue since it
+#: gained `held_by`, decisions §827). Hand-maintained like
+#: `_SHARED_BUILDER_MODULES`, and held in step with discovery by
+#: `test_every_discovered_counts_surface_is_wired_or_exempt`.
 _COUNTS_BUILDER_MODULES = {
-    "app/api/expense_cards.py": (
+    ("app/api/expense_cards.py", ""): (
         "_card_txn_list_filters",
         "list_card_transactions",
         "card_transaction_counts",
     ),
-    "app/api/credit_memos.py": (
+    ("app/api/credit_memos.py", ""): (
         "_credit_memo_list_query",
         "list_credit_memos",
         "credit_memo_status_counts",
     ),
-    "app/api/invoices.py": ("_invoice_list_filters", "list_invoices", "invoice_counts"),
-    "app/api/payments.py": (
+    ("app/api/invoices.py", ""): ("_invoice_list_filters", "list_invoices", "invoice_counts"),
+    ("app/api/payments.py", ""): (
         "_payment_list_filters",
         "list_payments",
         "payment_status_counts",
     ),
-    "app/api/purchase_orders.py": (
+    ("app/api/purchase_orders.py", ""): (
         "_purchase_order_list_filters",
         "list_purchase_orders",
         "purchase_order_status_counts",
     ),
-    "app/api/vendors.py": ("_vendor_list_filters", "list_vendors", "vendor_status_counts"),
+    ("app/api/vendors.py", ""): ("_vendor_list_filters", "list_vendors", "vendor_status_counts"),
+    ("app/api/vendors.py", "/change-requests"): (
+        "_change_request_list_filters",
+        "list_change_requests",
+        "change_request_counts",
+    ),
 }
 
 #: Counts surfaces with no shared builder, and why that is correct rather than
 #: an omission. A builder exists to stop two copies of a predicate SET drifting;
 #: where the list offers no narrowing filter at all there is no set to share.
-_NO_FILTERS_TO_SHARE = {
-    "/api/vendors/change-requests/counts": (
-        "`GET /api/vendors/change-requests` takes only `status` — the dimension "
-        "the tally groups by, which §48 requires the tally NOT to accept. With "
-        "no narrowing filter on either side there is no predicate set for the "
-        "two to disagree about. If the queue ever gains one (a vendor filter, a "
-        "search), it needs a shared builder and an entry above."
-    ),
-}
+_NO_FILTERS_TO_SHARE: dict[str, str] = {}
 
 
-@pytest.mark.parametrize("module_path", sorted(_COUNTS_BUILDER_MODULES))
-def test_the_list_and_its_counts_share_one_filter_builder(module_path):
+@pytest.mark.parametrize("surface", sorted(_COUNTS_BUILDER_MODULES))
+def test_the_list_and_its_counts_share_one_filter_builder(surface):
     """Both endpoints must apply the filters through the SAME code.
 
     Accepting the same parameter names only proves the surface matches. The
@@ -676,7 +671,8 @@ def test_the_list_and_its_counts_share_one_filter_builder(module_path):
     `vendor_id` does — a 400 from the tally's hand-rolled guard, an unhandled
     500 from the list.
     """
-    builder, list_fn, counts_fn = _COUNTS_BUILDER_MODULES[module_path]
+    module_path, _ = surface
+    builder, list_fn, counts_fn = _COUNTS_BUILDER_MODULES[surface]
     source = (pathlib.Path(__file__).resolve().parents[1] / module_path).read_text()
 
     assert f"def {builder}(" in source, f"{module_path} no longer defines {builder}"
@@ -715,8 +711,8 @@ def test_every_discovered_counts_surface_is_wired_or_exempt():
     """
     _, pairs = _counts_pairs()
     wired = {
-        f"/api{prefix}/counts"
-        for module_path in _COUNTS_BUILDER_MODULES
+        f"/api{prefix}{sub_path}/counts"
+        for module_path, sub_path in _COUNTS_BUILDER_MODULES
         for prefix in _router_prefixes(module_path)
     }
     for _, counts_path in pairs:

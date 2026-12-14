@@ -1148,6 +1148,25 @@ async def _vendor_names(db: AsyncSession, vendor_ids: list[uuid.UUID]) -> dict[u
     return {vendor_id: name for vendor_id, name in rows}
 
 
+async def _change_request_list_filters(
+    held_by: uuid.UUID | None, user: User, org: Organization
+) -> list:
+    """The narrowing predicates the change-request queue and its tally share.
+
+    Status is not one of them: it is the dimension the tally groups by
+    (decisions §48). ``held_by`` narrows to the pending changes holding that
+    person's removal (``api/held_by``, decisions §827); an empty set matches
+    nothing.
+    """
+    from app.api.held_by import held_by_ids
+    from app.services.segregation_holds import KIND_OPEN_VENDOR_CHANGES
+
+    only_ids = await held_by_ids(held_by, KIND_OPEN_VENDOR_CHANGES, user, org)
+    if only_ids is None:
+        return []
+    return [VendorChangeRequest.id.in_(only_ids) if only_ids else false()]
+
+
 # Registered BEFORE the parametric `/{vendor_id}` route so the literal
 # `/change-requests` path isn't swallowed by `vendor_id` (which would 422 on
 # the non-UUID segment). FastAPI matches routes in declaration order. The
@@ -1178,13 +1197,8 @@ async def change_request_counts(
     PII-free — counts only, never a proposed value. ``held_by`` counts the
     same narrowed set the list shows (decisions §827).
     """
-    from app.api.held_by import held_by_ids
-    from app.services.segregation_holds import KIND_OPEN_VENDOR_CHANGES
-
     query = select(VendorChangeRequest.status, func.count()).select_from(VendorChangeRequest)
-    only_ids = await held_by_ids(held_by, KIND_OPEN_VENDOR_CHANGES, user, org)
-    if only_ids is not None:
-        query = query.where(VendorChangeRequest.id.in_(only_ids) if only_ids else false())
+    query = query.where(*await _change_request_list_filters(held_by, user, org))
     rows = (await db.execute(query.group_by(VendorChangeRequest.status))).all()
     by_status = {str(status): int(n) for status, n in rows}
     return {
@@ -1217,13 +1231,9 @@ async def list_change_requests(
     the proposed value (last-4 only) — the full value is on the detail.
     ``held_by`` narrows to the pending changes holding that person's removal
     (``api/held_by``, decisions §827); an empty set matches nothing."""
-    from app.api.held_by import held_by_ids
-    from app.services.segregation_holds import KIND_OPEN_VENDOR_CHANGES
-
-    query = select(VendorChangeRequest)
-    only_ids = await held_by_ids(held_by, KIND_OPEN_VENDOR_CHANGES, user, org)
-    if only_ids is not None:
-        query = query.where(VendorChangeRequest.id.in_(only_ids) if only_ids else false())
+    query = select(VendorChangeRequest).where(
+        *await _change_request_list_filters(held_by, user, org)
+    )
     if status_filter and status_filter != "all":
         query = query.where(VendorChangeRequest.status == status_filter)
 
