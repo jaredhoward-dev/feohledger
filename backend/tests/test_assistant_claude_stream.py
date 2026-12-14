@@ -556,6 +556,14 @@ def test_failure_reason_never_carries_the_error_message():
     assert _failure_reason(claude_client.ClaudeNotConfigured("x")) == "not configured"
 
 
+def test_a_transport_error_the_sdk_did_not_wrap_is_still_transient():
+    """The SDK wraps a failed read as its own error; a transport error that
+    arrives bare is retried all the same, and a non-transport one is not."""
+    assert claude_client.is_transient(httpx2.ReadTimeout("read timed out"))
+    assert claude_client.is_transient(httpx2.RemoteProtocolError("peer closed"))
+    assert not claude_client.is_transient(ValueError("not the connection"))
+
+
 # ===========================================================================
 # Retries: transient only, before the hop's first text, inside its budget
 # (decisions §638, amended)
@@ -819,8 +827,9 @@ async def test_a_live_stream_is_not_cut_by_the_hop_budget(monkeypatch):
 
 def _thinks_then_read_times_out(*, input_tokens: int, before=None) -> object:
     """A live stream that starts and thinks, then hits the per-read timeout.
-    Inside a live stream the SDK does not wrap that: the transport's own
-    ``ReadTimeout`` surfaces, as the SDK's per-read timeout would raise it."""
+    The transport raises its own ``ReadTimeout`` from the body read, and the
+    SDK hands it on as its ``APITimeoutError``, as it does before a stream
+    starts."""
 
     async def body():
         yield message_start(input_tokens).encode()
@@ -854,6 +863,32 @@ async def test_a_read_timeout_before_the_first_text_is_retried_when_the_budget_a
     assert (events[-1].reply.input_tokens, events[-1].reply.output_tokens) == (66, 7)
 
 
+async def test_a_connection_dropped_mid_stream_is_retried_then_named_without_its_class(
+    monkeypatch, caplog
+):
+    """A live stream whose connection drops before any text: the SDK raises
+    its ``APIConnectionError``, which is transient, so both retries are spent
+    and the log names it like a connection that never opened."""
+
+    def drops():
+        async def body():
+            yield message_start(5).encode()
+            raise httpx2.RemoteProtocolError("peer closed connection")
+
+        return sse_response(body())
+
+    rec = fake_stream_client(monkeypatch, [drops(), drops(), drops()])
+    with caplog.at_level("WARNING", logger="app.services.assistant.claude_adapter"):
+        events = await _collect(
+            _adapter().respond_streaming(
+                message="q", history=[], tool_specs=[], run_tool=_noop_run_tool
+            )
+        )
+    assert "unavailable" in events[-1].reply.answer.lower()
+    assert len(rec.requests) == 3
+    assert any(r.getMessage().endswith("failed: connection error") for r in caplog.records)
+
+
 async def test_a_read_timeout_is_not_retried_once_the_hop_budget_is_spent(monkeypatch, caplog):
     """The live stream thought for 70 s of the 60 s budget before its read
     timed out: it was not cut by the budget, but no retry fits any more."""
@@ -879,7 +914,8 @@ async def test_a_read_timeout_is_not_retried_once_the_hop_budget_is_spent(monkey
     assert "unavailable" in events[-1].reply.answer.lower()
     assert len(rec.requests) == 1
     assert rec.clock.sleeps == []
-    assert any(r.getMessage().endswith("failed: ReadTimeout") for r in caplog.records)
+    # Named like any other timeout, not by the transport's class.
+    assert any(r.getMessage().endswith("failed: timeout") for r in caplog.records)
     # What it billed stays on the meter and in the reply.
     assert (adapter.meter.input_tokens, adapter.meter.output_tokens) == (33, 2)
     assert (events[-1].reply.input_tokens, events[-1].reply.output_tokens) == (33, 2)
