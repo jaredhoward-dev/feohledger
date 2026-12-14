@@ -26,7 +26,7 @@ from app.api.pagination import (
     pagination_params,
 )
 from app.api.permissions import PERM_PAYMENT_RECORD_EXTERNAL, PERM_PAYMENT_VOID
-from app.api.refusals import ActionRefusal
+from app.api.refusals import ActionRefusal, refuse_places_beyond
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.database import get_control_db
 from app.models.exception import Exception as APException
@@ -1101,6 +1101,9 @@ async def record_erp_payment(
     # `amount_mismatch` stays refused until the invoice or the bill is
     # corrected. A body figure that disagrees with it is refused here.
     amount = body.amount
+    # In the invoice's currency, like `POST /api/payments` (decisions §824).
+    if invoice is not None:
+        refuse_places_beyond((("amount", amount),), invoice.currency)
     facts = row.erp_report or {}
     stated = facts.get("amount")
     stated_currency_raw = facts.get("amount_currency")

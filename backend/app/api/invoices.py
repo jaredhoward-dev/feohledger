@@ -60,7 +60,9 @@ from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions
 from app.api.refusals import (
     coded_refusal,
     invoice_currency,
+    places_refusal,
     refuse_due_before_invoice_date,
+    refuse_places_beyond,
 )
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.database import get_control_db
@@ -1414,9 +1416,12 @@ class _LineItemInput(BaseModel):
     item_code: str | None = None
     description: str | None = None
     quantity: Decimal | None = Field(default=None, max_digits=12, decimal_places=4)
-    unit_price: Decimal | None = Field(default=None, max_digits=15, decimal_places=2)
-    tax: Decimal | None = Field(default=None, max_digits=15, decimal_places=2)
-    total: Decimal | None = Field(default=None, max_digits=15, decimal_places=2)
+    # Up to three places here; the handler then holds each to the invoice's
+    # own currency (`refusals.refuse_places_beyond`): a KWD line keeps its
+    # fils, a USD one with a third place is still a 422 (decisions §824).
+    unit_price: Decimal | None = Field(default=None, max_digits=16, decimal_places=3)
+    tax: Decimal | None = Field(default=None, max_digits=16, decimal_places=3)
+    total: Decimal | None = Field(default=None, max_digits=16, decimal_places=3)
     gl_account: str | None = None
 
 
@@ -1495,6 +1500,14 @@ async def save_invoice_line_items(
     locked = financial_lock_refusal(invoice)
     if locked is not None:
         raise HTTPException(status_code=409, detail=locked)
+    # The body carries no currency: each line is held to the invoice's own,
+    # so an unchanged extracted KWD line echoed back with its fils is kept
+    # and a USD line with a third place is refused (decisions §824).
+    for i, item in enumerate(body):
+        refuse_places_beyond(
+            ((f"{i}.{name}", getattr(item, name)) for name in _LINE_MONEY),
+            invoice.currency,
+        )
 
     # Snapshot the outgoing lines. The audit row reports counts + exact Decimal
     # totals + GL codes (never a float; never the free-form line text), but the
@@ -1961,20 +1974,6 @@ _HEADER_MONEY = ("amount", "subtotal", "tax_amount", "discount_amount", "shippin
 _LINE_MONEY = ("unit_price", "tax", "total")
 
 
-def _places_refusal(field: str, currency: str | None) -> HTTPException:
-    # The shape a body-level refusal of the same rule has (`InvoiceUpdate`).
-    return HTTPException(
-        status_code=422,
-        detail=[
-            {
-                "type": "value_error",
-                "loc": ["body", field],
-                "msg": f"{field} has more decimal places than {currency or 'the currency'} allows",
-            }
-        ],
-    )
-
-
 async def refuse_places_beyond_currency(
     db: AsyncSession, invoice: Invoice, update_data: dict
 ) -> None:
@@ -1997,7 +1996,7 @@ async def refuse_places_beyond_currency(
         else:
             continue
         if excess_places(value, currency):
-            raise _places_refusal(name, currency)
+            raise places_refusal(name, currency)
     if not recoded:
         return
     rows = (
@@ -2010,7 +2009,7 @@ async def refuse_places_beyond_currency(
     for row in rows:
         for name, value in zip(_LINE_MONEY, row, strict=True):
             if excess_places(value, currency):
-                raise _places_refusal(f"line_items.{name}", currency)
+                raise places_refusal(f"line_items.{name}", currency)
 
 
 @router.patch("/{invoice_id}", response_model=InvoiceResponse)

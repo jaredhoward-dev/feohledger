@@ -11,7 +11,7 @@ from app.api.pagination import PageMeta
 from app.models.contract import ContractType
 from app.schemas.action_verdict import CodedRefusal
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
-from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_places
 
 # Bulk lifecycle actions a human may legitimately drive over a hand-picked
 # set of contracts — the same three the single-row `POST /{contract_id}/
@@ -29,8 +29,8 @@ class ContractLineItemBase(BaseModel):
     # columns Numeric(18, 3). Deliberately NOT `ge=0`: a contract line can
     # carry a credit / rebate, so a negative is real data, not bad input.
     quantity: Decimal | None = Field(default=None, max_digits=12, decimal_places=4)
-    unit_price: Decimal | None = Field(default=None, max_digits=15, decimal_places=2)
-    total: Decimal | None = Field(default=None, max_digits=15, decimal_places=2)
+    unit_price: Decimal | None = Field(default=None, max_digits=16, decimal_places=3)
+    total: Decimal | None = Field(default=None, max_digits=16, decimal_places=3)
     gl_account: str | None = Field(default=None, max_length=100)
 
 
@@ -50,8 +50,8 @@ class ContractBase(BaseModel):
     currency: CurrencyCode
     # Digits match `contracts.total_value` / `.spend_limit` Numeric(18, 3). A
     # contract value / spend cap is never negative.
-    total_value: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
-    spend_limit: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    total_value: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
+    spend_limit: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     not_to_exceed: bool = False
     start_date: date | None = None
     end_date: date | None = None
@@ -67,9 +67,32 @@ class ContractBase(BaseModel):
     terms: dict | None = None
 
 
+#: The header money a contract's currency governs, and each line's.
+CONTRACT_MONEY_FIELDS = ("total_value", "spend_limit")
+CONTRACT_LINE_MONEY_FIELDS = ("unit_price", "total")
+
+
 class ContractCreate(ContractBase):
     vendor_id: str
     line_items: list[ContractLineItemBase] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _places_fit_currency(self) -> "ContractCreate":
+        # Every money field is up to three places at the field; held here to
+        # the contract's own currency: a KWD cap keeps its fils, a USD one with
+        # a third place is a 422 (decisions §824).
+        refuse_excess_places(
+            [
+                *((n, getattr(self, n)) for n in CONTRACT_MONEY_FIELDS),
+                *(
+                    (f"line_items.{i}.{n}", getattr(line, n))
+                    for i, line in enumerate(self.line_items)
+                    for n in CONTRACT_LINE_MONEY_FIELDS
+                ),
+            ],
+            self.currency,
+        )
+        return self
 
 
 class ContractUpdate(BaseModel):
@@ -82,8 +105,8 @@ class ContractUpdate(BaseModel):
     contract_type: ContractType | None = None
     vendor_id: str | None = None
     currency: OptionalCurrencyCode = None
-    total_value: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
-    spend_limit: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    total_value: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
+    spend_limit: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     not_to_exceed: bool | None = None
     start_date: date | None = None
     end_date: date | None = None
@@ -132,8 +155,8 @@ class ContractRenew(BaseModel):
     """Extend a contract to a new end date (and optionally bump value)."""
 
     end_date: date
-    total_value: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
-    spend_limit: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    total_value: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
+    spend_limit: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
 
 
 class ContractCreatePORequest(BaseModel):
@@ -151,7 +174,7 @@ class ContractCreatePORequest(BaseModel):
     # ``contract_po_lines_exceed_total``).
     line_item_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     po_number: str | None = Field(default=None, max_length=100)
-    total: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    total: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
 
 
 class ContractSpendSummary(BaseModel):

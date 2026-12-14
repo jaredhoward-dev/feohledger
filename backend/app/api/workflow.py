@@ -38,7 +38,7 @@ from app.api.invoice_version import (
     matches_loaded_version,
 )
 from app.api.permissions import PERM_INVOICE_APPROVE, PERM_PAYMENT_VOID
-from app.api.refusals import coded_refusal
+from app.api.refusals import coded_refusal, refuse_places_beyond
 from app.database import get_control_db
 from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceStatus
 from app.models.organization import Organization
@@ -721,6 +721,10 @@ async def approve_invoice(
             status_code=status.HTTP_409_CONFLICT,
             detail=coded_refusal(INVOICE_STALE_APPROVAL, STALE_APPROVAL_MESSAGE),
         )
+    # The body carries no currency: a corrected amount is held to the
+    # invoice's own (a KWD correction keeps its fils, a USD one with a third
+    # place is a 422), decisions §824.
+    refuse_places_beyond((("amount", corrections.get("amount")),), invoice.currency)
 
     actor_roles = {r.name for r in user.roles} if user.roles else set()
     # `org_settings` is not optional detail on this path — it carries the org's

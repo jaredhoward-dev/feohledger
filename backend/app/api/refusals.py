@@ -294,6 +294,36 @@ def statement_currency(raw: str | None) -> str:
     )
 
 
+def places_refusal(field: str, currency: str | None) -> HTTPException:
+    """422 for a money ``field`` with more decimal places than ``currency``
+    allows on input. The shape a body-level refusal of the same rule has
+    (``schemas/money.refuse_excess_places`` inside a model validator), so a
+    client reads one error format whichever side judged it (decisions §823)."""
+    return HTTPException(
+        status_code=422,
+        detail=[
+            {
+                "type": "value_error",
+                "loc": ["body", field],
+                "msg": f"{field} has more decimal places than {currency or 'the currency'} allows",
+            }
+        ],
+    )
+
+
+def refuse_places_beyond(values, currency: str | None) -> None:
+    """Hold each ``(field, value)`` pair to ``currency``'s input places, else
+    :func:`places_refusal`. For a body that does not carry its currency: a
+    line-item PUT or an approval correction is judged by the invoice's code, a
+    payment by its invoice's, a memo or contract edit by the record's
+    (decisions §824)."""
+    from app.utils.minor_units import excess_places
+
+    for name, value in values:
+        if excess_places(value, currency):
+            raise places_refusal(name, currency)
+
+
 #: ``PATCH /api/invoices/{id}`` setting ``currency`` to a blank (or ``null``),
 #: or ``POST /api/invoices`` omitting it. A blank edit used to land as ``""``, a
 #: "no currency" every money path then had to know about (decisions §457), and
