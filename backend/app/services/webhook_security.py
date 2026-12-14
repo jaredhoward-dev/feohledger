@@ -303,6 +303,110 @@ def well_formed_standard_webhook(
     return False
 
 
+#: The version tag of a timestamped body HMAC (:func:`verify_timestamped_hmac_sha256`).
+TIMESTAMPED_HMAC_VERSION = "v2"
+
+
+def sign_timestamped_hmac_sha256(secret: str, timestamp: int, raw_body: bytes) -> str:
+    """The ``t=<unix>,v2=<hex>`` header value :func:`verify_timestamped_hmac_sha256`
+    accepts: HMAC-SHA256 under ``secret`` over ``"<t>." + raw body``.
+
+    What every relay of OUR OWN signed contract (the email-intake forwarder)
+    computes, and what the tests and local tooling call; see
+    ``backend/docs/email-intake.md`` § The relay signature (decisions §832)."""
+    ts = str(int(timestamp))
+    digest = hmac.new(
+        secret.encode("utf-8"), ts.encode("ascii") + b"." + raw_body, hashlib.sha256
+    ).hexdigest()
+    return f"t={ts},{TIMESTAMPED_HMAC_VERSION}={digest}"
+
+
+def looks_timestamped_hmac(header: str | None) -> bool:
+    """Does ``header`` claim the timestamped scheme at all (a ``t=`` or ``v2=``
+    element)? A shape question only, used to route between the timestamped and
+    the legacy body-only check, so a header that claims v2 is never also tried
+    as a bare v1 digest. Never raises."""
+    if not isinstance(header, str):
+        return False
+    for element in header.split(","):
+        key, sep, _ = element.strip().partition("=")
+        if sep and key in ("t", TIMESTAMPED_HMAC_VERSION):
+            return True
+    return False
+
+
+def verify_timestamped_hmac_sha256(
+    secret: str,
+    raw_body: bytes,
+    header: str | None,
+    *,
+    tolerance_seconds: int,
+    now: float | None = None,
+) -> bool:
+    """Verify a ``t=<unix>,v2=<hex>`` signature over ``"<t>." + raw body``.
+
+    Fail closed: an empty secret or header; a header that is not
+    comma-separated ``key=value`` elements; no ``t``, or more than one; a ``t``
+    that is not 1-12 ASCII digits, or further than ``tolerance_seconds`` from
+    ``now`` in either direction (a stale capture, or a clock pushed ahead to
+    keep one alive); no ``v2`` element, or none that is 64 lower-case hex
+    digits equal to the expected digest. Several ``v2`` elements are allowed
+    (a relay mid secret-rotation) and every one is compared, no early exit.
+    Unknown keys are ignored, so a later version can be added beside ``v2``.
+
+    It NEVER raises, whatever the header holds (decisions §561): an unexpected
+    error is logged by type only and is False.
+    """
+    try:
+        return _verify_timestamped_hmac_sha256(
+            secret, raw_body, header, tolerance_seconds=tolerance_seconds, now=now
+        )
+    except Exception as exc:  # noqa: BLE001 — the verifier's boundary fails closed
+        logger.warning("Timestamped HMAC verification failed closed: %s", type(exc).__name__)
+        return False
+
+
+def _verify_timestamped_hmac_sha256(
+    secret: str,
+    raw_body: bytes,
+    header: str | None,
+    *,
+    tolerance_seconds: int,
+    now: float | None,
+) -> bool:
+    import time
+
+    if not secret or not isinstance(header, str) or not header:
+        return False
+    timestamps: list[str] = []
+    digests: list[str] = []
+    for element in header.split(","):
+        key, sep, value = element.strip().partition("=")
+        if not sep:
+            return False
+        if key == "t":
+            timestamps.append(value.strip())
+        elif key == TIMESTAMPED_HMAC_VERSION:
+            digests.append(value.strip())
+    if len(timestamps) != 1 or not digests:
+        return False
+    ts_text = timestamps[0]
+    if not _STANDARD_WEBHOOK_TIMESTAMP.fullmatch(ts_text):
+        return False
+    current = time.time() if now is None else now
+    if abs(current - int(ts_text)) > tolerance_seconds:
+        return False
+    expected = hmac.new(
+        secret.encode("utf-8"), ts_text.encode("ascii") + b"." + raw_body, hashlib.sha256
+    ).hexdigest()
+    matched = False
+    for digest in digests:
+        if not well_formed_hex_sha256(digest):
+            continue
+        matched = constant_time_str_equal(expected, digest) or matched
+    return matched
+
+
 def sign_standard_webhook(secret: str, msg_id: str, timestamp: int, raw_body: bytes) -> str:
     """The ``webhook-signature`` value :func:`verify_standard_webhook` accepts
     (``v1,<base64>``). For tests and local tooling only — a provider signs its

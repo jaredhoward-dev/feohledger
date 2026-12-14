@@ -26,11 +26,14 @@ Security:
       address is a third party's PII besides. The miss is logged by shape
       (was a ``+token`` present at all), not by value.
     - HMAC-SHA256 signature verification against
-      ``settings.email_intake_signing_secret`` when the header is present.
-    - A message with no ``message_id`` is refused: the signature has no
-      timestamp, so without an id a signed body could be sent again at any
-      later time (decisions §666). An adapter falls back to the provider's
-      own id for the message when the header is blank (SES ``mail.messageId``).
+      ``settings.email_intake_signing_secret``: ``t=<unix>,v2=<hex>`` over
+      ``"<t>." + body`` with a replay window, the legacy body-only v1 only
+      while ``email_intake_accept_v1_signature`` allows it (decisions §832).
+    - A message with no ``message_id`` is refused: inside the signature's
+      replay window (and for any v1 delivery, ever) a signed body could be
+      sent again, so without an id it could not be deduped (decisions §666).
+      An adapter falls back to the provider's own id for the message when the
+      header is blank (SES ``mail.messageId``).
     - Dedup by the message id and each attachment's content: the shared
       ``webhook_security.is_event_already_processed`` Redis guard as the fast
       path (keyed on the message id and a digest of its usable attachments),
@@ -84,7 +87,9 @@ from app.services import processed_events
 from app.services.webhook_security import (
     constant_time_str_equal,
     is_event_already_processed,
+    looks_timestamped_hmac,
     release_event_claim,
+    verify_timestamped_hmac_sha256,
 )
 
 logger = logging.getLogger(__name__)
@@ -316,21 +321,49 @@ class _AlreadyDelivered(Exception):
 # ---------------------------------------------------------------------------
 
 
-def verify_signature(body: bytes, signature: str | None) -> bool:
-    """Verify an HMAC-SHA256 signature of the webhook body.
+def verify_signature(body: bytes, signature: str | None, *, now: float | None = None) -> bool:
+    """Verify the relay's signature of the webhook body (decisions §832).
+
+    **v2** (what every relay signs): ``t=<unix>,v2=<hex>``, HMAC-SHA256 under
+    ``FEOH_EMAIL_INTAKE_SIGNING_SECRET`` over ``"<t>." + raw body``, refused
+    when ``t`` is more than ``FEOH_EMAIL_INTAKE_SIGNATURE_TOLERANCE_SECONDS``
+    from now in either direction, so a captured delivery stops verifying
+    minutes after it was signed (`webhook_security.verify_timestamped_hmac_sha256`).
+
+    **v1** (legacy, body only, a bare hex digest): accepted ONLY while
+    ``FEOH_EMAIL_INTAKE_ACCEPT_V1_SIGNATURE`` is true, the migration window for
+    a relay deployed before v2. It carries no time, so durable dedupe (§666) is
+    its only replay stop. A header that claims v2 (a ``t=`` / ``v2=`` element)
+    is judged as v2 only, never retried as v1.
 
     Fails closed: returns ``False`` whenever the secret is empty unless
     ``FEOH_DEBUG`` is true (local dev convenience). The startup guard in
     :func:`main.lifespan` already refuses to boot a deployed env that has
     ``email_intake_domain`` set but ``email_intake_signing_secret`` empty,
     so this branch only fires for an explicitly debug-mode developer.
+
+    Never raises, whatever the header holds (decisions §561).
     """
     secret = settings.email_intake_signing_secret
     if not secret:
         return bool(settings.debug)
-    if not signature:
+    if not isinstance(signature, str) or not signature:
         return False
-    expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    if looks_timestamped_hmac(signature):
+        return verify_timestamped_hmac_sha256(
+            secret,
+            body,
+            signature,
+            tolerance_seconds=settings.email_intake_signature_tolerance_seconds,
+            now=now,
+        )
+    if not settings.email_intake_accept_v1_signature:
+        return False
+    try:
+        expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    except Exception as exc:  # noqa: BLE001 — the verifier's boundary fails closed
+        logger.warning("Email intake v1 signature check failed closed: %s", type(exc).__name__)
+        return False
     return constant_time_str_equal(expected, signature)
 
 

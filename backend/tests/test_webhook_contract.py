@@ -183,12 +183,15 @@ WEBHOOKS: dict[str, Webhook] = {
         ),
     ),
     "/api/email-intake/inbound/{provider}": Webhook(
-        scheme="hex HMAC-SHA256 of the raw body, the platform's intake signing secret",
+        scheme=(
+            "t=<unix>,v2=<hex HMAC-SHA256 of '<t>.' + raw body>, the platform's intake"
+            " signing secret, 300 s window; body-only v1 only behind a flag (decisions §832)"
+        ),
         reject=_SILENT,
         # The secret is platform-wide, so "verified" names no tenant; every
         # decision after it (unknown token, duplicate, success) is one ack.
         decision=_EMAIL_ACK,
-        signs_timestamp=False,
+        signs_timestamp=True,
         dedup=(
             "org-scoped message id, and durably the derived invoice ids; an absent id is"
             " refused (decisions §666)"
@@ -198,6 +201,7 @@ WEBHOOKS: dict[str, Webhook] = {
             "test_process_dedupes_identical_message_id_across_deliveries",
             "test_email_intake_processing.py::"
             "test_a_delivery_after_the_redis_claim_lapsed_creates_nothing",
+            "test_email_intake.py::test_verify_signature_refuses_a_stale_v2_timestamp",
             "test_email_intake_processing.py::"
             "test_a_message_without_a_usable_message_id_is_refused",
             "test_email_intake.py::test_inbound_webhook_decisions_all_share_the_same_200_ack",
@@ -682,6 +686,7 @@ async def test_email_intake_rejections_are_one_answer_and_decisions_another(real
 
     row = WEBHOOKS["/api/email-intake/inbound/{provider}"]
     monkeypatch.setattr(settings, "email_intake_signing_secret", "contract-intake-secret")
+    monkeypatch.setattr(settings, "email_intake_accept_v1_signature", False)
     process = _AsyncRecorder(
         SimpleNamespace(tenant_slug=None, invoices_created=[], error="unknown token")
     )
@@ -695,12 +700,20 @@ async def test_email_intake_rejections_are_one_answer_and_decisions_another(real
             "attachments": [],
         }
     ).encode()
-    signed = {"X-Signature": _hex("contract-intake-secret", body)}
+    now = int(time.time())
+
+    def _v2(secret: str, t: int) -> dict[str, str]:
+        return {"X-Signature": webhook_security.sign_timestamped_hmac_sha256(secret, t, body)}
+
+    signed = _v2("contract-intake-secret", now)
     async with _client(realdb) as c:
         rejected = {
             "unsigned": await _post(c, url, body, {}),
-            "bad signature": await _post(c, url, body, {"X-Signature": "0" * 64}),
-            "another secret": await _post(c, url, body, {"X-Signature": _hex("other", body)}),
+            "bad signature": await _post(c, url, body, {"X-Signature": f"t={now},v2={'0' * 64}"}),
+            "another secret": await _post(c, url, body, _v2("other", now)),
+            "stale": await _post(c, url, body, _v2("contract-intake-secret", now - 3600)),
+            # The legacy body-only digest is refused while the v1 flag is off.
+            "v1": await _post(c, url, body, {"X-Signature": _hex("contract-intake-secret", body)}),
             "unknown provider": await _post(c, "/api/email-intake/inbound/nope", body, signed),
         }
         assert process.calls == []
