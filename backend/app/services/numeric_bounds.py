@@ -31,8 +31,10 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 MONEY_NUMERIC = (15, 2)
 
 #: Statement / reconciliation totals, which are wider (``bank_transactions.amount``,
-#: ``vendor_statement_recon_lines.*``, ``positive_pay_files.total_amount``).
-STATEMENT_NUMERIC = (18, 2)
+#: ``vendor_statement_recon_lines.*``, ``positive_pay_files.total_amount``):
+#: ``Numeric(21, 3)`` since migration 0184, so a fils figure keeps its third
+#: place, with 18 integer digits of headroom (16 before).
+STATEMENT_NUMERIC = (21, 3)
 
 #: The three parsers that consume this, and the channel each already had for an
 #: unusable cell — the fix routes an over-range value into that channel rather

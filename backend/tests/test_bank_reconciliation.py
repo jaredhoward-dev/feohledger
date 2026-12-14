@@ -930,6 +930,38 @@ def test_is_amount_mismatch_uses_a_one_cent_tolerance():
     assert is_amount_mismatch(Decimal("50000.00"), Decimal("5000.00"))
 
 
+def test_a_three_decimal_currency_matches_to_the_fils():
+    """A KWD bank line is compared on the fils grid with a one-fils band: ten
+    fils short is a mismatch, not "within a cent" (decisions §826). USD and an
+    unknown currency keep the cent."""
+    assert match_variance(Decimal("100.001"), Decimal("100.000"), "KWD") == Decimal("0.001")
+    assert not is_amount_mismatch(Decimal("100.001"), Decimal("100.000"), currency="KWD")
+    assert is_amount_mismatch(Decimal("100.002"), Decimal("100.000"), currency="KWD")
+    assert is_amount_mismatch(Decimal("100.000"), Decimal("100.010"), currency="KWD")
+    assert not is_amount_mismatch(Decimal("100.01"), Decimal("100.00"), currency="USD")
+    assert not is_amount_mismatch(Decimal("100.01"), Decimal("100.00"), currency=None)
+    assert (
+        classify_discrepancy(
+            bank_amount=Decimal("250.240"),
+            bank_currency="KWD",
+            payment_amount=Decimal("250.250"),
+            payment_currency="KWD",
+            payment_status="completed",
+        )
+        == MATCH_METHOD_AMOUNT_MISMATCH
+    )
+    assert (
+        classify_discrepancy(
+            bank_amount=Decimal("250.251"),
+            bank_currency="KWD",
+            payment_amount=Decimal("250.250"),
+            payment_currency=None,
+            payment_status="completed",
+        )
+        is None
+    )
+
+
 def test_is_reconciled_excludes_every_discrepancy_class():
     """A linked-but-unreconciled line must never roll into `matched_count` —
     that would report the discrepancy as cleared. All three classes, so adding

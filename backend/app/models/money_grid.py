@@ -52,6 +52,12 @@ from app.utils.minor_units import input_step
 #: The shape every money column has (migration 0183).
 MONEY_NUMERIC = (18, 3)
 
+#: The wider shape of the statement and reconciliation figures (bank
+#: statements and transactions, Positive Pay totals, vendor-statement runs and
+#: lines): 18 integer digits, three more than an invoice, at the same three
+#: places (migration 0184, decisions §826).
+STATEMENT_MONEY_NUMERIC = (21, 3)
+
 _CENT = Decimal("0.01")
 
 
@@ -135,6 +141,7 @@ PARENT_OF: dict[str, str] = {
     "po_line_items": "purchase_order",
     "requisition_line_items": "requisition",
     "contract_line_items": "contract",
+    "vendor_statement_recon_lines": "reconciliation",
 }
 
 _UNKNOWN = object()

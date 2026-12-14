@@ -30,12 +30,13 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, Index, Integer, Numeric, String, text
+from sqlalchemy import ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import STATEMENT_MONEY_NUMERIC, Money
 
 # File type — what the export represents.
 FILE_TYPE_CHECK_ISSUE = "check_issue"
@@ -107,7 +108,9 @@ class PositivePayFile(Base, EntityMixin, TimestampMixin):
     )
 
     item_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    total_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=0)
+    total_amount: Mapped[Decimal] = mapped_column(
+        Money(*STATEMENT_MONEY_NUMERIC), nullable=False, default=0
+    )
 
     # Currency ``total_amount`` is denominated in (ISO 4217). For a check-issue
     # file, the one currency its cheques' invoices agree on — ``Payment.amount``

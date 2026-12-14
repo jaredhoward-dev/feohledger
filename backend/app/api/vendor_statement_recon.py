@@ -308,7 +308,7 @@ async def _create_run(
         for inv in ledger_rows
     ]
 
-    results, summary = recon.reconcile(statement_lines, ledger_invoices)
+    results, summary = recon.reconcile(statement_lines, ledger_invoices, currency=run_currency)
 
     run = VendorStatementReconciliation(
         organization_id=org_id,

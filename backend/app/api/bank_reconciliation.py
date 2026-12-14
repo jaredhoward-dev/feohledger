@@ -87,6 +87,7 @@ from app.services.csv_import import MAX_CSV_IMPORT_SIZE
 from app.tenant import get_tenant, get_tenant_db
 from app.utils.body_limits import read_upload_or_413
 from app.utils.dates import resolve_day_first_preference, utc_today
+from app.utils.minor_units import input_step
 from app.utils.search import ilike_contains
 
 router = APIRouter(prefix="/bank-reconciliation", tags=["bank-reconciliation"])
@@ -181,7 +182,7 @@ def _comparable_variance(
     bank_ccy = reconciliation_currency(bank_currency)
     if bank_ccy and ctx.currency and bank_ccy != ctx.currency:
         return None
-    return match_variance(bank_amount, ctx.amount)
+    return match_variance(bank_amount, ctx.amount, bank_ccy or ctx.currency)
 
 
 def _tx_to_response(
@@ -567,7 +568,9 @@ def _currency_totals(rows) -> list[BankReconCurrencyTotal]:
     return [
         BankReconCurrencyTotal(
             currency=currency or "",
-            total=str((total if total is not None else Decimal("0.00")).quantize(Decimal("0.01"))),
+            total=str(
+                (total if total is not None else Decimal("0.00")).quantize(input_step(currency))
+            ),
         )
         for currency, _count, total in sorted(rows, key=lambda r: r[0] or "")
     ]
@@ -888,7 +891,7 @@ async def outstanding_items(
                 # Only meaningful for the amount class: a cross-currency gap
                 # isn't money, and a status conflict agrees on the amount.
                 variance_amount=(
-                    match_variance(tx.amount, payment_amount)
+                    match_variance(tx.amount, payment_amount, tx.currency or payment_currency)
                     if tx.match_method == MATCH_METHOD_AMOUNT_MISMATCH
                     else None
                 ),
@@ -1044,7 +1047,9 @@ async def resolve_transaction(
         )
         tx.match_confidence = _MANUAL_MATCH_CONFIDENCE
         tx.matched_at = datetime.now(UTC)
-        variance_str = str(match_variance(tx.amount, settled_amount))
+        variance_str = str(
+            match_variance(tx.amount, settled_amount, tx.currency or settled_currency)
+        )
     else:
         tx.matched_payment_id = None
         tx.match_method = None

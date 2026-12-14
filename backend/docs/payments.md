@@ -1758,8 +1758,12 @@ MORE than we authorized**, matching `bank_reconciliation.match_variance`.
 A three-decimal currency (KWD, BHD, OMR, JOD, TND, LYD, IQD) compares on the
 fils instead: both sides round to three places, the band is one fils and
 `variance` is 3 dp, in `verify_settlement`, `settlement_coverage` and the SQL
-twin `payment_covered_sql` alike (decisions §823). Positive Pay and bank
-reconciliation still use one cent for every currency (open follow-up).
+twin `payment_covered_sql` alike (decisions §823). Positive Pay, bank
+reconciliation and vendor-statement reconciliation use the same per-currency
+band (decisions §826). A processor's reported figure reaches the verifier on
+its own currency's grid: `payment_adapters.parse_amount(raw, currency=)` keeps
+a fils settlement's third place (half-even), and with no reported currency
+keeps three places for the verifier to round on the leg it matches.
 
 **What a discrepancy does, and deliberately does not, do.**
 

@@ -464,6 +464,10 @@ MONEY_COLUMNS = _money_columns()
 #: caller may submit — and must not shrink it either (decisions §823).
 MONEY_INPUT_INTEGER_DIGITS = 13
 
+#: The same for a statement money column (``Numeric(21, 3)`` since 0184): the
+#: 16 integer digits ``Numeric(18, 2)`` took before it (decisions §826).
+STATEMENT_INPUT_INTEGER_DIGITS = 16
+
 #: Decimal places a money input may declare: two (every currency's cents) or
 #: three (a body whose currency is judged per value by
 #: ``minor_units.input_places``, which allows the third only for a
@@ -486,11 +490,14 @@ def _expected_shape(shape_key, field) -> tuple[int, int]:
     precision, scale = NUMERIC_COLUMNS[shape_key]
     if shape_key not in MONEY_COLUMNS:
         return precision, scale
-    assert precision - scale >= MONEY_INPUT_INTEGER_DIGITS, shape_key
+    digits = (
+        STATEMENT_INPUT_INTEGER_DIGITS if precision - scale > 15 else MONEY_INPUT_INTEGER_DIGITS
+    )
+    assert precision - scale >= digits, shape_key
     _, places = _declared_bounds(field)
     if places not in MONEY_INPUT_PLACES or places > scale:
         places = scale  # reported as a mismatch below
-    return MONEY_INPUT_INTEGER_DIGITS + places, places
+    return digits + places, places
 
 
 def _field_id(value: Any) -> str:

@@ -931,3 +931,43 @@ def test_parse_amount_reads_a_cr_dr_marker_as_the_sign(raw, expected):
 def test_parse_csv_reads_a_cr_line_as_a_credit():
     lines = parse_statement_csv(b"Invoice,Amount\nCN-1,250.00 CR\nINV-2,99.00 DR\n", currency="USD")
     assert [ln.amount for ln in lines] == [Decimal("-250.00"), Decimal("99.00")]
+
+
+# ---------------------------------------------------------------------------
+# reconcile — three-decimal currencies (decisions §826)
+# ---------------------------------------------------------------------------
+
+
+def test_a_kwd_statement_matches_within_one_fils_not_one_cent():
+    """A dinar statement line ten fils off our invoice is an amount mismatch;
+    one fils off still matches. USD keeps its one-cent band."""
+    ledger = [_ledger("A", "100.000", currency="KWD"), _ledger("B", "100.000", currency="KWD")]
+    results, _ = reconcile([_stmt("A", "100.001"), _stmt("B", "100.010")], ledger, currency="KWD")
+    by_num = {r.statement_invoice_number: r for r in results}
+    assert by_num["A"].classification == CLASS_MATCHED
+    assert by_num["B"].classification == CLASS_AMOUNT_MISMATCH
+    assert by_num["B"].amount_difference == Decimal("0.010")
+
+    results, _ = reconcile([_stmt("A", "100.01")], [_ledger("A", "100.00")], currency="USD")
+    assert results[0].classification == CLASS_MATCHED
+
+
+def test_a_kwd_line_keeps_its_fils_on_the_create_body():
+    from pydantic import ValidationError
+
+    from app.schemas.vendor_statement_recon import ReconciliationCreate
+
+    body = ReconciliationCreate(
+        vendor_id=str(uuid.uuid4()),
+        statement_date=date(2026, 12, 1),
+        currency="KWD",
+        lines=[{"invoice_number": "A", "amount": "1.234"}],
+    )
+    assert body.lines[0].amount == Decimal("1.234")
+    with pytest.raises(ValidationError, match="more decimal places"):
+        ReconciliationCreate(
+            vendor_id=str(uuid.uuid4()),
+            statement_date=date(2026, 12, 1),
+            currency="USD",
+            lines=[{"invoice_number": "A", "amount": "1.234"}],
+        )

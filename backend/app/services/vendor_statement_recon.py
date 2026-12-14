@@ -61,8 +61,11 @@ from app.services.decimal_convention import (  # noqa: F401 — re-exported
 from app.services.numeric_bounds import STATEMENT_NUMERIC, fits_numeric
 from app.utils.currency_code import iso_currency_or_none, known_iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date
+from app.utils.minor_units import input_step
 
-# Matching tolerances — overridable per call.
+# Matching tolerances — overridable per call. One cent; a three-decimal
+# currency (KWD, BHD, …) matches within one fils instead (`reconcile`'s
+# ``currency``, ``minor_units.input_step``; decisions §826).
 DEFAULT_AMOUNT_TOLERANCE = Decimal("0.01")
 DEFAULT_DATE_WINDOW_DAYS = 5
 
@@ -465,13 +468,14 @@ def parse_amount(
     passes through a float.
 
     An amount too wide for ``vendor_statement_recon_lines.statement_amount``
-    ``Numeric(18, 2)`` is ``None``, which both callers already treat as "this
+    ``Numeric(21, 3)`` is ``None``, which both callers already treat as "this
     row carries no amount" (kept if it has an invoice number to match on,
     skipped if it has neither) rather than one cell failing the whole run on the
     flush. Being the shared parser, this one bound covers the CSV upload AND the
-    PDF/extraction path. Scale is deliberately not enforced:
-    Postgres rounds it, and a supplier's own statement is not ours to refuse
-    over a third decimal (see ``services/numeric_bounds``).
+    PDF/extraction path. Scale is deliberately not enforced: the flush rounds
+    it onto the statement currency's grid (the cent, or a dinar's fils), and a
+    supplier's own statement is not ours to refuse over an extra decimal (see
+    ``services/numeric_bounds``).
 
     ``currency`` is the statement's currency. A cell whose symbol contradicts
     it (:func:`contradicts_currency`: a symbol or three-letter code naming
@@ -635,10 +639,15 @@ def reconcile(
     statement_lines: list[StatementLine],
     ledger_invoices: list[LedgerInvoice],
     *,
-    amount_tolerance: Decimal = DEFAULT_AMOUNT_TOLERANCE,
+    currency: str | None = None,
+    amount_tolerance: Decimal | None = None,
     date_window_days: int = DEFAULT_DATE_WINDOW_DAYS,
 ) -> tuple[list[ReconLineResult], ReconSummary]:
     """Reconcile a supplier statement against our ledger.
+
+    ``currency`` is the statement's: a matched line's amounts agree when they
+    differ by no more than ``amount_tolerance``, by default one unit of that
+    currency's grid (one cent, or one fils; ``minor_units.input_step``).
 
     Deterministic and stable-ordered: results come back in statement-line
     order; each ledger invoice is consumed by at most one statement line.
@@ -650,6 +659,7 @@ def reconcile(
 
     Returns ``(results, summary)``.
     """
+    band = amount_tolerance if amount_tolerance is not None else input_step(currency)
     consumed: set[uuid.UUID] = set()
     results: list[ReconLineResult] = []
 
@@ -720,7 +730,7 @@ def reconcile(
         classification = CLASS_AMOUNT_MISMATCH
         if line.amount is not None:
             amount_difference = line.amount - match.amount
-            if abs(amount_difference) <= amount_tolerance:
+            if abs(amount_difference) <= band:
                 classification = CLASS_MATCHED
         results.append(
             ReconLineResult(

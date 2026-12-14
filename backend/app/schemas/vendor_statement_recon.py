@@ -11,10 +11,11 @@ from __future__ import annotations
 
 from datetime import date
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.currency import CurrencyCode
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.utils.minor_units import excess_places
 
 
 class StatementLineInput(BaseModel):
@@ -27,8 +28,11 @@ class StatementLineInput(BaseModel):
 
     invoice_number: str | None = Field(default=None, max_length=100)
     invoice_date: date | None = None
-    # Digits match `vendor_statement_recon_lines.statement_amount` Numeric(18, 2).
-    amount: MoneyAmount | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
+    # `vendor_statement_recon_lines.statement_amount` is Numeric(21, 3); the
+    # input keeps the 16 integer digits Numeric(18, 2) took before 0184.
+    # Up to three places here; the run's currency then holds each line to its
+    # own (`ReconciliationCreate._places_fit_currency`, decisions §826).
+    amount: MoneyAmount | None = Field(default=None, ge=0, max_digits=19, decimal_places=3)
     status: str | None = Field(default=None, max_length=40)
 
 
@@ -44,6 +48,17 @@ class ReconciliationCreate(BaseModel):
     currency: CurrencyCode
     notes: str | None = Field(default=None, max_length=500)
     lines: list[StatementLineInput] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _places_fit_currency(self):
+        """A USD line of ``1.234`` is a 422, as before; a KWD line keeps its
+        fils (`minor_units.input_places`, decisions §823, §826)."""
+        for line in self.lines:
+            if excess_places(line.amount, self.currency):
+                raise ValueError(
+                    f"a line amount has more decimal places than {self.currency} allows"
+                )
+        return self
 
 
 class ReconLineResponse(BaseModel):
