@@ -16,8 +16,9 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.discount import DiscountOffer
+from app.models.discount import OFFER_SCOPE_VENDOR, DiscountOffer
 from app.models.invoice import Invoice
+from app.models.invoice_status import OPEN_AP_STATUSES
 from app.models.organization import Organization
 from app.models.payment import Payment
 from app.models.vendor import Vendor
@@ -28,6 +29,8 @@ from app.services.discount_auto_trigger import (
     settled_invoice_status,
 )
 from app.services.discount_optimizer import OfferOpportunity
+from app.services.payment_runs import payable_currency_code
+from app.tenant import apply_entity_scope
 from app.utils.currency_code import iso_currency_or_none
 
 logger = logging.getLogger(__name__)
@@ -52,6 +55,46 @@ async def name_maps(
         )
         imap = {iid: (num, vname) for iid, num, vname in rows.all()}
     return vmap, imap
+
+
+async def vendor_open_currencies(
+    db: AsyncSession, vendor_id: uuid.UUID, entity_id: uuid.UUID | None
+) -> set[str | None]:
+    """The currencies of a vendor's open invoices in one entity, each as a run
+    may pay it (``payable_currency_code``; ``None`` for a missing or malformed
+    code). Empty when the vendor has no open invoice there."""
+    rows = await db.execute(
+        apply_entity_scope(
+            select(Invoice.currency)
+            .where(Invoice.vendor_id == vendor_id, Invoice.status.in_(OPEN_AP_STATUSES))
+            .distinct(),
+            Invoice,
+            entity_id,
+        )
+    )
+    return {payable_currency_code(cur) for (cur,) in rows.all()}
+
+
+def currency_unproven_against(currency: str | None, open_currencies: set[str | None]) -> bool:
+    """A vendor-wide offer's currency is unproven when its vendor has open
+    invoices and none of them is in it (decisions §831). A vendor with none
+    proves nothing either way, so its offer is not flagged — the same predicate
+    ``POST /offers`` refuses a named currency by."""
+    if not open_currencies:
+        return False
+    code = payable_currency_code(currency)
+    return code is None or code not in open_currencies
+
+
+async def vendor_offer_currency_unproven(db: AsyncSession, offer: DiscountOffer) -> bool:
+    """Read-time flag for a vendor-wide offer whose currency none of its
+    vendor's open invoices (in the offer's entity) is in — chiefly offers made
+    before §656, which took the organisation's currency. Never written to the
+    row: the vendor's open invoices change, and the flag follows them."""
+    if offer.scope != OFFER_SCOPE_VENDOR or offer.vendor_id is None:
+        return False
+    open_currencies = await vendor_open_currencies(db, offer.vendor_id, offer.entity_id)
+    return currency_unproven_against(offer.currency, open_currencies)
 
 
 async def build_opportunity(
@@ -100,6 +143,10 @@ async def build_opportunity(
         # offer keeps its (currency-free) ROI but joins no total and is never
         # spent against a cash budget (decisions §473).
         currency=iso_currency_or_none(offer.currency),
+        # A vendor-wide offer whose currency its vendor's open invoices do not
+        # prove (§831): `optimize` reads it as unconvertible, so it joins no
+        # total and no cash budget, while its row keeps the code it states.
+        currency_unproven=await vendor_offer_currency_unproven(db, offer),
         tier_days=int(tier["days"]),
         discount_percent=offers_svc.tier_percent(tier),
         pay_by=pay_by,

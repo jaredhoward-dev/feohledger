@@ -281,7 +281,28 @@ front of them is the review it asks for.
 `POST /{id}/create-po` spins a `PurchaseOrder` out of a contract, auto-populated
 from its terms: vendor, line items, and total are copied from the contract.
 `po_number` defaults to `PO-<contract_number>-<short>`; `total` defaults to the
-sum of the contract's line-item totals, falling back to `total_value`. Only
+sum of the lines the PO carries, falling back to `total_value`.
+
+**Which lines the PO carries** (`docs/decisions.md` §831). A PO's lines never
+state more than the PO:
+
+- No `total` and no `line_item_ids`: every contract line, and the total is
+  their sum (the behaviour before §831).
+- `line_item_ids` (the contract's own line ids): only those lines, copied
+  whole (quantity, unit price, total, item code as SKU). With no `total` the
+  PO is their sum.
+- A stated `total` with no `line_item_ids`: **no lines**. A total the caller
+  typed is not the contract's lines; copying all of them put lines summing past
+  the PO's own total onto it.
+- Named lines summing past the stated `total` are `422
+  contract_po_lines_exceed_total` (`params`: `lines_total`, `total` as exact
+  strings, `currency`); equal is accepted. A named id that is not one of this
+  contract's lines, or one named twice, is `422 contract_po_line_unknown`
+  (`params.line_item_id`). Nothing is created on either.
+
+The web form's total field is the stated `total`, and it sends no
+`line_item_ids`, so a typed total makes a PO with no lines (the sub-form says
+so); an empty total keeps every line. Only
 `draft` / `active` contracts can spawn a PO (`409` otherwise). The PO inherits
 the contract's `entity_id` and its `currency` — the line items and
 `total_value` the PO's figures come from are denominated in it, and the response
@@ -400,7 +421,7 @@ endpoints):
 | `contract.document_uploaded` | `POST /{id}/upload` |
 | `contract.active` / `contract.terminated` / `contract.cancelled` | lifecycle endpoints |
 | `contract.renewed` | `POST /{id}/renew` |
-| `contract.po_created` | `POST /{id}/create-po` (`details` carries the new `po_id` / `po_number`) |
+| `contract.po_created` | `POST /{id}/create-po` (`details` carries the new `po_id` / `po_number` and `line_count`, the lines copied) |
 | `invoice.contract_linked` / `invoice.contract_unlinked` | invoice link/unlink |
 
 Audit `details` never carry PII / banking data.

@@ -76,6 +76,8 @@ from app.services.contract_controls import (
     contract_edit_figures_refusal,
     contract_figures_locked_refusal,
     contract_po_cap_refusal,
+    contract_po_line_unknown_refusal,
+    contract_po_lines_refusal,
     contract_po_number_refusal,
     contract_po_request_key_refusal,
     contract_renew_refusal,
@@ -984,7 +986,12 @@ async def create_po_from_contract(
 
     Vendor, line items, and total are copied from the contract. ``po_number``
     defaults to ``PO-<contract_number>-<short>`` and ``total`` to the sum of
-    the contract's line-item totals (falling back to ``total_value``). Only
+    the lines the PO carries (falling back to ``total_value``). The lines are
+    the ones ``line_item_ids`` names, else every contract line — unless the
+    body states ``total``, when an unnamed set is none (decisions §831). A
+    named line not on this contract (or named twice) is 422
+    ``contract_po_line_unknown``; named lines summing past the total are 422
+    ``contract_po_lines_exceed_total``. Only
     draft / active contracts can spawn a PO. The PO names the contract
     (``contract_id``, migration 0162).
 
@@ -1006,13 +1013,34 @@ async def create_po_from_contract(
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
     contract = await _get_contract_or_404(db, contract_id, for_update=True)
 
-    line_total = sum((li.total or Decimal(0)) for li in contract.line_items)
+    # The lines the PO carries (decisions §831): the ones the caller names;
+    # with none named, every contract line when the total is derived from
+    # them, and none when the caller states the total — a stated total is
+    # not the contract's lines, and a PO's lines never state more than it.
+    if body.line_item_ids is not None:
+        by_id = {li.id: li for li in contract.line_items}
+        chosen = []
+        for line_id in body.line_item_ids:
+            line = by_id.pop(line_id, None)
+            if line is None:
+                raise contract_po_line_unknown_refusal(line_id).http()
+            chosen.append(line)
+    elif body.total is None:
+        chosen = list(contract.line_items)
+    else:
+        chosen = []
+    line_total = sum((li.total or Decimal(0)) for li in chosen)
     if body.total is not None:
         total = body.total
     elif line_total > 0:
         total = line_total
     else:
         total = contract.total_value or Decimal(0)
+    _raise_if(
+        contract_po_lines_refusal(
+            lines_total=line_total, total=total, currency=po_currency_code(contract.currency)
+        )
+    )
     explicit_number = (body.po_number or "").strip() or None
 
     request_key = (idempotency_key or "").strip() or None
@@ -1083,7 +1111,7 @@ async def create_po_from_contract(
         contract_id=contract.id,
         contract_request_key=request_key,
     )
-    for li in sorted(contract.line_items, key=lambda x: x.line_number or 0):
+    for li in sorted(chosen, key=lambda x: x.line_number or 0):
         po.line_items.append(
             POLineItem(
                 description=li.description,
@@ -1106,7 +1134,7 @@ async def create_po_from_contract(
         action="contract.po_created",
         entity_type="contract",
         entity_id=contract.id,
-        details={"po_id": str(po.id), "po_number": po_number},
+        details={"po_id": str(po.id), "po_number": po_number, "line_count": len(chosen)},
     )
     await db.commit()
 

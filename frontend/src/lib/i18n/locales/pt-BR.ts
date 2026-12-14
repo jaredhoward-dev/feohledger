@@ -2000,6 +2000,7 @@ export const messages = {
 	'contracts.modal.createPo.poNumber': 'Número do pedido',
 	'contracts.modal.createPo.poNumberPlaceholder': 'Automático se em branco',
 	'contracts.modal.createPo.total': 'Total',
+	'contracts.modal.createPo.totalNoLines': 'Um total digitado cria um pedido de compra sem as linhas do contrato. Deixe-o vazio para copiar todas as linhas.',
 	'contracts.modal.createPo.cancel': 'Cancelar',
 	'contracts.modal.createPo.creating': 'Criando…',
 	'contracts.modal.createPo.confirm': 'Criar pedido',

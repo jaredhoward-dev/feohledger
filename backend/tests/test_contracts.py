@@ -872,6 +872,113 @@ async def test_create_po_from_contract_is_denominated_in_the_contracts_currency(
     assert stored.currency == "GBP"
 
 
+_TWO_LINES = [
+    {"description": "Licenses", "quantity": "10", "unit_price": "100.00", "total": "1000.00"},
+    {"description": "Onboarding", "quantity": "1", "unit_price": "2500.00", "total": "2500.00"},
+]
+
+
+async def _contract_line_ids(c, contract_id: str) -> dict[str, str]:
+    body = (await c.get(f"/api/contracts/{contract_id}")).json()
+    return {li["description"]: li["id"] for li in body["line_items"]}
+
+
+async def test_create_po_with_a_stated_total_copies_no_lines(realdb):
+    """A total the caller states is not the contract's lines: copying every
+    line put 3,500 of lines on a 500 PO (decisions §831). With none named the
+    PO carries none."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = (await _create_contract(c, vendor_id, line_items=_TWO_LINES)).json()["id"]
+        await c.post(f"/api/contracts/{cid}/activate")
+        resp = await c.post(f"/api/contracts/{cid}/create-po", json={"total": "500.00"})
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["total"] == 500.0
+    assert resp.json()["line_items"] == []
+
+
+async def test_create_po_takes_only_the_named_lines(realdb):
+    """Named lines are copied whole, and only they; with no stated total the PO
+    is their sum."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = (await _create_contract(c, vendor_id, line_items=_TWO_LINES)).json()["id"]
+        await c.post(f"/api/contracts/{cid}/activate")
+        ids = await _contract_line_ids(c, cid)
+
+        stated = await c.post(
+            f"/api/contracts/{cid}/create-po",
+            json={"total": "1200.00", "line_item_ids": [ids["Licenses"]]},
+        )
+        derived = await c.post(
+            f"/api/contracts/{cid}/create-po", json={"line_item_ids": [ids["Onboarding"]]}
+        )
+    assert stated.status_code == 201, stated.text
+    assert stated.json()["total"] == 1200.0
+    assert [li["description"] for li in stated.json()["line_items"]] == ["Licenses"]
+    assert stated.json()["line_items"][0]["total"] == 1000.0
+    assert derived.status_code == 201, derived.text
+    assert derived.json()["total"] == 2500.0
+    assert [li["description"] for li in derived.json()["line_items"]] == ["Onboarding"]
+
+
+async def test_create_po_refuses_named_lines_past_its_total(realdb):
+    """A PO's lines never state more than the PO: named lines summing past the
+    stated total are a coded 422 naming both figures, and nothing is made."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = (await _create_contract(c, vendor_id, line_items=_TWO_LINES)).json()["id"]
+        await c.post(f"/api/contracts/{cid}/activate")
+        ids = await _contract_line_ids(c, cid)
+        resp = await c.post(
+            f"/api/contracts/{cid}/create-po",
+            json={"total": "3499.99", "line_item_ids": list(ids.values())},
+        )
+        exact = await c.post(
+            f"/api/contracts/{cid}/create-po",
+            json={"total": "3500.00", "line_item_ids": list(ids.values())},
+        )
+    assert resp.status_code == 422, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "contract_po_lines_exceed_total"
+    assert detail["params"] == {"lines_total": "3500.00", "total": "3499.99", "currency": "USD"}
+    assert exact.status_code == 201, exact.text
+    assert len(exact.json()["line_items"]) == 2
+    assert len(await _pos_of(mk, cid)) == 1
+
+
+async def test_create_po_refuses_a_line_that_is_not_the_contracts(realdb):
+    """Another contract's line, an unknown id, or one line named twice is a
+    coded 422 — never silently dropped or copied twice."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = (await _create_contract(c, vendor_id, line_items=_TWO_LINES)).json()["id"]
+        other = (
+            await _create_contract(
+                c, vendor_id, contract_number="MSA-OTHER", line_items=_TWO_LINES[:1]
+            )
+        ).json()["id"]
+        await c.post(f"/api/contracts/{cid}/activate")
+        ids = await _contract_line_ids(c, cid)
+        foreign = (await _contract_line_ids(c, other))["Licenses"]
+        for named in ([foreign], [str(uuid.uuid4())], [ids["Licenses"], ids["Licenses"]]):
+            r = await c.post(
+                f"/api/contracts/{cid}/create-po",
+                json={"total": "5000.00", "line_item_ids": named},
+            )
+            assert r.status_code == 422, (named, r.text)
+            assert r.json()["detail"]["code"] == "contract_po_line_unknown"
+    assert await _pos_of(mk, cid) == []
+
+
 async def test_renewal_alert_sweep(realdb):
     from datetime import date, timedelta
 

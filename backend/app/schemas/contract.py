@@ -143,6 +143,13 @@ class ContractCreatePORequest(BaseModel):
     contract number, ``total`` from the contract's line-item totals (falling
     back to ``total_value``)."""
 
+    # The contract lines the PO carries, whole (quantity, price and total as
+    # the contract states them); with no ``total`` the PO is their sum.
+    # Omitted: with no ``total`` every line is copied; with a ``total`` none
+    # is, since a stated total is not the contract's lines (decisions §831).
+    # Named lines may not sum past the PO's total (422
+    # ``contract_po_lines_exceed_total``).
+    line_item_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     po_number: str | None = Field(default=None, max_length=100)
     total: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
 

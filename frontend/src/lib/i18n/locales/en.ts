@@ -2144,6 +2144,7 @@ export const en = {
 	'contracts.modal.createPo.poNumber': 'PO Number',
 	'contracts.modal.createPo.poNumberPlaceholder': 'Auto if blank',
 	'contracts.modal.createPo.total': 'Total',
+	'contracts.modal.createPo.totalNoLines': 'A total you type makes a purchase order without the contract\'s lines. Leave it empty to copy every line.',
 	'contracts.modal.createPo.cancel': 'Cancel',
 	'contracts.modal.createPo.creating': 'Creating…',
 	'contracts.modal.createPo.confirm': 'Create PO',
