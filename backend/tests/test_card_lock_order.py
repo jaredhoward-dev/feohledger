@@ -302,10 +302,15 @@ def test_the_card_webhook_takes_its_locks_through_the_one_order():
     from app.services import card_transaction_memory, payment_settlement_record
     from app.services.erp_status_sync import open_erp_reconciliation_exception
 
-    src = inspect.getsource(cards.card_webhook)
+    # Both routes (the per-tenant one and the deprecated scan, decisions §830)
+    # apply a delivery through `_apply_card_delivery`, which holds the lock.
+    src = inspect.getsource(cards._apply_card_delivery)
     assert "lock_card_in_order(db, card_id)" in src
     held = [
         cards.card_webhook,
+        cards.card_webhook_for_tenant,
+        cards._read_card_delivery,
+        cards._apply_card_delivery,
         cards._record_further_clearing,
         cards._record_settlement_after_cancel,
         cards._record_settlement_refusal,

@@ -112,6 +112,24 @@ WEBHOOKS: dict[str, Webhook] = {
             "test_a_replayed_settlement_event_does_not_re_rebate_or_re_stamp",
         ),
     ),
+    "/api/cards/webhook/{tenant_slug}/{provider}": Webhook(
+        scheme=(
+            "as the legacy card route (decisions §555), against the URL tenant's sealed "
+            "card key only: no other tenant is opened (decisions §830)"
+        ),
+        reject=_SILENT,
+        decision=_SILENT,
+        signs_timestamp=True,  # Lithic does; Nium documents no signature at all
+        dedup=(
+            "<provider>:<org id>:<webhook-id (Lithic) | x-request-id (Nium) | body event_id (mock)>"
+        ),
+        depth=(
+            "test_card_webhook_per_tenant.py::"
+            "test_per_tenant_url_applies_a_valid_delivery_opening_only_that_tenant",
+            "test_card_webhook_per_tenant.py::"
+            "test_per_tenant_url_unknown_slug_and_forgery_are_the_same_silent_204",
+        ),
+    ),
     "/api/payments/webhook/{tenant_slug}/{provider}": Webhook(
         scheme="the rail adapter's own scheme (parse_webhook), the URL tenant's sealed key",
         reject=_SILENT,

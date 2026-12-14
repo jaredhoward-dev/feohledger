@@ -440,8 +440,16 @@ ALTERNATE_AUTH: dict[tuple[str, str], AlternateGate] = {
         "Per-tenant card webhook secret, checked the way each provider really "
         "authenticates (Lithic Standard-Webhooks HMAC + timestamp window, Nium "
         "x-partner-key, mock hex HMAC; decisions §555), then Redis dedupe on the "
-        "provider's delivery id.",
-        symbols=("_card_webhook_verified", "is_event_already_processed"),
+        "provider's delivery id. Deprecated (decisions §830); verified through "
+        "`_apply_card_delivery`, as the per-tenant route is.",
+        symbols=("_apply_card_delivery",),
+    ),
+    ("POST", "/cards/webhook/{tenant_slug}/{provider}"): AlternateGate(
+        "The per-tenant card URL (decisions §830): the path's tenant's own card "
+        "webhook secret, checked as the legacy route checks it (decisions §555), "
+        "then Redis dedupe on the provider's delivery id, both inside "
+        "`_apply_card_delivery` (test_card_webhook_delivery_helper_names_its_gates).",
+        symbols=("_apply_card_delivery",),
     ),
     ("POST", "/payments/webhook/{tenant_slug}/{provider}"): AlternateGate(
         "The adapter's parse_webhook verifies the processor HMAC (and `mock` is "
@@ -795,6 +803,17 @@ def test_alternate_auth_routes_carry_their_declared_gate():
                     f"this route's only gate is: {gate.why}"
                 )
     assert not failures, "Alternate-auth gate regressions:\n  " + "\n  ".join(failures)
+
+
+def test_card_webhook_delivery_helper_names_its_gates():
+    """Both card webhook routes (decisions §830) verify and dedupe inside
+    `_apply_card_delivery`, so the gate the route table pins by name lives
+    there: the provider's own signature check and the event-id dedupe."""
+    from app.api import cards
+
+    names = _referenced_names(cards._apply_card_delivery)
+    assert "_card_webhook_verified" in names
+    assert "is_event_already_processed" in names
 
 
 # ---------- require_roles unit tests ----------------------------------------

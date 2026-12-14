@@ -25,7 +25,7 @@ Authorization: Bearer <jwt_token>
 - `/api/auth/sso/*` — OIDC handshake
 - `/api/scim/v2/*` — uses per-tenant SCIM bearer (validated inside the handler)
 - `/api/signup/*`, `/api/workspace-lookup`, `/api/public-config`, `/api/public/mobile/android-latest`, `/api/health` — public (`/api/workspace-lookup` is captcha'd and rate-limited per IP and per address, and answers every address alike; decisions §518; `/api/public/mobile/android-latest` is rate-limited per IP and serves the website APK's release manifest the server read from GitHub, decisions §708)
-- `/api/cards/webhook/{provider}`, `/api/erp/webhook/{erp_type}` — provider-signed webhooks
+- `/api/cards/webhook/{tenant_slug}/{provider}` (the deprecated `/api/cards/webhook/{provider}` too), `/api/erp/webhook/{erp_type}` — provider-signed webhooks
 
 ### Tenant Routing
 
@@ -412,7 +412,8 @@ All card endpoints require `admin/manager/cfo` (except the webhook).
 | `GET`  | `/api/cards/{id}/details`     | Card details (includes PAN — Lithic/Nium fetched on demand) |
 | `POST` | `/api/cards/{id}/cancel`      | Cancel an unspent card no live payment names (`payment.void`; coded 409 `card_cancel_*` otherwise) |
 | `GET`  | `/api/cards/rebates`          | List rebate rows, paginated (`page`/`page_size`, optional `period`). Each row states the `currency` of the card that earned it; `total` is the row count and `total_amount` the whole-set money sum in the org's reporting currency |
-| `POST` | `/api/cards/webhook/{provider}` | (provider-signed) — Lithic/Nium event webhook |
+| `POST` | `/api/cards/webhook/{tenant_slug}/{provider}` | (provider-signed) — Lithic/Nium event webhook, the URL each tenant registers (decisions §830) |
+| `POST` | `/api/cards/webhook/{provider}` | (provider-signed) — deprecated: scans every tenant; kept for tenants still registered here |
 
 ## Exceptions
 
