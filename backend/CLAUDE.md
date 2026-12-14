@@ -495,6 +495,25 @@ its seatbelt is derived from `DEFAULT_PLAN_CATALOG` so a free-form WHERE can't
 empty the catalogue every entitlement lookup reads. Guarded by
 `tests/test_realdb_harness.py`.
 
+**A realdb test that leaves a control-plane account behind fails at its own
+teardown** (`docs/decisions.md` §828). Accounts live in the slot's control-plane
+database, which no per-test reset empties, so a minted account outlives its test:
+it holds its address against the unique email index and shows on every later
+roster (`test_forgot_reset_password` once broke a later file that way). After
+every fixture of a realdb test has torn down, the `pytest_runtest_teardown` hook
+in `tests/conftest.py` runs one query (`_control_account_leaks`) for any `users`
+row that is not a seeded harness account, any `memberships` row other than a
+seeded account's own-workspace membership, and any `membership_invitations` row,
+and fails that test naming them. It is a hook, not a step in `realdb`'s
+teardown, because a file's cleanup fixture that does not request `realdb` (an
+autouse one) tears down after it. Each row is reported once per process, so a
+leak fails one test, not every later one. The harness deliberately does not
+purge what it finds (an account has rows in a dozen control tables, and a purge
+would hide the test that forgot): **delete what a test mints, in a `finally` or
+its fixture's teardown.** Each CI shard and each xdist worker is its own process
+with its own slot, so the check needs no coordination across them. Guarded by
+`tests/test_realdb_harness.py`.
+
 **The harness's orgs hold no subscription, which reads exactly like `free`.** A
 test of a plan-gated surface (`docs/decisions.md` §258) arranges its own plan —
 `await realdb.subscribe("a", "scale")`, or `@pytest.mark.plan("scale")` on the
