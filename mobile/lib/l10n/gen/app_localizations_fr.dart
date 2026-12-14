@@ -3851,6 +3851,17 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionBillingDriftFindings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count constats de dérive de facturation',
+      one: '$count constat de dérive de facturation',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String exceptionDescriptionErpPaidUnrecordedBlockingException(String erp) {
     return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : une autre exception sur cette facture bloque le paiement. Résolvez cette exception et FeohLedger enregistrera le paiement automatiquement.';
   }

@@ -3818,6 +3818,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionBillingDriftFindings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count billing-drift findings',
+      one: '$count billing-drift finding',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String exceptionDescriptionErpPaidUnrecordedBlockingException(String erp) {
     return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.';
   }

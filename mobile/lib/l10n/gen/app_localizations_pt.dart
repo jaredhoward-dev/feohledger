@@ -3843,6 +3843,17 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionBillingDriftFindings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count constatações de desvio de cobrança',
+      one: '$count constatação de desvio de cobrança',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String exceptionDescriptionErpPaidUnrecordedBlockingException(String erp) {
     return '$erp informa esta fatura como paga, mas o FeohLedger não conseguiu registrar esse pagamento: outra exceção nesta fatura está bloqueando o pagamento. Resolva essa exceção e o FeohLedger registrará o pagamento automaticamente.';
   }
@@ -9791,6 +9802,17 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
       locale: localeName,
       other: '$count constatações de conformidade contratual',
       one: '$count constatação de conformidade contratual',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String exceptionDescriptionBillingDriftFindings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count constatações de desvio de cobrança',
+      one: '$count constatação de desvio de cobrança',
     );
     return '$_temp0';
   }
