@@ -2145,7 +2145,8 @@ export const messages = {
 	'admin.privacy.deferred.next.openPaymentRuns': "Terminez ou annulez le lot. Un lot en échec ou payé en partie ne peut pas être annulé aujourd’hui : une autre personne le relance jusqu’à ce qu’il aboutisse et, d’ici là, aucun administrateur ne peut lever ce blocage.",
 	'admin.privacy.deferred.next.openExpenses': "Approuvez-les ou rejetez-les.",
 	'admin.privacy.deferred.next.openRequisitions': "Approuvez-les, convertissez-les ou annulez-les.",
-	'admin.privacy.deferred.next.openVendorReviews': "Une autre personne approuve ou rejette la modification, statue sur le contrôle ou désactive l’accès au portail que cette personne a créé.",
+	'admin.privacy.deferred.next.openVendorReviews': "Une autre personne statue sur le contrôle ou lève le blocage, ou désactive l’accès au portail que cette personne a créé.",
+	'admin.privacy.deferred.next.openVendorChanges': "Une autre personne approuve ou rejette la modification.",
 	'admin.privacy.deferred.next.recurringTemplates': "Terminez ou supprimez le modèle. Une autre personne peut le recréer.",
 	'admin.privacy.deferred.next.openIntakeRequests': "Convertissez, annulez ou supprimez la requête.",
 } satisfies SettingsMessages;

@@ -2229,7 +2229,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
-	it('links the kinds a list can show to that list, filtered to the person (decisions §819, §820)', () => {
+	it('links the kinds a list can show to that list, filtered to the person (decisions §819, §820, §827)', () => {
 		const uid = '7d4c2e1a-0000-4000-8000-000000000001';
 		const every = Object.fromEntries(OPEN_RECORD_KINDS.map((kind, i) => [kind, i + 1]));
 		for (const [locale, messages] of LOCALES) {
@@ -2241,6 +2241,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				'workflow_approver',
 				'open_payment_runs',
 				'open_requisitions',
+				'open_vendor_changes',
 				'recurring_templates',
 				'open_intake_requests'
 			]);
@@ -2250,6 +2251,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				`/workflows?held_by=${uid}`,
 				`/payments?tab=runs&held_by=${uid}`,
 				`/requisitions?held_by=${uid}`,
+				`/vendors/change-requests?held_by=${uid}`,
 				`/recurring?held_by=${uid}`,
 				`/intake?held_by=${uid}`
 			]);

@@ -36,6 +36,7 @@
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import FilterChips from '#lib/components/ui/FilterChips.svelte';
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import RowLink from '#lib/components/ui/RowLink.svelte';
@@ -75,6 +76,10 @@
 	const STATUS_KEYS = ['all', 'pending', 'approved', 'rejected'];
 	const initialStatus = page.url.searchParams.get('status') ?? '';
 	let statusFilter = $state(STATUS_KEYS.includes(initialStatus) ? initialStatus : 'pending');
+	// `?held_by=<user id>`: the pending changes holding that person's delete or
+	// erasure, from the refusal's "show these" link (decisions §827). The server
+	// resolves the set with the pass that counted it; the chip clears it.
+	let heldBy = $state(page.url.searchParams.get('held_by') ?? '');
 
 	/** Writes the filter into the URL. A writer only: every read is untracked so
 	 *  the filter `$effect` that calls it never depends on the URL it replaces. */
@@ -83,6 +88,8 @@
 			const url = new URL(page.url.href);
 			if (statusFilter !== 'pending') url.searchParams.set('status', statusFilter);
 			else url.searchParams.delete('status');
+			if (heldBy) url.searchParams.set('held_by', heldBy);
+			else url.searchParams.delete('held_by');
 			if (url.search !== page.url.search) replaceState(`${url.pathname}${url.search}`, {});
 		});
 	}
@@ -232,8 +239,10 @@
 		if (countsUnavailable) return;
 		const token = countsSequence.start();
 		try {
+			// The chips tally the same narrowed set the table shows.
+			const query = heldBy ? `?${new URLSearchParams({ held_by: heldBy })}` : '';
 			const res = await api.get<VendorChangeRequestCounts>(
-				'/api/vendors/change-requests/counts'
+				`/api/vendors/change-requests/counts${query}`
 			);
 			if (!countsSequence.canCommit(token)) return;
 			counts = res;
@@ -262,6 +271,7 @@
 				page: String(nextPage),
 				page_size: String(PAGE_SIZE)
 			});
+			if (heldBy) params.set('held_by', heldBy);
 			const res = await api.get<VendorChangeRequestPage>(
 				`/api/vendors/change-requests?${params}`
 			);
@@ -311,6 +321,7 @@
 	// a redirected clerk never issues a request that would 403.
 	$effect(() => {
 		statusFilter;
+		heldBy;
 		if (!allowed) return;
 		syncUrl();
 		// `.catch` on both: neither is awaited here, and each already renders its
@@ -472,6 +483,13 @@
 
 	<div class="filter-row">
 		<FilterChips chips={STATUS_CHIPS} bind:active={statusFilter} />
+		{#if heldBy}
+			<RemovableFilterChip
+				label={m('vendors.changeRequests.filter.heldBy')}
+				onclear={() => (heldBy = '')}
+				testId="held-by-filter"
+			/>
+		{/if}
 	</div>
 
 	{#if errored && items.length === 0}

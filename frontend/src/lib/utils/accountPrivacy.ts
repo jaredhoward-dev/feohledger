@@ -24,6 +24,7 @@ export const OPEN_RECORD_KINDS = [
 	'open_payment_runs',
 	'open_expenses',
 	'open_requisitions',
+	'open_vendor_changes',
 	'open_vendor_reviews',
 	'recurring_templates',
 	'open_intake_requests'

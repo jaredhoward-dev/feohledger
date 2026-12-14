@@ -1538,6 +1538,7 @@ export const messages = {
 	'vendors.changeRequests.noPermissionNote':
 		'Vous pouvez consulter cette file, mais valider une modification nécessite l’autorisation « Valider les changements bancaires / fiscaux fournisseurs ».',
 	'vendors.changeRequests.status.pending': 'En attente',
+	'vendors.changeRequests.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'vendors.changeRequests.status.approved': 'Validée',
 	'vendors.changeRequests.status.rejected': 'Refusée',
 	'vendors.changeRequests.type.bankDetails': 'Coordonnées bancaires',

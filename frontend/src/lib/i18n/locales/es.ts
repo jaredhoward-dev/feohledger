@@ -1537,6 +1537,7 @@ export const messages = {
 	'vendors.changeRequests.noPermissionNote':
 		'Puedes revisar esta cola, pero aprobar un cambio requiere el permiso «Aprobar cambios bancarios / fiscales de proveedores».',
 	'vendors.changeRequests.status.pending': 'Pendiente',
+	'vendors.changeRequests.filter.heldBy': 'Retienen la eliminación de una persona',
 	'vendors.changeRequests.status.approved': 'Aprobado',
 	'vendors.changeRequests.status.rejected': 'Rechazado',
 	'vendors.changeRequests.type.bankDetails': 'Datos bancarios',

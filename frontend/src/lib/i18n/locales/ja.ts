@@ -1524,6 +1524,7 @@ export const messages = {
 	'vendors.changeRequests.noPermissionNote':
 		'このキューの閲覧は可能ですが、変更を承認するには「取引先の銀行・税務情報の変更を承認」権限が必要です。',
 	'vendors.changeRequests.status.pending': '承認待ち',
+	'vendors.changeRequests.filter.heldBy': 'ユーザー削除を保留中',
 	'vendors.changeRequests.status.approved': '承認済み',
 	'vendors.changeRequests.status.rejected': '却下',
 	'vendors.changeRequests.type.bankDetails': '銀行情報',

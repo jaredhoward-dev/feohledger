@@ -414,6 +414,7 @@ const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
 	open_payment_runs: 'refusal.openRecords.openPaymentRuns',
 	open_expenses: 'refusal.openRecords.openExpenses',
 	open_requisitions: 'refusal.openRecords.openRequisitions',
+	open_vendor_changes: 'refusal.openRecords.openVendorChanges',
 	open_vendor_reviews: 'refusal.openRecords.openVendorReviews',
 	recurring_templates: 'refusal.openRecords.recurringTemplates',
 	open_intake_requests: 'refusal.openRecords.openIntakeRequests'
@@ -425,7 +426,7 @@ export function openRecordParts(holds: unknown, t: Translate): string[] {
 }
 
 /** The kinds a list page can show for one person, and its label: the
- *  refusal's "show these" link (decisions §819, §820). The page's filter is
+ *  refusal's "show these" link (decisions §819, §820, §827). The page's filter is
  *  resolved by the same server pass that counted the kind, so the list is
  *  exactly the records counted. A kind not here is stated, not linked. */
 const OPEN_RECORD_LISTS: Partial<
@@ -445,6 +446,11 @@ const OPEN_RECORD_LISTS: Partial<
 	},
 	workflow_approver: { path: '/workflows', label: 'refusal.openRecords.showWorkflows' },
 	open_requisitions: { path: '/requisitions', label: 'refusal.openRecords.showRequisitions' },
+	// Pending is the queue's default chip, and only pending changes hold.
+	open_vendor_changes: {
+		path: '/vendors/change-requests',
+		label: 'refusal.openRecords.showVendorChanges'
+	},
 	recurring_templates: { path: '/recurring', label: 'refusal.openRecords.showRecurringTemplates' },
 	open_intake_requests: { path: '/intake', label: 'refusal.openRecords.showIntakeRequests' }
 };
