@@ -92,6 +92,23 @@ async def _refresh(mk, invoice_id, settings=_ONLY_DRIFT) -> list[dict]:
     return [w for w in warnings if w["type"] == "billing_drift"]
 
 
+async def _exceptions(mk, invoice_id) -> list:
+    from app.models.exception import Exception as APException
+
+    async with mk() as s:
+        return list(
+            (
+                await s.execute(
+                    select(APException)
+                    .where(APException.invoice_id == invoice_id)
+                    .order_by(APException.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
 async def _history(mk, org_id, vendor_id, n=3, fee="10.00"):
     for month in ("Jan", "Feb", "Mar", "Apr", "May", "Jun")[:n]:
         await _invoice(
@@ -135,16 +152,19 @@ async def test_new_fee_line_and_fee_increase_are_flagged(realdb):
         "currency": "USD",
     }
 
-    # Warning only: no exception-queue row is raised for either.
-    from app.models.exception import Exception as APException
-
-    async with mk() as s:
-        rows = (
-            (await s.execute(select(APException).where(APException.invoice_id == inv_id)))
-            .scalars()
-            .all()
-        )
-    assert rows == []
+    # Both are queued in ONE non-blocking `billing_drift` row (decisions §833),
+    # stating each finding in its own warning wording.
+    rows = await _exceptions(mk, inv_id)
+    assert [(r.exception_type, r.status, r.severity) for r in rows] == [
+        ("billing_drift", "open", "warning")
+    ]
+    assert rows[0].description_code == "exception.billing_drift_findings"
+    assert rows[0].description_params["count"] == 2
+    assert {f["code"] for f in rows[0].description_params["findings"]} == {
+        "new_charge_line",
+        "fee_increase",
+    }
+    assert rows[0].finding_fingerprint
 
 
 @pytest.mark.asyncio
@@ -280,3 +300,126 @@ async def test_a_failed_read_is_rolled_back_to_its_savepoint(realdb, monkeypatch
     assert any(
         re.fullmatch(r"billing-drift check failed for invoice; skipped \(\w+\)", m) for m in logged
     ), logged
+
+
+# ---- the `billing_drift` queue row (decisions §833) -------------------------
+
+
+async def _drifting_invoice(mk, org_id) -> uuid.UUID:
+    vendor_id = await _vendor(mk, org_id)
+    await _history(mk, org_id, vendor_id)
+    return await _invoice(
+        mk,
+        org_id,
+        vendor_id,
+        [("Fuel cards - Jul 2026", "1000.00"), ("Admin Fee", "12.50")],
+        status=InvoiceStatus.ready_for_review,
+    )
+
+
+@pytest.mark.asyncio
+async def test_drift_row_is_raised_once_across_reruns(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+
+    for _ in range(3):
+        assert {w["code"] for w in await _refresh(mk, inv_id)} == {"fee_increase"}
+
+    rows = await _exceptions(mk, inv_id)
+    assert [(r.exception_type, r.status) for r in rows] == [("billing_drift", "open")]
+    # A lone finding is stated as itself, no frame.
+    assert rows[0].description_code == "fee_increase"
+
+
+@pytest.mark.asyncio
+async def test_info_only_drift_opens_no_row(realdb):
+    """A new line that is not a fee is `info`: it routes nothing (§686), so it
+    stays on the invoice and the queue gets nothing to work."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _vendor(mk, org_id)
+    await _history(mk, org_id, vendor_id)
+    inv_id = await _invoice(
+        mk,
+        org_id,
+        vendor_id,
+        [("Fuel cards - Jul 2026", "1000.00"), ("Admin fee", "10.00"), ("Diesel", "80.00")],
+        status=InvoiceStatus.ready_for_review,
+    )
+    drift = await _refresh(mk, inv_id)
+    assert [(w["code"], w["severity"]) for w in drift] == [("new_charge_line", "info")]
+    assert await _exceptions(mk, inv_id) == []
+
+
+@pytest.mark.asyncio
+async def test_drift_row_blocks_neither_payment_run_nor_erp_push(realdb):
+    from app.services.erp_export_gate import erp_export_blocking_exception
+    from app.services.exception_lifecycle import is_payment_blocking
+    from app.services.payment_gates import (
+        ERP_EXPORT_BLOCKING_EXCEPTION_TYPES,
+        PAYMENT_BLOCKING_EXCEPTION_TYPES,
+    )
+    from app.services.payment_runs import blocking_exception_types
+
+    assert "billing_drift" not in PAYMENT_BLOCKING_EXCEPTION_TYPES
+    assert "billing_drift" not in ERP_EXPORT_BLOCKING_EXCEPTION_TYPES
+    assert not is_payment_blocking("billing_drift")
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+    await _refresh(mk, inv_id)
+    assert [r.status for r in await _exceptions(mk, inv_id)] == ["open"]
+
+    async with mk() as s:
+        assert await blocking_exception_types(s, [inv_id]) == {}
+        assert await erp_export_blocking_exception(s, inv_id) is None
+
+
+@pytest.mark.parametrize("action", ["resolve", "dismiss"])
+@pytest.mark.asyncio
+async def test_a_decided_drift_row_stays_decided_until_the_lines_change(realdb, action):
+    from app.services.exception_lifecycle import record_decision
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+    await _refresh(mk, inv_id)
+
+    actor_id = realdb.info(TENANT).users["ap_manager"]
+    async with mk() as s:
+        row = (await _exceptions(mk, inv_id))[0]
+        row = await s.merge(row)
+        inv = await s.get(Invoice, inv_id)
+        status = await record_decision(
+            s,
+            exception=row,
+            action=action,
+            resolution="The vendor's new fee schedule was agreed.",
+            actor_id=actor_id,
+            actor_name="Reviewer",
+            invoice=inv,
+            org_settings={},
+        )
+        await s.commit()
+    assert status == ("resolved" if action == "resolve" else "dismissed")
+
+    # The same facts: the person's verdict holds, nothing re-raises.
+    await _refresh(mk, inv_id)
+    assert [r.status for r in await _exceptions(mk, inv_id)] == [status]
+
+    # The fee changes again: a new finding for a person to judge.
+    async with mk() as s:
+        line = (
+            await s.execute(
+                select(InvoiceLineItem).where(
+                    InvoiceLineItem.invoice_id == inv_id,
+                    InvoiceLineItem.description == "Admin Fee",
+                )
+            )
+        ).scalar_one()
+        line.unit_price = line.total = Decimal("15.00")
+        await s.commit()
+    await _refresh(mk, inv_id)
+    assert [r.status for r in await _exceptions(mk, inv_id)] == [status, "open"]

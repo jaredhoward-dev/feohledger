@@ -5596,6 +5596,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, one {{count} contract-compliance finding} other {{count} contract-compliance findings}}'**
   String exceptionDescriptionContractNoncompliantFindings(int count);
 
+  /// No description provided for @exceptionDescriptionBillingDriftFindings.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} billing-drift finding} other {{count} billing-drift findings}}'**
+  String exceptionDescriptionBillingDriftFindings(int count);
+
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedBlockingException.
   ///
   /// In en, this message translates to:

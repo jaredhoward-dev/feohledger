@@ -799,6 +799,7 @@ export const messages = {
 	'exceptions.description.missingDataAfterExtraction': 'Champs obligatoires manquants après l’extraction',
 	'exceptions.description.priceVarianceFindings': 'Écart de prix par rapport à l’historique du fournisseur sur {count, plural, one {# ligne} other {# lignes}}',
 	'exceptions.description.contractNoncompliantFindings': '{count, plural, one {# constat de conformité au contrat} other {# constats de conformité au contrat}}',
+	'exceptions.description.billingDriftFindings': '{count, plural, one {# constat de dérive de facturation} other {# constats de dérive de facturation}}',
 	'exceptions.description.erpPaidUnrecordedBlockingException': "{erp} indique que cette facture est payée, mais FeohLedger n'a pas pu enregistrer ce paiement : une autre exception sur cette facture bloque le paiement. Résolvez cette exception et FeohLedger enregistrera le paiement automatiquement.",
 	'exceptions.description.erpPaidUnrecordedBlockingExceptionUnnamed': "Votre système comptable indique que cette facture est payée, mais FeohLedger n'a pas pu enregistrer ce paiement : une autre exception sur cette facture bloque le paiement. Résolvez cette exception et FeohLedger enregistrera le paiement automatiquement.",
 	'exceptions.description.erpPaidUnrecordedInRun': "{erp} indique que cette facture est payée, mais FeohLedger n'a pas pu enregistrer ce paiement : la facture figure aussi dans un cycle de paiement FeohLedger, le fournisseur pourrait donc être payé deux fois. Retirez-la du cycle ou annulez le cycle, puis enregistrez le paiement du système comptable depuis cette exception.",
@@ -1796,6 +1797,7 @@ export const messages = {
 	'exceptions.type.paymentComplianceHold': 'Blocage de conformité',
 	'exceptions.type.paymentReconciliation': 'Rapprochement des paiements',
 	'exceptions.type.approvalChainConflict': 'Conflit dans la chaîne d\'approbation',
+	'exceptions.type.billingDrift': 'Dérive de facturation',
 
 	'exceptions.agents.loading': 'Chargement de l’activité des agents…',
 	'exceptions.agents.loadFailed': 'Impossible de charger l’activité des agents',

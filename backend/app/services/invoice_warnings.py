@@ -63,8 +63,9 @@ DEFAULT_FRAUD_RULES: dict = {
     "personal_email_enabled": True,
     "price_variance_enabled": True,  # per-vendor line-item price deviation
     "line_total_mismatch_enabled": True,  # summed line totals vs the header amount
-    # Vendor billing drift (services/billing_drift.py): warning-only, never an
-    # exception row. Thresholds live in `settings.enrichment` beside price variance.
+    # Vendor billing drift (services/billing_drift.py): never a hold; a warning
+    # finding opens a non-blocking `billing_drift` row (§833). Thresholds live
+    # in `settings.enrichment` beside price variance.
     "new_charge_line_enabled": True,  # a line this vendor never billed before
     "fee_increase_enabled": True,  # a fee-like line charged more than last time
     "llm_anomaly_enabled": False,  # opt-in: costs an LLM call per invoice
@@ -88,7 +89,7 @@ DEFAULT_FRAUD_RULES: dict = {
     # business address (not perfect, but good enough as a flag).
     "personal_email_domains": sorted(PUBLIC_MAIL_DOMAINS),
     # Billing drift against the payment record and the contract's terms (#803,
-    # `services/billing_drift_terms.py`). Advisory warnings, never a hold.
+    # `services/billing_drift_terms.py`). Advisory, never a hold (§686, §833).
     "late_fee_on_time_enabled": True,  # late/finance charge after an on-time payment
     "late_fee_grace_days": 0,  # a payment up to N days past due still counts as on time
     "charge_not_in_contract_enabled": True,  # a line the linked contract doesn't list
@@ -769,7 +770,7 @@ async def refresh_warnings(
 
     # Vendor billing drift — a charge line this vendor never billed on an earlier
     # approved invoice, and a fee-like line charged more than last time. Warnings
-    # only: no exception row, nothing blocked (`services/billing_drift.py`), but
+    # and a non-blocking queue row, nothing held (`services/billing_drift.py`), but
     # a `warning` one stops an unattended approval (`po_match_hold_refusal`), so
     # it runs in every status, `new` included: `/complete`'s floor and the
     # extraction auto-approve decide on the refresh of a `new` invoice. No lines,
@@ -786,6 +787,10 @@ async def refresh_warnings(
                 fee_increase_enabled=bool(cfg["fee_increase_enabled"]),
             )
         )
+
+    # The queue's view of billing drift (decisions §833): one non-blocking
+    # `billing_drift` row per invoice for the findings that route it to a person.
+    await _refresh_billing_drift_exception(db, invoice, warnings, org_settings)
 
     # Line-total reconciliation — the summed line items must reconcile with the
     # header money fields under one of the two standard conventions. Runs in
@@ -1189,6 +1194,54 @@ async def _refresh_price_variance(
         )
     except Exception:  # noqa: BLE001 — best-effort; never break the save path
         logger.warning("price-variance check failed for invoice; skipped")
+
+
+#: The warning ``type`` both billing-drift modules write (`billing_drift.py`,
+#: `billing_drift_terms.py`), and the exception type that queues them.
+BILLING_DRIFT_TYPE = "billing_drift"
+
+
+async def _refresh_billing_drift_exception(
+    db: AsyncSession,
+    invoice: Invoice,
+    warnings: list[dict],
+    org_settings: dict | None,
+) -> None:
+    """Raise one ``billing_drift`` exception covering this invoice's
+    warning-severity billing-drift findings (decisions §833).
+
+    The exception is the queue's view of what §686 already does: a warning
+    finding routes the invoice to a person (``po_match_hold_refusal``), and
+    the row lets that person work it from the queue. It is NOT in
+    ``PAYMENT_BLOCKING_EXCEPTION_TYPES`` or ``ERP_EXPORT_BLOCKING_EXCEPTION_TYPES``:
+    a new or higher fee is often legitimate, and nothing is held. An ``info``
+    finding (a new line that is not a fee) stays on the invoice and opens no
+    row, as it routes nothing. One row per invoice, de-duplicated by
+    ``_ensure_exception`` and stamped with :func:`billing_drift_fingerprint`,
+    so a re-run raises nothing new and a person's resolve or dismiss holds
+    until the invoice's lines change.
+
+    Best-effort: a failure is logged (PII-free) and never breaks the save.
+    """
+    findings = [
+        w
+        for w in warnings
+        if w.get("type") == BILLING_DRIFT_TYPE and w.get("severity") == "warning"
+    ]
+    if not findings or invoice.id is None:
+        return
+    try:
+        await _ensure_exception(
+            db,
+            invoice,
+            "billing_drift",
+            "warning",
+            exception_findings("billing_drift_findings", findings),
+            org_settings=org_settings,
+            fingerprint=billing_drift_fingerprint(invoice, await _drift_lines(db, invoice)),
+        )
+    except Exception:  # noqa: BLE001 — best-effort; never break the save path
+        logger.warning("billing-drift exception raise failed for invoice; skipped")
 
 
 async def _refresh_reporting_amount(invoice: Invoice, org_settings: dict | None) -> None:
@@ -2783,6 +2836,33 @@ def contract_fingerprint(invoice: Invoice, findings: list[dict]) -> str:
     )
 
 
+def billing_drift_fingerprint(invoice: Invoice, lines: list[dict]) -> str:
+    """``billing_drift``: this invoice's lines, in line order, with the vendor,
+    entity, currency and contract that pick what they are compared against.
+    Not the history (earlier approved invoices, a payment completing, a
+    contract line added), which moves with no edit to this invoice: the person
+    accepted these charges, as ``price_variance_fingerprint`` reads it."""
+    return _typed_fingerprint(
+        "billing_drift",
+        {
+            "vendor_id": getattr(invoice, "vendor_id", None),
+            "entity_id": getattr(invoice, "entity_id", None),
+            "currency": getattr(invoice, "currency", None),
+            "contract_id": getattr(invoice, "contract_id", None),
+            "lines": [
+                [
+                    ln.get("item_code"),
+                    ln.get("description"),
+                    ln.get("quantity"),
+                    ln.get("unit_price"),
+                    ln.get("total"),
+                ]
+                for ln in lines
+            ],
+        },
+    )
+
+
 def vendor_fingerprint(invoice: Invoice) -> str:
     """``unverified_vendor``: the vendor the invoice is linked to. Re-linking
     it to another unverified vendor re-raises; an amount edit does not."""
@@ -2805,6 +2885,28 @@ async def _line_items_total(db: AsyncSession, invoice: Invoice) -> Decimal | Non
         )
     ).scalar_one_or_none()
     return None if total is None else _dec(total)
+
+
+async def _drift_lines(db: AsyncSession, invoice: Invoice) -> list[dict]:
+    """This invoice's lines as :func:`billing_drift_fingerprint` hashes them,
+    in line order."""
+    from app.models.invoice import InvoiceLineItem
+
+    rows = await db.execute(
+        select(
+            InvoiceLineItem.item_code,
+            InvoiceLineItem.description,
+            InvoiceLineItem.quantity,
+            InvoiceLineItem.unit_price,
+            InvoiceLineItem.total,
+        )
+        .where(InvoiceLineItem.invoice_id == invoice.id)
+        .order_by(
+            InvoiceLineItem.line_number.asc().nulls_last(),
+            InvoiceLineItem.id.asc(),
+        )
+    )
+    return [dict(r._mapping) for r in rows.all()]
 
 
 async def _draft_price_lines(db: AsyncSession, invoice: Invoice) -> list[dict]:
@@ -2868,6 +2970,8 @@ async def current_finding_fingerprint(
         return contract_fingerprint(invoice, await evaluate_contract_compliance(db, invoice))
     if exception_type == "unverified_vendor":
         return vendor_fingerprint(invoice)
+    if exception_type == BILLING_DRIFT_TYPE:
+        return billing_drift_fingerprint(invoice, await _drift_lines(db, invoice))
     return finding_fingerprint(invoice, code, params)
 
 

@@ -3387,6 +3387,14 @@
       }
     }
   },
+  "exceptionDescriptionBillingDriftFindings": "{count, plural, one {{count} billing-drift finding} other {{count} billing-drift findings}}",
+  "@exceptionDescriptionBillingDriftFindings": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "exceptionDescriptionErpPaidUnrecordedBlockingException": "{erp} reports this bill paid, but FeohLedger couldn't record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.",
   "@exceptionDescriptionErpPaidUnrecordedBlockingException": {
     "placeholders": {

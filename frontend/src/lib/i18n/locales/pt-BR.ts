@@ -800,6 +800,7 @@ export const messages = {
 	'exceptions.description.missingDataAfterExtraction': 'Campos obrigatórios ausentes após a extração',
 	'exceptions.description.priceVarianceFindings': 'Variação de preço em relação ao histórico do fornecedor em {count, plural, one {# linha} other {# linhas}}',
 	'exceptions.description.contractNoncompliantFindings': '{count, plural, one {# constatação de conformidade contratual} other {# constatações de conformidade contratual}}',
+	'exceptions.description.billingDriftFindings': '{count, plural, one {# constatação de desvio de cobrança} other {# constatações de desvio de cobrança}}',
 	'exceptions.description.erpPaidUnrecordedBlockingException': "{erp} informa esta fatura como paga, mas o FeohLedger não conseguiu registrar esse pagamento: outra exceção nesta fatura está bloqueando o pagamento. Resolva essa exceção e o FeohLedger registrará o pagamento automaticamente.",
 	'exceptions.description.erpPaidUnrecordedBlockingExceptionUnnamed': "Seu sistema contábil informa esta fatura como paga, mas o FeohLedger não conseguiu registrar esse pagamento: outra exceção nesta fatura está bloqueando o pagamento. Resolva essa exceção e o FeohLedger registrará o pagamento automaticamente.",
 	'exceptions.description.erpPaidUnrecordedInRun': "{erp} informa esta fatura como paga, mas o FeohLedger não conseguiu registrar esse pagamento: a fatura também está em um lote de pagamento do FeohLedger, então o fornecedor poderia ser pago duas vezes. Retire-a do lote ou cancele o lote e depois registre o pagamento do sistema contábil a partir desta exceção.",
@@ -1797,6 +1798,7 @@ export const messages = {
 	'exceptions.type.paymentComplianceHold': 'Bloqueio de compliance',
 	'exceptions.type.paymentReconciliation': 'Conciliação de pagamentos',
 	'exceptions.type.approvalChainConflict': 'Conflito na cadeia de aprovação',
+	'exceptions.type.billingDrift': 'Desvio de cobrança',
 
 	'exceptions.agents.loading': 'Carregando a atividade dos agentes…',
 	'exceptions.agents.loadFailed': 'Não foi possível carregar a atividade dos agentes',

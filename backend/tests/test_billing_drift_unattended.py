@@ -142,7 +142,9 @@ async def _human_approves(realdb, invoice_id) -> None:
     assert resp.json()["status"] == "approved"
 
 
-async def _no_exceptions(realdb, invoice_id) -> None:
+async def _only_the_drift_row(realdb, invoice_id) -> None:
+    """Routed to a person, and queued for them in the one non-blocking
+    `billing_drift` row (decisions §833); nothing that holds payment."""
     from app.models.exception import Exception as APException
 
     async with realdb.sessionmaker(TENANT)() as s:
@@ -151,7 +153,7 @@ async def _no_exceptions(realdb, invoice_id) -> None:
             .scalars()
             .all()
         )
-    assert [r.exception_type for r in rows] == []
+    assert [(r.exception_type, r.status) for r in rows] == [("billing_drift", "open")]
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +224,7 @@ async def test_complete_floor_routes_a_fee_increase_to_a_person(realdb, fee, exp
                 await _audit_suppression(realdb, invoice_id, "invoice.submitted_for_review")
                 == UNATTENDED_APPROVAL_BILLING_DRIFT
             )
-            await _no_exceptions(realdb, invoice_id)
+            await _only_the_drift_row(realdb, invoice_id)
             # Advisory for a person: a human approver may approve past it.
             await _human_approves(realdb, invoice_id)
     finally:
@@ -353,7 +355,7 @@ async def test_extraction_auto_approve_routes_a_fee_increase_to_a_person(
     if expected == "ready_for_review":
         assert "fee_increase" in [w.get("code") for w in row.warnings or []]
         assert audit.details["auto_approve_suppressed"] == UNATTENDED_APPROVAL_BILLING_DRIFT
-        await _no_exceptions(realdb, inv_id)
+        await _only_the_drift_row(realdb, inv_id)
         # The uploader here is the admin; another person approves.
         async with realdb.client(key=TENANT, role="ap_manager") as c:
             resp = await c.post(f"/api/invoices/{inv_id}/approve", json={})

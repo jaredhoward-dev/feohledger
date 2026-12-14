@@ -409,6 +409,32 @@ void main() {
       expect(out?.findings.last, 'own');
     });
 
+    test('a billing-drift row frames its findings (decisions §833)', () {
+      final out = exceptionDescriptionText(
+        de,
+        exc({
+          'description': 'joined fallback',
+          'description_code': 'exception.billing_drift_findings',
+          'description_params': {
+            'count': 2,
+            'findings': [
+              {
+                'code': 'new_charge_line',
+                'params': {'item': 'Fraud Protection Program'},
+                'message': 'english line',
+              },
+              {'code': 'from_the_future', 'params': {}, 'message': 'own'},
+            ],
+          },
+        }),
+      );
+      expect(out?.summary, contains('2 Befunde zur Abrechnungsabweichung'));
+      expect(out?.findings, hasLength(2));
+      expect(out?.findings.first, isNot('english line'));
+      expect(out?.findings.first, contains('Fraud Protection Program'));
+      expect(out?.findings.last, 'own');
+    });
+
     test('an unknown frame falls back whole, without a duplicate list', () {
       final out = exceptionDescriptionText(
         en,

@@ -284,6 +284,7 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'exception.missing_data_after_extraction': {},
   'exception.price_variance_findings': {'count': 'count'},
   'exception.contract_noncompliant_findings': {'count': 'count'},
+  'exception.billing_drift_findings': {'count': 'count'},
   'exception.erp_paid_unrecorded_blocking_exception': {'erp': 'text'},
   'exception.erp_paid_unrecorded_blocking_exception_unnamed': {},
   'exception.erp_paid_unrecorded_in_run': {'erp': 'text'},
@@ -1180,6 +1181,11 @@ String? _localizeWarningCode(
       final count = _count(p['count']);
       if (count == null) return null;
       return l.exceptionDescriptionContractNoncompliantFindings(count);
+    // {count, plural, one {# billing-drift finding} other {# billing-drift findings}}
+    case 'exception.billing_drift_findings':
+      final count = _count(p['count']);
+      if (count == null) return null;
+      return l.exceptionDescriptionBillingDriftFindings(count);
     // {erp} reports this bill paid, but FeohLedger couldn't record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.
     case 'exception.erp_paid_unrecorded_blocking_exception':
       final erp = _text(p['erp'], currency);

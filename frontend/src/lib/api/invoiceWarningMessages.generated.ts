@@ -210,6 +210,8 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.price_variance_findings': 'exceptions.description.priceVarianceFindings',
 	// {count, plural, one {# contract-compliance finding} other {# contract-compliance findings}}
 	'exception.contract_noncompliant_findings': 'exceptions.description.contractNoncompliantFindings',
+	// {count, plural, one {# billing-drift finding} other {# billing-drift findings}}
+	'exception.billing_drift_findings': 'exceptions.description.billingDriftFindings',
 	// {erp} reports this bill paid, but FeohLedger couldn't record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.
 	'exception.erp_paid_unrecorded_blocking_exception': 'exceptions.description.erpPaidUnrecordedBlockingException',
 	// Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.
@@ -503,6 +505,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.missing_data_after_extraction': {},
 	'exception.price_variance_findings': { count: 'count' },
 	'exception.contract_noncompliant_findings': { count: 'count' },
+	'exception.billing_drift_findings': { count: 'count' },
 	'exception.erp_paid_unrecorded_blocking_exception': { erp: 'text' },
 	'exception.erp_paid_unrecorded_blocking_exception_unnamed': {},
 	'exception.erp_paid_unrecorded_in_run': { erp: 'text' },

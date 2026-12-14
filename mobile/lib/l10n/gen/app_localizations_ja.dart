@@ -3649,6 +3649,16 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionBillingDriftFindings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件',
+    );
+    return '請求内容の変化に関する指摘 $_temp0';
+  }
+
+  @override
   String exceptionDescriptionErpPaidUnrecordedBlockingException(String erp) {
     return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書の別の例外が支払いをブロックしています。その例外を解決すると、FeohLedger が支払いを自動的に記録します。';
   }

@@ -82,6 +82,32 @@ describe('exceptionDescriptionText', () => {
 		expect(out?.findings[1]).toBe('Server-only finding');
 	});
 
+	it('frames a billing-drift row in the reader\'s language (decisions §833)', () => {
+		const out = exceptionDescriptionText(
+			{
+				description: 'joined English fallback',
+				description_code: 'exception.billing_drift_findings',
+				description_params: {
+					count: 2,
+					findings: [
+						{
+							code: 'new_charge_line',
+							params: { item: 'Fraud Protection Program' },
+							message: 'english line'
+						},
+						{ code: 'billing_sideways', params: {}, message: 'Server-only finding' }
+					]
+				}
+			},
+			translateDe
+		);
+		expect(out?.summary).toContain('2 Befunde zur Abrechnungsabweichung');
+		expect(out?.findings).toHaveLength(2);
+		expect(out?.findings[0]).not.toBe('english line');
+		expect(out?.findings[0]).toContain('Fraud Protection Program');
+		expect(out?.findings[1]).toBe('Server-only finding');
+	});
+
 	it('falls back to the whole description — without a duplicate list — for an unknown frame', () => {
 		const out = exceptionDescriptionText(
 			{

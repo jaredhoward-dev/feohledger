@@ -329,7 +329,9 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
     ),
     # ---- vendor billing drift (services/billing_drift.py, issue #803) -----
     #
-    # Warning-only: neither raises an exception-queue row nor blocks payment.
+    # Never a hold. A `warning` finding also opens one non-blocking
+    # `billing_drift` queue row per invoice (`exception.billing_drift_findings`,
+    # decisions §833); an `info` one stays on the invoice.
     WarningSpec(
         "new_charge_line",
         "billing_drift",
@@ -641,8 +643,8 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
     ),
     # ---- billing drift: payment record + contract terms (#803) -----------
     #
-    # `services/billing_drift_terms.py`. Advisory warnings only: no exception,
-    # no payment hold. One finding per flagged line.
+    # `services/billing_drift_terms.py`. Never a payment hold; queued with the
+    # drift findings above (decisions §833). One finding per flagged line.
     WarningSpec(
         "late_fee_on_time_payment",
         "billing_drift",
@@ -1613,6 +1615,12 @@ EXCEPTION_DESCRIPTION_SPECS: tuple[WarningSpec, ...] = (
         "contract_noncompliant",
         "{count, plural, one {# contract-compliance finding} "
         "other {# contract-compliance findings}}",
+        {"count": "count"},
+    ),
+    WarningSpec(
+        EXCEPTION_PREFIX + "billing_drift_findings",
+        "billing_drift",
+        "{count, plural, one {# billing-drift finding} other {# billing-drift findings}}",
         {"count": "count"},
     ),
     *ERP_RECONCILIATION_SPECS,
