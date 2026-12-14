@@ -314,11 +314,16 @@ async def test_renewal_is_refused_past_the_absolute_deadline(fake_redis, policy)
 
 
 @pytest.mark.asyncio
-async def test_a_legacy_token_takes_its_deadline_from_sign_in(fake_redis, policy):
+async def test_a_legacy_token_takes_its_deadline_from_sign_in(fake_redis, policy, monkeypatch):
     """A token minted before `sxp` existed renews too, under sign-in + the
     current absolute limit — and the renewed token carries the claim."""
     from app.services.session_management import register_session
 
+    # `register_session` reads the clock twice: once for the recorded deadline,
+    # once for the sign-in score. Hold it, or a second boundary between the two
+    # reads leaves the deadline one second short of the score's.
+    signed_in_at = time.time()
+    monkeypatch.setattr(time, "time", lambda: signed_in_at)
     account = _account()
     jti = str(uuid.uuid4())
     await register_session(account.id, jti, method="password+mfa:totp", user_agent=UA)
