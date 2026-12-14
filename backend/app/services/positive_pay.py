@@ -37,8 +37,12 @@ from app.services.payment_runs import PAYABLE_VENDOR_STATUS, one_currency
 from app.services.positive_pay_adapters import AchAuthorizationItem, CheckIssueItem
 from app.tenant import apply_entity_scope
 from app.utils.dates import utc_today
+from app.utils.minor_units import input_step
 
-# Default amount tolerance for the matched/altered decision (one cent).
+# Default amount tolerance for the matched/altered decision (one cent). A file
+# in a three-decimal currency (KWD, BHD, …) uses one fils instead
+# (`classify_presented_items`'s ``currency``, ``minor_units.input_step``;
+# decisions §826): a cheque altered by ten fils is altered.
 DEFAULT_AMOUNT_TOLERANCE = Decimal("0.01")
 
 # Payment statuses that DON'T represent a cheque actually issued to the bank —
@@ -119,9 +123,13 @@ def classify_presented_items(
     presented: list[PresentedItem],
     issued: list[IssuedItem],
     *,
-    amount_tolerance: Decimal = DEFAULT_AMOUNT_TOLERANCE,
+    currency: str | None = None,
+    amount_tolerance: Decimal | None = None,
 ) -> ReturnClassification:
     """Classify each presented item against the issued file.
+
+    ``currency`` is the file's: the default tolerance is one unit of its grid
+    (one cent, or one fils for a three-decimal currency).
 
     For every presented item, look it up by normalised check number among the
     issued cheques:
@@ -137,6 +145,7 @@ def classify_presented_items(
     authority on what was presented; double-presentation of one number is itself
     worth surfacing, and both land as results.
     """
+    band = amount_tolerance if amount_tolerance is not None else input_step(currency)
     by_number: dict[str, IssuedItem] = {}
     for it in issued:
         key = normalize_check_number(it.check_number)
@@ -166,7 +175,7 @@ def classify_presented_items(
             continue
 
         presented_amount = p.amount if p.amount is not None else Decimal("0")
-        if abs(presented_amount - issued_item.amount) <= amount_tolerance:
+        if abs(presented_amount - issued_item.amount) <= band:
             matched_ok += 1
             classification = CLASS_MATCHED_OK
         else:

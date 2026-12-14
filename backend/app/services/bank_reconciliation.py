@@ -71,7 +71,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import NamedTuple
 
 from sqlalchemy import and_, case, func, or_, select
@@ -90,6 +90,7 @@ from app.services.vendor_statement_recon import (
 from app.services.vendor_statement_recon import parse_amount as parse_statement_amount
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import parse_ambiguous_date
+from app.utils.minor_units import input_step
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +165,9 @@ EXPECTED_TO_CLEAR_STATUSES = ("completed", "submitted", "processing")
 # How far the bank's amount may drift from the payment's before the line stops
 # counting as reconciled. One cent — the same tolerance
 # ``positive_pay.DEFAULT_AMOUNT_TOLERANCE`` uses for the altered-cheque call.
+# A three-decimal currency (KWD, BHD, …) compares on its own grid instead: both
+# sides round to the fils and the band is one fils (``minor_units.input_step``),
+# the rule ``payment_settlement`` already applies (decisions §823, §826).
 AMOUNT_MATCH_TOLERANCE = Decimal("0.01")
 
 
@@ -256,28 +260,38 @@ def classify_discrepancy(
     pay_ccy = reconciliation_currency(payment_currency)
     if bank_ccy and pay_ccy and bank_ccy != pay_ccy:
         return MATCH_METHOD_CURRENCY_MISMATCH
-    if is_amount_mismatch(bank_amount, payment_amount):
+    if is_amount_mismatch(bank_amount, payment_amount, currency=bank_ccy or pay_ccy):
         return MATCH_METHOD_AMOUNT_MISMATCH
     if (payment_status or "") not in EXPECTED_TO_CLEAR_STATUSES:
         return MATCH_METHOD_STATUS_CONFLICT
     return None
 
 
-def match_variance(bank_amount: Decimal, payment_amount: Decimal) -> Decimal:
-    """Signed 2dp variance between what the bank moved and what the payment
-    authorises. **Positive means the bank took MORE than we authorised** —
-    the direction that matters for fraud. Pure ``Decimal``, never float."""
-    return (Decimal(bank_amount) - Decimal(payment_amount)).quantize(Decimal("0.01"))
+def match_variance(
+    bank_amount: Decimal, payment_amount: Decimal, currency: str | None = None
+) -> Decimal:
+    """Signed variance between what the bank moved and what the payment
+    authorises, on ``currency``'s grid: 2dp, or 3dp for a three-decimal
+    currency (``minor_units.input_step``; an unknown currency is cents).
+    **Positive means the bank took MORE than we authorised** — the direction
+    that matters for fraud. Pure ``Decimal``, never float."""
+    return (Decimal(bank_amount) - Decimal(payment_amount)).quantize(
+        input_step(currency), rounding=ROUND_HALF_UP
+    )
 
 
 def is_amount_mismatch(
     bank_amount: Decimal,
     payment_amount: Decimal,
     *,
-    tolerance: Decimal = AMOUNT_MATCH_TOLERANCE,
+    currency: str | None = None,
+    tolerance: Decimal | None = None,
 ) -> bool:
-    """True when the two amounts differ beyond ``tolerance``."""
-    return abs(match_variance(bank_amount, payment_amount)) > tolerance
+    """True when the two amounts differ beyond ``tolerance`` — by default one
+    unit of ``currency``'s grid: one cent, or one fils for a three-decimal
+    currency (decisions §826)."""
+    band = tolerance if tolerance is not None else input_step(currency)
+    return abs(match_variance(bank_amount, payment_amount, currency)) > band
 
 
 def is_reconciled(match_method: str | None, matched_payment_id: uuid.UUID | None) -> bool:
@@ -367,7 +381,7 @@ def _parse_amount(
     ``None`` for a blank cell, for one whose symbol or code contradicts
     ``currency`` (`-£1,000.00` or `GBP 1,000.00` on a EUR statement is not EUR
     1,000), for text that is not a number, and for an amount too wide for
-    `bank_transactions.amount` `Numeric(18, 2)` (the shared parser's
+    `bank_transactions.amount` `Numeric(21, 3)` (the shared parser's
     `STATEMENT_NUMERIC` bound). The caller refuses the whole import on any
     non-blank cell this cannot read (`amount_unreadable`), naming row numbers
     only, rather than skip the row or fail on the flush.

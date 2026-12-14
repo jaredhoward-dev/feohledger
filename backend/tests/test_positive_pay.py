@@ -416,6 +416,22 @@ def test_classify_matched_ok():
     assert r.issued_amount == Decimal("500.00")
 
 
+def test_a_kwd_cheque_altered_by_ten_fils_is_altered():
+    """The band is one unit of the file's currency: a fils for a dinar file,
+    so a cheque presented ten fils over is an altered item; a dollar file keeps
+    its one-cent band (decisions §826)."""
+    issued = [IssuedItem("1001", Decimal("500.000")), IssuedItem("1002", Decimal("500.000"))]
+    presented = [PresentedItem("1001", Decimal("500.001")), PresentedItem("1002", Decimal("500.010"))]
+    result = classify_presented_items(presented, issued, currency="KWD")
+    assert [r.classification for r in result.results] == [CLASS_MATCHED_OK, CLASS_AMOUNT_MISMATCH]
+    usd = classify_presented_items(
+        [PresentedItem("1001", Decimal("500.01"))],
+        [IssuedItem("1001", Decimal("500.00"))],
+        currency="USD",
+    )
+    assert usd.matched_ok == 1
+
+
 def test_classify_amount_mismatch_altered_check():
     # Bank saw a cheque for $5,000 that we issued for $500 — an altered item.
     issued = [IssuedItem("1001", Decimal("500.00"))]

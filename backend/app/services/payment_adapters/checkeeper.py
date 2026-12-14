@@ -40,6 +40,7 @@ from app.services.payment_adapters.base import (
     parse_amount,
 )
 from app.services.payment_adapters.dispatcher import register_payment_adapter
+from app.utils.minor_units import input_step
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,9 @@ class CheckeeperAdapter(PaymentAdapter):
                     "country": addr.get("country", "US"),
                 },
             },
-            "amount": str(payload.amount.quantize(Decimal("0.01"))),
+            # On the currency's grid: a cent, or a dinar's fils, so a KWD cheque
+            # is never printed short by its third place (decisions §826).
+            "amount": str(payload.amount.quantize(input_step(payload.currency))),
             "currency": payload.currency.upper(),
             "memo": (payload.description or payload.invoice_number or "")[:35],
             "metadata": {
@@ -253,7 +256,7 @@ class CheckeeperAdapter(PaymentAdapter):
             # differs from the issued one is the classic altered-cheque case —
             # the same call `positive_pay.classify_presented_items` makes from
             # the bank's presented-items file, made here at issue time.
-            amount=parse_amount(obj.get("amount")),
+            amount=parse_amount(obj.get("amount"), currency=obj.get("currency") or None),
             currency=(obj.get("currency") or None),
             raw=event,
         )

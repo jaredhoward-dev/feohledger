@@ -34,7 +34,8 @@ land where the bank says?"*. This doc is the former.
 Two tenant-scoped tables in `app/models/vendor_statement_recon.py`
 (`EntityMixin` for multi-entity; the run also has `TimestampMixin`), migration
 `0047_vendor_statement_recon`. Money is exact: every amount column is
-`Numeric(18, 2)` — never float.
+`Numeric(21, 3)` since migration 0184, so a dinar statement keeps its fils;
+a line's figure rounds onto its run's currency grid at the flush — never float.
 
 ### `VendorStatementReconciliation` (the run)
 
@@ -52,8 +53,8 @@ One reconciliation run for one vendor, as of one `statement_date`.
 | `source_format` | varchar(20) | `manual` (pasted lines, default) \| `csv` (uploaded file) \| `pdf` (read through the extraction pipeline — see PDF intake). |
 | `file_key` | varchar(512) | S3 key of the uploaded statement, kept for audit replay. Stamped on both upload paths (NULL for the pasted-lines path, which has no document). |
 | `status` | varchar(20) | Run review status — `open` until every actionable line is cleared, then `resolved`. Indexed. |
-| `statement_total` | numeric(18,2) | The statement's claimed open balance (sum of statement-origin lines). |
-| `ledger_total` | numeric(18,2) | Our matched ledger total (sum of the invoices we matched). |
+| `statement_total` | numeric(21,3) | The statement's claimed open balance (sum of statement-origin lines). |
+| `ledger_total` | numeric(21,3) | Our matched ledger total (sum of the invoices we matched). |
 | `line_count` / `matched_count` / `amount_mismatch_count` / `missing_our_side_count` / `missing_their_side_count` | integer | Denormalised outcome rollup, so the list view needs no per-line scan. |
 | `notes` | varchar(500) | |
 | `created_by` | uuid | The actor who created the run (plain UUID, no cross-DB FK). |
@@ -73,8 +74,8 @@ One row per reconciliation outcome the engine produced.
 | `statement_invoice_number` / `statement_date` / `statement_amount` / `statement_status` | the supplier's view | All NULL for a `missing_on_their_side` row (no statement line — it's one of *our* invoices the statement omitted). |
 | `classification` | varchar(30) | One of the four outcomes below. Indexed. |
 | `matched_invoice_id` | uuid FK → invoices | Our matched invoice (or the orphan invoice, for `missing_on_their_side`). NULL for `missing_on_our_side`. |
-| `ledger_amount` | numeric(18,2) | Our invoice's amount, for the matched legs. |
-| `amount_difference` | numeric(18,2) | Signed `statement_amount − ledger_amount`, for the `amount_mismatch` view. |
+| `ledger_amount` | numeric(21,3) | Our invoice's amount, for the matched legs. |
+| `amount_difference` | numeric(21,3) | Signed `statement_amount − ledger_amount`, for the `amount_mismatch` view. |
 | `match_method` | varchar(40) | `invoice_number` \| `amount_date` — how the engine matched this line. |
 | `resolution_status` | varchar(20) | `unresolved` (default) \| `resolved` \| `ignored`. |
 | `resolution_note` / `resolved_by` / `resolved_at` | the resolver's disposition (admin / AP manager) | |
@@ -226,8 +227,8 @@ blank line is skipped.
 ### Amount range
 
 `parse_amount` also **range-checks against `vendor_statement_recon_lines.statement_amount`
-`Numeric(18, 2)`** (via the shared `services/numeric_bounds.fits_numeric`): a
-value wider than 16 integer digits returns `None`, the parser's existing "this
+`Numeric(21, 3)`** (via the shared `services/numeric_bounds.fits_numeric`): a
+value wider than 18 integer digits returns `None`, the parser's existing "this
 row carries no amount" signal — so the row is kept when it has an invoice number
 to match on and dropped when it has neither, and the rest of the statement
 reconciles normally. Unbounded, such a value parsed cleanly and then raised
@@ -236,17 +237,20 @@ reconciles normally. Unbounded, such a value parsed cleanly and then raised
 Because `parse_amount` is the **shared** parser, that one bound covers the CSV
 upload and the PDF/extraction path alike. The manual-entry path is bounded
 separately and more strictly, at its Pydantic schema
-(`StatementLineInput.amount`, `max_digits=18, decimal_places=2` → a 422): a
+(`StatementLineInput.amount`, `max_digits=21, decimal_places=3`, then held to
+the run currency's places, so a USD `1.234` is a 422 and a KWD one is kept): a
 client authored that one value and can correct it, whereas a supplier's own
-statement is not ours to refuse over a third decimal. Extra decimal places are
-therefore **rounded, not rejected** on the file paths, matching Postgres' own
-behaviour. Same split as [csv-import.md](csv-import.md) § Amount range and
+statement is not ours to refuse over an extra decimal. Extra decimal places are
+therefore **rounded, not rejected** on the file paths, onto the run currency's
+grid at the flush (the cent, or a dinar's fils). Same split as [csv-import.md](csv-import.md) § Amount range and
 [bank-reconciliation.md](bank-reconciliation.md).
 
 ### Matching algorithm (`reconcile`)
 
-`reconcile(statement_lines, ledger_invoices, *, amount_tolerance=Decimal("0.01"),
-date_window_days=5)` is deterministic and stable-ordered. Results come back
+`reconcile(statement_lines, ledger_invoices, *, currency=None, amount_tolerance=None,
+date_window_days=5)` is deterministic (the default tolerance is one unit of the
+statement `currency`'s grid: one cent, or one fils for KWD / BHD / OMR, so a
+dinar line ten fils off is `amount_mismatch`; decisions §826), and and stable-ordered. Results come back
 in statement-line order; **each ledger invoice is consumed by at most one
 statement line**. Invoice numbers are normalised for matching via
 `normalize_invoice_number` — strip, upper-case, drop every non-alphanumeric
