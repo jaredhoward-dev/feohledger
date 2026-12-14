@@ -452,9 +452,9 @@ once).
 
 The `claude` adapter retries a hop that fails transiently (decisions §638,
 amended): a 429, a 529 `overloaded_error`, any other 5xx, 408 / 409, a
-timeout, a dropped connection (inside a live stream the SDK leaves the per-read
-timeout and a dropped connection as the transport's own errors, and they count
-too), or an `error` event of one of those types inside the stream — the SDK's own rule, with the API's `x-should-retry` obeyed. A
+timeout, a dropped connection (inside a live stream too: the SDK raises the
+per-read timeout and a dropped connection as its own timeout and connection
+errors, and the log names them `timeout` and `connection error`), or an `error` event of one of those types inside the stream — the SDK's own rule, with the API's `x-should-retry` obeyed. A
 400 / 401 / 403 / 404 / 413 / 422 (whatever `x-should-retry` says), a missing
 key or a refusal is never retried.
 

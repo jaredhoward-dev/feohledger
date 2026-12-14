@@ -35,10 +35,10 @@ dependencies = [
     # The official Claude SDK, against the Anthropic API (the estate standard,
     # issue #787, decisions §638); every Claude call is built by
     # `services/claude_client.py`. Pinned exactly, to a release at least 7 days
-    # old when chosen (2.14.0, published 2026-11-24, chosen 2026-12-01).
+    # old when chosen (2.17.0, published 2026-12-03, chosen 2026-12-14).
     "anthropic==2.17.0",
     # The SDK's HTTP client (transitive via anthropic), held to a release at
-    # least 7 days old by the same rule: 2.17.0 was published 2026-11-30.
+    # least 7 days old by the same rule: 2.18.0 was published 2026-12-04.
     # httpx2 pins its own httpcore2 to the matching version.
     "httpx2==2.18.0",
     # Password hashing, called directly — there is no passlib here any more.
