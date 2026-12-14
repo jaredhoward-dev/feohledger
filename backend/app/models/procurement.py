@@ -108,6 +108,9 @@ class PurchaseOrder(Base, EntityMixin, TimestampMixin):
     )
     # The create-po form's `Idempotency-Key`: a replay returns this PO.
     contract_request_key: Mapped[str | None] = mapped_column(String(120))
+    # The line selection that request stated (`all`, `none`, or `ids:` and the
+    # sorted contract line ids; migration 0186): a replay must state the same.
+    contract_request_lines: Mapped[str | None] = mapped_column(Text)
     vendor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("vendors.id"), index=True
     )

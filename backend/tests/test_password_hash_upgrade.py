@@ -117,6 +117,7 @@ async def _create_user(realdb, *, hashed: str, mfa_enabled: bool = False) -> tup
         # Sign-in enters a workspace through a membership (#614 Phase 2).
         await add_member(s, user)
         await s.commit()
+    realdb.remove_at_teardown(user_id)
     return email, user_id
 
 

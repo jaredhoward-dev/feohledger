@@ -41,7 +41,7 @@ from app.api.permissions import (
     PERM_PAYMENT_RUN_APPROVE,
     PERM_PAYMENT_VOID,
 )
-from app.api.refusals import coded_refusal
+from app.api.refusals import coded_refusal, refuse_places_beyond
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.models.credit_memo import CreditMemo
 from app.models.exception import Exception as APException
@@ -216,6 +216,7 @@ from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import utc_today
 from app.utils.db_locks import LockWaitTimeout, bounded_lock_wait
 from app.utils.http import content_disposition_attachment
+from app.utils.minor_units import THREE_DECIMAL_CURRENCIES, input_places, input_step
 from app.utils.search import ilike_contains
 from app.utils.tenant_urls import tenant_base_url
 
@@ -899,6 +900,21 @@ def _queue_blocked_on_every_rail():
     return or_(*clauses)
 
 
+def _money_scale_sql(currency):
+    """`minor_units.input_places` in SQL: 3 for a three-decimal code, else 2
+    (a zero-decimal or NULL code included). The grid every computed money
+    figure rounds on (decisions §825), so the queue agrees with analytics."""
+    code = func.upper(func.btrim(currency))
+    return case((code.in_(sorted(THREE_DECIMAL_CURRENCIES)), 3), else_=2)
+
+
+def _on_grid(value, currency: str | None) -> Decimal:
+    """``value`` rounded half-up to one unit of ``currency``'s grid
+    (`minor_units.input_step`): the fils for a dinar, the cent otherwise,
+    as `_money_scale_sql` rounds the same figure in SQL (decisions §825)."""
+    return Decimal(str(value)).quantize(input_step(currency), rounding=ROUND_HALF_UP)
+
+
 async def _payment_queue_rollup(
     db: AsyncSession,
     *,
@@ -988,11 +1004,21 @@ async def _payment_queue_rollup(
         select(
             cur_key.label("cur"),
             func.coalesce(
-                func.sum(func.round(Invoice.amount * sched.discount_percent / 100, 2)),
+                func.sum(
+                    func.round(
+                        Invoice.amount * sched.discount_percent / 100,
+                        _money_scale_sql(Invoice.currency),
+                    )
+                ),
                 0,
             ).label("save"),
             func.coalesce(
-                func.sum(func.round(rep_expr * sched.discount_percent / 100, 2)), 0
+                func.sum(
+                    func.round(
+                        rep_expr * sched.discount_percent / 100, input_places(reporting_currency)
+                    )
+                ),
+                0,
             ).label("save_rep"),
         )
         .select_from(Invoice)
@@ -1006,7 +1032,6 @@ async def _payment_queue_rollup(
     inv_rows = (await db.execute(inv_agg)).all()
     disc_rows = {r.cur: r for r in (await db.execute(disc_agg)).all()}
 
-    q2 = Decimal("0.01")
     total = 0
     total_amount = Decimal("0")
     total_savings = Decimal("0")
@@ -1024,16 +1049,16 @@ async def _payment_queue_rollup(
             {
                 "currency": cur,
                 "count": int(cnt),
-                "total_amount": str(Decimal(str(amt)).quantize(q2)),
-                "total_savings": str(save.quantize(q2)),
+                "total_amount": str(_on_grid(amt, cur)),
+                "total_savings": str(_on_grid(save, cur)),
             }
         )
     # The unknown-currency group (`None`, decisions §473) sorts last.
     by_currency.sort(key=lambda e: (e["currency"] is None, e["currency"] or ""))
     return {
         "total": total,
-        "total_amount": str(total_amount.quantize(q2)),
-        "total_savings": str(total_savings.quantize(q2)),
+        "total_amount": str(_on_grid(total_amount, reporting_currency)),
+        "total_savings": str(_on_grid(total_savings, reporting_currency)),
         "currency": reporting_currency,
         "unconverted_count": unconverted_count,
         "by_currency": by_currency,
@@ -1287,8 +1312,11 @@ async def payment_queue(
             # `payment_settlement._q`, `currency_conversion._quantize_money`),
             # and what auditors expect. Money amounts here are non-negative, so
             # ROUND_HALF_UP and half-away-from-zero are the same rule.
-            discount_amount = (inv.amount * sched.discount_percent / Decimal(100)).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
+            # On the invoice currency's grid (`_on_grid`, half-up): a dinar
+            # discount keeps its fils, every other is cents, as the rollup's
+            # `_money_scale_sql` rounds the same figure (decisions §824, §825).
+            discount_amount = _on_grid(
+                inv.amount * sched.discount_percent / Decimal(100), inv.currency
             )
         items.append(
             {
@@ -1617,9 +1645,11 @@ async def _with_payable_totals(
         by_cur[key] = by_cur.get(key, Decimal("0")) + payable[inv.id].amount
     # Keyed exactly as the SQL slices are (`payable_currency_code` and
     # `invoice_currency_key_sql` share one trim set and pattern).
-    q2 = Decimal("0.01")
     return [
-        {**s, "payable_amount": str(by_cur.get(s["currency"], Decimal("0")).quantize(q2))}
+        {
+            **s,
+            "payable_amount": str(_on_grid(by_cur.get(s["currency"], Decimal("0")), s["currency"])),
+        }
         for s in slices
     ]
 
@@ -3713,6 +3743,9 @@ async def create_payment(
         raise HTTPException(status_code=404, detail="Invoice not found")
     if invoice.status not in PAYABLE_INVOICE_STATUSES:
         raise HTTPException(status_code=409, detail="Invoice is not approved for payment")
+    # A payment is in its invoice's currency: the cross-check figure keeps a
+    # KWD invoice's fils and refuses a third place on a USD one (decisions §824).
+    refuse_places_beyond((("amount", body.amount),), invoice.currency)
 
     # Financial-integrity gate — the SAME one `POST /api/payments/runs` and
     # `/retry-failed` run, via the same shared helper so the three can't drift.
@@ -4064,6 +4097,8 @@ async def record_payment_outside(
     invoice = locked[0] if locked else None
     if invoice is None:
         raise HTTPException(status_code=404, detail="Invoice not found")
+    # In the invoice's currency, like `POST /api/payments` (decisions §824).
+    refuse_places_beyond((("amount", body.amount),), invoice.currency)
 
     try:
         recorded = await record_invoice_paid_outside(

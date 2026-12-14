@@ -30,11 +30,12 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import STATEMENT_MONEY_NUMERIC, Money
 
 # Line classification — the four reconciliation outcomes.
 CLASS_MATCHED = "matched"
@@ -100,8 +101,8 @@ class VendorStatementReconciliation(Base, EntityMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default=STATUS_OPEN, index=True)
 
     # Totals: the statement's claimed open balance vs. our matched ledger total.
-    statement_total: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
-    ledger_total: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+    statement_total: Mapped[Decimal | None] = mapped_column(Money(*STATEMENT_MONEY_NUMERIC))
+    ledger_total: Mapped[Decimal | None] = mapped_column(Money(*STATEMENT_MONEY_NUMERIC))
 
     # Outcome rollup — denormalised counts so the list view needs no line scan.
     line_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -138,7 +139,7 @@ class VendorStatementReconLine(Base, EntityMixin):
     # omitted).
     statement_invoice_number: Mapped[str | None] = mapped_column(String(100))
     statement_date: Mapped[date | None] = mapped_column(Date)
-    statement_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+    statement_amount: Mapped[Decimal | None] = mapped_column(Money(*STATEMENT_MONEY_NUMERIC))
     statement_status: Mapped[str | None] = mapped_column(String(40))
 
     classification: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
@@ -148,9 +149,9 @@ class VendorStatementReconLine(Base, EntityMixin):
     matched_invoice_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("invoices.id"), index=True
     )
-    ledger_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+    ledger_amount: Mapped[Decimal | None] = mapped_column(Money(*STATEMENT_MONEY_NUMERIC))
     # statement_amount − ledger_amount (signed), for the amount_mismatch view.
-    amount_difference: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+    amount_difference: Mapped[Decimal | None] = mapped_column(Money(*STATEMENT_MONEY_NUMERIC))
     match_method: Mapped[str | None] = mapped_column(String(40))  # 'invoice_number' | 'amount_date'
 
     resolution_status: Mapped[str] = mapped_column(

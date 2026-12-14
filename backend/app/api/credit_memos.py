@@ -20,7 +20,7 @@ from app.api.deps import (
 )
 from app.api.invoices import _invoice_list_filters
 from app.api.pagination import PaginationParams, pagination_params
-from app.api.refusals import coded_refusal
+from app.api.refusals import coded_refusal, refuse_places_beyond
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.models.credit_memo import CREDIT_MEMO_STATUSES, CreditMemo
 from app.models.discount import OFFER_SCOPE_INVOICE, OFFER_STATUS_ACCEPTED, DiscountOffer
@@ -51,7 +51,7 @@ from app.services.currency_conversion import (
 from app.services.payment_runs import payable_currency_code
 from app.services.workflow_engine import VALID_TRANSITIONS
 from app.tenant import apply_entity_scope, get_entity_id, get_tenant, get_tenant_db
-from app.utils.minor_units import quantize_money
+from app.utils.minor_units import THREE_DECIMAL_CURRENCIES, excess_places, quantize_money
 from app.utils.search import ilike_contains
 
 router = APIRouter(prefix="/credit-memos", tags=["credit-memos"])
@@ -555,6 +555,11 @@ def _eligible_invoices_query(
     else:
         query = query.where(invoice_currency.is_not(None))
     query = query.where(creditable >= amount if amount is not None else creditable > 0)
+    if amount is not None and excess_places(amount, None):
+        # **places** — an amount past the cent is creatable only in a currency
+        # that allows it (`minor_units.input_places`, decisions §824): a linked
+        # create inherits the invoice's currency and refuses it elsewhere.
+        query = query.where(invoice_currency.in_(sorted(THREE_DECIMAL_CURRENCIES)))
     return query
 
 
@@ -753,8 +758,8 @@ async def list_invoices_eligible_for_new_memo(
     amount: Decimal | None = Query(
         None,
         gt=0,
-        max_digits=15,
-        decimal_places=2,
+        max_digits=16,
+        decimal_places=3,
         description="The memo amount, once known — only invoices that can absorb it are listed",
     ),
     search: str | None = Query(
@@ -965,6 +970,9 @@ async def create_credit_memo(
     # the platform default), so a single-currency EUR tenant never has to name
     # a currency and never gets a USD memo it can't apply.
     currency = currency or resolve_reporting_currency(org.settings)
+    # Held to the currency the memo is booked in, once it is known: a KWD memo
+    # keeps its fils, a USD one with a third place is a 422 (decisions §824).
+    refuse_places_beyond((("amount", body.amount),), currency)
 
     memo = CreditMemo(
         memo_number=body.memo_number,
@@ -1054,6 +1062,15 @@ async def update_credit_memo(
 
     memo = await _get_scoped_memo(db, memo_id, entity_id, for_update=True)
     _assert_editable(memo)
+
+    # The amount is held to the currency the memo will have after this edit.
+    # A re-code re-judges the amount the edit leaves alone: a KWD 12.345 memo
+    # re-coded to USD is a 422 naming `amount`, never a silent round to 12.35
+    # by the flush hook (`models/money_grid`), as the invoice PATCH refuses it
+    # (`api/invoices.refuse_places_beyond_currency`, decisions §824).
+    currency = requested.get("currency", memo.currency)
+    if "amount" in requested or currency != memo.currency:
+        refuse_places_beyond((("amount", requested.get("amount", memo.amount)),), currency)
 
     tracked = (*_EDITABLE_FIELDS, "entity_id")
     before = {field: getattr(memo, field) for field in tracked}

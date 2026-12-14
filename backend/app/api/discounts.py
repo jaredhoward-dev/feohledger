@@ -65,7 +65,13 @@ from app.services.discount_auto_trigger import (
     _tier_deadline,
     settled_invoice_statuses,
 )
-from app.services.discount_opportunities import build_opportunity, name_maps
+from app.services.discount_opportunities import (
+    build_opportunity,
+    currency_unproven_against,
+    name_maps,
+    vendor_offer_currency_unproven,
+    vendor_open_currencies,
+)
 from app.services.discount_optimizer import optimize
 from app.services.discount_roi import compute_roi, days_between
 from app.services.payment_runs import payable_currency_code
@@ -369,6 +375,7 @@ async def _offer_responses(
     out: list[DiscountOfferResponse] = []
     for offer in offers:
         resp = _response(offer, vmap, imap, today=today)
+        resp.currency_unproven = await vendor_offer_currency_unproven(db, offer)
         if may_decide:
             accept = accept_refusal(offer, settled_status=settled.get(offer.id), today=today)
             decline = decline_refusal(offer, today=today)
@@ -573,7 +580,24 @@ async def create_offer(
         ).scalar_one_or_none()
         if vendor is None:
             raise HTTPException(status_code=404, detail="Vendor not found")
-        if currency is None:
+        if currency is not None:
+            # A named currency must be one the vendor's open invoices are in,
+            # when it has any (§831): a vendor-wide offer is taken off those
+            # invoices, so one in a currency none of them is in could be
+            # accepted and never honoured — the invoice scope's refusal. A
+            # vendor with no open invoice proves nothing, so the name stands.
+            open_currencies = await vendor_open_currencies(db, body.vendor_id, entity_id)
+            if currency_unproven_against(currency, open_currencies):
+                raise HTTPException(
+                    status_code=409,
+                    detail=coded_refusal(
+                        DISCOUNT_OFFER_INVOICE_CURRENCY_MISMATCH,
+                        "The offer's currency is not one this vendor's open invoices "
+                        "are in. An early-payment discount is taken off those invoices, "
+                        "so it must be in their currency.",
+                    ),
+                )
+        else:
             # The typed base states no currency, and the org's is not proof of
             # one (§160/§200). Read it off the vendor's open invoices — the same
             # rule `bulk_negotiate` totals by — or make the caller name it.

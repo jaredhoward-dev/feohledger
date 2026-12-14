@@ -127,6 +127,11 @@ class DiscountOfferResponse(BaseModel):
     # The tiers `POST /accept` would take by name today (`tier_days`); the
     # accept dialog offers only these. Empty when Accept is refused.
     capturable_tier_days: list[int] | None = None
+    # A vendor-wide offer whose currency none of its vendor's open invoices is
+    # in — chiefly one made before §656 took the organisation's currency. Read
+    # at request time, never stored; the optimizer counts such an offer as
+    # unconvertible (decisions §831).
+    currency_unproven: bool = False
 
     model_config = {"from_attributes": True}
 

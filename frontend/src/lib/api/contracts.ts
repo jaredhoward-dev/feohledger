@@ -137,6 +137,10 @@ export interface CreatePoBody {
 	po_number?: string;
 	/** Request-side money — the exact decimal text typed. */
 	total?: MoneyString | null;
+	/** The contract lines the PO carries. Omitted: every line when `total` is
+	 *  derived, none when `total` is stated, so a PO's lines never state more
+	 *  than it (422 `contract_po_lines_exceed_total`; decisions §831). */
+	line_item_ids?: string[];
 }
 
 export interface CreatedPo {

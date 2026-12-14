@@ -232,6 +232,7 @@ async def test_amount_mismatch_apply_forwards_real_roles_not_fabricated():
     invoice = SimpleNamespace(
         id=uuid.uuid4(),
         amount=Decimal("100.00"),
+        currency="USD",
         status=InvoiceStatus.ready_for_review,
         vendor_id=None,
         gl_account=None,
@@ -239,6 +240,7 @@ async def test_amount_mismatch_apply_forwards_real_roles_not_fabricated():
     locked = SimpleNamespace(
         id=invoice.id,
         amount=Decimal("100.00"),
+        currency="USD",
         status=InvoiceStatus.ready_for_review,
         vendor_id=None,
         gl_account=None,

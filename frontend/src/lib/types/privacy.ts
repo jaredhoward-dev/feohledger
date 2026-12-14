@@ -184,6 +184,7 @@ export const DEFERRED_NEXT_KEYS: Readonly<Record<string, MessageKey>> = {
 	open_payment_runs: 'admin.privacy.deferred.next.openPaymentRuns',
 	open_expenses: 'admin.privacy.deferred.next.openExpenses',
 	open_requisitions: 'admin.privacy.deferred.next.openRequisitions',
+	open_vendor_changes: 'admin.privacy.deferred.next.openVendorChanges',
 	open_vendor_reviews: 'admin.privacy.deferred.next.openVendorReviews',
 	recurring_templates: 'admin.privacy.deferred.next.recurringTemplates',
 	open_intake_requests: 'admin.privacy.deferred.next.openIntakeRequests'

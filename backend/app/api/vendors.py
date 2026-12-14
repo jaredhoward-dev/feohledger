@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, or_, select
+from sqlalchemy import false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1148,13 +1148,34 @@ async def _vendor_names(db: AsyncSession, vendor_ids: list[uuid.UUID]) -> dict[u
     return {vendor_id: name for vendor_id, name in rows}
 
 
+async def _change_request_list_filters(
+    held_by: uuid.UUID | None, user: User, org: Organization
+) -> list:
+    """The narrowing predicates the change-request queue and its tally share.
+
+    Status is not one of them: it is the dimension the tally groups by
+    (decisions §48). ``held_by`` narrows to the pending changes holding that
+    person's removal (``api/held_by``, decisions §827); an empty set matches
+    nothing.
+    """
+    from app.api.held_by import held_by_ids
+    from app.services.segregation_holds import KIND_OPEN_VENDOR_CHANGES
+
+    only_ids = await held_by_ids(held_by, KIND_OPEN_VENDOR_CHANGES, user, org)
+    if only_ids is None:
+        return []
+    return [VendorChangeRequest.id.in_(only_ids) if only_ids else false()]
+
+
 # Registered BEFORE the parametric `/{vendor_id}` route so the literal
 # `/change-requests` path isn't swallowed by `vendor_id` (which would 422 on
 # the non-UUID segment). FastAPI matches routes in declaration order. The
 # `/counts` sub-path is declared before the bare list for the same reason.
 @router.get("/change-requests/counts")
 async def change_request_counts(
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     # EXACTLY the queue list's gate (decisions §48). It admitted ROLE_CFO while
     # `list_change_requests` does not, so a CFO could read how many bank
     # redirects were staged for review without being able to see — or act on —
@@ -1173,15 +1194,12 @@ async def change_request_counts(
     a staged bank redirect that nobody notices is the failure mode the whole
     dual-control gate exists to prevent.
 
-    PII-free — counts only, never a proposed value.
+    PII-free — counts only, never a proposed value. ``held_by`` counts the
+    same narrowed set the list shows (decisions §827).
     """
-    rows = (
-        await db.execute(
-            select(VendorChangeRequest.status, func.count())
-            .select_from(VendorChangeRequest)
-            .group_by(VendorChangeRequest.status)
-        )
-    ).all()
+    query = select(VendorChangeRequest.status, func.count()).select_from(VendorChangeRequest)
+    query = query.where(*await _change_request_list_filters(held_by, user, org))
+    rows = (await db.execute(query.group_by(VendorChangeRequest.status))).all()
     by_status = {str(status): int(n) for status, n in rows}
     return {
         "total": sum(by_status.values()),
@@ -1194,7 +1212,9 @@ async def change_request_counts(
 async def list_change_requests(
     pagination: PaginationParams = Depends(pagination_params),
     status_filter: str | None = Query("pending", alias="status"),
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     # Deliberately NOT `require_permission(PERM_VENDOR_BANK_CHANGE_APPROVE)`:
     # this is the READ side of the queue, not the approve action itself, and
     # the established precedent across the app (payments.py's `/queue`,
@@ -1208,8 +1228,12 @@ async def list_change_requests(
 ):
     """Change-request queue across all vendors. Defaults to the pending
     queue; pass `?status=approved|rejected|all` to widen. List view masks
-    the proposed value (last-4 only) — the full value is on the detail."""
-    query = select(VendorChangeRequest)
+    the proposed value (last-4 only) — the full value is on the detail.
+    ``held_by`` narrows to the pending changes holding that person's removal
+    (``api/held_by``, decisions §827); an empty set matches nothing."""
+    query = select(VendorChangeRequest).where(
+        *await _change_request_list_filters(held_by, user, org)
+    )
     if status_filter and status_filter != "all":
         query = query.where(VendorChangeRequest.status == status_filter)
 

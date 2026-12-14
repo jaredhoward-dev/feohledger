@@ -76,12 +76,36 @@ def test_minor_units_returns_none_for_anything_unparseable(raw):
     [("1234.56", Decimal("1234.56")), (1234.56, Decimal("1234.56")), (10, Decimal("10.00"))],
 )
 def test_parse_amount_handles_major_unit_strings_and_numbers(raw, expected):
-    assert parse_amount(raw) == expected
+    assert parse_amount(raw, currency="USD") == expected
 
 
 @pytest.mark.parametrize("raw", [None, "", "abc", True])
 def test_parse_amount_returns_none_for_anything_unparseable(raw):
-    assert parse_amount(raw) is None
+    assert parse_amount(raw, currency="USD") is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "currency", "expected"),
+    [
+        # A fils settlement reaches the verifier exact (decisions §826).
+        ("1.234", "KWD", "1.234"),
+        ("1.2345", "KWD", "1.234"),  # half-even
+        ("1.2355", "BHD", "1.236"),
+        # A two-decimal currency still rounds to the cent, half-even.
+        ("1.234", "USD", "1.23"),
+        ("1.235", "USD", "1.24"),
+        ("1.225", "EUR", "1.22"),
+        # No reported currency: the columns' three places, for the verifier to
+        # round on whichever leg it matches.
+        ("1.234", None, "1.234"),
+        ("10", None, "10.00"),
+        ("1.2", None, "1.20"),
+    ],
+)
+def test_parse_amount_keeps_the_currency_places(raw, currency, expected):
+    got = parse_amount(raw, currency=currency)
+    assert got == Decimal(expected)
+    assert str(got) == expected
 
 
 # ---------------------------------------------------------------------------

@@ -93,7 +93,12 @@ from app.services.tenant_provisioning import AccountUnavailable, provision_tenan
 from app.services.workspace_names import require_workspace_name
 from app.services.workspace_owner import split_owner_memberships
 from app.tenant import get_tenant, lock_organization
-from app.utils.emails import email_matches, looks_like_email, normalize_email
+from app.utils.emails import (
+    email_matches,
+    is_reserved_erasure_address,
+    looks_like_email,
+    normalize_email,
+)
 from app.utils.slug import SlugError, ensure_slug_available, validate_slug_format
 from app.utils.tenant_urls import sign_in_url
 
@@ -601,7 +606,9 @@ async def _vet_owner_address(
     the admin "add user" path does. The account, or None for a new address."""
     # Shape only, from the one owner in `app/utils/emails.py` — the address is
     # the new owner's login; the real check is that person clicking their link.
-    if not looks_like_email(owner_email):
+    # Nor one on the erasure's reserved domain, which only an erasure writes
+    # (decisions §829).
+    if not looks_like_email(owner_email) or is_reserved_erasure_address(owner_email):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Enter a valid admin email address.",

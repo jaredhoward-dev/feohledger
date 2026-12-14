@@ -799,6 +799,7 @@ export const messages = {
 	'exceptions.description.missingDataAfterExtraction': 'Champs obligatoires manquants après l’extraction',
 	'exceptions.description.priceVarianceFindings': 'Écart de prix par rapport à l’historique du fournisseur sur {count, plural, one {# ligne} other {# lignes}}',
 	'exceptions.description.contractNoncompliantFindings': '{count, plural, one {# constat de conformité au contrat} other {# constats de conformité au contrat}}',
+	'exceptions.description.billingDriftFindings': '{count, plural, one {# constat de dérive de facturation} other {# constats de dérive de facturation}}',
 	'exceptions.description.erpPaidUnrecordedBlockingException': "{erp} indique que cette facture est payée, mais FeohLedger n'a pas pu enregistrer ce paiement : une autre exception sur cette facture bloque le paiement. Résolvez cette exception et FeohLedger enregistrera le paiement automatiquement.",
 	'exceptions.description.erpPaidUnrecordedBlockingExceptionUnnamed': "Votre système comptable indique que cette facture est payée, mais FeohLedger n'a pas pu enregistrer ce paiement : une autre exception sur cette facture bloque le paiement. Résolvez cette exception et FeohLedger enregistrera le paiement automatiquement.",
 	'exceptions.description.erpPaidUnrecordedInRun': "{erp} indique que cette facture est payée, mais FeohLedger n'a pas pu enregistrer ce paiement : la facture figure aussi dans un cycle de paiement FeohLedger, le fournisseur pourrait donc être payé deux fois. Retirez-la du cycle ou annulez le cycle, puis enregistrez le paiement du système comptable depuis cette exception.",
@@ -1538,6 +1539,7 @@ export const messages = {
 	'vendors.changeRequests.noPermissionNote':
 		'Vous pouvez consulter cette file, mais valider une modification nécessite l’autorisation « Valider les changements bancaires / fiscaux fournisseurs ».',
 	'vendors.changeRequests.status.pending': 'En attente',
+	'vendors.changeRequests.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'vendors.changeRequests.status.approved': 'Validée',
 	'vendors.changeRequests.status.rejected': 'Refusée',
 	'vendors.changeRequests.type.bankDetails': 'Coordonnées bancaires',
@@ -1795,6 +1797,7 @@ export const messages = {
 	'exceptions.type.paymentComplianceHold': 'Blocage de conformité',
 	'exceptions.type.paymentReconciliation': 'Rapprochement des paiements',
 	'exceptions.type.approvalChainConflict': 'Conflit dans la chaîne d\'approbation',
+	'exceptions.type.billingDrift': 'Dérive de facturation',
 
 	'exceptions.agents.loading': 'Chargement de l’activité des agents…',
 	'exceptions.agents.loadFailed': 'Impossible de charger l’activité des agents',
@@ -1998,6 +2001,7 @@ export const messages = {
 	'contracts.modal.createPo.poNumber': 'Numéro de BC',
 	'contracts.modal.createPo.poNumberPlaceholder': 'Auto si vide',
 	'contracts.modal.createPo.total': 'Total',
+	'contracts.modal.createPo.totalNoLines': 'Un total saisi crée un bon de commande sans les lignes du contrat. Laissez-le vide pour copier toutes les lignes.',
 	'contracts.modal.createPo.cancel': 'Annuler',
 	'contracts.modal.createPo.creating': 'Création…',
 	'contracts.modal.createPo.confirm': 'Créer le BC',

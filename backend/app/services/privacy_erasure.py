@@ -1136,15 +1136,14 @@ async def erase_user(
         new_role_names=[],
     )
 
-    # An account already erased (tombstone address) has nothing of its own
-    # left to protect, whatever memberships other workspaces had ended: a
-    # workspace asking again takes the account branch below, whose legs reach
-    # that workspace's records and whose answer is the idempotent no-op.
+    # An account already erased has nothing of its own left to protect,
+    # whatever memberships other workspaces had ended: a workspace asking
+    # again takes the account branch below, whose legs reach that
+    # workspace's records and whose answer is the idempotent no-op.
     #
-    # Erased means the tombstone address AND switched off
-    # (`member_names.is_erased_member`), never the address alone: a live
-    # member whose address merely has that shape still has an account of
-    # their own, which other workspaces may use.
+    # Erased means `users.erased_at` is set (`member_names.is_erased_member`,
+    # decisions §829), which only this erasure writes; never the address,
+    # which a write path could otherwise be talked into accepting.
     from app.services.member_names import is_erased_member
 
     tombstoned = is_erased_member(user)
@@ -1351,8 +1350,8 @@ async def erase_user(
         )
     )
 
-    # Idempotency: the User model has no `meta` column, so we detect a prior
-    # erasure by the tombstone email we wrote last time. Deleting a leftover
+    # Idempotency: a prior erasure is detected by `users.erased_at`, which
+    # the last run stamped (decisions §829). Deleting a leftover
     # passkey, revoking a live session or dropping a device registration is
     # real work, so a re-run that found any of them is NOT a no-op.
     if tombstoned:
@@ -1371,6 +1370,7 @@ async def erase_user(
             result.record_counts = _user_record_counts(result, users=0)
         return result
 
+    user.erased_at = now
     user.email = _redacted_email(subject_id)
     user.full_name = REDACTED
     user.sso_provider = None

@@ -880,6 +880,7 @@ export const en = {
 	'exceptions.description.missingDataAfterExtraction': 'Required fields missing after extraction',
 	'exceptions.description.priceVarianceFindings': 'Line-item price variance vs vendor history on {count, plural, one {# line} other {# lines}}',
 	'exceptions.description.contractNoncompliantFindings': '{count, plural, one {# contract-compliance finding} other {# contract-compliance findings}}',
+	'exceptions.description.billingDriftFindings': '{count, plural, one {# billing-drift finding} other {# billing-drift findings}}',
 	'exceptions.description.erpPaidUnrecordedBlockingException': "{erp} reports this bill paid, but FeohLedger couldn't record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.",
 	'exceptions.description.erpPaidUnrecordedBlockingExceptionUnnamed': "Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.",
 	'exceptions.description.erpPaidUnrecordedInRun': "{erp} reports this bill paid, but FeohLedger couldn't record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the accounting system's payment from this exception.",
@@ -1659,6 +1660,7 @@ export const en = {
 	'vendors.changeRequests.noPermissionNote':
 		'You can review this queue, but approving a change needs the “Approve vendor bank / tax changes” permission.',
 	'vendors.changeRequests.status.pending': 'Pending',
+	'vendors.changeRequests.filter.heldBy': "Holding a person's removal",
 	'vendors.changeRequests.status.approved': 'Approved',
 	'vendors.changeRequests.status.rejected': 'Rejected',
 	'vendors.changeRequests.type.bankDetails': 'Bank details',
@@ -1936,6 +1938,7 @@ export const en = {
 	'exceptions.type.paymentComplianceHold': 'Compliance Hold',
 	'exceptions.type.paymentReconciliation': 'Payment Reconciliation',
 	'exceptions.type.approvalChainConflict': 'Approval Chain Conflict',
+	'exceptions.type.billingDrift': 'Billing Drift',
 
 	// Exceptions → AI Agents tab (components/exceptions/AgentDashboard.svelte)
 	'exceptions.agents.loading': 'Loading agent activity…',
@@ -2143,6 +2146,7 @@ export const en = {
 	'contracts.modal.createPo.poNumber': 'PO Number',
 	'contracts.modal.createPo.poNumberPlaceholder': 'Auto if blank',
 	'contracts.modal.createPo.total': 'Total',
+	'contracts.modal.createPo.totalNoLines': 'A total you type makes a purchase order without the contract\'s lines. Leave it empty to copy every line.',
 	'contracts.modal.createPo.cancel': 'Cancel',
 	'contracts.modal.createPo.creating': 'Creating…',
 	'contracts.modal.createPo.confirm': 'Create PO',

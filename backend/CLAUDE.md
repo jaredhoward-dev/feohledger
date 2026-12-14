@@ -495,6 +495,27 @@ its seatbelt is derived from `DEFAULT_PLAN_CATALOG` so a free-form WHERE can't
 empty the catalogue every entitlement lookup reads. Guarded by
 `tests/test_realdb_harness.py`.
 
+**A realdb test that leaves a control-plane account behind fails at its own
+teardown** (`docs/decisions.md` §828). Accounts live in the slot's control-plane
+database, which no per-test reset empties, so a minted account outlives its test:
+it holds its address against the unique email index and shows on every later
+roster (`test_forgot_reset_password` once broke a later file that way). After
+every fixture of a realdb test has torn down, the `pytest_runtest_teardown` hook
+in `tests/conftest.py` runs one query (`_control_account_leaks`) for any `users`
+row that is not a seeded harness account, any `memberships` row other than a
+seeded account's own-workspace membership, and any `membership_invitations` row,
+and fails that test naming them. It is a hook, not a step in `realdb`'s
+teardown, because a file's cleanup fixture that does not request `realdb` (an
+autouse one) tears down after it. Each row is reported once per process, so a
+leak fails one test, not every later one. The harness deliberately does not
+purge what it finds (an account has rows in a dozen control tables, and a purge
+would hide the test that forgot): **delete what a test mints**, most simply by
+`realdb.remove_at_teardown(user_id)` where the helper creates the account
+(memberships, role grants and invitations cascade with the `users` row), or in
+a `finally` / its fixture's teardown. Each CI shard and each xdist worker is its own process
+with its own slot, so the check needs no coordination across them. Guarded by
+`tests/test_realdb_harness.py`.
+
 **The harness's orgs hold no subscription, which reads exactly like `free`.** A
 test of a plan-gated surface (`docs/decisions.md` §258) arranges its own plan —
 `await realdb.subscribe("a", "scale")`, or `@pytest.mark.plan("scale")` on the
@@ -747,10 +768,10 @@ Per-tenant secrets:
 | Endpoint | Settings path |
 |---|---|
 | `/api/payments/webhook/...` | `payments.webhook_secret`, sealed in `provider_credentials` (verified inside the adapter's `parse_webhook`). The route rejects `provider == "mock"` outright before any tenant lookup — the `mock` adapter's `parse_webhook` does no signature verification and `mock` is the default provider for un-configured tenants, so serving it publicly would accept forged status transitions (mock never delivers real webhooks). Mirrors `cards.card_webhook`'s `lithic`/`nium` allowlist and the billing route's boot-time mock refusal. |
-| `/api/cards/webhook/{provider}` | `cards.webhook_signing_secret`, sealed in `provider_credentials` |
+| `/api/cards/webhook/{tenant_slug}/{provider}` (and the deprecated `/api/cards/webhook/{provider}`) | `cards.webhook_signing_secret`, sealed in `provider_credentials`; the per-tenant URL tries only the path tenant's key (decisions §830) |
 | `/api/erp/webhook/{erp_type}` | `erp.webhook_signing_secret`, sealed in `provider_credentials` |
 | `/api/erp/webhook/quickbooks` | `FEOH_ERP_QBO_WEBHOOK_VERIFIER_TOKEN` (the Intuit app's ONE verifier token; base64 HMAC over the raw body in `intuit-signature`, `webhook_security.verify_hmac_sha256_base64`; empty = every delivery refused). The tenant is the one connected to the event's `intuitaccountid` (control-plane unique realm index, migration 0117). Dedupe by CloudEvents `id` before the answer; the work runs after it, and the CDC sweep is the backstop (decisions §295). |
-| `/api/email-intake/inbound/{provider}` | `FEOH_EMAIL_INTAKE_SIGNING_SECRET` (process-level HMAC key; verified in `email_intake.verify_signature`). Dedupe is `is_event_already_processed("email_intake", "<org_id>:<message_id>")` — per tenant, since one Message-ID can be addressed to several tenants (`email_intake.dedup_event_id`) — claimed right after tenant resolution and released via `release_event_claim` if invoice creation fails downstream (mirrors `api/cards.py`'s claim/release discipline) so a redelivery can retry. Recipient-token match uses `hmac.compare_digest`. |
+| `/api/email-intake/inbound/{provider}` | `FEOH_EMAIL_INTAKE_SIGNING_SECRET` (process-level HMAC key; verified in `email_intake.verify_signature`: `t=<unix>,v2=<hex>` over `"<t>." + body` with a `±FEOH_EMAIL_INTAKE_SIGNATURE_TOLERANCE_SECONDS` replay window; the body-only v1 only while `FEOH_EMAIL_INTAKE_ACCEPT_V1_SIGNATURE` is on, decisions §832). Dedupe is `is_event_already_processed("email_intake", "<org_id>:<message_id>")` — per tenant, since one Message-ID can be addressed to several tenants (`email_intake.dedup_event_id`) — claimed right after tenant resolution and released via `release_event_claim` if invoice creation fails downstream (mirrors `api/cards.py`'s claim/release discipline) so a redelivery can retry. Recipient-token match uses `hmac.compare_digest`. |
 | `/api/peppol/inbound/{organization_id}` | `FEOH_PEPPOL_INBOUND_SIGNING_SECRET` (process-level HMAC key; verified by `peppol_receive.verify_inbound_signature`). Dedupe is the DB `uq_peppol_message_id` index, not Redis. |
 | `/api/catalogs/punchout/return/{tenant_slug}` | `FEOH_PUNCHOUT_RETURN_SIGNING_SECRET` (process-level HMAC key; verified in `catalogs._verify_return_signature`). Correlation is the BuyerCookie matched to a pending `PunchoutSession`. |
 | `/api/approvals/slack/interactivity` | `FEOH_SLACK_SIGNING_SECRET` (process-level HMAC key; verified in `slack_approvals._verify_slack_signature` over `v0:{X-Slack-Request-Timestamp}:{raw_body}`, with a `±FEOH_SLACK_REQUEST_MAX_AGE_SECONDS` replay window). No dedupe needed: a click decides and writes nothing (decisions §668). Returns a 200 (Slack-friendly) on every path, not 204: the opaque ack, or the in-app invoice link for a genuinely signed token. See `docs/slack-approval.md`. |

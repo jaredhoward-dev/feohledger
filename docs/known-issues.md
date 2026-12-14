@@ -72,7 +72,12 @@ goes to [decisions.md](decisions.md).
 
 ---
 
-## A requisition or punch-out line in a three-decimal currency loses its fils
+## ~~A requisition or punch-out line in a three-decimal currency loses its fils~~ — FIXED 2026-12-13
+
+**Resolved by decisions §825.** The line total and the punch-out cart now round
+to the requisition's / cart line's currency grid (`minor_units.input_step`), the
+grid the flush hook stores on: a KWD `1 × 1.234` line stores `1.234` and the
+header follows. The diagnosis below is kept for the record.
 
 **Diagnosed 2026-12-13 (doc review of decisions §823); not fixed.** Migration
 0183 widened the requisition and punch-out money columns to `Money()` /

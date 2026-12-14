@@ -196,3 +196,69 @@ async def test_a_non_half_cent_discount_is_unchanged(realdb):
     bucket = next(e for e in result["by_currency"] if e["currency"] == CURRENCY)
     assert row["discount_amount"] == "20.00"
     assert bucket["total_savings"] == "20.00"
+
+
+@pytest.mark.parametrize(
+    ("currency", "amount", "percent", "expected"),
+    [
+        # 1000.125 * 2.50 / 100 == 25.003125: a dinar discount keeps its fils.
+        ("KWD", Decimal("1000.125"), Decimal("2.50"), "25.003"),
+        # 12345 * 2.00 / 100 == 246.90: every currency but a three-decimal one
+        # stays on the cent grid it had before (decisions §825).
+        ("JPY", Decimal("12345"), Decimal("2.00"), "246.90"),
+    ],
+)
+async def test_the_discount_is_on_the_invoice_currency_grid(
+    realdb, currency, amount, percent, expected
+):
+    """The row and its currency's rollup bucket both round to the currency's
+    grid (`minor_units.input_step`): the fils for a three-decimal currency,
+    the cent for every other (decisions §824, §825)."""
+    from app.api.payments import payment_queue
+
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    number = f"INV-GRID-{currency}"
+    inv_id = uuid.uuid4()
+    async with mk() as s:
+        s.add(
+            Invoice(
+                id=inv_id,
+                invoice_number=number,
+                vendor_name="Grid Vendor",
+                amount=amount,
+                currency=currency,
+                status=InvoiceStatus.approved,
+                organization_id=org_id,
+                correlation_id=uuid.uuid4(),
+            )
+        )
+        s.add(
+            PaymentSchedule(
+                id=uuid.uuid4(),
+                invoice_id=inv_id,
+                due_date=date.today() + timedelta(days=30),
+                discount_date=date.today() + timedelta(days=10),
+                discount_percent=percent,
+            )
+        )
+        await s.commit()
+
+    async with mk() as db:
+        result = await payment_queue(
+            db=db,
+            org=_org(org_id),
+            user=_user(realdb.info(TENANT).users["admin"]),
+            entity_id=None,
+        )
+
+    row = next(i for i in result["items"] if i["invoice_number"] == number)
+    bucket = next(e for e in result["by_currency"] if e["currency"] == currency)
+    assert row["discount_amount"] == expected
+    assert Decimal(bucket["total_savings"]) == Decimal(expected)
+    # The bucket's face total is on the same grid: a dinar total keeps its
+    # fils rather than rounding to the cent beside fils-exact savings.
+    places = 3 if currency == "KWD" else 2
+    assert Decimal(bucket["total_amount"]).as_tuple().exponent == -places
+    if currency == "KWD":
+        assert Decimal(bucket["total_amount"]) >= amount

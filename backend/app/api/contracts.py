@@ -36,7 +36,7 @@ from app.api.pagination import (
     PaginationParams,
     pagination_params,
 )
-from app.api.refusals import role_not_permitted
+from app.api.refusals import refuse_places_beyond, role_not_permitted
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.database import get_control_db
 from app.models.contract import (
@@ -53,6 +53,8 @@ from app.models.procurement import (
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.schemas.contract import (
+    CONTRACT_LINE_MONEY_FIELDS,
+    CONTRACT_MONEY_FIELDS,
     ContractActions,
     ContractBulkExportRequest,
     ContractBulkStatusRequest,
@@ -76,6 +78,8 @@ from app.services.contract_controls import (
     contract_edit_figures_refusal,
     contract_figures_locked_refusal,
     contract_po_cap_refusal,
+    contract_po_line_unknown_refusal,
+    contract_po_lines_refusal,
     contract_po_number_refusal,
     contract_po_request_key_refusal,
     contract_renew_refusal,
@@ -533,6 +537,34 @@ async def get_contract(
     return _to_response(contract, user, vendor_name=vendor_name, spend=spend)
 
 
+def _refuse_places_beyond_contract_currency(contract, payload: dict, body) -> None:
+    """Hold every money figure to the currency the contract will have after
+    this edit: the body's, else its stored one (decisions §824).
+
+    A re-code re-judges the figures the edit leaves alone, header and lines:
+    re-coding a KWD contract capped at ``1234.567`` to USD is a 422 naming the
+    field, never a silent round to ``1234.57`` by the flush hook
+    (``models/money_grid``), as the invoice PATCH refuses it."""
+    currency = payload.get("currency") or contract.currency
+    recoded = currency != contract.currency
+    values: list[tuple[str, object]] = []
+    for name in CONTRACT_MONEY_FIELDS:
+        if name in payload:
+            values.append((name, payload[name]))
+        elif recoded:
+            values.append((name, getattr(contract, name)))
+    if "line_items" in payload:
+        lines = [(i, line) for i, line in enumerate(body.line_items or [])]
+    elif recoded:
+        lines = list(enumerate(contract.line_items))
+    else:
+        lines = []
+    for i, line in lines:
+        for name in CONTRACT_LINE_MONEY_FIELDS:
+            values.append((f"line_items.{i}.{name}", getattr(line, name)))
+    refuse_places_beyond(values, currency)
+
+
 @router.patch("/{contract_id}", response_model=ContractResponse)
 async def update_contract(
     contract_id: uuid.UUID,
@@ -546,6 +578,7 @@ async def update_contract(
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
     contract = await _get_contract_or_404(db, contract_id, for_update=True)
     payload = body.model_dump(exclude_unset=True)
+    _refuse_places_beyond_contract_currency(contract, payload, body)
 
     changed: list[str] = []
     if "vendor_id" in payload and payload["vendor_id"] is not None:
@@ -778,6 +811,7 @@ async def renew_contract(
         raise HTTPException(
             status_code=400, detail="Renewal end_date must be after the current end_date"
         )
+    refuse_places_beyond(((n, getattr(body, n)) for n in CONTRACT_MONEY_FIELDS), contract.currency)
     contract.end_date = body.end_date
     if body.total_value is not None:
         contract.total_value = body.total_value
@@ -984,7 +1018,12 @@ async def create_po_from_contract(
 
     Vendor, line items, and total are copied from the contract. ``po_number``
     defaults to ``PO-<contract_number>-<short>`` and ``total`` to the sum of
-    the contract's line-item totals (falling back to ``total_value``). Only
+    the lines the PO carries (falling back to ``total_value``). The lines are
+    the ones ``line_item_ids`` names, else every contract line — unless the
+    body states ``total``, when an unnamed set is none (decisions §831). A
+    named line not on this contract (or named twice) is 422
+    ``contract_po_line_unknown``; named lines summing past the total are 422
+    ``contract_po_lines_exceed_total``. Only
     draft / active contracts can spawn a PO. The PO names the contract
     (``contract_id``, migration 0162).
 
@@ -1005,15 +1044,19 @@ async def create_po_from_contract(
     """
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
     contract = await _get_contract_or_404(db, contract_id, for_update=True)
+    # The PO is in the contract's currency (decisions §824).
+    refuse_places_beyond((("total", body.total),), contract.currency)
 
-    line_total = sum((li.total or Decimal(0)) for li in contract.line_items)
-    if body.total is not None:
-        total = body.total
-    elif line_total > 0:
-        total = line_total
-    else:
-        total = contract.total_value or Decimal(0)
     explicit_number = (body.po_number or "").strip() or None
+    # The line selection this request states (decisions §831): stored on the
+    # PO beside its request key, so a replay is compared on it BEFORE any line
+    # is resolved. A PO line keeps no link to the contract line it came from.
+    if body.line_item_ids is not None:
+        requested_lines = "ids:" + ",".join(sorted(str(i) for i in body.line_item_ids))
+    elif body.total is None:
+        requested_lines = "all"
+    else:
+        requested_lines = "none"
 
     request_key = (idempotency_key or "").strip() or None
     if request_key is not None:
@@ -1023,17 +1066,57 @@ async def create_po_from_contract(
             PurchaseOrder.contract_request_key == request_key,
         )
         if replayed is not None:
-            # A replay is the SAME request: its total and any number it names
-            # must be the PO's. A different body under a reused key is a new
-            # order the caller believes it is placing — answering 200 with the
-            # old PO would tell it that order exists.
+            # A replay is the SAME request: its stated total, its line
+            # selection and any number it names must be the PO's. A different
+            # body under a reused key is a new order the caller believes it is
+            # placing; answering 200 with the old PO would tell it that order
+            # exists. A derived total is not restated (the lines it came from
+            # may since have changed), so it is the selection that must match.
+            # A PO made before migration 0186 recorded no selection; every
+            # such request named no lines.
+            if replayed.contract_request_lines is None:
+                same_lines = body.line_item_ids is None
+            else:
+                same_lines = replayed.contract_request_lines == requested_lines
             _raise_if(
                 contract_po_request_key_refusal(
-                    replayed, requested_total=total, requested_number=explicit_number
+                    replayed,
+                    requested_total=replayed.total if body.total is None else body.total,
+                    requested_number=explicit_number,
+                    same_lines=same_lines,
                 )
             )
             response.status_code = status.HTTP_200_OK
             return _po_response(replayed, contract.id)
+
+    # The lines the PO carries (decisions §831): the ones the caller names;
+    # with none named, every contract line when the total is derived from
+    # them, and none when the caller states the total — a stated total is
+    # not the contract's lines, and a PO's lines never state more than it.
+    if body.line_item_ids is not None:
+        by_id = {li.id: li for li in contract.line_items}
+        chosen = []
+        for line_id in body.line_item_ids:
+            line = by_id.pop(line_id, None)
+            if line is None:
+                raise contract_po_line_unknown_refusal(line_id).http()
+            chosen.append(line)
+    elif body.total is None:
+        chosen = list(contract.line_items)
+    else:
+        chosen = []
+    line_total = sum((li.total or Decimal(0)) for li in chosen)
+    if body.total is not None:
+        total = body.total
+    elif line_total > 0:
+        total = line_total
+    else:
+        total = contract.total_value or Decimal(0)
+    _raise_if(
+        contract_po_lines_refusal(
+            lines_total=line_total, total=total, currency=po_currency_code(contract.currency)
+        )
+    )
 
     _raise_if(contract_create_po_refusal(contract))
 
@@ -1082,8 +1165,9 @@ async def create_po_from_contract(
         entity_id=contract.entity_id,
         contract_id=contract.id,
         contract_request_key=request_key,
+        contract_request_lines=requested_lines if request_key is not None else None,
     )
-    for li in sorted(contract.line_items, key=lambda x: x.line_number or 0):
+    for li in sorted(chosen, key=lambda x: x.line_number or 0):
         po.line_items.append(
             POLineItem(
                 description=li.description,
@@ -1106,7 +1190,7 @@ async def create_po_from_contract(
         action="contract.po_created",
         entity_type="contract",
         entity_id=contract.id,
-        details={"po_id": str(po.id), "po_number": po_number},
+        details={"po_id": str(po.id), "po_number": po_number, "line_count": len(chosen)},
     )
     await db.commit()
 

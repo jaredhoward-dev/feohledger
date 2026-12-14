@@ -86,6 +86,10 @@ class OfferOpportunity:
     discount_percent: Decimal
     pay_by: date  # discount/tier deadline — latest pay date that still earns the tier
     due_date: date | None  # invoice net due date; None == horizon unknown
+    # A vendor-wide offer whose stated currency none of its vendor's open
+    # invoices is in (`discount_opportunities.vendor_offer_currency_unproven`,
+    # decisions §831): its money is unconvertible whatever the code says.
+    currency_unproven: bool = False
 
 
 @dataclass(frozen=True)
@@ -192,6 +196,8 @@ def optimize(
     )
 
     def _unconvertible(opp: OfferOpportunity) -> bool:
+        if opp.currency_unproven:
+            return True
         code = iso_currency_or_none(opp.currency)
         # An offer in no stated currency is in none of the totals' currency,
         # even for a caller that passed no reporting currency (fail closed).

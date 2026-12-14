@@ -55,6 +55,7 @@ from app.services.punchout_adapters import (
 )
 from app.tenant import apply_entity_scope
 from app.utils.currency_code import iso_currency_or_none
+from app.utils.minor_units import input_step
 from app.utils.search import ilike_contains
 
 logger = logging.getLogger(__name__)
@@ -352,15 +353,15 @@ def normalize_cart_currency(raw: str | None) -> str:
     return code
 
 
-#: Exclusive upper bounds of the columns a cart line lands in on convert:
+#: Exclusive upper bounds a cart line is held to on convert:
 #: ``RequisitionLineItem.quantity`` is ``Numeric(12, 4)``; ``unit_price``,
-#: ``total`` and ``PunchoutSession.cart_total`` are ``Numeric(15, 2)``.
+#: ``total`` and ``PunchoutSession.cart_total`` were ``Numeric(15, 2)``, and the
+#: money bound keeps that size, inside the ``Money()`` columns' range.
 _MAX_QUANTITY = Decimal("1E8")
 _MAX_MONEY = Decimal("1E13")
 
 
 _QTY_QUANT = Decimal("0.0001")
-_PRICE_QUANT = Decimal("0.01")
 
 
 def check_cart_line(item) -> tuple[Decimal, Decimal]:
@@ -375,8 +376,11 @@ def check_cart_line(item) -> tuple[Decimal, Decimal]:
     or convert. Raises :class:`PunchoutError` ``invalid_cart_line`` (a PII-free
     code).
 
-    Returns ``(quantity, unit_price)`` at the columns' own scale (4 dp, 2 dp),
-    for the caller to store: ``12.5000`` is the same price as ``12.50``."""
+    Returns ``(quantity, unit_price)`` at the columns' own scale (4 dp, and
+    the line's currency's money grid — ``minor_units.input_step``: two places,
+    three for a three-decimal currency), for the caller to store: ``12.5000``
+    is the same price as ``12.50``, and a KWD ``1.234`` keeps its fils
+    (decisions §825)."""
     qty, price = item.quantity, item.unit_price
     if not (isinstance(qty, Decimal) and isinstance(price, Decimal)):
         raise PunchoutError("invalid_cart_line")
@@ -394,7 +398,7 @@ def check_cart_line(item) -> tuple[Decimal, Decimal]:
     # above bound both values well inside the context's precision.
     # `copy_abs` turns a supplier's `-0` into `0` (both are >= 0 by now).
     fitted_qty = qty.quantize(_QTY_QUANT).copy_abs()
-    fitted_price = price.quantize(_PRICE_QUANT).copy_abs()
+    fitted_price = price.quantize(input_step(item.currency)).copy_abs()
     if fitted_qty != qty or fitted_price != price:
         raise PunchoutError("invalid_cart_line")
     if item.line_total >= _MAX_MONEY:
@@ -458,8 +462,9 @@ def build_requisition_lines_from_cart(session: PunchoutSession) -> list[Requisit
     """Build ``RequisitionLineItem`` rows from a returned session's cart blob.
 
     Money stays exact ``Decimal`` (parsed from the string-Decimal JSON values);
-    each line's ``total`` is stamped ``quantity * unit_price`` so the requisition
-    header total can never drift from its lines.
+    each line's ``total`` is stamped ``quantity * unit_price`` on the session's
+    currency grid so the requisition header total can never drift from its
+    lines.
     """
     from app.services.requisition_service import line_total
 
@@ -474,7 +479,7 @@ def build_requisition_lines_from_cart(session: PunchoutSession) -> list[Requisit
                 description=raw.get("description"),
                 quantity=qty,
                 unit_price=unit_price,
-                total=line_total(qty, unit_price),
+                total=line_total(qty, unit_price, session.currency),
                 uom=raw.get("uom"),
             )
         )

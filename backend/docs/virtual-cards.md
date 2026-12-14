@@ -553,7 +553,8 @@ If the supplier portal is implemented, vendors can:
 | `GET` | `/api/cards/{id}/details` | Get full card number + CVV (admin/ap_manager/cfo, audit logged — see § Security) |
 | `POST` | `/api/cards/generate` | Generate cards for selected invoices (`payment.execute`). `items` / `total` = cards this request minted; `skipped` names every other invoice and the gate that stopped it — see § Why an invoice got no card. A tenant whose `cards.enabled` is off gets 400 with the coded detail `cards_not_enabled`. The web caller is the payments Cards tab's **Generate card** dialog (`frontend/docs/routes-api-map.md` § `/payments`) |
 | `POST` | `/api/cards/{id}/cancel` | Cancel an unused card (`require_permission(payment.void)` — admin/cfo by default, **not** `ap_manager`; see § Cancel → The gate is `payment.void`) |
-| `POST` | `/api/cards/webhook/{provider}` | Receive charge/settlement webhooks (public-by-design, HMAC-gated). `lithic`, `nium`, and `mock` outside a deployed environment only (the local charge, § Charging a mock card locally). While the tenant's `cards` credential is suspended, a delivery that verifies is answered a bodyless 503 and nothing is applied, so the processor redelivers once it is confirmed (decisions §703) |
+| `POST` | `/api/cards/webhook/{tenant_slug}/{provider}` | **The URL a tenant registers** at Lithic / Nium (decisions §830): the same handling as the row below, but the tenant comes from the path, so only that tenant's database is opened and only its key is tried; an unknown slug is the same silent 204. See § Webhook handler → One URL per tenant |
+| `POST` | `/api/cards/webhook/{provider}` | **Deprecated** (decisions §830): kept, unchanged, for tenants still registered here; it scans every tenant for the card. Receive charge/settlement webhooks (public-by-design, HMAC-gated). `lithic`, `nium`, and `mock` outside a deployed environment only (the local charge, § Charging a mock card locally). While the tenant's `cards` credential is suspended, a delivery that verifies is answered a bodyless 503 and nothing is applied, so the processor redelivers once it is confirmed (decisions §703) |
 | `GET` | `/api/cards/rebates` | List rebates (paginated `page` / `page_size`, optional `period`) — see § The rebate list is paginated |
 | `POST` | `/api/cards/rebates/{id}/confirm` | Advance a rebate `pending` → `confirmed` (admin/ap_manager/cfo) — see § Rebate status lifecycle |
 | `POST` | `/api/cards/rebates/{id}/mark-paid` | Advance a rebate `confirmed` → `paid_out` (admin/ap_manager/cfo) — see § Rebate status lifecycle |
@@ -1211,6 +1212,32 @@ once every refusal has passed (decisions §383). Pinned in
 
 ### Webhook handler (`POST /cards/webhook/{provider}`)
 
+#### One URL per tenant (decisions §830)
+
+Each tenant registers its own URL at its provider:
+
+    https://<api host>/api/cards/webhook/<workspace sub-domain>/<lithic | nium>
+
+`POST /cards/webhook/{tenant_slug}/{provider}` reads the tenant from the path
+and runs the steps below against **that tenant only**: its database is the
+one searched for the card, and its `cards.webhook_signing_secret` the one key
+tried. No other tenant is opened, so a well-formed forgery (one that passes
+the step-1 shape gate, decisions §619, or any Nium delivery carrying a partner
+key, since Nium documents no format) costs one tenant's lookup instead of one
+per tenant. An unknown slug opens no tenant database and gets the same silent
+204 as every other rejection, so the route does not tell which slugs exist.
+Dedupe, the 503 for a verified event that failed to apply (§800) and the
+suspended-credential 503 (§703) are the same code as the legacy route's
+(`api/cards._apply_card_delivery`, after `_read_card_delivery`).
+
+The old `POST /cards/webhook/{provider}` is **deprecated** and kept, unchanged,
+for tenants registered there before the per-tenant URL existed: with no tenant
+in its URL it walks every tenant until the card's owner (steps 1–2 below).
+Moving a tenant is the tenant's step (or the operator's, for a tenant whose
+provider account the operator holds): register the per-tenant URL at Lithic /
+Nium, then remove the old one. Pinned in `tests/test_card_webhook_per_tenant.py`.
+
+
 Provider charge/settlement callbacks are **unauthenticated** (they come
 from Lithic / Nium, not a logged-in user) and verified, the way each provider
 really authenticates them (§ Provider setup below, decisions §555), against
@@ -1549,7 +1576,10 @@ or tenant slugs.
 
 One sealed value per tenant, `cards.webhook_signing_secret`
 (`PUT /api/organization/credentials/cards`), read according to the provider
-the event's URL names:
+the event's URL names. Register the tenant's own URL,
+`https://<api host>/api/cards/webhook/<workspace sub-domain>/<lithic | nium>`
+(§ One URL per tenant, decisions §830), not the deprecated one without a
+sub-domain:
 
 | Provider | What to store | What the provider sends | Verified as |
 |---|---|---|---|

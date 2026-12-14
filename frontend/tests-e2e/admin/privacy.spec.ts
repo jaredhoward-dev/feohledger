@@ -310,6 +310,7 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 									workflow_approver: 1,
 									open_payment_runs: 1,
 									open_requisitions: 1,
+									open_vendor_changes: 1,
 									open_intake_requests: 1
 								}
 							}
@@ -401,14 +402,19 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		await expect(page).toHaveURL(/tab=runs/);
 	});
 
-	test('links requisitions, intake requests and workflows the same way (decisions §820)', async ({
+	test('links requisitions, intake requests, workflows and vendor changes the same way (decisions §820, §827)', async ({
 		page
 	}) => {
 		const note = page.locator('tbody tr', { hasText: SUBJECT }).getByTestId('erasure-deferred');
 		const links = [
 			['open_requisitions', 'Show these requisitions', `/requisitions?held_by=${SUBJECT}`],
 			['open_intake_requests', 'Show these intake requests', `/intake?held_by=${SUBJECT}`],
-			['workflow_approver', 'Show these workflows', `/workflows?held_by=${SUBJECT}`]
+			['workflow_approver', 'Show these workflows', `/workflows?held_by=${SUBJECT}`],
+			[
+				'open_vendor_changes',
+				'Show these vendor changes',
+				`/vendors/change-requests?held_by=${SUBJECT}`
+			]
 		] as const;
 		for (const [kind, text, href] of links) {
 			const link = note.getByTestId(`erasure-deferred-show-${kind}`);
@@ -422,7 +428,8 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		const routes = [
 			['open_requisitions', '/api/requisitions', /\/requisitions/],
 			['open_intake_requests', '/api/intake', /\/intake/],
-			['workflow_approver', '/api/workflows', /\/workflows/]
+			['workflow_approver', '/api/workflows', /\/workflows/],
+			['open_vendor_changes', '/api/vendors/change-requests', /\/vendors\/change-requests/]
 		] as const;
 		for (const [kind, api, path] of routes) {
 			await page.goto('/admin/privacy');

@@ -3837,6 +3837,17 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionBillingDriftFindings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Befunde zur Abrechnungsabweichung',
+      one: '$count Befund zur Abrechnungsabweichung',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String exceptionDescriptionErpPaidUnrecordedBlockingException(String erp) {
     return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Eine andere Ausnahme zu dieser Rechnung blockiert die Zahlung. Lösen Sie diese Ausnahme, dann erfasst FeohLedger die Zahlung automatisch.';
   }

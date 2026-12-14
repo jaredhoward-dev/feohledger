@@ -36,7 +36,9 @@ class PresentedItemIn(BaseModel):
 
     check_number: str | None = Field(default=None, max_length=100)
     # A cheque amount — the same quantity as `payments.amount` Numeric(18, 3).
-    amount: OptionalMoneyAmount = Field(default=None, max_digits=15, decimal_places=2)
+    # Up to three places here; the file's currency then holds each to its own
+    # (`api/positive_pay.process_return`, decisions §826).
+    amount: OptionalMoneyAmount = Field(default=None, max_digits=16, decimal_places=3)
 
 
 class ProcessReturnRequest(BaseModel):

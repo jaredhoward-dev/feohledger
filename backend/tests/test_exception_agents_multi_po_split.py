@@ -789,3 +789,16 @@ async def test_the_split_agent_never_sets_the_payee_of_a_once_approved_invoice(r
         assert inv.po_number == f"PO-DOES-NOT-EXIST-INV-SPLIT-PAYEE-{tag}"
         assert inv.status == InvoiceStatus.ready_for_review
         assert (await s.get(APException, exc_id)).status == "escalated"
+
+
+def test_find_subset_keeps_the_fils_of_a_kwd_set():
+    """The combined total is rounded on the invoice currency's grid: a KWD set
+    keeps its fils, a set with no currency keeps the cent (decisions §825)."""
+    a = _triple("PO-A", "600.125")
+    b = _triple("PO-B", "400.001")
+    match = find_po_subset([a, b], Decimal("1000.126"), Decimal("5.0"), currency="KWD")
+    assert match is not None
+    assert match.combined_total == Decimal("1000.126")
+    usd = find_po_subset([a, b], Decimal("1000.126"), Decimal("5.0"))
+    assert usd is not None
+    assert usd.combined_total == Decimal("1000.13")

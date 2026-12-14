@@ -798,6 +798,7 @@ export const messages = {
 	'exceptions.description.missingDataAfterExtraction': 'Faltan campos obligatorios tras la extracción',
 	'exceptions.description.priceVarianceFindings': 'Variación de precio frente al historial del proveedor en {count, plural, one {# línea} other {# líneas}}',
 	'exceptions.description.contractNoncompliantFindings': '{count, plural, one {# incidencia de cumplimiento del contrato} other {# incidencias de cumplimiento del contrato}}',
+	'exceptions.description.billingDriftFindings': '{count, plural, one {# incidencia de desviación de facturación} other {# incidencias de desviación de facturación}}',
 	'exceptions.description.erpPaidUnrecordedBlockingException': "{erp} indica que esta factura está pagada, pero FeohLedger no pudo registrar ese pago: otra excepción de esta factura está bloqueando el pago. Resuelva esa excepción y FeohLedger registrará el pago automáticamente.",
 	'exceptions.description.erpPaidUnrecordedBlockingExceptionUnnamed': "Su sistema contable indica que esta factura está pagada, pero FeohLedger no pudo registrar ese pago: otra excepción de esta factura está bloqueando el pago. Resuelva esa excepción y FeohLedger registrará el pago automáticamente.",
 	'exceptions.description.erpPaidUnrecordedInRun': "{erp} indica que esta factura está pagada, pero FeohLedger no pudo registrar ese pago: la factura también está en un lote de pago de FeohLedger, por lo que el proveedor podría cobrar dos veces. Sáquela del lote o cancele el lote y, después, registre el pago del sistema contable desde esta excepción.",
@@ -1537,6 +1538,7 @@ export const messages = {
 	'vendors.changeRequests.noPermissionNote':
 		'Puedes revisar esta cola, pero aprobar un cambio requiere el permiso «Aprobar cambios bancarios / fiscales de proveedores».',
 	'vendors.changeRequests.status.pending': 'Pendiente',
+	'vendors.changeRequests.filter.heldBy': 'Retienen la eliminación de una persona',
 	'vendors.changeRequests.status.approved': 'Aprobado',
 	'vendors.changeRequests.status.rejected': 'Rechazado',
 	'vendors.changeRequests.type.bankDetails': 'Datos bancarios',
@@ -1792,6 +1794,7 @@ export const messages = {
 	'exceptions.type.paymentComplianceHold': 'Bloqueo de cumplimiento',
 	'exceptions.type.paymentReconciliation': 'Conciliación de pagos',
 	'exceptions.type.approvalChainConflict': 'Conflicto en la cadena de aprobación',
+	'exceptions.type.billingDrift': 'Desviación de facturación',
 
 	'exceptions.agents.loading': 'Cargando la actividad de los agentes…',
 	'exceptions.agents.loadFailed': 'No se pudo cargar la actividad de los agentes',
@@ -1996,6 +1999,7 @@ export const messages = {
 	'contracts.modal.createPo.poNumber': 'Número de OC',
 	'contracts.modal.createPo.poNumberPlaceholder': 'Automático si se deja vacío',
 	'contracts.modal.createPo.total': 'Total',
+	'contracts.modal.createPo.totalNoLines': 'Un total escrito crea una orden de compra sin las líneas del contrato. Déjelo vacío para copiar todas las líneas.',
 	'contracts.modal.createPo.cancel': 'Cancelar',
 	'contracts.modal.createPo.creating': 'Creando…',
 	'contracts.modal.createPo.confirm': 'Crear OC',

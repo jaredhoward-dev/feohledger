@@ -38,7 +38,7 @@ request could reach it (issue #425). Two triggers now delete it — see
 One tenant-scoped table in `app/models/positive_pay.py`
 (`PositivePayFile(Base, EntityMixin, TimestampMixin)`), migration
 `0048_positive_pay` (+ `0070_positive_pay_currency` adds `currency`). Money is
-exact: `total_amount` is `Numeric(18, 2)` — never float.
+exact: `total_amount` is `Numeric(21, 3)` (migration 0184, so a dinar run keeps its fils) — never float.
 
 ### `PositivePayFile` — `positive_pay_files`
 
@@ -51,7 +51,7 @@ exact: `total_amount` is `Numeric(18, 2)` — never float.
 | `bank_format` | varchar(30) | Formatter key, e.g. `csv` \| `fixed_width`. |
 | `status` | varchar(20) | `generated` → `returned_processed` (once the bank's return is processed). Indexed. |
 | `item_count` | integer | Number of cheques / authorized accounts in the file. |
-| `total_amount` | numeric(18,2) | Sum of cheque amounts (always 0 for an ACH-authorization file). |
+| `total_amount` | numeric(21,3) | Sum of cheque amounts (always 0 for an ACH-authorization file). |
 | `currency` | varchar(3) (nullable) | Currency `total_amount` is denominated in (migration `0070`). For a check-issue file, the one currency the included cheques' invoices agree on — `services/payment_runs.one_currency`, the rule the run endpoints use — because `Payment.amount` is denominated in its **invoice's** currency, not the org's (the home-currency debit is `source_amount`). A **stored label, not an FX conversion**. Until 2026-09 this stamped the org's reporting currency, so a USD cheque run for a EUR-reporting org came back labelled EUR. An ACH-authorization file (total always 0) stamps the reporting currency. NULL for legacy rows created before the column, and for a legacy run whose cheques span two currencies: the UI renders the total **bare** then, never under the org default (`docs/decisions.md` §196). |
 | `content_hash` | varchar(64) | sha256 hex of the rendered file content — tamper-evidence / dedupe aid. |
 | `file_key` | varchar(512) | MinIO key of the rendered file (the file holding the full account numbers). |
@@ -287,8 +287,12 @@ I/O, no network, no account numbers. It takes the items the bank reports as
 Check numbers are normalised before matching (`normalize_check_number`: strip,
 upper-case, drop every non-alphanumeric char), so `"1001"`, `"#1001"`, and
 `"chk-1001"` collapse to a comparable form — mirroring the
-`vendor_statement_recon` invoice normalisation. Default tolerance is one cent
-(`Decimal("0.01")`). The classifier returns per-item `ReturnItemResult`s + roll-up
+`vendor_statement_recon` invoice normalisation. Default tolerance is one unit
+of the file's currency (`currency=`, `minor_units.input_step`): one cent, or
+one fils for a three-decimal currency such as KWD, so a dinar cheque altered by
+ten fils is `amount_mismatch` (decisions §826). A file whose cheques disagree
+on currency (`currency` NULL) keeps the cent. A presented amount with more
+places than the file's currency allows is a 422. The classifier returns per-item `ReturnItemResult`s + roll-up
 counts (`presented_count`, `matched_ok`, `amount_mismatch`, `not_on_file`).
 
 ## File-item builders (DB → formatter dataclasses)

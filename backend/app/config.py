@@ -402,6 +402,17 @@ class Settings(BaseSettings):
     # HMAC-SHA256 signing secret for the webhook body. When empty, signature
     # verification is skipped (dev only — set this in every deployed env).
     email_intake_signing_secret: str = ""
+    # The relay signs `t=<unix>,v2=<hex>` over `"<t>." + body` (decisions §832).
+    # A `t` further than this from now, either way, is refused: the replay
+    # window, and the clock skew a relay may have. Five minutes, as Lithic /
+    # Standard Webhooks use.
+    email_intake_signature_tolerance_seconds: int = 300
+    # Migration window for a relay deployed before v2: while true, a bare
+    # body-only hex digest (v1, no timestamp) is still accepted. Off by
+    # default (fail closed): v1 has no replay window, so only a deployment
+    # that still runs such a relay turns it on, and turns it off again once
+    # the relay signs v2.
+    email_intake_accept_v1_signature: bool = False
 
     # ERP
     erp_mode: str = "local"  # "local" = in-process, "lambda" = dispatch to SQS

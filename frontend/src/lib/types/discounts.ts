@@ -81,6 +81,10 @@ export interface DiscountOffer {
 	/** The tiers (`days`) `POST /accept` takes by name today; the accept dialog
 	 *  offers only these. Empty when Accept is refused. */
 	capturable_tier_days?: number[];
+	/** A vendor-wide offer whose currency none of its vendor's open invoices is
+	 *  in (chiefly one made before decisions §656). Read at request time; the
+	 *  optimizer counts it as unconvertible (decisions §831). */
+	currency_unproven?: boolean;
 }
 
 /** Paginated offer list — matches the shared `{items,total,page,page_size}` shape. */

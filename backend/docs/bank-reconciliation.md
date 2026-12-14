@@ -342,9 +342,9 @@ the same `services/decimal_convention` rules):
   debit and credit columns together (one `1.234,56` anywhere makes it 1200);
   with no proof it stays the US reading.
 
-It also **range-checks against `bank_transactions.amount` `Numeric(18, 2)`**
-(via the shared `services/numeric_bounds.fits_numeric`): a value wider than 16
-integer digits is treated as unparseable, so the import is refused naming the
+It also **range-checks against `bank_transactions.amount` `Numeric(21, 3)`**
+(migration 0184; via the shared `services/numeric_bounds.fits_numeric`): a value
+wider than 18 integer digits is treated as unparseable, so the import is refused naming the
 row (above). Unbounded, such a cell parsed cleanly and then
 raised `NumericValueOutOfRangeError` on the flush: a 500 nobody could act on,
 where the refusal now names the row to fix. Extra decimal places are still
@@ -455,14 +455,19 @@ They are collected in `UNRECONCILED_MATCH_METHODS`, and every such line:
 - surfaces on `GET /outstanding`'s `discrepancies` bucket with its
   `classification`, and in the statement's `discrepancy_count`.
 
-For `amount_mismatch`, `match_variance(bank_amount, settlement_amount)` gives
-the signed 2dp `Decimal` gap. **Positive means the bank took MORE than we
+For `amount_mismatch`, `match_variance(bank_amount, settlement_amount, currency)` gives
+the signed `Decimal` gap on the currency's grid (2dp, 3dp for a three-decimal
+currency). **Positive means the bank took MORE than we
 authorised.** It is computed on read from the two amounts already stored — no
 column, no migration, nothing to drift. It is deliberately **NULL** on a
 `currency_mismatch` (subtracting across currencies isn't money) and on a
 `status_conflict` (the amounts agree by definition). The amount tolerance is
 one cent (`AMOUNT_MATCH_TOLERANCE`), the same band
-`positive_pay.classify_presented_items` uses for its altered-cheque call.
+`positive_pay.classify_presented_items` uses for its altered-cheque call; a
+three-decimal currency (KWD, BHD, …) uses one fils instead, as settlement
+verification does (`minor_units.input_step`, decisions §826). The statement's
+amounts are `Numeric(21, 3)` since migration 0184, so a dinar line keeps its
+fils.
 
 `classify_discrepancy` is the one classifier, and its precedence is
 **currency → amount → status**: a currency mismatch makes the amount

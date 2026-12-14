@@ -1758,8 +1758,12 @@ MORE than we authorized**, matching `bank_reconciliation.match_variance`.
 A three-decimal currency (KWD, BHD, OMR, JOD, TND, LYD, IQD) compares on the
 fils instead: both sides round to three places, the band is one fils and
 `variance` is 3 dp, in `verify_settlement`, `settlement_coverage` and the SQL
-twin `payment_covered_sql` alike (decisions §823). Positive Pay and bank
-reconciliation still use one cent for every currency (open follow-up).
+twin `payment_covered_sql` alike (decisions §823). Positive Pay, bank
+reconciliation and vendor-statement reconciliation use the same per-currency
+band (decisions §826). A processor's reported figure reaches the verifier on
+its own currency's grid: `payment_adapters.parse_amount(raw, currency=)` keeps
+a fils settlement's third place (half-even), and with no reported currency
+keeps three places for the verifier to round on the leg it matches.
 
 **What a discrepancy does, and deliberately does not, do.**
 
@@ -2312,6 +2316,17 @@ non-negative, so the two names describe one rule. Latent until now only because
 nothing in the app writes a `PaymentSchedule` (`scripts/seed.py` is the sole
 writer) — which is why it is pinned by
 `tests/test_payment_queue_discount_rounding.py` rather than left as a comment.
+
+**Both round on the invoice currency's grid** (decisions §824, §825): the row
+through `_on_grid(…, invoice.currency)` (`minor_units.input_step`, half-up),
+the rollup with `round(…, scale)` where `scale` is
+`_money_scale_sql(invoice.currency)`, the SQL mirror of
+`minor_units.input_places` (3 for KWD / BHD / OMR / JOD / TND / LYD / IQD, else
+2). A dinar discount keeps its fils; every other currency, yen included, stays
+on the cent as before, the grid analytics and the reconcilers use. The
+per-currency totals, the selection's `payable_amount` and the
+reporting-currency figures round the same way. Before, all of them rounded to
+the cent whatever the currency.
 
 **`GET /api/payments/queue/ids`** is the "select all N matching" resolver
 (mirrors `GET /api/invoices/ids`): `{ids, total, truncated, currency,

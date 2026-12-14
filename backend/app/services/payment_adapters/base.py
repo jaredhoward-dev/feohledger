@@ -24,12 +24,15 @@ from __future__ import annotations
 import enum
 import time
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
+from app.utils.currency_code import iso_currency_or_none
 from app.utils.minor_units import (  # noqa: F401  (re-export)
     _MINOR_UNIT_EXPONENTS,
     DEFAULT_MINOR_UNIT_EXPONENT,
+    MONEY_COLUMN_SCALE,
     exponent_for,
+    input_step,
 )
 
 
@@ -293,8 +296,18 @@ def minor_units_to_decimal(raw: object, currency: str | None = None) -> Decimal 
         return None
 
 
-def parse_amount(raw: object) -> Decimal | None:
+def parse_amount(raw: object, *, currency: str | None) -> Decimal | None:
     """Parse a processor's major-unit amount (a decimal string or number).
+
+    Rounded half-even onto ``currency``'s grid (``minor_units.input_step``):
+    cents for a two-decimal currency, as before, and the fils of a
+    three-decimal one, so a KWD settlement of ``1.234`` reaches the verifier
+    exact rather than already rounded to ``1.23`` (decisions §826). With no
+    reported currency the figure keeps the money columns' three places
+    (``MONEY_COLUMN_SCALE``), read at two when the third is zero: the verifier
+    rounds it on whichever leg it matches, so nothing a fils leg needs is lost
+    here. ``currency`` is
+    required so every caller states what it read.
 
     Same tolerant contract as `minor_units_to_decimal` — see its docstring
     for why an unparseable value is None rather than a raise.
@@ -302,7 +315,13 @@ def parse_amount(raw: object) -> Decimal | None:
     if raw is None or isinstance(raw, bool):
         return None
     try:
-        return Decimal(str(raw)).quantize(Decimal("0.01"))
+        value = Decimal(str(raw))
+        if iso_currency_or_none(currency):
+            return value.quantize(input_step(currency), rounding=ROUND_HALF_EVEN)
+        fine = value.quantize(Decimal(1).scaleb(-MONEY_COLUMN_SCALE), rounding=ROUND_HALF_EVEN)
+        # A zero third place carries nothing: read at two, as before.
+        cents = fine.quantize(Decimal("0.01"))
+        return cents if cents == fine else fine
     except (ArithmeticError, ValueError):
         return None
 

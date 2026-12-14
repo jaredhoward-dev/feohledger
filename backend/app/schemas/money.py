@@ -205,3 +205,23 @@ OptionalExactMoneyInput = Annotated[
     BeforeValidator(parse_exact_money),
     WithJsonSchema({"anyOf": [_MONEY_STRING_SCHEMA, _MONEY_INTEGER_SCHEMA, {"type": "null"}]}),
 ]
+
+
+def refuse_excess_places(values, currency: str | None) -> None:
+    """Refuse, inside a body's model validator, a money field carrying more
+    decimal places than ``currency`` allows on input
+    (:func:`app.utils.minor_units.input_places`): three for a three-decimal
+    currency (KWD, BHD, OMR, JOD, TND, LYD, IQD), two for every other.
+
+    ``values`` is ``(field name, value)`` pairs. The field's own Pydantic bound
+    is three places, so this is what holds a USD ``1.234`` to a 422 while a KWD
+    one is kept whole (decisions §823, §824). A body that carries no currency
+    of its own is judged by its handler instead, against the parent record's
+    code (``api/refusals.refuse_places_beyond``)."""
+    from app.utils.minor_units import excess_places
+
+    for name, value in values:
+        if excess_places(value, currency):
+            raise ValueError(
+                f"{name} has more decimal places than {currency or 'the currency'} allows"
+            )

@@ -734,3 +734,30 @@ async def test_actual_counts_an_invoice_mid_erp_push(realdb):
     assert spend["actual"] == 157.0
     # The rollup reads the same predicate, so it cannot disagree with /spend.
     assert Decimal(_by_ccy(rollup)["USD"]["actual"]) == Decimal("157.00")
+
+
+async def test_a_kwd_budgets_spend_keeps_its_fils(realdb):
+    """Each leg is rounded on the budget currency's grid: pre-fix a KWD
+    budget's 1.234 actual and 0.501 commitment read as 1.23 and 0.50
+    (decisions §825). A USD budget beside it still reads to the cent."""
+    bid, cc = await _mk_budget(realdb, amount="10.000", currency="KWD")
+    await _mk_invoice(realdb, amount="1.234", cost_center=cc, currency="KWD")
+    await _mk_requisition(realdb, budget_id=bid, total="0.501", currency="KWD")
+    usd_bid, usd_cc = await _mk_budget(realdb, amount="10.00", currency="USD")
+    await _mk_invoice(realdb, amount="1.23", cost_center=usd_cc, currency="USD")
+
+    async with realdb.client(key="a", role="cfo") as c:
+        body = (await c.get("/api/budgets/rollup")).json()
+        spend = (await c.get(f"/api/budgets/{bid}/spend")).json()
+        usd_spend = (await c.get(f"/api/budgets/{usd_bid}/spend")).json()
+
+    kwd = _by_ccy(body)["KWD"]
+    assert Decimal(kwd["actual"]) == Decimal("1.234")
+    assert Decimal(kwd["committed"]) == Decimal("0.501")
+    assert Decimal(kwd["remaining"]) == Decimal("8.265")
+    assert Decimal(str(spend["actual"])) == Decimal("1.234")
+    assert Decimal(str(spend["committed"])) == Decimal("0.501")
+    assert Decimal(str(spend["remaining"])) == Decimal("8.265")
+
+    assert _by_ccy(body)["USD"]["actual"] == "1.23"
+    assert Decimal(str(usd_spend["actual"])) == Decimal("1.23")

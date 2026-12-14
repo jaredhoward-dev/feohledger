@@ -494,16 +494,198 @@ async def test_inbound_webhook_normal_signed_request_under_cap_still_succeeds():
     assert json.loads(response.body) == {"status": "received"}
 
 
-def test_verify_signature_accepts_valid_signature():
+_SECRET = "s3cr3t"
+_NOW = 1_800_000_000
+
+
+def _v2(body: bytes, t: int = _NOW, secret: str = _SECRET) -> str:
+    from app.services.webhook_security import sign_timestamped_hmac_sha256
+
+    return sign_timestamped_hmac_sha256(secret, t, body)
+
+
+def _v1(body: bytes, secret: str = _SECRET) -> str:
+    return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def _intake_settings(*, accept_v1: bool = False, tolerance: int = 300):
+    from contextlib import ExitStack
+
+    from app.services import email_intake
+
+    stack = ExitStack()
+    stack.enter_context(patch.object(email_intake.settings, "email_intake_signing_secret", _SECRET))
+    stack.enter_context(patch.object(email_intake.settings, "debug", False))
+    stack.enter_context(
+        patch.object(email_intake.settings, "email_intake_accept_v1_signature", accept_v1)
+    )
+    stack.enter_context(
+        patch.object(email_intake.settings, "email_intake_signature_tolerance_seconds", tolerance)
+    )
+    return stack
+
+
+def test_verify_signature_accepts_a_v2_signature_inside_the_window():
+    """The relay contract (decisions §832): `t=<unix>,v2=<hex>` over
+    `"<t>." + body`. Accepted at its own second and anywhere within the
+    window either side (relay clock skew)."""
     from app.services import email_intake
 
     body = b"payload"
-    secret = "s3cr3t"
-    sig = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    with _intake_settings():
+        assert email_intake.verify_signature(body, _v2(body), now=_NOW) is True
+        assert email_intake.verify_signature(body, _v2(body), now=_NOW + 300) is True
+        assert email_intake.verify_signature(body, _v2(body), now=_NOW - 300) is True
+        # Whitespace around elements and an unknown future key are tolerated.
+        t, sig = _v2(body).split(",")
+        assert email_intake.verify_signature(body, f" {t} , v9=x, {sig}", now=_NOW) is True
 
-    with patch.object(email_intake.settings, "email_intake_signing_secret", secret):
-        assert email_intake.verify_signature(body, sig) is True
+
+def test_verify_signature_refuses_a_stale_v2_timestamp():
+    """A captured delivery stops verifying once `t` is older than the window,
+    however correct its digest: the replay stop the body-only v1 lacked."""
+    from app.services import email_intake
+
+    body = b"payload"
+    with _intake_settings():
+        assert email_intake.verify_signature(body, _v2(body), now=_NOW + 301) is False
+        assert email_intake.verify_signature(body, _v2(body), now=_NOW + 86_400) is False
+    with _intake_settings(tolerance=60):
+        assert email_intake.verify_signature(body, _v2(body), now=_NOW + 61) is False
+
+
+def test_verify_signature_refuses_a_v2_timestamp_too_far_in_the_future():
+    """A `t` pushed ahead would keep a capture alive past the window."""
+    from app.services import email_intake
+
+    body = b"payload"
+    with _intake_settings():
+        assert email_intake.verify_signature(body, _v2(body), now=_NOW - 301) is False
+
+
+def test_verify_signature_refuses_a_tampered_body_or_timestamp():
+    from app.services import email_intake
+
+    body = b'{"to":"invoices+tok@ap.example.test"}'
+    header = _v2(body)
+    with _intake_settings():
+        assert email_intake.verify_signature(body + b" ", header, now=_NOW) is False
+        assert email_intake.verify_signature(b'{"to":"x"}', header, now=_NOW) is False
+        # Re-dating a capture (t moved, digest kept) breaks the digest.
+        moved = header.replace(f"t={_NOW}", f"t={_NOW + 1}")
+        assert email_intake.verify_signature(body, moved, now=_NOW) is False
+        # Another secret's signature.
+        assert email_intake.verify_signature(body, _v2(body, secret="other"), now=_NOW) is False
+
+
+def test_verify_signature_accepts_any_of_several_v2_digests():
+    """A relay rotating its secret may send one `v2` per secret."""
+    from app.services import email_intake
+
+    body = b"payload"
+    good = _v2(body).split(",")[1]
+    bad = _v2(body, secret="old").split(",")[1]
+    with _intake_settings():
+        header = f"t={_NOW},{bad},{good}"
+        assert email_intake.verify_signature(body, header, now=_NOW) is True
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "",
+        "t=",
+        "v2=",
+        f"t={_NOW}",
+        "v2=" + "0" * 64,
+        f"t={_NOW},v2=",
+        f"t={_NOW},v2=" + "0" * 64,
+        f"t={_NOW},t={_NOW},v2=" + "0" * 64,
+        f"t=abc,v2={'0' * 64}",
+        f"t=-{_NOW},v2={'0' * 64}",
+        f"t=\u0661\u0662,v2={'0' * 64}",
+        f"t={'9' * 40},v2={'0' * 64}",
+        f"t={_NOW},v2={'0' * 64},junk",
+        f"t={_NOW},v2={'\u00e9' * 64}",
+        f"t={_NOW},v2=\udcff",
+        "t=\udcff,v2=\udcff",
+        "\x00\x00,==,,",
+        ",,,",
+    ],
+)
+def test_verify_signature_refuses_a_malformed_v2_header_without_raising(header):
+    """A header that claims v2 but is malformed is refused, never retried as
+    v1 and never raised on (decisions §561): the route's silent 204 depends on
+    a plain False."""
+    from app.services import email_intake
+
+    with _intake_settings(accept_v1=True):
+        assert email_intake.verify_signature(b"payload", header, now=_NOW) is False
+
+
+@pytest.mark.parametrize("header", [123, b"bytes", ["t=1"], object()])
+def test_verify_signature_refuses_a_non_string_header_without_raising(header):
+    from app.services import email_intake
+
+    with _intake_settings(accept_v1=True):
+        assert email_intake.verify_signature(b"payload", header, now=_NOW) is False
+
+
+def test_verify_signature_refuses_v1_while_the_flag_is_off():
+    """The body-only v1 digest carries no time; by default it is refused, so
+    a captured delivery is not good forever (decisions §832)."""
+    from app.services import email_intake
+
+    body = b"payload"
+    with _intake_settings(accept_v1=False):
+        assert email_intake.verify_signature(body, _v1(body)) is False
+
+
+def test_verify_signature_accepts_v1_only_while_the_flag_is_on():
+    """The migration window for a relay deployed before v2."""
+    from app.services import email_intake
+
+    body = b"payload"
+    with _intake_settings(accept_v1=True):
+        assert email_intake.verify_signature(body, _v1(body)) is True
         assert email_intake.verify_signature(body, "deadbeef") is False
+        assert email_intake.verify_signature(body, _v1(body, secret="other")) is False
+        assert email_intake.verify_signature(body + b"x", _v1(body)) is False
+        # v2 still works beside it, and keeps its window.
+        assert email_intake.verify_signature(body, _v2(body), now=_NOW) is True
+        assert email_intake.verify_signature(body, _v2(body), now=_NOW + 301) is False
+
+
+def test_v1_flag_defaults_off_and_window_defaults_to_five_minutes():
+    """Fail closed by default: a fresh deployment accepts v2 only."""
+    from app.config import Settings
+
+    fields = Settings.model_fields
+    assert fields["email_intake_accept_v1_signature"].default is False
+    assert fields["email_intake_signature_tolerance_seconds"].default == 300
+
+
+async def test_inbound_webhook_answers_a_stale_v2_delivery_with_the_silent_204():
+    """Through the REAL route and verifier: a correctly signed delivery whose
+    `t` is outside the window is a pre-verification rejection, the same
+    silent 204 as a forged one, and the parser never runs."""
+    import time
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.api.email_intake import inbound_webhook
+
+    body = b"{}"
+    parser = MagicMock(side_effect=AssertionError("must not parse an unverified body"))
+    stale = _v2(body, t=int(time.time()) - 3600)
+    for header in ({"X-Signature": stale}, {"X-Signature": _v1(body)}):
+        request = SimpleNamespace(
+            headers=header, body=AsyncMock(return_value=body), stream=_stream_of(body)
+        )
+        with _intake_settings(), patch("app.api.email_intake.get_parser", return_value=parser):
+            response = await inbound_webhook(provider="generic", request=request, ctrl_db=None)
+        assert response.status_code == 204
+        assert response.body == b""
+    parser.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

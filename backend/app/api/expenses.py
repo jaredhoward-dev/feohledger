@@ -36,7 +36,7 @@ from app.api.pagination import (
     PaginationParams,
     pagination_params,
 )
-from app.api.refusals import coded_refusal, role_not_permitted
+from app.api.refusals import coded_refusal, refuse_places_beyond, role_not_permitted
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.models.expense import (
     CorporateCardTransaction,
@@ -1273,6 +1273,13 @@ async def update_expense(
     await ensure_in_entity_scope(db, Expense, expense_id, entity_id, detail="Expense not found")
     expense = await _get_expense_or_404(db, expense_id)
     payload = body.model_dump(exclude_unset=True)
+    # The amount is held to the currency the line will have after this edit;
+    # a re-code re-judges the stored amount, so a KWD 12.345 line re-coded to
+    # USD is a 422 naming `amount`, never a silent round by the flush hook
+    # (decisions §824).
+    currency = payload.get("currency") or expense.currency
+    if "amount" in payload or currency != expense.currency:
+        refuse_places_beyond((("amount", payload.get("amount", expense.amount)),), currency)
 
     # gl_account_id / report_id need UUID coercion; handle them explicitly.
     # Neither joins `changed` (that set gates the report-owner / lock checks

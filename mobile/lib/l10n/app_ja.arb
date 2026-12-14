@@ -1075,6 +1075,7 @@
   "exceptionDescriptionMissingDataAfterExtraction": "抽出後も必須項目が不足しています",
   "exceptionDescriptionPriceVarianceFindings": "{count, plural, other {{count}件の明細}}で仕入先履歴との単価差異",
   "exceptionDescriptionContractNoncompliantFindings": "契約遵守に関する指摘 {count, plural, other {{count}件}}",
+  "exceptionDescriptionBillingDriftFindings": "請求内容の変化に関する指摘 {count, plural, other {{count}件}}",
   "exceptionDescriptionErpPaidUnrecordedBlockingException": "{erp} はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書の別の例外が支払いをブロックしています。その例外を解決すると、FeohLedger が支払いを自動的に記録します。",
   "exceptionDescriptionErpPaidUnrecordedBlockingExceptionUnnamed": "ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書の別の例外が支払いをブロックしています。その例外を解決すると、FeohLedger が支払いを自動的に記録します。",
   "exceptionDescriptionErpPaidUnrecordedInRun": "{erp} はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書は FeohLedger の支払ランにも含まれているため、仕入先に二重に支払われるおそれがあります。ランから外すかランをキャンセルしてから、この例外から会計システムの支払いを記録してください。",

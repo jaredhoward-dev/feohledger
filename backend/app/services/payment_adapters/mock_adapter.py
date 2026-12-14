@@ -162,7 +162,7 @@ class MockPaymentAdapter(PaymentAdapter):
             # `provider == "mock"` outright, so this is reached by calling the
             # adapter directly, which is the only way mock webhooks ever
             # arrive anyway.
-            amount=parse_amount(payload.get("amount")),
+            amount=parse_amount(payload.get("amount"), currency=payload.get("currency") or None),
             currency=(payload.get("currency") or None),
             raw=payload,
         )

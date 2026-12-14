@@ -25,7 +25,7 @@ Authorization: Bearer <jwt_token>
 - `/api/auth/sso/*` — OIDC handshake
 - `/api/scim/v2/*` — uses per-tenant SCIM bearer (validated inside the handler)
 - `/api/signup/*`, `/api/workspace-lookup`, `/api/public-config`, `/api/public/mobile/android-latest`, `/api/health` — public (`/api/workspace-lookup` is captcha'd and rate-limited per IP and per address, and answers every address alike; decisions §518; `/api/public/mobile/android-latest` is rate-limited per IP and serves the website APK's release manifest the server read from GitHub, decisions §708)
-- `/api/cards/webhook/{provider}`, `/api/erp/webhook/{erp_type}` — provider-signed webhooks
+- `/api/cards/webhook/{tenant_slug}/{provider}` (the deprecated `/api/cards/webhook/{provider}` too), `/api/erp/webhook/{erp_type}` — provider-signed webhooks
 
 ### Tenant Routing
 
@@ -47,11 +47,34 @@ Notation: `*` = any authenticated role, `admin/manager` = admin or ap_manager, `
 
 Every `Decimal` field on a request body is bounded with Pydantic `max_digits` /
 `decimal_places` matching the `Numeric(precision, scale)` of the column it lands
-in. Most money is stored as `Numeric(18, 3)` (migration 0183) and accepted at
-**15 digits and 2 decimal places**; an invoice body in a three-decimal currency
-(BHD, IQD, JOD, KWD, LYD, OMR, TND) may carry a third place, and a third place
-in any other currency is still a 422 (decisions §823). Quantities are
-`Numeric(12, 4)`, and a few totals are `Numeric(18, 2)`.
+in. Most money is stored as `Numeric(18, 3)` (migration 0183), and a money
+input takes **its currency's own minor units** (`minor_units.input_places`): a
+figure in a three-decimal currency (BHD, IQD, JOD, KWD, LYD, OMR, TND) may
+carry a third place, and a third place in any other currency is still a 422
+(decisions §823, §824). The field itself is bounded at 16 digits and 3 places
+(13 integer digits, as before); the currency check is then made where the
+currency is known:
+
+- **A body that names its currency** is judged by its own model validator: the
+  invoice body, expense create, corporate-card transaction, expense
+  pre-approval and contract create (header and lines).
+- **A body that does not** is judged by its handler against the parent record's
+  currency: the invoice line-item `PUT` and approve-with-corrections (the
+  invoice's), `POST /api/payments`, `/api/payments/record-outside` and
+  `/api/exceptions/{id}/record-erp-payment` (the invoice's), credit-memo create
+  (the currency it is booked in, once resolved), and a contract's renew and
+  create-PO (the contract's). The refusal has the body-level shape:
+  `[{type: "value_error", loc: ["body", "<field>"], msg}]`; a line is named
+  by its index (`0.unit_price`, `line_items.0.total`).
+- **An edit that re-codes a record** re-judges the figures it leaves alone: a
+  KWD `12.345` invoice, credit memo, contract or expense re-coded to USD is a
+  422 naming the field, never a silent round by the flush hook
+  (`models/money_grid`); the same edit stating the figure on the new grid goes
+  through.
+
+Expense-policy thresholds and the procurement, budget and statement bodies
+still take two places. Quantities are `Numeric(12, 4)`, and a few totals are
+`Numeric(18, 2)`.
 
 - A value wider than its column returns **422** with a `decimal_max_digits`
   error. It used to pass validation and raise `NumericValueOutOfRangeError` at
@@ -333,8 +356,8 @@ See [`access-reviews.md`](access-reviews.md).
 | `POST`   | `/api/vendors/{id}/reject`      | admin/manager | Mark `rejected` |
 | `POST`   | `/api/vendors/sync-erp`         | admin/manager | Pull vendors from connected ERP |
 | `GET`    | `/api/vendors/counts`           | admin/manager/cfo | Per-status tallies for the list filter chips — `{total, by_status}` via a server-side GROUP BY, so the red "Unverified" attention badge can't undercount past page 1. Honours the list's population filters (`search`, `source`) through the SAME `_vendor_list_filters` builder as `GET /api/vendors` and `/ids` — **not** `status` (the dimension being tallied). Entity-scoped. Mirrors `/api/invoices/counts`. |
-| `GET`    | `/api/vendors/change-requests/counts`  | admin/manager | Whole-set tallies for the dual-control queue (`{total, pending, by_status}`); counts only, PII-free — drives the nav badge. Gated **exactly** like the queue list (decisions §48): it previously admitted `cfo`, who cannot read the queue, so the size of the staged-bank-change review set was visible to a role excluded from it |
-| `GET`    | `/api/vendors/change-requests`  | admin/manager | Pending supplier change-request queue (`?status=`); proposed value masked |
+| `GET`    | `/api/vendors/change-requests/counts`  | admin/manager | Whole-set tallies for the dual-control queue (`{total, pending, by_status}`); counts only, PII-free — drives the nav badge. Takes the list's `held_by` and counts that narrowed set. Gated **exactly** like the queue list (decisions §48): it previously admitted `cfo`, who cannot read the queue, so the size of the staged-bank-change review set was visible to a role excluded from it |
+| `GET`    | `/api/vendors/change-requests`  | admin/manager | Pending supplier change-request queue (`?status=`); proposed value masked. `?held_by=<user id>`: exactly the pending changes that person staged (themselves, or through a portal login they provisioned), which hold their delete or erasure as `open_vendor_changes` (`user.manage` only, else 403; this workspace only; decisions §827) |
 | `GET`    | `/api/vendors/{id}/change-requests` | admin/manager | One vendor's change requests; value revealed (same gate as the queue — not CFO) |
 | `POST`   | `/api/vendors/change-requests/{id}/approve` | admin/manager | Apply staged bank/tax change to the vendor (exactly-once) |
 | `POST`   | `/api/vendors/change-requests/{id}/reject`  | admin/manager | Reject; vendor untouched |
@@ -389,7 +412,8 @@ All card endpoints require `admin/manager/cfo` (except the webhook).
 | `GET`  | `/api/cards/{id}/details`     | Card details (includes PAN — Lithic/Nium fetched on demand) |
 | `POST` | `/api/cards/{id}/cancel`      | Cancel an unspent card no live payment names (`payment.void`; coded 409 `card_cancel_*` otherwise) |
 | `GET`  | `/api/cards/rebates`          | List rebate rows, paginated (`page`/`page_size`, optional `period`). Each row states the `currency` of the card that earned it; `total` is the row count and `total_amount` the whole-set money sum in the org's reporting currency |
-| `POST` | `/api/cards/webhook/{provider}` | (provider-signed) — Lithic/Nium event webhook |
+| `POST` | `/api/cards/webhook/{tenant_slug}/{provider}` | (provider-signed) — Lithic/Nium event webhook, the URL each tenant registers (decisions §830) |
+| `POST` | `/api/cards/webhook/{provider}` | (provider-signed) — deprecated: scans every tenant; kept for tenants still registered here |
 
 ## Exceptions
 
@@ -473,7 +497,7 @@ Every refusal is a coded `detail = {code, message, params}`. Full rules:
 |--------|-----------------------------------|-------|-------------|
 | `GET`  | `/api/credit-memos`                | admin, ap_manager, ap_clerk, cfo | List credit memos (paginated, entity-scoped). `?status=`, `?search=` (substring of the memo number or the vendor name), `?sort=` ∈ `issued_date` / `amount` / `memo_number` with `?order=asc\|desc` — any other sort key is a 422 |
 | `GET`  | `/api/credit-memos/counts`        | admin, ap_manager, ap_clerk, cfo | Per-status tallies for the filter chips: `{total, by_status: {open, applied, void}}`, over the list's own population filters (entity scope + `?search=`), never `status` |
-| `GET`  | `/api/credit-memos/eligible-invoices` | admin, ap_manager | The invoices a NEW memo can be linked to at creation: `?vendor_id=` (required, entity-scoped like create — 404 otherwise), optional `?amount=` (validated like a memo amount), `?search=`, paged — see § Eligible invoices |
+| `GET`  | `/api/credit-memos/eligible-invoices` | admin, ap_manager | The invoices a NEW memo can be linked to at creation: `?vendor_id=` (required, entity-scoped like create — 404 otherwise), optional `?amount=` (validated like a memo amount; one with a third decimal lists only invoices in a three-decimal currency, decisions §824), `?search=`, paged — see § Eligible invoices |
 | `GET`  | `/api/credit-memos/{id}/eligible-invoices` | admin, ap_manager | The invoices `/apply` will accept for this memo — its terms read off the row; same opaque 404 as every by-id route, the apply's own 409 for a memo that is not `open` — see § Eligible invoices |
 | `POST` | `/api/credit-memos`                | admin, ap_manager | Create a credit memo. With no `invoice_id` it lands `open`; with one it is applied on the spot and runs the same guards as `/apply`. Optional `discount_offer_id` (with `invoice_id`) records the memo as that accepted early-payment discount — see § A memo that takes a discount |
 | `PATCH` | `/api/credit-memos/{id}`          | admin, ap_manager | Correct an `open`, never-applied memo — see § Editing a memo. 409 on anything else |
@@ -772,7 +796,7 @@ Inbound email turns provider attachments into invoices. The public webhook is pr
 
 | Method | Path                                         | Roles | Description |
 |--------|----------------------------------------------|-------|-------------|
-| `POST` | `/api/email-intake/inbound/{provider}`       | (provider-signed) | Webhook entrypoint. Returns 204 silently on every rejection (bad signature / unknown provider / unparsable payload) to avoid enumeration. |
+| `POST` | `/api/email-intake/inbound/{provider}`       | (relay-signed, `t=<unix>,v2=<hex>`) | Webhook entrypoint. Returns 204 silently on every rejection (bad or stale signature / unknown provider / unparsable payload) to avoid enumeration. See `email-intake.md` § The relay signature. |
 | `GET`  | `/api/organization/email-intake`             | any employee role | Show the current intake address + enabled flag (every signed-in employee may read it; the Invoices page shows it beside Upload, decisions §770) |
 | `POST` | `/api/organization/email-intake/rotate-token`| admin | Generate a new token; the old address stops accepting email immediately |
 

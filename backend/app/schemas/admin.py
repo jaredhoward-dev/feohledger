@@ -2,11 +2,23 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from app.api.pagination import PageMeta
 from app.schemas.auth import MFAStepUpRequest
+from app.utils.emails import is_reserved_erasure_address
+
+#: The 422 an admin gets for an address on the erasure's reserved domain.
+RESERVED_ADDRESS_MESSAGE = "This address is reserved and cannot be given to an account."
+
+
+def _refuse_reserved_address(value: str | None) -> str | None:
+    """Only an erasure writes an address on ``redacted.invalid`` (decisions
+    §829): an admin can neither add nor rename an account onto one."""
+    if is_reserved_erasure_address(value):
+        raise ValueError(RESERVED_ADDRESS_MESSAGE)
+    return value
 
 
 class RoleResponse(BaseModel):
@@ -108,6 +120,8 @@ class CreateUserRequest(BaseModel):
     #: catalog permission (decisions §678).
     step_up: MFAStepUpRequest | None = None
 
+    _email_not_reserved = field_validator("email")(_refuse_reserved_address)
+
 
 class CreateUserResponse(AdminUserResponse):
     """Returned on user creation. Carries NO credential: the new user was
@@ -144,6 +158,8 @@ class UpdateUserRequest(BaseModel):
     # Hidden from the schema; any type is accepted so the refusal, not a type
     # error, is what the caller sees.
     password: SkipJsonSchema[object | None] = None
+
+    _email_not_reserved = field_validator("email")(_refuse_reserved_address)
 
 
 class ConfirmIndependentRequest(BaseModel):

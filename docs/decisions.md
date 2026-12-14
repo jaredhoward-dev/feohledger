@@ -44848,3 +44848,580 @@ financing, ERP and e-invoice payloads, budgets, requisitions, punch-out).
 - **The approval signs the flushed amount.** `approve_invoice` flushes before
   `build_signature_detail`, so the digest is over the stored, grid-rounded
   figure by construction rather than because an earlier query autoflushed.
+
+## 824. Every money request body takes its currency's own minor units (narrows the §823 three-decimal entry)
+
+**Context.** §823 widened the money columns to `Numeric(18, 3)` and held the
+invoice body to `minor_units.input_places`, but every other money request body
+stayed at `decimal_places=2`. The nearest trigger was the line-item `PUT` and
+approve-with-corrections: once a KWD invoice was extracted with fils, every
+edit of its lines echoed them back and was refused with a 422, so the invoice
+could not be corrected at all. A credit memo, contract or expense re-coded to
+another currency was silently re-rounded by the flush hook, with no door like
+the invoice PATCH's. And the payment queue rounded a dinar early-pay discount
+to the cent.
+
+**Decision.**
+
+1. **Every money field takes up to three places at the field** (`max_digits=16,
+   decimal_places=3`: 13 integer digits, as before), and the currency is
+   judged where it is known:
+   - a body that names its currency, by a model validator
+     (`schemas/money.refuse_excess_places`): expense create, corporate-card
+     transaction, expense pre-approval, contract create (header and lines);
+   - a body that does not, by its handler against the parent record
+     (`api/refusals.refuse_places_beyond`): the line-item `PUT` and
+     approve-with-corrections (the invoice's currency); `POST /api/payments`,
+     `/payments/record-outside` and `/exceptions/{id}/record-erp-payment` (the
+     invoice's); credit-memo create (the currency it is booked in, after the
+     handler resolves it from the invoice or the reporting currency); a
+     contract's renew and create-PO (the contract's).
+   A two-decimal currency still refuses a third place; four places are refused
+   for every currency. The refusal is the body-level shape `[{type, loc:
+   ["body", field], msg}]`, so a client reads one format whichever side judged
+   it; `_places_refusal` moved from `api/invoices.py` to
+   `api/refusals.places_refusal` so there is one builder.
+2. **A re-code is a 422 door, not a silent round.** The credit-memo, contract
+   and expense PATCH handlers judge the figures the edit leaves alone against
+   the new code, as `refuse_places_beyond_currency` does for the invoice: a KWD
+   `12.345` memo re-coded to USD is refused naming `amount`, a contract naming
+   `total_value` / `line_items.N.total`; the same edit stating the figure on
+   the new grid goes through. The flush hook stays the backstop for every
+   other writer.
+3. **The payment queue's discount is on the invoice currency's grid.** The
+   row rounds with `input_step(invoice.currency)`; the whole-set rollup rounds
+   per row with `round(…, _money_scale_sql(currency))`, the SQL mirror of
+   `input_places`, and the per-currency totals, the selection's payable
+   amount and the reporting-currency figures round the same way. The row and
+   its bucket still agree (the half-cent rule of
+   `test_payment_queue_discount_rounding.py`). Only a three-decimal currency
+   changes: a yen discount stays on the cent, the grid §825 puts every
+   computed figure on, so the queue and analytics show one yen figure. (The
+   lane first used `quantize_money`, which made yen whole; review moved it to
+   §825's grid before merge.)
+
+**Rejected.** A custom Pydantic type that reads the currency from validation
+context: Pydantic cannot see a sibling or a parent row at field level, and
+half the bodies carry no currency at all, so a context type would still need
+the handler checks. Skipping the PATCH re-code door for memos and contracts
+because "the flush hook rounds it": the user sees `12.345` on screen, and
+storing `12.35` when they pick USD changes a figure they can see without
+telling them (§823's reasoning for the invoice PATCH).
+
+**Not changed.** Expense-policy thresholds (`threshold_currency` may be unset,
+meaning the reporting currency, which the body cannot know), and the
+procurement, budget, catalog, discount, recurring and statement bodies, which
+other work owns.
+
+## 825. Computed money figures round on their currency's grid, not the fixed cent (closes the §823 fixed-cent quantizer follow-up in part)
+
+**Context.** §823 stores a three-decimal currency to the fils, but the
+figures several services *compute* still rounded to a fixed `Decimal("0.01")`:
+a KWD requisition or punch-out line (`quantity × unit_price`) lost its fils
+before the flush hook, which keeps them, ever saw it, and the header summed
+from the rounded lines followed; a punch-out cart refused a KWD price of
+`1.234` as "finer than the column"; and budget spend, the CFO analytics
+figures, the cash-flow forecast and the exception-agent resolvers' PO
+comparisons all read a dinar figure to the cent.
+
+**Decision.**
+
+1. **The grid is `minor_units.input_step(currency)`**, the one the flush hook
+   (`models/money_grid`) rounds stored money to: `0.001` for a three-decimal
+   currency, `0.01` for every other, an unknown or absent code included.
+   `quantize_money` (the currency's own exponent) was rejected for these
+   sites: it rounds a zero-decimal currency to the whole unit, so a JPY
+   requisition line or budget figure stored and accepted at cents (§823 item
+   3) would read differently from the rows it sums, and every non-three-
+   decimal currency would change. On `input_step` no figure in any
+   two- or zero-decimal currency moves.
+2. **Each site uses the currency of the record or set it rounds.**
+   Requisition lines: the requisition's `currency` (create and update);
+   punch-out cart lines and `cart_total`: the line's currency, and the
+   convert to a requisition the session's; budget legs: the budget's own
+   currency, which every leg is already scoped to; accruals: the per-currency
+   row's code; supplier concentration, rebate yield, forecast variance, the
+   reporting-currency working-capital outflow and the four cash-flow
+   functions (`bucket_outflows`, `apply_payment_timing_scenario`,
+   `compute_cash_position`, `detect_threshold_breaches`): the reporting
+   currency their rows were converted into; the resolvers: the invoice's
+   currency, which the PO is proven to share (or, unrecorded, screened).
+3. **A rollup that mixes currencies keeps its rule and its cent.** The
+   flat whole-book accruals, `value_received_goods` over every PO and the
+   face-value `avg_daily_outflow` have no one currency; they pass none and
+   round to cents as before. The per-currency and reporting-currency figures
+   beside them are the ones that keep fils.
+4. **Rounding modes are unchanged.** A site that rounded half-up still does;
+   one that used the context default (half-even) still does. Only the step
+   changed, so a USD figure is bit-for-bit what it was.
+5. The new `currency` arguments default to `None` (the cent), so a caller not
+   yet threaded through (below) keeps today's behaviour rather than failing.
+
+**Rejected.** A new `quantize_to_grid` helper in `utils/minor_units`
+(`x.quantize(input_step(c), rounding=...)` is already the idiom in
+`payment_settlement` and `financing_adapters`, and the rounding mode differs
+per site); deriving a mixed rollup's grid from the finest currency in it (a
+USD-and-KWD sum would then print USD at three places, and the figure is
+denominated in nothing anyway).
+
+**Not done here** (follow-ups): the ERP adapter payloads
+(`services/erp_adapters`), the discount-capture metrics and
+`dashboard_metrics`' per-row `round(numeric, 2)` (discount lane), the
+assistant tools (`assistant/tools/forecast.py`, `vendor_spend.py`,
+`cashflow.py`), `cash_flow_plan` and `api/cash_flow`'s plan-vs-actual
+buckets (they call the cash-flow functions without a currency, so cents), and
+`requisitions` / `catalog` request schemas still at `decimal_places=2` (a
+KWD unit price with fils reaches a requisition only through punch-out today).
+
+## 826. Statement money is stored to the fils, and every reconciler's band is one unit of the currency (closes part of the §823 follow-up)
+
+**Context.** Migration 0183 (§823) widened the `Numeric(15, 2)` money columns
+and left the wider `Numeric(18, 2)` statement columns: `bank_statements`
+opening / closing balances, `bank_transactions.amount`,
+`positive_pay_files.total_amount`, and the five `vendor_statement_*` figures.
+A KWD bank line of 1.234 was stored as 1.23, so the fils payment it clears
+could not match it exactly. Bank reconciliation, Positive Pay and
+vendor-statement reconciliation each compared on a fixed one-cent band, so a
+dinar figure ten fils off still read as "the same amount", while settlement
+verification already compared on the fils (§823). And
+`payment_adapters.base.parse_amount` quantized every processor amount to
+cents, so a fils settlement reached the verifier already rounded.
+
+**Decision.**
+
+1. Migration 0184 widens those eight columns to `Numeric(21, 3)`: the third
+   decimal, and 18 integer digits (two more than before, never fewer). Same
+   shape as 0183: one `ALTER TABLE` per table, `-- squawk-ignore
+   changing-column-type`, idempotent, tenant-only, downgrade refuses while a
+   value would be rounded or would not fit. The models declare
+   `Money(*STATEMENT_MONEY_NUMERIC)` (`money_grid.STATEMENT_MONEY_NUMERIC =
+   (21, 3)`), so a zero third place reads back at two and the flush hook
+   rounds each written figure onto its row's currency grid, as for every
+   other money column. A vendor-statement line has no code of its own; it
+   rounds on its run's (`PARENT_OF`), so a USD line still lands on the cent as
+   the old column put it. `numeric_bounds.STATEMENT_NUMERIC` follows the
+   column, so the two statement parsers range-check against 18 integer digits.
+2. **One band rule for every reconciler**: one unit of the currency's input
+   grid (`minor_units.input_step`), the rule settlement verification already
+   used. `bank_reconciliation.match_variance` / `is_amount_mismatch` take the
+   currency (the classifier passes whichever side states one),
+   `positive_pay.classify_presented_items` takes the file's, and
+   `vendor_statement_recon.reconcile` the run's. One cent for USD and every
+   other two-decimal currency, as before; one fils for KWD / BHD / OMR / JOD /
+   TND / LYD / IQD. An unknown currency (a Positive Pay file whose cheques
+   disagree, a bank line and payment with no code) keeps the cent: there is
+   no grid to be finer on, and tightening it would turn a one-cent drift on a
+   dollar cheque into an altered-item fraud flag. Variances and the
+   outstanding-items currency totals are quantized on the same grid, so a
+   fils gap is reported as `0.010`, not `0.01`.
+3. **Inputs follow the currency.** A manual vendor-statement line accepts up
+   to three places and is held to the run currency's (`excess_places`, the
+   invoice body's rule); a Positive Pay presented amount likewise against the
+   file's currency, refused 422 by the return handler because the body alone
+   does not know the file.
+4. **`parse_amount(raw, *, currency)`** rounds half-even (unchanged) onto
+   `input_step(currency)`: cents for USD, the fils for KWD. The keyword is
+   required so every adapter states the code it read (Dwolla, Checkeeper and
+   the mock pass the reported currency). With no reported code it keeps the
+   columns' three places, not cents: the verifier rounds the figure on the
+   leg it matches, and cutting it to cents here would drop a dinar
+   settlement's fils before anyone knew it was dinars. Checkeeper's outbound
+   cheque amount is quantized the same way, so a KWD cheque is never printed
+   short by its third place.
+
+**Rejected.** Keeping `(18, 2)` and rounding dinar statements to the cent:
+the bank's own figure would stop matching the payment it records. A fils band
+for an unknown currency: see 2.
+
+## 827. A refused removal links its pending vendor changes; `open_vendor_reviews` splits (#614; follows §819 and §820)
+
+**Context.** §819 and §820 linked seven kinds of a refused delete or erasure
+to their lists and left four stated by count, because each mixed two or
+three kinds of row. `open_vendor_reviews` counted pending vendor bank or tax
+changes (`vendor_change_requests`), sanctions screens awaiting adjudication
+and blocked vendors (`vendors`), and working supplier-portal logins
+(`vendor_users`) under one number.
+
+**Decision.** The pending changes split into a kind of their own,
+`open_vendor_changes`, counted by a pass of its own
+(`segregation_holds._vendor_changes`, the same
+`change_request_approve_refusal` test it ran inside `_vendor_reviews`), and
+take §819's shape:
+
+| kind | list | endpoints |
+|---|---|---|
+| `open_vendor_changes` | `/vendors/change-requests` | `GET /api/vendors/change-requests`, `/counts` |
+
+The pass passes `record=` to the tally; `LISTABLE_KINDS` gains it; both
+endpoints narrow through `api/held_by.held_by_ids`, so the table and its
+status chips' tallies describe one set (the queue has no entity scope, so
+there is nothing for `held_by_entity_scope` to widen); only `user.manage` may
+ask. The page keeps `held_by` in the URL beside `status` and shows it as a
+chip that clears it, and `codedRefusals.OPEN_RECORD_LISTS` gains the row (no
+query: Pending is the queue's default chip, and only pending changes hold).
+
+- **`open_vendor_reviews` keeps the sanctions reviews and the portal logins**,
+  and its labels in all six locales now say so ("sanctions review or
+  supplier-portal login"). It is still mixed (`vendors` and `vendor_users`),
+  so still stated, not linked. A deferred erasure recorded before this split
+  stored `open_vendor_reviews` with its bank changes inside the count; its
+  row now reads under the narrower label. No count is lost, and the next
+  attempt records the split.
+- **The segregation codes move with the rows.** `vendor_change_self_requested`
+  and `vendor_change_self_provisioned` (and the three `vendor_change_requests`
+  columns) map to `open_vendor_changes` in the guard test.
+
+**Still not linked.** `open_vendor_reviews` (sanctions reviews and portal
+logins), `open_expenses`, `open_approvals` and `open_receiving`. Tracked in
+`docs/followups.md`.
+
+Tests: `backend/tests/test_held_by_procurement_lists.py` (the vendor-change
+case: the list and its counts are exactly the counted changes, with and
+without a sibling entity selected; a decided change, another person's and
+another workspace's are not listed; 403 without `user.manage`),
+`backend/tests/test_erasure_open_records.py` (a staged bank change holds as
+`open_vendor_changes`), `backend/tests/test_segregation_holds_guard.py`,
+`frontend/src/lib/api/codedRefusals.test.ts` (the eight links in all six
+locales; the links match `LISTABLE_KINDS`),
+`frontend/tests-e2e/admin/privacy.spec.ts` (the vendor-change link from a
+deferred erasure, followed, chip cleared).
+
+## 828. A realdb test that leaves a control-plane account behind fails, named, at its own teardown (closes the "no check stops a test leaving control-plane accounts behind" follow-up)
+
+**Context.** Accounts (`users`, `memberships`, `membership_invitations`) live in
+the realdb slot's own control-plane database, which no per-test reset empties;
+its schema is rebuilt once per session. A test that minted an account and never
+deleted it left it for every later test in the process: the address held
+against the unique email index, the member on every roster.
+`test_forgot_reset_password` once broke `test_membership_invitations` that way,
+and nothing caught it short of the symptom.
+
+**Decision.**
+
+- **A per-test check, not a session-end count.** A count at session finish
+  says that something leaked, not which test; the per-test check fails the
+  test that left the row, and the failure names the rows (table, id, email).
+  It costs one connection and one query per realdb test: measured 15 ms
+  median (22 ms max) on a dev laptop, almost all of it the connect.
+- **A `pytest_runtest_teardown` hook, not a step in the `realdb` fixture's
+  teardown.** Fixture teardown is LIFO by setup, and autouse fixtures are set
+  up first, so a file's autouse cleanup fixture that does not itself request
+  `realdb` (`test_forgot_reset_password`'s `_remove_throwaway_users`) tears
+  down AFTER `realdb`. A check inside `realdb` failed all fourteen tests of
+  that file even though each one cleans up. The hook runs once every fixture
+  of the test is done. It uses plain asyncpg on a loop of its own, because the
+  test's loop is gone by then.
+- **The baseline is derived, never counted.** Leaks are rows outside the
+  seeded set read from `TenantInfo.users`: any user that is not a seeded harness
+  account, any membership other than a seeded account's in its own workspace
+  (so a seeded admin left a member of the other harness workspace counts), and
+  any invitation (the harness seeds none). A test that deletes a seeded
+  account is not blamed for its re-seeding: `_ensure_test_tenants` recreates it
+  with a fresh id, and the next baseline reads that id.
+- **Report once, never purge.** A reported row is remembered for the rest of
+  the process, so one leak fails one test, not every later one. The harness
+  does not delete what it finds: an account has rows in a dozen control tables,
+  and a purge would hide the test that forgot, which is the defect. The fix for
+  a failure is cleanup in that test or its fixture.
+- **No env flag and no opt-out marker.** Each CI shard (`--splits 8`) and each
+  xdist worker is its own process holding its own slot and control database,
+  so the check needs no coordination and has no cross-process false positive.
+
+**Rejected.** A session-finish count in `pytest_sessionfinish` (the follow-up's
+first sketch): it cannot name the culprit and, under sharding, it would blame
+whichever shard happened to hold the leaking file without saying which file.
+Purging non-baseline accounts per test: hides the leak it is meant to find.
+Organizations are not in the check: test-created workspaces are a separate
+lifetime (partner provisioning, signup) and were not the reported defect.
+
+**Enforcement.** `tests/test_realdb_harness.py`: a wiring guard that the
+fixture hands its tenants to the hook and the hook fails on a leak, and a
+realdb case that a stray account, its membership and a seeded account's
+foreign membership are each reported exactly once.
+
+**The leaks found.** One run of the 82 test files that mint control-plane
+accounts found eight that left them behind, each through a helper that created
+a throwaway account and never deleted it: `test_assignable_reviewers`,
+`test_assign_reviewer_scope`, `test_chat_mentionable_users`,
+`test_invoice_clerk_entry`, `test_password_hash_upgrade`,
+`test_plan_feature_gates`, `test_review_actions_parity` and `test_sso_only`.
+In the same run the leaked accounts pushed workspace `a`'s owner off the first
+page of the roster, failing `test_workspace_owner` far from the cause. Each
+helper now calls `RealDB.remove_at_teardown(user_id)`, which deletes the
+account when the test ends (memberships, role grants and invitations cascade
+with the `users` row).
+
+## 829. An erased account is marked by `users.erased_at`, not by its address (closes the §734 / §738 follow-up)
+
+**Problem.** The roster and its total, the people pickers and the access
+review, the admin and SCIM routes that act on a member by id, the name
+resolver and the export treated an account as erased when it carried the
+tombstone address (`erased+<id>@redacted.invalid`) **and** was switched off
+(§734, §738). Requiring both stopped a live member being hidden, but an
+address is something an admin, an IdP, a signup or an invitation can write:
+a switched-off account given that shape vanished from the roster and the
+access review, could not be reached by id to be switched back on, and was
+named beside none of its rows.
+
+**Decision.** Both halves of the follow-up's durable fix, the column as the
+rule and the refusals as defence in depth:
+
+- *`users.erased_at`* (nullable, `timestamptz`, control plane, migration
+  `0185_users_erased_at`), set by `privacy_erasure.erase_user` on the
+  account branch and written by nothing else, never cleared. The two
+  predicates every reader goes through, `member_names.not_erased` (SQL) and
+  `member_names.is_erased_member` (a loaded row), read only the column, so the
+  roster, SCIM's list and count, `load_listed_member` (admin and SCIM by-id),
+  the role-in-use count, the name resolver, the export, the erasure's own
+  re-run check and `tenant_provisioning._usable_account` all follow. A
+  membership-only erasure (a shared person) leaves the account unmarked, as
+  it leaves the account untouched. `is_erased_account` stays as a test of
+  the address text, for keeping an old trail row's tombstone out of an answer
+  and for resolving an erased person's tombstone spelled as an identifier.
+- *No path but the erasure writes an address on `redacted.invalid`*
+  (`utils/emails.is_reserved_erasure_address`, the whole reserved domain):
+  admin add and rename and the invitation rename through it (pydantic 422 on
+  `CreateUserRequest` / `UpdateUserRequest`), SCIM create, PUT and PATCH
+  (400 `invalidValue`, checked first in `_refuse_taken_username`, before any
+  budget is spent), OIDC and SAML sign-in (`extract_and_check_email` raises
+  `UnsafeEmailAddress`, so the existing `unsafe_email` refusal answers, and an
+  allowlist naming the domain does not admit it), signup (422
+  `signup_email_invalid`), a partner naming a client's owner (422), and
+  `membership_invitations.issue` as the backstop under every inviter
+  (`ReservedAddress`).
+
+**Backfill.** The migration sets `erased_at` on every row that met the old
+rule (tombstone address and `is_active IS NOT TRUE`), to the row's
+`updated_at`, `now()` only where that is NULL. No control-plane record says
+when an erasure ran: its request row and audit row are in the tenant
+databases, which a control-plane migration cannot read, and the erasure is
+in practice the last writer of a tombstoned row, so `updated_at` is the best
+recorded time. A live account with a tombstone-shaped address stays
+unmarked, and so does a switched-off one with any other address.
+
+**Rejected.** Refusals alone (the follow-up's first option): every future
+writer of `users.email` would have to remember the rule, and one that forgot
+would quietly hide an account again; the column cannot be written by
+accident. The column alone: an account holding the reserved shape while not
+erased would still read as erased to a human looking at the row, and to the
+address-text checks that remain, so the domain is closed too.
+
+**Tests.** `test_roster_after_erasure.py` (the erasure stamps the column and a
+re-run does not move it; a switched-off member with the tombstone shape
+stays on the roster, in `members_query`, in the access review and reachable
+by id; SCIM's list and by-id lookup still reach it), `test_member_names.py`
+(such a member is named until `erased_at` is set), `test_reserved_erasure_address.py`
+(the helper; SSO / SAML; admin add and rename; an invitation; SCIM create, PUT
+and PATCH in both shapes), `test_signup.py` and `test_partner_provision.py`
+(one case each), `test_migration_0185_users_erased_at.py` (column, backfill of
+the three shapes, idempotent re-run, downgrade, tenant no-op).
+
+## 830. Card webhooks get a per-tenant URL; the tenant-less route is deprecated, not removed (closes the round-55 card-webhook scan follow-up)
+
+**Problem.** `POST /api/cards/webhook/{provider}` has no tenant in its URL,
+so it finds the card a delivery names by opening every tenant database in
+turn. §619's shape gate drops a delivery whose authentication headers could
+never verify, but a well-formed forged Lithic delivery, or any Nium delivery
+carrying an `x-partner-key` (Nium documents no format), still bought one
+tenant lookup per tenant before any key was tried. The cost grows with the
+tenant count and is paid by an unauthenticated caller's request.
+
+**Decision.** A second route, `POST /api/cards/webhook/{tenant_slug}/{provider}`,
+the shape the payment webhook already has:
+
+- *One tenant, from the path.* The slug resolves one `Organization` on the
+  control plane; only that tenant's database is opened and only its
+  `cards.webhook_signing_secret` is tried. A card that is another tenant's is
+  simply not found there. An unknown slug opens no tenant and gets the same
+  bodyless 204 as every rejection, so the route does not tell which slugs
+  exist.
+- *Same handling, one copy.* The handler was split into `_read_card_delivery`
+  (body cap, per-provider normalization, delivery id, the §619 shape gate: all
+  before any database) and `_apply_card_delivery(org, delivery)` (lookup,
+  verify, suspended-credential 503 §703, tenant-scoped dedupe, lock order
+  §800, apply, 503 for a verified event that failed to apply §800). Both
+  routes call the same two functions; the legacy route loops tenants, the new
+  one calls it once. The apply returns a sentinel for "not this tenant's
+  card", which the legacy loop reads as "try the next" (its old `continue`)
+  and the per-tenant route as the silent 204.
+- *The legacy route stays, unchanged, and is documented deprecated.* Removing
+  it would drop every delivery of a tenant registered there until it
+  re-registers; the provider retries and then gives up, losing settlements.
+  Re-registration is a step at the provider each tenant (or the operator, for
+  a provider account the operator holds) takes; until then the old URL works
+  exactly as before.
+- *No unseal budget on the new route.* The payment route spends a KMS opening
+  per tenant-matching request and so budgets it (§662). The card route opens
+  the tenant's sealed key only after the card is found in that tenant, as
+  before, so a forgery naming no real card opens no key on either route.
+
+**Rejected.** Making the per-tenant route also scan when its tenant has no
+such card (a "fallback") reintroduces the scan it exists to remove. Reading
+the tenant from a header the provider sends: neither provider sends one we
+control.
+
+**Pinned.** `tests/test_card_webhook_per_tenant.py` counts the tenant
+databases each request opens (`get_tenant_engine`): a valid delivery opens
+only its tenant and applies once (a replay deduped); another tenant's key,
+another tenant's card and a forged signature each open only the path tenant
+and change nothing; an unknown slug opens none; the legacy route still finds
+a tenant-b card by scanning. `test_rbac.py` and `test_webhook_contract.py`
+list the new route; `test_card_lock_order.py` guards both routes and the two
+helpers.
+
+## 831. A contract PO carries only the lines it states, and a vendor-wide offer's named currency is proven (closes two §653 / §656 follow-ups)
+
+**Context.** Two round-61 follow-ups. `create-po` copied every contract line
+onto the PO even when the body overrode `total`, so a 500 PO could carry 3,500
+of lines: matching and over-billing measure `po.total`, so the §653 cap held,
+but the PO disagreed with itself. And §656 kept a named currency on a
+vendor-wide discount offer unchecked, while offers written before §656 carry the
+organisation's currency, which nothing proved.
+
+**Decision.**
+
+- **Contract POs.** `create-po` takes an optional `line_item_ids`, the
+  contract's own line ids, each copied whole (quantity, price, total, item
+  code). Omitted, the PO carries every line when its total is derived (today's
+  behaviour) and none when the body states `total`: a typed total is not the
+  contract's lines. Named lines with no `total` make a PO of their sum. Named
+  lines summing past the PO's total are 422 `contract_po_lines_exceed_total`;
+  an id that is not this contract's, or one named twice, is 422
+  `contract_po_line_unknown`. Lines are taken whole, with no per-line quantity:
+  a contract line is a negotiated price for a quantity, and drawing part of it
+  is a figure the caller can state as the PO's total without restating the
+  line. The web form sends no ids, says a typed total makes a PO without the
+  contract's lines, and an empty total keeps them all.
+- **Vendor-wide offer currency.** One predicate,
+  `discount_opportunities.currency_unproven_against`: a currency is unproven
+  when the vendor has open invoices (in the offer's entity) and none is in it;
+  a vendor with no open invoice proves nothing either way, so it is never
+  unproven. `POST /offers` refuses a named currency on that predicate with the
+  invoice scope's 409 `discount_offer_invoice_currency_mismatch`.
+- **Pre-§656 offers are flagged at read time, not changed.** Every offer
+  response carries `currency_unproven` by the same predicate, computed per
+  request and never stored, so it follows the vendor's open invoices as they
+  change. The optimizer carries it on `OfferOpportunity.currency_unproven` and
+  counts such an offer `unconvertible` whatever its code, so it joins no total,
+  cash budget or plan; its row keeps the code it states. No migration.
+
+**Rejected.** Expiring or re-stamping old offers (destroys a supplier's stated
+proposal on facts that can change tomorrow; a person may decline it); a stored
+flag column with a backfill (a migration whose value goes stale as invoices
+open and close); setting the opportunity's currency to `None` so the optimizer's
+existing NULL rule fires (it would also erase the row's currency label);
+refusing `line_item_ids` without a `total` (the sum of the named lines is the
+obvious total); per-line quantities on `create-po` (see above).
+
+
+**Amended at review (same round).** The replay check compared only the total
+and the number, so a reused key with the same total but other `line_item_ids`
+answered `200` with the first PO's lines, and an exact resend after a named
+line was deleted answered `422`. The request's line selection is now stored
+on the PO (`purchase_orders.contract_request_lines`, migration 0186: `all`,
+`none`, or `ids:` and the sorted ids) and the replay is decided on it, the
+stated total and the number, before any line is resolved. A derived total is
+not re-derived at replay, which reverses the old "a resend after the lines
+changed is refused": the selection is the request, and the PO it made is the
+answer; neither path ever makes a second order. A PO made before 0186 replays
+only a request naming no lines.
+## 832. The email-intake relay signs a timestamp: `t=<unix>,v2=<hex>` over `"<t>." + body`, with a 300 s window; the body-only v1 survives only behind an off-by-default flag (closes a §666 follow-up)
+
+**Context.** `POST /api/email-intake/inbound/{provider}` verified a bare
+HMAC-SHA256 of the body under the platform-wide
+`FEOH_EMAIL_INTAKE_SIGNING_SECRET`. It carried no time, so a signed body stayed
+valid forever; §666 made the durable dedupe (`processed_webhook_events`, kept
+for the `invoices` retention window) the only replay stop and left "a replay
+older than that" as an accepted residual until the relay signed a timestamp.
+The relay is ours (no provider signs this contract natively), so the contract
+is ours to version.
+
+**Decision.** A versioned header in the same slots the route already reads
+(`X-Signature`, `X-Webhook-Signature`, `X-Mailgun-Signature-V2`):
+`t=<unix>,v2=<hex>`, HMAC-SHA256 over `"<t>." + raw body`, the Stripe shape.
+`webhook_security.verify_timestamped_hmac_sha256` owns it: exactly one `t` of
+1-12 ASCII digits (the Standard-Webhooks timestamp rule, §561), within
+`FEOH_EMAIL_INTAKE_SIGNATURE_TOLERANCE_SECONDS` (default 300, the five minutes
+Lithic / Standard Webhooks use) of now in either direction, so neither a stale
+capture nor a pushed-ahead `t` verifies; one or more `v2` elements, each 64
+lower-case hex digits, compared through `constant_time_str_equal` with no early
+exit (several for a relay mid-rotation); unknown keys ignored so a v3 can sit
+beside v2; an element with no `=` refuses the header. It never raises: the
+body is wrapped and an unexpected error is logged by type and is False, so
+every refusal stays the route's silent 204. `sign_timestamped_hmac_sha256` is
+the reference signer for tests and tooling. A header that names `t=` or `v2=`
+is judged as v2 only, never retried as v1, so a malformed v2 cannot fall into
+the weaker check. The durable dedupe (§666) stays: inside the window a
+delivery can still be sent twice.
+
+**The v1 migration window is off by default.** `FEOH_EMAIL_INTAKE_ACCEPT_V1_SIGNATURE`
+(default `false`) keeps the body-only digest accepted while a relay deployed
+before v2 still runs. Defaulting it on would have kept the replay gap open on
+every deployment that never runs such a relay, which is all of them by
+default: local dev has no secret and runs with `FEOH_DEBUG=true` (accept
+unsigned, guard rail 7, unchanged), and no relay ships in this repo. The cost
+of off is that a deployment with a live v1 relay must set the flag before it
+deploys this change, or the relay's deliveries are refused silently (a 204 the
+provider reads as delivered); that is an operator step written into the
+release, not a reason to fail open everywhere.
+
+**Docs correction.** `backend/docs/email-intake.md` said a Mailgun route could
+forward straight to the route using `X-Mailgun-Signature-V2`. It never could:
+Mailgun signs `timestamp + token`, not our body HMAC, and the `mailgun`
+adapter checks nothing of its own. The doc now says every provider needs the
+small signing forwarder.
+
+**Rejected.** Reusing Standard Webhooks (`webhook-id` / `-timestamp` /
+`-signature`, base64, `whsec_` key): a new secret format and three headers for
+a relay we write ourselves, and the deployed secret is a hex string, not a
+`whsec_` key. Signing the Message-ID into the MAC: the relay forwards several
+provider shapes and the id is read only after parsing; the body already
+contains it. A separate timestamp header: a forwarder that sets one header
+cannot forget the other. A window wider than five minutes for slow relays: a
+relay signs at send time, so its queue latency does not count; only clock
+skew does.
+
+## 833. Billing drift gets a non-blocking queue row: one `billing_drift` exception per invoice (revisits §686's rejected option)
+
+**Context.** §686 kept billing-drift findings as invoice warnings that route an
+invoice to a person, and rejected a non-blocking `billing_drift` exception type
+until someone asked to work these from the queue. #803's "Done when" asks for a
+queue label; the follow-up's trigger is operators wanting the queue.
+
+**Decision.**
+- **One row per invoice, not one per code.** `invoice_warnings._refresh_billing_drift_exception`
+  raises a `billing_drift` exception from the same refresh that produces the
+  warnings, covering every `warning`-severity drift finding on the invoice (the
+  four codes of `billing_drift.py` and `billing_drift_terms.py`). Several are
+  framed as `exception.billing_drift_findings` (`count`, `findings`), each
+  stated in its own warning wording; a lone one is stated as itself. This is the
+  shape `price_variance` and `contract_noncompliant` already take, and the only
+  one `_ensure_exception` supports: it de-duplicates by invoice and type, and a
+  per-code row would have needed a second de-duplication key through the
+  raise, the stale-stamp sweep, a person's decision and the approver re-raise.
+  A person reviewing drift reviews the bill's charges together.
+- **Fingerprint is the invoice's lines, not the history.** `billing_drift_fingerprint`
+  hashes the lines (item code, description, quantity, unit price, total) with
+  the vendor, entity, currency and contract that select what they are compared
+  against. A re-run raises nothing new; a resolve or dismiss holds until those
+  lines change. A payment completing or a contract line being added changes
+  what the checks find without any edit to this bill, and does not re-raise a
+  decided row, as `price_variance_fingerprint` ignores the medians.
+- **Never a hold.** Not in `PAYMENT_BLOCKING_EXCEPTION_TYPES` or
+  `ERP_EXPORT_BLOCKING_EXCEPTION_TYPES`; §686's reasoning (a new or higher fee
+  is often legitimate, and the facts move after saving, §469) still holds. The
+  routing to a person (`po_match_hold_refusal` answering `billing_drift`) is
+  unchanged and still reads the warnings, not the row.
+- **`info` opens no row.** A new line that is not a fee routes nothing (§686),
+  so it stays on the invoice; queueing it would flood the queue with the
+  ordinary churn of a vendor's line descriptions.
+- **Labels.** "Billing Drift" in `EXCEPTION_TYPE_LABELS`; web
+  `exceptions.type.billingDrift` (tone `warning`, as `price_variance`) and the
+  frame `exceptions.description.billingDriftFindings` in all six locales; the
+  phone renders the server's `type_label` and localizes the frame through
+  `exceptionDescriptionBillingDriftFindings` in every ARB. No agent resolver is
+  registered, so an agent run logs the row and leaves it for a person. No
+  migration: `exception_type` is a plain `String(50)`.
+
+*Rejected.* One row per drift code: see above. Raising `info` findings too:
+it would queue what nothing routes to a person.

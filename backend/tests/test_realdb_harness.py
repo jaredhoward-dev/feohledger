@@ -53,6 +53,7 @@ from tests.conftest import (
     _base_control_db_name,
     _catalogue_plan_codes,
     _claim_realdb_slot,
+    _control_account_leaks,
     _ensure_test_tenants,
     _reset_control_billing,
     control_db_name_for_slot,
@@ -401,3 +402,53 @@ async def test_billing_teardown_drops_throwaway_plans_and_keeps_the_catalogue(re
     assert subs == []
     # …and the tier the app itself provisions survived.
     assert keeper in codes
+
+
+# ── Control-plane accounts a test leaves behind ────────────────────────
+
+
+def test_every_realdb_test_is_checked_for_leaked_accounts():
+    """Wiring guard: the fixture hands its tenants to the teardown hook, and
+    the hook runs the leak query. Source assertions, like the billing one."""
+    assert "_feoh_realdb_tenants = tenants" in inspect.getsource(conftest.realdb)
+    hook = inspect.getsource(conftest.pytest_runtest_teardown)
+    assert "_control_account_leaks(tenants)" in hook
+    assert "pytest.fail(" in hook
+
+
+async def test_leak_check_names_accounts_and_foreign_memberships_once(realdb):
+    """An account beyond the seeded baseline, its membership, and a SEEDED
+    account's membership in the other workspace are each reported — and only
+    once, so one leak fails one test, not every test after it. The rows are
+    deleted again before teardown, so the hook itself finds nothing here."""
+    from app.models.membership import Membership
+    from app.models.user import User
+
+    a, b = realdb.info("a"), realdb.info("b")
+    stray = uuid.uuid4()
+    stray_home, seeded_in_b = uuid.uuid4(), uuid.uuid4()
+    async with realdb.control_sessionmaker()() as s:
+        s.add(
+            User(
+                id=stray,
+                email=f"leak-probe-{stray.hex[:8]}@{a.slug}.test",
+                full_name="Leak probe",
+                is_active=True,
+                organization_id=a.org_id,
+                must_change_password=False,
+            )
+        )
+        await s.flush()
+        s.add(Membership(id=stray_home, user_id=stray, organization_id=a.org_id))
+        s.add(Membership(id=seeded_in_b, user_id=a.users["admin"], organization_id=b.org_id))
+        await s.commit()
+    try:
+        first = await _control_account_leaks(realdb.tenants)
+        reported = {line.split(" ")[1] for line in first}
+        assert reported == {str(stray), str(stray_home), str(seeded_in_b)}, first
+        assert await _control_account_leaks(realdb.tenants) == []
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(Membership).where(Membership.id.in_([stray_home, seeded_in_b])))
+            await s.execute(delete(User).where(User.id == stray))
+            await s.commit()

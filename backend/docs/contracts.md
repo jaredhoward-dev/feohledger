@@ -281,7 +281,28 @@ front of them is the review it asks for.
 `POST /{id}/create-po` spins a `PurchaseOrder` out of a contract, auto-populated
 from its terms: vendor, line items, and total are copied from the contract.
 `po_number` defaults to `PO-<contract_number>-<short>`; `total` defaults to the
-sum of the contract's line-item totals, falling back to `total_value`. Only
+sum of the lines the PO carries, falling back to `total_value`.
+
+**Which lines the PO carries** (`docs/decisions.md` §831). A PO's lines never
+state more than the PO:
+
+- No `total` and no `line_item_ids`: every contract line, and the total is
+  their sum (the behaviour before §831).
+- `line_item_ids` (the contract's own line ids): only those lines, copied
+  whole (quantity, unit price, total, item code as SKU). With no `total` the
+  PO is their sum.
+- A stated `total` with no `line_item_ids`: **no lines**. A total the caller
+  typed is not the contract's lines; copying all of them put lines summing past
+  the PO's own total onto it.
+- Named lines summing past the stated `total` are `422
+  contract_po_lines_exceed_total` (`params`: `lines_total`, `total` as exact
+  strings, `currency`); equal is accepted. A named id that is not one of this
+  contract's lines, or one named twice, is `422 contract_po_line_unknown`
+  (`params.line_item_id`). Nothing is created on either.
+
+The web form's total field is the stated `total`, and it sends no
+`line_item_ids`, so a typed total makes a PO with no lines (the sub-form says
+so); an empty total keeps every line. Only
 `draft` / `active` contracts can spawn a PO (`409` otherwise). The PO inherits
 the contract's `entity_id` and its `currency` — the line items and
 `total_value` the PO's figures come from are denominated in it, and the response
@@ -296,17 +317,21 @@ Everything below runs under the contract's row lock, so two submits serialize:
   contract answers `200` with the PO the first made (stored as
   `purchase_orders.contract_request_key`, unique per contract) — a double
   click or a retried request is the same submission, not a second order.
-  Only the same request replays: a `total` (explicit, or derived as above) or
-  an explicit `po_number` that differs from that PO's is `409
+  Only the same request replays: a stated `total`, a line selection
+  (`line_item_ids`, or none named with a total, or none named without one;
+  stored as `purchase_orders.contract_request_lines`, migration 0186) or an
+  explicit `po_number` that differs from that PO's is `409
   contract_po_request_key_reused` (`params.po_number`, the PO the key made),
   never a `200` naming an order the caller did not ask for. An omitted
-  `po_number` matches, since the generated one cannot be restated.
+  `po_number` matches, since the generated one cannot be restated. The
+  replay is decided before any line is resolved, so an exact resend after a
+  named line was deleted, or after the lines a derived total came from
+  changed, still returns the PO it made rather than a `422` or a `409`; a PO
+  made before 0186 recorded no selection and replays only a request naming
+  no lines (decisions §831).
   The form keeps one key until a PO is made (or this refusal asks for a new
   request), across closing and reopening the sub-form, so a submit whose
-  response was lost and is resent replays rather than ordering twice. A
-  derived total is re-derived at replay time, so a resend after the contract's
-  lines or `total_value` changed (or after an ERP sync rewrote the PO's total)
-  is refused too: it errs toward refusing, never toward a second order.
+  response was lost and is resent replays rather than ordering twice.
 - **An explicit `po_number` already drawn from this contract** (any status) is
   `409 contract_po_number_taken` (`params.po_number`).
 - **The not-to-exceed cap.** When `not_to_exceed` is set, the contract's live
@@ -400,7 +425,7 @@ endpoints):
 | `contract.document_uploaded` | `POST /{id}/upload` |
 | `contract.active` / `contract.terminated` / `contract.cancelled` | lifecycle endpoints |
 | `contract.renewed` | `POST /{id}/renew` |
-| `contract.po_created` | `POST /{id}/create-po` (`details` carries the new `po_id` / `po_number`) |
+| `contract.po_created` | `POST /{id}/create-po` (`details` carries the new `po_id` / `po_number` and `line_count`, the lines copied) |
 | `invoice.contract_linked` / `invoice.contract_unlinked` | invoice link/unlink |
 
 Audit `details` never carry PII / banking data.

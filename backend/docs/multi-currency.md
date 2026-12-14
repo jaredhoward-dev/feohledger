@@ -141,6 +141,14 @@ construction** — `reporting_amount` is derived from the *stored* (8 dp) rate,
 not the provider's full-precision one — so an auditor can re-derive it and the
 staleness check above can rely on the identity.
 
+A figure the analytics, budgets, cash-flow forecast, requisitions / punch-out
+or the exception agents *roll up or derive* from stored rows rounds to the
+currency's storage grid instead, `minor_units.input_step` (the cent, or the
+fils of a three-decimal currency — the grid the flush hook stores on), using
+the currency of the record or set it rounds: so a KWD figure keeps its fils
+and no two- or zero-decimal figure moves. A rollup that mixes currencies keeps
+the cent (`docs/decisions.md` §825).
+
 ## Roll-up into the aggregates
 
 `currency_conversion.rollup_to_reporting_currency(rows, reporting_currency=...)`

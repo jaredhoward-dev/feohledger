@@ -87,6 +87,7 @@ from app.tenant import (
     resolve_default_entity_id,
 )
 from app.utils.dates import utc_today
+from app.utils.minor_units import excess_places
 from app.utils.search import ilike_contains
 
 router = APIRouter(prefix="/positive-pay", tags=["positive-pay"])
@@ -679,9 +680,18 @@ async def process_return(
         issued_items.append(IssuedItem(check_number=key, amount=Decimal(str(entry["amount"]))))
         issued_map[key] = uuid.UUID(entry["invoice_id"])
 
+    # A presented amount finer than the file's currency allows is a 422, as
+    # every money input is: a USD cheque of 1.234 is not a figure a bank
+    # presents, a KWD one is (decisions §823, §826).
+    if any(excess_places(p.amount, row.currency) for p in body.presented_items):
+        raise HTTPException(
+            status_code=422,
+            detail="A presented amount has more decimal places than the file's currency allows",
+        )
     classification = classify_presented_items(
         [PresentedItem(check_number=p.check_number, amount=p.amount) for p in body.presented_items],
         issued_items,
+        currency=row.currency,
     )
 
     exceptions_created = 0

@@ -50,6 +50,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from app.models.invoice_status import OPEN_AP_STATUSES as _OPEN_AP_STATUS_MEMBERS
 from app.models.invoice_status import SETTLED_STATUSES as _SETTLED_STATUS_MEMBERS
 from app.utils.dates import utc_today
+from app.utils.minor_units import input_step
 
 # Canonical "open accounts-payable" invoice-status set — an approved liability
 # that is still outstanding (not yet paid, not voided/rejected). This is the ONE
@@ -83,6 +84,16 @@ class ProcessingTimeMetrics:
 
 
 _MICROS_PER_DAY = Decimal(86_400_000_000)
+
+
+def _money_step(currency: str | None) -> Decimal:
+    """One unit of ``currency``'s money grid (``minor_units.input_step``): the
+    cent, or the fils of a three-decimal currency — the grid every stored
+    figure these roll up is already on, so a KWD figure keeps its fils and
+    every other currency rounds as before. ``None`` (a figure mixing
+    currencies, or one whose currency the caller does not know) is the cent
+    (decisions §825)."""
+    return input_step(currency)
 
 
 def _decimal_days(td: timedelta) -> Decimal:
@@ -713,7 +724,7 @@ class ReceivedPO:
     gr_qty_total: Decimal
 
 
-def value_received_goods(receipts: list[ReceivedPO]) -> Decimal:
+def value_received_goods(receipts: list[ReceivedPO], currency: str | None = None) -> Decimal:
     """Value goods physically received against their POs (the GR/IR
     accrual leg — goods received, not yet invoiced).
 
@@ -726,6 +737,9 @@ def value_received_goods(receipts: list[ReceivedPO]) -> Decimal:
     receipt is treated as fully received (fraction 1.0) — the only signal
     we have is that goods arrived. The fraction is capped at 1.0 so an
     over-receipt never inflates the accrual above the PO's value.
+
+    Rounded to ``currency``'s money grid (:func:`_money_step`); the whole-book
+    figure, which mixes currencies, passes none and keeps cents.
     """
     total = Decimal("0")
     for r in receipts:
@@ -735,7 +749,7 @@ def value_received_goods(receipts: list[ReceivedPO]) -> Decimal:
             fraction = Decimal("1")
         total += r.po_total * fraction
     # ROUND_HALF_UP to match the rest of this module's money rounding.
-    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return total.quantize(_money_step(currency), rounding=ROUND_HALF_UP)
 
 
 @dataclass(frozen=True)
@@ -768,12 +782,17 @@ def compute_accruals(
     open_po_amount: Decimal,
     received_amount: Decimal,
     unposted_invoice_amount: Decimal,
+    currency: str | None = None,
 ) -> AccrualsSnapshot:
-    total = (open_po_amount + received_amount - unposted_invoice_amount).quantize(Decimal("0.01"))
+    """``currency``: the one the three legs are in, whose money grid every
+    figure is rounded to; ``None`` for the whole-book mixture, which keeps
+    cents (decisions §825)."""
+    step = _money_step(currency)
+    total = (open_po_amount + received_amount - unposted_invoice_amount).quantize(step)
     return AccrualsSnapshot(
-        open_po_amount=open_po_amount.quantize(Decimal("0.01")),
-        received_amount=received_amount.quantize(Decimal("0.01")),
-        unposted_invoice_amount=unposted_invoice_amount.quantize(Decimal("0.01")),
+        open_po_amount=open_po_amount.quantize(step),
+        received_amount=received_amount.quantize(step),
+        unposted_invoice_amount=unposted_invoice_amount.quantize(step),
         total_accrual=total,
     )
 
@@ -820,6 +839,7 @@ def compute_accruals_by_currency(
             open_po_amount=open_po_amounts.get(code, Decimal("0")),
             received_amount=received_amounts.get(code, Decimal("0")),
             unposted_invoice_amount=unposted_invoice_amounts.get(code, Decimal("0")),
+            currency=code,
         )
         rows.append(
             CurrencyAccruals(
@@ -882,6 +902,7 @@ def compute_supplier_concentration(
     vendor_spend: list[dict],
     *,
     concentration_threshold_pct: Decimal = Decimal("25"),
+    currency: str | None = None,
 ) -> SupplierConcentration:
     """`vendor_spend` is a list of `{"vendor": str, "amount":
     Decimal}` sorted descending by amount.
@@ -893,7 +914,10 @@ def compute_supplier_concentration(
     `100.0` by construction. Slice for display *after* this returns.
 
     Empty input returns a zeroed-out snapshot rather than raising
-    — the dashboard renders "no data" rather than 500ing."""
+    — the dashboard renders "no data" rather than 500ing.
+
+    ``currency`` is the one every amount is in (the reporting currency);
+    ``total_spend`` is rounded to its money grid (decisions §825)."""
     if not vendor_spend:
         return SupplierConcentration(
             total_spend=Decimal("0"),
@@ -931,7 +955,7 @@ def compute_supplier_concentration(
         Decimal(str(largest.get("amount", "0") or "0")) / total * Decimal("100")
     ).quantize(Decimal("0.1"))
     return SupplierConcentration(
-        total_spend=total.quantize(Decimal("0.01")),
+        total_spend=total.quantize(_money_step(currency)),
         top_10_share_pct=top_10,
         top_50_share_pct=top_50,
         largest_vendor=str(largest.get("vendor") or ""),
@@ -987,6 +1011,7 @@ def compute_rebate_yield(
     rebates_total: Decimal,
     total_spend: Decimal,
     months_in_period: Decimal | int = 12,
+    currency: str | None = None,
 ) -> dict:
     """Returns the rebate yield as a percentage of spend + an
     annualised run-rate dollars figure (useful for the CFO's
@@ -994,20 +1019,24 @@ def compute_rebate_yield(
 
     `months_in_period` may be fractional (`period_days / 30`): flooring it to an
     int overstated the run-rate of any window that is not a whole number of
-    months — by nearly 2x at 59 days."""
+    months — by nearly 2x at 59 days.
+
+    ``currency`` is the one both figures are in (the reporting currency); the
+    money figures are rounded to its grid (decisions §825)."""
+    step = _money_step(currency)
     yield_pct = (
         (rebates_total / total_spend * Decimal("100")).quantize(Decimal("0.01"))
         if total_spend > 0
         else Decimal("0")
     )
     annualised = (
-        (rebates_total * Decimal("12") / Decimal(months_in_period)).quantize(Decimal("0.01"))
+        (rebates_total * Decimal("12") / Decimal(months_in_period)).quantize(step)
         if months_in_period > 0
         else Decimal("0")
     )
     return {
-        "rebates_total": rebates_total.quantize(Decimal("0.01")),
-        "total_spend": total_spend.quantize(Decimal("0.01")),
+        "rebates_total": rebates_total.quantize(step),
+        "total_spend": total_spend.quantize(step),
         "yield_pct": yield_pct,
         "annualised_rebates": annualised,
     }
@@ -1020,17 +1049,22 @@ def compute_rebate_yield(
 
 def compute_forecast_variance(
     monthly_forecast: list[dict],
+    currency: str | None = None,
 ) -> list[dict]:
     """`monthly_forecast`: `{"month": "YYYY-MM", "forecast":
     Decimal, "actual": Decimal}`. Adds `variance` (actual − forecast)
     and `variance_pct` per row. Positive variance means we paid out
     MORE than expected — the negative case is the operations win
-    (came in under budget)."""
+    (came in under budget).
+
+    ``currency`` is the one every figure is in (the reporting currency); the
+    money figures are rounded to its grid (decisions §825)."""
+    step = _money_step(currency)
     out: list[dict] = []
     for b in monthly_forecast:
         forecast = Decimal(str(b.get("forecast", "0") or "0"))
         actual = Decimal(str(b.get("actual", "0") or "0"))
-        var = (actual - forecast).quantize(Decimal("0.01"))
+        var = (actual - forecast).quantize(step)
         var_pct = (
             (var / forecast * Decimal("100")).quantize(Decimal("0.1"))
             if forecast > 0
@@ -1039,8 +1073,8 @@ def compute_forecast_variance(
         out.append(
             {
                 **b,
-                "forecast": forecast.quantize(Decimal("0.01")),
-                "actual": actual.quantize(Decimal("0.01")),
+                "forecast": forecast.quantize(step),
+                "actual": actual.quantize(step),
                 "variance": var,
                 "variance_pct": var_pct,
             }
@@ -1072,12 +1106,13 @@ def compute_forecast_variance(
 # historical rows that are not obligations at all (the plan-vs-actual side
 # buckets settled payments by their completion date).
 
-_CENTS = Decimal("0.01")
 
-
-def _q(amount: Decimal) -> Decimal:
-    """Quantize to cents, half-up — the money rounding used throughout."""
-    return amount.quantize(_CENTS, rounding=ROUND_HALF_UP)
+def _q(amount: Decimal, currency: str | None = None) -> Decimal:
+    """Quantize half-up to ``currency``'s money grid (:func:`_money_step`) —
+    the money rounding used throughout. The four cash-flow functions take the
+    ``currency`` their rows are in (the reporting currency the commitment
+    rows were converted into); none rounds to cents, as before."""
+    return amount.quantize(_money_step(currency), rounding=ROUND_HALF_UP)
 
 
 def _period_bounds(d, granularity: str):
@@ -1126,7 +1161,9 @@ def _discount_net(amount: Decimal, discount_percent) -> tuple[Decimal, Decimal]:
     return amount - captured, captured
 
 
-def bucket_outflows(rows: list[dict], *, granularity: str = "week", today=None) -> list[dict]:
+def bucket_outflows(
+    rows: list[dict], *, granularity: str = "week", today=None, currency: str | None = None
+) -> list[dict]:
     """Bucket projected AP outflows by ``day`` / ``week`` / ``month``.
 
     Each row is a commitment dict (see module header). Outflow is timed
@@ -1233,11 +1270,11 @@ def bucket_outflows(rows: list[dict], *, granularity: str = "week", today=None) 
         out.append(
             {
                 **b,
-                "scheduled_amount": _q(b["scheduled_amount"]),
-                "committed_amount": _q(b["committed_amount"]),
-                "pending_amount": _q(b["pending_amount"]),
-                "overdue_amount": _q(b["overdue_amount"]),
-                "discount_eligible_amount": _q(b["discount_eligible_amount"]),
+                "scheduled_amount": _q(b["scheduled_amount"], currency),
+                "committed_amount": _q(b["committed_amount"], currency),
+                "pending_amount": _q(b["pending_amount"], currency),
+                "overdue_amount": _q(b["overdue_amount"], currency),
+                "discount_eligible_amount": _q(b["discount_eligible_amount"], currency),
             }
         )
     return out
@@ -1250,6 +1287,7 @@ def apply_payment_timing_scenario(
     granularity: str = "week",
     grace_days: int = 15,
     today=None,
+    currency: str | None = None,
 ) -> dict:
     """What-if engine for payment timing. ``scenario``:
 
@@ -1353,11 +1391,11 @@ def apply_payment_timing_scenario(
         if weight_total > 0
         else Decimal("0")
     )
-    periods = bucket_outflows(timed_rows, granularity=granularity, today=today)
+    periods = bucket_outflows(timed_rows, granularity=granularity, today=today, currency=currency)
     return {
         "scenario": scenario,
-        "total_outflow": _q(total_outflow),
-        "total_discount_captured": _q(total_discount),
+        "total_outflow": _q(total_outflow, currency),
+        "total_discount_captured": _q(total_discount, currency),
         "weighted_avg_pay_date_days": avg_days,
         "periods": periods,
         # How much of `total_outflow` is a face-value figure in a currency we
@@ -1366,7 +1404,7 @@ def apply_payment_timing_scenario(
         "unconverted_count": sum(p["unconverted_count"] for p in periods),
         # The slice of `total_outflow` that is already past due — the same in
         # every scenario (re-timing cannot make a late invoice on time).
-        "overdue_amount": _q(sum((p["overdue_amount"] for p in periods), Decimal("0"))),
+        "overdue_amount": _q(sum((p["overdue_amount"] for p in periods), Decimal("0")), currency),
         "overdue_count": sum(p["overdue_count"] for p in periods),
     }
 
@@ -1377,6 +1415,7 @@ def compute_cash_position(
     *,
     inflow_periods: dict | None = None,
     min_balance_threshold: Decimal | None = None,
+    currency: str | None = None,
 ) -> list[dict]:
     """Running cash balance per period.
 
@@ -1421,12 +1460,12 @@ def compute_cash_position(
                 "period": p["period"],
                 "period_start": p.get("period_start"),
                 "period_end": p.get("period_end"),
-                "opening": _q(opening),
-                "outflow": _q(outflow),
-                "inflow": _q(inflow),
-                "closing": _q(closing),
+                "opening": _q(opening, currency),
+                "outflow": _q(outflow, currency),
+                "inflow": _q(inflow, currency),
+                "closing": _q(closing, currency),
                 "below_threshold": below,
-                "overdue_amount": _q(Decimal(str(p.get("overdue_amount", "0") or "0"))),
+                "overdue_amount": _q(Decimal(str(p.get("overdue_amount", "0") or "0")), currency),
                 "unconverted_count": int(p.get("unconverted_count", 0) or 0),
             }
         )
@@ -1435,7 +1474,7 @@ def compute_cash_position(
 
 
 def detect_threshold_breaches(
-    position_rows: list[dict], *, min_balance_threshold: Decimal
+    position_rows: list[dict], *, min_balance_threshold: Decimal, currency: str | None = None
 ) -> list[dict]:
     """Return the subset of ``compute_cash_position`` rows whose closing
     balance dips below ``min_balance_threshold`` — the periods the CFO
@@ -1455,8 +1494,8 @@ def detect_threshold_breaches(
                     "period": r["period"],
                     "period_start": r.get("period_start"),
                     "period_end": r.get("period_end"),
-                    "closing": _q(closing),
-                    "shortfall": _q(threshold - closing),
+                    "closing": _q(closing, currency),
+                    "shortfall": _q(threshold - closing, currency),
                 }
             )
     return breaches

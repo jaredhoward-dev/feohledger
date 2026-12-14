@@ -245,14 +245,11 @@ class DwollaAdapter(PaymentAdapter):
         except ValueError:
             return SettlementReport(available=False, unavailable_reason="dwolla_unparseable_body")
 
-        amount = parse_amount((body.get("amount") or {}).get("value"))
+        currency = (body.get("amount") or {}).get("currency") or None
+        amount = parse_amount((body.get("amount") or {}).get("value"), currency=currency)
         if amount is None:
             return SettlementReport(available=False, unavailable_reason="dwolla_no_amount")
-        return SettlementReport(
-            available=True,
-            amount=amount,
-            currency=((body.get("amount") or {}).get("currency") or None),
-        )
+        return SettlementReport(available=True, amount=amount, currency=currency)
 
     def parse_webhook(self, headers: dict, body: bytes) -> WebhookEvent | None:
         if not self.webhook_signature_verifies(headers, body):

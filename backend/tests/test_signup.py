@@ -239,6 +239,21 @@ async def test_signup_start_rejects_malformed_email(realdb, cleanup_signup):
     }
 
 
+async def test_signup_start_rejects_a_reserved_erasure_address(realdb, cleanup_signup):
+    """Only an erasure writes an address on ``redacted.invalid`` (decisions
+    §829): signup answers it as it answers a malformed one."""
+    slugs, _ = cleanup_signup
+    slug = _unique_slug()
+    slugs.append(slug)
+    async with realdb.client(key="a", role=None) as c:
+        resp = await c.post(
+            "/api/signup/start",
+            json=_start_body(slug, email=f"erased+{uuid.uuid4()}@redacted.invalid"),
+        )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "signup_email_invalid"
+
+
 async def test_signup_start_rejects_bad_slug_format(realdb):
     body = _start_body("ab")  # too short (schema min_length=3 → 422 at pydantic)
     async with realdb.client(key="a", role=None) as c:

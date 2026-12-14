@@ -26,6 +26,7 @@ orphan databases behind.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 import asyncpg
 import pytest
@@ -280,6 +281,29 @@ async def test_provision_invalid_slug_is_422(realdb):
             json={"name": "Bad Slug Co", "slug": "Bad Slug!", "admin_email": "x@bad.test"},
         )
     assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_provision_refuses_a_reserved_erasure_owner_address(realdb):
+    """A partner cannot name an owner on ``redacted.invalid``: only an
+    erasure writes such an address (decisions §829)."""
+    slug = _unique_slug()
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.post(
+                "/api/partner/children/provision",
+                json={
+                    "name": "Reserved Co",
+                    "slug": slug,
+                    "owner_email": f"erased+{uuid.uuid4()}@redacted.invalid",
+                    "owner_name": "Not A Person",
+                },
+            )
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"] == "Enter a valid admin email address."
+        assert await _parent_of(realdb, slug) is None
+    finally:
+        await _drop_provisioned(realdb, slug)
 
 
 @pytest.mark.asyncio
@@ -714,7 +738,11 @@ async def test_a_staffer_erased_mid_provisioning_is_told_to_sign_in_and_nothing_
             await s.execute(
                 update(User)
                 .where(User.id == staffer)
-                .values(email=f"erased+{staffer}@redacted.invalid", is_active=False)
+                .values(
+                    email=f"erased+{staffer}@redacted.invalid",
+                    is_active=False,
+                    erased_at=datetime.now(UTC),
+                )
             )
             await s.commit()
         return await real_provision(**kwargs)
@@ -759,7 +787,9 @@ async def test_a_staffer_erased_mid_provisioning_is_told_to_sign_in_and_nothing_
     finally:
         async with realdb.control_sessionmaker()() as s:
             await s.execute(
-                update(User).where(User.id == staffer).values(email=before, is_active=True)
+                update(User)
+                .where(User.id == staffer)
+                .values(email=before, is_active=True, erased_at=None)
             )
             await s.commit()
         await _drop_provisioned(realdb, slug)

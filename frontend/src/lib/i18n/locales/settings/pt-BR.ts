@@ -2145,7 +2145,8 @@ export const messages = {
 	'admin.privacy.deferred.next.openPaymentRuns': "Conclua ou cancele a execução. Uma execução com falha ou paga em parte não pode ser cancelada hoje: outra pessoa a repete até concluir e, até lá, nenhum administrador consegue resolver isto.",
 	'admin.privacy.deferred.next.openExpenses': "Aprove ou rejeite.",
 	'admin.privacy.deferred.next.openRequisitions': "Aprove, converta ou cancele.",
-	'admin.privacy.deferred.next.openVendorReviews': "Outra pessoa aprova ou rejeita a alteração, decide a triagem ou desativa o login do portal que esta pessoa criou.",
+	'admin.privacy.deferred.next.openVendorReviews': "Outra pessoa decide a triagem ou suspende o bloqueio, ou desativa o login do portal que esta pessoa criou.",
+	'admin.privacy.deferred.next.openVendorChanges': "Outra pessoa aprova ou rejeita a alteração.",
 	'admin.privacy.deferred.next.recurringTemplates': "Encerre ou exclua o modelo. Outra pessoa pode criá-lo de novo.",
 	'admin.privacy.deferred.next.openIntakeRequests': "Converta, cancele ou exclua a solicitação.",
 } satisfies SettingsMessages;

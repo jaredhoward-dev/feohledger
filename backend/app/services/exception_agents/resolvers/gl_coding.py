@@ -58,6 +58,7 @@ from app.services.exception_agents.base import (
 )
 from app.services.exception_agents.llm_rationale import build_rationale
 from app.services.vendor_enrichment import HISTORY_LIMIT, suggest_fields
+from app.utils.minor_units import input_step
 
 # The single field this resolver auto-codes. ``cost_center`` rides along on the
 # same correction *only when* a GL fix is being applied (never on its own — a
@@ -76,7 +77,6 @@ _STRONG_MIN_SAMPLE = 5
 _CONFIDENCE_STRONG = Decimal("0.92")
 _CONFIDENCE_WEAK = Decimal("0.80")
 _ZERO = Decimal("0")
-_CENTS = Decimal("0.01")
 
 
 def _autofill_thresholds(org_settings: dict | None) -> tuple[Decimal, int]:
@@ -338,7 +338,7 @@ class GLCodingResolver(ExceptionResolver):
         instance = await get_workflow_instance(db, locked.id)
         if instance and instance.steps_config_snapshot:
             approval_config = get_step_config(instance.steps_config_snapshot, "approval") or {}
-        amount = Decimal(str(locked.amount)).quantize(_CENTS)
+        amount = Decimal(str(locked.amount)).quantize(input_step(locked.currency))
         # Both thresholds are bare numbers denominated in the org's REPORTING
         # currency, so the invoice amount is expressed there (at the rate locked
         # on the row) before either comparison. `expressible=False` reads as

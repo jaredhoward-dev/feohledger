@@ -392,9 +392,10 @@ async def _throwaway_user(realdb, password: str) -> str:
     from app.utils.passwords import pwd_context
 
     email = f"plan-gate-{uuid.uuid4().hex[:10]}@{realdb.info('a').slug}.test"
+    user_id = uuid.uuid4()
     async with realdb.control_sessionmaker()() as s:
         user = User(
-            id=uuid.uuid4(),
+            id=user_id,
             email=email,
             full_name="Plan gate probe",
             hashed_password=pwd_context.hash(password),
@@ -406,6 +407,7 @@ async def _throwaway_user(realdb, password: str) -> str:
         await s.flush()
         await add_member(s, user)
         await s.commit()
+    realdb.remove_at_teardown(user_id)
     return email
 
 

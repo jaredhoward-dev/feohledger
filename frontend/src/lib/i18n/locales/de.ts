@@ -796,6 +796,7 @@ export const messages = {
 	'exceptions.description.missingDataAfterExtraction': 'Pflichtfelder fehlen nach der Extraktion',
 	'exceptions.description.priceVarianceFindings': 'Preisabweichung gegenüber der Lieferantenhistorie bei {count, plural, one {# Position} other {# Positionen}}',
 	'exceptions.description.contractNoncompliantFindings': '{count, plural, one {# Befund zur Vertragskonformität} other {# Befunde zur Vertragskonformität}}',
+	'exceptions.description.billingDriftFindings': '{count, plural, one {# Befund zur Abrechnungsabweichung} other {# Befunde zur Abrechnungsabweichung}}',
 	'exceptions.description.erpPaidUnrecordedBlockingException': "{erp} meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Eine andere Ausnahme zu dieser Rechnung blockiert die Zahlung. Lösen Sie diese Ausnahme, dann erfasst FeohLedger die Zahlung automatisch.",
 	'exceptions.description.erpPaidUnrecordedBlockingExceptionUnnamed': "Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Eine andere Ausnahme zu dieser Rechnung blockiert die Zahlung. Lösen Sie diese Ausnahme, dann erfasst FeohLedger die Zahlung automatisch.",
 	'exceptions.description.erpPaidUnrecordedInRun': "{erp} meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Die Rechnung ist auch in einem FeohLedger-Zahlungslauf, sodass der Lieferant doppelt bezahlt werden könnte. Nehmen Sie sie aus dem Lauf oder brechen Sie den Lauf ab, und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.",
@@ -1537,6 +1538,7 @@ export const messages = {
 	'vendors.changeRequests.noPermissionNote':
 		'Sie können diese Warteschlange einsehen, für die Freigabe einer Änderung benötigen Sie jedoch die Berechtigung „Bank-/Steueränderungen von Lieferanten freigeben“.',
 	'vendors.changeRequests.status.pending': 'Offen',
+	'vendors.changeRequests.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'vendors.changeRequests.status.approved': 'Freigegeben',
 	'vendors.changeRequests.status.rejected': 'Abgelehnt',
 	'vendors.changeRequests.type.bankDetails': 'Bankdaten',
@@ -1794,6 +1796,7 @@ export const messages = {
 	'exceptions.type.paymentComplianceHold': 'Compliance-Sperre',
 	'exceptions.type.paymentReconciliation': 'Zahlungsabstimmung',
 	'exceptions.type.approvalChainConflict': 'Konflikt in der Freigabekette',
+	'exceptions.type.billingDrift': 'Abrechnungsabweichung',
 
 	'exceptions.agents.loading': 'Agentenaktivität wird geladen…',
 	'exceptions.agents.loadFailed': 'Agentenaktivität konnte nicht geladen werden',
@@ -1998,6 +2001,7 @@ export const messages = {
 	'contracts.modal.createPo.poNumber': 'Bestellnummer',
 	'contracts.modal.createPo.poNumberPlaceholder': 'Automatisch, wenn leer',
 	'contracts.modal.createPo.total': 'Summe',
+	'contracts.modal.createPo.totalNoLines': 'Eine eingegebene Summe erzeugt eine Bestellung ohne die Positionen des Vertrags. Leer lassen, um alle Positionen zu übernehmen.',
 	'contracts.modal.createPo.cancel': 'Abbrechen',
 	'contracts.modal.createPo.creating': 'Wird erstellt…',
 	'contracts.modal.createPo.confirm': 'Bestellung erstellen',

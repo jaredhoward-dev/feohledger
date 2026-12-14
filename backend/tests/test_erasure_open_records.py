@@ -956,7 +956,7 @@ KINDS = [
     (_preapproval, "open_expenses"),
     (_requisition, "open_requisitions"),
     (_edited_requisition, "open_requisitions"),
-    (_bank_change, "open_vendor_reviews"),
+    (_bank_change, "open_vendor_changes"),
     (_onboarded_flagged_vendor, "open_vendor_reviews"),
 ]
 
