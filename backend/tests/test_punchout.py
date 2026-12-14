@@ -1002,9 +1002,7 @@ def test_a_kwd_cart_line_total_and_requisition_lines_keep_their_fils():
     session = PunchoutSession(status=PunchoutSessionStatus.pending)
     assert apply_returned_cart(session, _kwd_cart("0.33")) == Decimal("1.485")
     assert session.cart_total == Decimal("1.485")
-    assert [li.total for li in build_requisition_lines_from_cart(session)] == [
-        Decimal("0.495")
-    ] * 3
+    assert [li.total for li in build_requisition_lines_from_cart(session)] == [Decimal("0.495")] * 3
 
     fils_price = PunchoutSession(status=PunchoutSessionStatus.pending)
     assert apply_returned_cart(fils_price, _kwd_cart("1.234", quantity="1")) == Decimal("3.702")
