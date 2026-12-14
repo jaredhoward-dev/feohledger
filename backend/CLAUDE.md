@@ -509,8 +509,10 @@ teardown, because a file's cleanup fixture that does not request `realdb` (an
 autouse one) tears down after it. Each row is reported once per process, so a
 leak fails one test, not every later one. The harness deliberately does not
 purge what it finds (an account has rows in a dozen control tables, and a purge
-would hide the test that forgot): **delete what a test mints, in a `finally` or
-its fixture's teardown.** Each CI shard and each xdist worker is its own process
+would hide the test that forgot): **delete what a test mints**, most simply by
+`realdb.remove_at_teardown(user_id)` where the helper creates the account
+(memberships, role grants and invitations cascade with the `users` row), or in
+a `finally` / its fixture's teardown. Each CI shard and each xdist worker is its own process
 with its own slot, so the check needs no coordination across them. Guarded by
 `tests/test_realdb_harness.py`.
 

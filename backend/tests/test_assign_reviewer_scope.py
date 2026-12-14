@@ -79,6 +79,7 @@ async def _add_user(realdb, *, org_id, full_name: str, is_active: bool) -> uuid.
             )
         )
         await s.commit()
+    realdb.remove_at_teardown(uid)
     return uid
 
 

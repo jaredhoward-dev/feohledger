@@ -978,6 +978,7 @@ async def _custom_role_client(realdb, *, permissions: list[str], with_clerk: boo
             role_ids.append(clerk_role.id)
         await add_member(s, await s.get(User, uid), role_ids=role_ids)
         await s.commit()
+    realdb.remove_at_teardown(uid)
     c = realdb.client(key="a", role=None)
     c.headers["Authorization"] = f"Bearer {create_access_token(uid, info.org_id)}"
     return c, uid

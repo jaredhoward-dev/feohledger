@@ -116,6 +116,7 @@ async def _add_user(realdb, *, full_name: str, role_name: str, is_active: bool =
         await s.flush()
         await add_member(s, await s.get(User, uid), role_ids=[role.id])
         await s.commit()
+    realdb.remove_at_teardown(uid)
     return uid
 
 

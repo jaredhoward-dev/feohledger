@@ -986,6 +986,7 @@ async def _add_ap_manager(realdb, *, is_active: bool) -> uuid.UUID:
         await s.flush()
         await add_member(s, user, role_ids=[role.id])
         await s.commit()
+    realdb.remove_at_teardown(uid)
     return uid
 
 
