@@ -225,9 +225,15 @@ async def _project_tenant(
     finally:
         await engine.dispose()
 
-    periods = bucket_outflows(rows, granularity=_GRANULARITY, today=ref_today)
-    position = compute_cash_position(balance.amount, periods, min_balance_threshold=threshold)
-    breaches = detect_threshold_breaches(position, min_balance_threshold=threshold)
+    # Rounded on the reporting currency's money grid, the one every row was
+    # converted into (decisions §825).
+    periods = bucket_outflows(rows, granularity=_GRANULARITY, today=ref_today, currency=currency)
+    position = compute_cash_position(
+        balance.amount, periods, min_balance_threshold=threshold, currency=currency
+    )
+    breaches = detect_threshold_breaches(
+        position, min_balance_threshold=threshold, currency=currency
+    )
     return project_shortfall(
         breaches,
         threshold=threshold,

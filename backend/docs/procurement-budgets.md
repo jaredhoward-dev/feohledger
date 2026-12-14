@@ -78,7 +78,10 @@ submit. Because they are derived from the budget set, the SAME code emits
 
 **Every leg is scoped by currency.** The legs never convert, so a EUR and a USD
 invoice on the same dimension are **not** summed as equal (the PO leg
-filters on the PO's own `currency`, migration 0099).
+filters on the PO's own `currency`, migration 0099). Each money figure is
+rounded to the budget currency's grid (`minor_units.input_step`: the cent, or
+the fils of a three-decimal currency, so a KWD budget's spend keeps its fils;
+`docs/decisions.md` §825).
 
 **Only the `actual` (invoice) leg is scoped by entity.** Attribution there is a
 fuzzy free-text `dimension_value` match, so narrowing to the budget's own

@@ -56,6 +56,7 @@ from app.services.exception_agents.base import (
 )
 from app.services.exception_agents.llm_rationale import build_rationale
 from app.services.po_matching import CURRENCY_DIFFERENT, CURRENCY_SAME, compare_currencies
+from app.utils.minor_units import input_step
 
 # Date window (days) around the invoice date a candidate PO's creation must fall
 # in. POs are raised before the invoice arrives, so the window is asymmetric:
@@ -73,7 +74,6 @@ _CONFIDENCE_DATED = Decimal("0.92")
 # org has explicitly opted into `aggressive` autonomy.
 _CONFIDENCE_UNDATED = Decimal("0.80")
 _ZERO = Decimal("0")
-_CENTS = Decimal("0.01")
 
 
 def _resolve_tolerance_pct(org_settings: dict | None, invoice: Invoice) -> Decimal:
@@ -133,7 +133,7 @@ async def _candidate_pos(
     """
     tol_pct = _resolve_tolerance_pct(org_settings, invoice)
     lookback = _resolve_window_days(org_settings)
-    invoice_amount = Decimal(str(invoice.amount)).quantize(_CENTS)
+    invoice_amount = Decimal(str(invoice.amount)).quantize(input_step(invoice.currency))
 
     vendor_id = invoice.vendor_id
     if vendor_id is None:
@@ -180,7 +180,7 @@ async def _candidate_pos(
         # caller once it knows whether it is the only candidate.
         if compare_currencies(invoice.currency, po.currency) == CURRENCY_DIFFERENT:
             continue
-        po_total = Decimal(str(po.total)).quantize(_CENTS)
+        po_total = Decimal(str(po.total)).quantize(input_step(invoice.currency))
         if not _within_amount_band(po_total, invoice_amount, tol_pct):
             continue
         po_created = po.created_at.date() if po.created_at is not None else None
@@ -268,8 +268,10 @@ class MissingPOResolver(ExceptionResolver):
             ),
             facts={
                 "po_number": str(po.po_number),
-                "po_total": str(Decimal(str(po.total)).quantize(_CENTS)),
-                "invoice_amount": str(Decimal(str(invoice.amount)).quantize(_CENTS)),
+                "po_total": str(Decimal(str(po.total)).quantize(input_step(invoice.currency))),
+                "invoice_amount": str(
+                    Decimal(str(invoice.amount)).quantize(input_step(invoice.currency))
+                ),
                 "matched_on_date": dated,
             },
         )
@@ -340,7 +342,7 @@ class MissingPOResolver(ExceptionResolver):
         # (amount_mismatch can gate on the PO total because it snaps the amount to
         # exactly that; here we must use the invoice amount, like multi_po_split.)
         config = await _approval_thresholds(db, locked)
-        invoice_amount = Decimal(str(locked.amount)).quantize(_CENTS)
+        invoice_amount = Decimal(str(locked.amount)).quantize(input_step(locked.currency))
         # Expressed in the org's REPORTING currency — the currency both bare
         # thresholds are denominated in — at the rate locked on this row.
         # `expressible=False` is fail-CLOSED in the shared gate body: an invoice

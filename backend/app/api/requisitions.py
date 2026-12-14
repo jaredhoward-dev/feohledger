@@ -478,7 +478,7 @@ async def create_requisition(
         organization_id=org_id,
         entity_id=entity_id,
     )
-    req.line_items = build_line_items(body.line_items)
+    req.line_items = build_line_items(body.line_items, req.currency)
     await _validate_line_links(db, req.line_items, org_id=org_id, entity_id=entity_id)
     recompute_total(req)
     db.add(req)
@@ -581,7 +581,7 @@ async def update_requisition(
                 changed.append(field)
 
     if body.line_items is not None:
-        proposed = build_line_items(body.line_items)
+        proposed = build_line_items(body.line_items, req.currency)
         # Compared, not assumed: the edit modal re-sends every line on every
         # save, so presence in the payload is no evidence the lines changed.
         if line_items_differ(req.line_items, proposed):

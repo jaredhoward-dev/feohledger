@@ -56,12 +56,54 @@ def _payload() -> dict:
 
 def test_line_total_is_quantized_to_the_precision_it_is_stored_at():
     """The pure helper returns what the column will hold, not a 6dp product."""
-    assert line_total(Decimal(_QTY), Decimal(_PRICE)) == Decimal("15.02")
+    assert line_total(Decimal(_QTY), Decimal(_PRICE), "USD") == Decimal("15.02")
     # Half-up, matching the rest of the money path (`ROUND_HALF_UP` everywhere).
-    assert line_total(Decimal("1"), Decimal("0.005")) == Decimal("0.01")
+    assert line_total(Decimal("1"), Decimal("0.005"), "USD") == Decimal("0.01")
     # A line with no money still carries none.
-    assert line_total(None, Decimal(_PRICE)) is None
-    assert line_total(Decimal(_QTY), None) is None
+    assert line_total(None, Decimal(_PRICE), "USD") is None
+    assert line_total(Decimal(_QTY), None, "USD") is None
+
+
+def test_line_total_keeps_the_fils_of_a_three_decimal_currency():
+    """A KWD line rounds to the fils, the grid the flush hook stores it on;
+    every other currency still rounds to the cent (decisions §825)."""
+    assert line_total(Decimal("1"), Decimal("1.234"), "KWD") == Decimal("1.234")
+    assert line_total(Decimal("1.5"), Decimal("0.33"), "KWD") == Decimal("0.495")
+    assert line_total(Decimal("1.5"), Decimal("0.33"), "USD") == Decimal("0.50")
+    # Zero-decimal and unknown currencies keep the cent grid they had.
+    assert line_total(Decimal("1.5"), Decimal("0.33"), "JPY") == Decimal("0.50")
+    assert line_total(Decimal("1.5"), Decimal("0.33"), None) == Decimal("0.50")
+
+
+@pytest.mark.asyncio
+async def test_kwd_requisition_lines_and_header_keep_their_fils(realdb):
+    """Pre-fix the line was rounded to the cent before the flush hook (which
+    keeps the fils) ever saw it: 12 x 0.495 stored as 12 x 0.50 = 6.00."""
+    mk = realdb.sessionmaker(TENANT)
+    payload = {
+        "requisition_number": _num(),
+        "title": "Cable, per metre",
+        "currency": "KWD",
+        "line_items": [
+            {"description": f"Reel {i}", "quantity": "1.5", "unit_price": "0.33"}
+            for i in range(_LINES)
+        ],
+    }
+    async with realdb.client(key=TENANT, role="ap_clerk") as c:
+        created = await c.post("/api/requisitions", json=payload)
+    assert created.status_code == 201, created.text
+    req_id = uuid.UUID(created.json()["id"])
+
+    async with mk() as s:
+        req = (
+            await s.execute(
+                select(PurchaseRequisition)
+                .options(selectinload(PurchaseRequisition.line_items))
+                .where(PurchaseRequisition.id == req_id)
+            )
+        ).scalar_one()
+        assert {li.total for li in req.line_items} == {Decimal("0.495")}
+        assert req.total == Decimal("5.940")
 
 
 @pytest.mark.asyncio

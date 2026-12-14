@@ -332,7 +332,9 @@ refused (`PunchoutError("invalid_cart_line")` → silent 204, session stays
   total or cart total ≥ 10¹³ (the old `Numeric(15, 2)` bound, which the cart validation still applies; the columns are `Money()` / `Numeric(18, 3)` since `database.md` § 0183). An oversized price raised a
   numeric overflow out of the public handler as a 500; an oversized quantity
   was stored on the session and failed later, on convert;
-- **finer than the column** — more than 4 dp of quantity or 2 dp of price.
+- **finer than the column** — more than 4 dp of quantity, or a price finer
+  than its currency's grid (`minor_units.input_step`: 2 dp, 3 dp for a
+  three-decimal currency such as KWD; `docs/decisions.md` §825).
   Postgres would round it on the way in, so the stored price × quantity
   disagreed with the line total, and a value just under a bound rounded up
   past it. Refused, never silently rounded (the requisition schema's own

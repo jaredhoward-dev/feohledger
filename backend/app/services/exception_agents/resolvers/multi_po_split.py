@@ -78,6 +78,7 @@ from app.services.exception_agents.base import (
 )
 from app.services.exception_agents.llm_rationale import build_rationale
 from app.services.po_matching import CURRENCY_DIFFERENT, CURRENCY_SAME, compare_currencies
+from app.utils.minor_units import input_step
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +110,6 @@ _CONFIDENCE_DATED = Decimal("0.90")
 # only auto-resolves under `aggressive` autonomy. Mirrors `missing_po_v1`.
 _CONFIDENCE_UNDATED = Decimal("0.80")
 _ZERO = Decimal("0")
-_CENTS = Decimal("0.01")
 
 
 @dataclass(frozen=True)
@@ -184,12 +184,15 @@ def find_po_subset(
     *,
     max_set_size: int = _MAX_SET_SIZE,
     max_candidates: int = _MAX_CANDIDATES,
+    currency: str | None = None,
 ) -> POSubsetMatch | None:
     """Find the UNIQUE subset (size 2..``max_set_size``) of ``pos`` whose totals
     sum within ``tol_pct`` of ``target``.
 
     ``pos`` is a list of ``(po_id, po_number, total: Decimal)`` triples — already
-    filtered to the vendor + date window by the caller.
+    filtered to the vendor + date window by the caller. ``currency`` is the
+    invoice's: each combined sum is rounded to its money grid (cents, or the
+    fils of a three-decimal currency; decisions §825).
 
     Pure / deterministic — no DB, no clock, no randomness. The combinatorial
     search is bounded two ways:
@@ -215,7 +218,7 @@ def find_po_subset(
     upper = min(max_set_size, len(pos))
     for size in range(2, upper + 1):
         for combo in combinations(pos, size):
-            combined = sum((triple[2] for triple in combo), _ZERO).quantize(_CENTS)
+            combined = sum((triple[2] for triple in combo), _ZERO).quantize(input_step(currency))
             if _within_amount_band(combined, target, tol_pct):
                 matches.append(
                     POSubsetMatch(
@@ -283,7 +286,7 @@ async def _candidate_pos(
         # module docstring); an unrecorded one is screened after the search.
         if compare_currencies(invoice.currency, po.currency) == CURRENCY_DIFFERENT:
             continue
-        po_total = Decimal(str(po.total)).quantize(_CENTS)
+        po_total = Decimal(str(po.total)).quantize(input_step(invoice.currency))
         if po_total <= 0:
             continue
         po_created = po.created_at.date() if po.created_at is not None else None
@@ -329,7 +332,7 @@ class MultiPOSplitResolver(ExceptionResolver):
                 rationale="Invoice has no positive amount to split across POs; escalating.",
             )
 
-        target = Decimal(str(invoice.amount)).quantize(_CENTS)
+        target = Decimal(str(invoice.amount)).quantize(input_step(invoice.currency))
         tol_pct = _resolve_tolerance_pct(org_settings, invoice)
         pos = await _candidate_pos(db, invoice, org_settings)
 
@@ -346,7 +349,7 @@ class MultiPOSplitResolver(ExceptionResolver):
             )
 
         try:
-            subset = find_po_subset(pos, target, tol_pct)
+            subset = find_po_subset(pos, target, tol_pct, currency=invoice.currency)
         except SubsetSearchTooLarge as exc:
             logger.info(
                 "multi_po_split: candidate pool %s exceeds the %s cap for invoice %s; "
@@ -487,13 +490,14 @@ class MultiPOSplitResolver(ExceptionResolver):
         # Re-derive the unique subset under the lock from the freshly-read totals
         # to re-confirm the sum still clears tolerance (a PO total could have moved
         # between evaluate and apply). Bail if the set no longer uniquely matches.
-        target = Decimal(str(locked.amount)).quantize(_CENTS)
+        target = Decimal(str(locked.amount)).quantize(input_step(locked.currency))
         # Reuse the tolerance resolved in `evaluate` — pinned there so the two
         # halves can't disagree (see that stash); fall back to the org-default 5%
         # if it is somehow absent.
         tol_pct = getattr(self, "_tolerance_pct", Decimal("5.0"))
-        triples = [(po.id, po.po_number, Decimal(str(po.total)).quantize(_CENTS)) for po in rows]
-        combined = sum((t[2] for t in triples), _ZERO).quantize(_CENTS)
+        step = input_step(locked.currency)
+        triples = [(po.id, po.po_number, Decimal(str(po.total)).quantize(step)) for po in rows]
+        combined = sum((t[2] for t in triples), _ZERO).quantize(step)
         if not _within_amount_band(combined, target, tol_pct):
             raise _NotApprovable(locked.status)
 
