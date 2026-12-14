@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.models.membership import Membership
 from app.models.user import User, UserRole
@@ -222,6 +222,86 @@ async def test_a_live_member_with_a_tombstone_shaped_address_stays_listed(realdb
     async with realdb.client(key="a", role="admin") as c:
         review = (await c.get("/api/access-reviews")).json()
     assert str(f["user_id"]) in {u["user_id"] for u in review["users"]}
+
+
+async def test_the_erasure_stamps_erased_at_and_nothing_else_does(
+    realdb, bookkeeper, sole_twin, session_redis
+):
+    """``users.erased_at`` is the mark every reader keys on (decisions §829):
+    the account erasure sets it, and a membership-only erasure (the shared
+    person) leaves the account unmarked, as it leaves it untouched."""
+    for f in (bookkeeper, sole_twin):
+        assert (await _erase_in(realdb, "a", f["email"])).status_code == 200
+    async with realdb.control_sessionmaker()() as s:
+        sole = await s.get(User, sole_twin["user_id"])
+        shared = await s.get(User, bookkeeper["user_id"])
+        assert sole.erased_at is not None and sole.erased_at.tzinfo is not None
+        assert shared.erased_at is None
+        stamped = sole.erased_at
+    # A re-run is the idempotent no-op and does not move the stamp.
+    rerun = await _erase_in(realdb, "a", str(sole_twin["user_id"]))
+    assert rerun.status_code == 200, rerun.text
+    assert rerun.json()["status"] == "noop"
+    async with realdb.control_sessionmaker()() as s:
+        assert (await s.get(User, sole_twin["user_id"])).erased_at == stamped
+
+
+async def _switch_off_with_tombstone_shape(realdb, f) -> None:
+    """The old rule's two marks, written straight to the row: a tombstone-
+    shaped address and the account switched off, with no erasure."""
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(User)
+            .where(User.id == f["user_id"])
+            .values(email=f"erased+{f['user_id']}@redacted.invalid", is_active=False)
+        )
+        await s.commit()
+
+
+async def test_a_switched_off_member_with_a_tombstone_shaped_address_stays_listed(
+    realdb, sole_twin, session_redis
+):
+    """Until §829 these two marks WERE "erased", so such an account vanished
+    from the roster, the access review and the by-id routes. Only
+    ``erased_at`` hides an account now."""
+    f = sole_twin
+    await _switch_off_with_tombstone_shape(realdb, f)
+    roster = await _roster(realdb)
+    assert str(f["user_id"]) in _ids(roster)
+    org_id = realdb.info("a").org_id
+    async with realdb.control_sessionmaker()() as s:
+        everyone = await bound_members(s, members_query(org_id, active_only=False))
+        assert f["user_id"] in {u.id for u in everyone}
+    async with realdb.client(key="a", role="admin") as c:
+        review = await c.get("/api/access-reviews")
+        assert review.status_code == 200, review.text
+        assert str(f["user_id"]) in {u["user_id"] for u in review.json()["users"]}
+        # Reachable by id: the admin can switch the account back on.
+        revived = await c.patch(f"/api/admin/users/{f['user_id']}", json={"is_active": True})
+        assert revived.status_code == 200, revived.text
+
+
+@pytest.mark.plan("scale")
+async def test_the_identity_provider_still_reaches_a_switched_off_tombstone_shape(
+    realdb, sole_twin, session_redis
+):
+    """SCIM's list and by-id lookup key on ``erased_at`` too (§829)."""
+    from types import SimpleNamespace
+
+    from app.api import scim
+    from app.models.organization import Organization
+
+    f = sole_twin
+    await _switch_off_with_tombstone_shape(realdb, f)
+    request = SimpleNamespace(base_url="http://testserver/")
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, realdb.info("a").org_id)
+        found = await scim.get_user(f["user_id"], request, org, s)
+        listed = await scim.list_users(
+            request=request, filter=None, startIndex=1, count=500, org=org, db=s
+        )
+    assert found.id == str(f["user_id"])
+    assert str(f["user_id"]) in {u.id for u in listed.Resources}
 
 
 async def _custom_role(c) -> tuple[str, str]:

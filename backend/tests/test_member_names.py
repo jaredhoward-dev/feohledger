@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import select
@@ -425,9 +426,8 @@ async def test_erased_sole_and_erased_shared_actors_render_the_same(
 
 
 async def test_a_live_member_with_a_tombstone_shaped_address_is_still_named(realdb, bookkeeper):
-    """Erased means both marks (the address and the account switched off,
-    §738). An address an admin or an IdP set does not unname someone who
-    can still act."""
+    """Erased means ``users.erased_at`` (§829). An address an admin or an
+    IdP set does not unname someone who can still act."""
     f = bookkeeper
     async with realdb.control_sessionmaker()() as s:
         user = await s.get(User, f["user_id"])
@@ -437,6 +437,28 @@ async def test_a_live_member_with_a_tombstone_shaped_address_is_still_named(real
         found = await member_names(s, realdb.info("a").org_id, [f["user_id"]])
         await s.rollback()
     assert found[f["user_id"]].full_name == NAME
+
+
+async def test_a_switched_off_member_with_a_tombstone_shaped_address_is_still_named(
+    realdb, bookkeeper
+):
+    """The old rule's two marks without an erasure: before §829 the resolver
+    took this for an erased account and dropped the name. Only
+    ``erased_at`` does now, and setting it is what drops it."""
+    f = bookkeeper
+    org_id = realdb.info("a").org_id
+    async with realdb.control_sessionmaker()() as s:
+        user = await s.get(User, f["user_id"])
+        user.email = f"erased+{f['user_id']}@redacted.invalid"
+        user.is_active = False
+        await s.flush()
+        named = await member_names(s, org_id, [f["user_id"]])
+        user.erased_at = datetime.now(UTC)
+        await s.flush()
+        unnamed = await member_names(s, org_id, [f["user_id"]])
+        await s.rollback()
+    assert named[f["user_id"]].full_name == NAME
+    assert unnamed == {}
 
 
 async def test_the_audit_row_set_is_unchanged_by_either_erasure(

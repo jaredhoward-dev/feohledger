@@ -546,8 +546,8 @@ says so on that row. There is still no lapse and no override
 (`docs/followups.md`).
 
 **Who is never held.** Someone already erased (asking again is the idempotent
-no-op; erased means the tombstone address *and* a switched-off account, never
-the address shape alone), a former member (a workspace's erasure of someone
+no-op; erased means `users.erased_at` is set, which only the erasure does,
+never the address shape, decisions §829), a former member (a workspace's erasure of someone
 who is no longer a member touches only what it still holds, and never the
 account), and a supplier-portal user or a vendor contact (no employee rule
 compares their id).
@@ -633,7 +633,7 @@ What a workspace sees afterwards is the same too:
   tenant-facing name beside a row is resolved by
   `services/member_names.member_names`, which answers only for an account
   that holds a membership in the asking workspace and that no erasure has
-  tombstoned (decisions §734). A shared member's membership is gone; a
+  taken (`users.erased_at` unset, decisions §734, §829). A shared member's membership is gone; a
   sole member's tombstoned account keeps its membership and is left out by
   the resolver. Both people's rows keep the account id and show no name and
   no address, exactly as a deleted account's rows always have. The cached
@@ -913,6 +913,23 @@ replaced with `erased+<subject_id>@redacted.invalid` — which stays unique, is
 obviously non-deliverable, and lets an operator correlate a row to its erasure
 without revealing the original value. Free-text names become `[redacted]`.
 
+**The address is not what marks an account erased** (decisions §829). The
+account erasure also sets `users.erased_at`, and nothing else writes that
+column; the roster, its total and the people pickers, the admin and SCIM
+routes that act on a member by id, the name resolver
+(`services/member_names.not_erased` / `is_erased_member`), the export and the
+re-run check all read it. A switched-off member whose address merely has the
+tombstone shape stays listed and named. As defence in depth, every path that
+writes `users.email` from outside the erasure refuses an address on
+`redacted.invalid` (`utils/emails.is_reserved_erasure_address`): admin add
+and rename (422), SCIM create, PUT and PATCH (400 `invalidValue`), SSO and
+SAML sign-in (the `unsafe_email` refusal), signup (422
+`signup_email_invalid`), a partner naming a client's owner (422) and every
+invitation (`membership_invitations.ReservedAddress`). Migration
+`0185_users_erased_at` set the column on every account that already met the
+old rule (tombstone address and switched off), dated by the row's
+`updated_at`.
+
 ### Received PEPPOL e-invoice records
 
 An inbound `peppol_transmissions` row is part of the transactional record, not
@@ -989,7 +1006,8 @@ data layer:
 
 Re-running erasure on an already-erased subject is a safe no-op (`status:
 "noop"`, `already_erased: true`, no further mutation). The prior run is detected
-by the tombstone email (`user` / `vendor_user`) or by all contact fields already
+by `users.erased_at` (`user`, decisions §829) or the tombstone email
+(`vendor_user`) or by all contact fields already
 being NULL with no portal user / chat body left to redact (`vendor_contact`).
 Every leg added after the first — documents, passkeys and sessions, device
 tokens and preferences, notifications, chat, change requests, screening

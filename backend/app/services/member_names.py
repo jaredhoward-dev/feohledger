@@ -44,7 +44,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.data_subject_request import (
@@ -66,18 +66,17 @@ class MemberName:
 
 
 #: The address an erasure leaves on the account row
-#: (``services/privacy_erasure._redacted_email``): the only mark an erased
-#: account carries.
+#: (``services/privacy_erasure._redacted_email``). Since §829 it is NOT what
+#: marks an account erased (``users.erased_at`` is); it is still read to keep
+#: an old trail row's tombstone address out of an answer, and refused on every
+#: path that writes ``users.email`` (``utils/emails.is_reserved_erasure_address``).
 _TOMBSTONE_PREFIX = "erased+"
 _TOMBSTONE_SUFFIX = "@redacted.invalid"
-#: The LIKE pattern for that address. Built once from the two constants, which
-#: hold no LIKE wildcard (`@redacted.invalid` cannot be a real address:
-#: `.invalid` is reserved), never from a caller's text.
-_TOMBSTONE_PATTERN = _TOMBSTONE_PREFIX + "%" + _TOMBSTONE_SUFFIX
 
 
 def is_erased_account(email: str | None) -> bool:
-    """Has an erasure tombstoned the account this address is on?"""
+    """Is this address the shape an erasure leaves? A test of the TEXT only:
+    whether an account is erased is :func:`is_erased_member`."""
     return bool(email and email.startswith(_TOMBSTONE_PREFIX) and email.endswith(_TOMBSTONE_SUFFIX))
 
 
@@ -86,18 +85,17 @@ def not_erased():
     member list and the people pickers, which leave erased accounts out
     (§738), and for :func:`member_names`, which names none (§734).
 
-    Erased means BOTH marks an erasure leaves: the tombstone address and the
-    account switched off. The address alone is not trusted: a workspace admin
-    or an IdP can set a member's address, and a live member given a
-    tombstone-shaped one must stay on the roster and in the access review,
-    not vanish from them while still able to act.
+    Erased means ``users.erased_at`` is set, which the account erasure does
+    and nothing else does (§829). The address is not read: an admin, an IdP or
+    a signup can write one, and a member given a tombstone-shaped address,
+    switched off or not, must stay on the roster and in the access review.
     """
-    return or_(User.is_active.is_(True), ~User.email.like(_TOMBSTONE_PATTERN))
+    return User.erased_at.is_(None)
 
 
 def is_erased_member(user: User) -> bool:
-    """The same test on a loaded account: tombstone address and switched off."""
-    return not user.is_active and is_erased_account(user.email)
+    """The same test on a loaded account: ``erased_at`` is set (§829)."""
+    return user.erased_at is not None
 
 
 async def member_names(

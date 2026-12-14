@@ -26,6 +26,7 @@ direct non-admin 403 check on the DSAR route.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -572,6 +573,7 @@ async def test_erasure_rerun_reaches_a_device_registration_left_by_an_older_eras
                 email=tombstone,
                 full_name="[redacted]",
                 is_active=False,
+                erased_at=datetime.now(UTC),
                 organization_id=org_id,
                 must_change_password=False,
             )

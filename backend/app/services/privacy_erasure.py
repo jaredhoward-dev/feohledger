@@ -1371,6 +1371,7 @@ async def erase_user(
             result.record_counts = _user_record_counts(result, users=0)
         return result
 
+    user.erased_at = now
     user.email = _redacted_email(subject_id)
     user.full_name = REDACTED
     user.sso_provider = None
