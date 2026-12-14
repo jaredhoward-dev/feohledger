@@ -772,7 +772,7 @@ Inbound email turns provider attachments into invoices. The public webhook is pr
 
 | Method | Path                                         | Roles | Description |
 |--------|----------------------------------------------|-------|-------------|
-| `POST` | `/api/email-intake/inbound/{provider}`       | (provider-signed) | Webhook entrypoint. Returns 204 silently on every rejection (bad signature / unknown provider / unparsable payload) to avoid enumeration. |
+| `POST` | `/api/email-intake/inbound/{provider}`       | (relay-signed, `t=<unix>,v2=<hex>`) | Webhook entrypoint. Returns 204 silently on every rejection (bad or stale signature / unknown provider / unparsable payload) to avoid enumeration. See `email-intake.md` § The relay signature. |
 | `GET`  | `/api/organization/email-intake`             | any employee role | Show the current intake address + enabled flag (every signed-in employee may read it; the Invoices page shows it beside Upload, decisions §770) |
 | `POST` | `/api/organization/email-intake/rotate-token`| admin | Generate a new token; the old address stops accepting email immediately |
 

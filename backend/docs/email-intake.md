@@ -16,7 +16,8 @@ Vendor's mailbox
      ▼ webhook (JSON / multipart)
 POST /api/email-intake/inbound/{provider}
      │
-     ├── HMAC signature check (rejects spoofed webhooks)
+     ├── HMAC signature check, t=<unix>,v2=<hex> within 300 s
+     │     (rejects spoofed and replayed webhooks)
      │
      ├── Provider adapter parses → InboundEmail (normalized)
      │
@@ -55,8 +56,51 @@ A UBL 2.1 or UN/CEFACT CII XML attachment is parsed deterministically by the
 ### Public (no JWT)
 
 `POST /api/email-intake/inbound/{provider}` — providers: `ses`, `mailgun`,
-`generic`. Security is HMAC on the body (header: `X-Signature`,
-`X-Webhook-Signature`, or provider-specific).
+`generic`. Security is a timestamped HMAC our relay signs (header:
+`X-Signature`, `X-Webhook-Signature` or `X-Mailgun-Signature-V2`, whichever is
+present first); see "The relay signature" below.
+
+### The relay signature
+
+Whatever posts to the route (the forwarder in front of SES / Postmark, a test,
+local tooling) signs every delivery with `FEOH_EMAIL_INTAKE_SIGNING_SECRET`:
+
+```
+X-Signature: t=<unix seconds>,v2=<hex HMAC-SHA256(secret, "<t>." + raw body)>
+```
+
+- `t` is 1-12 ASCII digits, the time the relay signed. A `t` further than
+  `FEOH_EMAIL_INTAKE_SIGNATURE_TOLERANCE_SECONDS` (default 300) from the
+  server's clock, in either direction, is refused, so a captured delivery
+  stops verifying five minutes after it was signed, and a relay's clock may be
+  that far off.
+- `v2` is 64 lower-case hex digits over the exact bytes posted. Several `v2`
+  elements may be sent (one per secret, while rotating); any one matching
+  verifies. Unknown keys are ignored, so a later version can sit beside `v2`.
+- Every refusal (no header, malformed, stale, future, wrong digest) is the
+  route's silent 204, and the verifier never raises on any header value
+  (decisions §561). A header that names `t=` or `v2=` is judged as v2 only.
+- The reference signer is `webhook_security.sign_timestamped_hmac_sha256(secret,
+  t, body)`; in a relay, the same thing is:
+
+  ```python
+  import hashlib, hmac, time
+
+  t = str(int(time.time()))
+  digest = hmac.new(secret.encode(), t.encode() + b"." + body, hashlib.sha256).hexdigest()
+  headers = {"X-Signature": f"t={t},v2={digest}", "Content-Type": "application/json"}
+  ```
+
+**v1 (legacy).** The first relay contract was a bare hex HMAC of the body,
+with no time, so a signed body stayed valid forever and durable dedupe
+(decisions §666) was the only replay stop. It is refused unless
+`FEOH_EMAIL_INTAKE_ACCEPT_V1_SIGNATURE=true`, the migration window for a relay
+deployed before v2: turn it on before deploying this change if such a relay
+is live, re-sign the relay with v2, then turn it off (decisions §832).
+
+The replay window does not replace the dedupe below: inside those five
+minutes a signed delivery can still be sent twice, and the message-id +
+attachment-digest record is what makes the second one create nothing.
 
 ### Employee (JWT)
 
@@ -158,17 +202,15 @@ openssl rand -hex 32 | tee /dev/stderr | head -c 64
 FEOH_EMAIL_INTAKE_SIGNING_SECRET=<the-hex-string>
 ```
 
-For Mailgun, their built-in `signature` parameter is HMAC-SHA256 of
-`timestamp + token` using your API key — **not** the same as our check.
-Easiest: use the Mailgun webhook signing key as `FEOH_EMAIL_INTAKE_SIGNING_SECRET`
-and verify via the provider's standard signature header
-(`X-Mailgun-Signature-V2`).
+No provider signs our contract natively. Mailgun's built-in `signature`
+parameter is HMAC-SHA256 of `timestamp + token` under the webhook signing key,
+**not** our `"<t>." + body` check, so a Mailgun route forwarding straight to
+the route is refused; put the same small forwarder in front of Mailgun that
+SES / Postmark need. For SES/SNS, the Lambda forwarder signs v2 (see "The
+relay signature" above) before calling our webhook.
 
-For SES/SNS, configure the Lambda forwarder to HMAC the body before
-calling our webhook.
-
-For local dev / testing, leave the secret empty — the webhook will
-accept anything (logged as a warning).
+For local dev / testing, leave the secret empty with `FEOH_DEBUG=true` (the
+committed `.env.development`) and the webhook accepts anything unsigned.
 
 ### 5. Provision tokens for each tenant
 
@@ -457,10 +499,12 @@ Invoice ids are random (`uuid4`), not derived from the message. Records are
 kept for the tenant's `invoices` retention window, then deleted by the
 retention sweep; deleting an invoice does not free its record.
 
-No timestamp is checked: the body is signed by our own relay scheme (the
-`X-Signature` / `X-Webhook-Signature` HMAC above), which has none, and the
-providers' own timestamped signatures (Mailgun's `timestamp + token`, SNS's
-message signature) are not what this route verifies.
+The relay signature carries a timestamp (v2, "The relay signature" above), so
+a delivery older than five minutes is refused before this record is ever
+read; the record is what catches a repeat inside that window, and every
+repeat of a legacy v1 delivery while `FEOH_EMAIL_INTAKE_ACCEPT_V1_SIGNATURE`
+is on. The providers' own timestamped signatures (Mailgun's `timestamp +
+token`, SNS's message signature) are not what this route verifies.
 
 If invoice creation fails partway through — **before the tenant transaction
 commits** (e.g. a transient S3 or tenant-DB outage) — the dedup claim is

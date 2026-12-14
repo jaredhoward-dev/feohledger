@@ -468,8 +468,9 @@ ALTERNATE_AUTH: dict[tuple[str, str], AlternateGate] = {
         symbols=("verify_hmac_sha256", "is_event_already_processed"),
     ),
     ("POST", "/email-intake/inbound/{provider}"): AlternateGate(
-        "Process-level FEOH_EMAIL_INTAKE_SIGNING_SECRET over the raw body, plus "
-        "the opaque per-tenant token embedded in the recipient address.",
+        "Process-level FEOH_EMAIL_INTAKE_SIGNING_SECRET over '<t>.' + the raw body "
+        "with a replay window (decisions §832), plus the opaque per-tenant token "
+        "embedded in the recipient address.",
         symbols=("verify_signature",),
     ),
     ("POST", "/peppol/inbound/{organization_id}"): AlternateGate(
