@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
+from app.models.money_grid import STATEMENT_MONEY_NUMERIC, Money
 
 
 class BankStatement(Base):
@@ -70,8 +71,8 @@ class BankStatement(Base):
     # S3 key for the original file — kept for audit replay.
     file_key: Mapped[str | None] = mapped_column(String(512))
     imported_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
-    opening_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
-    closing_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+    opening_balance: Mapped[Decimal | None] = mapped_column(Money(*STATEMENT_MONEY_NUMERIC))
+    closing_balance: Mapped[Decimal | None] = mapped_column(Money(*STATEMENT_MONEY_NUMERIC))
     transaction_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     matched_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     imported_at: Mapped[datetime] = mapped_column(
@@ -124,7 +125,7 @@ class BankTransaction(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     transaction_date: Mapped[date] = mapped_column(Date, nullable=False)
     posted_date: Mapped[date | None] = mapped_column(Date)
-    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money(*STATEMENT_MONEY_NUMERIC), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="USD", nullable=False)
     description: Mapped[str | None] = mapped_column(String(500))
     counterparty_name: Mapped[str | None] = mapped_column(String(255))

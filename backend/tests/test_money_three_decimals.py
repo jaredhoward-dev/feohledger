@@ -88,6 +88,35 @@ def test_every_money_column_is_eighteen_three():
     assert found == {t: set(cols) for t, cols in mig.MONEY_COLUMNS.items()}
 
 
+def test_every_statement_money_column_is_twenty_one_three():
+    """No `Numeric(18, 2)` statement column survives either: a KWD bank line
+    or statement figure would be rounded to the cent again. Migration 0184
+    lists exactly these columns, all read through `Money` (decisions §826)."""
+    import importlib.util
+    from pathlib import Path
+
+    from app.models.money_grid import STATEMENT_MONEY_NUMERIC, Money
+
+    path = (
+        Path(__file__).resolve().parents[1] / "alembic/versions/0184_bank_money_three_decimals.py"
+    )
+    spec = importlib.util.spec_from_file_location("_mig_0184_shape", path)
+    mig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mig)
+
+    found: dict[str, set[str]] = {}
+    for table in Base.metadata.tables.values():
+        for col in table.columns:
+            if not isinstance(col.type, Numeric):
+                continue
+            assert (col.type.precision, col.type.scale) != (18, 2), f"{table.name}.{col.name}"
+            if (col.type.precision, col.type.scale) == STATEMENT_MONEY_NUMERIC:
+                assert isinstance(col.type, Money), f"{table.name}.{col.name}"
+                found.setdefault(table.name, set()).add(col.name)
+    assert found == {t: set(cols) for t, cols in mig.MONEY_COLUMNS.items()}
+    assert mig.NEW == STATEMENT_MONEY_NUMERIC
+
+
 # --- the invoice schema ------------------------------------------------------
 
 
