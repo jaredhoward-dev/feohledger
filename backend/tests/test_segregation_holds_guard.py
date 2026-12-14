@@ -75,12 +75,12 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("intake_requests", "material_editor_ids"): (HELD, holds.KIND_OPEN_INTAKE_REQUESTS),
     ("punchout_sessions", "requested_by_user_id"): (NOT_A_SET, "recorded, never compared"),
     # --- vendors
-    ("vendor_change_requests", "requested_by_user_id"): (HELD, holds.KIND_OPEN_VENDOR_REVIEWS),
+    ("vendor_change_requests", "requested_by_user_id"): (HELD, holds.KIND_OPEN_VENDOR_CHANGES),
     ("vendor_change_requests", "requester_provisioned_by_user_id"): (
         HELD,
-        holds.KIND_OPEN_VENDOR_REVIEWS,
+        holds.KIND_OPEN_VENDOR_CHANGES,
     ),
-    ("vendor_change_requests", "reviewed_by_user_id"): (HELD, holds.KIND_OPEN_VENDOR_REVIEWS),
+    ("vendor_change_requests", "reviewed_by_user_id"): (HELD, holds.KIND_OPEN_VENDOR_CHANGES),
     ("vendor_change_requests", "requested_by_vendor_user_id"): (
         NOT_A_SET,
         "a supplier-portal login, not an employee account",
@@ -204,8 +204,8 @@ REFUSAL_CODES: dict[str, str] = {
     "expense_preapproval_segregation": holds.KIND_OPEN_EXPENSES,
     "sanctions_adjudication_segregation": holds.KIND_OPEN_VENDOR_REVIEWS,
     "vendor_unblock_adjudicator": holds.KIND_OPEN_VENDOR_REVIEWS,
-    "vendor_change_self_requested": holds.KIND_OPEN_VENDOR_REVIEWS,
-    "vendor_change_self_provisioned": holds.KIND_OPEN_VENDOR_REVIEWS,
+    "vendor_change_self_requested": holds.KIND_OPEN_VENDOR_CHANGES,
+    "vendor_change_self_provisioned": holds.KIND_OPEN_VENDOR_CHANGES,
 }
 
 _CODE = re.compile(

@@ -440,9 +440,10 @@ record that is still open in this workspace rests on the person's account id
 `{kind: count}`; no record and no other person is named. The admin page's
 deferred row links the `open_invoices`, `open_exceptions`,
 `workflow_approver`, `open_payment_runs`, `open_requisitions`,
-`recurring_templates` and `open_intake_requests` kinds to their list pages
-with `held_by=<user id>`: the records that count counted, in this workspace
-only (`user.manage` only; decisions §819, §820). `open_receiving`,
+`open_vendor_changes`, `recurring_templates` and `open_intake_requests` kinds
+to their list pages with `held_by=<user id>`: the records that count counted,
+in this workspace only (`user.manage` only; decisions §819, §820, §827).
+`open_receiving`,
 `open_approvals`, `open_expenses` and `open_vendor_reviews` each mix two or
 three kinds of row under one count and are stated, not linked:
 
@@ -456,7 +457,8 @@ three kinds of row under one count and are stated, not linked:
 | `open_payment_runs` | payment runs they created that are not finished (every status except `completed` and `cancelled`) | the run completes or is cancelled; a `partial` or `failed` run is retried by someone else until it completes |
 | `open_expenses` | their submitted expense reports (and reports with a line they keyed) and pending pre-approval requests | the report or request is approved or rejected |
 | `open_requisitions` | purchase requisitions they requested or edited that can still be approved (draft, submitted, pending approval, rejected) | the requisition is approved, converted or cancelled |
-| `open_vendor_reviews` | pending vendor bank or tax changes they staged; working supplier-portal logins they provisioned; sanctions screens awaiting adjudication on a vendor they onboarded or whose bank details they put in place; blocked vendors whose match they adjudicated | the change is approved or rejected; the portal login is deactivated or has its password reset by someone else; the screen is adjudicated; the block is lifted by someone else or the adjudication revoked |
+| `open_vendor_changes` | pending vendor bank or tax changes they staged (themselves, or through a portal login they provisioned) | the change is approved or rejected by someone else |
+| `open_vendor_reviews` | working supplier-portal logins they provisioned; sanctions screens awaiting adjudication on a vendor they onboarded or whose bank details they put in place; blocked vendors whose match they adjudicated | the portal login is deactivated or has its password reset by someone else; the screen is adjudicated; the block is lifted by someone else or the adjudication revoked |
 | `recurring_templates` | recurring invoice templates they created or materially edited that can still generate an invoice (active or paused; each invoice a template generates is stamped with its author and material editors) | the template is ended, or deleted if it has generated nothing; someone else can set it up again under their own name. The audit trail names who created and edited each template (`recurring_template.created`, `recurring_template.updated`) |
 | `open_intake_requests` | intake requests they raised or edited that can still be converted to a requisition (open, in review, approved, rejected; the requisition takes its requester and editors from the intake) | the request is converted (the requisition then holds as `open_requisitions` until it is decided), cancelled (a rejected one after it is reopened) or deleted |
 
@@ -733,7 +735,7 @@ before any password is asked for, with `params.blockers`:
 | `workspace_member` (`name`, `slug`, `is_owner`, `sign_in_url`) | still an active member of another workspace | signs in there and leaves it (`POST /api/auth/memberships/leave`); an owner transfers ownership or closes the workspace first |
 | `workspace_owner` (`name`, `slug`) | owns the workspace this session is in | transfers ownership, or closes the workspace |
 | `last_admin` (`name`, `slug`) | is its last active admin | makes someone else an admin, or closes the workspace |
-| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_requisitions`, `open_vendor_reviews`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
+| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_requisitions`, `open_vendor_changes`, `open_vendor_reviews`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
 
 A membership another workspace has already **ended** does not block by
 itself (its open records that rest on the account id do, the last row): the

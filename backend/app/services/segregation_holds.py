@@ -114,8 +114,11 @@ KIND_OPEN_PAYMENT_RUNS = "open_payment_runs"
 KIND_OPEN_EXPENSES = "open_expenses"
 #: Purchase requisitions they requested or edited, not yet approved.
 KIND_OPEN_REQUISITIONS = "open_requisitions"
-#: Vendor bank or tax changes and sanctions reviews awaiting a second person,
-#: and working supplier-portal logins they provisioned.
+#: Vendor bank or tax changes awaiting a second person that they staged
+#: (themselves, or through a portal login they provisioned).
+KIND_OPEN_VENDOR_CHANGES = "open_vendor_changes"
+#: Sanctions reviews awaiting a second person, and working supplier-portal
+#: logins they provisioned.
 KIND_OPEN_VENDOR_REVIEWS = "open_vendor_reviews"
 #: Recurring invoice templates they created or materially edited that can
 #: still generate an invoice (not ended).
@@ -133,6 +136,7 @@ KINDS: tuple[str, ...] = (
     KIND_OPEN_PAYMENT_RUNS,
     KIND_OPEN_EXPENSES,
     KIND_OPEN_REQUISITIONS,
+    KIND_OPEN_VENDOR_CHANGES,
     KIND_OPEN_VENDOR_REVIEWS,
     KIND_RECURRING_TEMPLATES,
     KIND_OPEN_INTAKE_REQUESTS,
@@ -620,22 +624,14 @@ async def _intake_requests(session: AsyncSession, tally: _Tally) -> None:
     session.expunge_all()
 
 
-async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
-    """Vendor decisions that take a second person: a pending bank or tax
-    change the person staged (themselves, or through a portal login they
-    provisioned), a sanctions screen awaiting adjudication on a vendor they
-    onboarded or whose bank details they put in place, and a blocked vendor
-    whose match they adjudicated."""
+async def _vendor_changes(session: AsyncSession, tally: _Tally) -> None:
+    """A pending vendor bank or tax change the person staged (themselves, or
+    through a portal login they provisioned): a second person must decide it.
+    One row per change request, so ``GET /api/vendors/change-requests`` can
+    list them (``docs/decisions.md`` §827)."""
     from fastapi import status as http_status
 
-    from app.models.vendor import Vendor
     from app.models.vendor_change_request import VendorChangeRequest
-    from app.services.sanctions_adjudication import (
-        ADJUDICABLE_SCREENING_STATUSES,
-        load_contexts,
-        segregation_actors,
-        unblock_refusal,
-    )
     from app.services.vendor_change_controls import change_request_approve_refusal
 
     requests = (
@@ -652,7 +648,23 @@ async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
             refusal = change_request_approve_refusal(request, person)
             # Pending, so the only refusals left are the two segregation ones.
             if refusal is not None and refusal.http_status == http_status.HTTP_403_FORBIDDEN:
-                tally.add(person, KIND_OPEN_VENDOR_REVIEWS)
+                tally.add(person, KIND_OPEN_VENDOR_CHANGES, record=request.id)
+    session.expunge_all()
+
+
+async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
+    """Vendor decisions that take a second person, other than a staged change
+    (:func:`_vendor_changes`): a sanctions screen awaiting adjudication on a
+    vendor they onboarded or whose bank details they put in place, a blocked
+    vendor whose match they adjudicated, and a working supplier-portal login
+    they provisioned."""
+    from app.models.vendor import Vendor
+    from app.services.sanctions_adjudication import (
+        ADJUDICABLE_SCREENING_STATUSES,
+        load_contexts,
+        segregation_actors,
+        unblock_refusal,
+    )
 
     flagged = (
         (
@@ -719,6 +731,7 @@ async def open_records(
         await _payment_runs(session, tally)
         await _expenses(session, tally)
         await _requisitions(session, tally)
+        await _vendor_changes(session, tally)
         await _vendor_reviews(session, tally)
         await _recurring_templates(session, tally)
         await _intake_requests(session, tally)
@@ -732,7 +745,7 @@ async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
 
 #: The kinds a list page can show for one person, and the pass that counts
 #: each: :func:`open_record_ids` runs only that pass (``docs/decisions.md``
-#: §819, §820). A kind not here is stated by count, not listed: each of those
+#: §819, §820, §827). A kind not here is stated by count, not listed: each of those
 #: mixes two or three kinds of row under one count, so no single list shows it.
 LISTABLE_KINDS = {
     KIND_OPEN_INVOICES: _invoices,
@@ -740,6 +753,7 @@ LISTABLE_KINDS = {
     KIND_WORKFLOW_APPROVER: _workflow_definitions,
     KIND_OPEN_PAYMENT_RUNS: _payment_runs,
     KIND_OPEN_REQUISITIONS: _requisitions,
+    KIND_OPEN_VENDOR_CHANGES: _vendor_changes,
     KIND_RECURRING_TEMPLATES: _recurring_templates,
     KIND_OPEN_INTAKE_REQUESTS: _intake_requests,
 }
