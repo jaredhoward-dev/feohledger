@@ -2,7 +2,8 @@
 """The "show these" link of a refused removal, for the three kinds §820 wired
 after §819's four: open requisitions (``/requisitions``), open intake requests
 (``/intake``) and active workflow definitions that name the person
-(``/workflows``).
+(``/workflows``); and the pending vendor changes §827 split out of
+``open_vendor_reviews`` (``/vendors/change-requests``).
 
 Per kind, the list (and its summary, where the page has one) shows exactly the
 records the refusal counted: ``segregation_holds.open_record_ids`` runs the
@@ -27,6 +28,8 @@ from app.models.procurement import (
     PurchaseRequisition,
     RequisitionStatus,
 )
+from app.models.vendor import Vendor
+from app.models.vendor_change_request import VendorChangeRequest
 from app.models.workflow import WorkflowDefinition
 from app.services import segregation_holds
 from tests.test_erasure_open_records import (  # noqa: F401
@@ -128,6 +131,26 @@ async def _definition_row(realdb, key, uid, is_open):
     return await _definition(realdb, key, uid, active=is_open)
 
 
+async def _vendor_change_row(realdb, key, uid, is_open):
+    """A bank change ``uid`` staged; decided (approved) once it is closed."""
+    org_id = realdb.info(key).org_id
+    async with realdb.sessionmaker(key)() as s:
+        vendor = Vendor(name=f"Change Vendor {uuid.uuid4().hex[:6]}", organization_id=org_id)
+        s.add(vendor)
+        await s.flush()
+        row = VendorChangeRequest(
+            vendor_id=vendor.id,
+            organization_id=org_id,
+            change_type="bank_details",
+            proposed_value={"bank_name": "Elsewhere"},
+            requested_by_user_id=uid,
+            status="pending" if is_open else "approved",
+        )
+        s.add(row)
+        await s.commit()
+        return row.id
+
+
 @pytest.mark.parametrize(
     ("kind", "makers", "routes"),
     [
@@ -142,6 +165,11 @@ async def _definition_row(realdb, key, uid, is_open):
             ("/api/intake", "/api/intake/summary"),
         ),
         ("workflow_approver", (_definition_row,), ("/api/workflows",)),
+        (
+            "open_vendor_changes",
+            (_vendor_change_row,),
+            ("/api/vendors/change-requests", "/api/vendors/change-requests/counts"),
+        ),
     ],
 )
 async def test_each_newly_listable_kind_lists_exactly_the_records_its_count_counted(
@@ -175,7 +203,7 @@ async def test_each_newly_listable_kind_lists_exactly_the_records_its_count_coun
                 answer = await c.get(route, params=params, headers=headers)
                 assert answer.status_code == 200, (route, answer.text)
                 body = answer.json()
-                if route.endswith("/summary"):
+                if route.endswith(("/summary", "/counts")):
                     assert body["total"] == len(held), (route, body)
                 else:
                     assert {uuid.UUID(i["id"]) for i in body["items"]} == held, route

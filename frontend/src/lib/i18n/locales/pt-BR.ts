@@ -1539,6 +1539,7 @@ export const messages = {
 	'vendors.changeRequests.noPermissionNote':
 		'Você pode revisar esta fila, mas aprovar uma alteração exige a permissão “Aprovar alterações bancárias / fiscais de fornecedores”.',
 	'vendors.changeRequests.status.pending': 'Pendente',
+	'vendors.changeRequests.filter.heldBy': 'Impedem a remoção de uma pessoa',
 	'vendors.changeRequests.status.approved': 'Aprovada',
 	'vendors.changeRequests.status.rejected': 'Rejeitada',
 	'vendors.changeRequests.type.bankDetails': 'Dados bancários',

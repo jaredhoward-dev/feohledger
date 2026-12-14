@@ -1537,6 +1537,7 @@ export const messages = {
 	'vendors.changeRequests.noPermissionNote':
 		'Sie können diese Warteschlange einsehen, für die Freigabe einer Änderung benötigen Sie jedoch die Berechtigung „Bank-/Steueränderungen von Lieferanten freigeben“.',
 	'vendors.changeRequests.status.pending': 'Offen',
+	'vendors.changeRequests.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'vendors.changeRequests.status.approved': 'Freigegeben',
 	'vendors.changeRequests.status.rejected': 'Abgelehnt',
 	'vendors.changeRequests.type.bankDetails': 'Bankdaten',

@@ -2145,7 +2145,8 @@ export const messages = {
 	'admin.privacy.deferred.next.openPaymentRuns': "Schließen Sie den Lauf ab oder stornieren Sie ihn. Ein fehlgeschlagener oder teilweise bezahlter Lauf lässt sich derzeit nicht stornieren: Jemand anderes wiederholt ihn, bis er abgeschlossen ist; bis dahin kann kein Admin dies auflösen.",
 	'admin.privacy.deferred.next.openExpenses': "Genehmigen Sie sie oder lehnen Sie sie ab.",
 	'admin.privacy.deferred.next.openRequisitions': "Genehmigen, umwandeln oder stornieren Sie sie.",
-	'admin.privacy.deferred.next.openVendorReviews': "Jemand anderes genehmigt die Änderung oder lehnt sie ab, entscheidet die Prüfung oder deaktiviert den von der Person eingerichteten Portalzugang.",
+	'admin.privacy.deferred.next.openVendorReviews': "Jemand anderes entscheidet die Prüfung oder hebt die Sperre auf, oder deaktiviert den von der Person eingerichteten Portalzugang.",
+	'admin.privacy.deferred.next.openVendorChanges': "Jemand anderes genehmigt die Änderung oder lehnt sie ab.",
 	'admin.privacy.deferred.next.recurringTemplates': "Beenden oder löschen Sie die Vorlage. Jemand anderes kann sie neu anlegen.",
 	'admin.privacy.deferred.next.openIntakeRequests': "Wandeln Sie die Anfrage um, stornieren oder löschen Sie sie.",
 } satisfies SettingsMessages;

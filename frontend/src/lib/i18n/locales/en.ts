@@ -1659,6 +1659,7 @@ export const en = {
 	'vendors.changeRequests.noPermissionNote':
 		'You can review this queue, but approving a change needs the “Approve vendor bank / tax changes” permission.',
 	'vendors.changeRequests.status.pending': 'Pending',
+	'vendors.changeRequests.filter.heldBy': "Holding a person's removal",
 	'vendors.changeRequests.status.approved': 'Approved',
 	'vendors.changeRequests.status.rejected': 'Rejected',
 	'vendors.changeRequests.type.bankDetails': 'Bank details',
