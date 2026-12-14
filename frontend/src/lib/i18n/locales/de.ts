@@ -1998,6 +1998,7 @@ export const messages = {
 	'contracts.modal.createPo.poNumber': 'Bestellnummer',
 	'contracts.modal.createPo.poNumberPlaceholder': 'Automatisch, wenn leer',
 	'contracts.modal.createPo.total': 'Summe',
+	'contracts.modal.createPo.totalNoLines': 'Eine eingegebene Summe erzeugt eine Bestellung ohne die Positionen des Vertrags. Leer lassen, um alle Positionen zu übernehmen.',
 	'contracts.modal.createPo.cancel': 'Abbrechen',
 	'contracts.modal.createPo.creating': 'Wird erstellt…',
 	'contracts.modal.createPo.confirm': 'Bestellung erstellen',

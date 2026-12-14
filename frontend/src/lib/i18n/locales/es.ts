@@ -1996,6 +1996,7 @@ export const messages = {
 	'contracts.modal.createPo.poNumber': 'Número de OC',
 	'contracts.modal.createPo.poNumberPlaceholder': 'Automático si se deja vacío',
 	'contracts.modal.createPo.total': 'Total',
+	'contracts.modal.createPo.totalNoLines': 'Un total escrito crea una orden de compra sin las líneas del contrato. Déjelo vacío para copiar todas las líneas.',
 	'contracts.modal.createPo.cancel': 'Cancelar',
 	'contracts.modal.createPo.creating': 'Creando…',
 	'contracts.modal.createPo.confirm': 'Crear OC',

@@ -1967,6 +1967,7 @@ export const messages = {
 	'contracts.modal.createPo.poNumber': '発注番号',
 	'contracts.modal.createPo.poNumberPlaceholder': '空欄の場合は自動',
 	'contracts.modal.createPo.total': '合計',
+	'contracts.modal.createPo.totalNoLines': '合計を入力すると、契約の明細を含まない発注書が作成されます。すべての明細をコピーするには空欄のままにしてください。',
 	'contracts.modal.createPo.cancel': 'キャンセル',
 	'contracts.modal.createPo.creating': '作成中…',
 	'contracts.modal.createPo.confirm': '発注書を作成',

@@ -665,6 +665,11 @@
 						<input type="number" step="0.01" min="0" value={poTotal ?? ''} oninput={(e) => (poTotal = e.currentTarget.value.trim() || null)} />
 					</label>
 				</div>
+				{#if poTotal !== null && (contract?.line_items?.length ?? 0) > 0}
+					<!-- A stated total carries none of the contract's lines, so the
+					     PO's lines never state more than it (decisions §831). -->
+					<p class="sub-form-hint" data-testid="contract-po-no-lines">{m('contracts.modal.createPo.totalNoLines')}</p>
+				{/if}
 				{#if poError}
 					<p class="sub-form-error" role="alert" data-testid="contract-po-error">{poError}</p>
 				{/if}
@@ -963,6 +968,11 @@
 		color: var(--text);
 		font-family: inherit;
 		font-size: 0.85rem;
+	}
+	.sub-form-hint {
+		margin: 10px 0 0;
+		font-size: 0.82rem;
+		color: var(--text-muted);
 	}
 	.sub-form-error {
 		margin: 10px 0 0;

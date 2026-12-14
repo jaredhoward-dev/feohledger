@@ -1998,6 +1998,7 @@ export const messages = {
 	'contracts.modal.createPo.poNumber': 'Numéro de BC',
 	'contracts.modal.createPo.poNumberPlaceholder': 'Auto si vide',
 	'contracts.modal.createPo.total': 'Total',
+	'contracts.modal.createPo.totalNoLines': 'Un total saisi crée un bon de commande sans les lignes du contrat. Laissez-le vide pour copier toutes les lignes.',
 	'contracts.modal.createPo.cancel': 'Annuler',
 	'contracts.modal.createPo.creating': 'Création…',
 	'contracts.modal.createPo.confirm': 'Créer le BC',

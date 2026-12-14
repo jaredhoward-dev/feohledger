@@ -217,6 +217,38 @@ CONTRACT_PO_NUMBER_TAKEN = "contract_po_number_taken"
 #: A replay returns the first PO only when it is the same request. ``params``:
 #: ``po_number`` (the PO the key made). 409.
 CONTRACT_PO_REQUEST_KEY_REUSED = "contract_po_request_key_reused"
+#: ``line_item_ids`` names a line that is not this contract's, or names one
+#: twice. ``params``: ``line_item_id`` (the first such id). 422.
+CONTRACT_PO_LINE_UNKNOWN = "contract_po_line_unknown"
+#: The lines ``line_item_ids`` names sum past the PO's ``total``: a PO's lines
+#: never state more than the PO. ``params``: ``lines_total``, ``total`` (exact
+#: decimal strings), ``currency`` (the contract's). 422.
+CONTRACT_PO_LINES_EXCEED_TOTAL = "contract_po_lines_exceed_total"
+
+
+def contract_po_line_unknown_refusal(line_item_id) -> ActionRefusal:
+    return ActionRefusal(
+        CONTRACT_PO_LINE_UNKNOWN,
+        "A named line is not one of this contract's lines, or is named twice",
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        params={"line_item_id": str(line_item_id)},
+        coded=True,
+    )
+
+
+def contract_po_lines_refusal(*, lines_total, total, currency: str | None) -> ActionRefusal | None:
+    """The named lines may not state more than the PO they are on."""
+    if lines_total <= total:
+        return None
+    label = f" {currency}" if currency else ""
+    return ActionRefusal(
+        CONTRACT_PO_LINES_EXCEED_TOTAL,
+        f"The chosen lines ({lines_total}{label}) add up to more than the PO's total "
+        f"({total}{label})",
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        params={"lines_total": str(lines_total), "total": str(total), "currency": currency},
+        coded=True,
+    )
 
 
 def contract_po_cap(contract: Contract):
