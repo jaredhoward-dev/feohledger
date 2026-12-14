@@ -31,7 +31,6 @@ from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services import admin_independence
 from app.services.billing.plan_catalog import ensure_plan_catalog, ensure_subscription
-from app.services.member_names import is_erased_account
 from app.services.memberships import add_home_membership, add_membership, load_member
 from app.services.schema_version import head_revision, record_head
 from app.services.workspace_names import clean_workspace_name
@@ -580,7 +579,7 @@ async def provision_tenant(
 
 async def _usable_account(session, user_id: uuid.UUID, *, lock: bool) -> None:
     """Raise :class:`AccountUnavailable` unless ``user_id`` is a live account:
-    present, active and not an erasure tombstone.
+    present, active and not erased (``users.erased_at``, decisions §829).
 
     With ``lock`` the account row is locked first and held to the caller's
     commit. It is the lock every write that changes how many workspaces an
@@ -590,11 +589,11 @@ async def _usable_account(session, user_id: uuid.UUID, *, lock: bool) -> None:
     erasure either commits first and is seen here, or waits and then counts
     the membership written under this lock (decisions §737).
     """
-    stmt = select(User.email, User.is_active).where(User.id == user_id)
+    stmt = select(User.erased_at, User.is_active).where(User.id == user_id)
     if lock:
         stmt = stmt.with_for_update()
     row = (await session.execute(stmt)).one_or_none()
-    if row is None or not row.is_active or is_erased_account(row.email):
+    if row is None or not row.is_active or row.erased_at is not None:
         raise AccountUnavailable(str(user_id))
 
 

@@ -113,6 +113,12 @@ class User(Base, TimestampMixin):
     hashed_password: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(default=True)
     must_change_password: Mapped[bool] = mapped_column(default=False, nullable=False)
+    #: When an erasure took this account (decisions §829): set by
+    #: ``services/privacy_erasure.erase_user`` and by nothing else, and never
+    #: cleared. The one mark every reader keys "erased" on
+    #: (``services/member_names.not_erased`` / ``is_erased_member``): the
+    #: tombstone address it also leaves is a shape any address could have.
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # MFA — TOTP shared secret + enrollment metadata. `mfa_secret` holds the
     # SEALED base32 TOTP seed; it's populated during enrollment and only

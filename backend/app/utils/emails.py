@@ -48,6 +48,7 @@ __all__ = [
     "email_matches",
     "exact_email_first",
     "is_header_safe",
+    "is_reserved_erasure_address",
     "looks_like_email",
     "normalize_email",
 ]
@@ -131,6 +132,26 @@ def looks_like_email(value: str) -> bool:
 # Every write stores `normalize_email(...)`; every identity lookup goes through
 # `email_matches`; and since migration 0138 the database itself holds one row
 # per `lower(email)` (decisions §475).
+
+
+#: The domain an account erasure writes into ``users.email``
+#: (``erased+<id>@redacted.invalid``, ``services/privacy_erasure``). ``.invalid``
+#: is reserved (RFC 2606), so no person has an address there.
+ERASURE_ADDRESS_DOMAIN = "redacted.invalid"
+
+
+def is_reserved_erasure_address(value: str | None) -> bool:
+    """True when ``value`` is an address on the erasure's reserved domain.
+
+    Refused on every path that writes ``users.email`` from outside the erasure
+    (admin add and rename, SCIM, SSO / SAML JIT, invitations, signup, a
+    partner naming an owner), so the only account with such an address is one
+    an erasure took (decisions §829). Defence in depth: whether an account is
+    erased is ``users.erased_at``, never its address.
+    """
+    if not value:
+        return False
+    return normalize_email(value).rsplit("@", 1)[-1] == ERASURE_ADDRESS_DOMAIN
 
 
 def normalize_email(value: str) -> str:

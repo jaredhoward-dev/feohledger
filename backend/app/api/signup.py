@@ -90,7 +90,12 @@ from app.services.rate_limit import check_rate_limit, resolve_client_ip
 from app.services.tenant_provisioning import AccountUnavailable, provision_tenant
 from app.services.workspace_names import require_workspace_name
 from app.tenant import get_tenant
-from app.utils.emails import email_matches, exact_email_first, looks_like_email
+from app.utils.emails import (
+    email_matches,
+    exact_email_first,
+    is_reserved_erasure_address,
+    looks_like_email,
+)
 from app.utils.hcaptcha import CaptchaError, verify_captcha
 from app.utils.slug import SlugError, ensure_slug_available, validate_slug_format
 from app.utils.tenant_urls import (
@@ -193,8 +198,10 @@ def _public_url(path: str) -> str:
 def _validate_email_shape(email: str) -> None:
     # Shape only — the real validation is the verification-email round trip.
     # `app/utils/emails.py` owns the rule; partner provisioning and the
-    # scheduled-report recipient list read the same one.
-    if not looks_like_email(email):
+    # scheduled-report recipient list read the same one. An address on the
+    # erasure's reserved domain is refused too: only an erasure writes one
+    # (decisions §829).
+    if not looks_like_email(email) or is_reserved_erasure_address(email):
         raise HTTPException(
             status_code=422,
             detail=coded_refusal(
