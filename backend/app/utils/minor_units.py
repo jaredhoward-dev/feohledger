@@ -123,13 +123,6 @@ THREE_DECIMAL_CURRENCIES: frozenset[str] = frozenset(
     code for code, exp in _MINOR_UNIT_EXPONENTS.items() if exp >= 3
 )
 
-#: The currencies with no minor unit (:func:`money_scale` is 0). With
-#: :data:`THREE_DECIMAL_CURRENCIES`, what an SQL mirror of
-#: :func:`money_scale` branches on.
-ZERO_DECIMAL_CURRENCIES: frozenset[str] = frozenset(
-    code for code, exp in _MINOR_UNIT_EXPONENTS.items() if exp == 0
-)
-
 
 def input_step(currency: str | None) -> Decimal:
     """One unit of the last place :func:`input_places` allows: ``0.001`` for a

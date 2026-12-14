@@ -203,16 +203,17 @@ async def test_a_non_half_cent_discount_is_unchanged(realdb):
     [
         # 1000.125 * 2.50 / 100 == 25.003125: a dinar discount keeps its fils.
         ("KWD", Decimal("1000.125"), Decimal("2.50"), "25.003"),
-        # 12345 * 2.00 / 100 == 246.90: a yen discount is whole yen.
-        ("JPY", Decimal("12345"), Decimal("2.00"), "247"),
+        # 12345 * 2.00 / 100 == 246.90: every currency but a three-decimal one
+        # stays on the cent grid it had before (decisions §825).
+        ("JPY", Decimal("12345"), Decimal("2.00"), "246.90"),
     ],
 )
 async def test_the_discount_is_on_the_invoice_currency_grid(
     realdb, currency, amount, percent, expected
 ):
     """The row and its currency's rollup bucket both round to the currency's
-    own minor unit (`minor_units.quantize_money`), not to the cent
-    (decisions §824)."""
+    grid (`minor_units.input_step`): the fils for a three-decimal currency,
+    the cent for every other (decisions §824, §825)."""
     from app.api.payments import payment_queue
 
     mk = realdb.sessionmaker(TENANT)
@@ -255,3 +256,9 @@ async def test_the_discount_is_on_the_invoice_currency_grid(
     bucket = next(e for e in result["by_currency"] if e["currency"] == currency)
     assert row["discount_amount"] == expected
     assert Decimal(bucket["total_savings"]) == Decimal(expected)
+    # The bucket's face total is on the same grid: a dinar total keeps its
+    # fils rather than rounding to the cent beside fils-exact savings.
+    places = 3 if currency == "KWD" else 2
+    assert Decimal(bucket["total_amount"]).as_tuple().exponent == -places
+    if currency == "KWD":
+        assert Decimal(bucket["total_amount"]) >= amount

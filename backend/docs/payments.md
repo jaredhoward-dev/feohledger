@@ -2317,14 +2317,16 @@ nothing in the app writes a `PaymentSchedule` (`scripts/seed.py` is the sole
 writer) — which is why it is pinned by
 `tests/test_payment_queue_discount_rounding.py` rather than left as a comment.
 
-**Both round to the invoice currency's own minor unit** (decisions §824): the
-row through `minor_units.quantize_money(…, invoice.currency)`, the rollup with
-`round(…, scale)` where `scale` is `_money_scale_sql(invoice.currency)`, the
-SQL mirror of `minor_units.money_scale` (3 for KWD / BHD / OMR / JOD / TND /
-LYD / IQD, 0 for JPY and the other zero-decimal codes, else 2). A dinar
-discount keeps its fils and a yen discount is whole yen, as the discount a run
-books is; the reporting-currency savings round to the reporting currency's
-unit. Before, both rounded to the cent whatever the currency.
+**Both round on the invoice currency's grid** (decisions §824, §825): the row
+through `_on_grid(…, invoice.currency)` (`minor_units.input_step`, half-up),
+the rollup with `round(…, scale)` where `scale` is
+`_money_scale_sql(invoice.currency)`, the SQL mirror of
+`minor_units.input_places` (3 for KWD / BHD / OMR / JOD / TND / LYD / IQD, else
+2). A dinar discount keeps its fils; every other currency, yen included, stays
+on the cent as before, the grid analytics and the reconcilers use. The
+per-currency totals, the selection's `payable_amount` and the
+reporting-currency figures round the same way. Before, all of them rounded to
+the cent whatever the currency.
 
 **`GET /api/payments/queue/ids`** is the "select all N matching" resolver
 (mirrors `GET /api/invoices/ids`): `{ids, total, truncated, currency,
