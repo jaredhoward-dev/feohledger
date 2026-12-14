@@ -12,8 +12,10 @@ own history, so a reviewer sees what no single invoice shows on its own:
   than the same charge on the vendor's most recent earlier approved invoice
   in the SAME currency, by more than ``fee_increase_tolerance_pct``.
 
-Both are warnings only: they raise no exception-queue row and block nothing
-(decision recorded with issue #803). A person reads them at approval.
+Both are warnings and block nothing (decisions §686). A ``warning`` finding
+also opens one non-blocking ``billing_drift`` queue row per invoice
+(``invoice_warnings._refresh_billing_drift_exception``, decisions §833). A
+person reads them at approval or from the queue.
 
 The module is split as the price-variance check is: pure functions over
 already-shaped rows (unit-testable, deterministic, ``Decimal`` only), plus one

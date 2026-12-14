@@ -194,9 +194,22 @@ below decide on them; an invoice with no lines costs one line read):
   does not flag.
 - **Currency fails closed:** only same-currency history is a fee's baseline, and
   an invoice with no currency compares nothing.
-- **No exception, no payment hold.** Neither code opens an exception row, so
-  neither appears in the exception queue or blocks a payment run; a reviewer
-  reads them on the invoice. That is why neither has an exception-type label.
+- **A queue row, never a hold** (decisions §833). Every `warning`-severity
+  billing-drift finding on the invoice (any of the four codes, these two and the
+  two below) is queued in ONE `billing_drift` exception per invoice
+  (`invoice_warnings._refresh_billing_drift_exception`), labelled "Billing
+  Drift" in every client (`EXCEPTION_TYPE_LABELS`; web
+  `exceptions.type.billingDrift`; the phone shows the server's `type_label`).
+  Several findings are framed as `exception.billing_drift_findings` (`count`,
+  `findings`); a lone one is stated as itself. The row is de-duplicated by
+  `_ensure_exception` and stamped with `billing_drift_fingerprint` (the
+  invoice's lines with its vendor, entity, currency and contract, not the
+  history), so a re-run raises nothing new, and a person's resolve or dismiss
+  holds until those lines change. It is NOT in `PAYMENT_BLOCKING_EXCEPTION_TYPES`
+  or `ERP_EXPORT_BLOCKING_EXCEPTION_TYPES`: it blocks no payment run and no ERP
+  push. An `info` finding stays on the invoice and opens no row. No agent
+  resolver is registered for the type, so an agent run logs it and leaves it
+  for a person. Tests: `backend/tests/test_billing_drift_realdb.py`.
 - **No unattended approval.** Any of the four billing-drift codes (these two
   and the two below) at `warning` severity makes `po_match_hold_refusal` answer
   `billing_drift` (`has_billing_drift_warning`, `BILLING_DRIFT_CODES`), so
@@ -327,8 +340,9 @@ catalogue covers every code.
 ## Billing drift: late fees and off-contract charges (`billing_drift`, #803)
 
 `services/billing_drift_terms.py` adds two codes of type `billing_drift`, one
-warning per flagged line, at `warning`. Both are **advisory only**: no
-exception row and no payment hold, since each compares the invoice with facts
+warning per flagged line, at `warning`. Neither holds a payment (each is
+queued in the invoice's one non-blocking `billing_drift` row, above), since each
+compares the invoice with facts
 that move after it is saved (a payment completing, a contract line added), the
 reasoning that keeps the PO over-billing warning off the hold list (§469).
 Like over-billing, though, each stops an unattended approval (§ Vendor billing

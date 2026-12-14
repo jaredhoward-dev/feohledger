@@ -881,6 +881,7 @@
   "exceptionDescriptionMissingDataAfterExtraction": "Faltan campos obligatorios tras la extracción",
   "exceptionDescriptionPriceVarianceFindings": "Variación de precio frente al historial del proveedor en {count, plural, one {{count} línea} other {{count} líneas}}",
   "exceptionDescriptionContractNoncompliantFindings": "{count, plural, one {{count} incidencia de cumplimiento del contrato} other {{count} incidencias de cumplimiento del contrato}}",
+  "exceptionDescriptionBillingDriftFindings": "{count, plural, one {{count} incidencia de desviación de facturación} other {{count} incidencias de desviación de facturación}}",
   "exceptionDescriptionErpPaidUnrecordedBlockingException": "{erp} indica que esta factura está pagada, pero FeohLedger no pudo registrar ese pago: otra excepción de esta factura está bloqueando el pago. Resuelva esa excepción y FeohLedger registrará el pago automáticamente.",
   "exceptionDescriptionErpPaidUnrecordedBlockingExceptionUnnamed": "Su sistema contable indica que esta factura está pagada, pero FeohLedger no pudo registrar ese pago: otra excepción de esta factura está bloqueando el pago. Resuelva esa excepción y FeohLedger registrará el pago automáticamente.",
   "exceptionDescriptionErpPaidUnrecordedInRun": "{erp} indica que esta factura está pagada, pero FeohLedger no pudo registrar ese pago: la factura también está en un lote de pago de FeohLedger, por lo que el proveedor podría cobrar dos veces. Sáquela del lote o cancele el lote y, después, registre el pago del sistema contable desde esta excepción.",

@@ -48,7 +48,8 @@ export const EXCEPTION_TYPES = [
 	'line_total_mismatch',
 	'payment_compliance_hold',
 	'payment_reconciliation',
-	'approval_chain_conflict'
+	'approval_chain_conflict',
+	'billing_drift'
 ] as const;
 
 export type ExceptionType = (typeof EXCEPTION_TYPES)[number];
@@ -77,7 +78,8 @@ export const EXCEPTION_TYPE_LABEL_KEYS: Record<ExceptionType, MessageKey> = {
 	line_total_mismatch: 'exceptions.type.lineTotalMismatch',
 	payment_compliance_hold: 'exceptions.type.paymentComplianceHold',
 	payment_reconciliation: 'exceptions.type.paymentReconciliation',
-	approval_chain_conflict: 'exceptions.type.approvalChainConflict'
+	approval_chain_conflict: 'exceptions.type.approvalChainConflict',
+	billing_drift: 'exceptions.type.billingDrift'
 };
 
 /** The palette tones a type badge may take: each renders its calibrated
@@ -110,7 +112,10 @@ export const EXCEPTION_TYPE_TONES: Record<ExceptionType, ExceptionTypeTone> = {
 	line_total_mismatch: 'danger',
 	payment_compliance_hold: 'danger',
 	payment_reconciliation: 'danger',
-	approval_chain_conflict: 'danger'
+	approval_chain_conflict: 'danger',
+	// Never holds a payment or an ERP push (decisions §833): routed to a
+	// person, like a price variance.
+	billing_drift: 'warning'
 };
 
 /** A type this build predates (a historical row, a newer backend) gets the

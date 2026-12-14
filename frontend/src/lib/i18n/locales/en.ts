@@ -880,6 +880,7 @@ export const en = {
 	'exceptions.description.missingDataAfterExtraction': 'Required fields missing after extraction',
 	'exceptions.description.priceVarianceFindings': 'Line-item price variance vs vendor history on {count, plural, one {# line} other {# lines}}',
 	'exceptions.description.contractNoncompliantFindings': '{count, plural, one {# contract-compliance finding} other {# contract-compliance findings}}',
+	'exceptions.description.billingDriftFindings': '{count, plural, one {# billing-drift finding} other {# billing-drift findings}}',
 	'exceptions.description.erpPaidUnrecordedBlockingException': "{erp} reports this bill paid, but FeohLedger couldn't record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.",
 	'exceptions.description.erpPaidUnrecordedBlockingExceptionUnnamed': "Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.",
 	'exceptions.description.erpPaidUnrecordedInRun': "{erp} reports this bill paid, but FeohLedger couldn't record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the accounting system's payment from this exception.",
@@ -1936,6 +1937,7 @@ export const en = {
 	'exceptions.type.paymentComplianceHold': 'Compliance Hold',
 	'exceptions.type.paymentReconciliation': 'Payment Reconciliation',
 	'exceptions.type.approvalChainConflict': 'Approval Chain Conflict',
+	'exceptions.type.billingDrift': 'Billing Drift',
 
 	// Exceptions → AI Agents tab (components/exceptions/AgentDashboard.svelte)
 	'exceptions.agents.loading': 'Loading agent activity…',

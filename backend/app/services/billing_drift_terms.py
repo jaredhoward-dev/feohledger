@@ -1,10 +1,11 @@
 """Billing drift against the vendor's payment record and the contract's terms.
 
 Two advisory checks from issue #803, both warnings a reviewer reads before
-approving. Neither opens an exception or blocks a payment: each compares this
-invoice with facts that move after it is saved (a payment completing, a contract
-line being added), so a hold would go stale the way the PO over-billing warning
-would (decisions §469).
+approving. Neither blocks a payment: each compares this invoice with facts
+that move after it is saved (a payment completing, a contract line being
+added), so a hold would go stale the way the PO over-billing warning would
+(decisions §469). A ``warning`` finding is queued in the one non-blocking
+``billing_drift`` row per invoice (decisions §833).
 
 ``late_fee_on_time_payment``
     A line that reads as a late or finance charge (:data:`LATE_FEE_PATTERN`) on

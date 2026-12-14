@@ -791,6 +791,7 @@ export const messages = {
 	'exceptions.description.missingDataAfterExtraction': '抽出後も必須項目が不足しています',
 	'exceptions.description.priceVarianceFindings': '{count, plural, other {#件の明細}}で仕入先履歴との単価差異',
 	'exceptions.description.contractNoncompliantFindings': '契約遵守に関する指摘 {count, plural, other {#件}}',
+	'exceptions.description.billingDriftFindings': '請求内容の変化に関する指摘 {count, plural, other {#件}}',
 	'exceptions.description.erpPaidUnrecordedBlockingException': "{erp} はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書の別の例外が支払いをブロックしています。その例外を解決すると、FeohLedger が支払いを自動的に記録します。",
 	'exceptions.description.erpPaidUnrecordedBlockingExceptionUnnamed': "ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書の別の例外が支払いをブロックしています。その例外を解決すると、FeohLedger が支払いを自動的に記録します。",
 	'exceptions.description.erpPaidUnrecordedInRun': "{erp} はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書は FeohLedger の支払ランにも含まれているため、仕入先に二重に支払われるおそれがあります。ランから外すかランをキャンセルしてから、この例外から会計システムの支払いを記録してください。",
@@ -1772,6 +1773,7 @@ export const messages = {
 	'exceptions.type.paymentComplianceHold': 'コンプライアンス保留',
 	'exceptions.type.paymentReconciliation': '支払突合',
 	'exceptions.type.approvalChainConflict': '承認チェーンの競合',
+	'exceptions.type.billingDrift': '請求内容の変化',
 
 	'exceptions.agents.loading': 'エージェントの活動を読み込み中…',
 	'exceptions.agents.loadFailed': 'エージェントの活動を読み込めませんでした',

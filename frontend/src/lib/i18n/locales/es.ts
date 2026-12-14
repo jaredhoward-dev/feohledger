@@ -798,6 +798,7 @@ export const messages = {
 	'exceptions.description.missingDataAfterExtraction': 'Faltan campos obligatorios tras la extracción',
 	'exceptions.description.priceVarianceFindings': 'Variación de precio frente al historial del proveedor en {count, plural, one {# línea} other {# líneas}}',
 	'exceptions.description.contractNoncompliantFindings': '{count, plural, one {# incidencia de cumplimiento del contrato} other {# incidencias de cumplimiento del contrato}}',
+	'exceptions.description.billingDriftFindings': '{count, plural, one {# incidencia de desviación de facturación} other {# incidencias de desviación de facturación}}',
 	'exceptions.description.erpPaidUnrecordedBlockingException': "{erp} indica que esta factura está pagada, pero FeohLedger no pudo registrar ese pago: otra excepción de esta factura está bloqueando el pago. Resuelva esa excepción y FeohLedger registrará el pago automáticamente.",
 	'exceptions.description.erpPaidUnrecordedBlockingExceptionUnnamed': "Su sistema contable indica que esta factura está pagada, pero FeohLedger no pudo registrar ese pago: otra excepción de esta factura está bloqueando el pago. Resuelva esa excepción y FeohLedger registrará el pago automáticamente.",
 	'exceptions.description.erpPaidUnrecordedInRun': "{erp} indica que esta factura está pagada, pero FeohLedger no pudo registrar ese pago: la factura también está en un lote de pago de FeohLedger, por lo que el proveedor podría cobrar dos veces. Sáquela del lote o cancele el lote y, después, registre el pago del sistema contable desde esta excepción.",
@@ -1792,6 +1793,7 @@ export const messages = {
 	'exceptions.type.paymentComplianceHold': 'Bloqueo de cumplimiento',
 	'exceptions.type.paymentReconciliation': 'Conciliación de pagos',
 	'exceptions.type.approvalChainConflict': 'Conflicto en la cadena de aprobación',
+	'exceptions.type.billingDrift': 'Desviación de facturación',
 
 	'exceptions.agents.loading': 'Cargando la actividad de los agentes…',
 	'exceptions.agents.loadFailed': 'No se pudo cargar la actividad de los agentes',
