@@ -64,7 +64,8 @@ DEFAULT_FRAUD_RULES: dict = {
     "price_variance_enabled": True,  # per-vendor line-item price deviation
     "line_total_mismatch_enabled": True,  # summed line totals vs the header amount
     # Vendor billing drift (services/billing_drift.py): never a hold; a warning
-    # finding opens a non-blocking `billing_drift` row (§833). Thresholds live in `settings.enrichment` beside price variance.
+    # finding opens a non-blocking `billing_drift` row (§833). Thresholds live
+    # in `settings.enrichment` beside price variance.
     "new_charge_line_enabled": True,  # a line this vendor never billed before
     "fee_increase_enabled": True,  # a fee-like line charged more than last time
     "llm_anomaly_enabled": False,  # opt-in: costs an LLM call per invoice
