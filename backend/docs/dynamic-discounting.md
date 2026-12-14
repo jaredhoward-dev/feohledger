@@ -183,9 +183,26 @@ org's reporting currency, on a typed base that never stated one. It now takes
 the one currency the vendor's open invoices (in the caller's write entity)
 share, read by `api/discounts._vendor_open_balance`, the same helper
 `bulk-negotiate` totals by. No open invoice, two currencies, or one recording
-none is the 422 `discount_offer_vendor_currency_required`: the caller names it. A
-named currency is kept as sent. Offers written before this keep whatever they
-were stamped with.
+none is the 422 `discount_offer_vendor_currency_required`: the caller names it.
+
+**A named currency must be one the vendor's open invoices are in**
+(`../../docs/decisions.md` §831). When the vendor has open invoices in the
+caller's write entity and none is in the named currency, the create is the
+same 409 `discount_offer_invoice_currency_mismatch` the invoice scope answers;
+when one of them is in it, or the vendor has no open invoice at all (nothing to
+prove against), the name is kept as sent.
+
+**An offer whose currency nothing proves is flagged, not destroyed.** Offers
+written before §656 took the org's currency unchecked. Every offer response
+carries `currency_unproven`: `true` for a vendor-wide offer whose vendor has
+open invoices (in the offer's entity) and none in the offer's currency, by the
+same predicate the create refuses on
+(`services/discount_opportunities.currency_unproven_against`). It is computed at
+read time, never stored, so it follows the vendor's open invoices as they
+change. The optimizer reads it through `OfferOpportunity.currency_unproven` and
+counts such an offer as `unconvertible` whatever its code: it joins no total, no
+cash budget and no cash-flow plan, and its row keeps the code it states. The
+offer itself is left as it is; a person may decline it.
 
 `services/cash_flow_plan.assemble_plan` honours the same flag: an
 `unconvertible` offer is never re-timed onto the plan's cash curve (the curve
@@ -276,7 +293,7 @@ down, and must report an unavailable probe.
 | Method + path | Roles | Purpose |
 |---|---|---|
 | `GET /offers` | all four | list (filters: `status` — `missed` = declined+expired — `scope`, `vendor_id`; paginated, entity-scoped). Both the filter and the reported `status` use the **effective** status (`effective_status_sql`), so a lapsed `offered` row is filtered and rendered as `expired` |
-| `POST /offers` | admin, ap_manager | create an offer (invoice base_amount defaults from the invoice). `422` for a malformed `invoice_id`/`vendor_id` **or an unknown key** — `DiscountOfferCreate` is `extra="forbid"` (§ Both create surfaces refuse what they cannot read). An invoice-scoped offer's `vendor_id`, if sent, must be the invoice's own (`422` otherwise): it was stored as sent, which put the offer in front of the wrong supplier in the portal. A vendor-scoped offer's `vendor_id` must be a vendor in the caller's write entity (unstamped vendors included), else `404`: it was stored unchecked, so an unknown id was a 500 and another subsidiary's vendor was booked under this entity. Currency: an invoice-scoped offer is in its invoice's (409 `discount_offer_invoice_currency_mismatch` for another); a vendor-scoped one without `currency` takes the one its vendor's open invoices share, else 422 `discount_offer_vendor_currency_required` (§ Currency) |
+| `POST /offers` | admin, ap_manager | create an offer (invoice base_amount defaults from the invoice). `422` for a malformed `invoice_id`/`vendor_id` **or an unknown key** — `DiscountOfferCreate` is `extra="forbid"` (§ Both create surfaces refuse what they cannot read). An invoice-scoped offer's `vendor_id`, if sent, must be the invoice's own (`422` otherwise): it was stored as sent, which put the offer in front of the wrong supplier in the portal. A vendor-scoped offer's `vendor_id` must be a vendor in the caller's write entity (unstamped vendors included), else `404`: it was stored unchecked, so an unknown id was a 500 and another subsidiary's vendor was booked under this entity. Currency: an invoice-scoped offer is in its invoice's (409 `discount_offer_invoice_currency_mismatch` for another); a vendor-scoped one without `currency` takes the one its vendor's open invoices share, else 422 `discount_offer_vendor_currency_required`, and one naming a currency none of its vendor's open invoices is in is 409 `discount_offer_invoice_currency_mismatch` (§ Currency). Every offer response carries the read-time `currency_unproven` flag |
 | `GET /offers/{id}` | all four | detail (entity-scoped) |
 | `POST /offers/{id}/accept` | admin, ap_manager, **cfo** | accept at a tier (`tier_days` or best tier today). `409` when the offer's invoice is already `paid` / `done` (§ No discount on a settled invoice), `409` when no tier is capturable today or the offer is no longer `offered`, `422` for a named tier that is missing or closed. Every refusal comes from one gate, `api/discounts.accept_refusal` |
 | `POST /offers/{id}/decline` | admin, ap_manager, **cfo** | decline. `409` past the decline grace or once decided (`decline_refusal`). Accept and decline read the offer under a row lock first, so of two racing decisions the second is the `409` (§ Concurrency) |

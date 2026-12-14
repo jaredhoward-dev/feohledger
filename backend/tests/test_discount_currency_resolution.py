@@ -517,6 +517,112 @@ async def test_a_vendor_scoped_offer_without_a_currency_refuses_mixed_or_unknown
     assert named.json()["currency"] == "EUR"
 
 
+def _vendor_offer_payload(vendor_id: str, currency: str) -> dict:
+    return {
+        "scope": OFFER_SCOPE_VENDOR,
+        "vendor_id": vendor_id,
+        "base_amount": "5000.00",
+        "currency": currency,
+        "tiers": [{"days": 10, "percent": "2.00"}],
+    }
+
+
+async def test_a_named_vendor_offer_currency_must_be_one_its_open_invoices_are_in(realdb):
+    """A named currency on a vendor-wide offer is checked (§831): with open
+    invoices and none in it, the invoice scope's coded 409; one of them in it,
+    or no open invoice at all, and the name stands. Nothing is created on a
+    refusal."""
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    bare = await _add_vendor(mk, org_id)
+    billed = await _add_vendor(mk, org_id)
+    await _add_open_invoice(mk, org_id, billed, "EUR")
+    await _add_open_invoice(mk, org_id, billed, "GBP")
+
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        refused = await c.post("/api/discounts/offers", json=_vendor_offer_payload(billed, "USD"))
+        matched = await c.post("/api/discounts/offers", json=_vendor_offer_payload(billed, "gbp"))
+        unbilled = await c.post("/api/discounts/offers", json=_vendor_offer_payload(bare, "JPY"))
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "discount_offer_invoice_currency_mismatch"
+    assert matched.status_code == 201, matched.text
+    assert matched.json()["currency"] == "GBP"
+    assert matched.json()["currency_unproven"] is False
+    assert unbilled.status_code == 201, unbilled.text
+    assert unbilled.json()["currency"] == "JPY"
+
+    async with mk() as s:
+        stored = (
+            (
+                await s.execute(
+                    select(DiscountOffer.currency).where(
+                        DiscountOffer.vendor_id == uuid.UUID(billed)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert stored == ["GBP"]
+
+
+async def _add_vendor_offer(mk, org_id, vendor_id: str, currency: str) -> uuid.UUID:
+    """A vendor-wide offer written as a pre-§656 create did: the org's
+    currency, unchecked against the vendor's invoices."""
+    today = utc_today()
+    async with mk() as s:
+        offer = DiscountOffer(
+            organization_id=org_id,
+            entity_id=await _default_entity_id(s),
+            vendor_id=uuid.UUID(vendor_id),
+            scope=OFFER_SCOPE_VENDOR,
+            status=OFFER_STATUS_OFFERED,
+            currency=currency,
+            base_amount=Decimal("1000.00"),
+            tiers=[{"days": 5, "percent": "3.00"}],
+            valid_until=today + timedelta(days=30),
+        )
+        s.add(offer)
+        await s.commit()
+        return offer.id
+
+
+async def test_a_pre_656_vendor_offer_in_an_unproven_currency_is_flagged_and_unconvertible(
+    realdb,
+):
+    """An old vendor-wide offer whose currency none of its vendor's open
+    invoices is in keeps its row (never destroyed) but reads
+    `currency_unproven: true`, and the optimizer counts it unconvertible even
+    though its code is the reporting currency. A proven one is neither."""
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    await _set_settings(realdb, org_id, {"reporting_currency": "USD"})
+    stray = await _add_vendor(mk, org_id)
+    proven = await _add_vendor(mk, org_id)
+    await _add_open_invoice(mk, org_id, stray, "EUR")
+    await _add_open_invoice(mk, org_id, proven, "USD")
+    stray_id = await _add_vendor_offer(mk, org_id, stray, "USD")
+    proven_id = await _add_vendor_offer(mk, org_id, proven, "USD")
+
+    async with realdb.client(key=TENANT, role="cfo") as c:
+        listed = (await c.get("/api/discounts/offers")).json()["items"]
+        one = (await c.get(f"/api/discounts/offers/{stray_id}")).json()
+        optimized = (await c.post("/api/discounts/optimize", json={})).json()
+
+    flags = {o["id"]: o["currency_unproven"] for o in listed}
+    assert flags[str(stray_id)] is True
+    assert flags[str(proven_id)] is False
+    assert one["currency_unproven"] is True
+    assert one["currency"] == "USD"  # read-time only: the row is untouched
+
+    by_offer = {r["offer_id"]: r for r in optimized["recommendations"]}
+    assert by_offer[str(stray_id)]["unconvertible"] is True
+    assert by_offer[str(stray_id)]["currency"] == "USD"
+    assert by_offer[str(proven_id)]["unconvertible"] is False
+    assert optimized["unconvertible_count"] == 1
+
+
 async def test_a_bulk_negotiation_is_stamped_with_the_resolved_currency(realdb):
     """`POST /bulk-negotiate` spans a vendor's open invoices and has no single
     invoice currency to inherit either, so it stamps from the org too."""
