@@ -2123,14 +2123,37 @@ async def test_eligible_invoices_request_validation(realdb):
                     )
                 ).status_code,
             )
-            for bad in ("0", "-1", "1.005", "abc")
+            for bad in ("0", "-1", "1.0005", "abc")
         ]
     assert bad_memo.status_code == 422
     assert bad_vendor.status_code == 422
     assert no_vendor.status_code == 422
     # Mirrors create's `MemoAmount`: an amount create would refuse is not a
-    # question worth answering, and a 3dp bound on a 2dp column would round.
+    # question worth answering; a fourth decimal fits no currency's grid.
     assert all(code == 422 for _, code in amounts), amounts
+
+
+async def test_eligible_invoices_for_an_amount_with_fils_are_three_decimal_ones(realdb):
+    """A third decimal is creatable only against an invoice in a three-decimal
+    currency (a linked create inherits its currency, decisions §824), so only
+    those are offered for such an amount; a cent amount offers both."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    usd = await _add_invoice(mk, org_id, vendor_id=vendor_id, number="INV-USD")
+    kwd = await _add_invoice(mk, org_id, vendor_id=vendor_id, number="INV-KWD", currency="KWD")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        fils = await c.get(
+            "/api/credit-memos/eligible-invoices",
+            params={"vendor_id": vendor_id, "amount": "1.005"},
+        )
+        cents = await c.get(
+            "/api/credit-memos/eligible-invoices",
+            params={"vendor_id": vendor_id, "amount": "1.01"},
+        )
+    assert fils.status_code == 200, fils.text
+    assert {i["id"] for i in fils.json()["items"]} == {kwd}
+    assert {i["id"] for i in cents.json()["items"]} == {usd, kwd}
 
 
 async def test_eligible_invoices_search_and_paging_state_the_whole_set(realdb):

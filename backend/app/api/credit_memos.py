@@ -51,7 +51,7 @@ from app.services.currency_conversion import (
 from app.services.payment_runs import payable_currency_code
 from app.services.workflow_engine import VALID_TRANSITIONS
 from app.tenant import apply_entity_scope, get_entity_id, get_tenant, get_tenant_db
-from app.utils.minor_units import quantize_money
+from app.utils.minor_units import THREE_DECIMAL_CURRENCIES, excess_places, quantize_money
 from app.utils.search import ilike_contains
 
 router = APIRouter(prefix="/credit-memos", tags=["credit-memos"])
@@ -555,6 +555,11 @@ def _eligible_invoices_query(
     else:
         query = query.where(invoice_currency.is_not(None))
     query = query.where(creditable >= amount if amount is not None else creditable > 0)
+    if amount is not None and excess_places(amount, None):
+        # **places** — an amount past the cent is creatable only in a currency
+        # that allows it (`minor_units.input_places`, decisions §824): a linked
+        # create inherits the invoice's currency and refuses it elsewhere.
+        query = query.where(invoice_currency.in_(sorted(THREE_DECIMAL_CURRENCIES)))
     return query
 
 
