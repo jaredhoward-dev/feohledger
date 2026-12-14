@@ -184,8 +184,9 @@ def is_transient(exc: BaseException) -> bool:
     Never :data:`NEVER_RETRIED_STATUSES`. Otherwise the SDK's own rule: the
     API's ``x-should-retry`` header when it sends one, else 408, 409, 429 and
     every 5xx (529 ``overloaded_error`` included), and
-    any timeout or connection failure (the SDK's own errors, or the transport's
-    when a live stream's per-read timeout fires or its connection drops). An
+    any timeout or connection failure (the SDK's own errors, a live stream's
+    per-read timeout and dropped connection included; a transport error the
+    SDK lets through unwrapped counts too). An
     ``error`` event inside a 200 stream is judged by its error type. Never
     400 / 401 / 403 / 404 / 413 / 422 (the same request fails the same way),
     never a missing credential or deadline, and never a refusal — that is a
@@ -207,9 +208,10 @@ def is_transient(exc: BaseException) -> bool:
         return status in (408, 409, 429) or status >= 500
     if isinstance(exc, anthropic.APIConnectionError):  # APITimeoutError included
         return True
-    # Inside a live stream the SDK does not wrap transport failures: the
-    # per-read timeout firing, or the connection dropping, surfaces as the
-    # transport's own error.
+    # The SDK wraps a failed read of a live stream (the per-read timeout
+    # firing, the connection dropping) as its own timeout / connection error,
+    # as it does a failed request. A transport error that reaches us
+    # unwrapped all the same is still a transport failure.
     import httpx2
 
     return isinstance(exc, httpx2.TransportError)
