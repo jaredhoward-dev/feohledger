@@ -47,11 +47,34 @@ Notation: `*` = any authenticated role, `admin/manager` = admin or ap_manager, `
 
 Every `Decimal` field on a request body is bounded with Pydantic `max_digits` /
 `decimal_places` matching the `Numeric(precision, scale)` of the column it lands
-in. Most money is stored as `Numeric(18, 3)` (migration 0183) and accepted at
-**15 digits and 2 decimal places**; an invoice body in a three-decimal currency
-(BHD, IQD, JOD, KWD, LYD, OMR, TND) may carry a third place, and a third place
-in any other currency is still a 422 (decisions §823). Quantities are
-`Numeric(12, 4)`, and a few totals are `Numeric(18, 2)`.
+in. Most money is stored as `Numeric(18, 3)` (migration 0183), and a money
+input takes **its currency's own minor units** (`minor_units.input_places`): a
+figure in a three-decimal currency (BHD, IQD, JOD, KWD, LYD, OMR, TND) may
+carry a third place, and a third place in any other currency is still a 422
+(decisions §823, §824). The field itself is bounded at 16 digits and 3 places
+(13 integer digits, as before); the currency check is then made where the
+currency is known:
+
+- **A body that names its currency** is judged by its own model validator: the
+  invoice body, expense create, corporate-card transaction, expense
+  pre-approval and contract create (header and lines).
+- **A body that does not** is judged by its handler against the parent record's
+  currency: the invoice line-item `PUT` and approve-with-corrections (the
+  invoice's), `POST /api/payments`, `/api/payments/record-outside` and
+  `/api/exceptions/{id}/record-erp-payment` (the invoice's), credit-memo create
+  (the currency it is booked in, once resolved), and a contract's renew and
+  create-PO (the contract's). The refusal has the body-level shape:
+  `[{type: "value_error", loc: ["body", "<field>"], msg}]`; a line is named
+  by its index (`0.unit_price`, `line_items.0.total`).
+- **An edit that re-codes a record** re-judges the figures it leaves alone: a
+  KWD `12.345` invoice, credit memo, contract or expense re-coded to USD is a
+  422 naming the field, never a silent round by the flush hook
+  (`models/money_grid`); the same edit stating the figure on the new grid goes
+  through.
+
+Expense-policy thresholds and the procurement, budget and statement bodies
+still take two places. Quantities are `Numeric(12, 4)`, and a few totals are
+`Numeric(18, 2)`.
 
 - A value wider than its column returns **422** with a `decimal_max_digits`
   error. It used to pass validation and raise `NumericValueOutOfRangeError` at

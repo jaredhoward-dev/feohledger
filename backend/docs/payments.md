@@ -2313,6 +2313,15 @@ nothing in the app writes a `PaymentSchedule` (`scripts/seed.py` is the sole
 writer) — which is why it is pinned by
 `tests/test_payment_queue_discount_rounding.py` rather than left as a comment.
 
+**Both round to the invoice currency's own minor unit** (decisions §824): the
+row through `minor_units.quantize_money(…, invoice.currency)`, the rollup with
+`round(…, scale)` where `scale` is `_money_scale_sql(invoice.currency)`, the
+SQL mirror of `minor_units.money_scale` (3 for KWD / BHD / OMR / JOD / TND /
+LYD / IQD, 0 for JPY and the other zero-decimal codes, else 2). A dinar
+discount keeps its fils and a yen discount is whole yen, as the discount a run
+books is; the reporting-currency savings round to the reporting currency's
+unit. Before, both rounded to the cent whatever the currency.
+
 **`GET /api/payments/queue/ids`** is the "select all N matching" resolver
 (mirrors `GET /api/invoices/ids`): `{ids, total, truncated, currency,
 by_currency}` for the whole **selectable** set — every row a run would accept on

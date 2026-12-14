@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Literal
 
@@ -41,7 +41,7 @@ from app.api.permissions import (
     PERM_PAYMENT_RUN_APPROVE,
     PERM_PAYMENT_VOID,
 )
-from app.api.refusals import coded_refusal
+from app.api.refusals import coded_refusal, refuse_places_beyond
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.models.credit_memo import CreditMemo
 from app.models.exception import Exception as APException
@@ -216,6 +216,12 @@ from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import utc_today
 from app.utils.db_locks import LockWaitTimeout, bounded_lock_wait
 from app.utils.http import content_disposition_attachment
+from app.utils.minor_units import (
+    THREE_DECIMAL_CURRENCIES,
+    ZERO_DECIMAL_CURRENCIES,
+    money_scale,
+    quantize_money,
+)
 from app.utils.search import ilike_contains
 from app.utils.tenant_urls import tenant_base_url
 
@@ -899,6 +905,17 @@ def _queue_blocked_on_every_rail():
     return or_(*clauses)
 
 
+def _money_scale_sql(currency):
+    """`minor_units.money_scale` in SQL: 3 for a three-decimal code, 0 for a
+    zero-decimal one, else 2 (and 2 for a NULL code, as `quantize_money`)."""
+    code = func.upper(func.btrim(currency))
+    return case(
+        (code.in_(sorted(THREE_DECIMAL_CURRENCIES)), 3),
+        (code.in_(sorted(ZERO_DECIMAL_CURRENCIES)), 0),
+        else_=2,
+    )
+
+
 async def _payment_queue_rollup(
     db: AsyncSession,
     *,
@@ -988,11 +1005,21 @@ async def _payment_queue_rollup(
         select(
             cur_key.label("cur"),
             func.coalesce(
-                func.sum(func.round(Invoice.amount * sched.discount_percent / 100, 2)),
+                func.sum(
+                    func.round(
+                        Invoice.amount * sched.discount_percent / 100,
+                        _money_scale_sql(Invoice.currency),
+                    )
+                ),
                 0,
             ).label("save"),
             func.coalesce(
-                func.sum(func.round(rep_expr * sched.discount_percent / 100, 2)), 0
+                func.sum(
+                    func.round(
+                        rep_expr * sched.discount_percent / 100, money_scale(reporting_currency)
+                    )
+                ),
+                0,
             ).label("save_rep"),
         )
         .select_from(Invoice)
@@ -1025,7 +1052,7 @@ async def _payment_queue_rollup(
                 "currency": cur,
                 "count": int(cnt),
                 "total_amount": str(Decimal(str(amt)).quantize(q2)),
-                "total_savings": str(save.quantize(q2)),
+                "total_savings": str(quantize_money(save, cur)),
             }
         )
     # The unknown-currency group (`None`, decisions §473) sorts last.
@@ -1033,7 +1060,7 @@ async def _payment_queue_rollup(
     return {
         "total": total,
         "total_amount": str(total_amount.quantize(q2)),
-        "total_savings": str(total_savings.quantize(q2)),
+        "total_savings": str(quantize_money(total_savings, reporting_currency)),
         "currency": reporting_currency,
         "unconverted_count": unconverted_count,
         "by_currency": by_currency,
@@ -1287,8 +1314,12 @@ async def payment_queue(
             # `payment_settlement._q`, `currency_conversion._quantize_money`),
             # and what auditors expect. Money amounts here are non-negative, so
             # ROUND_HALF_UP and half-away-from-zero are the same rule.
-            discount_amount = (inv.amount * sched.discount_percent / Decimal(100)).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
+            # On the invoice currency's own grid (`minor_units.quantize_money`,
+            # half-up): a dinar discount keeps its fils, a yen one is whole
+            # yen, a dollar one is cents, as the rollup's
+            # `_money_scale_sql` rounds the same figure (decisions §824).
+            discount_amount = quantize_money(
+                inv.amount * sched.discount_percent / Decimal(100), inv.currency
             )
         items.append(
             {
@@ -3713,6 +3744,9 @@ async def create_payment(
         raise HTTPException(status_code=404, detail="Invoice not found")
     if invoice.status not in PAYABLE_INVOICE_STATUSES:
         raise HTTPException(status_code=409, detail="Invoice is not approved for payment")
+    # A payment is in its invoice's currency: the cross-check figure keeps a
+    # KWD invoice's fils and refuses a third place on a USD one (decisions §824).
+    refuse_places_beyond((("amount", body.amount),), invoice.currency)
 
     # Financial-integrity gate — the SAME one `POST /api/payments/runs` and
     # `/retry-failed` run, via the same shared helper so the three can't drift.
@@ -4064,6 +4098,8 @@ async def record_payment_outside(
     invoice = locked[0] if locked else None
     if invoice is None:
         raise HTTPException(status_code=404, detail="Invoice not found")
+    # In the invoice's currency, like `POST /api/payments` (decisions §824).
+    refuse_places_beyond((("amount", body.amount),), invoice.currency)
 
     try:
         recorded = await record_invoice_paid_outside(

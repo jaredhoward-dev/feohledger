@@ -23,7 +23,7 @@ endpoints are wired in WF1.
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.api.pagination import PageMeta
 from app.models.expense import (
@@ -35,7 +35,7 @@ from app.models.expense import (
 )
 from app.schemas.action_verdict import CodedRefusal
 from app.schemas.currency import CurrencyCode, CurrencyCodeOrUnset
-from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_places
 
 # ---------------------------------------------------------------------------
 # Currency codes
@@ -65,7 +65,10 @@ class ExpenseBase(BaseModel):
     # the CFO approval threshold while hiding a genuinely large line (a credit
     # is a credit memo, not an expense). See issue #156.
     # Digits match `expenses.amount` Numeric(18, 3) — see the module docstring.
-    amount: Decimal = Field(gt=0, max_digits=15, decimal_places=2)
+    # Up to three places here; `_places_fit_currency` holds it to `currency`
+    # (a KWD expense keeps its fils, a USD one with a third place is a 422,
+    # decisions §824).
+    amount: Decimal = Field(gt=0, max_digits=16, decimal_places=3)
     currency: CurrencyCode = "USD"
     gl_account_id: str | None = None
     payment_method: ExpensePaymentMethod = ExpensePaymentMethod.out_of_pocket
@@ -75,6 +78,11 @@ class ExpenseBase(BaseModel):
     # just persisted nonsense that silently disabled the rule for that line.
     # Digits match `expenses.mileage_miles` Numeric(10, 2).
     mileage_miles: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
+
+    @model_validator(mode="after")
+    def _places_fit_currency(self):
+        refuse_excess_places((("amount", self.amount),), self.currency)
+        return self
 
 
 class ExpenseCreate(ExpenseBase):
@@ -111,7 +119,9 @@ class ExpenseUpdate(BaseModel):
     # was the worst of them: the handler also re-locks the line's FX conversion
     # off `expense.amount or 0` before the flush, so a `null` amount briefly
     # re-priced the owning report's line at zero on its way to the DB error.
-    amount: Decimal = Field(default=None, gt=0, max_digits=15, decimal_places=2)  # type: ignore[assignment]
+    # Up to three places; the PATCH handler holds it to the currency the
+    # expense will have after the edit (decisions §824).
+    amount: Decimal = Field(default=None, gt=0, max_digits=16, decimal_places=3)  # type: ignore[assignment]
     currency: CurrencyCode = Field(default=None)  # type: ignore[assignment]
     gl_account_id: str | None = None
     payment_method: ExpensePaymentMethod = Field(default=None)  # type: ignore[assignment]
@@ -446,11 +456,16 @@ class CorporateCardTransactionBase(BaseModel):
     # Digits match `corporate_card_transactions.amount` Numeric(18, 3).
     # Deliberately NOT `ge=0`: a card refund / merchant credit is a genuine
     # negative line on the feed, and rejecting it would drop real transactions.
-    amount: Decimal = Field(max_digits=15, decimal_places=2)
+    amount: Decimal = Field(max_digits=16, decimal_places=3)
     currency: CurrencyCode = "USD"
     external_txn_id: str | None = Field(default=None, max_length=255)
     import_batch: str | None = Field(default=None, max_length=100)
     raw: dict | None = None
+
+    @model_validator(mode="after")
+    def _places_fit_currency(self):
+        refuse_excess_places((("amount", self.amount),), self.currency)
+        return self
 
 
 class CorporateCardTransactionCreate(CorporateCardTransactionBase):
@@ -529,10 +544,15 @@ class CorporateCardTransactionCounts(BaseModel):
 class ExpensePreapprovalBase(BaseModel):
     title: str = Field(..., max_length=255)
     # Digits match `expense_preapprovals.estimated_amount` Numeric(18, 3).
-    estimated_amount: Decimal = Field(ge=0, max_digits=15, decimal_places=2)
+    estimated_amount: Decimal = Field(ge=0, max_digits=16, decimal_places=3)
     currency: CurrencyCode = "USD"
     category: str | None = Field(default=None, max_length=100)
     justification: str | None = None
+
+    @model_validator(mode="after")
+    def _places_fit_currency(self):
+        refuse_excess_places((("estimated_amount", self.estimated_amount),), self.currency)
+        return self
 
 
 class ExpensePreapprovalCreate(ExpensePreapprovalBase):

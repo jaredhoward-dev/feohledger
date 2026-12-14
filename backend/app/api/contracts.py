@@ -36,7 +36,7 @@ from app.api.pagination import (
     PaginationParams,
     pagination_params,
 )
-from app.api.refusals import role_not_permitted
+from app.api.refusals import refuse_places_beyond, role_not_permitted
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.database import get_control_db
 from app.models.contract import (
@@ -53,6 +53,8 @@ from app.models.procurement import (
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.schemas.contract import (
+    CONTRACT_LINE_MONEY_FIELDS,
+    CONTRACT_MONEY_FIELDS,
     ContractActions,
     ContractBulkExportRequest,
     ContractBulkStatusRequest,
@@ -533,6 +535,34 @@ async def get_contract(
     return _to_response(contract, user, vendor_name=vendor_name, spend=spend)
 
 
+def _refuse_places_beyond_contract_currency(contract, payload: dict, body) -> None:
+    """Hold every money figure to the currency the contract will have after
+    this edit: the body's, else its stored one (decisions §824).
+
+    A re-code re-judges the figures the edit leaves alone, header and lines:
+    re-coding a KWD contract capped at ``1234.567`` to USD is a 422 naming the
+    field, never a silent round to ``1234.57`` by the flush hook
+    (``models/money_grid``), as the invoice PATCH refuses it."""
+    currency = payload.get("currency") or contract.currency
+    recoded = currency != contract.currency
+    values: list[tuple[str, object]] = []
+    for name in CONTRACT_MONEY_FIELDS:
+        if name in payload:
+            values.append((name, payload[name]))
+        elif recoded:
+            values.append((name, getattr(contract, name)))
+    if "line_items" in payload:
+        lines = [(i, line) for i, line in enumerate(body.line_items or [])]
+    elif recoded:
+        lines = list(enumerate(contract.line_items))
+    else:
+        lines = []
+    for i, line in lines:
+        for name in CONTRACT_LINE_MONEY_FIELDS:
+            values.append((f"line_items.{i}.{name}", getattr(line, name)))
+    refuse_places_beyond(values, currency)
+
+
 @router.patch("/{contract_id}", response_model=ContractResponse)
 async def update_contract(
     contract_id: uuid.UUID,
@@ -546,6 +576,7 @@ async def update_contract(
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
     contract = await _get_contract_or_404(db, contract_id, for_update=True)
     payload = body.model_dump(exclude_unset=True)
+    _refuse_places_beyond_contract_currency(contract, payload, body)
 
     changed: list[str] = []
     if "vendor_id" in payload and payload["vendor_id"] is not None:
@@ -778,6 +809,7 @@ async def renew_contract(
         raise HTTPException(
             status_code=400, detail="Renewal end_date must be after the current end_date"
         )
+    refuse_places_beyond(((n, getattr(body, n)) for n in CONTRACT_MONEY_FIELDS), contract.currency)
     contract.end_date = body.end_date
     if body.total_value is not None:
         contract.total_value = body.total_value
@@ -1005,6 +1037,8 @@ async def create_po_from_contract(
     """
     await ensure_in_entity_scope(db, Contract, contract_id, entity_id, detail="Contract not found")
     contract = await _get_contract_or_404(db, contract_id, for_update=True)
+    # The PO is in the contract's currency (decisions §824).
+    refuse_places_beyond((("total", body.total),), contract.currency)
 
     line_total = sum((li.total or Decimal(0)) for li in contract.line_items)
     if body.total is not None:
