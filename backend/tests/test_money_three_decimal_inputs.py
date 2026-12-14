@@ -232,12 +232,10 @@ async def test_a_kwd_approval_correction_is_not_refused_for_its_fils(realdb):
     )
     async with realdb.client(key="a", role="admin") as c:
         resp = await c.post(f"/api/invoices/{kwd}/approve", json={"amount": "100.126"})
-    # Whatever else the approval path decides, it is never the places rule.
-    assert "decimal places" not in resp.text
-    if resp.status_code == 200:
-        async with mk() as s:
-            stored = (await s.execute(select(Invoice.amount).where(Invoice.id == kwd))).scalar_one()
-        assert stored == Decimal("100.126")
+    assert resp.status_code == 200, resp.text
+    async with mk() as s:
+        stored = (await s.execute(select(Invoice.amount).where(Invoice.id == kwd))).scalar_one()
+    assert stored == Decimal("100.126")
 
 
 @pytest.mark.asyncio
@@ -255,7 +253,8 @@ async def test_a_payment_cross_check_follows_the_invoice_currency(realdb):
         assert refused.status_code == 422, refused.text
         assert refused.json()["detail"][0]["loc"] == ["body", "amount"]
         kwd_resp = await c.post("/api/payments", json={"invoice_id": kwd, "amount": "100.125"})
-        assert "decimal places" not in kwd_resp.text
+        assert kwd_resp.status_code in (200, 201), kwd_resp.text
+        assert Decimal(str(kwd_resp.json()["amount"])) == Decimal("100.125")
         outside = await c.post(
             "/api/payments/record-outside",
             json={
