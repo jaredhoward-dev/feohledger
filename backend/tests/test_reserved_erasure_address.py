@@ -29,8 +29,6 @@ from app.services.identity_provisioning import UnsafeEmailAddress, extract_and_c
 from app.utils.emails import is_reserved_erasure_address
 from tests.members import add_member
 
-pytestmark = pytest.mark.asyncio
-
 _REQUEST = SimpleNamespace(base_url="http://testserver/")
 
 
@@ -68,6 +66,7 @@ def test_sso_and_saml_refuse_an_asserted_reserved_address():
         extract_and_check_email(_reserved(), ["redacted.invalid"])
 
 
+@pytest.mark.asyncio
 async def test_the_admin_cannot_add_a_reserved_address(realdb):
     async with realdb.client(key="a", role="admin") as c:
         resp = await c.post(
@@ -83,6 +82,7 @@ async def test_the_admin_cannot_add_a_reserved_address(realdb):
         ).scalar_one() == 0
 
 
+@pytest.mark.asyncio
 async def test_the_admin_cannot_rename_an_account_onto_a_reserved_address(realdb):
     uid = realdb.info("a").users["ap_clerk"]
     async with realdb.control_sessionmaker()() as s:
@@ -94,6 +94,7 @@ async def test_the_admin_cannot_rename_an_account_onto_a_reserved_address(realdb
         assert (await s.get(User, uid)).email == before
 
 
+@pytest.mark.asyncio
 async def test_an_invitation_to_a_reserved_address_is_refused(realdb):
     """The backstop under every caller (admin add, partner invites)."""
     org_id = realdb.info("a").org_id
@@ -157,6 +158,7 @@ def _assert_scim_invalid(exc: HTTPException) -> None:
     assert exc.detail["scimType"] == "invalidValue"
 
 
+@pytest.mark.asyncio
 @pytest.mark.plan("scale")
 async def test_scim_cannot_create_a_reserved_address(realdb):
     org = await _org_a(realdb)
@@ -172,6 +174,7 @@ async def test_scim_cannot_create_a_reserved_address(realdb):
         ).scalar_one() == 0
 
 
+@pytest.mark.asyncio
 @pytest.mark.plan("scale")
 async def test_scim_put_cannot_rename_onto_a_reserved_address(realdb, scim_member):
     org = await _org_a(realdb)
@@ -185,6 +188,7 @@ async def test_scim_put_cannot_rename_onto_a_reserved_address(realdb, scim_membe
         assert (await s.get(User, user_id)).email == email
 
 
+@pytest.mark.asyncio
 @pytest.mark.plan("scale")
 @pytest.mark.parametrize("shape", ["path", "root"])
 async def test_scim_patch_cannot_rename_onto_a_reserved_address(realdb, scim_member, shape):

@@ -262,7 +262,7 @@ async def test_a_switched_off_member_with_a_tombstone_shaped_address_stays_liste
     realdb, sole_twin, session_redis
 ):
     """Until §829 these two marks WERE "erased", so such an account vanished
-    from the roster, the access review and the by-id routes. Only
+    from the roster and the by-id routes. Only
     ``erased_at`` hides an account now."""
     f = sole_twin
     await _switch_off_with_tombstone_shape(realdb, f)
@@ -273,10 +273,9 @@ async def test_a_switched_off_member_with_a_tombstone_shaped_address_stays_liste
         everyone = await bound_members(s, members_query(org_id, active_only=False))
         assert f["user_id"] in {u.id for u in everyone}
     async with realdb.client(key="a", role="admin") as c:
-        review = await c.get("/api/access-reviews")
-        assert review.status_code == 200, review.text
-        assert str(f["user_id"]) in {u["user_id"] for u in review.json()["users"]}
-        # Reachable by id: the admin can switch the account back on.
+        # Reachable by id: the admin can switch the account back on. (The
+        # access review lists active accounts only, so it is not asked here;
+        # the live-shape case above covers it.)
         revived = await c.patch(f"/api/admin/users/{f['user_id']}", json={"is_active": True})
         assert revived.status_code == 200, revived.text
 

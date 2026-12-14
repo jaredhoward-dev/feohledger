@@ -87,8 +87,9 @@ async def test_0185_adds_the_column_and_backfills_only_the_old_rule(realdb):
                 await conn.execute(
                     text(
                         "INSERT INTO users (id, email, full_name, is_active, "
-                        "must_change_password, organization_id, created_at, updated_at) "
-                        "VALUES (:id, :email, 'Probe', :active, false, :org, :at, :at)"
+                        "must_change_password, mfa_enabled, organization_id, "
+                        "created_at, updated_at) "
+                        "VALUES (:id, :email, 'Probe', :active, false, false, :org, :at, :at)"
                     ),
                     {"id": uid, "email": email, "active": active, "org": org_id, "at": ERASED_WHEN},
                 )
