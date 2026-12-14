@@ -787,7 +787,9 @@ async def test_a_staffer_erased_mid_provisioning_is_told_to_sign_in_and_nothing_
     finally:
         async with realdb.control_sessionmaker()() as s:
             await s.execute(
-                update(User).where(User.id == staffer).values(email=before, is_active=True)
+                update(User)
+                .where(User.id == staffer)
+                .values(email=before, is_active=True, erased_at=None)
             )
             await s.commit()
         await _drop_provisioned(realdb, slug)
