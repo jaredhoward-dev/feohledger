@@ -2,6 +2,7 @@
 
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -1923,29 +1924,37 @@ async def _record_further_clearing(
     return payment
 
 
-@router.post("/webhook/{provider}", status_code=status.HTTP_204_NO_CONTENT)
-async def card_webhook(provider: str, request: Request):
-    """Handle charge/settlement webhooks from card providers.
+#: What :func:`_apply_card_delivery` answers when the delivery's card is not
+#: one of this tenant's (or failed to apply before its signature verified): the
+#: legacy route goes on to the next tenant, the per-tenant route answers 204.
+_CARD_NOT_IN_TENANT = object()
 
-    Authenticated the way each provider really authenticates its deliveries
-    (`_card_webhook_verified`, decisions §555). The secret is looked up off
-    the tenant whose card the event references — we can't pick the right
-    secret without first identifying the tenant, so the flow is:
 
-      1. Parse the body for `card_token`; take the delivery id from the
-         provider's header (Lithic `webhook-id`, Nium `x-request-id`)
-      2. Refuse a delivery whose authentication headers could never verify
-         (`_card_webhook_well_formed`) before any tenant DB is opened, then
-         find the owning tenant by `card_token`
-      3. Verify against that tenant's `cards.webhook_signing_secret`
-      4. Dedupe by the delivery id, scoped to that tenant, so re-delivery
-         is a silent no-op
-      5. Apply the state change inside a row-locked transaction
+@dataclass(frozen=True)
+class _CardDelivery:
+    """A card webhook delivery, parsed and shape-checked, not yet verified."""
 
-    Bad signatures, unknown card tokens, missing event ids — every
-    failure returns 204 silently. Leaking the difference would help
-    an attacker probe for valid tokens.
+    provider: str
+    raw_body: bytes
+    body: dict
+    headers: dict
+    card_token: str
+    event_type: str
+    event_id: object
+    amount: object
+    amount_currency: str | None
+    merchant: str | None
+
+
+async def _read_card_delivery(provider: str, request: Request) -> _CardDelivery | None:
+    """Read and normalize a card delivery; ``None`` refuses it (a silent 204).
+
+    Everything here runs before any tenant database is opened: the body cap,
+    the per-provider field normalization, the delivery id, and the shape gate
+    that drops a delivery whose authentication headers could never verify
+    (`_card_webhook_well_formed`, decisions §619).
     """
+    headers = dict(request.headers)
     # Bound the body BEFORE buffering it. The HMAC check below can't run
     # until the owning tenant is identified from the parsed body, so an
     # unauthenticated attacker could otherwise POST an arbitrarily large
@@ -1957,11 +1966,11 @@ async def card_webhook(provider: str, request: Request):
     max_bytes = settings.card_webhook_max_bytes
     raw_body = await read_body_capped(request, max_bytes, label="Card webhook")
     if raw_body is None:
-        return
+        return None
     try:
         body = await request.json()
     except Exception:  # noqa: BLE001
-        return  # malformed JSON → silent 204
+        return None  # malformed JSON → silent 204
 
     # Normalize by provider
     if provider == "lithic":
@@ -1991,225 +2000,322 @@ async def card_webhook(provider: str, request: Request):
         amount_currency = None
         merchant = (body.get("merchant") or {}).get("descriptor")
     else:
-        return
+        return None
 
     if not card_token:
-        return
+        return None
     if provider in _CARD_EVENT_ID_HEADERS:
         from app.services.webhook_security import extract_signature_header
 
         event_id = (
-            extract_signature_header(dict(request.headers), _CARD_EVENT_ID_HEADERS[provider]) or ""
+            extract_signature_header(headers, _CARD_EVENT_ID_HEADERS[provider]) or ""
         ).strip()
         if not event_id:
             # No id, no dedupe: a delivery we could replay forever is refused,
             # not applied as "always first" (decisions §555).
-            return
+            return None
     # A delivery that could never verify is refused before any tenant
     # database is opened, let alone its card row locked.
-    if not _card_webhook_well_formed(provider, dict(request.headers), str(event_id or "")):
-        return
+    if not _card_webhook_well_formed(provider, headers, str(event_id or "")):
+        return None
+    return _CardDelivery(
+        provider=provider,
+        raw_body=raw_body,
+        body=body,
+        headers=headers,
+        card_token=card_token,
+        event_type=event_type,
+        event_id=event_id,
+        amount=amount,
+        amount_currency=amount_currency,
+        merchant=merchant,
+    )
 
-    # Find the card across tenant DBs. The lookup is fail-soft —
-    # if the card isn't anywhere, we return 204 silently rather than
-    # confirming "no such card" (enumeration vector).
+
+async def _apply_card_delivery(org_obj: Organization, delivery: _CardDelivery):
+    """Verify and apply ``delivery`` against ONE tenant, ``org_obj``.
+
+    Returns the route's answer (``None`` for the silent 204, a 503 response
+    for a verified event that failed to apply or a suspended / unopenable
+    credential, decisions §703, §800), or :data:`_CARD_NOT_IN_TENANT` when the
+    card is not this tenant's, so the caller decides whether another tenant is
+    tried. The signature is checked only against this tenant's own key.
+    """
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    from app.database import control_session_factory, get_tenant_engine
+    from app.database import get_tenant_engine
     from app.services.webhook_security import (
         is_event_already_processed,
         release_event_claim,
         tenant_scoped_event_id,
     )
 
-    async with control_session_factory() as ctrl_db:
-        orgs_result = await ctrl_db.execute(select(Organization))
-        orgs = orgs_result.scalars().all()
+    provider = delivery.provider
+    raw_body = delivery.raw_body
+    body = delivery.body
+    headers = delivery.headers
+    card_token = delivery.card_token
+    event_type = delivery.event_type
+    event_id = delivery.event_id
+    amount = delivery.amount
+    amount_currency = delivery.amount_currency
+    merchant = delivery.merchant
 
-    for org_obj in orgs:
-        engine = get_tenant_engine(org_obj.db_name)
-        factory = async_sessionmaker(engine, expire_on_commit=False)
-        async with factory() as db:
-            claimed_event: str | None = None
-            # Set once the delivery's signature verifies for this tenant: from
-            # then on a failure is ours, not a verdict on the event.
-            verified = False
+    engine = get_tenant_engine(org_obj.db_name)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as db:
+        claimed_event: str | None = None
+        # Set once the delivery's signature verifies for this tenant: from
+        # then on a failure is ours, not a verdict on the event.
+        verified = False
+        try:
+            # Find the card (and so the tenant) WITHOUT a lock: it is
+            # locked below, after the signature verifies, in the one order
+            # every card path shares (`services/card_locks`, decisions §800).
+            # `card_provider` is filtered too — defense-in-depth. The two
+            # providers' opaque `provider_card_id` values are independently
+            # generated so a real cross-provider collision is negligible,
+            # but the URL's {provider} segment is otherwise used only to
+            # pick the field-normalization branch below, never as part of
+            # the lookup itself.
+            result = await db.execute(
+                select(VirtualCard.id).where(
+                    VirtualCard.provider_card_id == card_token,
+                    VirtualCard.card_provider == provider,
+                )
+            )
+            card_id = result.scalar_one_or_none()
+            if not card_id:
+                return _CARD_NOT_IN_TENANT
+
+            # We've identified the owning tenant. Verify HMAC
+            # against that tenant's signing secret before doing
+            # anything else.
+            # The signing secret is sealed. Failing to open it is OUR
+            # failure, not a verdict on the event: ask for a retry.
+            # A suspended `cards` credential (decisions §703) applies no
+            # event. Its key is opened for ONE thing, checking the
+            # signature below, so a genuine delivery is deferred (503: the
+            # processor redelivers once it is confirmed) instead of
+            # dropped. Anything else gets the same silent 204 as on any
+            # tenant, so the answer tells an unauthenticated caller
+            # nothing. The payment webhook's rule, in `api/payments.py`.
+            from app.services import config_suspension
+
+            suspended = await config_suspension.credential_suspended(org_obj.id, "cards")
             try:
-                # Find the card (and so the tenant) WITHOUT a lock: it is
-                # locked below, after the signature verifies, in the one order
-                # every card path shares (`services/card_locks`, decisions §800).
-                # `card_provider` is filtered too — defense-in-depth. The two
-                # providers' opaque `provider_card_id` values are independently
-                # generated so a real cross-provider collision is negligible,
-                # but the URL's {provider} segment is otherwise used only to
-                # pick the field-normalization branch below, never as part of
-                # the lookup itself.
-                result = await db.execute(
-                    select(VirtualCard.id).where(
-                        VirtualCard.provider_card_id == card_token,
-                        VirtualCard.card_provider == provider,
-                    )
-                )
-                card_id = result.scalar_one_or_none()
-                if not card_id:
-                    continue
+                opened = {"include_suspended": True} if suspended else {}
+                card_config = await provider_config(org_obj, "cards", **opened) or {}
+            except CredentialCryptoError:
+                logger.error("Card webhook: the tenant's card credentials could not be opened")
+                return Response(status_code=503)
+            signing_secret = card_config.get("webhook_signing_secret", "")
+            if provider == MOCK_WEBHOOK_PROVIDER and not signing_secret:
+                # A mock card on a laptop tenant that set no secret: the
+                # simulator's public local key (only reachable undeployed).
+                signing_secret = MOCK_WEBHOOK_LOCAL_SECRET
+            if not _card_webhook_verified(
+                provider, signing_secret, raw_body, headers, str(event_id)
+            ):
+                return  # silent 204 on bad / missing / stale signature
+            if suspended:
+                logger.info("Card webhook deferred: the tenant's cards credential is suspended")
+                return Response(status_code=503)
+            verified = True
 
-                # We've identified the owning tenant. Verify HMAC
-                # against that tenant's signing secret before doing
-                # anything else.
-                # The signing secret is sealed. Failing to open it is OUR
-                # failure, not a verdict on the event: ask for a retry.
-                # A suspended `cards` credential (decisions §703) applies no
-                # event. Its key is opened for ONE thing, checking the
-                # signature below, so a genuine delivery is deferred (503: the
-                # processor redelivers once it is confirmed) instead of
-                # dropped. Anything else gets the same silent 204 as on any
-                # tenant, so the answer tells an unauthenticated caller
-                # nothing. The payment webhook's rule, in `api/payments.py`.
-                from app.services import config_suspension
+            # Row-lock the card so two concurrent deliveries of events for
+            # the SAME card serialize at the DB layer (one waits for the
+            # other's commit/rollback) — the Redis dedup alone can't order
+            # them if both slip through the NX gap under load. The card's
+            # payment and invoice are locked first, because this event may
+            # write the one (`record_card_spend`) and raise an exception on
+            # the other, and the void and the `virtual_card` run's converge
+            # hold those two while they lock the card: payment, invoice,
+            # card, everywhere (`services/card_locks`, decisions §800).
+            from app.services.card_locks import lock_card_in_order
 
-                suspended = await config_suspension.credential_suspended(org_obj.id, "cards")
-                try:
-                    opened = {"include_suspended": True} if suspended else {}
-                    card_config = await provider_config(org_obj, "cards", **opened) or {}
-                except CredentialCryptoError:
-                    logger.error("Card webhook: the tenant's card credentials could not be opened")
-                    return Response(status_code=503)
-                signing_secret = card_config.get("webhook_signing_secret", "")
-                if provider == MOCK_WEBHOOK_PROVIDER and not signing_secret:
-                    # A mock card on a laptop tenant that set no secret: the
-                    # simulator's public local key (only reachable undeployed).
-                    signing_secret = MOCK_WEBHOOK_LOCAL_SECRET
-                if not _card_webhook_verified(
-                    provider, signing_secret, raw_body, dict(request.headers), str(event_id)
-                ):
-                    return  # silent 204 on bad / missing / stale signature
-                if suspended:
-                    logger.info("Card webhook deferred: the tenant's cards credential is suspended")
-                    return Response(status_code=503)
-                verified = True
+            card = await lock_card_in_order(db, card_id)
+            if card is None:
+                return
 
-                # Row-lock the card so two concurrent deliveries of events for
-                # the SAME card serialize at the DB layer (one waits for the
-                # other's commit/rollback) — the Redis dedup alone can't order
-                # them if both slip through the NX gap under load. The card's
-                # payment and invoice are locked first, because this event may
-                # write the one (`record_card_spend`) and raise an exception on
-                # the other, and the void and the `virtual_card` run's converge
-                # hold those two while they lock the card: payment, invoice,
-                # card, everywhere (`services/card_locks`, decisions §800).
-                from app.services.card_locks import lock_card_in_order
+            # Dedup: if this tenant has processed this event id already,
+            # short-circuit. Same response as first delivery so the
+            # provider doesn't retry. Scoped to the tenant: an unscoped
+            # claim let one tenant's validly signed deliveries pre-claim
+            # the event ids of another's (`tenant_scoped_event_id`).
+            dedup_id = tenant_scoped_event_id(org_obj.id, str(event_id or ""))
+            if await is_event_already_processed(provider, dedup_id):
+                return
+            # Track the claim so we can release it if the commit below
+            # fails — the Redis claim is only durable AFTER the DB change
+            # commits; otherwise a rolled-back txn would strand the event
+            # id as "processed" and the retry would be deduped away.
+            claimed_event = dedup_id or None
 
-                card = await lock_card_in_order(db, card_id)
-                if card is None:
-                    return
+            if (
+                amount_currency is not None
+                and card.currency
+                and amount_currency != str(card.currency).upper()
+            ):
+                # A figure in another currency is not this card's figure:
+                # it is read as absent, never converted or taken as is
+                # (decisions §557). A settlement without one is refused below.
+                logger.warning("Card webhook: %s figure in another currency; unread", provider)
+                amount = None
 
-                # Dedup: if this tenant has processed this event id already,
-                # short-circuit. Same response as first delivery so the
-                # provider doesn't retry. Scoped to the tenant: an unscoped
-                # claim let one tenant's validly signed deliveries pre-claim
-                # the event ids of another's (`tenant_scoped_event_id`).
-                dedup_id = tenant_scoped_event_id(org_obj.id, str(event_id or ""))
-                if await is_event_already_processed(provider, dedup_id):
-                    return
-                # Track the claim so we can release it if the commit below
-                # fails — the Redis claim is only durable AFTER the DB change
-                # commits; otherwise a rolled-back txn would strand the event
-                # id as "processed" and the retry would be deduped away.
-                claimed_event = dedup_id or None
-
-                if (
-                    amount_currency is not None
-                    and card.currency
-                    and amount_currency != str(card.currency).upper()
-                ):
-                    # A figure in another currency is not this card's figure:
-                    # it is read as absent, never converted or taken as is
-                    # (decisions §557). A settlement without one is refused below.
-                    logger.warning("Card webhook: %s figure in another currency; unread", provider)
-                    amount = None
-
-                # Update card based on event. Only a name the provider's map
-                # lists is a stage; anything else changes nothing (§549).
-                stage = _card_event_stage(provider, event_type)
-                if not stage:
-                    # The name only: a body may carry PAN fragments or a
-                    # merchant's details, and none of it is needed here.
-                    logger.info(
-                        "Card webhook: %s event %r is not a card stage; ignored",
-                        provider,
-                        str(
-                            body.get("type")
-                            or body.get("event_type")
-                            or body.get("template")
-                            or event_type
-                        )[:80],
-                    )
-                is_auth, is_settled = _classify_card_event(stage)
-                lapse = _classify_card_lapse(stage)
-
-                from app.services import card_transaction_memory as card_memory
-                from app.services.audit_dispatch import dispatch_audit
-                from app.services.payment_settlement_record import (
-                    CARD_SETTLED_STATUS,
-                    flag_card_over_settlement,
-                    record_card_spend,
-                )
-
-                # The run payment this charge pays, once written (§537).
-                spent_payment = None
-                # What a settlement says cleared. Lithic's transaction carries
-                # `settled_amount` beside the deprecated `amount` (the settled
-                # figure "once the transaction has settled",
-                # https://docs.lithic.com/docs/transactions); a partly cleared
-                # multi-completion transaction is read by the former (§554).
-                settled_reported = _normalize_charge_amount(
+            # Update card based on event. Only a name the provider's map
+            # lists is a stage; anything else changes nothing (§549).
+            stage = _card_event_stage(provider, event_type)
+            if not stage:
+                # The name only: a body may carry PAN fragments or a
+                # merchant's details, and none of it is needed here.
+                logger.info(
+                    "Card webhook: %s event %r is not a card stage; ignored",
                     provider,
-                    (body.get("settled_amount") if provider == "lithic" else None) or amount,
-                    None,
-                    card.currency,
+                    str(
+                        body.get("type")
+                        or body.get("event_type")
+                        or body.get("template")
+                        or event_type
+                    )[:80],
                 )
-                txn_id = _card_transaction_id(provider, body)
-                # A lapse of this same transaction that arrived FIRST (§554):
-                # the authorization is applied as already lapsed. A partial
-                # reversal (a figure below the authorized one) leaves part of the
-                # hold, as it does in order (§544), so the card is charged.
-                early_lapse = None
-                if is_auth and card.status in ("created", "sent", "active"):
-                    early_lapse = await card_memory.lapse_for(db, card, txn_id)
-                    if early_lapse is not None and provider != "lithic":
-                        authorized = _normalize_charge_amount(provider, amount, None, card.currency)
-                        if (
-                            early_lapse.lapse == CARD_LAPSE_REVERSAL
-                            and early_lapse.amount is not None
-                            and authorized is not None
-                            and 0 < early_lapse.amount < authorized
-                        ):
-                            logger.info(
-                                "Card webhook: an earlier partial reversal left this "
-                                "authorization standing"
-                            )
-                            early_lapse = None
-                if early_lapse is not None:
-                    # The provider DID authorize, so the card was used: a
-                    # single-use card is closed at the provider by it whatever
-                    # happened to the hold, and `first_authorized_at` is what a
-                    # re-run refuses on (§549). The hold itself is already gone,
-                    # so the card stays (or returns to) unspent and nothing is
-                    # written onto the run's card leg.
-                    prior_status = card.status
-                    # Used up: the lapse matches this one authorization, never
-                    # a later one that happens to carry the same id.
-                    await card_memory.consume_lapse(db, early_lapse)
-                    if card.first_authorized_at is None:
-                        card.first_authorized_at = datetime.now(UTC)
+            is_auth, is_settled = _classify_card_event(stage)
+            lapse = _classify_card_lapse(stage)
+
+            from app.services import card_transaction_memory as card_memory
+            from app.services.audit_dispatch import dispatch_audit
+            from app.services.payment_settlement_record import (
+                CARD_SETTLED_STATUS,
+                flag_card_over_settlement,
+                record_card_spend,
+            )
+
+            # The run payment this charge pays, once written (§537).
+            spent_payment = None
+            # What a settlement says cleared. Lithic's transaction carries
+            # `settled_amount` beside the deprecated `amount` (the settled
+            # figure "once the transaction has settled",
+            # https://docs.lithic.com/docs/transactions); a partly cleared
+            # multi-completion transaction is read by the former (§554).
+            settled_reported = _normalize_charge_amount(
+                provider,
+                (body.get("settled_amount") if provider == "lithic" else None) or amount,
+                None,
+                card.currency,
+            )
+            txn_id = _card_transaction_id(provider, body)
+            # A lapse of this same transaction that arrived FIRST (§554):
+            # the authorization is applied as already lapsed. A partial
+            # reversal (a figure below the authorized one) leaves part of the
+            # hold, as it does in order (§544), so the card is charged.
+            early_lapse = None
+            if is_auth and card.status in ("created", "sent", "active"):
+                early_lapse = await card_memory.lapse_for(db, card, txn_id)
+                if early_lapse is not None and provider != "lithic":
+                    authorized = _normalize_charge_amount(provider, amount, None, card.currency)
+                    if (
+                        early_lapse.lapse == CARD_LAPSE_REVERSAL
+                        and early_lapse.amount is not None
+                        and authorized is not None
+                        and 0 < early_lapse.amount < authorized
+                    ):
+                        logger.info(
+                            "Card webhook: an earlier partial reversal left this "
+                            "authorization standing"
+                        )
+                        early_lapse = None
+            if early_lapse is not None:
+                # The provider DID authorize, so the card was used: a
+                # single-use card is closed at the provider by it whatever
+                # happened to the hold, and `first_authorized_at` is what a
+                # re-run refuses on (§549). The hold itself is already gone,
+                # so the card stays (or returns to) unspent and nothing is
+                # written onto the run's card leg.
+                prior_status = card.status
+                # Used up: the lapse matches this one authorization, never
+                # a later one that happens to carry the same id.
+                await card_memory.consume_lapse(db, early_lapse)
+                if card.first_authorized_at is None:
+                    card.first_authorized_at = datetime.now(UTC)
+                card.status = CARD_LAPSED_STATUS
+                card.amount_charged = None
+                card.charged_at = None
+                card.merchant_name = None
+                released = _normalize_charge_amount(
+                    provider, amount, card.amount_limit, card.currency
+                )
+                await dispatch_audit(
+                    db,
+                    correlation_id=card.correlation_id or uuid.uuid4(),
+                    organization_id=card.organization_id,
+                    actor_id=None,
+                    action="card.authorization_lapsed",
+                    entity_type="virtual_card",
+                    entity_id=card.id,
+                    details={
+                        "last_four": card.last_four,
+                        "from": prior_status,
+                        "to": CARD_LAPSED_STATUS,
+                        "lapse": early_lapse.lapse,
+                        "released_amount": str(released) if released is not None else None,
+                        "out_of_order": True,
+                    },
+                )
+            elif is_auth and card.status in ("created", "sent", "active"):
+                prior_status = card.status
+                card.status = "charged"
+                card.amount_charged = _normalize_charge_amount(
+                    provider, amount, card.amount_limit, card.currency
+                )
+                card.charged_at = datetime.now(UTC)
+                if card.first_authorized_at is None:
+                    # Durable: a lapse clears `charged_at`, never this, so
+                    # a re-run can tell the card was used (decisions §549).
+                    card.first_authorized_at = card.charged_at
+                card.merchant_name = merchant
+                # Nothing is written onto the run's card leg here: an
+                # authorization is a hold the network can still reverse or
+                # let expire, not money moved, so the leg stays in flight
+                # until the settlement below (decisions §543).
+                # A charge is a money-state transition — leave an
+                # append-only audit row. Amount serialises as a string
+                # Decimal (never float); no PAN ever enters the trail.
+                await dispatch_audit(
+                    db,
+                    correlation_id=card.correlation_id or uuid.uuid4(),
+                    organization_id=card.organization_id,
+                    actor_id=None,
+                    action="card.charged",
+                    entity_type="virtual_card",
+                    entity_id=card.id,
+                    details={
+                        "last_four": card.last_four,
+                        "from": prior_status,
+                        "to": "charged",
+                        "amount_charged": str(card.amount_charged),
+                    },
+                )
+            elif lapse is not None and card.status == "charged":
+                if lapse == CARD_LAPSE_DECLINE:
+                    # A decline is a refused attempt; nothing ties it to the
+                    # hold this card already carries (a second try at a
+                    # single-use card is declined while the first stands),
+                    # so it never releases one (decisions §544).
+                    logger.info("Card webhook: decline on an authorized card left as is")
+                elif lapse == CARD_LAPSE_REVERSAL and _is_partial_reversal(provider, amount, card):
+                    # Part of the hold remains: the card is still authorized.
+                    logger.info("Card webhook: partial reversal left the card authorized")
+                else:
+                    # The hold is gone and no money moved: the card is
+                    # unspent again, so a void or a reissue may close it.
+                    # Nothing was written onto the run's card leg at the
+                    # authorization (§543), so there is nothing to undo
+                    # there and no payment sync to re-dispatch.
+                    released = card.amount_charged
                     card.status = CARD_LAPSED_STATUS
                     card.amount_charged = None
                     card.charged_at = None
                     card.merchant_name = None
-                    released = _normalize_charge_amount(
-                        provider, amount, card.amount_limit, card.currency
-                    )
                     await dispatch_audit(
                         db,
                         correlation_id=card.correlation_id or uuid.uuid4(),
@@ -2220,314 +2326,317 @@ async def card_webhook(provider: str, request: Request):
                         entity_id=card.id,
                         details={
                             "last_four": card.last_four,
-                            "from": prior_status,
+                            "from": "charged",
                             "to": CARD_LAPSED_STATUS,
-                            "lapse": early_lapse.lapse,
-                            "released_amount": str(released) if released is not None else None,
-                            "out_of_order": True,
-                        },
-                    )
-                elif is_auth and card.status in ("created", "sent", "active"):
-                    prior_status = card.status
-                    card.status = "charged"
-                    card.amount_charged = _normalize_charge_amount(
-                        provider, amount, card.amount_limit, card.currency
-                    )
-                    card.charged_at = datetime.now(UTC)
-                    if card.first_authorized_at is None:
-                        # Durable: a lapse clears `charged_at`, never this, so
-                        # a re-run can tell the card was used (decisions §549).
-                        card.first_authorized_at = card.charged_at
-                    card.merchant_name = merchant
-                    # Nothing is written onto the run's card leg here: an
-                    # authorization is a hold the network can still reverse or
-                    # let expire, not money moved, so the leg stays in flight
-                    # until the settlement below (decisions §543).
-                    # A charge is a money-state transition — leave an
-                    # append-only audit row. Amount serialises as a string
-                    # Decimal (never float); no PAN ever enters the trail.
-                    await dispatch_audit(
-                        db,
-                        correlation_id=card.correlation_id or uuid.uuid4(),
-                        organization_id=card.organization_id,
-                        actor_id=None,
-                        action="card.charged",
-                        entity_type="virtual_card",
-                        entity_id=card.id,
-                        details={
-                            "last_four": card.last_four,
-                            "from": prior_status,
-                            "to": "charged",
-                            "amount_charged": str(card.amount_charged),
-                        },
-                    )
-                elif lapse is not None and card.status == "charged":
-                    if lapse == CARD_LAPSE_DECLINE:
-                        # A decline is a refused attempt; nothing ties it to the
-                        # hold this card already carries (a second try at a
-                        # single-use card is declined while the first stands),
-                        # so it never releases one (decisions §544).
-                        logger.info("Card webhook: decline on an authorized card left as is")
-                    elif lapse == CARD_LAPSE_REVERSAL and _is_partial_reversal(
-                        provider, amount, card
-                    ):
-                        # Part of the hold remains: the card is still authorized.
-                        logger.info("Card webhook: partial reversal left the card authorized")
-                    else:
-                        # The hold is gone and no money moved: the card is
-                        # unspent again, so a void or a reissue may close it.
-                        # Nothing was written onto the run's card leg at the
-                        # authorization (§543), so there is nothing to undo
-                        # there and no payment sync to re-dispatch.
-                        released = card.amount_charged
-                        card.status = CARD_LAPSED_STATUS
-                        card.amount_charged = None
-                        card.charged_at = None
-                        card.merchant_name = None
-                        await dispatch_audit(
-                            db,
-                            correlation_id=card.correlation_id or uuid.uuid4(),
-                            organization_id=card.organization_id,
-                            actor_id=None,
-                            action="card.authorization_lapsed",
-                            entity_type="virtual_card",
-                            entity_id=card.id,
-                            details={
-                                "last_four": card.last_four,
-                                "from": "charged",
-                                "to": CARD_LAPSED_STATUS,
-                                "lapse": lapse,
-                                "released_amount": (
-                                    str(released) if released is not None else None
-                                ),
-                            },
-                        )
-                elif lapse in (CARD_LAPSE_REVERSAL, CARD_LAPSE_EXPIRY) and card.status in (
-                    "created",
-                    "sent",
-                    "active",
-                ):
-                    # No hold to release: the lapse came before its
-                    # authorization (§554). Remember it under the provider's
-                    # transaction id so that authorization, when it arrives, is
-                    # applied as lapsed instead of charging the card. Nothing
-                    # changes on the card now, so no audit row yet; the one the
-                    # authorization writes carries `out_of_order: true`.
-                    if txn_id:
-                        await card_memory.remember_lapse(
-                            db,
-                            card,
-                            transaction_id=txn_id,
-                            lapse=lapse,
-                            amount=_normalize_charge_amount(provider, amount, None, card.currency),
-                        )
-                        logger.info("Card webhook: lapse before its authorization remembered")
-                    else:
-                        logger.info("Card webhook: lapse on an unspent card with no transaction id")
-                elif lapse in (CARD_LAPSE_REVERSAL, CARD_LAPSE_EXPIRY) and (
-                    card.status == CARD_SETTLED_STATUS
-                ):
-                    # Money already moved: a reversal after settlement is a
-                    # refund or a chargeback, a different flow. The card, its
-                    # rebate and the run's recorded figure are left untouched;
-                    # the event is kept on the trail for a person to act on.
-                    logger.warning("Card webhook: reversal on a settled card left untouched")
-                    await dispatch_audit(
-                        db,
-                        correlation_id=card.correlation_id or uuid.uuid4(),
-                        organization_id=card.organization_id,
-                        actor_id=None,
-                        action="card.reversal_after_settlement",
-                        entity_type="virtual_card",
-                        entity_id=card.id,
-                        details={
-                            "last_four": card.last_four,
-                            "status": card.status,
                             "lapse": lapse,
+                            "released_amount": (str(released) if released is not None else None),
                         },
                     )
-                elif is_settled and card.status == "cancelled":
-                    await _record_settlement_after_cancel(
-                        db, card, _normalize_charge_amount(provider, amount, None, card.currency)
-                    )
-                elif (
-                    is_settled
-                    and card.status in _SETTLEABLE_CARD_STATUSES
-                    and (settled_reported is None or settled_reported <= 0)
-                ):
-                    # A clearing that states no usable figure (absent, zero or
-                    # negative, unparseable, another currency). Money may have
-                    # moved, but how much is unknown, and every stand-in is a
-                    # guess written onto the run's payment and the rebate
-                    # (decisions §557). Refused, recorded durably on the card
-                    # and flagged for a person (§562).
-                    await _record_settlement_refusal(
-                        db, card, event_id=event_id, transaction_id=txn_id
-                    )
-                elif is_settled and card.status in _SETTLEABLE_CARD_STATUSES:
-                    # `charged` is the usual case. An unspent card settles too:
-                    # a clearing can arrive after its authorization expired or
-                    # was reversed (a force post), and since §544 a lapse returns
-                    # the card to `active`, so refusing it would drop money
-                    # that moved. A cancelled card is never settled here.
-                    settled_from = card.status
-                    card.status = "completed"
-                    # The SETTLED figure is the rebate base, not the authorized
-                    # one. A card network's settlement routinely differs from the
-                    # authorization it clears (partial capture, tips, fuel
-                    # adjustments), and the processor pays rebate on what
-                    # actually settled — so basing it on the auth over- or
-                    # under-states what we are owed. This branch read
-                    # `card.amount_charged`, stamped by the AUTH event above and
-                    # never updated at settlement, while the settlement event's
-                    # own `amount` sat unused in scope.
-                    settled_amount = settled_reported
-                    if settled_amount is not None:
-                        # Persist it: `amount_charged` is what the card detail,
-                        # the spend rollups and the corporate-card feed all read,
-                        # and after settlement the settled figure is the true one.
-                        card.amount_charged = settled_amount
-                    # Money moved: the settled figure is written onto the run's
-                    # card leg, the only figure it counts (decisions §537, §543).
-                    spent_payment = await record_card_spend(db, card)
-                    # Remember this clearing, so a further one is told apart
-                    # from its replay (§554), and flag a charge past what the
-                    # card pays: over-settlement reads `covered` by design.
-                    clearing_key = _clearing_key(provider, body, txn_id, event_id, settled_amount)
-                    if clearing_key is not None:
-                        await card_memory.record_clearing(
-                            db,
-                            card,
-                            clearing_key=clearing_key,
-                            transaction_id=txn_id,
-                            amount=settled_amount,
-                        )
-                    await flag_card_over_settlement(db, card, spent_payment)
-
-                    # Create rebate at the org's negotiated rate (not a hardcoded
-                    # 1%), quantized to cents — the rate field was documented on
-                    # settings.cards but never read, so every org earned 1%.
-                    rebate_rate = _resolve_rebate_rate(card_config)
-                    # Never the card's limit — see `resolve_rebate_base`.
-                    _rebate_base, rebate_base_source = resolve_rebate_base(
-                        settled_amount, card.amount_charged
-                    )
-                    rebate_amount = (_rebate_base * rebate_rate).quantize(
-                        Decimal("0.01"), rounding=ROUND_HALF_UP
-                    )
-                    rebate = CardRebate(
-                        virtual_card_id=card.id,
-                        amount=rebate_amount,
-                        rate=rebate_rate,
-                        status="pending",
-                        period=datetime.now(UTC).strftime("%Y-%m"),
-                        organization_id=card.organization_id,
-                    )
-                    # One rebate per card is enforced by the unique index
-                    # uq_card_rebates_virtual_card (migration 0069). Under a race
-                    # / Redis-outage a second settlement could reach here; insert
-                    # inside a savepoint so a duplicate is silently skipped WITHOUT
-                    # aborting the card completion + audit row (which must still
-                    # land — the money-state transition is the point of the event).
-                    rebate_created = True
-                    try:
-                        async with db.begin_nested():
-                            db.add(rebate)
-                            await db.flush()
-                    except IntegrityError:
-                        rebate_created = False
-                    await dispatch_audit(
+            elif lapse in (CARD_LAPSE_REVERSAL, CARD_LAPSE_EXPIRY) and card.status in (
+                "created",
+                "sent",
+                "active",
+            ):
+                # No hold to release: the lapse came before its
+                # authorization (§554). Remember it under the provider's
+                # transaction id so that authorization, when it arrives, is
+                # applied as lapsed instead of charging the card. Nothing
+                # changes on the card now, so no audit row yet; the one the
+                # authorization writes carries `out_of_order: true`.
+                if txn_id:
+                    await card_memory.remember_lapse(
                         db,
-                        correlation_id=card.correlation_id or uuid.uuid4(),
-                        organization_id=card.organization_id,
-                        actor_id=None,
-                        action="card.settled",
-                        entity_type="virtual_card",
-                        entity_id=card.id,
-                        details={
-                            "last_four": card.last_four,
-                            "from": settled_from,
-                            "to": "completed",
-                            "rebate_amount": str(rebate_amount),
-                            "rebate_rate": str(rebate_rate),
-                            "rebate_created": rebate_created,
-                            # Which figure the rebate was computed on, so a
-                            # reconciliation against the processor's own
-                            # statement can tell a settled base from an
-                            # authorized one without re-deriving it.
-                            "rebate_base": str(_rebate_base),
-                            "rebate_base_source": rebate_base_source,
-                        },
-                    )
-
-                elif is_settled and card.status == CARD_SETTLED_STATUS:
-                    # A further clearing of a settled card (§554).
-                    spent_payment = await _record_further_clearing(
-                        db,
-                        provider=provider,
-                        card=card,
-                        reported=settled_reported,
-                        clearing_key=_clearing_key(
-                            provider, body, txn_id, event_id, settled_reported
-                        ),
+                        card,
                         transaction_id=txn_id,
+                        lapse=lapse,
+                        amount=_normalize_charge_amount(provider, amount, None, card.currency),
                     )
-
-                await db.commit()
-                sync_run_id = spent_payment.payment_run_id if spent_payment is not None else None
-
-            except Exception as exc:
-                await db.rollback()
-                # The dedup claim guards a side effect that just rolled back —
-                # release it so the provider's retry can reprocess (otherwise
-                # the rebate / charge is dropped for the full TTL window).
-                if claimed_event is not None:
-                    await release_event_claim(provider, claimed_event)
-                if verified:
-                    # A verified event for this tenant's card that failed to
-                    # apply (a lock timeout, a deadlock, a lost connection) was
-                    # answered 204 here, so the processor never redelivered it
-                    # and a settlement could be lost. 503 asks for the retry,
-                    # as an unopenable credential does above; it tells nothing
-                    # to a caller who could not sign (decisions §800). Every
-                    # failure, not only the transient ones: an event that can
-                    # never apply (a defect) is bounded by the processor's own
-                    # retry schedule and then sits in its failed-delivery log,
-                    # replayable once fixed, where a 204 discarded it for good.
-                    # The exception's type only: its text can carry row values.
-                    logger.error(
-                        "Card webhook: a verified event failed to apply (%s)", type(exc).__name__
+                    logger.info("Card webhook: lapse before its authorization remembered")
+                else:
+                    logger.info("Card webhook: lapse on an unspent card with no transaction id")
+            elif lapse in (CARD_LAPSE_REVERSAL, CARD_LAPSE_EXPIRY) and (
+                card.status == CARD_SETTLED_STATUS
+            ):
+                # Money already moved: a reversal after settlement is a
+                # refund or a chargeback, a different flow. The card, its
+                # rebate and the run's recorded figure are left untouched;
+                # the event is kept on the trail for a person to act on.
+                logger.warning("Card webhook: reversal on a settled card left untouched")
+                await dispatch_audit(
+                    db,
+                    correlation_id=card.correlation_id or uuid.uuid4(),
+                    organization_id=card.organization_id,
+                    actor_id=None,
+                    action="card.reversal_after_settlement",
+                    entity_type="virtual_card",
+                    entity_id=card.id,
+                    details={
+                        "last_four": card.last_four,
+                        "status": card.status,
+                        "lapse": lapse,
+                    },
+                )
+            elif is_settled and card.status == "cancelled":
+                await _record_settlement_after_cancel(
+                    db, card, _normalize_charge_amount(provider, amount, None, card.currency)
+                )
+            elif (
+                is_settled
+                and card.status in _SETTLEABLE_CARD_STATUSES
+                and (settled_reported is None or settled_reported <= 0)
+            ):
+                # A clearing that states no usable figure (absent, zero or
+                # negative, unparseable, another currency). Money may have
+                # moved, but how much is unknown, and every stand-in is a
+                # guess written onto the run's payment and the rebate
+                # (decisions §557). Refused, recorded durably on the card
+                # and flagged for a person (§562).
+                await _record_settlement_refusal(db, card, event_id=event_id, transaction_id=txn_id)
+            elif is_settled and card.status in _SETTLEABLE_CARD_STATUSES:
+                # `charged` is the usual case. An unspent card settles too:
+                # a clearing can arrive after its authorization expired or
+                # was reversed (a force post), and since §544 a lapse returns
+                # the card to `active`, so refusing it would drop money
+                # that moved. A cancelled card is never settled here.
+                settled_from = card.status
+                card.status = "completed"
+                # The SETTLED figure is the rebate base, not the authorized
+                # one. A card network's settlement routinely differs from the
+                # authorization it clears (partial capture, tips, fuel
+                # adjustments), and the processor pays rebate on what
+                # actually settled — so basing it on the auth over- or
+                # under-states what we are owed. This branch read
+                # `card.amount_charged`, stamped by the AUTH event above and
+                # never updated at settlement, while the settlement event's
+                # own `amount` sat unused in scope.
+                settled_amount = settled_reported
+                if settled_amount is not None:
+                    # Persist it: `amount_charged` is what the card detail,
+                    # the spend rollups and the corporate-card feed all read,
+                    # and after settlement the settled figure is the true one.
+                    card.amount_charged = settled_amount
+                # Money moved: the settled figure is written onto the run's
+                # card leg, the only figure it counts (decisions §537, §543).
+                spent_payment = await record_card_spend(db, card)
+                # Remember this clearing, so a further one is told apart
+                # from its replay (§554), and flag a charge past what the
+                # card pays: over-settlement reads `covered` by design.
+                clearing_key = _clearing_key(provider, body, txn_id, event_id, settled_amount)
+                if clearing_key is not None:
+                    await card_memory.record_clearing(
+                        db,
+                        card,
+                        clearing_key=clearing_key,
+                        transaction_id=txn_id,
+                        amount=settled_amount,
                     )
-                    return Response(status_code=503)
-                continue
+                await flag_card_over_settlement(db, card, spent_payment)
 
-            # Committed: the event is applied and its dedup claim stands. Nothing
-            # from here on may release the claim or ask for a redelivery, which
-            # would re-run a committed event (decisions §800), so the re-dispatch
-            # runs outside the try above, as the payment webhook's does.
-            if sync_run_id is not None:
-                # The payment sync skipped this leg while its card was
-                # unsettled; now that money moved, run it again so the
-                # invoice reaches `paid` (or the short-settlement hold).
-                # Idempotent per leg, as the ACH webhook's re-dispatch is.
-                # Bounded: it only schedules the pass on this loop
-                # (`asyncio.create_task`), so no ERP latency reaches the
-                # provider's response, and it runs after the commit.
-                from app.services.payment_erp_sync import dispatch_payment_sync
-
+                # Create rebate at the org's negotiated rate (not a hardcoded
+                # 1%), quantized to cents — the rate field was documented on
+                # settings.cards but never read, so every org earned 1%.
+                rebate_rate = _resolve_rebate_rate(card_config)
+                # Never the card's limit — see `resolve_rebate_base`.
+                _rebate_base, rebate_base_source = resolve_rebate_base(
+                    settled_amount, card.amount_charged
+                )
+                rebate_amount = (_rebate_base * rebate_rate).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                rebate = CardRebate(
+                    virtual_card_id=card.id,
+                    amount=rebate_amount,
+                    rate=rebate_rate,
+                    status="pending",
+                    period=datetime.now(UTC).strftime("%Y-%m"),
+                    organization_id=card.organization_id,
+                )
+                # One rebate per card is enforced by the unique index
+                # uq_card_rebates_virtual_card (migration 0069). Under a race
+                # / Redis-outage a second settlement could reach here; insert
+                # inside a savepoint so a duplicate is silently skipped WITHOUT
+                # aborting the card completion + audit row (which must still
+                # land — the money-state transition is the point of the event).
+                rebate_created = True
                 try:
-                    await dispatch_payment_sync(sync_run_id, uuid.UUID(str(org_obj.id)))
-                except Exception as exc:
-                    # The event stands. The run's sync is re-run from its
-                    # manual retry (`POST /api/payments/runs/{id}/sync-erp`),
-                    # never by a redelivery of this event.
-                    logger.error(
-                        "Card webhook: the payment sync re-dispatch failed after commit (%s)",
-                        type(exc).__name__,
-                    )
-            return
+                    async with db.begin_nested():
+                        db.add(rebate)
+                        await db.flush()
+                except IntegrityError:
+                    rebate_created = False
+                await dispatch_audit(
+                    db,
+                    correlation_id=card.correlation_id or uuid.uuid4(),
+                    organization_id=card.organization_id,
+                    actor_id=None,
+                    action="card.settled",
+                    entity_type="virtual_card",
+                    entity_id=card.id,
+                    details={
+                        "last_four": card.last_four,
+                        "from": settled_from,
+                        "to": "completed",
+                        "rebate_amount": str(rebate_amount),
+                        "rebate_rate": str(rebate_rate),
+                        "rebate_created": rebate_created,
+                        # Which figure the rebate was computed on, so a
+                        # reconciliation against the processor's own
+                        # statement can tell a settled base from an
+                        # authorized one without re-deriving it.
+                        "rebate_base": str(_rebate_base),
+                        "rebate_base_source": rebate_base_source,
+                    },
+                )
 
-    return
+            elif is_settled and card.status == CARD_SETTLED_STATUS:
+                # A further clearing of a settled card (§554).
+                spent_payment = await _record_further_clearing(
+                    db,
+                    provider=provider,
+                    card=card,
+                    reported=settled_reported,
+                    clearing_key=_clearing_key(provider, body, txn_id, event_id, settled_reported),
+                    transaction_id=txn_id,
+                )
+
+            await db.commit()
+            sync_run_id = spent_payment.payment_run_id if spent_payment is not None else None
+
+        except Exception as exc:
+            await db.rollback()
+            # The dedup claim guards a side effect that just rolled back —
+            # release it so the provider's retry can reprocess (otherwise
+            # the rebate / charge is dropped for the full TTL window).
+            if claimed_event is not None:
+                await release_event_claim(provider, claimed_event)
+            if verified:
+                # A verified event for this tenant's card that failed to
+                # apply (a lock timeout, a deadlock, a lost connection) was
+                # answered 204 here, so the processor never redelivered it
+                # and a settlement could be lost. 503 asks for the retry,
+                # as an unopenable credential does above; it tells nothing
+                # to a caller who could not sign (decisions §800). Every
+                # failure, not only the transient ones: an event that can
+                # never apply (a defect) is bounded by the processor's own
+                # retry schedule and then sits in its failed-delivery log,
+                # replayable once fixed, where a 204 discarded it for good.
+                # The exception's type only: its text can carry row values.
+                logger.error(
+                    "Card webhook: a verified event failed to apply (%s)", type(exc).__name__
+                )
+                return Response(status_code=503)
+            return _CARD_NOT_IN_TENANT
+
+        # Committed: the event is applied and its dedup claim stands. Nothing
+        # from here on may release the claim or ask for a redelivery, which
+        # would re-run a committed event (decisions §800), so the re-dispatch
+        # runs outside the try above, as the payment webhook's does.
+        if sync_run_id is not None:
+            # The payment sync skipped this leg while its card was
+            # unsettled; now that money moved, run it again so the
+            # invoice reaches `paid` (or the short-settlement hold).
+            # Idempotent per leg, as the ACH webhook's re-dispatch is.
+            # Bounded: it only schedules the pass on this loop
+            # (`asyncio.create_task`), so no ERP latency reaches the
+            # provider's response, and it runs after the commit.
+            from app.services.payment_erp_sync import dispatch_payment_sync
+
+            try:
+                await dispatch_payment_sync(sync_run_id, uuid.UUID(str(org_obj.id)))
+            except Exception as exc:
+                # The event stands. The run's sync is re-run from its
+                # manual retry (`POST /api/payments/runs/{id}/sync-erp`),
+                # never by a redelivery of this event.
+                logger.error(
+                    "Card webhook: the payment sync re-dispatch failed after commit (%s)",
+                    type(exc).__name__,
+                )
+        return
+
+
+@router.post("/webhook/{tenant_slug}/{provider}", status_code=status.HTTP_204_NO_CONTENT)
+async def card_webhook_for_tenant(tenant_slug: str, provider: str, request: Request):
+    """Handle a card provider's delivery for the ONE tenant the URL names.
+
+    The URL each tenant registers at Lithic / Nium (decisions §830): the
+    tenant comes from the path, so the delivery is looked up in that tenant's
+    database only and verified against that tenant's own
+    `cards.webhook_signing_secret`. No other tenant is opened, so a
+    well-formed forgery costs one tenant's lookup, not one per tenant (the
+    legacy `/webhook/{provider}` route's scan, kept below for tenants still
+    registered there).
+
+    Everything else is the legacy route's: the body cap, the shape gate,
+    the dedupe by the provider's delivery id scoped to the tenant, and the
+    503 for a verified event that failed to apply (decisions §800). Every
+    rejection, an unknown slug included, is the same silent 204, so the
+    answer never tells an unauthenticated caller which slugs exist.
+
+    URL shape (register in the provider's dashboard):
+        https://<api host>/api/cards/webhook/{tenant_slug}/{provider}
+    """
+    from app.database import control_session_factory
+
+    delivery = await _read_card_delivery(provider, request)
+    if delivery is None:
+        return None
+    async with control_session_factory() as ctrl_db:
+        org_obj = (
+            await ctrl_db.execute(select(Organization).where(Organization.slug == tenant_slug))
+        ).scalar_one_or_none()
+    if org_obj is None:
+        return None
+    answer = await _apply_card_delivery(org_obj, delivery)
+    return None if answer is _CARD_NOT_IN_TENANT else answer
+
+
+@router.post("/webhook/{provider}", status_code=status.HTTP_204_NO_CONTENT)
+async def card_webhook(provider: str, request: Request):
+    """Handle charge/settlement webhooks from card providers (DEPRECATED).
+
+    Deprecated by the per-tenant `/webhook/{tenant_slug}/{provider}` above
+    (decisions §830): this route has no tenant in its URL, so it scans every
+    tenant for the card a delivery names. It keeps working, unchanged, for a
+    tenant still registered here until that tenant re-registers its URL.
+
+    Authenticated the way each provider really authenticates its deliveries
+    (`_card_webhook_verified`, decisions §555). The secret is looked up off
+    the tenant whose card the event references — we can't pick the right
+    secret without first identifying the tenant, so the flow is:
+
+      1. Parse the body for `card_token`; take the delivery id from the
+         provider's header (Lithic `webhook-id`, Nium `x-request-id`)
+      2. Refuse a delivery whose authentication headers could never verify
+         (`_card_webhook_well_formed`) before any tenant DB is opened, then
+         find the owning tenant by `card_token`
+      3. Verify against that tenant's `cards.webhook_signing_secret`
+      4. Dedupe by the delivery id, scoped to that tenant, so re-delivery
+         is a silent no-op
+      5. Apply the state change inside a row-locked transaction
+
+    Bad signatures, unknown card tokens, missing event ids — every
+    failure returns 204 silently. Leaking the difference would help
+    an attacker probe for valid tokens.
+    """
+    delivery = await _read_card_delivery(provider, request)
+    if delivery is None:
+        return None
+
+    # Find the card across tenant DBs. The lookup is fail-soft —
+    # if the card isn't anywhere, we return 204 silently rather than
+    # confirming "no such card" (enumeration vector).
+    from app.database import control_session_factory
+
+    async with control_session_factory() as ctrl_db:
+        orgs_result = await ctrl_db.execute(select(Organization))
+        orgs = orgs_result.scalars().all()
+
+    for org_obj in orgs:
+        answer = await _apply_card_delivery(org_obj, delivery)
+        if answer is _CARD_NOT_IN_TENANT:
+            continue
+        return answer
+    return None
 
 
 def _rebate_list_filters(query, *, period: str | None, entity_id: uuid.UUID | None):
