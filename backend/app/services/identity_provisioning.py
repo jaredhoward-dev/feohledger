@@ -34,6 +34,7 @@ from app.utils.emails import (
     email_matches,
     exact_email_first,
     is_header_safe,
+    is_reserved_erasure_address,
     normalize_email,
 )
 
@@ -146,6 +147,10 @@ class UnsafeEmailAddress(ValueError):
 
     Deliberately narrower than `utils/emails.looks_like_email` — see
     `is_header_safe` for why the full shape rule is not imposed here.
+
+    Also raised for an address on the erasure's reserved domain
+    (`utils/emails.is_reserved_erasure_address`, decisions §829): only an
+    erasure writes one, so no IdP may assert it.
     """
 
     def __init__(self, email: str) -> None:
@@ -176,10 +181,11 @@ def extract_and_check_email(email_raw: str, allowed_email_domains: list[str]) ->
     strip() below removes a trailing newline, but an INTERIOR one survives it,
     and this address is stored as `User.email` — a login and the destination of
     every notification the app sends that user. A tenant's own IdP is trusted
-    to assert identities, not to inject mail headers.
+    to assert identities, not to inject mail headers. An address on the
+    erasure's reserved domain is refused the same way (decisions §829).
     """
     email = normalize_email(email_raw)
-    if not is_header_safe(email):
+    if not is_header_safe(email) or is_reserved_erasure_address(email):
         raise UnsafeEmailAddress(email)
     if allowed_email_domains:
         domain = email.rsplit("@", 1)[-1]

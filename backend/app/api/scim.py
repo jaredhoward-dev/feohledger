@@ -68,7 +68,7 @@ from app.services.session_management import revoke_membership_sessions
 from app.services.sso import hash_scim_token
 from app.services.user_audit import user_updated_details
 from app.tenant import lock_organization
-from app.utils.emails import email_matches, normalize_email
+from app.utils.emails import email_matches, is_reserved_erasure_address, normalize_email
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +230,11 @@ async def _refuse_taken_username(
     person, and missing that provisioned a duplicate whose later deprovision
     left the original active.
     """
+    # Every address create, PUT and PATCH would write passes here first. One
+    # on the erasure's reserved domain is refused before any budget is spent:
+    # only an erasure writes it (decisions §829).
+    if is_reserved_erasure_address(email):
+        raise _scim_http_error(400, "This userName is a reserved address.", "invalidValue")
     # The workspace's budget on "taken elsewhere" answers, shared with the
     # admin path and SSO (decisions §291, §703): once spent, every create or
     # rename waits out the window, a free address included.

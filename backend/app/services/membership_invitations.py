@@ -52,7 +52,7 @@ from app.services import admin_independence, password_reset
 from app.services.email_adapters import EmailMessage
 from app.services.memberships import active_memberships, add_membership, membership_in
 from app.services.role_grants import grant_refusal
-from app.utils.emails import email_matches, normalize_email
+from app.utils.emails import email_matches, is_reserved_erasure_address, normalize_email
 from app.utils.tenant_urls import sign_in_url, tenant_base_url
 
 logger = logging.getLogger(__name__)
@@ -88,6 +88,14 @@ def _live():
     )
 
 
+class ReservedAddress(ValueError):
+    """An invitation to an address on the erasure's reserved domain
+    (``utils/emails.is_reserved_erasure_address``, decisions §829)."""
+
+    def __init__(self) -> None:
+        super().__init__("An invitation cannot be sent to a reserved address.")
+
+
 async def issue(
     db: AsyncSession,
     *,
@@ -104,6 +112,12 @@ async def issue(
     this workspace) and return it with its raw token. The caller sends the
     email and commits."""
     email = normalize_email(email)
+    # The backstop for every caller (admin add, partner invites and
+    # provisioning): an invitation on the erasure's reserved domain would make
+    # an account there on acceptance, and only an erasure writes one
+    # (decisions §829). Each route refuses it first with its own answer.
+    if is_reserved_erasure_address(email):
+        raise ReservedAddress()
     roles = list(roles)
     # A workspace still waiting for this address to join as its owner (a
     # partner's provisioning, decisions §703, Owner model): the new invitation
