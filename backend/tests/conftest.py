@@ -1183,6 +1183,103 @@ async def _reset_control_billing(tenants: dict) -> None:
         await engine.dispose()
 
 
+# ---------------------------------------------------------------------------
+# Control-plane accounts a test left behind: the per-test check.
+#
+# Accounts live in this slot's CONTROL-plane database, which no per-test reset
+# empties (the schema is rebuilt once per SESSION). So an account a test mints
+# and never deletes outlives it: it stays signed up, holds its address against
+# the unique email index, shows on every later roster / workspace list, and
+# turns a later test's assertion wrong far from the cause
+# (`test_forgot_reset_password` once did exactly that). Unlike billing rows,
+# the harness cannot simply delete what it finds: an account carries rows in a
+# dozen control tables (roles, sessions, factors, legal acceptances,
+# invitations, owner claims), and a blanket purge here would hide the test
+# that forgot rather than name it. So the check FAILS the test that left one,
+# at its own teardown, and the fix is cleanup in that test or its fixture.
+#
+# The baseline is derived, never counted: the harness's own seeded accounts
+# (`TenantInfo.users`) and each one's membership in its own workspace. Any
+# other `users`, `memberships` or `membership_invitations` row is a leak. A
+# test that deletes a seeded account is fine: `_ensure_test_tenants` re-seeds
+# it next test with a fresh id, which the next baseline reads from `tenants`.
+# Rows already reported are remembered for the rest of the session, so one
+# leak fails one test, not every test after it.
+# ---------------------------------------------------------------------------
+
+_reported_account_rows: set[tuple[str, str]] = set()
+
+_ACCOUNT_LEAK_SQL = """
+SELECT 'users' AS tbl, u.id::text AS id, u.email AS detail
+  FROM users u
+ WHERE NOT (u.id = ANY($1::uuid[]))
+UNION ALL
+SELECT 'memberships', m.id::text, m.user_id::text || ' in ' || m.organization_id::text
+  FROM memberships m
+ WHERE NOT ((m.user_id::text || ':' || m.organization_id::text) = ANY($2::text[]))
+UNION ALL
+SELECT 'membership_invitations', i.id::text, i.email
+  FROM membership_invitations i
+"""
+
+
+async def _control_account_leaks(tenants: dict) -> list[str]:
+    """The control-plane account rows beyond the harness baseline that no
+    earlier test was already failed for. One connection, one query.
+
+    Plain asyncpg rather than an engine: it runs from a pytest hook on a loop
+    of its own (`pytest_runtest_teardown`), after the test's loop is gone."""
+    import asyncpg
+
+    from app.database import _make_tenant_url
+
+    seeded_users = [uid for t in tenants.values() for uid in t.users.values()]
+    seeded_pairs = [f"{uid}:{t.org_id}" for t in tenants.values() for uid in t.users.values()]
+    conn = await asyncpg.connect(
+        _asyncpg_dsn(_make_tenant_url(control_db_name_for_slot(_claim_realdb_slot())))
+    )
+    try:
+        rows = await conn.fetch(_ACCOUNT_LEAK_SQL, seeded_users, seeded_pairs)
+    finally:
+        await conn.close()
+    leaks = []
+    for tbl, row_id, detail in rows:
+        if (tbl, row_id) in _reported_account_rows:
+            continue
+        _reported_account_rows.add((tbl, row_id))
+        leaks.append(f"{tbl} {row_id} ({detail})")
+    return leaks
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):  # noqa: ARG001
+    """Fail a realdb test that left control-plane accounts behind.
+
+    A hook, not a step in the `realdb` fixture's own teardown: a file's
+    cleanup fixture that does not itself request `realdb` (an autouse one, say)
+    tears down AFTER `realdb`, so a check there would blame tests that do clean
+    up. Here every fixture of the test has finished."""
+    result = yield
+    tenants = item.__dict__.pop("_feoh_realdb_tenants", None)
+    if tenants is None:
+        return result
+    loop = asyncio.new_event_loop()
+    try:
+        leaks = loop.run_until_complete(_control_account_leaks(tenants))
+    finally:
+        loop.close()
+    if leaks:
+        more = " …" if len(leaks) > 5 else ""
+        pytest.fail(
+            f"{item.nodeid} left {len(leaks)} control-plane account row(s) behind: "
+            f"{'; '.join(leaks[:5])}{more}. Delete what the test creates (in a "
+            "finally, or its fixture's teardown); see _control_account_leaks in "
+            "tests/conftest.py.",
+            pytrace=False,
+        )
+    return result
+
+
 class RealDB:
     """Handle yielded by the ``realdb`` fixture.
 
@@ -1194,6 +1291,17 @@ class RealDB:
     def __init__(self, tenants: dict) -> None:
         self.tenants = tenants
         self._engines: list = []
+        self._minted_accounts: list[uuid.UUID] = []
+
+    def remove_at_teardown(self, *user_ids: uuid.UUID) -> None:
+        """Delete these control-plane accounts when the test ends.
+
+        For a test that mints an account (``User`` + membership) of its own:
+        no per-test reset reaches the control plane, and the leak check
+        (`_control_account_leaks`) fails a test that leaves one behind.
+        Memberships, their role grants and the account's invitations cascade
+        with the ``users`` row."""
+        self._minted_accounts.extend(user_ids)
 
     def info(self, key: str) -> TenantInfo:
         return self.tenants[key]
@@ -1414,6 +1522,15 @@ class RealDB:
         from app.main import app
 
         app.dependency_overrides.clear()
+        if self._minted_accounts:
+            from sqlalchemy import delete
+
+            from app.models.user import User
+
+            minted, self._minted_accounts = self._minted_accounts, []
+            async with self.control_sessionmaker()() as s:
+                await s.execute(delete(User).where(User.id.in_(minted)))
+                await s.commit()
         for engine in self._engines:
             await engine.dispose()
 
@@ -1706,6 +1823,9 @@ async def realdb(request):
             await engine.dispose()
 
     db = RealDB(tenants)
+    # For `pytest_runtest_teardown`'s account-leak check, which runs once
+    # EVERY fixture of the test has torn down, this one included.
+    request.node._feoh_realdb_tenants = tenants
     plan_marker = request.node.get_closest_marker("plan")
     try:
         if plan_marker is not None:

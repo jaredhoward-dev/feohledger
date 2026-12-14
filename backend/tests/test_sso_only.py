@@ -735,9 +735,10 @@ async def _throwaway_user(realdb, password: str) -> str:
     from tests.members import add_member
 
     email = f"ssoonly-{uuid.uuid4().hex[:10]}@{realdb.info('a').slug}.test"
+    user_id = uuid.uuid4()
     async with realdb.control_sessionmaker()() as s:
         user = User(
-            id=uuid.uuid4(),
+            id=user_id,
             email=email,
             full_name="SSO-only probe",
             hashed_password=pwd_context.hash(password),
@@ -750,6 +751,7 @@ async def _throwaway_user(realdb, password: str) -> str:
         # Sign-in enters a workspace through a membership (#614 Phase 2).
         await add_member(s, user)
         await s.commit()
+    realdb.remove_at_teardown(user_id)
     return email
 
 
