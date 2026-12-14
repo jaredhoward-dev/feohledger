@@ -316,15 +316,16 @@ def contract_po_number_refusal(po_number: str) -> ActionRefusal:
 
 
 def contract_po_request_key_refusal(
-    po, *, requested_total, requested_number: str | None
+    po, *, requested_total, requested_number: str | None, same_lines: bool = True
 ) -> ActionRefusal | None:
     """A replayed ``Idempotency-Key`` whose request differs from the PO it made.
 
-    ``requested_total`` is the total this request resolves to (explicit, or
-    derived as the first was); ``requested_number`` the number it names, if
+    ``requested_total`` is the total this request states (a derived total is
+    passed as the PO's own); ``requested_number`` the number it names, if
     any — an omitted number is the generated default, which a replay cannot
-    restate, so it matches."""
-    if po.total == requested_total and requested_number in (None, po.po_number):
+    restate, so it matches; ``same_lines`` whether it states the same line
+    selection the first did (decisions §831)."""
+    if same_lines and po.total == requested_total and requested_number in (None, po.po_number):
         return None
     return ActionRefusal(
         CONTRACT_PO_REQUEST_KEY_REUSED,

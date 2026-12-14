@@ -13,7 +13,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import func, select
 
-from app.models.contract import Contract
+from app.models.contract import Contract, ContractLineItem
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.vendor import Vendor
 from app.models.workflow import AuditLog
@@ -2213,6 +2213,42 @@ async def test_create_po_refuses_a_reused_key_with_a_different_request(realdb):
             assert r.json()["detail"]["code"] == "contract_po_request_key_reused"
             assert r.json()["detail"]["params"] == {"po_number": "PO-K3"}
 
+    assert len(await _pos_of(mk, cid)) == 1
+
+
+async def test_create_po_replay_compares_the_named_lines(realdb):
+    """A reused key with the same total but other lines is a different order
+    (409), and an exact replay returns the first PO even after a line it named
+    was deleted: the replay is decided on the stated selection, before any
+    line is resolved (decisions §831, migration 0186)."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = (await _create_contract(c, vendor_id, line_items=_TWO_LINES)).json()["id"]
+        await c.post(f"/api/contracts/{cid}/activate")
+        ids = await _contract_line_ids(c, cid)
+        hdr = {"Idempotency-Key": "form-lines"}
+        body = {"total": "1200.00", "line_item_ids": [ids["Licenses"]]}
+        first = await c.post(f"/api/contracts/{cid}/create-po", json=body, headers=hdr)
+        assert first.status_code == 201, first.text
+
+        other = await c.post(
+            f"/api/contracts/{cid}/create-po",
+            json={"total": "1200.00", "line_item_ids": [ids["Onboarding"]]},
+            headers=hdr,
+        )
+        assert other.status_code == 409, other.text
+        assert other.json()["detail"]["code"] == "contract_po_request_key_reused"
+
+        async with mk() as s:
+            line = await s.get(ContractLineItem, uuid.UUID(ids["Licenses"]))
+            await s.delete(line)
+            await s.commit()
+        replay = await c.post(f"/api/contracts/{cid}/create-po", json=body, headers=hdr)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == first.json()["id"]
+    assert [li["description"] for li in replay.json()["line_items"]] == ["Licenses"]
     assert len(await _pos_of(mk, cid)) == 1
 
 

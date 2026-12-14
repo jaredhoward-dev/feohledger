@@ -317,17 +317,21 @@ Everything below runs under the contract's row lock, so two submits serialize:
   contract answers `200` with the PO the first made (stored as
   `purchase_orders.contract_request_key`, unique per contract) — a double
   click or a retried request is the same submission, not a second order.
-  Only the same request replays: a `total` (explicit, or derived as above) or
-  an explicit `po_number` that differs from that PO's is `409
+  Only the same request replays: a stated `total`, a line selection
+  (`line_item_ids`, or none named with a total, or none named without one;
+  stored as `purchase_orders.contract_request_lines`, migration 0186) or an
+  explicit `po_number` that differs from that PO's is `409
   contract_po_request_key_reused` (`params.po_number`, the PO the key made),
   never a `200` naming an order the caller did not ask for. An omitted
-  `po_number` matches, since the generated one cannot be restated.
+  `po_number` matches, since the generated one cannot be restated. The
+  replay is decided before any line is resolved, so an exact resend after a
+  named line was deleted, or after the lines a derived total came from
+  changed, still returns the PO it made rather than a `422` or a `409`; a PO
+  made before 0186 recorded no selection and replays only a request naming
+  no lines (decisions §831).
   The form keeps one key until a PO is made (or this refusal asks for a new
   request), across closing and reopening the sub-form, so a submit whose
-  response was lost and is resent replays rather than ordering twice. A
-  derived total is re-derived at replay time, so a resend after the contract's
-  lines or `total_value` changed (or after an ERP sync rewrote the PO's total)
-  is refused too: it errs toward refusing, never toward a second order.
+  response was lost and is resent replays rather than ordering twice.
 - **An explicit `po_number` already drawn from this contract** (any status) is
   `409 contract_po_number_taken` (`params.po_number`).
 - **The not-to-exceed cap.** When `not_to_exceed` is set, the contract's live

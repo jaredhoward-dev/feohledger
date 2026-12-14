@@ -44889,13 +44889,16 @@ to the cent.
    the new grid goes through. The flush hook stays the backstop for every
    other writer.
 3. **The payment queue's discount is on the invoice currency's grid.** The
-   row uses `quantize_money(…, invoice.currency)`; the whole-set rollup rounds
+   row rounds with `input_step(invoice.currency)`; the whole-set rollup rounds
    per row with `round(…, _money_scale_sql(currency))`, the SQL mirror of
-   `money_scale` (new `minor_units.ZERO_DECIMAL_CURRENCIES` beside
-   `THREE_DECIMAL_CURRENCIES`), and the reporting-currency savings with the
-   reporting currency's scale. The row and its bucket still agree (the
-   half-cent rule of `test_payment_queue_discount_rounding.py`); a yen
-   discount is now whole yen, which is the figure a run books.
+   `input_places`, and the per-currency totals, the selection's payable
+   amount and the reporting-currency figures round the same way. The row and
+   its bucket still agree (the half-cent rule of
+   `test_payment_queue_discount_rounding.py`). Only a three-decimal currency
+   changes: a yen discount stays on the cent, the grid §825 puts every
+   computed figure on, so the queue and analytics show one yen figure. (The
+   lane first used `quantize_money`, which made yen whole; review moved it to
+   §825's grid before merge.)
 
 **Rejected.** A custom Pydantic type that reads the currency from validation
 context: Pydantic cannot see a sibling or a parent row at field level, and
@@ -45310,6 +45313,18 @@ existing NULL rule fires (it would also erase the row's currency label);
 refusing `line_item_ids` without a `total` (the sum of the named lines is the
 obvious total); per-line quantities on `create-po` (see above).
 
+
+**Amended at review (same round).** The replay check compared only the total
+and the number, so a reused key with the same total but other `line_item_ids`
+answered `200` with the first PO's lines, and an exact resend after a named
+line was deleted answered `422`. The request's line selection is now stored
+on the PO (`purchase_orders.contract_request_lines`, migration 0186: `all`,
+`none`, or `ids:` and the sorted ids) and the replay is decided on it, the
+stated total and the number, before any line is resolved. A derived total is
+not re-derived at replay, which reverses the old "a resend after the lines
+changed is refused": the selection is the request, and the PO it made is the
+answer; neither path ever makes a second order. A PO made before 0186 replays
+only a request naming no lines.
 ## 832. The email-intake relay signs a timestamp: `t=<unix>,v2=<hex>` over `"<t>." + body`, with a 300 s window; the body-only v1 survives only behind an off-by-default flag (closes a §666 follow-up)
 
 **Context.** `POST /api/email-intake/inbound/{provider}` verified a bare

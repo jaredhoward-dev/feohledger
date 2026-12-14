@@ -1047,6 +1047,48 @@ async def create_po_from_contract(
     # The PO is in the contract's currency (decisions §824).
     refuse_places_beyond((("total", body.total),), contract.currency)
 
+    explicit_number = (body.po_number or "").strip() or None
+    # The line selection this request states (decisions §831): stored on the
+    # PO beside its request key, so a replay is compared on it BEFORE any line
+    # is resolved. A PO line keeps no link to the contract line it came from.
+    if body.line_item_ids is not None:
+        requested_lines = "ids:" + ",".join(sorted(str(i) for i in body.line_item_ids))
+    elif body.total is None:
+        requested_lines = "all"
+    else:
+        requested_lines = "none"
+
+    request_key = (idempotency_key or "").strip() or None
+    if request_key is not None:
+        replayed = await _load_po(
+            db,
+            PurchaseOrder.contract_id == contract.id,
+            PurchaseOrder.contract_request_key == request_key,
+        )
+        if replayed is not None:
+            # A replay is the SAME request: its stated total, its line
+            # selection and any number it names must be the PO's. A different
+            # body under a reused key is a new order the caller believes it is
+            # placing; answering 200 with the old PO would tell it that order
+            # exists. A derived total is not restated (the lines it came from
+            # may since have changed), so it is the selection that must match.
+            # A PO made before migration 0186 recorded no selection; every
+            # such request named no lines.
+            if replayed.contract_request_lines is None:
+                same_lines = body.line_item_ids is None
+            else:
+                same_lines = replayed.contract_request_lines == requested_lines
+            _raise_if(
+                contract_po_request_key_refusal(
+                    replayed,
+                    requested_total=replayed.total if body.total is None else body.total,
+                    requested_number=explicit_number,
+                    same_lines=same_lines,
+                )
+            )
+            response.status_code = status.HTTP_200_OK
+            return _po_response(replayed, contract.id)
+
     # The lines the PO carries (decisions §831): the ones the caller names;
     # with none named, every contract line when the total is derived from
     # them, and none when the caller states the total — a stated total is
@@ -1075,27 +1117,6 @@ async def create_po_from_contract(
             lines_total=line_total, total=total, currency=po_currency_code(contract.currency)
         )
     )
-    explicit_number = (body.po_number or "").strip() or None
-
-    request_key = (idempotency_key or "").strip() or None
-    if request_key is not None:
-        replayed = await _load_po(
-            db,
-            PurchaseOrder.contract_id == contract.id,
-            PurchaseOrder.contract_request_key == request_key,
-        )
-        if replayed is not None:
-            # A replay is the SAME request: its total and any number it names
-            # must be the PO's. A different body under a reused key is a new
-            # order the caller believes it is placing — answering 200 with the
-            # old PO would tell it that order exists.
-            _raise_if(
-                contract_po_request_key_refusal(
-                    replayed, requested_total=total, requested_number=explicit_number
-                )
-            )
-            response.status_code = status.HTTP_200_OK
-            return _po_response(replayed, contract.id)
 
     _raise_if(contract_create_po_refusal(contract))
 
@@ -1144,6 +1165,7 @@ async def create_po_from_contract(
         entity_id=contract.entity_id,
         contract_id=contract.id,
         contract_request_key=request_key,
+        contract_request_lines=requested_lines if request_key is not None else None,
     )
     for li in sorted(chosen, key=lambda x: x.line_number or 0):
         po.line_items.append(
