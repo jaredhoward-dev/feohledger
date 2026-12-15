@@ -144,49 +144,36 @@ sed -n '1,12p' pnpm-lock.yaml
 pnpm install --frozen-lockfile        # the check CI runs
 ```
 
-The `packageManager` pin is expected to stop Dependabot dropping the block,
-since it will now resolve the same pnpm as everything else — but that is
-unconfirmed until the next npm PR.
+The `packageManager` pin was expected to stop Dependabot dropping the block,
+since it now resolves the same pnpm as everything else. The six Dependabot PRs
+touching `package.json` from #729 to #883 bear that out: each updated
+`pnpm-lock.yaml` in Dependabot's own commit and none touched the `overrides:`
+block (checked 2026-12-14).
 
-### The sync is automated, and the overrides check is the point
+### Dependabot updates the lockfile itself
 
-`.github/workflows/dependabot-lockfile.yml` runs that recipe for you on a
-Dependabot PR touching `frontend/package.json`: `pnpm install --lockfile-only`,
-then it commits the regenerated `pnpm-lock.yaml` back onto the Dependabot
-branch. An already-correct lockfile commits nothing. It does the backend pip
-locks in the same run — see
+There is no lockfile-sync workflow for the frontend. Dependabot rewrites
+`frontend/pnpm-lock.yaml` in the same commit as `frontend/package.json`, so a
+Dependabot npm PR arrives complete. `.github/workflows/dependabot-lockfile.yml`
+used to carry a pnpm job (regenerate, verify every `pnpm.overrides` entry
+survived, run `pnpm install --frozen-lockfile`, commit); it had nothing left to
+do and was removed in #887 (decisions §834). The workflow now syncs only the
+backend pip locks, which Dependabot cannot see — see
 [backend/CLAUDE.md](../backend/CLAUDE.md) § Dependency lock.
 
-Between regenerating and committing it **verifies every `pnpm.overrides` entry
-in `package.json` is present in the lockfile with the same value**, and fails
-the job naming the offending key if not. That check is the reason the workflow
-exists rather than being a plain "run pnpm install" step: the guards are inert
-today, so a lockfile missing one looks and behaves exactly like a correct one
-until the day it matters, and a workflow that committed silently would
-automate away the very failure (`ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`) that
-caught #344 and #351. It then runs `pnpm install --frozen-lockfile` — the
-command CI runs — as a second gate. There is no `--no-frozen-lockfile`
-anywhere in it, and there must never be.
-
-**When the job goes red on that check, regenerate by hand with the recipe
-above and confirm the block survived** — the same fallback as before, and the
-same one `backend/CLAUDE.md` § Dependency lock describes for the pip locks.
-Never "fix" it by relaxing the check or the install flag.
-
-Two limits worth knowing: a `GITHUB_TOKEN` push cannot start a workflow run
-unattended, so the synced commit's CI is *created but parked* in
-`action_required` and the PR keeps reading red until someone approves those runs
-(checks tab → "Approve and run", or
-`gh api -X POST repos/<owner>/<repo>/actions/runs/<run_id>/approve`; do not
-`@dependabot rebase`, which drops the commit); and the workflow only fires for
-`dependabot[bot]`, so a human-pushed lockfile bump is still yours to
-regenerate.
+What still guards the overrides is `ci.yml`'s `pnpm install --frozen-lockfile`:
+a lockfile whose `overrides:` block disagrees with `package.json` fails it with
+`ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`, as it did on #344 and #351. **If a
+Dependabot PR goes red on that, regenerate by hand with the recipe above and
+confirm the block survived.** Never "fix" it with `--no-frozen-lockfile`. A
+Dependabot PR that changes `package.json` without `pnpm-lock.yaml` is the sign
+this has regressed: regenerate by hand, and bring the sync job back only if it
+keeps happening.
 
 ## The Node floor: 24, and the dependency that sets it
 
 CI runs Node **24** — every `setup-node` step in every workflow that has one
-(`ci.yml`, `web-bundle-budget`, `compliance-drift`, `vm-deploy`, `audit`,
-`dependabot-lockfile`). 24 is the current Active LTS (Krypton, LTS since
+(`ci.yml`, `web-bundle-budget`, `compliance-drift`, `vm-deploy`, `audit`). 24 is the current Active LTS (Krypton, LTS since
 2025-10-28, supported to 2028-04-30); Node 20 (Iron) went end-of-life on
 2026-04-30 and 22 (Jod) has been in maintenance since 2025-10-21. Pin the
 whole set together — a floor raised in one workflow and not another is worse

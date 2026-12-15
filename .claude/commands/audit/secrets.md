@@ -49,8 +49,8 @@ Find any key on the wrong side of either boundary.
 7. **GitHub Actions workflow secrets.**
    - `.github/workflows/*.yml`: every `env:` block should reference `${{ secrets.X }}` or `${{ vars.X }}`, never a literal value.
    - `actions-runner` / build steps should not `echo $SECRET_X` or `set -x` with secret values in scope.
-   - The credential-bearing workflows here are `aws-deploy.yml`, `terraform.yml`, `mobile-release.yml`, `dependabot-lockfile.yml` (a fine-grained PAT) and `claude.yml`. Each must use OIDC (`aws-actions/configure-aws-credentials` with `role-to-assume`) rather than `aws-access-key-id` / `aws-secret-access-key`; a long-lived AWS key in any workflow is **Critical**.
-   - `dependabot-lockfile.yml` specifically: its regenerate jobs run resolvers against PR-head code and must hold **no** secret (`persist-credentials: false`); only the separate `push` job touches the PAT, and it must never check out the PR head. A change that merges those two jobs is **Critical**.
+   - The credential-bearing workflows here are `aws-deploy.yml`, `terraform.yml`, `mobile-release.yml`, `dependabot-lockfile.yml` (the organization's lockfile-sync GitHub App key, a Dependabot secret) and `claude.yml`. Each must use OIDC (`aws-actions/configure-aws-credentials` with `role-to-assume`) rather than `aws-access-key-id` / `aws-secret-access-key`; a long-lived AWS key in any workflow is **Critical**.
+   - `dependabot-lockfile.yml` specifically: its `backend` resolver job runs `uv pip compile` against PR-head code and must name **no** secret (`persist-credentials: false`); only the separate `push` job reads `LOCKFILE_SYNC_APP_CLIENT_ID` / `LOCKFILE_SYNC_APP_PRIVATE_KEY` and mints the App token, and it must never write the PR-head tree to disk or run PR code. A change that merges those two jobs, or moves the workflow back to `pull_request_target`, is **Critical**.
    - Signing material for `mobile-release.yml` (keystore, provisioning profile, App Store key) must arrive from `secrets`, never a tracked file.
 
 8. **Public asset leak.**
