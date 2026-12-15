@@ -45425,3 +45425,47 @@ queue label; the follow-up's trigger is operators wanting the queue.
 
 *Rejected.* One row per drift code: see above. Raising `info` findings too:
 it would queue what nothing routes to a person.
+
+## 834. The Dependabot lockfile sync pushes with the organization's GitHub App token on `pull_request`, and syncs only the pip locks (revisits §350's `pull_request_target` waiver, 2026-12-14)
+
+**Context.** `dependabot-lockfile.yml` ran on `pull_request_target`
+so its push job could use the `GITHUB_TOKEN` with `contents: write` and need no
+credential. A `GITHUB_TOKEN` push does not start workflows unattended: the
+synced commit's `pull_request` runs sat in `action_required` until approved,
+and its `pull_request_target` runs, the required `lint title` among them, were
+never created, so each synced PR needed two manual steps (#880, #886). GitHub
+also blocks `pull_request_target` by default in public repositories since
+2026-12-02. The estate standard for a workflow that pushes is now an
+organization GitHub App installation token (the base template's practices,
+"Pushing from a workflow").
+
+**Decision.**
+- **Trigger `pull_request`; push with the lockfile-sync App's token.** The push
+  job mints a one-hour token with `actions/create-github-app-token`, narrowed to
+  `contents: write` on this repository. The App's client ID and private key are
+  **Dependabot** secrets (`LOCKFILE_SYNC_APP_CLIENT_ID`,
+  `LOCKFILE_SYNC_APP_PRIVATE_KEY`): a Dependabot-triggered run reads only that
+  store.
+- **Missing credentials fail the run when a sync was needed**, and only leave a
+  notice when there was nothing to push (as on the run the App's own push
+  starts, which is not Dependabot's and so cannot read that store).
+- **The two-job split stays.** The resolver job names no secret and has
+  `contents: read`; the push job assembles the commit with git plumbing, never
+  writing the PR-head tree to disk, checks the head has not moved, and never
+  force-pushes. The commit message ends `[dependabot skip]` so Dependabot keeps
+  rebasing the PR.
+- **The pnpm job is removed.** Dependabot updated `frontend/pnpm-lock.yaml` in
+  its own commit on each of the last six PRs touching `frontend/package.json`
+  (#729, #760, #780, #781, #819, #883), none touching the `overrides:` block, so
+  the job had nothing to do. `ci.yml`'s `pnpm install --frozen-lockfile` still
+  catches a lockfile that disagrees with its manifest.
+- The `zizmor: ignore[dangerous-triggers]` waiver and the Scorecard text that
+  justified `pull_request_target` go with it.
+
+*Rejected.* A fine-grained personal access token: one person's credential, and
+an organization's default policy expires it within 366 days. Keeping the
+`GITHUB_TOKEN`: the two manual steps per PR above.
+
+**Not yet proven:** that a live Dependabot pip bump is synced and its CI and
+`lint title` run with no approval. #887 is not Dependabot's, so its own run
+exercises neither the push path nor the secret store.

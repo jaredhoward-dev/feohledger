@@ -33,13 +33,12 @@ There is already a scheduled `.github/workflows/audit.yml` running `pnpm audit` 
    - Flag any *new* workspace or ecosystem added since the last run without a matching entry.
    - Confirm grouping still reduces churn rather than hiding a security bump inside a 30-package group.
 
-4. **Lockfile-sync workflow.** Dependabot bumps a manifest but never the lockfile compiled from it, so every Dependabot PR lands half-applied. Two ecosystems here:
-   - frontend: `frontend/package.json` bumped, `frontend/pnpm-lock.yaml` not — breaks `ci.yml`'s `pnpm install --frozen-lockfile`.
-   - backend: `backend/pyproject.toml` bumped, `backend/requirements{,-dev}.lock` not — Dependabot's pip-compile support only recognises a `<basename>.txt` paired with `<basename>.in`, and ours are compiled from `pyproject.toml`, so it cannot see them. `backend/tests/test_dependency_lock_sync.py` then fails the PR *by design*, so the drift is loud.
+4. **Lockfile-sync workflow.** Dependabot bumps `backend/pyproject.toml` but never `backend/requirements{,-dev}.lock`: its pip-compile support only recognises a `<basename>.txt` paired with `<basename>.in`, and ours are compiled from `pyproject.toml`, so it cannot see them. `backend/tests/test_dependency_lock_sync.py` then fails the PR *by design*, so the drift is loud. The frontend needs no sync: Dependabot updates `frontend/pnpm-lock.yaml` in its own commit.
    The compensating workflow is `.github/workflows/dependabot-lockfile.yml`. Verify:
-   - Both regenerate jobs are present (pnpm **and** the `uv pip compile` one) and each runs against the correct working directory (`frontend/`, `backend/`) — a version of this workflow that assumes a root `pnpm-lock.yaml` and no Python leg is the base-template shape and is wrong here.
-   - The credential-bearing `push` job never checks out the PR head, and the regenerate jobs hold no secret.
-   - It uses `DEPENDABOT_LOCKFILE_PAT` (fine-grained, `Contents: Write`), not `GITHUB_TOKEN` — GitHub blocks the latter from retriggering `pull_request` events. If the PAT is expired or revoked, dep PRs silently pile up; that is a **High**.
+   - It has one resolver job (`backend`, the `uv pip compile` recipe from `backend/CLAUDE.md` § Dependency lock, in `backend/`) and one `push` job. A frontend Dependabot PR that changed `package.json` without `pnpm-lock.yaml` means Dependabot stopped syncing it: that is a **Medium**, and the case for restoring a pnpm job.
+   - The resolver job names no secret and has `contents: read`; the `push` job never writes the PR-head tree to disk or runs PR code.
+   - It runs on `pull_request` (not `pull_request_target`) and pushes with the organization's lockfile-sync GitHub App token (`actions/create-github-app-token`, `permission-contents: write`), not `GITHUB_TOKEN`: a `GITHUB_TOKEN` push parks the synced commit's CI awaiting approval and never runs `lint title`.
+   - `LOCKFILE_SYNC_APP_CLIENT_ID` and `LOCKFILE_SYNC_APP_PRIVATE_KEY` exist in the **Dependabot** secret store (`gh api repos/<owner>/<repo>/dependabot/secrets`, names only); a Dependabot run cannot read the Actions store. Missing, or recent pip PRs whose push job failed at the credential gate, is a **High**.
 
 5. **GitHub Actions pinning.** Grep `.github/workflows/` for `uses: <action>@<ref>`.
    - Every third-party action should be a full **commit SHA** with the version in a trailing comment; this repo's Scorecard workflow (`scorecard.yml`) grades exactly this.
@@ -55,7 +54,7 @@ There is already a scheduled `.github/workflows/audit.yml` running `pnpm audit` 
 ## Report
 
 - **Critical** — a known-exploited CVE on a runtime path (the deployed backend image, the shipped frontend bundle, the mobile app).
-- **High** — a CVE with a fix available; a floating action ref on a secret-bearing or deploying workflow; an ecosystem with no Dependabot coverage at all; an expired lockfile-sync PAT.
+- **High** — a CVE with a fix available; a floating action ref on a secret-bearing or deploying workflow; an ecosystem with no Dependabot coverage at all; lockfile-sync App credentials missing from the Dependabot secret store.
 - **Medium** — overdue drift with no CVE; a loose constraint; runtime-version mismatch between repo and CI or image.
 - **Low** — undocumented pin, floating ref on a low-stakes workflow, grouping that could be tightened.
 

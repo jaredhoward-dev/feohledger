@@ -189,8 +189,9 @@ On a Dependabot PR touching `pyproject.toml` or `requirements-dev.in` it runs
 **exactly the two `uv pip compile` commands above** (no `--upgrade`, so the
 commit stays scoped to the bump), and if the output differs it commits
 `requirements.lock` + `requirements-dev.lock` back onto the Dependabot branch.
-An already-correct lock commits nothing. The same workflow does the pnpm half —
-see [frontend/CLAUDE.md](../frontend/CLAUDE.md) § The lockfile.
+An already-correct lock commits nothing. (The frontend needs no such workflow:
+Dependabot updates `pnpm-lock.yaml` itself, see
+[frontend/CLAUDE.md](../frontend/CLAUDE.md) § The lockfile.)
 
 **Keep the recipe above and the workflow's `Regenerate` step byte-for-byte in
 step.** Two spellings of the same command is how they drift, and the recipe is
@@ -198,36 +199,29 @@ what a contributor falls back to.
 
 Two things to know before trusting it:
 
-- **The synced commit's CI is parked awaiting approval.** A `GITHUB_TOKEN` push
-  cannot start a workflow run unattended (GitHub blocks that path to prevent
-  loops — which is also what stops the workflow re-triggering itself). What it
-  does instead is not "no run": the `synchronize` event still creates the CI /
-  Security / secret-scan runs against the new head and parks them in
-  `action_required`, so the PR keeps reading red until a maintainer approves
-  them. Approve the parked runs to get a verified green — the PR checks tab's
-  "Approve and run", or `gh api -X POST
-  repos/<owner>/<repo>/actions/runs/<run_id>/approve` for each run
-  `gh run list --branch <dependabot-branch>` shows as `action_required`. An
-  empty commit or the PR's "Update branch" also works but is heavier. Do **not**
-  `@dependabot rebase`: that force-pushes Dependabot's branch and drops the
-  lockfile commit. (Observed on #379 / #381, 2026-09-07 — the first real bumps
-  this workflow synced.)
+- **It pushes with the organization's lockfile-sync GitHub App token** (#887),
+  so the synced commit starts CI, `lint title` included, like any push, with
+  no approval. The App's client ID and private key are **Dependabot** secrets
+  (`LOCKFILE_SYNC_APP_CLIENT_ID`, `LOCKFILE_SYNC_APP_PRIVATE_KEY`): a
+  Dependabot-triggered run reads only that store, never the Actions store. If
+  they are missing and a sync was needed, the push job fails and says so; if
+  nothing needed syncing it only leaves a notice. `@dependabot rebase` is
+  safe: the lock commit's message ends `[dependabot skip]`, so Dependabot
+  replaces it and the workflow syncs the new head again.
 - **It is a convenience layer, not the guard.**
   `tests/test_dependency_lock_sync.py` is still what makes drift loud, and the
-  manual recipe is still the fallback. If the workflow fails, is skipped (a
-  human pushed to the branch, so `github.actor` is no longer `dependabot[bot]`),
-  or has not yet reached `main`, recompile by hand and commit — nothing about
-  the failure mode changes.
+  manual recipe is still the fallback. If the workflow fails, is skipped (the
+  PR was not opened by `dependabot[bot]`), or has not yet reached `main`,
+  recompile by hand and commit; nothing about the failure mode changes.
 
-The earlier version of this file was removed in #325 because its push job gated
-on a `DEPENDABOT_LOCKFILE_PAT` Dependabot secret that no repo in the estate has
-ever set, and the gate treated the missing PAT as skip-and-succeed — a
-completely inert workflow that looked identical to a working one. The restored
-version needs no credential at all: it triggers on `pull_request_target`, so the
-one job that pushes can use the `GITHUB_TOKEN` with `contents: write`, and there
-is no secret left to leave unset. The trade-off it buys back — never running a
-resolver and a write token in the same job — is documented at the top of the
-workflow.
+History: the first version of this file was removed in #325 because its push
+job gated on a PAT no repo had ever set and treated the missing credential as
+skip-and-succeed. The restored version ran on `pull_request_target` with the
+`GITHUB_TOKEN`, which needed no credential but parked every synced commit's CI
+in `action_required` and never ran `pull_request_target` checks such as the
+required `lint title` on it (#880, #886). The App token replaced it in #887
+(decisions §834). The design and its two-job privilege split are documented at
+the top of the workflow.
 
 Doing it by hand still lands cheapest in batches: six pip PRs (#334, #335,
 #337, #339, #346, #347) sat red for a week on exactly this before being
