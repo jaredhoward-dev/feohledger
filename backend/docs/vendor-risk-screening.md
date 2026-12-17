@@ -207,6 +207,14 @@ number. That is deliberate and unchanged from how the blocked tally already
 behaved: with the queue paginated, a clerk-side client derivation would be a
 page-scoped lie, and "we don't know" beats a wrong figure.
 
+**Narrowed to one person's holds.** `GET /api/vendors/screening/review-queue`
+and `GET /api/vendors/counts` both take `held_by=<user id>`: the flagged
+vendors whose review or payment block holds that person's delete or erasure
+(`open_vendor_reviews`, `backend/docs/privacy.md`; `user.manage` only, every
+entity). The set is the one `segregation_holds` counted, so the queue and the
+cards above it describe exactly the vendors a refused removal named
+(decisions §835).
+
 **Frontend surface.** The dedicated review-queue page lives at
 `frontend/src/routes/vendors/screening/+page.svelte` (sidebar link
 **Screening**, admin / ap_manager / ap_clerk / cfo — the same four roles
