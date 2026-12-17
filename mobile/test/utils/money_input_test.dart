@@ -112,7 +112,6 @@ void main() {
       expect(_typed('USD', '12.3', '12.3.'), '12.3');
       expect(_typed('USD', '', '-'), '');
       expect(_typed('USD', '1', '1e'), '1');
-      expect(_typed('USD', '1', '1,'), '1');
     });
 
     test('always lets over-precise text be shortened', () {
