@@ -556,7 +556,7 @@ beside it.
 
 
 **An amount ENTRY field takes its decimal places from the amount's currency,
-through `lib/utils/money_input.dart`** (decisions §838). `MoneyInputFormatter(
+through `lib/utils/money_input.dart`** (decisions §838). A typed comma is the decimal point only where the active locale writes one (`localeWritesDecimalComma`); elsewhere it is refused, so a pasted `12,500` is never read as 12.5. `MoneyInputFormatter(
 currency: row.currency)` holds typing and pasting to digits, one point and
 `moneyInputPlaces(currency)` places (3 for KWD, BHD, OMR, JOD, TND, LYD, IQD; 2
 for every other, a missing code included: the backend's `input_places`), and

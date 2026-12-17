@@ -219,7 +219,10 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
                   // Digits, one point, and the decimal places of the
                   // invoice's own currency (decisions §838).
                   inputFormatters: [
-                    MoneyInputFormatter(currency: widget.invoice.currency),
+                    MoneyInputFormatter(
+                      currency: widget.invoice.currency,
+                      decimalComma: localeWritesDecimalComma(),
+                    ),
                   ],
                   validator: _validateAmount,
                   locked: _locked,

@@ -1,4 +1,7 @@
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+
+import 'package:feohledger_mobile/utils/format_locale.dart';
 
 import 'package:feohledger_mobile/utils/money.dart';
 
@@ -55,7 +58,14 @@ final _typing = RegExp(r'^\d*(?:\.(\d*))?$');
 /// already holds with more places than the currency (an old row) can still be
 /// corrected one character at a time.
 class MoneyInputFormatter extends TextInputFormatter {
-  const MoneyInputFormatter({required this.currency});
+  const MoneyInputFormatter({
+    required this.currency,
+    this.decimalComma = false,
+  });
+
+  /// Whether the active locale writes its decimal separator as a comma
+  /// ([localeWritesDecimalComma]). Only then is a typed comma the point.
+  final bool decimalComma;
 
   /// The ISO 4217 code the amount is denominated in, or `null` when the
   /// screen has none (two places).
@@ -67,9 +77,11 @@ class MoneyInputFormatter extends TextInputFormatter {
     TextEditingValue newValue,
   ) {
     // A decimal keypad types `,` in the locales that write one (de, fr, es,
-    // pt). The field holds the plain form the API takes, so a comma becomes
-    // the point; a second separator is refused by the pattern below.
-    final edit = newValue.text.contains(',')
+    // pt). The field holds the plain form the API takes, so there a comma
+    // becomes the point. Anywhere else a comma groups thousands, and reading
+    // a pasted `12,500` dinars as 12.500 would understate it a thousandfold,
+    // so it is refused like any other stray character.
+    final edit = decimalComma && newValue.text.contains(',')
         ? newValue.copyWith(text: newValue.text.replaceAll(',', '.'))
         : newValue;
     final match = _typing.firstMatch(edit.text);
@@ -79,3 +91,8 @@ class MoneyInputFormatter extends TextInputFormatter {
     return edit.text.length < oldValue.text.length ? edit : oldValue;
   }
 }
+
+/// Whether the locale the formatters use ([activeFormatLocale]) writes its
+/// decimal separator as a comma, as German, French, Spanish and Portuguese do.
+bool localeWritesDecimalComma() =>
+    NumberFormat.decimalPattern(activeFormatLocale).symbols.DECIMAL_SEP == ',';

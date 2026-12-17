@@ -15,20 +15,23 @@ String _typed(String? currency, String before, String after) =>
         .text;
 
 void main() {
-  group('a locale comma', () {
-    test('is taken as the decimal point', () {
-      expect(_typed('EUR', '12', '12,'), '12.');
-      expect(_typed('EUR', '12.', '12,5'), '12.5');
-      expect(_typed('KWD', '', '1,234'), '1.234');
+  group('a comma', () {
+    String typedComma(String? currency, String before, String after) =>
+        MoneyInputFormatter(
+          currency: currency,
+          decimalComma: true,
+        ).formatEditUpdate(_v(before), _v(after)).text;
+
+    test('is the decimal point where the locale writes one', () {
+      expect(typedComma('EUR', '12', '12,'), '12.');
+      expect(typedComma('EUR', '12.', '12,5'), '12.5');
+      expect(typedComma('EUR', '12.5', '12.5,'), '12.5');
+      expect(typedComma('EUR', '1.23', '1,234'), '1.23');
     });
 
-    test('a second separator is refused', () {
-      expect(_typed('EUR', '12.5', '12.5,'), '12.5');
-      expect(_typed('EUR', '1.2', '1,2,3'), '1.2');
-    });
-
-    test('still holds the currency\'s places', () {
-      expect(_typed('EUR', '1.23', '1,234'), '1.23');
+    test('is refused elsewhere, so 12,500 dinars is never read as 12.5', () {
+      expect(_typed('KWD', '', '12,500'), '');
+      expect(_typed('USD', '1', '1,'), '1');
     });
   });
 
@@ -57,12 +60,13 @@ void main() {
       // The drift guard (tests run from `mobile/`): a currency added to the
       // backend table without its row here would lose its third place on the
       // phone alone.
-      final source =
-          File('../backend/app/utils/minor_units.py').readAsStringSync();
+      final source = File('../backend/app/utils/minor_units.py')
+          .readAsStringSync();
       final table = RegExp(r'_MINOR_UNIT_EXPONENTS[^=]*=\s*\{([\s\S]*?)\n\}')
           .firstMatch(source);
       expect(table, isNotNull, reason: 'the exponent table in minor_units.py');
-      final rows = RegExp(r'"([A-Z]{3})":\s*(\d+)').allMatches(table!.group(1)!);
+      final rows = RegExp(r'"([A-Z]{3})":\s*(\d+)')
+          .allMatches(table!.group(1)!);
       expect(rows.length, greaterThan(10));
       final backend = {
         for (final row in rows)
@@ -84,7 +88,16 @@ void main() {
     });
 
     test('refuses anything that is not a finished plain decimal', () {
-      for (final bad in ['', '12.', '.5', '-1', '1e3', '1,000', '1.2.3', 'abc']) {
+      for (final bad in [
+        '',
+        '12.',
+        '.5',
+        '-1',
+        '1e3',
+        '1,000',
+        '1.2.3',
+        'abc',
+      ]) {
         expect(isMoneyInputText(bad, 'USD'), isFalse, reason: bad);
       }
     });
