@@ -2166,6 +2166,7 @@ export const enSettings = {
 	'admin.privacy.deferred.lead': "Nothing has been erased. If this person still has access, deactivate them under Users, which ends it at once. Settle what is listed here, then try again:",
 	'admin.privacy.deferred.next.openInvoices': "Pay or close them; delete a rejected or draft one nobody wants.",
 	'admin.privacy.deferred.next.openReceiving': "Pay the invoice, close or cancel the order, or cancel the receipt.",
+	'admin.privacy.deferred.next.openQualityInspections': 'Pay the invoice, close or cancel the order, or cancel the receipt the inspection was recorded on.',
 	'admin.privacy.deferred.next.openExceptions': "Someone else resolves or dismisses them.",
 	'admin.privacy.deferred.next.openApprovals': "Reassign them, or have them decided.",
 	'admin.privacy.deferred.next.openApprovalSteps': "Reassign them, or have them decided.",

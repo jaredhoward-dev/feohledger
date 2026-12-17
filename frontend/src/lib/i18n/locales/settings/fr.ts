@@ -2149,6 +2149,7 @@ export const messages = {
 	'admin.privacy.deferred.lead': "Rien n’a été effacé. Si cette personne a encore accès, désactivez-la dans Utilisateurs, ce qui y met fin aussitôt. Réglez ce qui est listé ici, puis réessayez :",
 	'admin.privacy.deferred.next.openInvoices': "Payez-les ou clôturez-les ; supprimez celles, rejetées ou en brouillon, dont personne ne veut.",
 	'admin.privacy.deferred.next.openReceiving': "Payez la facture, clôturez ou annulez la commande, ou annulez la réception.",
+	'admin.privacy.deferred.next.openQualityInspections': 'Payez la facture, clôturez ou annulez la commande, ou annulez la réception sur laquelle l’inspection a été enregistrée.',
 	'admin.privacy.deferred.next.openExceptions': "Une autre personne les résout ou les écarte.",
 	'admin.privacy.deferred.next.openApprovals': "Réattribuez-les ou faites-les décider.",
 	'admin.privacy.deferred.next.openApprovalSteps': "Réattribuez-les ou faites-les décider.",

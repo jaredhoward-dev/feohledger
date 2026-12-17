@@ -47,6 +47,7 @@
 		// a count per kind, never which records or who else is on them.
 		open_invoices: 'workspaces.account.blocker.openInvoices',
 		open_receiving: 'workspaces.account.blocker.openReceiving',
+		open_quality_inspections: 'workspaces.account.blocker.openQualityInspections',
 		open_exceptions: 'workspaces.account.blocker.openExceptions',
 		open_approvals: 'workspaces.account.blocker.openApprovals',
 		open_approval_steps: 'workspaces.account.blocker.openApprovalSteps',
