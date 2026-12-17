@@ -46154,3 +46154,316 @@ through the parity guard; `tests-e2e/organization/provider-credentials.spec.ts`
 (labels per provider, the URL, `aria-describedby`, the PUT body carrying only
 the typed secret, the field emptied and reported stored after the save). The
 server rules stay `backend/tests/test_provider_credentials.py`'s.
+
+## 843. A refused removal links its goods receipts and quality inspections; `open_receiving` splits and counts rows (#614; follows §819, §820, §827 and §835)
+
+**Context.** §835 left three kinds of a refused delete or erasure stated by
+count. One, `open_receiving`, mixed two tables and counted neither's rows:
+for an open invoice it counted the invoice once per person whose receipt or
+inspection was on its order (`approval_chain.receipt_recorders_by_invoice` /
+`inspection_recorders_by_invoice` return people, not rows), and for an order
+not yet invoiced it counted each receipt and inspection row. No list could
+show that number. Both tables already have a workspace-wide list on one page:
+`GET /api/goods-receipts` (the Receipts tab of `/goods-receipts`) and
+`GET /api/inspections` (its Inspections tab).
+
+**Decision.** The kind splits into one per table, each counting rows, and both
+take §819's shape:
+
+| kind | list | endpoints |
+|---|---|---|
+| `open_receiving` | `/goods-receipts` | `GET /api/goods-receipts` |
+| `open_quality_inspections` (new) | `/goods-receipts?tab=inspections` | `GET /api/inspections` |
+
+- **The owners return the rows.** `approval_chain` gains
+  `recorded_receipts_by_invoice` and `recorded_inspections_by_invoice`
+  (`{invoice id: {recorder: row ids}}`), the same queries with the row id
+  selected; `receipt_recorders_by_invoice` and
+  `inspection_recorders_by_invoice` are now their recorder keys, so the
+  approval door and the removal pass still read one set. `CONSULTED` names
+  the new two.
+- **One count per row.** The invoice pass adds each receipt and inspection id
+  behind an open invoice; `_goods_not_yet_invoiced` adds each row on an order
+  not yet invoiced. A receipt on an order two open invoices bill is reached
+  twice, so `_Tally.add` counts a named record once per person and kind; every
+  kind's count is now the length of its list by construction, not by each
+  pass's care.
+- **The invoice still absorbs what its shaper recorded.** Goods behind an
+  invoice the person entered, changed or approved are not counted again as
+  receiving: the `open_invoices` count already holds the person, settling
+  that invoice frees both, and the invoice list shows it. This is the rule
+  the count had; only its unit changed.
+- **One pass for both kinds.** `_receiving` runs the invoice pass and then the
+  goods not yet invoiced (`open_records` calls it in their place), and
+  `LISTABLE_KINDS` maps both new kinds to it, as `open_invoices` and
+  `open_approvals` share `_invoices`. A receipts list therefore costs the
+  invoice scan, like the invoices list.
+- **The old name keeps the receipts.** `open_receiving` now means goods
+  receipts, as §827 and §835 kept their old names for the listable half. A
+  deferred erasure stored before this change may hold inspections, or an
+  invoice count, under `open_receiving`; its row reads under the receipts
+  label and its link opens the receipts list as it is today, which is read
+  live. No count is lost, and the next attempt records the split. The
+  segregation codes move with the rows: in the guard test,
+  `approval_segregation_inspector` and `quality_inspections.recorded_by_user_id`
+  map to `open_quality_inspections`.
+- **The filter belongs to the tab it was opened on.** `/goods-receipts` holds
+  both tabs behind one URL; `held_by` narrows only the tab that is showing
+  and a tab switch drops it, as `/expenses` does (§835). Clearing the chip
+  reloads that tab's list whole.
+- **The wiring is §819's.** Both endpoints narrow through
+  `api/held_by.held_by_ids` (`user.manage` only, 403 `role_not_permitted`
+  otherwise) and widen their entity scope through `held_by_entity_scope`; the
+  inspection filter lives in `_inspection_list_filters` (`only_ids`), so the
+  page and its `total` describe one set. `codedRefusals.OPEN_RECORD_LISTS`
+  gains the two rows, and the vitest pin against `LISTABLE_KINDS` keeps them
+  in step.
+
+**Still not linked.** `open_portal_logins` and `open_approval_steps`: neither
+has a workspace-wide list. Tracked in `docs/followups.md`.
+
+**Alternatives rejected.**
+
+- *Keep `open_receiving` counting invoices and link `/invoices`.* The invoice
+  list has no filter for "goods recorded by", and a receipt on an order not
+  yet invoiced has no invoice to show: the list would name fewer records than
+  the count.
+- *One link opening the Receipts tab for both kinds.* An inspection recorded
+  on a PO with no receipt, or on a receipt someone else recorded, would not be
+  in it; the count beside it would be the sum.
+- *Drop the shaped-invoice exclusion and count every receipt.* Honest per
+  table, but it would change who is held for what without changing whether
+  they are held, and double the rows an admin sees for one invoice they can
+  settle once. Kept as it was.
+- *A `/goods-receipts` page of its own for inspections.* Inspections are tied
+  to receipts and already live on this page's second tab (the page's own
+  reasoning); a second route would split one subject in two.
+
+Tests: `backend/tests/test_held_by_procurement_lists.py` (receipts and
+inspections, each on an invoiced order and on one not yet invoiced: the list
+is exactly the counted records, with and without a sibling entity selected; a
+cancelled receipt, an inspection on a closed order, another person's and
+another workspace's are not listed; 403 without `user.manage`; a receipt two
+open invoices bill is counted and listed once, and one on an invoice the
+person uploaded is held by the invoice, not listed again),
+`backend/tests/test_erasure_open_records.py` (a receipt and an inspection hold
+as a kind each; the goods recorded before the invoice still count the same two
+rows once it arrives), `backend/tests/test_segregation_holds_guard.py`,
+`frontend/src/lib/api/codedRefusals.test.ts` (the fourteen links in all six
+locales; the links match `LISTABLE_KINDS`),
+`frontend/tests-e2e/admin/privacy.spec.ts` (the two links from a deferred
+erasure, followed, chip cleared, the Inspections tab kept).
+
+## 844. Every ERP bill push states the decimal places its API stores, and refuses a finer amount (narrows the §837 ERP follow-up)
+
+**Problem.** §837 made Sage Accounting (ZA) refuse an amount finer than the
+cent (`line_amount_precision`), and Business Central refused a line finer than
+the currency's ISO exponent. Every other adapter (QuickBooks Online, Xero,
+NetSuite, Sage Accounting, Sage Intacct, SYSPRO, Merge.dev, Blackbaud FE NXT)
+put the exact `Decimal` on the wire unchecked. For a three-decimal currency
+(KWD, BHD, OMR, JOD, TND, ...) an ERP that keeps two places rounds 115.005 to
+115.01 or 115.00 itself, and the bill it books differs from the one approved,
+with nothing on our side to say so.
+
+**Decision.**
+
+- *One attribute, one check.* `ErpAdapter.bill_amount_places` states the most
+  decimal places the ERP's bill API stores on a line amount and a total, or
+  `None` when the vendor's reference shows it keeps the currency's own places
+  (`utils/minor_units.exponent_for`). The default is 2, which is also the
+  fail-closed answer. `ErpAdapter.amount_precision_refusal(payload, provider)`
+  (`erp_adapters/amount_precision.py`) checks the header amount, subtotal,
+  tax, discount, shipping, each line's total and tax, and each allocated bill
+  line's gross, tax and net; any finer than the places is refused
+  `line_amount_precision` through `erp_preflight_refusal` (`not_posted`),
+  never rounded. Every real adapter's `post_invoice` calls it after its own
+  line allocation (so `amount_mismatch` and the rest keep their codes) and
+  before its first network call. Sage (ZA)'s own `_finer_than_the_cent` is
+  gone: it states `bill_amount_places = 2` and calls the shared check.
+  `LINE_AMOUNT_PRECISION` lives in `amount_precision`; Sage (ZA) and BC import
+  it.
+- *A unit price is not a booked amount.* Several ERPs keep a unit price to
+  four or more places (Xero's `unitdp=4`); the check reads the line amount the
+  price yields, not the price.
+- *What each vendor's reference says, cited beside its attribute.*
+  - Business Central: `None`. BC rounds purchase-line amounts to each
+    currency's own Amount Rounding Precision, set per currency
+    (https://learn.microsoft.com/en-us/dynamics365/business-central/finance-set-up-currencies);
+    `_bc_invoice_lines` already refuses past the ISO exponent. A fils line
+    goes on the wire as 115.005.
+  - NetSuite: 2. Currency precision is 0 or 2 and nothing else
+    (https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N1397831.html).
+  - Sage Intacct: 2. The Bill lines reference types `txnAmount` as
+    `decimal-precision-2`
+    (https://developer.sage.com/intacct/docs/openapi/ap/accounts-payable.bill-line/tag/Bill-lines),
+    and the XML API rounds an amount past two places
+    (https://developer.intacct.com/api/accounts-payable/ap-payments).
+  - Fail closed at 2, the reference silent on a third place:
+    QuickBooks Online (Bill reference,
+    https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/bill,
+    types `Line.Amount` / `TotalAmt` as Decimal with no place count); Xero
+    (https://developer.xero.com/documentation/api/accounting/invoices and
+    https://developer.xero.com/documentation/guides/how-to-guides/rounding-in-xero:
+    `unitdp=4` widens `UnitAmount` only, and no wider count is stated for
+    `LineAmount` or the totals); Sage Accounting
+    (https://developer.columbus.sage.com/docs/services/57c9493f00c9d3171caa8dcb/operations/postPurchaseInvoices,
+    purchase invoice amounts typed as doubles, no place count); Merge.dev
+    (https://docs.merge.dev/merge-unified/accounting/common-models/invoices/retrieve
+    types `total_amount` as a double, and the ERP behind it decides what is
+    kept); Blackbaud FE NXT
+    (https://developer.blackbaud.com/skyapi/products/fenxt/accounts-payable/entities,
+    amounts typed as numbers); SYSPRO (a search found no public reference that
+    states it); Sage Accounting (ZA) (§837's reason).
+- *Two-decimal and zero-decimal currencies are unaffected:* their amounts are
+  on those grids already. 115.000 KWD posts to every adapter; 115.005 KWD posts
+  only to Business Central (and the mock).
+
+**Rejected.** Rounding to the ERP's places: it books a different sum than the
+one approved, which is the defect. Assuming the currency's places where a
+reference is silent: an ERP that rounds quietly would turn that assumption
+into a misstated bill, and failing closed costs only a refusal the customer
+can see and act on. A per-adapter check written in each module (Sage (ZA)'s
+and BC's shape): eight copies of one rule drift, and a ninth adapter would
+start without it. Checking at `services/erp._call_erp` instead of inside
+`post_invoice`: the adapter owns its line allocation, and a refusal from the
+allocation (`amount_mismatch`, `tax_not_itemised`) should keep its own code
+ahead of a precision one.
+
+**Left open** (`docs/followups.md`, the three-decimal entry): the payment and
+discount-credit write-backs of QuickBooks Online, Xero and NetSuite do not run
+the check yet; Business Central reads the ISO exponent, not the company's
+configured Amount Rounding Precision; widening an adapter to 3 waits on its
+vendor's reference or a sandbox recording.
+
+**Pinned.** `backend/tests/test_erp_amount_precision.py`: each adapter's
+`bill_amount_places`; per refusing adapter, a fils header, a fils tax and fils
+lines refused `line_amount_precision` with `not_posted` and no HTTP call; per
+adapter, 115.25 USD, 115.250 KWD and 115 JPY unaffected; BC's fils line on the
+wire as 115.005 and a fourth place refused. The Blackbaud and Intacct
+exponent-notation tests now use `Decimal("1E+3")`, since 0.00001 is refused.
+
+## 845. An optimizer run reads its offers' invoice status and due date in two statements (closes the §841 per-offer follow-up)
+
+**Context.** §841 moved the currency proof of every offer an optimizer run
+ranks into one grouped read, but `discount_opportunities.build_opportunity`
+still asked two things per offer: whether its invoice was already settled
+(`discount_auto_trigger.settled_invoice_status`, one invoice read) and its net
+due date (`_resolve_due_date`, a schedule read and then, without a schedule
+date, an invoice read). `POST /api/discounts/optimize`, the dashboard's
+`projected_savings` and the assistant's optimizer tool (and so the cash-flow
+plan built on it) therefore cost O(open offers) statements. `name_maps`, read
+in the same runs, also bound one parameter per vendor and per invoice through
+an expanding `IN`.
+
+**Decision.**
+
+- **One loader beside the currency proof.**
+  `discount_opportunities.OfferInvoiceFacts.load(db, offers)` reads every
+  offer's settled status with `settled_invoice_statuses` (already the offers
+  page's grouped read) and every offer's due date with the new
+  `discount_auto_trigger.offer_due_dates`: two statements for the whole run,
+  none per offer.
+- **One rule per question, the single forms delegating.** `offer_due_dates`
+  selects each invoice with its current schedule joined laterally
+  (`payment_schedules.current_schedule_of_row`, the row `latest_schedule`
+  returns) through `open_ap_due.effective_due_of` (the schedule's due date,
+  else the invoice's). `_resolve_due_date` now delegates to it with a list of
+  one, as `settled_invoice_status` already delegates to the grouped status
+  read, so the auto-capture sweep, the per-invoice reads and a run cannot
+  come to disagree. Precedence and semantics are unchanged: no invoice is
+  `None`, a settled invoice is `paid` / `done`, an unscheduled invoice gives
+  its own due date, the newer of two schedules wins.
+- **`build_opportunity` requires the facts and takes no session.**
+  `invoice_facts` is a required keyword beside `currency_proof`, for the
+  reason §841 gave: an optional one lets a new caller fall back to a query per
+  offer with no failing test. With both in hand the builder reads nothing, so
+  it is a plain function. Asking the facts about an offer they were not
+  loaded for raises `KeyError`: a silent `None` would read as "not settled,
+  no due date" and rank an offer nobody can take.
+- **Ids travel as one array parameter.** Both grouped reads and `name_maps`
+  bind their ids as a single `= ANY(:ids)` array, as §841's currency read
+  does, so a run's largest statement carries the same number of parameters
+  for four offers as for four hundred.
+- **Entity scope is unchanged.** It is applied where it always was, to the
+  callers' own offer query; the facts read only the invoices those offers
+  name, as the per-offer reads did.
+
+`tests/test_discount_offer_invoice_facts.py` holds the grouped and single
+reads to stated answers case by case (no invoice, no schedule, a schedule, a
+newer schedule over an older one, no due date anywhere, `paid`, `done`, an
+invoice in another entity) and the opportunities built from them, and pins
+the cost: `POST /optimize`, the dashboard and the assistant's optimizer each
+issue the same number of statements, and the same largest bind count, for 4
+offers as for 24, with exactly one status read and one due-date read and no
+per-invoice schedule read. No migration.
+
+**Rejected.** One statement carrying both status and due date (it would
+restate the settled rule in a second place, apart from
+`settled_invoice_statuses`, which the offers page and every accept path
+read); an optional `invoice_facts` falling back to the per-offer reads (the
+§841 reasoning); joining `latest_schedules()` instead of the lateral row (its
+`DISTINCT ON` reads every schedule in the tenant whatever the run names,
+§569); batching the auto-capture sweep the same way (it handles each offer
+in its own transaction under a claim, and its per-offer read sits inside
+that claim on purpose, so it keeps the single form, which now shares the
+rule).
+
+## 846. The money flush hook looks up a parent it does not hold, and gives card rebates and payment-run totals their currency (narrows the §823 three-decimal follow-up)
+
+**Context.** §823's `before_flush` hook (`app/models/money_grid.py`) rounds each
+written money figure half-up onto its row's currency grid, but found a parent's
+code only in memory. Three kinds of row were left at the column's three places,
+unrounded: a line item or payment whose parent the session did not hold (a
+`Payment(invoice_id=…)` or `InvoiceLineItem(invoice_id=…)` built in a fresh
+session), `card_rebates` (no code, no relationship to its card), and
+`payment_runs.total_amount` (no code at all). A USD figure in any of them kept
+a third decimal no USD amount has, and the rebate writer in `api/cards.py`
+rounded to the cent by hand, which dropped a KWD rebate's fils.
+
+**Decision.**
+
+- **A parent the session does not hold is looked up, inside the flush.**
+  `before_flush` runs on the sync session inside the async session's greenlet,
+  so `session.execute(select(Parent.currency).where(pk == fk))` under
+  `no_autoflush` is ordinary IO there. The in-memory read comes first (loaded
+  relationship, identity map, `session.new`); the query runs only when none has
+  the code loaded (an expired parent included), once per parent per flush (a
+  cache in `session.info`, cleared at the start and end of each hook).
+- **A card rebate is in its card's currency.** `FK_PARENT_OF` names the
+  foreign key and model for the two tables with no relationship to their
+  parent: `payments` → `invoices` (as before) and `card_rebates` →
+  `virtual_cards`. Both rebate writers in `api/cards.py` (the settlement and the
+  incremental-clearing re-base) now round on `input_step(card.currency)` at
+  source instead of `0.01`.
+- **A payment run's total is on the one currency its payments' invoices
+  share.** That is the authoritative source: run creation 422s a run spanning
+  two currencies, and `services/payment_runs.one_currency` already reads a
+  run's currency this way for the API and Positive Pay. The hook takes the legs
+  the session holds (pending ones included) plus the ones the database has.
+  Run creation writes the run before its payments (they need its id, and with
+  no relationship the unit of work does not order the two INSERTs), so the
+  flush that adds a payment to a run, or moves one onto it, re-rounds that
+  run's total.
+- **Unknowable stays exact, never cents.** No such parent, a NULL or blank
+  code, a run with no payments, or a legacy run whose legs disagree keeps the
+  column's three places, as §823 does for a NULL-coded row. Raising instead was
+  considered: every run is first flushed with no legs, so a refusal would fail
+  every run creation, and a dinar figure kept at three places misstates
+  nothing.
+
+No migration: every currency the hook needs is already in the tenant database.
+`tests/test_money_three_decimals.py` covers each row kind against Postgres: a
+line item and a payment whose invoice is not in the session, a rebate whose
+card is not in the session and one whose card is, a run rounded by the flush
+that adds its first payment and a later write of its total with none of its
+payments loaded, and the empty and mixed-currency runs that keep three places;
+each with a KWD figure of four or more places stored at three and a USD one at
+two.
+
+**Rejected.** A `currency` column on `payment_runs` and `card_rebates`
+(migration 0188): the code is already derivable from the rows they total or
+belong to, and a second copy can disagree with them; a `relationship()` on
+`CardRebate` and `Payment` just to reach the parent (still a lazy load when
+not loaded, which a flush must not trigger, so the lookup is needed anyway);
+rounding the run total in its creator only (every other writer of the column
+would stay unrounded, which is what the hook exists to prevent).
