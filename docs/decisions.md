@@ -46030,6 +46030,16 @@ under USD with nothing stored, a KWD plan saved and read back to the fils.
 the refusals (USD / EUR third place, a fraction of a yen, a fourth place, 14
 integer digits), and VAT on a dinar base to the fils.
 
+**Added in review.** Three sites the first pass left on the cent moved too.
+`expense_currency` re-rounded every line, bucket, report total and gate
+amount to a fixed cent after the lock had kept the fils, so a KWD expense of
+25.134 read as 25.13 against a 25.130 policy threshold; its one quantizer now
+takes the currency (`input_step`). The dashboard's
+`upcoming_total_amount_reporting` is put back on the reporting currency's
+grid, since a face-value fallback row now keeps its own fils. And the two
+rollup paths break ties on the currency code, so they agree on order when two
+buckets round to the same value.
+
 ## 841. A list of discount offers proves its currencies in one grouped read (closes a §831 follow-up)
 
 **Context.** §831 flags a vendor-wide offer whose currency none of its vendor's

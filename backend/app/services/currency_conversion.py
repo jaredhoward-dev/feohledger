@@ -779,6 +779,9 @@ def rollup_to_reporting_currency(
         )
         for cur, b in buckets.items()
     ]
+    # Ties break on the code, so the fold and the grouped reducer agree on
+    # order as well as on figures once two buckets round to the same value.
+    by_currency.sort(key=lambda e: e.currency or "")
     by_currency.sort(key=lambda e: e.reporting_amount, reverse=True)
 
     return ReportingRollup(
@@ -1086,6 +1089,9 @@ def rollup_from_grouped_rows(
         )
         for g in groups
     ]
+    # Ties break on the code, so the fold and the grouped reducer agree on
+    # order as well as on figures once two buckets round to the same value.
+    by_currency.sort(key=lambda e: e.currency or "")
     by_currency.sort(key=lambda e: e.reporting_amount, reverse=True)
     return ReportingRollup(
         reporting_currency=tgt,

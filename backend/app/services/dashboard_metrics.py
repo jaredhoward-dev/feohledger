@@ -24,7 +24,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import Date, and_, case, cast, exists, func, not_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,7 +59,7 @@ from app.services.open_ap_due import (
 from app.services.payment_adapters.base import PENDING_PAYMENT_STATUSES
 from app.services.touchless import touchless_counts_select
 from app.tenant import apply_entity_scope
-from app.utils.minor_units import input_places
+from app.utils.minor_units import input_places, input_step
 
 
 # Lightweight row shape the analytics service expects. Defined at module level
@@ -560,7 +560,11 @@ async def upcoming_payments(s: DashboardScope) -> dict:
     return {
         "upcoming_payments": upcoming,
         "upcoming_total_amount": total_amount,
-        "upcoming_total_amount_reporting": total_reporting,
+        # A face-value fallback row keeps its own currency's fils (§840), so
+        # the sum is put back on the reporting currency's grid.
+        "upcoming_total_amount_reporting": total_reporting.quantize(
+            input_step(s.reporting_currency), rounding=ROUND_HALF_UP
+        ),
         "upcoming_unconverted_count": unconverted_count,
     }
 
