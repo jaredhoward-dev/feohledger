@@ -222,6 +222,21 @@ on one "open invoice" statement and both answer through
 fallback. Guard: `tests/test_discount_offer_currency_proof.py` (the two reads
 agree case by case, and the page's statement count does not grow with it).
 
+**A run reads its offers' invoices in two statements (decisions §845).** The
+same three optimizer callers also load `discount_opportunities.OfferInvoiceFacts`
+once: each offer's settled invoice status (`settled_invoice_statuses`, the gate
+every accept path refuses on) and its net due date
+(`discount_auto_trigger.offer_due_dates`: the invoice's current payment
+schedule, else its own due date; `None` for an offer with no invoice). The
+single-offer forms, `settled_invoice_status` and `_resolve_due_date`, delegate
+to them, so the sweep and a run read one rule. `build_opportunity` takes both
+proofs as required arguments and issues no query of its own; asking the facts
+about an offer they were not loaded for raises rather than reading as "not
+settled". The invoice and vendor ids travel as single array parameters
+(`name_maps` too), so a run's statement count and bind count are the same for
+four offers as for four hundred. Guard:
+`tests/test_discount_offer_invoice_facts.py`.
+
 `services/cash_flow_plan.assemble_plan` honours the same flag: an
 `unconvertible` offer is never re-timed onto the plan's cash curve (the curve
 is in the reporting currency; its outlay is not) and is listed in

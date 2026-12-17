@@ -26,6 +26,7 @@ from app.services.assistant.tools.schemas import (
 )
 from app.services.discount_opportunities import (
     OfferCurrencyProof,
+    OfferInvoiceFacts,
     build_opportunity,
     name_maps,
 )
@@ -87,8 +88,11 @@ async def run_discount_optimization(
     )
     opportunities = []
     currency_proof = await OfferCurrencyProof.load(db, offers)
+    invoice_facts = await OfferInvoiceFacts.load(db, offers)
     for offer in offers:
-        opp = await build_opportunity(db, offer, today=today, currency_proof=currency_proof)
+        opp = build_opportunity(
+            offer, today=today, currency_proof=currency_proof, invoice_facts=invoice_facts
+        )
         if opp is not None:
             opportunities.append(opp)
 

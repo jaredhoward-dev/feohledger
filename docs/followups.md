@@ -2102,17 +2102,6 @@ the runbook, no acceptance record on signup).
       longer support (an audited system resolution naming the refresh), and
       apply it to both types. **Trigger:** operators reporting stale drift
       rows in the queue.
-- [ ] **(c) An optimizer run still reads per offer.**
-      `discount_opportunities.build_opportunity` proves every offer's currency
-      from one grouped read (§841), but still issues per-offer reads through
-      `discount_auto_trigger.settled_invoice_status` (one per offer with an
-      invoice) and `_resolve_due_date` (the offer's payment schedule or
-      invoice due date). An optimizer run, the dashboard's
-      `projected_savings` and the assistant's optimizer tool therefore cost
-      O(open offers) statements. **Durable fix:** batch both the way
-      `settled_invoice_statuses` already batches the first for the offers
-      page, and pass them in beside `currency_proof`. **Trigger:** an
-      optimizer run over a few hundred open offers.
 ## (a) Blocked on external credentials, accounts, or hardware
 
 Categories (a) and (b) are operator work, not engineering work. Both are

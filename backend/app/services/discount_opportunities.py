@@ -26,9 +26,9 @@ from app.models.payment import Payment
 from app.models.vendor import Vendor
 from app.services import discount_offers as offers_svc
 from app.services.discount_auto_trigger import (
-    _resolve_due_date,
     _tier_deadline,
-    settled_invoice_status,
+    offer_due_dates,
+    settled_invoice_statuses,
 )
 from app.services.discount_optimizer import OfferOpportunity
 from app.services.payment_runs import payable_currency_code
@@ -38,21 +38,31 @@ from app.utils.currency_code import iso_currency_or_none
 logger = logging.getLogger(__name__)
 
 
+def _uuid_array_any(ids: Iterable[uuid.UUID]):
+    """``= ANY(:ids)`` over ONE array parameter, not an expanding ``IN`` that
+    binds a parameter per id towards asyncpg's 32 767 ceiling (§841)."""
+    return any_(literal(sorted(ids), ARRAY(UUID(as_uuid=True))))
+
+
 async def name_maps(
     db: AsyncSession, offers: list[DiscountOffer]
 ) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, tuple[str, str | None]]]:
-    """Batch-resolve vendor names + invoice (number, vendor_name) for a page."""
+    """Batch-resolve vendor names + invoice (number, vendor_name) for a page
+    or an optimizer run. The ids travel as one array parameter each, as in
+    ``OfferCurrencyProof.load``: a run names every open offer (decisions §845)."""
     vendor_ids = {o.vendor_id for o in offers if o.vendor_id}
     invoice_ids = {o.invoice_id for o in offers if o.invoice_id}
     vmap: dict[uuid.UUID, str] = {}
     imap: dict[uuid.UUID, tuple[str, str | None]] = {}
     if vendor_ids:
-        rows = await db.execute(select(Vendor.id, Vendor.name).where(Vendor.id.in_(vendor_ids)))
+        rows = await db.execute(
+            select(Vendor.id, Vendor.name).where(Vendor.id == _uuid_array_any(vendor_ids))
+        )
         vmap = {vid: name for vid, name in rows.all()}
     if invoice_ids:
         rows = await db.execute(
             select(Invoice.id, Invoice.invoice_number, Invoice.vendor_name).where(
-                Invoice.id.in_(invoice_ids)
+                Invoice.id == _uuid_array_any(invoice_ids)
             )
         )
         imap = {iid: (num, vname) for iid, num, vname in rows.all()}
@@ -142,7 +152,7 @@ class OfferCurrencyProof:
         # bind per vendor until asyncpg's 32 767-parameter ceiling refuses it.
         rows = await db.execute(
             _open_invoice_currencies()
-            .where(Invoice.vendor_id == any_(literal(vendor_ids, ARRAY(UUID(as_uuid=True)))))
+            .where(Invoice.vendor_id == _uuid_array_any(vendor_ids))
             .distinct()
         )
         for vendor_id, entity_id, cur in rows.all():
@@ -163,18 +173,57 @@ class OfferCurrencyProof:
         return offer_currency_unproven(offer, self.open_currencies(offer))
 
 
-async def build_opportunity(
-    db: AsyncSession,
+class OfferInvoiceFacts:
+    """Each offer's invoice status and net due date, read for a whole list of
+    offers in two statements, so an optimizer run ranks N offers without a
+    query per offer (decisions §845).
+
+    Both come from the same rules the single-offer reads use, which delegate to
+    them: ``settled_invoice_statuses`` (the gate every accept path refuses on)
+    and ``offer_due_dates`` (the sweep's ``_resolve_due_date``: the invoice's
+    current schedule, else its own due date). Asking about an offer the facts
+    were not loaded for raises ``KeyError``: a silent ``None`` would read as
+    "not settled, no due date" and rank an offer nobody can take."""
+
+    def __init__(
+        self,
+        settled: dict[uuid.UUID, str | None],
+        due_dates: dict[uuid.UUID, date | None],
+    ) -> None:
+        self._settled = settled
+        self._due_dates = due_dates
+
+    @classmethod
+    async def load(cls, db: AsyncSession, offers: Iterable[DiscountOffer]) -> OfferInvoiceFacts:
+        offers = list(offers)
+        return cls(
+            await settled_invoice_statuses(db, offers),
+            await offer_due_dates(db, offers),
+        )
+
+    def settled_status(self, offer: DiscountOffer) -> str | None:
+        """``settled_invoice_status(db, offer)``, from the grouped read."""
+        return self._settled[offer.id]
+
+    def due_date(self, offer: DiscountOffer) -> date | None:
+        """``_resolve_due_date(db, offer)``, from the grouped read."""
+        return self._due_dates[offer.id]
+
+
+def build_opportunity(
     offer: DiscountOffer,
     *,
     today: date,
     currency_proof: OfferCurrencyProof,
+    invoice_facts: OfferInvoiceFacts,
 ) -> OfferOpportunity | None:
     """Turn an open offer into a ranked optimizer opportunity (best tier today).
 
-    ``currency_proof`` is loaded once by the caller over every offer it is
-    about to rank (``OfferCurrencyProof.load``), and is required: an optional
-    one would let a new caller fall back to a query per offer (decisions §841).
+    ``currency_proof`` and ``invoice_facts`` are loaded once by the caller over
+    every offer it is about to rank (``OfferCurrencyProof.load``,
+    ``OfferInvoiceFacts.load``), and are required: an optional one would let a
+    new caller fall back to a query per offer (decisions §841, §845). With both
+    in hand it reads nothing itself, so it takes no session.
 
     Returns ``None`` when no tier is still achievable, or the offer's invoice is
     already paid / done. Reuses the sweep's
@@ -192,7 +241,7 @@ async def build_opportunity(
     # not an opportunity: ranking it inflated `/optimize`'s totals, the
     # dashboard's `projected_savings` and the copilot's plan by savings nobody
     # can realize — the same gate every accept path refuses on.
-    if await settled_invoice_status(db, offer) is not None:
+    if invoice_facts.settled_status(offer) is not None:
         return None
     pay_by = _tier_deadline(offer, tier, today)
     # `pay_by` is deliberately NOT the last fallback. It used to be, and it made
@@ -202,7 +251,7 @@ async def build_opportunity(
     # positive `net_benefit`, so the offer was permanently unrecommendable.
     # `None` means "no horizon"; the optimizer reports it as unrankable rather
     # than ranking it at zero.
-    due_date = await _resolve_due_date(db, offer) or offer.valid_until
+    due_date = invoice_facts.due_date(offer) or offer.valid_until
     return OfferOpportunity(
         offer_id=str(offer.id),
         invoice_id=str(offer.invoice_id) if offer.invoice_id else None,

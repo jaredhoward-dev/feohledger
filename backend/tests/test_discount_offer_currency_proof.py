@@ -276,10 +276,9 @@ async def test_the_offers_page_costs_the_same_statements_at_any_size(realdb):
 
 
 async def test_an_optimizer_run_and_the_dashboard_each_read_currencies_once(realdb):
-    """`build_opportunity` still reads per offer for other reasons (its
-    invoice's status, its due date), so the whole count is not pinned here:
-    the currency proof's own share is, at exactly one statement for ROWS
-    offers."""
+    """The currency proof's own share of a run, at exactly one statement for
+    ROWS offers. The run's whole count, with its invoice status and due-date
+    reads, is pinned by `test_discount_offer_invoice_facts.py` (§845)."""
     await _seed_vendor_wide_offers(realdb)
     async with realdb.client(key=TENANT, role="cfo") as c:
         with QueryCounter() as optimize:
