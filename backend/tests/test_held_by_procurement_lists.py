@@ -28,7 +28,6 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models.entity import Entity
-from app.models.invoice import InvoiceStatus
 from app.models.expense import (
     Expense,
     ExpensePreapproval,
@@ -36,6 +35,7 @@ from app.models.expense import (
     ExpenseReportStatus,
     PreapprovalStatus,
 )
+from app.models.invoice import InvoiceStatus
 from app.models.procurement import (
     IntakeRequest,
     IntakeStatus,
