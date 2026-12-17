@@ -27,6 +27,7 @@ from app.services.assistant.tools.schemas import (
     ForecastResult,
 )
 from app.utils.dates import utc_today
+from app.utils.minor_units import input_step
 
 _HORIZON_DAYS = {"7d": 7, "14d": 14, "30d": 30, "60d": 60, "90d": 90}
 _HORIZON_LABELS = {
@@ -60,7 +61,12 @@ async def get_payment_forecast(
         reporting_currency=currency,
     )
 
-    buckets = bucket_outflows(outflow_rows, granularity=params.granularity, today=today)
+    # Bucketed and totalled on the reporting currency's own grid, so a KWD
+    # forecast keeps its fils (decisions §825, §837).
+    step = input_step(currency)
+    buckets = bucket_outflows(
+        outflow_rows, granularity=params.granularity, today=today, currency=currency
+    )
 
     out_buckets: list[ForecastBucket] = []
     total = overdue = Decimal("0")
@@ -85,8 +91,8 @@ async def get_payment_forecast(
         currency=currency,
         horizon_label=_HORIZON_LABELS[params.horizon],
         buckets=out_buckets,
-        total=total.quantize(Decimal("0.01")),
-        overdue=overdue.quantize(Decimal("0.01")),
+        total=total.quantize(step),
+        overdue=overdue.quantize(step),
         overdue_count=overdue_count,
         unconverted_count=unconverted,
     )

@@ -1048,7 +1048,11 @@ async def _actual_outflows(
             {"due_date": completed_at.date(), "amount": Decimal(str(amount)), "committed": True}
         )
 
-    buckets = bucket_outflows(actual_rows, granularity=granularity, today=plan_date)
+    # The plan's own currency, so the actual side rounds on the grid the
+    # planned side was frozen on (decisions §837).
+    buckets = bucket_outflows(
+        actual_rows, granularity=granularity, today=plan_date, currency=reporting_currency
+    )
     by_period = {b["period"]: Decimal(str(b["scheduled_amount"])) for b in buckets}
     return by_period, undated_count, unconvertible
 
