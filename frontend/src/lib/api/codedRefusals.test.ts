@@ -2244,6 +2244,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				'open_expense_preapprovals',
 				'open_requisitions',
 				'open_vendor_changes',
+				'open_vendor_reviews',
 				'recurring_templates',
 				'open_intake_requests'
 			]);
@@ -2256,6 +2257,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				`/expenses?tab=preapprovals&held_by=${uid}`,
 				`/requisitions?held_by=${uid}`,
 				`/vendors/change-requests?held_by=${uid}`,
+				`/vendors/screening?held_by=${uid}`,
 				`/recurring?held_by=${uid}`,
 				`/intake?held_by=${uid}`
 			]);

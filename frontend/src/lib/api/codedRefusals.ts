@@ -417,6 +417,7 @@ const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
 	open_requisitions: 'refusal.openRecords.openRequisitions',
 	open_vendor_changes: 'refusal.openRecords.openVendorChanges',
 	open_vendor_reviews: 'refusal.openRecords.openVendorReviews',
+	open_portal_logins: 'refusal.openRecords.openPortalLogins',
 	recurring_templates: 'refusal.openRecords.recurringTemplates',
 	open_intake_requests: 'refusal.openRecords.openIntakeRequests'
 };
@@ -463,6 +464,11 @@ const OPEN_RECORD_LISTS: Partial<
 	open_vendor_changes: {
 		path: '/vendors/change-requests',
 		label: 'refusal.openRecords.showVendorChanges'
+	},
+	// Every flagged vendor counted is in the screening review queue (§835).
+	open_vendor_reviews: {
+		path: '/vendors/screening',
+		label: 'refusal.openRecords.showVendorReviews'
 	},
 	recurring_templates: { path: '/recurring', label: 'refusal.openRecords.showRecurringTemplates' },
 	open_intake_requests: { path: '/intake', label: 'refusal.openRecords.showIntakeRequests' }

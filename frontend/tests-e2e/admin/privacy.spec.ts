@@ -313,6 +313,8 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 									open_expense_preapprovals: 2,
 									open_requisitions: 1,
 									open_vendor_changes: 1,
+									open_vendor_reviews: 1,
+									open_portal_logins: 1,
 									open_intake_requests: 1
 								}
 							}
@@ -522,6 +524,54 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 			await expect(page).not.toHaveURL(/held_by=/);
 			await expect(page).toHaveURL(new RegExp(`tab=${tab}`));
 		}
+	});
+
+	test('links sanctions reviews to the screening queue and states portal logins (decisions §835)', async ({
+		page
+	}) => {
+		const note = page.locator('tbody tr', { hasText: SUBJECT }).getByTestId('erasure-deferred');
+		// A portal login has no workspace-wide list: counted and stated, no link.
+		await expect(note).toContainText('1 working supplier-portal login they set up');
+		await expect(note.getByTestId('erasure-deferred-show-open_portal_logins')).toHaveCount(0);
+		const link = note.getByTestId('erasure-deferred-show-open_vendor_reviews');
+		await expect(link).toHaveText('Show these sanctions reviews');
+		await expect(link).toHaveAttribute('href', `/vendors/screening?held_by=${SUBJECT}`);
+
+		// Followed, the queue AND the cards above it ask for that person's
+		// vendors (none: the subject is not a person in this workspace); the
+		// chip clears the filter from both and from the URL.
+		const narrowed = (path: string) =>
+			page.waitForResponse(
+				(r) =>
+					new URL(r.url()).pathname === path &&
+					new URL(r.url()).searchParams.get('held_by') === SUBJECT
+			);
+		const queue = narrowed('/api/vendors/screening/review-queue');
+		const counts = narrowed('/api/vendors/counts');
+		await link.click();
+		await expect(page).toHaveURL(/\/vendors\/screening/);
+		await expect(page).toHaveURL(new RegExp(`held_by=${SUBJECT}`));
+		const listed = await queue;
+		expect(listed.status()).toBe(200);
+		expect(((await listed.json()) as { items: unknown[] }).items).toEqual([]);
+		const tallied = await counts;
+		expect(tallied.status()).toBe(200);
+		expect(((await tallied.json()) as { total: number }).total).toBe(0);
+		await expect(page.getByText('No sanctions review rests on this person.')).toBeVisible();
+		const chip = page.getByTestId('held-by-filter');
+		await expect(chip).toHaveText(/Holding a person's removal/);
+
+		const unfiltered = (path: string) =>
+			page.waitForResponse(
+				(r) => new URL(r.url()).pathname === path && !new URL(r.url()).searchParams.has('held_by')
+			);
+		const queueAgain = unfiltered('/api/vendors/screening/review-queue');
+		const countsAgain = unfiltered('/api/vendors/counts');
+		await chip.click();
+		expect((await queueAgain).status()).toBe(200);
+		expect((await countsAgain).status()).toBe(200);
+		await expect(page.getByTestId('held-by-filter')).toHaveCount(0);
+		await expect(page).not.toHaveURL(/held_by=/);
 	});
 
 	test('Try again opens the erasure for that account id; the id can be copied', async ({

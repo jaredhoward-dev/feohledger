@@ -32,6 +32,7 @@
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import RowLink from '#lib/components/ui/RowLink.svelte';
@@ -125,6 +126,10 @@
 	// URL-backed (`?search=`) like the `/vendors` list, so a reload or a shared
 	// link reproduces the queue the reviewer was looking at.
 	let search = $state(urlStore.url.searchParams.get('search') ?? '');
+	// `?held_by=<user id>`: the flagged vendors whose review or payment block
+	// holds that person's delete or erasure (a refused removal's "show these"
+	// link, decisions §835). The queue and the cards above it both narrow.
+	let heldBy = $state(urlStore.url.searchParams.get('held_by') ?? '');
 	// The term the newest ISSUED request carried, so the debounce effect's first
 	// run (mount) doesn't fire a duplicate load behind the initial fetch.
 	let appliedSearch = $state('');
@@ -203,6 +208,9 @@
 	]);
 
 	$effect(() => {
+		// Declared here: both loads read it untracked, and clearing the chip
+		// re-reads the queue and its tallies together.
+		heldBy;
 		loadQueue();
 		loadCounts();
 	});
@@ -261,7 +269,8 @@
 	async function loadCounts() {
 		const token = countsSequence.start();
 		try {
-			const counts = await getVendorCounts();
+			const held = untrack(() => heldBy);
+			const counts = await getVendorCounts(held ? { held_by: held } : undefined);
 			if (!countsSequence.canCommit(token)) return;
 			blockedTotal = counts.payments_blocked;
 			// `by_screening_status` omits a bucket with no rows, so a missing key
@@ -290,6 +299,7 @@
 		// read here would make the mount effect depend on `search` and fire an
 		// un-debounced request on every keystroke (issue #168).
 		const term = untrack(() => search).trim();
+		const held = untrack(() => heldBy);
 		appliedSearch = term;
 		if (!opts.append) syncUrl(term);
 		if (opts.append) loadingMore = true;
@@ -299,7 +309,8 @@
 			const queue = await getScreeningReviewQueue({
 				page: targetPage,
 				page_size: PAGE_SIZE,
-				search: term || undefined
+				search: term || undefined,
+				held_by: held || undefined
 			});
 			// Superseded by a newer refresh, or by a local block/re-screen.
 			if (!fetchSequence.canCommit(token)) return;
@@ -348,6 +359,8 @@
 			const url = new URL(urlStore.url.href);
 			if (term) url.searchParams.set('search', term);
 			else url.searchParams.delete('search');
+			if (heldBy) url.searchParams.set('held_by', heldBy);
+			else url.searchParams.delete('held_by');
 			if (url.search !== urlStore.url.search) replaceState(`${url.pathname}${url.search}`, {});
 		});
 	}
@@ -621,6 +634,13 @@
 			placeholder={m('vendors.screening.queue.search.placeholder')}
 			ariaLabel={m('vendors.screening.queue.search.aria')}
 		/>
+		{#if heldBy}
+			<RemovableFilterChip
+				label={m('vendors.screening.queue.filter.heldBy')}
+				onclear={() => (heldBy = '')}
+				testId="held-by-filter"
+			/>
+		{/if}
 	</div>
 
 	{#if loadError}
@@ -641,7 +661,7 @@
 		{loading}
 		filtered={!!search.trim()}
 		emptyFiltered={m('vendors.screening.queue.empty.filtered')}
-		empty={m('vendors.screening.queue.empty.clean')}
+		empty={m(heldBy ? 'vendors.screening.queue.empty.heldBy' : 'vendors.screening.queue.empty.clean')}
 	>
 		{#snippet body()}
 			{#each items as it (it.vendor_id)}

@@ -122,9 +122,13 @@ KIND_OPEN_REQUISITIONS = "open_requisitions"
 #: Vendor bank or tax changes awaiting a second person that they staged
 #: (themselves, or through a portal login they provisioned).
 KIND_OPEN_VENDOR_CHANGES = "open_vendor_changes"
-#: Sanctions reviews awaiting a second person, and working supplier-portal
-#: logins they provisioned.
+#: Sanctions reviews awaiting a second person, and blocked vendors whose match
+#: they adjudicated. The name predates two splits (``docs/decisions.md`` §827,
+#: §835): a deferred erasure stored before them may hold bank changes or
+#: portal logins inside this count.
 KIND_OPEN_VENDOR_REVIEWS = "open_vendor_reviews"
+#: Working supplier-portal logins they provisioned.
+KIND_OPEN_PORTAL_LOGINS = "open_portal_logins"
 #: Recurring invoice templates they created or materially edited that can
 #: still generate an invoice (not ended).
 KIND_RECURRING_TEMPLATES = "recurring_templates"
@@ -144,6 +148,7 @@ KINDS: tuple[str, ...] = (
     KIND_OPEN_REQUISITIONS,
     KIND_OPEN_VENDOR_CHANGES,
     KIND_OPEN_VENDOR_REVIEWS,
+    KIND_OPEN_PORTAL_LOGINS,
     KIND_RECURRING_TEMPLATES,
     KIND_OPEN_INTAKE_REQUESTS,
 )
@@ -666,9 +671,11 @@ async def _vendor_changes(session: AsyncSession, tally: _Tally) -> None:
 async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
     """Vendor decisions that take a second person, other than a staged change
     (:func:`_vendor_changes`): a sanctions screen awaiting adjudication on a
-    vendor they onboarded or whose bank details they put in place, a blocked
-    vendor whose match they adjudicated, and a working supplier-portal login
-    they provisioned."""
+    vendor they onboarded or whose bank details they put in place, and a
+    blocked vendor whose match they adjudicated. One row per vendor, all of
+    them in the screening review queue, so
+    ``GET /api/vendors/screening/review-queue`` can list them
+    (``docs/decisions.md`` §835)."""
     from app.models.vendor import Vendor
     from app.services.sanctions_adjudication import (
         ADJUDICABLE_SCREENING_STATUSES,
@@ -686,23 +693,6 @@ async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
         .scalars()
         .all()
     )
-    # A working supplier-portal login the person provisioned (invited, or
-    # reset the password of): every bank or tax change it stages from now on
-    # carries their id as the one who may not approve it
-    # (`requester_provisioned_by_user_id`). Ended in one act by anyone else:
-    # deactivate the login, or reset its password, which re-stamps it.
-    from app.models.vendor_user import VendorUser
-
-    for provisioner in (
-        await session.execute(
-            select(VendorUser.provisioned_by_user_id).where(
-                VendorUser.is_active.is_(True),
-                VendorUser.provisioned_by_user_id.in_(list(tally.ids.values())),
-            )
-        )
-    ).scalars():
-        tally.add(provisioner, KIND_OPEN_VENDOR_REVIEWS)
-
     contexts = await load_contexts(session, flagged)
     for vendor in flagged:
         # Awaiting adjudication: no false-positive stamp covers the stored
@@ -716,10 +706,32 @@ async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
         )
         for person in tally.ids.values():
             if person in barred:
-                tally.add(person, KIND_OPEN_VENDOR_REVIEWS)
+                tally.add(person, KIND_OPEN_VENDOR_REVIEWS, record=vendor.id)
             elif vendor.payments_blocked and await unblock_refusal(session, vendor, person):
-                tally.add(person, KIND_OPEN_VENDOR_REVIEWS)
+                tally.add(person, KIND_OPEN_VENDOR_REVIEWS, record=vendor.id)
     session.expunge_all()
+
+
+async def _portal_logins(session: AsyncSession, tally: _Tally) -> None:
+    """A working supplier-portal login the person provisioned (invited, or
+    reset the password of): every bank or tax change it stages from now on
+    carries their id as the one who may not approve it
+    (``requester_provisioned_by_user_id``). Ended in one act by anyone else:
+    deactivate the login, or reset its password, which re-stamps it.
+
+    A kind of its own (``docs/decisions.md`` §835), stated by count: portal
+    logins are managed per vendor and have no workspace-wide list."""
+    from app.models.vendor_user import VendorUser
+
+    for provisioner in (
+        await session.execute(
+            select(VendorUser.provisioned_by_user_id).where(
+                VendorUser.is_active.is_(True),
+                VendorUser.provisioned_by_user_id.in_(list(tally.ids.values())),
+            )
+        )
+    ).scalars():
+        tally.add(provisioner, KIND_OPEN_PORTAL_LOGINS)
 
 
 async def open_records(
@@ -745,6 +757,7 @@ async def open_records(
         await _requisitions(session, tally)
         await _vendor_changes(session, tally)
         await _vendor_reviews(session, tally)
+        await _portal_logins(session, tally)
         await _recurring_templates(session, tally)
         await _intake_requests(session, tally)
     return tally.result()
@@ -757,8 +770,9 @@ async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
 
 #: The kinds a list page can show for one person, and the pass that counts
 #: each: :func:`open_record_ids` runs only that pass (``docs/decisions.md``
-#: §819, §820, §827, §835). A kind not here is stated by count, not listed: each of those
-#: mixes two or three kinds of row under one count, so no single list shows it.
+#: §819, §820, §827, §835). A kind not here is stated by count, not listed:
+#: ``open_approvals`` mixes invoices and workflow steps under one count, and
+#: receiving and portal logins have no list of their own.
 LISTABLE_KINDS = {
     KIND_OPEN_INVOICES: _invoices,
     KIND_OPEN_EXCEPTIONS: _exceptions,
@@ -768,6 +782,7 @@ LISTABLE_KINDS = {
     KIND_OPEN_EXPENSE_PREAPPROVALS: _expense_preapprovals,
     KIND_OPEN_REQUISITIONS: _requisitions,
     KIND_OPEN_VENDOR_CHANGES: _vendor_changes,
+    KIND_OPEN_VENDOR_REVIEWS: _vendor_reviews,
     KIND_RECURRING_TEMPLATES: _recurring_templates,
     KIND_OPEN_INTAKE_REQUESTS: _intake_requests,
 }

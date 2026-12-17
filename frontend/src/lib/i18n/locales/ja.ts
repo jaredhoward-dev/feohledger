@@ -1604,6 +1604,8 @@ export const messages = {
 	'vendors.screening.queue.col.lastScreened': '最終スクリーニング',
 	'vendors.screening.queue.empty.errored': '審査キューを読み込めませんでした。',
 	'vendors.screening.queue.empty.filtered': '検索条件に一致する取引先はありません。',
+	'vendors.screening.queue.empty.heldBy': 'このユーザーに関わる制裁審査はありません。',
+	'vendors.screening.queue.filter.heldBy': 'ユーザー削除を保留中',
 	'vendors.screening.queue.empty.clean': 'スクリーニング審査待ちの取引先はありません。🎉',
 	'vendors.screening.queue.row.open': '{vendor} のスクリーニングを審査',
 	'vendors.screening.queue.row.review': '審査',

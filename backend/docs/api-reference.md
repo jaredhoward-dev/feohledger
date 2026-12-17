@@ -347,7 +347,7 @@ See [`access-reviews.md`](access-reviews.md).
 
 | Method   | Path                            | Roles | Description |
 |----------|---------------------------------|-------|-------------|
-| `GET`    | `/api/vendors`                  | admin/manager/cfo | List (paginated, filterable by `status`, `source`, `search`) |
+| `GET`    | `/api/vendors`                  | admin/manager/cfo | List (paginated, filterable by `status`, `source`, `search`) `?held_by=<user id>`: only the flagged vendors whose sanctions review or payment block holds that person's delete or erasure (`open_vendor_reviews`; `user.manage` only, else 403 `role_not_permitted`; every entity; decisions §835). `GET /api/vendors/ids` takes it too. |
 | `GET`    | `/api/vendors/{id}`             | admin/manager/cfo | Get one |
 | `POST`   | `/api/vendors`                  | admin/manager | Create — auto-marked `active` and `verified_by` set |
 | `PATCH`  | `/api/vendors/{id}`             | admin/manager | Update |
@@ -355,7 +355,7 @@ See [`access-reviews.md`](access-reviews.md).
 | `POST`   | `/api/vendors/{id}/verify`      | admin/manager | Promote `unverified` → `active` |
 | `POST`   | `/api/vendors/{id}/reject`      | admin/manager | Mark `rejected` |
 | `POST`   | `/api/vendors/sync-erp`         | admin/manager | Pull vendors from connected ERP |
-| `GET`    | `/api/vendors/counts`           | admin/manager/cfo | Per-status tallies for the list filter chips — `{total, by_status}` via a server-side GROUP BY, so the red "Unverified" attention badge can't undercount past page 1. Honours the list's population filters (`search`, `source`) through the SAME `_vendor_list_filters` builder as `GET /api/vendors` and `/ids` — **not** `status` (the dimension being tallied). Entity-scoped. Mirrors `/api/invoices/counts`. |
+| `GET`    | `/api/vendors/counts`           | admin/manager/cfo | Per-status tallies for the list filter chips — `{total, by_status}` via a server-side GROUP BY, so the red "Unverified" attention badge can't undercount past page 1. Honours the list's population filters (`search`, `source`) through the SAME `_vendor_list_filters` builder as `GET /api/vendors` and `/ids` — **not** `status` (the dimension being tallied). Entity-scoped. Mirrors `/api/invoices/counts`. `?held_by=<user id>` narrows every tally to those vendors, as on the list (decisions §835). |
 | `GET`    | `/api/vendors/change-requests/counts`  | admin/manager | Whole-set tallies for the dual-control queue (`{total, pending, by_status}`); counts only, PII-free — drives the nav badge. Takes the list's `held_by` and counts that narrowed set. Gated **exactly** like the queue list (decisions §48): it previously admitted `cfo`, who cannot read the queue, so the size of the staged-bank-change review set was visible to a role excluded from it |
 | `GET`    | `/api/vendors/change-requests`  | admin/manager | Pending supplier change-request queue (`?status=`); proposed value masked. `?held_by=<user id>`: exactly the pending changes that person staged (themselves, or through a portal login they provisioned), which hold their delete or erasure as `open_vendor_changes` (`user.manage` only, else 403; this workspace only; decisions §827) |
 | `GET`    | `/api/vendors/{id}/change-requests` | admin/manager | One vendor's change requests; value revealed (same gate as the queue — not CFO) |

@@ -1407,7 +1407,8 @@ async def test_a_payment_run_holds_its_creator_until_it_is_finished(realdb, pat,
 
 async def test_a_working_portal_login_holds_whoever_provisioned_it(realdb, pat):
     """Every bank change the login stages carries its provisioner as the one
-    who may not approve it. Switching the login off ends the hold."""
+    who may not approve it. Switching the login off ends the hold. A kind of
+    its own, apart from the sanctions reviews (decisions §835)."""
     from app.models.vendor_user import VendorUser
 
     uid = pat["user_id"]
@@ -1427,7 +1428,17 @@ async def test_a_working_portal_login_holds_whoever_provisioned_it(realdb, pat):
         s.add(login)
         await s.commit()
         login_id = login.id
-    assert await _holds(realdb, uid) == {"open_vendor_reviews": 1}
+    assert await _holds(realdb, uid) == {"open_portal_logins": 1}
+    await _onboarded_flagged_vendor(realdb, uid)
+    assert await _holds(realdb, uid) == {"open_vendor_reviews": 1, "open_portal_logins": 1}
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            update(Vendor)
+            .where(Vendor.onboarded_by_user_id == uid)
+            .values(screening_status="clear")
+        )
+        await s.commit()
+    assert await _holds(realdb, uid) == {"open_portal_logins": 1}
     async with realdb.sessionmaker("a")() as s:
         await s.execute(update(VendorUser).where(VendorUser.id == login_id).values(is_active=False))
         await s.commit()

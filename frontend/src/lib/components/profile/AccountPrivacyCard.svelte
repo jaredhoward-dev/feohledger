@@ -56,6 +56,7 @@
 		open_requisitions: 'workspaces.account.blocker.openRequisitions',
 		open_vendor_changes: 'workspaces.account.blocker.openVendorChanges',
 		open_vendor_reviews: 'workspaces.account.blocker.openVendorReviews',
+		open_portal_logins: 'workspaces.account.blocker.openPortalLogins',
 		// Standing references on a live row (decisions §767).
 		recurring_templates: 'workspaces.account.blocker.recurringTemplates',
 		open_intake_requests: 'workspaces.account.blocker.openIntakeRequests'

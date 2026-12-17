@@ -5,7 +5,9 @@ after §819's four: open requisitions (``/requisitions``), open intake requests
 (``/workflows``); and the pending vendor changes §827 split out of
 ``open_vendor_reviews`` (``/vendors/change-requests``); and the submitted
 expense reports and pending pre-approval requests §835 gave a kind each
-(``/expenses?tab=reports``, ``/expenses?tab=preapprovals``).
+(``/expenses?tab=reports``, ``/expenses?tab=preapprovals``), with the
+sanctions reviews it left alone in ``open_vendor_reviews``
+(``/vendors/screening``).
 
 Per kind, the list (and its summary, where the page has one) shows exactly the
 records the refusal counted: ``segregation_holds.open_record_ids`` runs the
@@ -222,6 +224,21 @@ async def _preapproval_row(realdb, key, uid, is_open):
         return row.id
 
 
+async def _flagged_vendor_row(realdb, key, uid, is_open):
+    """A vendor ``uid`` onboarded whose screen awaits adjudication; cleared
+    once it is closed."""
+    async with realdb.sessionmaker(key)() as s:
+        row = Vendor(
+            name=f"Flagged {uuid.uuid4().hex[:6]}",
+            organization_id=realdb.info(key).org_id,
+            onboarded_by_user_id=uid,
+            screening_status="review" if is_open else "clear",
+        )
+        s.add(row)
+        await s.commit()
+        return row.id
+
+
 @pytest.mark.parametrize(
     ("kind", "makers", "routes"),
     [
@@ -247,6 +264,11 @@ async def _preapproval_row(realdb, key, uid, is_open):
             ("/api/expense-reports",),
         ),
         ("open_expense_preapprovals", (_preapproval_row,), ("/api/expense-preapprovals",)),
+        (
+            "open_vendor_reviews",
+            (_flagged_vendor_row,),
+            ("/api/vendors", "/api/vendors/counts"),
+        ),
     ],
 )
 async def test_each_newly_listable_kind_lists_exactly_the_records_its_count_counted(
@@ -287,6 +309,67 @@ async def test_each_newly_listable_kind_lists_exactly_the_records_its_count_coun
                     assert body["total"] == len(held), route
     async with realdb.client(key="a", role="ap_manager") as c:
         for route in routes:
+            answer = await c.get(route, params={"held_by": str(uid)})
+            assert answer.status_code == 403, (route, answer.text)
+
+
+async def test_the_screening_queue_and_its_tallies_narrow_to_the_reviews_counted(realdb, pat):
+    """``/vendors/screening`` reads the review queue and ``/api/vendors/counts``
+    (decisions §835): with ``held_by`` both describe exactly the flagged
+    vendors the refusal counted, as does the vendor list's select-all set. A
+    portal login the person provisioned is a kind of its own and lists no
+    vendor here."""
+    from app.models.vendor_user import VendorUser
+
+    uid = pat["user_id"]
+    held = {await _flagged_vendor_row(realdb, "a", uid, True) for _ in range(2)}
+    await _flagged_vendor_row(realdb, "a", uid, False)
+    someone_elses = await _flagged_vendor_row(realdb, "a", uuid.uuid4(), True)
+    await _flagged_vendor_row(realdb, "b", uid, True)
+    org_id = realdb.info("a").org_id
+    async with realdb.sessionmaker("a")() as s:
+        s.add(
+            VendorUser(
+                vendor_id=someone_elses,
+                organization_id=org_id,
+                email=f"ap-{uuid.uuid4().hex[:8]}@supplier.test",
+                full_name="Supplier Clerk",
+                is_active=True,
+                provisioned_by_user_id=uid,
+            )
+        )
+        await s.commit()
+
+    assert await _holds(realdb, uid) == {"open_vendor_reviews": 2, "open_portal_logins": 1}
+    db_name = realdb.info("a").db_name
+    assert await segregation_holds.open_record_ids(db_name, uid, "open_vendor_reviews") == held
+
+    params = {"held_by": str(uid), "page_size": 100}
+    async with realdb.client(key="a", role="admin") as c:
+        queue = await c.get("/api/vendors/screening/review-queue", params=params)
+        assert queue.status_code == 200, queue.text
+        assert {uuid.UUID(i["vendor_id"]) for i in queue.json()["items"]} == held
+        assert queue.json()["total"] == 2
+
+        counts = await c.get("/api/vendors/counts", params=params)
+        assert counts.status_code == 200, counts.text
+        assert counts.json()["total"] == 2
+        assert counts.json()["by_screening_status"] == {"review": 2}
+
+        ids = await c.get("/api/vendors/ids", params=params)
+        assert ids.status_code == 200, ids.text
+        assert {uuid.UUID(i) for i in ids.json()["ids"]} == held
+
+        # Unnarrowed, the queue still shows everyone's flagged vendors.
+        everyone = await c.get("/api/vendors/screening/review-queue", params={"page_size": 100})
+        listed = {uuid.UUID(i["vendor_id"]) for i in everyone.json()["items"]}
+        assert held | {someone_elses} <= listed
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for route in (
+            "/api/vendors/screening/review-queue",
+            "/api/vendors/counts",
+            "/api/vendors/ids",
+        ):
             answer = await c.get(route, params={"held_by": str(uid)})
             assert answer.status_code == 403, (route, answer.text)
 

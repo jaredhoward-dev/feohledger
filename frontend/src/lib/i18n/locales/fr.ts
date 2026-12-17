@@ -1623,6 +1623,8 @@ export const messages = {
 	'vendors.screening.queue.col.lastScreened': 'Dernière vérification',
 	'vendors.screening.queue.empty.errored': 'Impossible de charger la file d’examen.',
 	'vendors.screening.queue.empty.filtered': 'Aucun fournisseur ne correspond à votre recherche.',
+	'vendors.screening.queue.empty.heldBy': 'Aucun examen de sanctions ne dépend de cette personne.',
+	'vendors.screening.queue.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'vendors.screening.queue.empty.clean':
 		'Aucun fournisseur n’attend d’examen de vérification. 🎉',
 	'vendors.screening.queue.row.open': 'Examiner la vérification de {vendor}',

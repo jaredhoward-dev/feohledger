@@ -1622,6 +1622,8 @@ export const messages = {
 	'vendors.screening.queue.col.lastScreened': 'Zuletzt geprüft',
 	'vendors.screening.queue.empty.errored': 'Die Prüfwarteschlange konnte nicht geladen werden.',
 	'vendors.screening.queue.empty.filtered': 'Keine Lieferanten entsprechen Ihrer Suche.',
+	'vendors.screening.queue.empty.heldBy': 'Keine Sanktionsprüfung hängt an dieser Person.',
+	'vendors.screening.queue.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'vendors.screening.queue.empty.clean':
 		'Keine Lieferanten warten auf eine Screening-Prüfung. 🎉',
 	'vendors.screening.queue.row.open': 'Screening für {vendor} prüfen',

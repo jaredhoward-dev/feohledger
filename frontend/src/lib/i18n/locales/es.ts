@@ -1620,6 +1620,8 @@ export const messages = {
 	'vendors.screening.queue.col.lastScreened': 'Última verificación',
 	'vendors.screening.queue.empty.errored': 'No se pudo cargar la cola de revisión.',
 	'vendors.screening.queue.empty.filtered': 'Ningún proveedor coincide con su búsqueda.',
+	'vendors.screening.queue.empty.heldBy': 'Ninguna revisión de sanciones depende de esta persona.',
+	'vendors.screening.queue.filter.heldBy': 'Retienen la eliminación de una persona',
 	'vendors.screening.queue.empty.clean':
 		'Ningún proveedor está pendiente de revisión de verificación. 🎉',
 	'vendors.screening.queue.row.open': 'Revisar la verificación de {vendor}',

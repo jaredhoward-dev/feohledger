@@ -27,6 +27,7 @@ export const OPEN_RECORD_KINDS = [
 	'open_requisitions',
 	'open_vendor_changes',
 	'open_vendor_reviews',
+	'open_portal_logins',
 	'recurring_templates',
 	'open_intake_requests'
 ] as const;

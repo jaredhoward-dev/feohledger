@@ -567,8 +567,12 @@ def _vendor_list_filters(
     search: str | None,
     status_filter: str | None,
     source: str | None,
+    only_ids: set[uuid.UUID] | None = None,
 ):
     """Apply the vendor-list search / status / source filters to ``query``.
+
+    ``only_ids`` narrows to a resolved set of vendors (``held_by``,
+    ``api/held_by``, decisions §835); an empty set matches nothing.
 
     Shared by ``GET /api/vendors``, ``GET /api/vendors/ids`` and
     ``GET /api/vendors/counts`` so the
@@ -588,7 +592,21 @@ def _vendor_list_filters(
         query = query.where(Vendor.status.in_(statuses))
     if source:
         query = query.where(Vendor.source == source)
+    if only_ids is not None:
+        query = query.where(Vendor.id.in_(only_ids))
     return query
+
+
+async def _vendor_held_by_ids(
+    held_by: uuid.UUID | None, user: User, org: Organization
+) -> set[uuid.UUID] | None:
+    """``?held_by=<user id>``: the vendors whose sanctions review or payment
+    block holds that person's delete or erasure (``api/held_by``, decisions
+    §835). ``user.manage`` only."""
+    from app.api.held_by import held_by_ids
+    from app.services.segregation_holds import KIND_OPEN_VENDOR_REVIEWS
+
+    return await held_by_ids(held_by, KIND_OPEN_VENDOR_REVIEWS, user, org)
 
 
 @router.get("")
@@ -598,16 +616,24 @@ async def list_vendors(
     status_filter: str | None = Query(None, alias="status"),
     source: str | None = None,
     vendor_id: uuid.UUID | None = Query(None, alias="id"),
+    held_by: uuid.UUID | None = None,
     sort: SortParams = Depends(sort_params),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(_VENDOR_READ),
+    org: Organization = Depends(get_tenant),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
+    from app.api.held_by import held_by_entity_scope
+
+    # `held_by` lists every vendor the refusal counted, whichever entity the
+    # switcher shows (decisions §819, §835).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     query = _vendor_list_filters(
         apply_entity_scope(select(Vendor), Vendor, entity_id),
         search=search,
         status_filter=status_filter,
         source=source,
+        only_ids=await _vendor_held_by_ids(held_by, user, org),
     )
     # `?id=` narrows the SAME filtered, entity-scoped set to one row: the
     # /vendors page re-reads a row this way after a single-row Verify / Reject,
@@ -685,19 +711,25 @@ async def list_vendor_ids(
     search: str | None = None,
     status_filter: str | None = Query(None, alias="status"),
     source: str | None = None,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(_VENDOR_READ),
+    org: Organization = Depends(get_tenant),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     """Every vendor id matching the caller's list filters — the resolver
     behind "select all N matching" on the vendors list page. Same filters
     (and the same shared `_vendor_list_filters`) as `GET /vendors`, so the
     two describe the same set."""
+    from app.api.held_by import held_by_entity_scope
+
+    entity_id = held_by_entity_scope(held_by, entity_id)
     query = _vendor_list_filters(
         apply_entity_scope(select(Vendor.id), Vendor, entity_id),
         search=search,
         status_filter=status_filter,
         source=source,
+        only_ids=await _vendor_held_by_ids(held_by, user, org),
     )
     total = int(
         (await db.execute(select(func.count()).select_from(query.subquery()))).scalar() or 0
@@ -1051,11 +1083,17 @@ async def bulk_export_vendors(
 async def vendor_status_counts(
     search: str | None = None,
     source: str | None = None,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(_VENDOR_READ),
+    org: Organization = Depends(get_tenant),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     """Status tallies for the vendor filter chips, plus the payment-block tally.
+
+    `held_by` narrows every tally to the vendors holding that person's removal
+    (`api/held_by`, decisions §835), so the `/vendors/screening` cards describe
+    the same set as its narrowed queue.
 
     Computed over the WHOLE entity-scoped (and optionally searched) vendor set,
     not the loaded page — so the chip counts, and in particular the red
@@ -1082,6 +1120,10 @@ async def vendor_status_counts(
     rides the same aggregate as the status buckets so the two can never be
     filtered differently.
     """
+    from app.api.held_by import held_by_entity_scope
+
+    entity_id = held_by_entity_scope(held_by, entity_id)
+    only_ids = await _vendor_held_by_ids(held_by, user, org)
     query = _vendor_list_filters(
         apply_entity_scope(
             select(
@@ -1107,6 +1149,7 @@ async def vendor_status_counts(
         # filter for at all.
         status_filter=None,
         source=source,
+        only_ids=only_ids,
     ).group_by(Vendor.status, Vendor.screening_status)
     rows = (await db.execute(query)).all()
     by_status: dict[str, int] = {}
@@ -1284,13 +1327,21 @@ def _change_request_approve_verdict(req, user: User, may_approve: bool) -> dict 
 async def screening_review_queue(
     pagination: PaginationParams = Depends(pagination_params),
     search: str | None = None,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_AP_CLERK, ROLE_CFO)),
+    org: Organization = Depends(get_tenant),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     """Vendors needing screening attention — `match` or `review` status —
     newest screen first. Each row carries the matched-list NAME + provider
     from its most recent `sanctions_checks` row (never raw match details).
+
+    `held_by` narrows to the flagged vendors whose review or payment block
+    holds that person's removal (`api/held_by`, decisions §835): `user.manage`
+    only, every entity, and an empty set matches nothing. Every such vendor is
+    in this queue: the pass that counts them reads the same two statuses
+    (`sanctions_adjudication.ADJUDICABLE_SCREENING_STATUSES`).
 
     Paginated on the canonical `page` / `page_size` envelope. It returned a
     bare unbounded list, which cost one extra `sanctions_checks` query PER
@@ -1306,11 +1357,17 @@ async def screening_review_queue(
     and a vendor can be duplicated onto two pages or skipped entirely. Same
     rule as `GET /vendors`.
     """
+    from app.api.held_by import held_by_entity_scope
+
+    entity_id = held_by_entity_scope(held_by, entity_id)
+    only_ids = await _vendor_held_by_ids(held_by, user, org)
     query = apply_entity_scope(
         select(Vendor).where(Vendor.screening_status.in_(("match", "review"))),
         Vendor,
         entity_id,
     )
+    if only_ids is not None:
+        query = query.where(Vendor.id.in_(only_ids))
     if search:
         # Server-side, because the page paginates now: a client-side filter over
         # the LOADED rows silently hides every match on a later page and tells

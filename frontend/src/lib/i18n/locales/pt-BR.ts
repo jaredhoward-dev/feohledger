@@ -1624,6 +1624,8 @@ export const messages = {
 	'vendors.screening.queue.col.lastScreened': 'Última triagem',
 	'vendors.screening.queue.empty.errored': 'Não foi possível carregar a fila de análise.',
 	'vendors.screening.queue.empty.filtered': 'Nenhum fornecedor corresponde à sua busca.',
+	'vendors.screening.queue.empty.heldBy': 'Nenhuma análise de sanções depende desta pessoa.',
+	'vendors.screening.queue.filter.heldBy': 'Impedem a remoção de uma pessoa',
 	'vendors.screening.queue.empty.clean':
 		'Nenhum fornecedor aguarda análise de triagem. 🎉',
 	'vendors.screening.queue.row.open': 'Analisar a triagem de {vendor}',

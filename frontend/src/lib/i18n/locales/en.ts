@@ -1744,6 +1744,8 @@ export const en = {
 	'vendors.screening.queue.col.lastScreened': 'Last screened',
 	'vendors.screening.queue.empty.errored': 'Could not load the review queue.',
 	'vendors.screening.queue.empty.filtered': 'No vendors match your search.',
+	'vendors.screening.queue.empty.heldBy': 'No sanctions review rests on this person.',
+	'vendors.screening.queue.filter.heldBy': "Holding a person's removal",
 	'vendors.screening.queue.empty.clean': 'No vendors are awaiting screening review. 🎉',
 	'vendors.screening.queue.row.open': 'Review screening for {vendor}',
 	'vendors.screening.queue.row.review': 'Review',
