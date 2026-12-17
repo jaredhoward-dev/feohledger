@@ -167,6 +167,15 @@ New keys added in a prior iteration:
   whether the matching completed Payment's `completed_at` ≤
   `discount_date`.
 
+  **Rounding grid (decisions §837).** Each row's reporting-currency discount
+  is rounded on the reporting currency's own grid
+  (`minor_units.input_places`: three places for KWD / BHD / OMR and the other
+  three-decimal currencies, two for every other), and the `*_amount_reporting`
+  totals keep that grid, so a dinar book's captured discount keeps its fils.
+  The face-value `*_amount` figures sum invoices of every currency, are
+  denominated in none, and stay on the cent. A two- or zero-decimal reporting
+  currency reads exactly as before.
+
   Three buckets, not two. An eligible invoice is `missed` only once its
   discount window has **elapsed** without being captured; while the deadline is
   still ahead (or the schedule carries no `discount_date` at all) the row is

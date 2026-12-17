@@ -105,17 +105,20 @@ async def get_cashflow_forecast(
 ) -> CashflowForecastResult:
     today = utc_today()
     horizon_days = _horizon(params.horizon_days)
+    # Outflows in the org's reporting currency — the same currency this
+    # tool reports back and the same one the opening balance is in. It is also
+    # the grid the figures round on, so a KWD forecast keeps its fils
+    # (decisions §825, §837).
+    currency = await resolve_org_currency(org_id, control_db)
     rows = await commitment_rows(
         db,
         today=today,
         horizon_days=horizon_days,
         include_pending=params.include_pending,
         entity_id=entity_id,
-        # Outflows in the org's reporting currency — the same currency this
-        # tool reports back and the same one the opening balance is in.
-        reporting_currency=await resolve_org_currency(org_id, control_db),
+        reporting_currency=currency,
     )
-    buckets = bucket_outflows(rows, granularity=params.granularity, today=today)
+    buckets = bucket_outflows(rows, granularity=params.granularity, today=today, currency=currency)
 
     periods: list[CashflowPeriod] = []
     total_scheduled = total_committed = total_pending = total_overdue = _ZERO
@@ -170,19 +173,23 @@ async def get_cash_position(
 ) -> CashPositionResult:
     today = utc_today()
     horizon_days = _horizon(params.horizon_days)
+    # The reporting currency: what the rows are converted into, and the grid
+    # the figures round on (decisions §825, §837).
+    currency = await resolve_org_currency(org_id, control_db)
     rows = await commitment_rows(
         db,
         today=today,
         horizon_days=horizon_days,
         include_pending=True,
         entity_id=entity_id,
-        reporting_currency=await resolve_org_currency(org_id, control_db),
+        reporting_currency=currency,
     )
-    outflow_periods = bucket_outflows(rows, granularity=params.granularity, today=today)
+    outflow_periods = bucket_outflows(
+        rows, granularity=params.granularity, today=today, currency=currency
+    )
 
     # The provenance is surfaced so the copilot can say where the number came
     # from — a balance whose origin you can't see is one you can't act on.
-    currency = await resolve_org_currency(org_id, control_db)
     balance, threshold = await _resolve_opening_balance(
         control_db=control_db,
         org_id=org_id,
@@ -192,7 +199,7 @@ async def get_cash_position(
     )
 
     position = compute_cash_position(
-        balance.amount, outflow_periods, min_balance_threshold=threshold
+        balance.amount, outflow_periods, min_balance_threshold=threshold, currency=currency
     )
 
     periods: list[CashPositionPeriod] = []
@@ -244,13 +251,16 @@ async def run_payment_whatif(
 ) -> PaymentWhatifResult:
     today = utc_today()
     horizon_days = _horizon(params.horizon_days)
+    # The reporting currency: what the rows are converted into, and the grid
+    # the figures round on (decisions §825, §837).
+    currency = await resolve_org_currency(org_id, control_db)
     rows = await commitment_rows(
         db,
         today=today,
         horizon_days=horizon_days,
         include_pending=True,
         entity_id=entity_id,
-        reporting_currency=await resolve_org_currency(org_id, control_db),
+        reporting_currency=currency,
     )
 
     scenarios: list[WhatifScenario] = []
@@ -263,6 +273,7 @@ async def run_payment_whatif(
             granularity=params.granularity,
             grace_days=params.grace_days,
             today=today,
+            currency=currency,
         )
         # Identical across the three scenarios (they re-time the same rows) —
         # take the last rather than summing, which would triple-count.
@@ -309,16 +320,18 @@ async def propose_payment_plan(
     dashboard would for equivalent inputs."""
     today = utc_today()
     horizon_days = _horizon(params.horizon_days)
+    # The reporting currency: what the rows are converted into, and the grid
+    # the figures round on (decisions §825, §837).
+    currency = await resolve_org_currency(org_id, control_db)
     rows = await commitment_rows(
         db,
         today=today,
         horizon_days=horizon_days,
         include_pending=True,
         entity_id=entity_id,
-        reporting_currency=await resolve_org_currency(org_id, control_db),
+        reporting_currency=currency,
     )
 
-    currency = await resolve_org_currency(org_id, control_db)
     balance, threshold = await _resolve_opening_balance(
         control_db=control_db,
         org_id=org_id,
@@ -341,6 +354,7 @@ async def propose_payment_plan(
 
     plan = assemble_plan(
         rows,
+        currency=currency,
         optimizer_result=optimizer_result,
         opening_balance=balance.amount,
         min_balance_threshold=threshold,

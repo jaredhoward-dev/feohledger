@@ -48,6 +48,7 @@ from app.services.currency_conversion import (
 from app.services.open_ap_due import COMMITTED_STATUSES
 from app.tenant import apply_entity_scope
 from app.utils.dates import utc_today
+from app.utils.minor_units import input_step
 
 _PERIOD_LABELS = {
     "mtd": "month-to-date",
@@ -109,7 +110,7 @@ async def get_vendor_spend(
         {"vendor": e.vendor or "", "vendor_id": e.vendor_id, "amount": e.amount} for e in entries
     ]
 
-    snapshot = compute_supplier_concentration(vendor_spend)
+    snapshot = compute_supplier_concentration(vendor_spend, currency=currency)
     total_spend = snapshot.total_spend
 
     out_rows: list[VendorSpendRow] = []
@@ -124,7 +125,9 @@ async def get_vendor_spend(
             VendorSpendRow(
                 vendor_id=r["vendor_id"],
                 vendor_name=r["vendor"],
-                amount=amount.quantize(Decimal("0.01")),
+                # The reporting currency's grid: a KWD figure keeps its fils
+                # (decisions §825, §837).
+                amount=amount.quantize(input_step(currency)),
                 share_pct=share,
             )
         )

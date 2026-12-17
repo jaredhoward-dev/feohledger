@@ -23,9 +23,15 @@ from decimal import Decimal
 
 import pytest
 
+from app.models import money_grid
 from app.services.bank_reconciliation import _parse_amount
 from app.services.csv_import import _parse_decimal
-from app.services.numeric_bounds import MONEY_NUMERIC, STATEMENT_NUMERIC, fits_numeric
+from app.services.numeric_bounds import (
+    MONEY_NUMERIC,
+    STATEMENT_NUMERIC,
+    fits_money,
+    fits_numeric,
+)
 from app.services.vendor_statement_recon import AMOUNT_CONVENTION_EU, parse_statement_csv
 from app.services.vendor_statement_recon import parse_amount as recon_parse_amount
 
@@ -83,19 +89,48 @@ def test_fits_numeric_survives_a_value_too_large_to_quantize():
 # ---------------------------------------------------------------------------
 
 
+def test_money_bounds_are_the_columns_own_shape():
+    """The range check reads the constants the columns are built from, so it
+    cannot stay behind a widening again: it was still `(15, 2)` after
+    migration 0183 made every money column `Numeric(18, 3)` (decisions §837)."""
+    assert MONEY_NUMERIC == money_grid.MONEY_NUMERIC == (18, 3)
+    assert STATEMENT_NUMERIC == money_grid.STATEMENT_MONEY_NUMERIC == (21, 3)
+
+
 def test_csv_parse_decimal_accepts_the_column_maximum():
     assert _parse_decimal("9999999999999.99") == Decimal("9999999999999.99")
+    # The two integer digits `Numeric(18, 3)` added over `Numeric(15, 2)`,
+    # and a fils figure at the top of the range.
+    assert _parse_decimal("999999999999999.99") == Decimal("999999999999999.99")
+    assert _parse_decimal("999999999999999.994") == Decimal("999999999999999.994")
+    assert _parse_decimal("-999999999999999.99") == Decimal("-999999999999999.99")
     assert _parse_decimal("1,234.56") == Decimal("1234.56")
     assert _parse_decimal("$1,234.56") == Decimal("1234.56")
 
 
 def test_csv_parse_decimal_rejects_over_range():
     """`invoices.amount` / `corporate_card_transactions.amount` are
-    `Numeric(15, 2)`. `None` is what both call sites turn into an
+    `Numeric(18, 3)`. `None` is what both call sites turn into an
     `ImportRowError`, so the row is named and the rest of the import proceeds."""
     assert _parse_decimal("99999999999999999999.00") is None
-    assert _parse_decimal("10000000000000") is None
+    assert _parse_decimal("1000000000000000") is None
+    assert _parse_decimal("-1000000000000000") is None
     assert _parse_decimal("1E+400") is None
+
+
+def test_csv_parse_decimal_rejects_a_value_the_cent_grid_would_round_over_the_limit():
+    """The write rounds a row half-up onto its currency's grid
+    (`models/money_grid`), the cent for a USD row. `999999999999999.995` fits
+    the column at three places and is `10**15` at two, so a parser that only
+    asked about three places would let it through to overflow at the flush.
+    The parser does not know the currency, so it refuses on either grid."""
+    assert fits_numeric(Decimal("999999999999999.995"), *MONEY_NUMERIC) is True
+    assert fits_money(Decimal("999999999999999.995")) is False
+    assert _parse_decimal("999999999999999.995") is None
+    # Three-place rounding over the limit is refused as before.
+    assert _parse_decimal("999999999999999.9995") is None
+    assert fits_money(None) is False
+    assert fits_money(Decimal("nan")) is False
 
 
 def test_csv_parse_decimal_still_rounds_rather_than_refusing_extra_precision():
@@ -125,10 +160,11 @@ def test_bank_parse_amount_rejects_over_range():
 
 def test_bank_parse_amount_bound_is_not_tighter_than_the_column():
     """The regression that would matter most: an 18-digit statement total is
-    legitimate here even though it would be over-range for a 15-digit money
-    column, so the two bounds must not have been conflated."""
-    assert _parse_amount("999999999999999.99", currency="USD") is not None
-    assert fits_numeric(Decimal("999999999999999.99"), *MONEY_NUMERIC) is False
+    legitimate here even though it would be over-range for a money column
+    (15 integer digits), so the two bounds must not have been conflated."""
+    assert _parse_amount("999999999999999999.99", currency="USD") is not None
+    assert fits_numeric(Decimal("999999999999999999.99"), *MONEY_NUMERIC) is False
+    assert fits_money(Decimal("999999999999999999.99")) is False
 
 
 # ---------------------------------------------------------------------------
