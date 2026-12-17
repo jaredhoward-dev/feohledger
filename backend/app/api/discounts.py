@@ -67,6 +67,7 @@ from app.services.discount_auto_trigger import (
 )
 from app.services.discount_opportunities import (
     OfferCurrencyProof,
+    OfferInvoiceFacts,
     build_opportunity,
     currency_unproven_against,
     name_maps,
@@ -890,8 +891,11 @@ async def optimize_discounts(
     offer_by_id = {str(o.id): o for o in rows}
     opportunities = []
     currency_proof = await OfferCurrencyProof.load(db, rows)
+    invoice_facts = await OfferInvoiceFacts.load(db, rows)
     for offer in rows:
-        opp = await build_opportunity(db, offer, today=today, currency_proof=currency_proof)
+        opp = build_opportunity(
+            offer, today=today, currency_proof=currency_proof, invoice_facts=invoice_facts
+        )
         if opp is not None:
             opportunities.append(opp)
 
@@ -1174,8 +1178,11 @@ async def dashboard(
     )
     opportunities = []
     currency_proof = await OfferCurrencyProof.load(db, open_offers)
+    invoice_facts = await OfferInvoiceFacts.load(db, open_offers)
     for offer in open_offers:
-        opp = await build_opportunity(db, offer, today=today, currency_proof=currency_proof)
+        opp = build_opportunity(
+            offer, today=today, currency_proof=currency_proof, invoice_facts=invoice_facts
+        )
         if opp is not None:
             opportunities.append(opp)
     result = optimize(
