@@ -336,6 +336,13 @@ class SageIntacctAdapter(ErpAdapter):
     """Direct integration with the Sage Intacct REST API."""
 
     erp_type = "sage_intacct"
+    #: Intacct's Bill lines reference types ``txnAmount`` as
+    #: ``decimal-precision-2``
+    #: (https://developer.sage.com/intacct/docs/openapi/ap/accounts-payable.bill-line/tag/Bill-lines),
+    #: and its XML API rounds an amount past 2 places
+    #: (https://developer.intacct.com/api/accounts-payable/ap-payments), so a
+    #: fils amount is refused rather than rounded (decisions §844).
+    bill_amount_places = 2
     provider_side_disconnect = (
         "remove FeohLedger's client ID under Company > Setup > Company > Security > "
         "Authorized Client Applications in Sage Intacct"
@@ -597,6 +604,8 @@ class SageIntacctAdapter(ErpAdapter):
         lines = bill_lines(payload)
         if isinstance(lines, str):
             return erp_preflight_refusal(PROVIDER, lines)
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         # The key of a bill this attempt knows exists in Intacct — created now,
         # or found under our reference — once there is one. A token refused

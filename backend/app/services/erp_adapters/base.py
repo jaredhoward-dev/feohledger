@@ -1079,6 +1079,13 @@ class ErpAdapter:
     """Base class for ERP integrations. Subclass and implement all methods."""
 
     erp_type: str = "base"
+    #: The most decimal places this ERP's bill API stores on a line amount and
+    #: a total, from its vendor's API reference; ``None`` when that reference
+    #: shows it stores the currency's own places. 2, the default, is also the
+    #: fail-closed answer for a reference that is silent: a fils amount (a
+    #: three-decimal currency) is then refused ``line_amount_precision`` before
+    #: any call, never rounded (``amount_precision``, decisions §837, §844).
+    bill_amount_places: int | None = 2
     #: True for an adapter whose bills' payment status flows back to us
     #: (``bill_report`` / ``changed_bills``) AND whose payments we write back
     #: (``post_payment``). Only then may a confirmed push leave the invoice
@@ -1154,6 +1161,23 @@ class ErpAdapter:
         from app.services.erp_oauth import REVOKE_UNSUPPORTED
 
         return REVOKE_UNSUPPORTED
+
+    def amount_precision_refusal(
+        self, payload: InvoicePayload, provider: str
+    ) -> ErpPostResult | None:
+        """The pre-flight refusal for an amount finer than this ERP stores, else None.
+
+        Every direct adapter's ``post_invoice`` calls this before its first
+        network call (:attr:`bill_amount_places`, decisions §844).
+        """
+        from app.services.erp_adapters.amount_precision import (
+            LINE_AMOUNT_PRECISION,
+            exceeds_stored_places,
+        )
+
+        if exceeds_stored_places(payload, self.bill_amount_places):
+            return erp_preflight_refusal(provider, LINE_AMOUNT_PRECISION)
+        return None
 
     async def post_invoice(self, payload: InvoicePayload) -> ErpPostResult:
         """Send an invoice to the ERP. Returns the ERP document ID."""

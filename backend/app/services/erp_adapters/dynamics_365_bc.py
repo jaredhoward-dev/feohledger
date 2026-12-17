@@ -46,6 +46,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.config import settings
+from app.services.erp_adapters.amount_precision import LINE_AMOUNT_PRECISION
 from app.services.erp_adapters.base import (
     BILL_VOID_DRAFT_ONLY,
     POSTED_TOTAL_MISMATCH,
@@ -114,7 +115,6 @@ _DEFAULT_BASE_URL = f"https://{_BC_API_HOST}/v2.0"
 EXISTING_INVOICE_NOT_OPEN = "existing_invoice_not_open"
 #: A line's gross has more decimal places than the invoice currency carries, so
 #: it cannot be sent at the currency's scale without rounding money.
-LINE_AMOUNT_PRECISION = "line_amount_precision"
 #: The invoice number is longer than BC's ``Vendor Invoice No.`` (35).
 DOC_NUMBER_TOO_LONG = "doc_number_too_long"
 #: BC refused the create or the post, and a read-back says why: the vendor is
@@ -191,6 +191,12 @@ class BusinessCentralAdapter(ErpAdapter):
     """
 
     erp_type = "dynamics_365_bc"
+    #: The currency's own places: BC rounds a purchase line to each currency's
+    #: own Amount Rounding Precision, set per currency on its Currencies list
+    #: (https://learn.microsoft.com/en-us/dynamics365/business-central/finance-set-up-currencies),
+    #: and ``_bc_invoice_lines`` refuses a line finer than the currency's ISO
+    #: exponent (decisions §844).
+    bill_amount_places = None
     #: ``void_invoice`` deletes a purchaseInvoice only while it is a draft; a
     #: posted one is reversed by a corrective credit memo in BC (decisions §542).
     bill_void_scope = BILL_VOID_DRAFT_ONLY

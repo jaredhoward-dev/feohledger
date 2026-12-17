@@ -504,6 +504,12 @@ def _tid_for_log(raw: str | None) -> str:
 @register_adapter("quickbooks_online")
 class QuickBooksOnlineAdapter(OAuthErpAdapter):
     erp_type = "quickbooks_online"
+    #: Fail closed at 2 (decisions §844): Intuit's Bill reference
+    #: (https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/bill)
+    #: types ``Line.Amount`` and ``TotalAmt`` as Decimal without stating how
+    #: many places a company keeps for a three-decimal currency, so a fils
+    #: amount is refused rather than left to QuickBooks to round.
+    bill_amount_places = 2
     oauth_provider = QBO_OAUTH
     #: Bills' payment status flows back (webhooks + CDC, ``bill_report`` /
     #: ``changed_bills``) and our payments are written back as BillPayments
@@ -780,6 +786,8 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
         lines = self._bill_lines(payload)
         if isinstance(lines, str):
             return _nothing_posted(erp_refusal(PROVIDER, lines))
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         try:
             currency_refusal, foreign = await self._currency_check(payload.currency or "")

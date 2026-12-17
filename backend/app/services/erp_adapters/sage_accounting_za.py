@@ -127,6 +127,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.config import settings
+from app.services.erp_adapters.amount_precision import LINE_AMOUNT_PRECISION  # noqa: F401  (re-export)
 from app.services.erp_adapters.base import (
     ACCOUNT_NOT_LINKED,
     NOT_CONNECTED,
@@ -170,7 +171,6 @@ LINE_TYPE_ACCOUNT = 1
 # VENDOR_NOT_LINKED / ACCOUNT_NOT_LINKED).
 CURRENCY_NOT_SUPPORTED = "currency_not_supported"
 FOREIGN_CURRENCY_SUPPLIER = "foreign_currency_supplier"
-LINE_AMOUNT_PRECISION = "line_amount_precision"
 DUPLICATE_INVOICE_NUMBER = "duplicate_invoice_number"
 CORRELATION_TOTAL_MISMATCH = "correlation_total_mismatch"
 TAX_TYPE_NOT_RESOLVED = "tax_type_not_resolved"
@@ -199,18 +199,11 @@ _LOOKUP_MAX_PAGES = 10
 _PAGE_SIZE = 100
 _MAX_PAGES = 10
 
-#: The grid this adapter books on. The VAT split (:func:`split_inclusive`) and
-#: the VAT tolerance are stated in cents, and nothing establishes that Sage
-#: stores a third decimal place, so an amount finer than this is refused
-#: (``line_amount_precision``) before any call instead of being rounded here or
-#: by Sage (decisions §837). Every currency but the three-decimal ones is
-#: stored on this grid already, so the refusal can only meet a company whose
-#: own currency is one of those.
+#: The grid this adapter books on: the VAT split (:func:`split_inclusive`) and
+#: the VAT tolerance are stated in cents. An amount finer than it is refused
+#: before any call by the shared check (``bill_amount_places``, decisions
+#: §837, §844).
 _CENT = Decimal("0.01")
-
-
-def _finer_than_the_cent(amount: Decimal | None) -> bool:
-    return amount is not None and amount.quantize(_CENT) != amount
 
 
 # The API key rides in every URL's query string.
@@ -358,6 +351,9 @@ class SageAccountingZaAdapter(ErpAdapter):
     """Direct integration with Sage Business Cloud Accounting (South Africa)."""
 
     erp_type = "sage_accounting_za"
+    #: 2: the VAT split and tolerance work in cents, and nothing in Sage's
+    #: reference shows it stores a third place (decisions §837, §844).
+    bill_amount_places = 2
     #: The push's idempotency lookup is offered on its own
     #: (:meth:`find_posted_bill`, decisions §576). Its key is our correlation
     #: id in ``Reference``, unique to one invoice, so it is not shared.
@@ -721,11 +717,8 @@ class SageAccountingZaAdapter(ErpAdapter):
             return erp_preflight_refusal(PROVIDER, CURRENCY_NOT_SUPPORTED)
         # A fils amount (a three-decimal company currency) has no exact form on
         # the cent grid the split below works on: refused, never rounded.
-        if any(
-            _finer_than_the_cent(amount)
-            for amount in (payload.amount, payload.tax_amount, *(a for _, a, _ in account_lines))
-        ):
-            return erp_preflight_refusal(PROVIDER, LINE_AMOUNT_PRECISION)
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         base = await self._base()
         account_ids = list(dict.fromkeys(a for a, _, _ in account_lines if a is not None))

@@ -2250,6 +2250,34 @@ again. Tests: `tests/test_erp_export_blocking_exceptions.py` (each door ×
 blank / whitespace / malformed, a normalisable code still books, `_call_erp`,
 the payload).
 
+### An amount finer than the ERP stores refuses the push
+
+Every adapter states `bill_amount_places` (`ErpAdapter`): the most decimal
+places its bill API stores on a line amount and a total, from the vendor's own
+API reference, or `None` when that reference shows it keeps the currency's own
+places (decisions §837, §844). Each `post_invoice` calls
+`amount_precision_refusal` (`erp_adapters/amount_precision.py`) before its
+first network call: if the header amount, subtotal, tax, discount, shipping,
+any line's total or tax, or any allocated bill line's gross, tax or net is
+finer than those places, the push is refused `line_amount_precision`
+(`not_posted`), never rounded. A line's unit price is not checked; the line
+amount it yields is.
+
+| Adapter | Places | Basis (cited beside the attribute) |
+|---|---|---|
+| Business Central | the currency's | Amount Rounding Precision per currency; `_bc_invoice_lines` also refuses a line past the ISO exponent |
+| NetSuite | 2 | currency precision is 0 or 2 only |
+| Sage Intacct | 2 | `txnAmount` is `decimal-precision-2`; the XML API rounds past 2 |
+| QuickBooks Online, Xero, Sage Accounting, Sage Accounting (ZA), SYSPRO, Merge.dev, Blackbaud FE NXT | 2 | reference silent on a third place: fail closed |
+| mock | the currency's | books what it is sent |
+
+Every two-decimal (and zero-decimal) currency is on those grids already, so
+the refusal only meets a three-decimal one (KWD, BHD, OMR, JOD, TND, ...) with
+a non-zero third place: 115.000 KWD posts, 115.005 KWD is refused everywhere
+but Business Central. Widening an adapter to 3 needs its vendor's reference to
+say so, cited beside the attribute; `tests/test_erp_amount_precision.py` pins
+each value.
+
 ## GL accounts and vendors are linked by the ERP's unique key
 
 A bill posts on `gl_accounts.erp_account_id` (§ above), so which ERP account a
@@ -4455,9 +4483,10 @@ made while posting a bill stop at 10 pages.
   `company_subscription_inactive`, `bill_refused`, plus the shared line codes
   `line_amount_missing` / `amount_mismatch` / `tax_not_itemised` from
   `bill_lines`.
-- **Amounts go on the cent, or not at all (decisions §837).** The inclusive
+- **Amounts go on the cent, or not at all (decisions §837, §844).** The inclusive
   VAT split and the VAT tolerance are stated in cents, and nothing establishes
-  that Sage stores a third decimal place. An invoice whose amount, tax or any
+  that Sage stores a third decimal place (`bill_amount_places = 2`, the shared
+  check of [An amount finer than the ERP stores refuses the push](#an-amount-finer-than-the-erp-stores-refuses-the-push)). An invoice whose amount, tax or any
   line is finer than the cent is refused `line_amount_precision` before any
   call (`not_posted`), never rounded here or by Sage. Every currency but the
   three-decimal ones (KWD, BHD, OMR, …) is stored on the cent already, so

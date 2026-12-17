@@ -396,6 +396,10 @@ class NetSuiteAdapter(ErpAdapter):
     """
 
     erp_type = "netsuite"
+    #: NetSuite's currency precision is 0 or 2 places, nothing else
+    #: (https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N1397831.html),
+    #: so a fils amount has no stored form and is refused (decisions §844).
+    bill_amount_places = 2
     #: Bills can sync back and our payments can be written back (decisions
     #: §536). A bill carries our marker (its ``externalId`` is the invoice's
     #: correlation id), so it is matched by that, as QuickBooks' are. Only for
@@ -835,6 +839,8 @@ class NetSuiteAdapter(ErpAdapter):
         expense_lines = _netsuite_expense_lines(payload)
         if isinstance(expense_lines, str):
             return erp_preflight_refusal("NetSuite", expense_lines)
+        if (refusal := self.amount_precision_refusal(payload, "NetSuite")) is not None:
+            return refusal
         try:
             await self._check_config()
         except NetSuiteConfigError as exc:
