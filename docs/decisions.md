@@ -45916,3 +45916,231 @@ reactivates, and is still redacted by an erasure; the invite refuses three
 spellings of the domain), `test_privacy.py` (both erasure legs set the
 column through the API), `test_portal_self_service.py` (the contact-email
 refusal stages, applies and mails nothing).
+
+## 840. The reporting rollups round on the reporting currency's grid, and the plan save body and the tax calculators take their currency's minor units (closes the §837 reporting-rollup follow-up and the §836 request-schema follow-up)
+
+**Context.** §825 and §837 moved every computed money figure onto
+`minor_units.input_step(currency)` except `currency_conversion`'s reporting
+rollups: `rollup_from_grouped_rows`, the row-at-a-time
+`rollup_to_reporting_currency`, the vendor rollups built on them and the
+per-row resolvers quantized with `quantize_money(value, None)`, the cent. A
+KWD reporting total on the dashboard and in CFO analytics, and the per-vendor
+amount the assistant's `vendor_spend` tool receives, arrived on the cent. The
+same module cut three more restated figures to the cent: a same-currency
+`convert_amount` (the figure `expense_currency` locks for a KWD expense in a
+KWD workspace), the same-currency branch of `reporting_amount_at_locked_rate`
+(the amount the approval, payment and structuring thresholds compare), and
+`UnrealizedFXEntry.open_original_amount`. Separately, §836 left two request
+bodies at `decimal_places=2` over `Numeric(18, 3)` columns: the cash-flow plan
+save body and the international-tax calculators.
+
+The grouped reducer's docstring also rested its equality with the fold on
+"invoice money columns are 2dp", which stopped being true at migration 0183:
+the fold rounded each row to the cent before adding, the SQL adds exact rows
+and rounds the sum, so two unconverted KWD rows of `1.005` beside a USD
+reporting currency were `2.02` in the fold and `2.01` on the dashboard.
+
+**Decision.**
+
+1. **A figure the module restates or sums is on `input_step` of the currency
+   it is denominated in** (`currency_conversion._on_grid`, half-up as before).
+   In a rollup: each bucket's `reporting_amount` and `total_reporting_amount`
+   on the reporting currency's grid; each bucket's `original_amount` on that
+   bucket's own currency's (§825 item 2: the currency of the set it rounds);
+   the unknown-currency bucket on the cent, as an absent code always is.
+   `VendorSpendEntry.amount` is the rollup's total, so it follows.
+2. **A figure converted at a rate keeps `quantize_money`** (the reporting
+   currency's own exponent: whole yen, fils): `convert_amount` across
+   currencies, `materialize_reporting_amount`, the locked-rate product and
+   the unrealized mark-to-market. Only the no-rate branches moved. A
+   zero-decimal reporting currency therefore still totals at cents, because
+   its rows are stored and accepted at cents (§823 item 3); nothing in a two-
+   or zero-decimal book changes.
+3. **The fold and the grouped reducer round at the same two points.** The
+   rule behind `reporting_amount_for_row` is now `_resolve_row`, which returns
+   the unrounded figure and the currency it is in. The fold adds those exact
+   values, as Postgres does inside the `GROUP BY`, rounds each bucket once,
+   and totals the rounded buckets, which is what `rollup_from_grouped_rows`
+   has always done. They are equal for every input, a three-decimal row
+   beside a cent reporting currency included; the equality no longer depends
+   on the scale of the money columns.
+4. **The per-row resolvers.** `reporting_amount_for_row`: a locked or
+   same-currency figure on the reporting currency's grid; a face-value
+   fallback on the row's own (it is still that currency's amount, flagged
+   `unconverted`); an unknown currency on the cent.
+   `reporting_amount_at_locked_rate` and same-currency `convert_amount`
+   restate on the same rule, so a KWD `1000.005` reaches a KWD threshold as
+   `1000.005`, not `1000.01`.
+5. **The plan save body** (`CashFlowPlanSaveRequest.opening_balance`,
+   `min_balance_threshold`, `cash_budget`) takes three places at the field
+   (`max_digits=16, decimal_places=3`: 13 integer digits, as before) and is
+   judged by its handler, §836's mechanism for a body that names no currency:
+   `save_plan` calls `refusals.refuse_places_beyond` with the org's reporting
+   currency, the currency the plan is computed and stored in, before the
+   stale-plan guard. A USD plan with a third place is a 422 naming the field.
+6. **The tax calculators** (`VATRequest.net_amount`, `GSTRequest.net_amount`,
+   `WithholdingRequest.gross_amount`) take three places at the field. Each
+   body names its currency and already refuses, in its model validator, an
+   amount finer than `quantize_money`'s grid (§622), so only the field
+   widened, as §836 item 4 did for the discount base. That check is stricter
+   than `input_places` for the yen (no fraction), which is the existing
+   behaviour and is kept. The services already compute on `quantize_money`.
+
+A cent or zero-decimal reporting currency's rollup is byte-identical to
+before for a book in cent and zero-decimal currencies. One figure moves for a
+cent reporting currency: a three-decimal bucket's `original_amount` (and the
+unrealized-FX `open_original_amount`) now shows the fils the invoices carry
+instead of a cent-rounded sum of them.
+
+**Rejected.**
+- *`quantize_money(value, reporting_currency)` for the buckets and the total.*
+  It rounds a JPY reporting total to the whole yen while the rows it sums are
+  stored at cents, so every zero-decimal workspace's dashboard would move
+  (§825 item 1).
+- *The reporting currency's grid for `original_amount` too.* A KWD bucket
+  under a USD reporting currency would stay cut to the cent, and a USD bucket
+  under KWD would print a third place its currency does not have.
+- *Keeping the fold's per-row rounding and only changing the step.* The fold
+  and the SQL sum then still disagree whenever a row is finer than the grid
+  it is rounded on (a fils row at face value under a cent reporting
+  currency), which is the equality the dashboard's `GROUP BY` rests on.
+- *The finest grid in the book for a part-converted total.* The total is
+  labelled with the reporting currency and says how many rows it could not
+  convert; it is rounded as that currency (§825's rejected option, restated).
+- *A model validator on the plan save body.* It names no currency; resolving
+  the reporting currency needs the organisation, which the handler has.
+- *Moving the tax bodies onto `refuse_excess_places`.* It would let a
+  fraction of a yen through a calculator that then rounds the base, the
+  silent change §622 refused.
+
+**Not changed.** `CashFlowPlanReplay` (the enact routes' body) stays
+unbounded: it is only hashed into `plan_id`, never stored. The SQL builders
+(`invoice_reporting_amount_sql`, the `*_select` functions) never rounded and
+did not need to. Callers were not touched: every one passes the reporting
+currency already.
+
+**Tests.** `backend/tests/test_currency_conversion.py`: both rollup paths for
+a KWD book (printed scale, not only value), BHD / OMR / JOD / TND totals,
+USD / EUR / JPY printing as before, fils rows under a USD reporting currency
+folding as the grouped path does, the vendor rollup, each branch of the two
+row resolvers, same-currency `convert_amount`, the unrealized-FX original
+amount. `test_cash_flow_saved_plans.py`: the body's bounds, the 422 per field
+under USD with nothing stored, a KWD plan saved and read back to the fils.
+`test_intl_tax_vat.py`: the three bodies across the three-decimal currencies,
+the refusals (USD / EUR third place, a fraction of a yen, a fourth place, 14
+integer digits), and VAT on a dinar base to the fils.
+
+## 841. A list of discount offers proves its currencies in one grouped read (closes a §831 follow-up)
+
+**Context.** §831 flags a vendor-wide offer whose currency none of its vendor's
+open invoices is in (`currency_unproven`), computed at read time.
+`vendor_offer_currency_unproven` ran once per offer in
+`api/discounts._offer_responses` and in
+`discount_opportunities.build_opportunity`, so the offers page cost one query
+per row, and `POST /optimize`, the dashboard and the assistant's optimizer tool
+one per open offer.
+
+**Decision.**
+
+- **One grouped read.** `discount_opportunities.OfferCurrencyProof.load(db,
+  offers)` reads the distinct (vendor, invoice entity, currency) of the open
+  invoices of every vendor the vendor-wide offers name, in one statement, and
+  none at all when no offer needs proof. The vendor ids travel as a single
+  array parameter (`= ANY(:ids)`), not an expanding `IN`: the optimizer walks
+  every open offer, and a bind per vendor grows towards asyncpg's 32 767
+  ceiling.
+- **Entity scope is applied per offer, in memory, as `apply_entity_scope`
+  applies it in SQL.** The read keeps currencies per (vendor, entity); an offer
+  with an entity sees that entity's invoices only, an offer with none sees the
+  vendor's invoices in every entity. This is what
+  `vendor_open_currencies(db, vendor_id, entity_id)` returns for the same
+  offer.
+- **One rule, two fetches.** `offer_currency_unproven(offer, open_currencies)`
+  decides the flag (vendor-wide scope, then §831's
+  `currency_unproven_against`). The single read (`vendor_open_currencies`, what
+  `POST /offers` refuses on) and the grouped read both select from one "open
+  invoice" statement (`_open_invoice_currencies`, `OPEN_AP_STATUSES`) and both
+  answer through that rule.
+- **`build_opportunity` requires the proof.** `currency_proof` is a required
+  keyword, loaded once by each of its three callers. The detail, accept and
+  decline responses go through `_offer_responses` with a list of one, which is
+  the same grouped read over one vendor: one query, as before. `POST /offers`
+  is unchanged: it refuses on the single read and computes no flag.
+- **`vendor_offer_currency_unproven` is removed.** With every response on the
+  grouped path it had no caller left, and a per-offer helper that still worked
+  was the way back to the N+1.
+
+`tests/test_discount_offer_currency_proof.py` holds both reads to stated
+answers case by case (no open invoice, one currency, several, uncoded
+invoices, closed invoices only, each entity scope, an offer with no entity, an
+invoice-scoped offer), and pins the cost: the offers page issues the same
+number of statements for 2 rows as for 20, and the page, the optimizer and the
+dashboard each issue exactly one currency read. No migration.
+
+**Rejected.** An optional `currency_proof` on `build_opportunity` falling back
+to the per-offer read (a new caller that forgets it reintroduces the N+1 with
+no failing test); a grouped query keyed on each offer's (vendor, entity) pair
+(a tuple `IN` or a join against the offers needs a second shape for the
+entity-less offer, and so a second statement of the scope rule); a correlated
+`EXISTS` column on the offers query (the list and the three optimizer queries
+would each restate the predicate in SQL, apart from the Python rule the create
+refuses on); caching the vendor's currencies on the offer or the vendor row
+(§831 already rejected a stored value that goes stale as invoices open and
+close).
+
+## 842. The card settings panel takes the webhook signing secret and shows the per-tenant URL to register (closes the §830 card-panel follow-up)
+
+**Problem.** §830 gave card webhooks a per-tenant URL, and the credentials
+endpoint has sealed `cards.webhook_signing_secret` since §555 / §562, but
+Organization → Virtual cards asked a bring-your-own-key tenant only for the
+provider's API key / client secret. The signing secret could be set only by
+calling `PUT /api/organization/credentials/cards` by hand, and the URL was
+only in the docs. The payments panel did show its URL, built inline as the
+page origin with the workspace slug prepended to the host: on a workspace
+host that doubled the sub-domain (`acme.acme.…`), and on a platform host it
+named the web app, not the API the processor must call.
+
+**Decision.**
+
+- *One field for the one stored value.* `CardsPanel` gains a `SecretField`
+  bound to `cardsFields.webhookSigningSecret`, labelled by provider: "Webhook
+  signing secret (whsec_…)" for Lithic, "Partner key" for Nium. Write-only
+  like the panel's other secrets: empty on load, "a value is stored" from the
+  names-only status, blank keeps, the remove toggle clears. `saveCards` sends
+  it with the other card secrets to the existing credentials endpoint, after
+  the settings `PATCH`, so the server's Lithic `whsec_` check (§562) reads
+  the provider just chosen; the typed value is emptied after the save. No
+  backend change: the endpoint already accepts, seals and reports the path,
+  and the 422 `card_webhook_secret_format` is already localized.
+- *One builder and one view for the URL.* `tenantWebhookUrl(apiBase,
+  pageOrigin, family, slug, provider)` (`lib/utils/webhookUrl.ts`) builds
+  `<api origin>/api/<payments|cards>/webhook/<slug>/<provider>`: the API
+  origin (`getApiBase()`; the page origin on a vanity host, where the API is
+  same-origin), the tenant in the path only. `WebhookUrlHint` renders the hint
+  sentence, the URL and a copy button (through the existing
+  `IntakeAddressRow`), and both panels use it, so the payments panel's URL is
+  corrected by the same change and gains the copy button.
+- *Accessibility.* The secret field's `aria-describedby` names its own stored
+  / not-stored hint, then the URL hint and the URL. The copy button's
+  accessible name says what it copies; the result is announced by the toast
+  (polite; the failure assertive), and the URL stays selectable when the
+  clipboard is refused.
+- *Bring-your-own-key only.* A platform program shows neither the field nor
+  the URL: its deliveries arrive on the operator's provider account (the
+  platform-program follow-up of §830 stays open).
+
+**Rejected.** A second field per provider (`lithicWebhookSecret`,
+`niumPartnerKey`): there is one sealed path, so two fields would need a rule
+for which wins and would show "stored" on both. Returning the URL from the
+backend: the browser already knows the API origin and the slug, and SCIM's
+base URL is built the same way (§510). Keeping the payments panel's inline
+URL and copying it for cards: it would have copied the doubled sub-domain.
+Showing the URL for a platform program: the tenant has nowhere to register
+it.
+
+**Pinned.** `lib/utils/webhookUrl.test.ts` (API origin, vanity fallback, no
+doubled sub-domain, empty until slug and provider are known); the six locales
+through the parity guard; `tests-e2e/organization/provider-credentials.spec.ts`
+(labels per provider, the URL, `aria-describedby`, the PUT body carrying only
+the typed secret, the field emptied and reported stored after the save). The
+server rules stay `backend/tests/test_provider_credentials.py`'s.
