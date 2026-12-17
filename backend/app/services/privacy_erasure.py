@@ -203,17 +203,20 @@ SCREEN_ERASED_KEY = "_provider_payload_erased_at"
 
 
 def vendor_user_is_erased(vu: VendorUser) -> bool:
-    """Has an erasure tombstoned this portal login?
+    """Has an erasure taken this portal login?
 
-    The tombstone address is the mark: nothing else on the row says so, and a
-    login AP merely deactivated keeps its real address. Read by the AP-side
-    reactivation (`api/vendors.py`), which must not hand an erased identity
-    back its access.
+    ``vendor_users.erased_at`` is the mark (decisions §839, as
+    ``users.erased_at`` is for an account, §829): only
+    :func:`_redact_vendor_user` writes it. The tombstone address is not read:
+    an address is something an invite can write, and a login AP merely
+    deactivated must stay one AP can bring back. Read by the AP-side
+    reactivation and the portal-user list (`api/vendors.py`), which must not
+    hand an erased identity back its access.
     """
-    return vu.email.startswith("erased+") and vu.email.endswith("@redacted.invalid")
+    return vu.erased_at is not None
 
 
-def _redact_vendor_user(vu: VendorUser) -> bool:
+def _redact_vendor_user(vu: VendorUser, *, now: datetime | None = None) -> bool:
     """Tombstone one portal user's PII and credentials. False if already done.
 
     Shared by the ``vendor_user`` and ``vendor_contact`` legs so the two can
@@ -231,6 +234,9 @@ def _redact_vendor_user(vu: VendorUser) -> bool:
         vu.mfa_secret = None
         vu.mfa_enabled = False
         vu.is_active = False
+        # The one writer of the column (decisions §839). Set once: a re-run
+        # takes the branch above and leaves the first erasure's time.
+        vu.erased_at = now or datetime.now(UTC)
         changed = True
     # Checked apart from the tombstone, so a subject erased before these were
     # covered is reached by a re-run.
@@ -1453,8 +1459,8 @@ async def erase_vendor_user(
         result=result,
     )
 
-    was_tombstoned = vu.email.startswith("erased+") and vu.email.endswith("@redacted.invalid")
-    profile_changed = _redact_vendor_user(vu)
+    was_tombstoned = vendor_user_is_erased(vu)
+    profile_changed = _redact_vendor_user(vu, now=now)
     if not (
         profile_changed
         or chat_redacted
@@ -1562,7 +1568,7 @@ async def erase_vendor_contact(
     portal_redacted = 0
     for vu in portal_users:
         await _revoke_sessions(vu.id, result)
-        portal_redacted += int(_redact_vendor_user(vu))
+        portal_redacted += int(_redact_vendor_user(vu, now=now))
 
     # Redact supplier-authored chat on this vendor's invoices (free-text PII
     # the supplier wrote): the threads reach the vendor through its invoices.
