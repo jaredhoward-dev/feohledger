@@ -32,7 +32,7 @@ from app.api.deps import (
 )
 from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import PaginationParams, pagination_params
-from app.api.refusals import role_not_permitted
+from app.api.refusals import refuse_places_after_edit, role_not_permitted
 from app.models.organization import Organization
 from app.models.procurement import (
     INTAKE_MATERIAL_EDIT_FIELDS,
@@ -447,6 +447,9 @@ async def update_intake(
         )
 
     payload = body.model_dump(exclude_unset=True)
+    # The estimate is held to the currency the intake will have after this
+    # edit (decisions §836).
+    refuse_places_after_edit(intake, payload, ("estimated_amount",))
 
     # vendor_id needs UUID coercion; handle it explicitly. It is named in the
     # audit row only when it actually moves — recording mere presence claimed a

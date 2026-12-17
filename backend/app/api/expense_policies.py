@@ -30,9 +30,11 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.pagination import PaginationParams, pagination_params
+from app.api.refusals import refuse_places_after_edit
 from app.models.expense import ExpensePolicy
 from app.models.user import User
 from app.schemas.expense import (
+    POLICY_THRESHOLD_FIELDS,
     ExpensePolicyCreate,
     ExpensePolicyListResponse,
     ExpensePolicyResponse,
@@ -138,11 +140,7 @@ async def create_policy(
         per_diem_amount=body.per_diem_amount,
         # Keep the legacy per-diem-only field in step with the authoritative
         # one unless the caller named it explicitly (see the model comment).
-        per_diem_currency=(
-            body.per_diem_currency
-            if "per_diem_currency" in body.model_fields_set or body.threshold_currency is None
-            else body.threshold_currency
-        ),
+        per_diem_currency=body.effective_per_diem_currency(),
         mileage_rate=body.mileage_rate,
         category_limit=body.category_limit,
         requires_preapproval_above=body.requires_preapproval_above,
@@ -199,6 +197,19 @@ async def update_policy(
     # the legacy per-diem field follows it unless the caller set that too.
     if payload.get("threshold_currency") and "per_diem_currency" not in payload:
         payload["per_diem_currency"] = payload["threshold_currency"]
+    # Each figure is held to the code it will be in after this edit. An unset
+    # threshold currency allows two places, so clearing it under a stored fils
+    # threshold is a 422 naming the field (decisions §836).
+    refuse_places_after_edit(
+        policy,
+        payload,
+        POLICY_THRESHOLD_FIELDS,
+        currency_attr="threshold_currency",
+        clearable=True,
+    )
+    refuse_places_after_edit(
+        policy, payload, ("per_diem_amount",), currency_attr="per_diem_currency"
+    )
     changed: list[str] = []
     for field in _UPDATABLE_FIELDS:
         if field in payload and getattr(policy, field) != payload[field]:

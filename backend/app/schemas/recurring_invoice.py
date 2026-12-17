@@ -12,10 +12,10 @@ from __future__ import annotations
 from datetime import date
 from enum import StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
-from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_places
 from app.schemas.percent import PercentNumber
 
 
@@ -29,7 +29,7 @@ class RecurringTemplateCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     vendor_id: str | None = None
     description: str | None = Field(default=None, max_length=500)
-    amount: MoneyAmount | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    amount: MoneyAmount | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     currency: CurrencyCode = "USD"
     gl_account: str | None = Field(default=None, max_length=100)
     cost_center: str | None = Field(default=None, max_length=100)
@@ -46,6 +46,15 @@ class RecurringTemplateCreate(BaseModel):
     )
     notes: str | None = Field(default=None, max_length=500)
 
+    @model_validator(mode="after")
+    def _places_fit_currency(self) -> RecurringTemplateCreate:
+        # The amount takes up to three places at the field and is held here to
+        # the template's own currency: a KWD rent keeps its fils, a USD one
+        # with a third place is a 422. The PATCH handler does the same against
+        # the code the template will have after the edit (decisions §836).
+        refuse_excess_places((("amount", self.amount),), self.currency)
+        return self
+
 
 class RecurringTemplateUpdate(BaseModel):
     """All fields optional — PATCH semantics. ``status`` is controlled by the
@@ -54,7 +63,7 @@ class RecurringTemplateUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     vendor_id: str | None = None
     description: str | None = Field(default=None, max_length=500)
-    amount: MoneyAmount | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    amount: MoneyAmount | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     currency: OptionalCurrencyCode = None
     gl_account: str | None = Field(default=None, max_length=100)
     cost_center: str | None = Field(default=None, max_length=100)

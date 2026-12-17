@@ -16,13 +16,13 @@ total can never drift from its lines.
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.api.pagination import PageMeta
 from app.models.procurement import RequisitionStatus
 from app.schemas.action_verdict import CodedRefusal
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
-from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_places
 
 # ---------------------------------------------------------------------------
 # Line items
@@ -34,11 +34,14 @@ class RequisitionLineItemBase(BaseModel):
     catalog_item_id: str | None = None
     item_code: str | None = Field(default=None, max_length=100)
     description: str | None = None
-    # Digits match `requisition_line_items` — quantity Numeric(12, 4),
-    # unit_price Numeric(18, 3). A requisition asks to BUY, so both are
-    # non-negative; a credit is a credit memo, not a requisition line.
+    # Quantity matches `requisition_line_items.quantity` Numeric(12, 4). The
+    # unit price takes up to three places at the field; a line carries no
+    # currency, so the requisition's body (create) or its handler (PATCH)
+    # holds it to the requisition's code (decisions §836). A requisition asks
+    # to BUY, so both are non-negative; a credit is a credit memo, not a
+    # requisition line.
     quantity: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=4)
-    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     gl_account_id: str | None = None
     uom: str | None = Field(default=None, max_length=20)
 
@@ -80,6 +83,16 @@ class RequisitionBase(BaseModel):
 
 class RequisitionCreate(RequisitionBase):
     line_items: list[RequisitionLineItemCreate] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _places_fit_currency(self) -> "RequisitionCreate":
+        # A KWD line keeps its fils; a USD unit price with a third place is a
+        # 422 naming the line (decisions §836).
+        refuse_excess_places(
+            ((f"line_items.{i}.unit_price", li.unit_price) for i, li in enumerate(self.line_items)),
+            self.currency,
+        )
+        return self
 
 
 class RequisitionUpdate(BaseModel):

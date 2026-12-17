@@ -372,22 +372,55 @@ class ExpensePolicyBase(BaseModel):
     threshold_currency: CurrencyCodeOrUnset = None
     # Every money threshold is non-negative: a negative allowance / limit /
     # threshold has no meaning the engine can act on (`0` already expresses
-    # "always require"). Digits match the `expense_policies` columns.
-    per_diem_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    # "always require"). Each takes up to three places at the field and is
+    # held to the policy's currency by `ExpensePolicyCreate` and the PATCH
+    # handler (decisions §836).
+    per_diem_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     per_diem_currency: CurrencyCode = "USD"
     mileage_rate: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=4)
-    category_limit: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    category_limit: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     requires_preapproval_above: Decimal | None = Field(
-        default=None, ge=0, max_digits=15, decimal_places=2
+        default=None, ge=0, max_digits=16, decimal_places=3
     )
     requires_receipt_above: Decimal | None = Field(
-        default=None, ge=0, max_digits=15, decimal_places=2
+        default=None, ge=0, max_digits=16, decimal_places=3
     )
     rules: dict | None = None
 
 
+#: The thresholds `expense_policies.threshold_currency` denominates.
+POLICY_THRESHOLD_FIELDS = ("category_limit", "requires_preapproval_above", "requires_receipt_above")
+
+
 class ExpensePolicyCreate(ExpensePolicyBase):
-    pass
+    def effective_per_diem_currency(self) -> str:
+        """The code the ``per_diem_currency`` column takes: the caller's when
+        named, else the threshold currency it is kept in step with, else its
+        ``USD`` default (see the model comment on the legacy field)."""
+        if "per_diem_currency" in self.model_fields_set or self.threshold_currency is None:
+            return self.per_diem_currency
+        return self.threshold_currency
+
+    @model_validator(mode="after")
+    def _places_fit_currency(self) -> "ExpensePolicyCreate":
+        """Hold each figure to the code that denominates it (decisions §836).
+
+        The three thresholds are in ``threshold_currency``. Unset, that means
+        "the organisation's reporting currency", read when an expense is
+        evaluated, not when the policy is written, and it can change
+        afterwards: so an unset policy is held to two places, which every
+        currency has, and a fils threshold must name its three-decimal
+        ``threshold_currency``. The per-diem is on its own column's code, the
+        one the write rounds it on (``models/money_grid.CURRENCY_COLUMN_OF``).
+        The PATCH handler applies the same rule to the code the policy will
+        have after the edit."""
+        refuse_excess_places(
+            ((n, getattr(self, n)) for n in POLICY_THRESHOLD_FIELDS), self.threshold_currency
+        )
+        refuse_excess_places(
+            (("per_diem_amount", self.per_diem_amount),), self.effective_per_diem_currency()
+        )
+        return self
 
 
 class ExpensePolicyUpdate(BaseModel):
@@ -403,15 +436,15 @@ class ExpensePolicyUpdate(BaseModel):
     active: bool = Field(default=None)  # type: ignore[assignment]
     category: str | None = Field(default=None, max_length=100)
     threshold_currency: CurrencyCodeOrUnset = None
-    per_diem_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    per_diem_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     per_diem_currency: CurrencyCode = Field(default=None)  # type: ignore[assignment]
     mileage_rate: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=4)
-    category_limit: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    category_limit: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     requires_preapproval_above: Decimal | None = Field(
-        default=None, ge=0, max_digits=15, decimal_places=2
+        default=None, ge=0, max_digits=16, decimal_places=3
     )
     requires_receipt_above: Decimal | None = Field(
-        default=None, ge=0, max_digits=15, decimal_places=2
+        default=None, ge=0, max_digits=16, decimal_places=3
     )
     rules: dict | None = None
 

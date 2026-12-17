@@ -27,6 +27,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.pagination import PaginationParams, pagination_params
+from app.api.refusals import refuse_places_after_edit
 from app.models.procurement import Budget, PurchaseRequisition, RequisitionStatus
 from app.models.user import User
 from app.schemas.budget import (
@@ -488,6 +489,9 @@ async def update_budget(
     # currency, never trip the 422, and drop silently out of `committed`.
     budget = await _get_budget_or_404(db, budget_id, entity_id, for_update=True)
     payload = body.model_dump(exclude_unset=True)
+    # The allocation is held to the currency the budget will have after this
+    # edit (decisions §836).
+    refuse_places_after_edit(budget, payload, ("amount",))
     new_currency = payload.get("currency")
     if new_currency is not None and new_currency.upper() != (budget.currency or "").upper():
         # Re-denominating a budget is the mirror of a requisition changing its

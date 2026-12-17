@@ -34,7 +34,7 @@ from app.api.deps import (
 )
 from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import PaginationParams, pagination_params
-from app.api.refusals import role_not_permitted
+from app.api.refusals import refuse_places_beyond, role_not_permitted
 from app.models.contract import Contract
 from app.models.organization import Organization
 from app.models.procurement import (
@@ -514,6 +514,23 @@ async def get_requisition(
     return await _respond(db, await _get_or_404(db, req_id, entity_id), user)
 
 
+def _refuse_places_beyond_requisition_currency(req, body, currency: str | None) -> None:
+    """Hold each line's unit price to ``currency``, the code the requisition
+    will have after this edit: the body's lines, or on a re-code alone the
+    stored ones, so a KWD fils price re-coded to USD is a 422 naming the line,
+    never a silent round by the flush hook (decisions §836)."""
+    if body.line_items is not None:
+        priced = body.line_items
+    elif currency != req.currency:
+        priced = req.line_items
+    else:
+        priced = []
+    refuse_places_beyond(
+        ((f"line_items.{i}.unit_price", li.unit_price) for i, li in enumerate(priced)),
+        currency,
+    )
+
+
 @router.patch("/{req_id}", response_model=RequisitionResponse)
 async def update_requisition(
     req_id: uuid.UUID,
@@ -542,6 +559,7 @@ async def update_requisition(
     # budget link, so re-check that pair too rather than leaving a mismatched
     # link the rollup would silently drop.
     effective_currency = payload.get("currency") or req.currency
+    _refuse_places_beyond_requisition_currency(req, body, effective_currency)
     # A vendor re-sent unchanged is not re-judged (the §651 rule): the edit
     # modal re-sends the header, and a legacy row's vendor may predate §801.
     to_resolve = {

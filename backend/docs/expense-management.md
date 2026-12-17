@@ -670,6 +670,15 @@ Genuinely nullable columns keep `| None`: `merchant`, `category`, `description`,
 the policy `category` / `threshold_currency` / thresholds. `null` there is the
 documented way to clear the value, not a mistake.
 
+A policy's money thresholds take the decimal places of its
+`threshold_currency`: three for a three-decimal code (KWD, BHD, OMR, …), two
+otherwise. **With `threshold_currency` unset they take two**, whatever the
+workspace reports in: unset resolves to the reporting currency at evaluation
+time, which can change after the policy is written. Clearing or re-coding
+`threshold_currency` under a stored fils threshold is a 422 naming the field;
+restate the threshold in the same edit (decisions §836; `api-reference.md`
+§ Money and quantity fields).
+
 #### Currency codes are normalized at the boundary
 
 `ExpensePolicy.threshold_currency` was uppercased + ISO-4217-shape-checked from
