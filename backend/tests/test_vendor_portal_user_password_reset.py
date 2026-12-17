@@ -627,6 +627,11 @@ async def test_an_erased_login_cannot_be_reactivated(realdb, mk, sent_mail):
                 )
             ).scalar_one()
             assert _redact_vendor_user(vu) is True
+            # The erasure's mark is the column (decisions §839), set once.
+            stamped = vu.erased_at
+            assert stamped is not None
+            assert _redact_vendor_user(vu) is False
+            assert vu.erased_at == stamped
             await s.commit()
 
         resp = await client.post(
@@ -639,6 +644,73 @@ async def test_an_erased_login_cannot_be_reactivated(realdb, mk, sent_mail):
     assert "vendor_user.reactivated" not in [
         r.action for r in await _vendor_user_audit(mk, vendor_user_id)
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_tombstone_shaped_address_alone_is_not_an_erased_login(
+    realdb, mk, sent_mail, fake_redis
+):
+    """Erased is ``vendor_users.erased_at``, never the address (decisions
+    §839): a deactivated login whose address merely has the tombstone shape is
+    listed as not erased, comes back on reactivate, and is still fully
+    redacted by an erasure that then runs."""
+    from app.services.privacy_erasure import _redact_vendor_user, vendor_user_is_erased
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        vendor_id = await _create_vendor(client)
+        invited = await _invite_portal_user(
+            client, vendor_id, f"shape-{uuid.uuid4().hex[:8]}@vendor.test"
+        )
+        vendor_user_id = invited["user"]["id"]
+        base = f"/api/vendors/{vendor_id}/portal-users/{vendor_user_id}"
+        assert (await client.post(f"{base}/deactivate")).status_code == 200
+        # No route writes this address any more (the invite refuses it), so
+        # the row is given the shape directly, as a row from before §839.
+        async with mk() as s:
+            vu = await s.get(VendorUser, uuid.UUID(vendor_user_id))
+            vu.email = f"erased+{vendor_user_id}@redacted.invalid"
+            await s.commit()
+
+        listed = await client.get(f"/api/vendors/{vendor_id}/portal-users")
+        assert [(u["is_active"], u["erased"]) for u in listed.json()] == [(False, False)]
+        resp = await client.post(f"{base}/reactivate")
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["is_active"], resp.json()["erased"]) == (True, False)
+
+    async with mk() as s:
+        vu = await s.get(VendorUser, uuid.UUID(vendor_user_id))
+        assert vu.erased_at is None and not vendor_user_is_erased(vu)
+        # The address does not make the erasure think its work is done.
+        assert _redact_vendor_user(vu) is True
+        assert vu.erased_at is not None and vu.is_active is False
+        assert vu.full_name == "[redacted]"
+        await s.rollback()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "address",
+    [
+        "erased+{id}@redacted.invalid",
+        "someone@redacted.invalid",
+        "  Someone@Redacted.INVALID ",
+    ],
+)
+async def test_an_invite_refuses_the_erasure_domain(realdb, mk, sent_mail, address):
+    """Only an erasure writes a portal login on ``redacted.invalid``
+    (decisions §839): 422, no row and no mail."""
+    email = address.format(id=uuid.uuid4())
+    async with realdb.client(key=TENANT, role="admin") as client:
+        vendor_id = await _create_vendor(client)
+        resp = await client.post(
+            f"/api/vendors/{vendor_id}/portal-users",
+            json={"email": email, "full_name": "Reserved Shape"},
+        )
+        listed = await client.get(f"/api/vendors/{vendor_id}/portal-users")
+    assert resp.status_code == 422, resp.text
+    assert "This address is reserved" in resp.text
+    assert listed.json() == []
+    assert sent_mail == []
 
 
 @pytest.mark.asyncio

@@ -932,6 +932,21 @@ invitation (`membership_invitations.ReservedAddress`). Migration
 old rule (tombstone address and switched off), dated by the row's
 `updated_at`.
 
+**A supplier-portal login is marked the same way** (decisions §839). The
+erasure sets `vendor_users.erased_at` (`privacy_erasure._redact_vendor_user`,
+the `vendor_user` leg and the `vendor_contact` leg's portal users), and
+nothing else writes it; `privacy_erasure.vendor_user_is_erased` reads only
+the column, so the AP-side reactivation (`409 portal_user_erased`), the
+`erased` flag on the portal-user list and the erasure's re-run check follow.
+A deactivated login whose address merely has the tombstone shape can be
+reactivated, and an erasure of it still clears it. The column is not in any
+API response or export. The one route that writes `vendor_users.email`, the
+portal invite, refuses an address on `redacted.invalid` (422), and a supplier
+cannot propose one as the vendor's contact email (`PATCH /api/portal/company`,
+400). Tenant migration `0187_vendor_users_erased_at` set the column on every
+login holding the tombstone with its own id and switched off, which is what
+the erasure writes, dated by the row's `updated_at`.
+
 ### Received PEPPOL e-invoice records
 
 An inbound `peppol_transmissions` row is part of the transactional record, not
@@ -1008,8 +1023,8 @@ data layer:
 
 Re-running erasure on an already-erased subject is a safe no-op (`status:
 "noop"`, `already_erased: true`, no further mutation). The prior run is detected
-by `users.erased_at` (`user`, decisions §829) or the tombstone email
-(`vendor_user`) or by all contact fields already
+by `users.erased_at` (`user`, decisions §829) or `vendor_users.erased_at`
+(`vendor_user`, decisions §839) or by all contact fields already
 being NULL with no portal user / chat body left to redact (`vendor_contact`).
 Every leg added after the first — documents, passkeys and sessions, device
 tokens and preferences, notifications, chat, change requests, screening

@@ -127,7 +127,12 @@ from app.services.workflow_engine import (
 )
 from app.tenant import get_tenant, get_tenant_db
 from app.utils.dates import utc_today
-from app.utils.emails import email_domain, looks_like_email, normalize_email
+from app.utils.emails import (
+    email_domain,
+    is_reserved_erasure_address,
+    looks_like_email,
+    normalize_email,
+)
 from app.utils.http import content_disposition_attachment
 from app.utils.search import ilike_contains
 from app.utils.tenant_urls import tenant_base_url
@@ -1616,11 +1621,15 @@ async def get_my_company(
 
 def _proposed_contact_email(raw: str | None) -> str | None:
     """The submitted contact email in stored form, or ``None`` for a cleared
-    field. Refused with a message naming the field only — never the value."""
+    field. Refused with a message naming the field only — never the value.
+
+    An address on the erasure's reserved domain is refused as not an address
+    (decisions §839): no mailbox exists there, and only an erasure writes one.
+    """
     if raw is None or not raw.strip():
         return None
     value = normalize_email(raw)
-    if not looks_like_email(value):
+    if not looks_like_email(value) or is_reserved_erasure_address(value):
         raise HTTPException(status_code=400, detail="email is not a valid email address")
     return value
 
