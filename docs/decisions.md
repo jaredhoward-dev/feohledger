@@ -45839,11 +45839,13 @@ without it. The component remains worth doing and is recorded as a follow-up.
 formatter needs no new string, and the existing "Enter a valid amount"
 sentence covers the Save-time check.
 
-**Not changed.** The request bodies still at `decimal_places=2` (§824's list:
-expense-policy thresholds, procurement, budget, catalog, discount, recurring).
-Their inputs now admit a third place in a dinar currency and the server's 422
-is what answers it until those bodies move; before this change the browser
-refused it, so no amount that saved before is refused now.
+**Not changed.** The request bodies behind these inputs moved in the same
+round (§836), so the input and the server agree for the procurement, budget,
+catalog, intake, discount and recurring forms. Two exceptions follow §836's
+rules: an expense policy with no named threshold currency is held to two
+places, so its inputs step at 0.01 until a code is typed, and the cash-flow
+plan save body and the international-tax calculators are still at two places
+(tracked in `followups.md`).
 
 ## 839. An erased supplier-portal login is marked by `vendor_users.erased_at`, not by its address (closes the §829 portal follow-up)
 
