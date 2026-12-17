@@ -280,3 +280,38 @@ async def test_payment_whatif_tool_rounds_on_the_reporting_currency(monkeypatch,
     )
     on_time = next(s for s in result.scenarios if s.scenario == "on_time")
     assert on_time.total_outflow == Decimal(total)
+
+
+# --------------------------------------------------------------------------- #
+# 5. the scheduled cash-flow report buckets on the same grid as the export
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(("currency", "total"), [("KWD", "3.235"), ("USD", "3.24")])
+async def test_scheduled_cashflow_report_buckets_on_the_reporting_currency(
+    monkeypatch, currency, total
+):
+    from app.services import scheduled_reports
+
+    async def _rows(db, **kwargs):
+        assert kwargs["reporting_currency"] == currency
+        return _tool_rows()
+
+    monkeypatch.setattr(scheduled_reports, "commitment_rows", _rows)
+    schedule = SimpleNamespace(report_type="cashflow_forecast", period_days=30)
+    periods = await scheduled_reports._materialise_rows(
+        None, schedule, lambda periods: periods, currency
+    )
+    amounts = (
+        [
+            value
+            for period in periods
+            for value in vars(period).values()
+            if isinstance(value, Decimal)
+        ]
+        if periods and not isinstance(periods[0], dict)
+        else [
+            value for period in periods for value in period.values() if isinstance(value, Decimal)
+        ]
+    )
+    assert Decimal(total) in amounts
