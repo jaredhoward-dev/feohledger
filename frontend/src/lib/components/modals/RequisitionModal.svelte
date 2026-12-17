@@ -23,8 +23,8 @@
 		scaleMoney,
 		sumMoney,
 		sumMoneyExact,
-		type MoneyString
 		moneyInputStep,
+		type MoneyString
 	} from '#lib/utils/money.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
