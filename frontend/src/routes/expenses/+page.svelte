@@ -769,12 +769,12 @@
 	}
 
 	// Load reports whenever the Reports tab is active, and again when its
-	// `held_by` filter is cleared.
+	// `held_by` filter is cleared (the chip writes the URL itself: this effect
+	// also runs at mount, where there is nothing to write).
 	$effect(() => {
 		if (tab === 'reports') {
 			heldBy;
 			loadReports();
-			syncUrl();
 		}
 	});
 
@@ -1487,7 +1487,14 @@
 {#snippet heldByChip(label: string)}
 	{#if heldBy}
 		<div class="filter-row">
-			<RemovableFilterChip {label} onclear={() => (heldBy = '')} testId="held-by-filter" />
+			<RemovableFilterChip
+				{label}
+				onclear={() => {
+					heldBy = '';
+					syncUrl();
+				}}
+				testId="held-by-filter"
+			/>
 		</div>
 	{/if}
 {/snippet}
