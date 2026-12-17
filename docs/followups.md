@@ -375,30 +375,28 @@ nobody re-reads outlives the thing it describes.
 
 ### Surfaced by multi-workspace membership, phases 4 and 5 (2026-12-10, #614, PR #864, decisions §717–§752)
 
-- [ ] **(c) A refused delete or erasure does not link three of its kinds.**
-      Twelve kinds link to their lists, exactly the records counted:
+- [ ] **(c) A refused delete or erasure does not link two of its kinds.**
+      Fourteen kinds link to their lists, exactly the records counted:
       invoices, exceptions, payment runs and recurring templates (§819),
       requisitions, intake requests and workflow definitions (§820),
-      pending vendor bank or tax changes (§827), and expense reports,
-      expense pre-approval requests, sanctions reviews and the invoices
-      waiting on the person (§835, which split `open_expenses`,
-      `open_vendor_reviews` and `open_approvals`). Three state a count with
-      no list, because none has a workspace-wide list: `open_receiving`
-      (goods receipts and quality inspections the person recorded),
-      `open_portal_logins` (supplier-portal logins, managed per vendor) and
+      pending vendor bank or tax changes (§827), expense reports, expense
+      pre-approval requests, sanctions reviews and the invoices waiting on
+      the person (§835, which split `open_expenses`, `open_vendor_reviews`
+      and `open_approvals`), and goods receipts and quality inspections
+      (§843, which split `open_receiving`). Two state a count with no list,
+      because neither has a workspace-wide list: `open_portal_logins`
+      (supplier-portal logins, managed per vendor) and
       `open_approval_steps` (open workflow steps assigned to the person).
-      **Durable fix:** per kind, a workspace-wide list first (receipts and
-      inspections by recorder, which may mean splitting `open_receiving`
-      into one kind per table; portal logins across vendors; open approval
-      steps, or a filter on `/invoices` for the invoices they sit on if the
-      count moves to one per invoice), then the §819 wiring: the pass
-      passes `record=` to the tally, `segregation_holds.LISTABLE_KINDS`
-      gains it, the list endpoint takes `held_by` through `api/held_by`,
-      the page keeps it in the URL with a clearing chip, and
-      `codedRefusals.OPEN_RECORD_LISTS` gains the row (the vitest pin keeps
-      the last two in step). Order: receiving, portal logins, approval
-      steps. **Trigger:** the first admin who asks which of these records
-      hold a removal, or the next pass over the users panel.
+      **Durable fix:** per kind, a workspace-wide list first (portal logins
+      across vendors; open approval steps, or a filter on `/invoices` for
+      the invoices they sit on if the count moves to one per invoice), then
+      the §819 wiring: the pass passes `record=` to the tally,
+      `segregation_holds.LISTABLE_KINDS` gains it, the list endpoint takes
+      `held_by` through `api/held_by`, the page keeps it in the URL with a
+      clearing chip, and `codedRefusals.OPEN_RECORD_LISTS` gains the row
+      (the vitest pin keeps the last two in step). Order: portal logins,
+      approval steps. **Trigger:** the first admin who asks which of these
+      records hold a removal, or the next pass over the users panel.
 - [ ] **(c) "Email me my workspaces" cannot be sent from the phone.**
       `POST /api/workspace-lookup` requires hCaptcha in every deployed
       environment (§553) and the app has none, so the phone's link opens the

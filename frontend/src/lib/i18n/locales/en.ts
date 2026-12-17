@@ -3469,6 +3469,8 @@ export const en = {
 	'goodsReceipts.col.lines': 'Lines',
 	'goodsReceipts.col.created': 'Created',
 	'goodsReceipts.empty': 'No goods receipts.',
+	'goodsReceipts.emptyHeldBy': 'No open goods receipt rests on this person.',
+	'goodsReceipts.filter.heldBy': "Holding a person's removal",
 	'goodsReceipts.empty.errored': "Could not load goods receipts.",
 	'goodsReceipts.row.view': 'View goods receipt {number}',
 	'goodsReceipts.toast.loadListFailed': 'Failed to load goods receipts',
@@ -3489,6 +3491,8 @@ export const en = {
 	'goodsReceipts.tabs.inspections': 'Inspections',
 	'goodsReceipts.inspections.hint': 'A quality inspection is the fourth leg of PO matching: a pass leaves the match alone, a fail blocks the invoice with a quality hold, and a partial acceptance records how much was actually accepted. Whether an inspection is required before payment is resolved per invoice — the vendor rule, then the commodity (GL) rule, then the organization default — so it is not always mandatory.',
 	'goodsReceipts.inspections.empty': 'No quality inspections recorded.',
+	'goodsReceipts.inspections.emptyHeldBy': 'No open quality inspection rests on this person.',
+	'goodsReceipts.inspections.filter.heldBy': "Holding a person's removal",
 	'goodsReceipts.inspections.empty.errored': "Could not load quality inspections.",
 	'goodsReceipts.inspections.loadMore': 'Load more ({shown} of {total})',
 	'goodsReceipts.inspections.showingAll':

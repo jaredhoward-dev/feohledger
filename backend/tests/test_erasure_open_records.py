@@ -944,7 +944,7 @@ async def _onboarded_flagged_vendor(realdb, uid) -> None:
 
 KINDS = [
     (_receipt, "open_receiving"),
-    (_inspection, "open_receiving"),
+    (_inspection, "open_quality_inspections"),
     (_raised_flag, "open_exceptions"),
     (_cleared_hold, "open_invoices"),
     (_approved_by, "open_invoices"),
@@ -1364,12 +1364,13 @@ async def test_goods_received_before_their_invoice_arrives_hold_the_recorder(rea
         number, po_id = po.po_number, po.id
     # The live receipt and the inspection on the open order; not the cancelled
     # receipt, and not the one on an order that is closed.
-    assert await _holds(realdb, uid) == {"open_receiving": 2}
+    held = {"open_receiving": 1, "open_quality_inspections": 1}
+    assert await _holds(realdb, uid) == held
     assert (await _admin_erase(realdb, pat["email"])).status_code == 409
 
-    # The invoice arrives: the order is now counted once, with its invoice.
+    # The invoice arrives: the same two records, now reached through it.
     invoice_id = await _billed_against(realdb, number)
-    assert await _holds(realdb, uid) == {"open_receiving": 1}
+    assert await _holds(realdb, uid) == held
     # Paid, and the order closed: nothing more can be billed against it.
     await _set_status(realdb, invoice_id, InvoiceStatus.paid)
     async with realdb.sessionmaker("a")() as s:

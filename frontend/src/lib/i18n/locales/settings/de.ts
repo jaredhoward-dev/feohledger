@@ -2149,6 +2149,7 @@ export const messages = {
 	'admin.privacy.deferred.lead': "Es wurde nichts gelöscht. Hat die Person noch Zugriff, deaktivieren Sie sie unter Benutzer; das beendet ihn sofort. Erledigen Sie die folgenden Punkte und versuchen Sie es dann erneut:",
 	'admin.privacy.deferred.next.openInvoices': "Bezahlen oder schließen Sie sie; löschen Sie abgelehnte oder Entwürfe, die niemand braucht.",
 	'admin.privacy.deferred.next.openReceiving': "Bezahlen Sie die Rechnung, schließen oder stornieren Sie die Bestellung oder stornieren Sie den Wareneingang.",
+	'admin.privacy.deferred.next.openQualityInspections': 'Bezahlen Sie die Rechnung, schließen oder stornieren Sie die Bestellung oder stornieren Sie den Wareneingang, zu dem die Prüfung erfasst wurde.',
 	'admin.privacy.deferred.next.openExceptions': "Jemand anderes löst sie oder weist sie ab.",
 	'admin.privacy.deferred.next.openApprovals': "Weisen Sie sie neu zu oder lassen Sie darüber entscheiden.",
 	'admin.privacy.deferred.next.openApprovalSteps': "Weisen Sie sie neu zu oder lassen Sie darüber entscheiden.",

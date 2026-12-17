@@ -408,6 +408,7 @@ const fixed =
 const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
 	open_invoices: 'refusal.openRecords.openInvoices',
 	open_receiving: 'refusal.openRecords.openReceiving',
+	open_quality_inspections: 'refusal.openRecords.openQualityInspections',
 	open_exceptions: 'refusal.openRecords.openExceptions',
 	open_approvals: 'refusal.openRecords.openApprovals',
 	open_approval_steps: 'refusal.openRecords.openApprovalSteps',
@@ -429,7 +430,7 @@ export function openRecordParts(holds: unknown, t: Translate): string[] {
 }
 
 /** The kinds a list page can show for one person, and its label: the
- *  refusal's "show these" link (decisions §819, §820, §827, §835). The page's filter is
+ *  refusal's "show these" link (decisions §819, §820, §827, §835, §843). The page's filter is
  *  resolved by the same server pass that counted the kind, so the list is
  *  exactly the records counted. A kind not here is stated, not linked. */
 const OPEN_RECORD_LISTS: Partial<
@@ -446,6 +447,13 @@ const OPEN_RECORD_LISTS: Partial<
 	>
 > = {
 	open_invoices: { path: '/invoices', label: 'refusal.openRecords.showInvoices' },
+	// Receipts and inspections are a tab each of /goods-receipts (decisions §843).
+	open_receiving: { path: '/goods-receipts', label: 'refusal.openRecords.showGoodsReceipts' },
+	open_quality_inspections: {
+		path: '/goods-receipts',
+		query: { tab: 'inspections' },
+		label: 'refusal.openRecords.showQualityInspections'
+	},
 	// The same page as `open_invoices`, whose `held_by` it cannot share: the
 	// invoices waiting on the person are a different set (decisions §835).
 	open_approvals: {

@@ -48,7 +48,7 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("invoices", "assigned_to_id"): (HELD, holds.KIND_OPEN_APPROVALS),
     ("invoices", "split_po_ids"): (NOT_A_SET, "purchase orders, not people"),
     ("goods_receipts", "recorded_by_user_id"): (HELD, holds.KIND_OPEN_RECEIVING),
-    ("quality_inspections", "recorded_by_user_id"): (HELD, holds.KIND_OPEN_RECEIVING),
+    ("quality_inspections", "recorded_by_user_id"): (HELD, holds.KIND_OPEN_QUALITY_INSPECTIONS),
     ("workflow_steps", "assigned_to"): (HELD, holds.KIND_OPEN_APPROVAL_STEPS),
     ("workflow_steps", "original_assigned_to"): (
         HELD,
@@ -194,7 +194,7 @@ def test_every_person_naming_tenant_column_is_classified():
 REFUSAL_CODES: dict[str, str] = {
     "approval_segregation": holds.KIND_OPEN_INVOICES,
     "approval_segregation_receiver": holds.KIND_OPEN_RECEIVING,
-    "approval_segregation_inspector": holds.KIND_OPEN_RECEIVING,
+    "approval_segregation_inspector": holds.KIND_OPEN_QUALITY_INSPECTIONS,
     "approval_chain_segregation_conflict": holds.KIND_OPEN_INVOICES,
     "segregation_raiser": holds.KIND_OPEN_EXCEPTIONS,
     "segregation_implicated": holds.KIND_OPEN_INVOICES,

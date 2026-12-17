@@ -32,6 +32,7 @@
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import LineDescription from '#lib/components/ui/LineDescription.svelte';
 	import RowLink from '#lib/components/ui/RowLink.svelte';
@@ -146,6 +147,20 @@
 	}
 
 	let tab = $state<TabKey>(initialTab());
+	// `?held_by=<user id>`: the receipts, or on the Inspections tab the
+	// inspections, holding that person's delete or erasure (a refused
+	// removal's "show these" link, decisions §843). It belongs to the tab it
+	// was opened on, so a tab switch drops it.
+	let heldBy = $state(pageStore.url.searchParams.get('held_by') ?? '');
+	const heldReceipts = $derived(tab === 'receipts' ? heldBy : '');
+	const heldInspections = $derived(tab === 'inspections' ? heldBy : '');
+	let heldTab: TabKey = initialTab();
+	$effect(() => {
+		if (tab !== heldTab) {
+			heldTab = tab;
+			heldBy = '';
+		}
+	});
 
 	const TABS = $derived([
 		{ key: 'receipts', label: m('goodsReceipts.tabs.receipts') },
@@ -217,18 +232,33 @@
 	const inspectionSequence = createRequestSequencer();
 	const detailInspectionSequence = createRequestSequencer();
 
+	// Loads, and reloads when the receipts' `held_by` filter is cleared.
 	$effect(() => {
-		void loadGRs();
+		void heldReceipts;
+		untrack(() => void loadGRs());
 	});
 
-	// Reflect the active tab in the URL so a reload / back-button lands on the
-	// same one, and an inspection can be linked to directly.
+	// Clearing the inspections' `held_by` filter reloads a list already shown;
+	// the first load is `ensureInspections`, on the tab's activation.
+	$effect(() => {
+		void heldInspections;
+		untrack(() => {
+			if (inspectionsLoaded) void refreshInspections();
+		});
+	});
+
+	// Reflect the active tab and its `held_by` filter in the URL so a reload /
+	// back-button lands on the same view, and an inspection can be linked to
+	// directly.
 	$effect(() => {
 		const active = tab;
+		const held = heldBy;
 		untrack(() => {
 			const url = new URL(pageStore.url.href);
 			if (active === 'inspections') url.searchParams.set('tab', active);
 			else url.searchParams.delete('tab');
+			if (held) url.searchParams.set('held_by', held);
+			else url.searchParams.delete('held_by');
 			replaceState(`${url.pathname}${url.search}`, {});
 		});
 	});
@@ -279,6 +309,8 @@
 				page: String(nextPage),
 				page_size: String(PAGE_SIZE)
 			});
+			const held = untrack(() => heldReceipts);
+			if (held) params.set('held_by', held);
 			const data = await api.get<{ items: GRListItem[]; total: number }>(
 				`/api/goods-receipts?${params}`
 			);
@@ -343,7 +375,12 @@
 			inspectionsErrored = false;
 		}
 		try {
-			const data = await listInspections({ page: nextPage, pageSize: PAGE_SIZE });
+			const held = untrack(() => heldInspections);
+			const data = await listInspections({
+				...(held ? { heldBy: held } : {}),
+				page: nextPage,
+				pageSize: PAGE_SIZE
+			});
 			if (!inspectionSequence.canCommit(token)) return;
 			inspections = opts.append ? appendUnique(inspections, data.items) : data.items;
 			inspectionsTotal = data.total;
@@ -627,6 +664,15 @@
 			role="tabpanel"
 			aria-labelledby="goods-receipts-tab-receipts"
 		>
+			{#if heldBy}
+				<div class="filter-row">
+					<RemovableFilterChip
+						label={m('goodsReceipts.filter.heldBy')}
+						onclear={() => (heldBy = '')}
+						testId="held-by-filter"
+					/>
+				</div>
+			{/if}
 			{#if errored}
 				<LoadError
 					message={m('goodsReceipts.empty.errored')}
@@ -640,7 +686,7 @@
 				columns={COLUMNS}
 				isEmpty={grs.length === 0}
 				{loading}
-				empty={m('goodsReceipts.empty')}
+				empty={m(heldBy ? 'goodsReceipts.emptyHeldBy' : 'goodsReceipts.empty')}
 				colspan={6}
 			>
 				{#snippet body()}
@@ -698,6 +744,15 @@
 				<HelpTip term="four-way-match" />
 			</p>
 
+			{#if heldBy}
+				<div class="filter-row">
+					<RemovableFilterChip
+						label={m('goodsReceipts.inspections.filter.heldBy')}
+						onclear={() => (heldBy = '')}
+						testId="held-by-filter"
+					/>
+				</div>
+			{/if}
 			{#if inspectionsErrored}
 				<LoadError
 					message={m('goodsReceipts.inspections.empty.errored')}
@@ -711,7 +766,9 @@
 				columns={INSPECTION_COLUMNS}
 				isEmpty={inspections.length === 0}
 				loading={inspectionsLoading || !inspectionsAttempted}
-				empty={m('goodsReceipts.inspections.empty')}
+				empty={m(
+					heldBy ? 'goodsReceipts.inspections.emptyHeldBy' : 'goodsReceipts.inspections.empty'
+				)}
 				colspan={7}
 			>
 				{#snippet body()}
@@ -1041,6 +1098,14 @@
 		opacity: 0.6;
 		cursor: not-allowed;
 	}
+	.filter-row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		flex-wrap: wrap;
+		margin: 12px 0;
+	}
+
 	.panel-hint {
 		margin: 12px 0;
 		font-size: 0.8rem;

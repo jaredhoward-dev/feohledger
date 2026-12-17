@@ -3299,6 +3299,8 @@ export const messages = {
 	'goodsReceipts.col.lines': 'Lignes',
 	'goodsReceipts.col.created': 'Créé le',
 	'goodsReceipts.empty': 'Aucune réception de marchandises.',
+	'goodsReceipts.emptyHeldBy': 'Aucune réception de marchandises ouverte ne dépend de cette personne.',
+	'goodsReceipts.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'goodsReceipts.empty.errored': "Impossible de charger les réceptions de marchandises.",
 	'goodsReceipts.row.view': 'Voir la réception de marchandises {number}',
 	'goodsReceipts.toast.loadListFailed': 'Échec du chargement des réceptions de marchandises',
@@ -3319,6 +3321,8 @@ export const messages = {
 	'goodsReceipts.tabs.inspections': 'Inspections',
 	'goodsReceipts.inspections.hint': 'Une inspection qualité est le quatrième volet du rapprochement avec la commande : « conforme » laisse le rapprochement inchangé, « non conforme » bloque la facture par une retenue qualité, et une acceptation partielle enregistre la quantité réellement acceptée. Le caractère obligatoire de l’inspection avant paiement est résolu facture par facture — règle fournisseur, puis règle de catégorie (compte général), puis valeur par défaut de l’organisation — elle n’est donc pas toujours exigée.',
 	'goodsReceipts.inspections.empty': 'Aucune inspection qualité enregistrée.',
+	'goodsReceipts.inspections.emptyHeldBy': 'Aucune inspection qualité ouverte ne dépend de cette personne.',
+	'goodsReceipts.inspections.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'goodsReceipts.inspections.empty.errored': "Impossible de charger les inspections qualité.",
 	'goodsReceipts.inspections.loadMore': 'Charger plus ({shown} sur {total})',
 	'goodsReceipts.inspections.showingAll':

@@ -2139,6 +2139,7 @@ export const messages = {
 	'admin.privacy.deferred.lead': "まだ何も消去されていません。この方にまだアクセス権がある場合は、「ユーザー」で無効化するとすぐに終了します。以下を完了してから、もう一度お試しください：",
 	'admin.privacy.deferred.next.openInvoices': "支払うか完了にします。不要な却下済み・下書きの請求書は削除します。",
 	'admin.privacy.deferred.next.openReceiving': "請求書を支払うか、発注を完了・取消するか、入荷記録を取り消します。",
+	'admin.privacy.deferred.next.openQualityInspections': '請求書を支払うか、発注を完了・取消するか、検査を記録した入荷を取り消します。',
 	'admin.privacy.deferred.next.openExceptions': "別の方が解決または却下します。",
 	'admin.privacy.deferred.next.openApprovals': "担当を変更するか、決裁してもらいます。",
 	'admin.privacy.deferred.next.openApprovalSteps': "担当を変更するか、決裁してもらいます。",

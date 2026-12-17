@@ -325,7 +325,21 @@ def _linked_po_ids(invoice: object) -> set[uuid.UUID]:
 async def receipt_recorders_by_invoice(
     db: AsyncSession, invoices: Sequence[Invoice]
 ) -> dict[uuid.UUID, frozenset[str]]:
-    """Who hand-recorded a live goods receipt each invoice is billed against.
+    """Who hand-recorded a live goods receipt each invoice is billed against:
+    the recorders of :func:`recorded_receipts_by_invoice`."""
+    return {
+        invoice_id: frozenset(by_recorder)
+        for invoice_id, by_recorder in (await recorded_receipts_by_invoice(db, invoices)).items()
+    }
+
+
+async def recorded_receipts_by_invoice(
+    db: AsyncSession, invoices: Sequence[Invoice]
+) -> dict[uuid.UUID, dict[str, frozenset[uuid.UUID]]]:
+    """Who hand-recorded a live goods receipt each invoice is billed against,
+    and which receipts: ``{invoice id: {recorder: receipt ids}}``. The receipt
+    ids are what ``segregation_holds`` lists for a refused removal
+    (decisions §843); the recorders are :func:`receipt_recorders_by_invoice`.
 
     Receiving and approving are different duties: whoever counted the delivery
     in must not also sign off the invoice billed against it (decisions §267).
@@ -371,13 +385,16 @@ async def receipt_recorders_by_invoice(
 
     po_ids = await _invoice_po_ids(db, invoices)
     every_po = set().union(*po_ids.values())
-    result: dict[uuid.UUID, frozenset[str]] = {inv.id: frozenset() for inv in invoices}
+    result: dict[uuid.UUID, dict[str, frozenset[uuid.UUID]]] = {inv.id: {} for inv in invoices}
     if not every_po:
         return result
     receipts = (
         await db.execute(
             select(
-                GoodsReceipt.po_id, GoodsReceipt.entity_id, GoodsReceipt.recorded_by_user_id
+                GoodsReceipt.id,
+                GoodsReceipt.po_id,
+                GoodsReceipt.entity_id,
+                GoodsReceipt.recorded_by_user_id,
             ).where(
                 GoodsReceipt.po_id.in_(every_po),
                 GoodsReceipt.source == GR_SOURCE_MANUAL,
@@ -388,11 +405,11 @@ async def receipt_recorders_by_invoice(
     ).all()
     for inv in invoices:
         entity_id = getattr(inv, "entity_id", None)
-        result[inv.id] = frozenset(
-            str(recorder)
-            for po_id, gr_entity, recorder in receipts
-            if po_id in po_ids[inv.id] and (entity_id is None or gr_entity == entity_id)
-        )
+        by_recorder: dict[str, set[uuid.UUID]] = {}
+        for gr_id, po_id, gr_entity, recorder in receipts:
+            if po_id in po_ids[inv.id] and (entity_id is None or gr_entity == entity_id):
+                by_recorder.setdefault(str(recorder), set()).add(gr_id)
+        result[inv.id] = {who: frozenset(ids) for who, ids in by_recorder.items()}
     return result
 
 
@@ -448,6 +465,17 @@ async def inspection_recorders_by_invoice(
     db: AsyncSession, invoices: Sequence[Invoice]
 ) -> dict[uuid.UUID, frozenset[str]]:
     """Who hand-recorded a quality inspection on the goods each invoice is
+    billed against: the recorders of :func:`recorded_inspections_by_invoice`."""
+    return {
+        invoice_id: frozenset(by_recorder)
+        for invoice_id, by_recorder in (await recorded_inspections_by_invoice(db, invoices)).items()
+    }
+
+
+async def recorded_inspections_by_invoice(
+    db: AsyncSession, invoices: Sequence[Invoice]
+) -> dict[uuid.UUID, dict[str, frozenset[uuid.UUID]]]:
+    """Who hand-recorded a quality inspection on the goods each invoice is
     billed against — the fourth leg's counterpart of
     :func:`receipt_recorders_by_invoice` (decisions §404).
 
@@ -473,7 +501,9 @@ async def inspection_recorders_by_invoice(
 
     Three queries for any number of invoices, so bulk approve resolves the
     batch up front. Kept out of :func:`implicated_actors` for the reason the
-    receipt set is.
+    receipt set is. Returned as ``{invoice id: {recorder: inspection ids}}``,
+    the ids being what ``segregation_holds`` lists for a refused removal
+    (decisions §843).
     """
     if not invoices:
         return {}
@@ -485,7 +515,7 @@ async def inspection_recorders_by_invoice(
 
     po_ids = await _invoice_po_ids(db, invoices)
     every_po = set().union(*po_ids.values())
-    result: dict[uuid.UUID, frozenset[str]] = {inv.id: frozenset() for inv in invoices}
+    result: dict[uuid.UUID, dict[str, frozenset[uuid.UUID]]] = {inv.id: {} for inv in invoices}
     if not every_po:
         return result
     receipt_po: dict[uuid.UUID, uuid.UUID] = dict(
@@ -506,6 +536,7 @@ async def inspection_recorders_by_invoice(
     rows = (
         await db.execute(
             select(
+                QualityInspection.id,
                 QualityInspection.po_id,
                 QualityInspection.gr_id,
                 QualityInspection.entity_id,
@@ -519,12 +550,13 @@ async def inspection_recorders_by_invoice(
     ).all()
     for inv in invoices:
         entity_id = getattr(inv, "entity_id", None)
-        result[inv.id] = frozenset(
-            str(recorder)
-            for qi_po, qi_gr, qi_entity, recorder in rows
-            if (receipt_po.get(qi_gr) if qi_gr is not None else qi_po) in po_ids[inv.id]
-            and (entity_id is None or qi_entity == entity_id)
-        )
+        by_recorder: dict[str, set[uuid.UUID]] = {}
+        for qi_id, qi_po, qi_gr, qi_entity, recorder in rows:
+            if (receipt_po.get(qi_gr) if qi_gr is not None else qi_po) in po_ids[inv.id] and (
+                entity_id is None or qi_entity == entity_id
+            ):
+                by_recorder.setdefault(str(recorder), set()).add(qi_id)
+        result[inv.id] = {who: frozenset(ids) for who, ids in by_recorder.items()}
     return result
 
 

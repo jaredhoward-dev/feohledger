@@ -2149,6 +2149,7 @@ export const messages = {
 	'admin.privacy.deferred.lead': "Nada foi apagado. Se esta pessoa ainda tiver acesso, desative-a em Usuários, o que o encerra na hora. Resolva o que está listado aqui e tente novamente:",
 	'admin.privacy.deferred.next.openInvoices': "Pague ou encerre; exclua as rejeitadas ou em rascunho que ninguém quer.",
 	'admin.privacy.deferred.next.openReceiving': "Pague a fatura, encerre ou cancele o pedido, ou cancele o recebimento.",
+	'admin.privacy.deferred.next.openQualityInspections': 'Pague a fatura, encerre ou cancele o pedido, ou cancele o recebimento em que a inspeção foi registrada.',
 	'admin.privacy.deferred.next.openExceptions': "Outra pessoa resolve ou descarta.",
 	'admin.privacy.deferred.next.openApprovals': "Reatribua ou faça com que sejam decididas.",
 	'admin.privacy.deferred.next.openApprovalSteps': "Reatribua ou faça com que sejam decididas.",

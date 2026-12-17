@@ -3296,6 +3296,8 @@ export const messages = {
 	'goodsReceipts.col.lines': 'Líneas',
 	'goodsReceipts.col.created': 'Creada',
 	'goodsReceipts.empty': 'No hay recepciones de mercancías.',
+	'goodsReceipts.emptyHeldBy': 'Ninguna recepción de mercancías abierta depende de esta persona.',
+	'goodsReceipts.filter.heldBy': 'Retienen la eliminación de una persona',
 	'goodsReceipts.empty.errored': "No se pudieron cargar las recepciones de mercancías.",
 	'goodsReceipts.row.view': 'Ver recepción de mercancías {number}',
 	'goodsReceipts.toast.loadListFailed': 'Error al cargar las recepciones de mercancías',
@@ -3316,6 +3318,8 @@ export const messages = {
 	'goodsReceipts.tabs.inspections': 'Inspecciones',
 	'goodsReceipts.inspections.hint': 'Una inspección de calidad es la cuarta pata del cotejo con la orden de compra: «aprobada» deja el cotejo igual, «rechazada» bloquea la factura con una retención de calidad y una aceptación parcial registra cuánto se aceptó realmente. Que la inspección sea obligatoria antes del pago se resuelve por factura — regla del proveedor, luego regla de la categoría (cuenta contable) y luego el valor por defecto de la organización — así que no siempre lo es.',
 	'goodsReceipts.inspections.empty': 'No hay inspecciones de calidad registradas.',
+	'goodsReceipts.inspections.emptyHeldBy': 'Ninguna inspección de calidad abierta depende de esta persona.',
+	'goodsReceipts.inspections.filter.heldBy': 'Retienen la eliminación de una persona',
 	'goodsReceipts.inspections.empty.errored': "No se pudieron cargar las inspecciones de calidad.",
 	'goodsReceipts.inspections.loadMore': 'Cargar más ({shown} de {total})',
 	'goodsReceipts.inspections.showingAll':

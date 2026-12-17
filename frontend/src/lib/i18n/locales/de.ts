@@ -3300,6 +3300,8 @@ export const messages = {
 	'goodsReceipts.col.lines': 'Positionen',
 	'goodsReceipts.col.created': 'Erstellt',
 	'goodsReceipts.empty': 'Keine Wareneingänge.',
+	'goodsReceipts.emptyHeldBy': 'Kein offener Wareneingang hängt an dieser Person.',
+	'goodsReceipts.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'goodsReceipts.empty.errored': "Wareneingänge konnten nicht geladen werden.",
 	'goodsReceipts.row.view': 'Wareneingang {number} anzeigen',
 	'goodsReceipts.toast.loadListFailed': 'Wareneingänge konnten nicht geladen werden',
@@ -3320,6 +3322,8 @@ export const messages = {
 	'goodsReceipts.tabs.inspections': 'Prüfungen',
 	'goodsReceipts.inspections.hint': 'Eine Qualitätsprüfung ist die vierte Stufe des Bestellabgleichs: „Bestanden“ lässt den Abgleich unverändert, „Nicht bestanden“ sperrt die Rechnung mit einer Qualitätssperre, und eine Teilannahme hält fest, wie viel tatsächlich angenommen wurde. Ob vor der Zahlung eine Prüfung erforderlich ist, wird je Rechnung aufgelöst — Lieferantenregel, dann Warengruppenregel (Sachkonto), dann Organisationsstandard — sie ist also nicht immer Pflicht.',
 	'goodsReceipts.inspections.empty': 'Keine Qualitätsprüfungen erfasst.',
+	'goodsReceipts.inspections.emptyHeldBy': 'Keine offene Qualitätsprüfung hängt an dieser Person.',
+	'goodsReceipts.inspections.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'goodsReceipts.inspections.empty.errored': "Qualitätsprüfungen konnten nicht geladen werden.",
 	'goodsReceipts.inspections.loadMore': 'Mehr laden ({shown} von {total})',
 	'goodsReceipts.inspections.showingAll':

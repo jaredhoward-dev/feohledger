@@ -438,21 +438,23 @@ An erasure of a `user` is **deferred** (`409 erasure_open_records`) while a
 record that is still open in this workspace rests on the person's account id
 (`services/segregation_holds`, decisions §754). `params.holds` is
 `{kind: count}`; no record and no other person is named. The admin page's
-deferred row links the `open_invoices`, `open_exceptions`,
+deferred row links the `open_invoices`, `open_receiving`,
+`open_quality_inspections`, `open_exceptions`,
 `workflow_approver`, `open_payment_runs`, `open_expenses`,
 `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`,
 `open_vendor_reviews`, `recurring_templates` and `open_intake_requests` kinds
 to their list pages with `held_by=<user id>`, and `open_approvals` to
 `/invoices?waiting_on=<user id>` (that page's `held_by` already means
 `open_invoices`): the records that count counted, in this workspace only
-(`user.manage` only; decisions §819, §820, §827, §835). Three are stated, not
-linked, because they have no workspace-wide list: `open_approval_steps`,
-`open_receiving` and `open_portal_logins`:
+(`user.manage` only; decisions §819, §820, §827, §835, §843). Two are stated,
+not linked, because they have no workspace-wide list: `open_approval_steps`
+and `open_portal_logins`:
 
 | `kind` | Counts | How it is cleared |
 |---|---|---|
 | `open_invoices` | invoices not yet paid that the person entered, changed or approved, or on which they cleared a payment hold | the invoice is paid or closed (`done`); a rejected or draft invoice nobody wants is deleted, or resubmitted and decided by someone else |
-| `open_receiving` | unpaid invoices whose goods receipt or quality inspection they recorded, and receipts or inspections they recorded on a purchase order that can still be billed (the invoice has not arrived yet) | the invoice is paid; the order is closed or cancelled; or the receipt is cancelled |
+| `open_receiving` | live goods receipts they recorded on a purchase order an unpaid invoice is billed against (one they did not otherwise shape: that invoice is `open_invoices`), or on an order that can still be billed (the invoice has not arrived yet). One row per receipt. Until decisions §843 it counted invoices, and inspections too; a deferred erasure stored before then reads as goods receipts | the invoice is paid; the order is closed or cancelled; or the receipt is cancelled |
+| `open_quality_inspections` | quality inspections they recorded on the same goods: on such an order, or on a live receipt on one. One row per inspection | the invoice is paid; the order is closed or cancelled; or the receipt the inspection was recorded on is cancelled |
 | `open_exceptions` | open or escalated payment-blocking exceptions their own action raised | someone else resolves or dismisses the exception |
 | `open_approvals` | invoices assigned to them, and invoices awaiting approval whose approval step names them. One row per invoice. Until decisions §835 it also counted open approval steps; a deferred erasure stored before then reads as invoices | the invoice is reassigned, decided, or sent back and re-routed |
 | `open_approval_steps` | approval steps not yet completed that are, or were before an escalation, assigned to them | the step's invoice is reassigned or decided |
