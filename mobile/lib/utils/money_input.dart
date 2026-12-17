@@ -66,10 +66,16 @@ class MoneyInputFormatter extends TextInputFormatter {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    final match = _typing.firstMatch(newValue.text);
+    // A decimal keypad types `,` in the locales that write one (de, fr, es,
+    // pt). The field holds the plain form the API takes, so a comma becomes
+    // the point; a second separator is refused by the pattern below.
+    final edit = newValue.text.contains(',')
+        ? newValue.copyWith(text: newValue.text.replaceAll(',', '.'))
+        : newValue;
+    final match = _typing.firstMatch(edit.text);
     if (match == null) return oldValue;
     final places = match.group(1)?.length ?? 0;
-    if (places <= moneyInputPlaces(currency)) return newValue;
-    return newValue.text.length < oldValue.text.length ? newValue : oldValue;
+    if (places <= moneyInputPlaces(currency)) return edit;
+    return edit.text.length < oldValue.text.length ? edit : oldValue;
   }
 }

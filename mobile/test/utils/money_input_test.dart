@@ -16,6 +16,23 @@ String _typed(String? currency, String before, String after) =>
         .text;
 
 void main() {
+  group('a locale comma', () {
+    test('is taken as the decimal point', () {
+      expect(_typed('EUR', '12', '12,'), '12.');
+      expect(_typed('EUR', '12.', '12,5'), '12.5');
+      expect(_typed('KWD', '', '1,234'), '1.234');
+    });
+
+    test('a second separator is refused', () {
+      expect(_typed('EUR', '12.5', '12.5,'), '12.5');
+      expect(_typed('EUR', '1.2', '1,2,3'), '1.2');
+    });
+
+    test('still holds the currency\'s places', () {
+      expect(_typed('EUR', '1.23', '1,234'), '1.23');
+    });
+  });
+
   group('moneyInputPlaces', () {
     test('three places for the three-decimal currencies', () {
       for (final code in ['KWD', 'BHD', 'OMR', 'JOD', 'TND', 'LYD', 'IQD']) {
