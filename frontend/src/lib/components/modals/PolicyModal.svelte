@@ -6,7 +6,7 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { createPolicy, updatePolicy } from '#lib/api/expenses.ts';
-	import type { MoneyAmount } from '#lib/utils/money.ts';
+	import { moneyInputStep, type MoneyAmount } from '#lib/utils/money.ts';
 	import { isMoneyInput } from '#lib/utils/moneyInput.ts';
 
 	let {
@@ -148,7 +148,7 @@
 				<span>{m('policyModal.field.categoryLimit')}</span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(threshold_currency.trim() || orgCurrency.currency)}
 					min="0"
 					value={category_limit ?? ''}
 					oninput={(e) => (category_limit = e.currentTarget.value.trim() || null)}
@@ -159,7 +159,7 @@
 				<span>{m('policyModal.field.receiptAbove')}</span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(threshold_currency.trim() || orgCurrency.currency)}
 					min="0"
 					value={requires_receipt_above ?? ''}
 					oninput={(e) => (requires_receipt_above = e.currentTarget.value.trim() || null)}
@@ -170,7 +170,7 @@
 				<span>{m('policyModal.field.preapprovalAbove')}</span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(threshold_currency.trim() || orgCurrency.currency)}
 					min="0"
 					value={requires_preapproval_above ?? ''}
 					oninput={(e) => (requires_preapproval_above = e.currentTarget.value.trim() || null)}
@@ -181,7 +181,7 @@
 				<span>{m('policyModal.field.perDiem')}</span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(threshold_currency.trim() || orgCurrency.currency)}
 					min="0"
 					value={per_diem_amount ?? ''}
 					oninput={(e) => (per_diem_amount = e.currentTarget.value.trim() || null)}

@@ -9,7 +9,7 @@
 	import Money from '#lib/components/ui/Money.svelte';
 	import KpiCard from '#lib/components/ui/KpiCard.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
-	import { formatMoney, isNegativeAmount } from '#lib/utils/money.ts';
+	import { moneyInputStep, formatMoney, isNegativeAmount } from '#lib/utils/money.ts';
 	import { normalizeMoneyInput } from '#lib/utils/moneyInput.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { createBudget, updateBudget, getBudgetSpend } from '#lib/api/budgets.ts';
@@ -226,7 +226,7 @@
 				<span>{m('budgets.modal.field.amount')} <em class="required">*</em></span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(currency)}
 					min="0"
 					value={amount}
 					oninput={(e) => (amount = e.currentTarget.value)}

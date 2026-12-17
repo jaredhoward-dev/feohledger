@@ -19,6 +19,7 @@
 	} from '#lib/api/catalogs.ts';
 	import { glAccountOptionLabel } from '#lib/types/glAccount.ts';
 	import { entityStore } from '#lib/stores/entity.svelte.ts';
+	import { moneyInputStep } from '#lib/utils/money.ts';
 
 	let {
 		catalog,
@@ -290,7 +291,7 @@
 					<input type="text" placeholder={m('catalogs.modal.add.skuPlaceholder')} aria-label={m('catalogs.modal.add.skuAria')} bind:value={newSku} />
 					<input
 						type="number"
-						step="0.01"
+						step={moneyInputStep(newCurrency)}
 						min="0"
 						placeholder={m('catalogs.modal.add.pricePlaceholder')}
 						aria-label={m('catalogs.modal.add.priceAria')}

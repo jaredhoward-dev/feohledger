@@ -24,6 +24,7 @@
 		sumMoney,
 		sumMoneyExact,
 		type MoneyString
+		moneyInputStep,
 	} from '#lib/utils/money.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
@@ -541,7 +542,7 @@
 									{#if editable}
 										<input
 											type="number"
-											step="0.01"
+											step={moneyInputStep(currency)}
 											min="0"
 											class="num"
 											aria-label={m('requisitions.modal.line.unitPriceAria', { n: i + 1 })}

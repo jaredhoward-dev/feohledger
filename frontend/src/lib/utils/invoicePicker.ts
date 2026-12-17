@@ -4,7 +4,7 @@
  * `./searchPicker.ts`, shared with `ui/VendorPicker` (`docs/decisions.md`
  * §202).
  */
-import type { MoneyAmount } from './money';
+import { moneyInputPlaces, type MoneyAmount } from './money';
 
 /** Invoice picker option — the `id` is what the consuming form submits. */
 export interface InvoicePickerOption {
@@ -46,14 +46,19 @@ export function remainingToCredit(option: InvoicePickerOption): MoneyAmount | nu
  *
  * The create form's amount field is a number input, so it holds `''`, a
  * number, or (on an edit) a decimal string. The backend validates the filter
- * exactly as it validates a memo's amount — positive, at most two decimal
- * places — and a 422 there would read as "invoices couldn't be loaded". So a
+ * exactly as it validates a memo's amount — positive, at most the decimal
+ * places of the memo's currency (`moneyInputPlaces`: three for a dinar, two
+ * otherwise) — and a 422 there would read as "invoices couldn't be loaded". So a
  * value create would refuse anyway is not sent at all: the picker lists every
  * invoice with any balance left, and the create's own validation speaks.
  */
-export function creditAmountParam(value: number | string | null | undefined): string | null {
+export function creditAmountParam(
+	value: number | string | null | undefined,
+	currency?: string | null
+): string | null {
 	if (value === null || value === undefined) return null;
 	const text = String(value).trim();
-	if (!/^\d{1,13}(\.\d{1,2})?$/.test(text)) return null;
+	const match = /^\d{1,13}(?:\.(\d+))?$/.exec(text);
+	if (!match || (match[1]?.length ?? 0) > moneyInputPlaces(currency)) return null;
 	return Number(text) > 0 ? text : null;
 }

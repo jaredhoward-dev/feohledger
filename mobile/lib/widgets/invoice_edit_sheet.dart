@@ -6,6 +6,7 @@ import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/models/action_verdict.dart';
 import 'package:feohledger_mobile/models/invoice.dart';
 import 'package:feohledger_mobile/utils/dates.dart';
+import 'package:feohledger_mobile/utils/money_input.dart';
 import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 
 /// The partial PATCH body the edit sheet hands back on Save. Keys match the
@@ -88,7 +89,14 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
     if (v.isEmpty) return null; // amount may be cleared (optional field)
     // Accept only a plain non-negative decimal — this string is sent verbatim
     // to the backend Decimal, so reject anything that isn't a clean number.
-    if (!RegExp(r'^\d+(\.\d+)?$').hasMatch(v)) {
+    // An amount left as it was is not sent, so it is not judged: a row the
+    // server holds with more places than its currency must not block a
+    // description-only edit.
+    final original = widget.invoice.amount;
+    if (original != null && v == _amountText(original)) return null;
+    // The places are the currency's (`utils/money_input.dart`); the formatter
+    // already holds typing to them, and this is the same rule at Save.
+    if (!isMoneyInputText(v, widget.invoice.currency)) {
       return AppLocalizations.of(context).invoiceEditInvalidAmount;
     }
     return null;
@@ -208,8 +216,10 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
                   l.invoiceEditAmount,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
+                  // Digits, one point, and the decimal places of the
+                  // invoice's own currency (decisions §838).
                   inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
+                    MoneyInputFormatter(currency: widget.invoice.currency),
                   ],
                   validator: _validateAmount,
                   locked: _locked,

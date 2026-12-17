@@ -92,7 +92,7 @@
 	import ExpenseStatusCell from '#lib/components/ui/ExpenseStatusCell.svelte';
 	import { composableReports, splitAttachable, type ExpensePickerOption } from '#lib/utils/expensePicker.ts';
 	import type { SearchPickerLoad } from '#lib/utils/searchPicker.ts';
-	import { DEFAULT_CURRENCY, formatMoney } from '#lib/utils/money.ts';
+	import { moneyInputStep, DEFAULT_CURRENCY, formatMoney } from '#lib/utils/money.ts';
 	import { formatCurrencyTotals } from '#lib/utils/currencyGroups.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import ExpenseModal from '#lib/components/modals/ExpenseModal.svelte';
@@ -2236,7 +2236,7 @@
 					<span>{m('expenses.newPreapproval.estimated')} <em class="required">*</em></span>
 					<input
 						type="number"
-						step="0.01"
+						step={moneyInputStep(orgCurrency.currency)}
 						min="0"
 						value={paAmount ?? ''}
 						oninput={(e) => (paAmount = e.currentTarget.value.trim() || null)}

@@ -11,7 +11,7 @@
 	} from '#lib/types/expense.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
-	import type { MoneyAmount } from '#lib/utils/money.ts';
+	import { moneyInputStep, type MoneyAmount } from '#lib/utils/money.ts';
 	import { normalizeMoneyInput } from '#lib/utils/moneyInput.ts';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
@@ -266,7 +266,7 @@
 				<span>{m('expenseModal.field.amount')} <em class="required">*</em></span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(currency)}
 					min="0"
 					value={amount ?? ''}
 					oninput={(e) => (amount = e.currentTarget.value.trim() || null)}

@@ -190,6 +190,49 @@ export function currencyMinorUnits(currency?: string | null): number {
 }
 
 /**
+ * The currencies whose amounts keep a third decimal on entry. The mirror of
+ * the backend's `THREE_DECIMAL_CURRENCIES` (`app/utils/minor_units.py`), which
+ * `money.test.ts` reads and compares, so the two cannot drift.
+ *
+ * A table, where `currencyMinorUnits` reads `Intl`: the two answer different
+ * questions. `Intl` follows CLDR's cash-display digits, which give the Iraqi
+ * dinar none, while the server stores and accepts its fils. What an input
+ * may carry has to be what the server takes (decisions §838).
+ */
+export const THREE_DECIMAL_CURRENCIES: ReadonlySet<string> = new Set([
+	'BHD',
+	'IQD',
+	'JOD',
+	'KWD',
+	'LYD',
+	'OMR',
+	'TND'
+]);
+
+/**
+ * Most decimal places an amount typed in `currency` may carry: 3 for a
+ * three-decimal currency, 2 for every other, including a missing or unknown
+ * code and the zero-decimal ones. The backend's `minor_units.input_places`,
+ * so a field never refuses what the server accepts or the reverse.
+ */
+export function moneyInputPlaces(currency?: string | null): 2 | 3 {
+	const code = resolveCurrency(currency);
+	return code !== null && THREE_DECIMAL_CURRENCIES.has(code) ? 3 : 2;
+}
+
+/**
+ * The `step` of a money `<input type="number">` in `currency`: `0.001` for a
+ * three-decimal currency, `0.01` otherwise (the backend's `input_step`).
+ * Every money input takes its step from here, never a literal: a literal
+ * `0.01` makes the browser refuse a dinar amount with fils before it is sent
+ * (decisions §838). Pass the currency the amount is denominated in; with none
+ * in scope the answer is `0.01`.
+ */
+export function moneyInputStep(currency?: string | null): '0.01' | '0.001' {
+	return moneyInputPlaces(currency) === 3 ? '0.001' : '0.01';
+}
+
+/**
  * The text an editable money INPUT starts from: the amount at its currency's
  * minor-unit precision, so an invoice of 77.10 USD reads `77.10`, not `77.1`.
  *
