@@ -618,14 +618,9 @@ async def create_offer(
 
     if base_amount is None:
         raise HTTPException(status_code=422, detail="base_amount could not be resolved")
-    typed_without_currency = not currency and body.base_amount is not None
-    if (currency or typed_without_currency) and base_amount != quantize_money(
-        base_amount, currency or None
-    ):
+    if currency and base_amount != quantize_money(base_amount, currency):
         # A base finer than its currency's minor unit (¥1000.50) is refused,
-        # not rounded, as the tax calculators do (decisions §655, §656). A
-        # typed base with no resolved currency is held to the cent: the field
-        # takes three places since §836, and nothing proves it a dinar.
+        # not rounded, as the tax calculators do (decisions §655, §656).
         raise HTTPException(
             status_code=422,
             detail="base_amount has more decimal places than its currency allows",
