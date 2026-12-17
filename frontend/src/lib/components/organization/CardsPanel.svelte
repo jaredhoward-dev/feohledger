@@ -6,18 +6,29 @@
 	 * toggles its shared `secretClear` map, both bound in, so an unsaved edit
 	 * survives a panel switch (`panelState.ts`). The page owns the save, the
 	 * stored-credential status and the unopenable-block recovery.
+	 *
+	 * A bring-your-own-key program also takes the card webhook's signing secret
+	 * (`cards.webhook_signing_secret`: Lithic's `whsec_…` secret, Nium's partner
+	 * key; one stored value, so one field whichever provider is chosen) and
+	 * shows the per-tenant URL to register at the provider (decisions §830,
+	 * §842). A platform program shows neither: its deliveries arrive on the
+	 * operator's provider account, not the tenant's.
 	 */
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import SecretField from '#lib/components/ui/SecretField.svelte';
 	import CredentialResetPrompt from '#lib/components/organization/CredentialResetPrompt.svelte';
+	import WebhookUrlHint from '#lib/components/organization/WebhookUrlHint.svelte';
 	import { m, currentLocale } from '#lib/i18n/store.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import type { ProviderCredentialStatus } from '#lib/types/providerCredentials.ts';
+	import { getApiBase } from '#lib/tenant.ts';
+	import { tenantWebhookUrl } from '#lib/utils/webhookUrl.ts';
 	import { CARD_REGIONS, cardAutoProvider, type CardsFields } from './panelState.ts';
 
 	let {
 		fields = $bindable(),
 		secretClear = $bindable(),
+		org,
 		readOnly,
 		isStored,
 		unopenable,
@@ -28,6 +39,8 @@
 		fields: CardsFields;
 		/** The page's per-secret "remove" toggles, keyed `block.path`. */
 		secretClear: Record<string, boolean>;
+		/** For the card webhook URL this tenant registers. */
+		org: { slug: string };
 		readOnly: boolean;
 		/** Whether the server holds a value at `cards.<path>` (names only). */
 		isStored: (block: 'cards', path: string) => boolean;
@@ -46,6 +59,25 @@
 
 	let autoProvider = $derived(cardAutoProvider(fields.region));
 	let effectiveProvider = $derived(fields.provider || autoProvider);
+
+	// Product names, not copy: they read the same in every locale.
+	const PROVIDER_NAMES: Record<string, string> = { lithic: 'Lithic', nium: 'Nium' };
+
+	// The URL this tenant registers at its card provider (decisions §830): the
+	// API origin, the workspace sub-domain and the provider, one builder with
+	// the payments panel.
+	const webhookUrl = $derived(
+		tenantWebhookUrl(
+			getApiBase(),
+			typeof window === 'undefined' ? '' : window.location.origin,
+			'cards',
+			org.slug,
+			effectiveProvider
+		)
+	);
+	const webhookDescribedBy = $derived(
+		webhookUrl ? 'cards-webhook-url-hint cards-webhook-url-url' : undefined
+	);
 </script>
 
 <section class="card org-panel">
@@ -115,6 +147,16 @@
 						placeholder={'api-key-...'}
 						testId="cards-api-key"
 					/>
+					<SecretField
+						id="cards-webhook-signing-secret"
+						label={m('org.cards.webhookSigningSecretLithic')}
+						bind:value={fields.webhookSigningSecret}
+						bind:clear={secretClear['cards.webhook_signing_secret']}
+						configured={isStored('cards', 'webhook_signing_secret')}
+						placeholder={'whsec_...'}
+						describedBy={webhookDescribedBy}
+						testId="cards-webhook-signing-secret"
+					/>
 					<label>
 						<span>{m('org.cards.sandboxMode')}</span>
 						<select bind:value={fields.sandbox}>
@@ -145,6 +187,15 @@
 						<span>{m('org.cards.walletHashId')}</span>
 						<input type="text" bind:value={fields.walletHashId} />
 					</label>
+					<SecretField
+						id="cards-webhook-signing-secret"
+						label={m('org.cards.webhookPartnerKeyNium')}
+						bind:value={fields.webhookSigningSecret}
+						bind:clear={secretClear['cards.webhook_signing_secret']}
+						configured={isStored('cards', 'webhook_signing_secret')}
+						describedBy={webhookDescribedBy}
+						testId="cards-webhook-signing-secret"
+					/>
 					<label>
 						<span>{m('org.cards.sandboxMode')}</span>
 						<select bind:value={fields.sandbox}>
@@ -154,6 +205,14 @@
 					</label>
 				</div>
 			{/if}
+			<WebhookUrlHint
+				id="cards-webhook-url"
+				hint={m('org.cards.webhookHint', {
+					provider: PROVIDER_NAMES[effectiveProvider] ?? effectiveProvider
+				})}
+				url={webhookUrl}
+				testId="cards-webhook-url"
+			/>
 		{/if}
 
 		{#if unopenable && auth.isAdmin}

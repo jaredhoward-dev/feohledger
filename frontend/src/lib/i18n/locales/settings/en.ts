@@ -562,9 +562,19 @@ export const enSettings = {
 	'org.cards.production': 'Production',
 	'org.cards.clientId': 'Client ID',
 	'org.cards.clientSecret': 'Client Secret',
+	'org.cards.webhookSigningSecretLithic': 'Webhook signing secret (whsec_…)',
+	'org.cards.webhookPartnerKeyNium': 'Partner key',
+	'org.cards.webhookHint':
+		'Register this address as the webhook at {provider}, then save its signing secret here:',
 	'org.cards.customerHashId': 'Customer Hash ID',
 	'org.cards.walletHashId': 'Wallet Hash ID',
 	'org.cards.save': 'Save Card Settings',
+	'org.webhookUrl.copy': 'Copy',
+	'org.webhookUrl.copied': 'Copied',
+	'org.webhookUrl.copyAria': 'Copy the webhook address',
+	'org.webhookUrl.toast.copied': 'Webhook address copied',
+	'org.webhookUrl.toast.copyFailed':
+		'Could not copy. Select the address and copy it by hand.',
 	'org.section.security': 'Security',
 	'org.section.securitySaved': 'Security',
 	'org.security.hint':
