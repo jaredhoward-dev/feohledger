@@ -127,7 +127,6 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.config import settings
-from app.services.erp_adapters.amount_precision import LINE_AMOUNT_PRECISION  # noqa: F401  (re-export)
 from app.services.erp_adapters.base import (
     ACCOUNT_NOT_LINKED,
     NOT_CONNECTED,

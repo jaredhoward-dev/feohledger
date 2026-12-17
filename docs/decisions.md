@@ -46314,9 +46314,17 @@ with nothing on our side to say so.
     (https://developer.blackbaud.com/skyapi/products/fenxt/accounts-payable/entities,
     amounts typed as numbers); SYSPRO (a search found no public reference that
     states it); Sage Accounting (ZA) (§837's reason).
-- *Two-decimal and zero-decimal currencies are unaffected:* their amounts are
-  on those grids already. 115.000 KWD posts to every adapter; 115.005 KWD posts
-  only to Business Central (and the mock).
+- *A cap only narrows the currency's own places* (`stored_places` is the
+  `min` of the two). A two-decimal currency's amounts are on the cent grid
+  already. A zero-decimal one is not always: §823 admits `115.50` JPY on entry,
+  and an ERP that keeps two places for USD keeps none for JPY, so it would book
+  116. Every adapter refuses that before the call, Business Central included,
+  on its currency exponent; the round's money-path review found the first
+  version, which used the cap alone, let it through to be created and then
+  voided (or, for SYSPRO and Blackbaud, booked rounded). 115.000 KWD posts to
+  every adapter; 115.005 KWD posts only to Business Central (and the mock).
+  `test_erp_amount_precision` lists every registered adapter and fails on one
+  it does not pin, since a new adapter must call the check itself.
 
 **Rejected.** Rounding to the ERP's places: it books a different sum than the
 one approved, which is the defect. Assuming the currency's places where a
@@ -46467,3 +46475,11 @@ belong to, and a second copy can disagree with them; a `relationship()` on
 not loaded, which a flush must not trigger, so the lookup is needed anyway);
 rounding the run total in its creator only (every other writer of the column
 would stay unrounded, which is what the hook exists to prevent).
+
+**Also from the money-path review.** The run's creator rounds its total on
+the run's one currency before it writes the audit row, so the audit row and
+the response state the figure the column holds; the hook stays the backstop
+for every other writer. Both card-rebate writers (settlement, and a further
+clearing that re-bases a pending rebate) go through one `_rebate_amount`,
+tested on a KWD and a USD card, and the card dashboard's projected annual
+rebate rounds on the reporting currency's grid, not the cent.

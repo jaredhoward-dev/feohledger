@@ -129,6 +129,33 @@ def test_a_fils_line_or_tax_is_refused_too(cls, config, no_network):
     assert result.refusal_code == LINE_AMOUNT_PRECISION
 
 
+def test_every_registered_adapter_is_pinned_here():
+    """A new adapter inherits ``bill_amount_places = 2`` but must still call the
+    check itself; listing it here is what puts it under the refusal tests."""
+    from app.services.erp_adapters import dispatcher
+
+    dispatcher.load_builtin_adapters()
+    registered = {cls for cls in dispatcher._ADAPTER_REGISTRY.values() if cls is not MockAdapter}
+    assert registered == {cls for cls, _places, _config in ADAPTERS}
+
+
+@pytest.mark.parametrize(("cls", "config"), REFUSING, ids=lambda v: getattr(v, "__name__", ""))
+def test_a_zero_decimal_amount_with_cents_is_refused(cls, config, no_network):
+    """§823 admits ``115.50`` JPY on entry; an ERP that keeps two places for
+    USD keeps none for JPY, so it would round to 116. A cap only narrows."""
+    # The two adapters that pin a company currency are pointed at JPY, so the
+    # refusal under test is the precision one, not a currency mismatch.
+    config = {k: ("JPY" if k in ("currency", "company_currency") else v) for k, v in config.items()}
+    result = asyncio.run(cls(config).post_invoice(_payload(Decimal("115.50"), "JPY")))
+    assert result.refusal_code == LINE_AMOUNT_PRECISION
+    assert result.not_posted is True
+
+
+def test_business_central_refuses_a_zero_decimal_amount_with_cents_too():
+    """One rule, one answer: BC reads the currency's own places, none for JPY."""
+    assert _bc_invoice_lines(_payload(Decimal("115.50"), "JPY")) == LINE_AMOUNT_PRECISION
+
+
 @pytest.mark.parametrize(("cls", "_places", "config"), ADAPTERS, ids=lambda v: str(v))
 @pytest.mark.parametrize(
     ("amount", "currency"),

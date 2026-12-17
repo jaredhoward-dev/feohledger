@@ -12,8 +12,9 @@ cannot prove the ERP keeps.
 An amount finer than those places is refused before any call, with
 ``line_amount_precision``, never rounded: rounding a three-decimal amount
 (KWD, BHD, OMR, JOD, TND, ...) to the cent would book a different sum than the
-one approved. A two-decimal currency's amounts are already on the cent grid, so
-the refusal only ever meets a three-decimal one.
+one approved. The limit is the currency's own places narrowed by the cap, so
+the refusal meets a three-decimal amount the ERP keeps to the cent, and a
+zero-decimal amount entered with cents (``100.50`` JPY, which §823 admits).
 
 Not an adapter itself; it registers nothing.
 """
@@ -40,8 +41,15 @@ def finer_than(amount: Decimal | None, places: int) -> bool:
 
 
 def stored_places(places: int | None, currency: str | None) -> int:
-    """The places an ERP keeps for ``currency``: its stated cap, else the currency's own."""
-    return exponent_for(currency) if places is None else places
+    """The places an ERP keeps for ``currency``: the currency's own, narrowed by its stated cap.
+
+    A cap only ever narrows. A zero-decimal currency (JPY) keeps no places in an
+    ERP that keeps two for USD, and §823 lets a JPY amount carry two places on
+    entry (``100.50``), so ``min`` refuses that before the call rather than
+    letting the ERP round it to whole yen (decisions §844).
+    """
+    own = exponent_for(currency)
+    return own if places is None else min(places, own)
 
 
 def bill_amounts(payload: InvoicePayload) -> Iterable[Decimal | None]:

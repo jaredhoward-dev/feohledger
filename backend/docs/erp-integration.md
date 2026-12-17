@@ -2271,10 +2271,12 @@ amount it yields is.
 | QuickBooks Online, Xero, Sage Accounting, Sage Accounting (ZA), SYSPRO, Merge.dev, Blackbaud FE NXT | 2 | reference silent on a third place: fail closed |
 | mock | the currency's | books what it is sent |
 
-Every two-decimal (and zero-decimal) currency is on those grids already, so
-the refusal only meets a three-decimal one (KWD, BHD, OMR, JOD, TND, ...) with
-a non-zero third place: 115.000 KWD posts, 115.005 KWD is refused everywhere
-but Business Central. Widening an adapter to 3 needs its vendor's reference to
+The limit is the currency's own places narrowed by the adapter's (`min`), so
+the refusal meets two cases: a three-decimal currency (KWD, BHD, OMR, JOD,
+TND, ...) with a non-zero third place, where 115.000 KWD posts and 115.005 KWD
+is refused everywhere but Business Central; and a zero-decimal currency
+entered with cents, which §823 admits, where 115.50 JPY is refused by every
+adapter rather than rounded to 116 inside the ERP. Widening an adapter to 3 needs its vendor's reference to
 say so, cited beside the attribute; `tests/test_erp_amount_precision.py` pins
 each value.
 

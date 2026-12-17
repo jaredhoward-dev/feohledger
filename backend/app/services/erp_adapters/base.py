@@ -1168,7 +1168,9 @@ class ErpAdapter:
         """The pre-flight refusal for an amount finer than this ERP stores, else None.
 
         Every direct adapter's ``post_invoice`` calls this before its first
-        network call (:attr:`bill_amount_places`, decisions §844).
+        network call (:attr:`bill_amount_places`, decisions §844), except
+        Business Central, whose ``_bc_invoice_lines`` refuses with the same
+        code on the currency's own places.
         """
         from app.services.erp_adapters.amount_precision import (
             LINE_AMOUNT_PRECISION,

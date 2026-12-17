@@ -75,7 +75,7 @@ from app.tenant import (
 )
 from app.utils.body_limits import read_body_capped
 from app.utils.currency_code import iso_currency_or_none
-from app.utils.minor_units import input_step
+from app.utils.minor_units import input_step, quantize_money
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,16 @@ CARDS_NOT_ENABLED = "cards_not_enabled"
 
 # Platform default rebate rate when the org has no negotiated rate on file.
 _DEFAULT_REBATE_RATE = Decimal("0.0100")  # 1%
+
+
+def _rebate_amount(base: Decimal, rate: Decimal, currency: str | None) -> Decimal:
+    """A rebate on ``base`` at ``rate``, rounded on the card's currency grid.
+
+    The one formula both rebate writers use (settlement creates it, a further
+    clearing re-bases a pending one): the fils for a three-decimal currency,
+    the cent otherwise (decisions §846).
+    """
+    return (base * rate).quantize(input_step(currency), rounding=ROUND_HALF_UP)
 
 
 def _resolve_rebate_rate(card_config: dict) -> Decimal:
@@ -815,13 +825,14 @@ async def card_dashboard(
     # January where realized YTD is short, the per-day rate is too noisy, so
     # we fall back to this month's realized total × 12 if nothing has been
     # confirmed/paid yet. Decimal throughout (money is exact); quantize the
-    # projection to cents rather than hopping through float.
+    # projection on the reporting currency's grid (fils for KWD, §846) rather
+    # than hopping through float.
     months_elapsed = now.month
     if rebate_ytd_realized:
         projected_annual = rebate_ytd_realized / months_elapsed * 12
     else:
         projected_annual = rebate_month_realized * 12
-    projected_annual = projected_annual.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    projected_annual = quantize_money(projected_annual, reporting_currency)
 
     return CardDashboardResponse(
         active_cards=active_count or 0,
@@ -1900,9 +1911,7 @@ async def _record_further_clearing(
     if rebate is not None and rebate.status == "pending":
         # Re-based on the total cleared, at the rate it was created with. A
         # confirmed or paid rebate is the processor's statement and stands.
-        rebate.amount = (card.amount_charged * rebate.rate).quantize(
-            input_step(card.currency), rounding=ROUND_HALF_UP
-        )
+        rebate.amount = _rebate_amount(card.amount_charged, rebate.rate, card.currency)
         rebate_amount = str(rebate.amount)
 
     await dispatch_audit(
@@ -2443,9 +2452,7 @@ async def _apply_card_delivery(org_obj: Organization, delivery: _CardDelivery):
                 _rebate_base, rebate_base_source = resolve_rebate_base(
                     settled_amount, card.amount_charged
                 )
-                rebate_amount = (_rebate_base * rebate_rate).quantize(
-                    input_step(card.currency), rounding=ROUND_HALF_UP
-                )
+                rebate_amount = _rebate_amount(_rebate_base, rebate_rate, card.currency)
                 rebate = CardRebate(
                     virtual_card_id=card.id,
                     amount=rebate_amount,
