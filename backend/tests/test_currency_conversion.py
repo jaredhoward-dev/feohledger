@@ -950,3 +950,236 @@ async def test_unrealized_counts_an_unknown_currency_row_without_valuing_it():
     assert result.unconverted_count == 1
     assert result.by_currency == []
     assert result.total_unrealized_gain_loss == Decimal("0.00")
+
+
+# ---------------------------------------------------------------------------
+# Decisions §840: a figure this module restates or sums is on the grid its
+# currency's money is stored on (`minor_units.input_step`), not the fixed cent.
+# A KWD reporting total keeps its fils; a cent or zero-decimal reporting
+# currency reads byte-for-byte as it did.
+# ---------------------------------------------------------------------------
+
+
+def _rollup_row(amount, currency, rep_amt=None, rep_cur=None):
+    return {
+        "amount": Decimal(amount),
+        "currency": currency,
+        "reporting_amount": Decimal(rep_amt) if rep_amt is not None else None,
+        "reporting_currency": rep_cur,
+    }
+
+
+def _printed(rollup):
+    """Every money figure of a rollup as text, so a test pins the scale a
+    response serializes and not only the value (`Decimal` equality ignores
+    trailing zeros)."""
+    return (
+        str(rollup.total_reporting_amount),
+        [(e.currency, str(e.original_amount), str(e.reporting_amount)) for e in rollup.by_currency],
+    )
+
+
+_KWD_BOOK = [
+    _rollup_row("10.005", "KWD"),  # same currency, fils
+    _rollup_row("0.125", "KWD"),
+    _rollup_row("100.00", "USD", "30.755", "KWD"),  # locked to KWD at fils
+    _rollup_row("50.00", "USD", "15.3775", "KWD"),  # a lock finer than the grid
+    _rollup_row("7.50", "EUR"),  # foreign, no lock: face value, unconverted
+]
+
+
+def test_kwd_reporting_rollup_keeps_the_fils_on_both_paths():
+    row_based = rollup_to_reporting_currency(_KWD_BOOK, reporting_currency="KWD")
+    grouped = rollup_from_grouped_rows(
+        _group_like_sql(_KWD_BOOK, reporting_currency="KWD"), reporting_currency="KWD"
+    )
+    assert _printed(grouped) == _printed(row_based)
+    assert grouped == row_based
+    # 30.755 + 15.3775 = 46.1325 -> 46.133 (half-up on the fils); on the cent
+    # this bucket read 46.13 and the KWD bucket 10.13.
+    assert _printed(grouped) == (
+        "63.763",
+        [("USD", "150.00", "46.133"), ("KWD", "10.130", "10.130"), ("EUR", "7.50", "7.500")],
+    )
+    assert grouped.unconverted_count == 1
+
+
+@pytest.mark.parametrize("reporting_currency", ["BHD", "OMR", "JOD", "TND"])
+def test_every_three_decimal_reporting_currency_totals_to_the_fils(reporting_currency):
+    rows = [_rollup_row("1.005", reporting_currency), _rollup_row("2.001", reporting_currency)]
+    for rollup in (
+        rollup_to_reporting_currency(rows, reporting_currency=reporting_currency),
+        rollup_from_grouped_rows(
+            _group_like_sql(rows, reporting_currency=reporting_currency),
+            reporting_currency=reporting_currency,
+        ),
+    ):
+        assert str(rollup.total_reporting_amount) == "3.006"
+
+
+@pytest.mark.parametrize("reporting_currency", ["USD", "EUR", "JPY"])
+def test_a_cent_or_zero_decimal_reporting_rollup_prints_as_it_did(reporting_currency):
+    """The cent grid for every currency that is not three-decimal, JPY
+    included: its rows are stored and accepted at cents (decisions §823), so
+    the total is not rounded to the whole yen."""
+    rows = [
+        _rollup_row("1000.00", reporting_currency),
+        _rollup_row("250.5", reporting_currency),
+        _rollup_row("400.00", "GBP", "435.25", reporting_currency),
+        _rollup_row("300.00", "CHF"),
+    ]
+    row_based = rollup_to_reporting_currency(rows, reporting_currency=reporting_currency)
+    grouped = rollup_from_grouped_rows(
+        _group_like_sql(rows, reporting_currency=reporting_currency),
+        reporting_currency=reporting_currency,
+    )
+    assert _printed(grouped) == _printed(row_based)
+    assert _printed(grouped) == (
+        "1985.75",
+        [
+            (reporting_currency, "1250.50", "1250.50"),
+            ("GBP", "400.00", "435.25"),
+            ("CHF", "300.00", "300.00"),
+        ],
+    )
+
+
+def test_fils_rows_under_a_cent_reporting_currency_fold_as_the_grouped_path_does():
+    """Unconverted dinar rows at face value beside a USD reporting currency.
+    Rounding each row to the cent before adding (1.005 -> 1.01, twice) gave the
+    fold 2.02 where the SQL sum gives 2.010 -> 2.01; both now add the exact
+    rows and round the bucket once."""
+    rows = [
+        _rollup_row("1.005", "KWD"),
+        _rollup_row("1.005", "KWD"),
+        _rollup_row("0.004", "OMR"),
+        _rollup_row("0.004", "OMR"),
+        _rollup_row("20.00", "USD"),
+    ]
+    row_based = rollup_to_reporting_currency(rows, reporting_currency="USD")
+    grouped = rollup_from_grouped_rows(
+        _group_like_sql(rows, reporting_currency="USD"), reporting_currency="USD"
+    )
+    assert _printed(grouped) == _printed(row_based)
+    assert _printed(grouped) == (
+        "22.02",
+        [("USD", "20.00", "20.00"), ("KWD", "2.010", "2.01"), ("OMR", "0.008", "0.01")],
+    )
+
+
+def test_vendor_rollup_amount_is_on_the_reporting_currency_grid():
+    from app.services.currency_conversion import vendor_rollup_from_grouped_rows
+
+    def _group(vendor, currency, original, reporting, unconverted=0):
+        return {
+            "vendor": vendor,
+            "currency": currency,
+            "original_amount": Decimal(original),
+            "reporting_amount": Decimal(reporting),
+            "count": 1,
+            "unconverted_count": unconverted,
+        }
+
+    kwd = vendor_rollup_from_grouped_rows(
+        [_group("Gulf Co", "KWD", "12.345", "12.345"), _group("Gulf Co", "USD", "10.00", "3.076")],
+        reporting_currency="KWD",
+    )
+    assert [(e.vendor, str(e.amount)) for e in kwd] == [("Gulf Co", "15.421")]
+    usd = vendor_rollup_from_grouped_rows(
+        [_group("Acme", "USD", "12.5", "12.5")], reporting_currency="USD"
+    )
+    assert [(e.vendor, str(e.amount)) for e in usd] == [("Acme", "12.50")]
+
+
+@pytest.mark.parametrize(
+    "row,reporting_currency,expected",
+    [
+        # same currency, three-decimal: the fils survive
+        (("12.345", "KWD", None, None), "KWD", ("12.345", False)),
+        # locked to a three-decimal reporting currency
+        (("100.00", "USD", "30.755", "KWD"), "KWD", ("30.755", False)),
+        # face-value fallback keeps the row's own grid, whatever the target
+        (("12.345", "KWD", None, None), "USD", ("12.345", True)),
+        (("12.34", "USD", None, None), "KWD", ("12.34", True)),
+        # an unknown currency has no grid: the cent, as before
+        (("12.345", None, None, None), "KWD", ("12.35", True)),
+        # cent and zero-decimal currencies print as they did
+        (("12.3", "USD", None, None), "USD", ("12.30", False)),
+        (("100.5", "JPY", None, None), "JPY", ("100.50", False)),
+        (("100.00", "EUR", "108.7", "USD"), "USD", ("108.70", False)),
+    ],
+)
+def test_row_resolver_rounds_on_the_grid_of_the_currency_the_figure_is_in(
+    row, reporting_currency, expected
+):
+    amount, currency, rep_amt, rep_cur = row
+    amt, unconverted = reporting_amount_for_row(
+        amount=Decimal(amount),
+        currency=currency,
+        reporting_currency=reporting_currency,
+        persisted_reporting_currency=rep_cur,
+        persisted_reporting_amount=Decimal(rep_amt) if rep_amt is not None else None,
+    )
+    assert (str(amt), unconverted) == expected
+
+
+@pytest.mark.parametrize(
+    "amount,currency,reporting_currency,expected",
+    [
+        ("1000.005", "KWD", "KWD", ("1000.005", False)),  # was 1000.01
+        ("1000.005", "USD", "USD", ("1000.01", False)),
+        ("1000.5", "JPY", "JPY", ("1000.50", False)),
+        ("1000.005", "KWD", "USD", ("1000.005", True)),  # no lock: own grid, flagged
+        ("1000.005", None, "KWD", ("1000.01", True)),
+    ],
+)
+def test_locked_rate_resolver_restates_an_amount_on_its_currency_grid(
+    amount, currency, reporting_currency, expected
+):
+    from app.services.currency_conversion import reporting_amount_at_locked_rate
+
+    amt, unconverted = reporting_amount_at_locked_rate(
+        amount=Decimal(amount),
+        currency=currency,
+        reporting_currency=reporting_currency,
+        persisted_reporting_currency=None,
+        persisted_reporting_source_currency=None,
+        persisted_fx_rate=None,
+    )
+    assert (str(amt), unconverted) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "amount,currency,expected",
+    [("12.345", "KWD", "12.345"), ("12.345", "USD", "12.35"), ("100.5", "JPY", "100.50")],
+)
+async def test_convert_same_currency_keeps_the_currency_grid(amount, currency, expected):
+    out = await convert_amount(
+        amount=Decimal(amount),
+        source_currency=currency,
+        reporting_currency=currency,
+        fx_adapter=None,
+    )
+    assert str(out.amount) == expected
+    assert out.fx_rate == Decimal("1")
+
+
+@pytest.mark.asyncio
+async def test_unrealized_open_original_amount_keeps_the_fils():
+    fx = MockFXAdapter({"mock_rates": {"KWD": "0.30"}})
+    result = await compute_unrealized_fx_gain_loss(
+        [
+            {
+                "amount": Decimal("10.005"),
+                "currency": "KWD",
+                "reporting_amount": Decimal("33.35"),
+                "reporting_currency": "USD",
+            }
+        ],
+        reporting_currency="USD",
+        fx_adapter=fx,
+    )
+    (entry,) = result.by_currency
+    assert str(entry.open_original_amount) == "10.005"
+    assert str(entry.booked_reporting_amount) == "33.35"
