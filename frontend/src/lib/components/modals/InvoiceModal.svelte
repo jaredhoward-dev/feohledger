@@ -2651,19 +2651,19 @@
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.subtotal')}</span>
-						<input type="number" step="0.01" min="0" bind:value={subtotal} disabled={financiallyLocked} data-testid="invoice-subtotal" />
+						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={subtotal} disabled={financiallyLocked} data-testid="invoice-subtotal" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.taxAmount')}</span>
-						<input type="number" step="0.01" min="0" bind:value={tax_amount} disabled={financiallyLocked} data-testid="invoice-tax-amount" />
+						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={tax_amount} disabled={financiallyLocked} data-testid="invoice-tax-amount" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.shippingAmount')}</span>
-						<input type="number" step="0.01" min="0" bind:value={shipping_amount} disabled={financiallyLocked} data-testid="invoice-shipping-amount" />
+						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={shipping_amount} disabled={financiallyLocked} data-testid="invoice-shipping-amount" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.discountAmount')}</span>
-						<input type="number" step="0.01" min="0" bind:value={discount_amount} disabled={financiallyLocked} data-testid="invoice-discount-amount" />
+						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={discount_amount} disabled={financiallyLocked} data-testid="invoice-discount-amount" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.vendorTaxId')} {#if dot('vendor_tax_id', vendor_tax_id)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.vendor_tax_id)}" data-tip="{Math.round(fieldConfidence.vendor_tax_id * 100)}% — {confidenceLabel(fieldConfidence.vendor_tax_id)}"></span>{/if}</span>
