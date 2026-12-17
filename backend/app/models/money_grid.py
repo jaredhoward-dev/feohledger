@@ -15,17 +15,26 @@ three-decimal one (decisions §823).
 
 The currency is the row's own code column (``currency``, or the named column
 for a second figure such as ``reporting_amount``), else its parent's (a line
-item's invoice / PO / requisition / contract; a payment's invoice). The parent
-is found without IO: the loaded relationship, else the session's own copy by
-foreign key (identity map, or pending in ``session.new``) — production builds
-lines with ``invoice_id=`` only. A row whose currency cannot be read without a
-query (a parent not in the session) keeps the column's three places: rounding
-it to cents would drop the fils of a dinar amount, which is the defect this
-replaces. So does a row whose governing code is NULL or blank (an intake
-invoice before its currency is known): no grid is known yet, and the flush
-that sets the real code re-rounds it. A currency-less settlement rounds on
-the leg the verifier compared it on, when every leg it could have matched
-shares one grid.
+item's invoice / PO / requisition / contract; a payment's invoice; a card
+rebate's virtual card), else, for a payment run, the one currency its
+payments' invoices share (the run-creation guard refuses a run spanning two).
+A parent is read from memory when the session holds it (the loaded
+relationship, else the session's own copy by foreign key: identity map, or
+pending in ``session.new``) and otherwise looked up by primary key inside the
+flush, once per parent per flush. ``before_flush`` runs on the sync session
+inside the async session's greenlet, so that lookup is an ordinary
+``session.execute`` under ``no_autoflush`` (decisions §846).
+
+A row whose currency still cannot be known (its parent does not exist, a run
+with no payments yet or whose legs disagree) keeps the column's three places,
+never cents: rounding it to cents would drop the fils of a dinar amount, which
+is the defect this replaces. So does a row whose governing code is NULL or
+blank (an intake invoice before its currency is known): no grid is known yet,
+and the flush that sets the real code re-rounds it. A currency-less settlement
+rounds on the leg the verifier compared it on, when every leg it could have
+matched shares one grid. A payment run is first written before its payments
+(it needs the run's id), so the flush that adds a payment to a run re-rounds
+the run's total once its currency is known.
 
 When a row's currency changes in a flush, every money figure it governs is
 re-rounded onto the new grid, its in-session line items included. The PATCH
@@ -42,7 +51,7 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import Numeric, event
+from sqlalchemy import Numeric, event, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import NO_VALUE
@@ -146,9 +155,17 @@ PARENT_OF: dict[str, str] = {
 
 _UNKNOWN = object()
 
-#: The table a ``payments`` row's own money is denominated by: a payment's
-#: ``amount`` is its invoice's currency (the verifier's target leg).
-_PAYMENT_PARENT = ("invoice_id", "app.models.invoice", "Invoice")
+#: A table with no code of its own and no relationship to its parent, by the
+#: foreign key and model whose ``currency`` its money is in: a payment's
+#: ``amount`` is its invoice's currency (the verifier's target leg); a card
+#: rebate is earned on, and paid in, its card's currency (decisions §846).
+FK_PARENT_OF: dict[str, tuple[str, str, str]] = {
+    "payments": ("invoice_id", "app.models.invoice", "Invoice"),
+    "card_rebates": ("virtual_card_id", "app.models.virtual_card", "VirtualCard"),
+}
+
+#: The key under which one flush caches the parent codes it looked up.
+_LOOKUP_CACHE = "money_grid.currency_lookups"
 
 
 def _is_money(column) -> bool:
@@ -171,22 +188,75 @@ def _session_instance(session, parent_mapper, pk):
     return None
 
 
-def _parent_row(state, rel_name: str):
-    """The row ``rel_name`` points at, read without IO: the loaded relationship,
-    else the session's own copy found by the foreign key. ``None`` when neither
-    is in memory (the caller then keeps the column's three places)."""
+def _parent_ref(state, table: str):
+    """``(parent_mapper, pk, loaded_parent)`` for a row whose money is in its
+    parent's currency, else ``None``. ``loaded_parent`` is the relationship's
+    already-loaded value, when there is one (never a lazy load)."""
     mapper = state.mapper
-    if rel_name not in mapper.relationships:
+    rel_name = PARENT_OF.get(table)
+    if rel_name is not None:
+        if rel_name not in mapper.relationships:
+            return None
+        rel = mapper.relationships[rel_name]
+        loaded = state.attrs[rel_name].loaded_value
+        if loaded is not NO_VALUE and loaded is not None:
+            return rel.mapper, None, loaded
+        local = list(rel.local_columns)
+        if len(local) != 1:
+            return None
+        fk = state.dict.get(mapper.get_property_by_column(local[0]).key)
+        return rel.mapper, fk, None
+    spec = FK_PARENT_OF.get(table)
+    if spec is None:
         return None
-    loaded = state.attrs[rel_name].loaded_value
-    if loaded is not NO_VALUE and loaded is not None:
-        return loaded
-    rel = mapper.relationships[rel_name]
-    local = list(rel.local_columns)
-    if len(local) != 1:
-        return None
-    fk = state.dict.get(mapper.get_property_by_column(local[0]).key)
-    return _session_instance(state.session, rel.mapper, fk)
+    import importlib
+
+    fk_key, module, name = spec
+    parent_cls = getattr(importlib.import_module(module), name)
+    return sa_inspect(parent_cls), state.dict.get(fk_key), None
+
+
+def _lookup_code(session, parent_mapper, pk):
+    """The ``currency`` the database holds for ``parent_mapper`` row ``pk``,
+    else ``_UNKNOWN`` (no session to ask, no such row, or a NULL / blank code).
+
+    Called from inside ``before_flush``: the sync session there runs in the
+    async session's greenlet, so ``execute`` is ordinary IO, and
+    ``no_autoflush`` keeps the read from re-entering the flush. One query per
+    parent per flush (``_LOOKUP_CACHE``, cleared by the hook)."""
+    if session is None or pk is None:
+        return _UNKNOWN
+    cache = session.info.setdefault(_LOOKUP_CACHE, {})
+    key = (parent_mapper.class_, pk)
+    if key not in cache:
+        pk_col = parent_mapper.primary_key[0]
+        currency_col = parent_mapper.columns["currency"]
+        with session.no_autoflush:
+            cache[key] = session.execute(
+                select(currency_col).where(pk_col == pk)
+            ).scalar_one_or_none()
+    return cache[key] or _UNKNOWN
+
+
+def _parent_code(state, table: str):
+    """The code a row's parent holds: from memory when the session has the
+    parent with its ``currency`` loaded, else looked up (``_lookup_code``)."""
+    ref = _parent_ref(state, table)
+    if ref is None:
+        return _UNKNOWN
+    parent_mapper, pk, parent = ref
+    if parent is None:
+        parent = _session_instance(state.session, parent_mapper, pk)
+    if parent is not None:
+        code = _code(parent, "currency")
+        parent_state = sa_inspect(parent)
+        in_memory = (
+            parent_state.pending or parent_state.transient or "currency" in parent_state.dict
+        )
+        if code is not _UNKNOWN or in_memory:
+            return code
+        pk = parent_state.identity[0] if parent_state.identity else pk
+    return _lookup_code(state.session, parent_mapper, pk)
 
 
 def _loaded(obj, key: str):
@@ -227,12 +297,7 @@ def _code(obj, key: str):
 
 
 def _payment_invoice_currency(state):
-    import importlib
-
-    fk_key, module, name = _PAYMENT_PARENT
-    invoice_cls = getattr(importlib.import_module(module), name)
-    invoice = _session_instance(state.session, sa_inspect(invoice_cls), state.dict.get(fk_key))
-    return _UNKNOWN if invoice is None else _code(invoice, "currency")
+    return _parent_code(state, "payments")
 
 
 def _payment_currency(obj, state, column: str):
@@ -266,6 +331,49 @@ def _payment_currency(obj, state, column: str):
     return _UNKNOWN
 
 
+def _run_currency(state):
+    """The one currency a payment run's legs share, else ``_UNKNOWN``.
+
+    ``payment_runs`` has no code of its own: its total sums payments that are
+    each in their invoice's currency, and run creation refuses a run spanning
+    two (``services/payment_runs.one_currency``). The legs are the payments
+    this session holds for the run (pending ones included) plus the ones the
+    database already has. No legs, a leg whose invoice has no code, or legs
+    that disagree (a legacy run) is no grid: the total keeps three places."""
+    session = state.session
+    run_id = state.identity[0] if state.identity else state.dict.get("id")
+    if session is None or run_id is None:
+        return _UNKNOWN
+    codes: set = set()
+    for obj in list(session.identity_map.values()) + list(session.new):
+        leg = sa_inspect(obj)
+        if getattr(leg.mapper.local_table, "name", None) != "payments":
+            continue
+        if leg.dict.get("payment_run_id") != run_id:
+            continue
+        codes.add(_payment_invoice_currency(leg))
+    if not (state.pending or state.transient):
+        cache = session.info.setdefault(_LOOKUP_CACHE, {})
+        key = ("payment_runs", run_id)
+        if key not in cache:
+            from app.models.invoice import Invoice
+            from app.models.payment import Payment
+
+            with session.no_autoflush:
+                cache[key] = set(
+                    session.execute(
+                        select(Invoice.currency)
+                        .join(Payment, Payment.invoice_id == Invoice.id)
+                        .where(Payment.payment_run_id == run_id)
+                    ).scalars()
+                )
+        codes |= {code or _UNKNOWN for code in cache[key]}
+    if not codes or _UNKNOWN in codes:
+        return _UNKNOWN
+    distinct = {code.upper() for code in codes}
+    return next(iter(distinct)) if len(distinct) == 1 else _UNKNOWN
+
+
 def _currency_for(obj, state, table: str, column: str):
     """The code ``column`` of ``obj`` is in, or ``_UNKNOWN``."""
     if table == "payments":
@@ -273,11 +381,10 @@ def _currency_for(obj, state, table: str, column: str):
     attr = CURRENCY_COLUMN_OF.get((table, column))
     if attr is not None:
         return _code(obj, attr)
-    if table in PARENT_OF:
-        parent = _parent_row(state, PARENT_OF[table])
-        if parent is None:
-            return _UNKNOWN
-        return _code(parent, "currency")
+    if table in PARENT_OF or table in FK_PARENT_OF:
+        return _parent_code(state, table)
+    if table == "payment_runs":
+        return _run_currency(state)
     if "currency" in state.mapper.columns:
         return _code(obj, "currency")
     return _UNKNOWN
@@ -391,12 +498,43 @@ def _children_in_session(session, parent):
             yield child
 
 
+def _runs_joined(session, obj):
+    """The in-session payment run ``obj`` (a payment) joins in this flush.
+
+    A run is written before its payments exist (they need its id), so its
+    currency is not known when its total is first flushed; the flush that adds
+    a payment to it is where that total gets its grid."""
+    state = sa_inspect(obj)
+    if getattr(state.mapper.local_table, "name", None) != "payments":
+        return None
+    if not (state.pending or state.transient or _changed(state, "payment_run_id")):
+        return None
+    run_id = state.dict.get("payment_run_id")
+    if run_id is None:
+        return None
+    from app.models.payment import PaymentRun
+
+    return _session_instance(session, sa_inspect(PaymentRun), run_id)
+
+
 @event.listens_for(Session, "before_flush")
 def _round_money(session, flush_context, instances) -> None:  # noqa: ARG001
-    dirty = list(session.dirty)
-    for obj in list(session.new) + dirty:
-        round_money_on(obj)
-    for obj in dirty:
-        if _changed(sa_inspect(obj), "currency"):
-            for child in _children_in_session(session, obj):
-                round_money_on(child, all_money=True)
+    session.info.pop(_LOOKUP_CACHE, None)
+    try:
+        dirty = list(session.dirty)
+        new_and_dirty = list(session.new) + dirty
+        for obj in new_and_dirty:
+            round_money_on(obj)
+        for obj in dirty:
+            if _changed(sa_inspect(obj), "currency"):
+                for child in _children_in_session(session, obj):
+                    round_money_on(child, all_money=True)
+        runs = {}
+        for obj in new_and_dirty:
+            run = _runs_joined(session, obj)
+            if run is not None:
+                runs[id(run)] = run
+        for run in runs.values():
+            round_money_on(run, all_money=True)
+    finally:
+        session.info.pop(_LOOKUP_CACHE, None)

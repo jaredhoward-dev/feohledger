@@ -75,6 +75,7 @@ from app.tenant import (
 )
 from app.utils.body_limits import read_body_capped
 from app.utils.currency_code import iso_currency_or_none
+from app.utils.minor_units import input_step
 
 logger = logging.getLogger(__name__)
 
@@ -1900,7 +1901,7 @@ async def _record_further_clearing(
         # Re-based on the total cleared, at the rate it was created with. A
         # confirmed or paid rebate is the processor's statement and stands.
         rebate.amount = (card.amount_charged * rebate.rate).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
+            input_step(card.currency), rounding=ROUND_HALF_UP
         )
         rebate_amount = str(rebate.amount)
 
@@ -2433,15 +2434,17 @@ async def _apply_card_delivery(org_obj: Organization, delivery: _CardDelivery):
                 await flag_card_over_settlement(db, card, spent_payment)
 
                 # Create rebate at the org's negotiated rate (not a hardcoded
-                # 1%), quantized to cents — the rate field was documented on
-                # settings.cards but never read, so every org earned 1%.
+                # 1%), rounded on the card's currency grid (the fils for a
+                # three-decimal currency, decisions §846) — the rate field was
+                # documented on settings.cards but never read, so every org
+                # earned 1%.
                 rebate_rate = _resolve_rebate_rate(card_config)
                 # Never the card's limit — see `resolve_rebate_base`.
                 _rebate_base, rebate_base_source = resolve_rebate_base(
                     settled_amount, card.amount_charged
                 )
                 rebate_amount = (_rebate_base * rebate_rate).quantize(
-                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                    input_step(card.currency), rounding=ROUND_HALF_UP
                 )
                 rebate = CardRebate(
                     virtual_card_id=card.id,
