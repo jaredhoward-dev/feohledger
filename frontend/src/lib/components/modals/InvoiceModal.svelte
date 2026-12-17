@@ -11,7 +11,7 @@
 		inInvoiceEntryWindow,
 		extractionAllowed
 	} from '#lib/types/invoice.ts';
-	import { formatMoney, isNegativeAmount, isPositiveAmount, moneyInputText, type MoneyAmount } from '#lib/utils/money.ts';
+	import { moneyInputStep, formatMoney, isNegativeAmount, isPositiveAmount, moneyInputText, type MoneyAmount } from '#lib/utils/money.ts';
 	import { INVOICE_FILE_ACCEPT } from '#lib/utils/invoiceFiles.ts';
 	import { fieldConfidences, type FieldConfidence } from '#lib/utils/extractionConfidence.ts';
 	import { invoiceStore } from '#lib/stores/invoices.svelte.ts';
@@ -2585,7 +2585,7 @@
 					</label>
 					<label class:field-error={submitOffered && !isPositiveAmount(amount)}>
 						<span>{m('invoices.modal.field.amount')}{#if currency.trim()} <span class="field-unit" data-testid="invoice-amount-currency">({currency.trim().toUpperCase()})</span>{/if} <em class="required">*</em> {#if dot('amount', amount)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.amount)}" data-tip="{Math.round(fieldConfidence.amount * 100)}% — {confidenceLabel(fieldConfidence.amount)}"></span>{/if}</span>
-						<input type="number" step="0.01" bind:value={amount} required disabled={financiallyLocked} />
+						<input type="number" step={moneyInputStep(currency)} bind:value={amount} required disabled={financiallyLocked} />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.currency')} <em class="required">*</em></span>
@@ -2810,9 +2810,9 @@
 										<td class="li-num">{idx + 1}</td>
 										<td><input type="text" class="li-input" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.descriptionAria', { n: idx + 1 })} value={li.description ?? ''} oninput={(e) => updateLineItem(idx, 'description', e.currentTarget.value)} /></td>
 										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.quantityAria', { n: idx + 1 })} value={li.quantity ?? ''} oninput={(e) => updateLineItem(idx, 'quantity', e.currentTarget.value ? parseFloat(e.currentTarget.value) : null)} /></td>
-										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLineItem(idx, 'unit_price', e.currentTarget.value || null)} /></td>
-										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.taxAria', { n: idx + 1 })} value={li.tax ?? ''} oninput={(e) => updateLineItem(idx, 'tax', e.currentTarget.value || null)} /></td>
-										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLineItem(idx, 'total', e.currentTarget.value || null)} /></td>
+										<td><input type="number" class="li-input right" step={moneyInputStep(currency)} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLineItem(idx, 'unit_price', e.currentTarget.value || null)} /></td>
+										<td><input type="number" class="li-input right" step={moneyInputStep(currency)} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.taxAria', { n: idx + 1 })} value={li.tax ?? ''} oninput={(e) => updateLineItem(idx, 'tax', e.currentTarget.value || null)} /></td>
+										<td><input type="number" class="li-input right" step={moneyInputStep(currency)} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLineItem(idx, 'total', e.currentTarget.value || null)} /></td>
 										<td>
 										{#if glAccounts.length > 0}
 											<select class="li-input li-gl" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} onchange={(e) => updateLineItem(idx, 'gl_account', e.currentTarget.value)}>

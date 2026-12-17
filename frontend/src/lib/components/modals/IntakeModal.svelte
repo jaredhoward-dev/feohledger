@@ -16,7 +16,7 @@
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { normalizeMoneyInput } from '#lib/utils/moneyInput.ts';
-	import { DEFAULT_CURRENCY } from '#lib/utils/money.ts';
+	import { moneyInputStep, DEFAULT_CURRENCY } from '#lib/utils/money.ts';
 	import { createIntake, updateIntake } from '#lib/api/intake.ts';
 
 	let {
@@ -187,7 +187,7 @@
 				<span>{m('intake.modal.field.estimatedAmount')}</span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(currency)}
 					min="0"
 					value={estimated_amount}
 					oninput={(e) => (estimated_amount = e.currentTarget.value)}

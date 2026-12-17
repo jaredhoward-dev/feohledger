@@ -54,4 +54,13 @@ describe('creditAmountParam', () => {
 			expect(creditAmountParam(bad as number | string | null | undefined), String(bad)).toBeNull();
 		}
 	});
+
+	it('takes a third decimal only in a three-decimal currency (decisions §838)', () => {
+		expect(creditAmountParam('12.345', 'KWD')).toBe('12.345');
+		expect(creditAmountParam(0.005, 'bhd')).toBe('0.005');
+		expect(creditAmountParam('12.345', 'USD')).toBeNull();
+		expect(creditAmountParam('12.345', '')).toBeNull();
+		expect(creditAmountParam('12.3456', 'KWD')).toBeNull();
+		expect(creditAmountParam('12.34', 'KWD')).toBe('12.34');
+	});
 });

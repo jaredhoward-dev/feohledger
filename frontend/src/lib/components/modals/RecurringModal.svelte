@@ -27,6 +27,7 @@
 	import { listGlAccounts, listInvoiceChart } from '#lib/api/glAccounts.ts';
 	import { glAccountOptionLabel, type GlAccountOption } from '#lib/types/glAccount.ts';
 	import { entityStore } from '#lib/stores/entity.svelte.ts';
+	import { moneyInputStep } from '#lib/utils/money.ts';
 	import {
 		createRecurring,
 		updateRecurring,
@@ -290,7 +291,7 @@
 				<span>{m('recurring.modal.field.amount')}</span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(currency)}
 					min="0"
 					value={amount}
 					oninput={(e) => (amount = e.currentTarget.value)}
