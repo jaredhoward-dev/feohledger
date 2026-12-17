@@ -666,6 +666,7 @@ export const messages = {
 	'invoices.search.filtersSet': '{n, plural, one {# filtre appliqué} other {# filtres appliqués}}',
 	'invoices.filter.myApprovals': 'Mes approbations',
 	'invoices.filter.heldBy': 'Bloquent le retrait d’une personne',
+	'invoices.filter.waitingOn': 'En attente d’une personne à retirer',
 	'invoices.filter.assignedToAria': 'Filtrer par approbateur assigné',
 	'invoices.filter.assignedToAny': 'N\'importe qui',
 	'invoices.bulk.selected': '{n, plural, one {# sélectionnée} other {# sélectionnées}}',

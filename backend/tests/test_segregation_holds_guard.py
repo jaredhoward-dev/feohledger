@@ -49,8 +49,11 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("invoices", "split_po_ids"): (NOT_A_SET, "purchase orders, not people"),
     ("goods_receipts", "recorded_by_user_id"): (HELD, holds.KIND_OPEN_RECEIVING),
     ("quality_inspections", "recorded_by_user_id"): (HELD, holds.KIND_OPEN_RECEIVING),
-    ("workflow_steps", "assigned_to"): (HELD, holds.KIND_OPEN_APPROVALS),
-    ("workflow_steps", "original_assigned_to"): (HELD, holds.KIND_OPEN_APPROVALS),
+    ("workflow_steps", "assigned_to"): (HELD, holds.KIND_OPEN_APPROVAL_STEPS),
+    ("workflow_steps", "original_assigned_to"): (
+        HELD,
+        holds.KIND_OPEN_APPROVAL_STEPS,
+    ),
     # --- the exception queue
     ("exceptions", "raised_by_user_id"): (HELD, holds.KIND_OPEN_EXCEPTIONS),
     ("exceptions", "decided_by_user_id"): (HELD, holds.KIND_OPEN_INVOICES),

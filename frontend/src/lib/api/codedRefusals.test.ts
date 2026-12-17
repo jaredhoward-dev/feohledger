@@ -2238,6 +2238,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			expect(links.map((l) => l.kind), locale).toEqual([
 				'open_invoices',
 				'open_exceptions',
+				'open_approvals',
 				'workflow_approver',
 				'open_payment_runs',
 				'open_expenses',
@@ -2251,6 +2252,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			expect(links.map((l) => l.href)).toEqual([
 				`/invoices?held_by=${uid}`,
 				`/exceptions?status=all&held_by=${uid}`,
+				`/invoices?waiting_on=${uid}`,
 				`/workflows?held_by=${uid}`,
 				`/payments?tab=runs&held_by=${uid}`,
 				`/expenses?tab=reports&held_by=${uid}`,
@@ -2268,7 +2270,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 		const t = translator(LOCALES[0][1] as Record<string, string>, LOCALES[0][0]);
 		// No count of a linkable kind, or no person to filter on: no link.
-		expect(openRecordLinks({ open_approvals: 2 }, uid, t)).toEqual([]);
+		expect(openRecordLinks({ open_receiving: 2 }, uid, t)).toEqual([]);
 		expect(openRecordLinks({ open_invoices: 0 }, uid, t)).toEqual([]);
 		expect(openRecordLinks(every, '', t)).toEqual([]);
 	});

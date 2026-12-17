@@ -2158,6 +2158,7 @@ export const enSettings = {
 	'admin.privacy.deferred.next.openReceiving': "Pay the invoice, close or cancel the order, or cancel the receipt.",
 	'admin.privacy.deferred.next.openExceptions': "Someone else resolves or dismisses them.",
 	'admin.privacy.deferred.next.openApprovals': "Reassign them, or have them decided.",
+	'admin.privacy.deferred.next.openApprovalSteps': "Reassign them, or have them decided.",
 	'admin.privacy.deferred.next.workflowApprover': "Take them out of the workflow's approvers.",
 	'admin.privacy.deferred.next.openPaymentRuns': "Complete or cancel the run. A failed or partly paid run cannot be cancelled today: someone else retries it until it completes, and until then no admin action clears this.",
 	'admin.privacy.deferred.next.openExpenses': "Approve or reject them.",

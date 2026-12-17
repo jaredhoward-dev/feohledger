@@ -104,8 +104,13 @@ KIND_OPEN_INVOICES = "open_invoices"
 KIND_OPEN_RECEIVING = "open_receiving"
 #: Open payment holds their own action raised.
 KIND_OPEN_EXCEPTIONS = "open_exceptions"
-#: Invoices or approval steps waiting on them (assigned, or a named seat).
+#: Invoices waiting on them: assigned to them, or a named approver seat on an
+#: invoice awaiting approval. The name predates the split
+#: (``docs/decisions.md`` §835): it once counted open approval steps too.
 KIND_OPEN_APPROVALS = "open_approvals"
+#: Approval steps not yet completed that are, or were before an escalation,
+#: assigned to them.
+KIND_OPEN_APPROVAL_STEPS = "open_approval_steps"
 #: Active approval workflows that name them.
 KIND_WORKFLOW_APPROVER = "workflow_approver"
 #: Payment runs they created that are not finished.
@@ -141,6 +146,7 @@ KINDS: tuple[str, ...] = (
     KIND_OPEN_RECEIVING,
     KIND_OPEN_EXCEPTIONS,
     KIND_OPEN_APPROVALS,
+    KIND_OPEN_APPROVAL_STEPS,
     KIND_WORKFLOW_APPROVER,
     KIND_OPEN_PAYMENT_RUNS,
     KIND_OPEN_EXPENSES,
@@ -333,7 +339,7 @@ async def _invoices(session: AsyncSession, tally: _Tally) -> set[uuid.UUID]:
                     chain_state_of(instance.state_data), wanted, skip=("approvals", "escalations")
                 )
             for person in waiting:
-                tally.add(person, KIND_OPEN_APPROVALS)
+                tally.add(person, KIND_OPEN_APPROVALS, record=inv.id)
         after = ids[-1]
         session.expunge_all()
 
@@ -407,7 +413,8 @@ async def _in_flight(session: AsyncSession, tally: _Tally) -> None:
     """Work that would be stranded: approval steps not yet completed that are
     (or were, before an escalation) assigned to the person. Invoice
     assignments and seats are counted in the invoice pass, active workflow
-    definitions in :func:`_workflow_definitions`."""
+    definitions in :func:`_workflow_definitions`. A kind of its own
+    (``docs/decisions.md`` §835), stated by count: steps have no list."""
     for person in tally.ids.values():
         steps = await session.execute(
             text(
@@ -418,7 +425,7 @@ async def _in_flight(session: AsyncSession, tally: _Tally) -> None:
             {"uid": person},
         )
         for _ in range(int(steps.scalar() or 0)):
-            tally.add(person, KIND_OPEN_APPROVALS)
+            tally.add(person, KIND_OPEN_APPROVAL_STEPS)
 
 
 async def _workflow_definitions(session: AsyncSession, tally: _Tally) -> None:
@@ -771,10 +778,11 @@ async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
 #: The kinds a list page can show for one person, and the pass that counts
 #: each: :func:`open_record_ids` runs only that pass (``docs/decisions.md``
 #: §819, §820, §827, §835). A kind not here is stated by count, not listed:
-#: ``open_approvals`` mixes invoices and workflow steps under one count, and
-#: receiving and portal logins have no list of their own.
+#: approval steps, receiving and portal logins have no list of their own. The
+#: invoice pass counts two kinds, each with its own rows.
 LISTABLE_KINDS = {
     KIND_OPEN_INVOICES: _invoices,
+    KIND_OPEN_APPROVALS: _invoices,
     KIND_OPEN_EXCEPTIONS: _exceptions,
     KIND_WORKFLOW_APPROVER: _workflow_definitions,
     KIND_OPEN_PAYMENT_RUNS: _payment_runs,

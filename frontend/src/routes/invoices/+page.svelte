@@ -91,6 +91,7 @@
 			assignedToId: params.get('assigned_to_id') ?? '',
 			awaitingMine: params.get('awaiting_my_decision') === '1',
 			heldBy: params.get('held_by') ?? '',
+			waitingOn: params.get('waiting_on') ?? '',
 			...sortStateFromUrl(params)
 		};
 	}
@@ -154,6 +155,10 @@
 	// pass that counted them) and answers it to whoever may remove people. It
 	// has no control of its own; the chip below shows it is on and clears it.
 	let heldBy = $state(initialUrlState.heldBy);
+	// `?waiting_on=<user id>`: the invoices waiting on that person (assigned
+	// to them, or a named approver seat), which hold the same removal as its
+	// `open_approvals` kind (decisions §835). Same rules as `held_by`.
+	let waitingOn = $state(initialUrlState.waitingOn);
 
 	async function handleInvoiceCreated() {
 		await invoiceStore.fetch(buildParams()); // noqa: raw-fetch-in-component — store method, routes through api client
@@ -414,6 +419,7 @@
 		if (assignedToId) params.assigned_to_id = assignedToId;
 		if (myApprovalsActive) params.awaiting_my_decision = 'true';
 		if (heldBy) params.held_by = heldBy;
+		if (waitingOn) params.waiting_on = waitingOn;
 		// Status is sourced solely from `activeStatuses` (the inline chips); the
 		// modal's Status section writes back into `activeStatuses` on apply, so
 		// the two never fight over `params.status`.
@@ -465,6 +471,7 @@
 			if (assignedToId) params.set('assigned_to_id', assignedToId);
 			if (myApprovalsActive) params.set('awaiting_my_decision', '1');
 			if (heldBy) params.set('held_by', heldBy);
+			if (waitingOn) params.set('waiting_on', waitingOn);
 			if (sortField) {
 				params.set('sort', sortField);
 				params.set('order', sortOrder);
@@ -508,7 +515,8 @@
 			next.statuses.join(',') !== activeStatuses.join(',') ||
 			next.assignedToId !== assignedToId ||
 			next.awaitingMine !== myApprovalsActive ||
-			next.heldBy !== heldBy;
+			next.heldBy !== heldBy ||
+			next.waitingOn !== waitingOn;
 		const searchChanged = next.search !== search;
 		const sortChanged = next.sortField !== sortField || next.sortOrder !== sortOrder;
 		if (sortChanged) {
@@ -521,6 +529,7 @@
 			assignedToId = next.assignedToId;
 			myApprovalsActive = next.awaitingMine;
 			heldBy = next.heldBy;
+			waitingOn = next.waitingOn;
 		} else if (sortChanged && !searchChanged) {
 			invoiceStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method, routes through api client
 		}
@@ -568,6 +577,7 @@
 		assignedToId;
 		myApprovalsActive;
 		heldBy;
+		waitingOn;
 		syncUrl();
 		// The "select all N matching" set was resolved against the FILTERS
 		// active at the time — once they change it no longer describes
@@ -895,7 +905,7 @@
 	// a tenant full of invoices, with the table and its "no matches" message
 	// replaced entirely.
 	let noActiveFilters = $derived(
-		!search.trim() && activeStatuses.length === 0 && !hasAdvancedFilters && !assignedToId && !myApprovalsActive && !heldBy
+		!search.trim() && activeStatuses.length === 0 && !hasAdvancedFilters && !assignedToId && !myApprovalsActive && !heldBy && !waitingOn
 	);
 	let showOnboarding = $derived(
 		invoiceStore.all.length === 0 &&
@@ -1355,6 +1365,13 @@
 					label={m('invoices.filter.heldBy')}
 					onclear={() => (heldBy = '')}
 					testId="held-by-filter"
+				/>
+			{/if}
+			{#if waitingOn}
+				<RemovableFilterChip
+					label={m('invoices.filter.waitingOn')}
+					onclear={() => (waitingOn = '')}
+					testId="waiting-on-filter"
 				/>
 			{/if}
 			<select

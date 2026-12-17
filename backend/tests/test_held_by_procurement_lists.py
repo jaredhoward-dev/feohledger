@@ -7,7 +7,8 @@ after §819's four: open requisitions (``/requisitions``), open intake requests
 expense reports and pending pre-approval requests §835 gave a kind each
 (``/expenses?tab=reports``, ``/expenses?tab=preapprovals``), with the
 sanctions reviews it left alone in ``open_vendor_reviews``
-(``/vendors/screening``).
+(``/vendors/screening``) and the invoices waiting on the person it left alone
+in ``open_approvals`` (``/invoices?waiting_on=``).
 
 Per kind, the list (and its summary, where the page has one) shows exactly the
 records the refusal counted: ``segregation_holds.open_record_ids`` runs the
@@ -27,6 +28,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models.entity import Entity
+from app.models.invoice import InvoiceStatus
 from app.models.expense import (
     Expense,
     ExpensePreapproval,
@@ -47,6 +49,7 @@ from app.services import segregation_holds
 from tests.test_erasure_open_records import (  # noqa: F401
     _entity,
     _holds,
+    _invoice,
     pat,
 )
 
@@ -371,6 +374,60 @@ async def test_the_screening_queue_and_its_tallies_narrow_to_the_reviews_counted
             "/api/vendors/ids",
         ):
             answer = await c.get(route, params={"held_by": str(uid)})
+            assert answer.status_code == 403, (route, answer.text)
+
+
+async def test_the_invoices_waiting_on_a_person_list_under_waiting_on(realdb, pat):
+    """``/invoices`` already answers ``held_by`` with the ``open_invoices``
+    set, so the invoices waiting on the person (``open_approvals``) take a
+    parameter of their own (decisions §835). The list, its select-all set and
+    its counts are exactly the invoices that kind counted; asked together
+    with ``held_by``, an invoice must be in both sets."""
+    uid = pat["user_id"]
+    assigned = await _invoice(realdb, uploaded_by_id=uuid.uuid4(), assigned_to_id=uid)
+    both = await _invoice(realdb, uploaded_by_id=uid, assigned_to_id=uid)
+    # Entered by them and waiting on nobody: `open_invoices` only.
+    await _invoice(realdb, uploaded_by_id=uid)
+    # Settled, and someone else's: neither waits on this person.
+    await _invoice(
+        realdb, status=InvoiceStatus.done, uploaded_by_id=uuid.uuid4(), assigned_to_id=uid
+    )
+    await _invoice(realdb, uploaded_by_id=uuid.uuid4(), assigned_to_id=uuid.uuid4())
+    waiting = {assigned, both}
+
+    assert await _holds(realdb, uid) == {"open_invoices": 2, "open_approvals": 2}
+    db_name = realdb.info("a").db_name
+    assert await segregation_holds.open_record_ids(db_name, uid, "open_approvals") == waiting
+
+    async with realdb.sessionmaker("a")() as s:
+        sibling = Entity(
+            name=f"Sibling {uuid.uuid4().hex[:4]}",
+            slug=f"sib-{uuid.uuid4().hex[:6]}",
+            organization_id=realdb.info("a").org_id,
+        )
+        s.add(sibling)
+        await s.commit()
+        sibling_id = sibling.id
+
+    params = {"waiting_on": str(uid), "page_size": 100}
+    async with realdb.client(key="a", role="admin") as c:
+        for headers in ({}, {"X-Entity-ID": str(sibling_id)}):
+            listed = await c.get("/api/invoices", params=params, headers=headers)
+            assert listed.status_code == 200, listed.text
+            assert {uuid.UUID(i["id"]) for i in listed.json()["items"]} == waiting
+            assert listed.json()["total"] == 2
+            counts = await c.get("/api/invoices/counts", params=params, headers=headers)
+            assert counts.status_code == 200, counts.text
+            assert counts.json()["total"] == 2
+            ids = await c.get("/api/invoices/ids", params=params, headers=headers)
+            assert ids.status_code == 200, ids.text
+            assert {uuid.UUID(i) for i in ids.json()["ids"]} == waiting
+        narrowed = await c.get("/api/invoices", params={**params, "held_by": str(uid)})
+        assert narrowed.status_code == 200, narrowed.text
+        assert {uuid.UUID(i["id"]) for i in narrowed.json()["items"]} == {both}
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for route in ("/api/invoices", "/api/invoices/counts", "/api/invoices/ids"):
+            answer = await c.get(route, params={"waiting_on": str(uid)})
             assert answer.status_code == 403, (route, answer.text)
 
 

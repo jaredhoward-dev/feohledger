@@ -180,6 +180,7 @@ export const DEFERRED_NEXT_KEYS: Readonly<Record<string, MessageKey>> = {
 	open_receiving: 'admin.privacy.deferred.next.openReceiving',
 	open_exceptions: 'admin.privacy.deferred.next.openExceptions',
 	open_approvals: 'admin.privacy.deferred.next.openApprovals',
+	open_approval_steps: 'admin.privacy.deferred.next.openApprovalSteps',
 	workflow_approver: 'admin.privacy.deferred.next.workflowApprover',
 	open_payment_runs: 'admin.privacy.deferred.next.openPaymentRuns',
 	open_expenses: 'admin.privacy.deferred.next.openExpenses',

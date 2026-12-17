@@ -2141,6 +2141,7 @@ export const messages = {
 	'admin.privacy.deferred.next.openReceiving': "Pague a fatura, encerre ou cancele o pedido, ou cancele o recebimento.",
 	'admin.privacy.deferred.next.openExceptions': "Outra pessoa resolve ou descarta.",
 	'admin.privacy.deferred.next.openApprovals': "Reatribua ou faça com que sejam decididas.",
+	'admin.privacy.deferred.next.openApprovalSteps': "Reatribua ou faça com que sejam decididas.",
 	'admin.privacy.deferred.next.workflowApprover': "Retire a pessoa dos aprovadores do fluxo.",
 	'admin.privacy.deferred.next.openPaymentRuns': "Conclua ou cancele a execução. Uma execução com falha ou paga em parte não pode ser cancelada hoje: outra pessoa a repete até concluir e, até lá, nenhum administrador consegue resolver isto.",
 	'admin.privacy.deferred.next.openExpenses': "Aprove ou rejeite.",

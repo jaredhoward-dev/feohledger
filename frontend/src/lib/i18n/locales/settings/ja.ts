@@ -2131,6 +2131,7 @@ export const messages = {
 	'admin.privacy.deferred.next.openReceiving': "請求書を支払うか、発注を完了・取消するか、入荷記録を取り消します。",
 	'admin.privacy.deferred.next.openExceptions': "別の方が解決または却下します。",
 	'admin.privacy.deferred.next.openApprovals': "担当を変更するか、決裁してもらいます。",
+	'admin.privacy.deferred.next.openApprovalSteps': "担当を変更するか、決裁してもらいます。",
 	'admin.privacy.deferred.next.workflowApprover': "ワークフローの承認者から外します。",
 	'admin.privacy.deferred.next.openPaymentRuns': "支払実行を完了または取消します。失敗した実行や一部のみ支払われた実行は現在取り消せません。別の方が完了するまで再試行する必要があり、それまでは管理者の操作では解消できません。",
 	'admin.privacy.deferred.next.openExpenses': "承認または却下します。",

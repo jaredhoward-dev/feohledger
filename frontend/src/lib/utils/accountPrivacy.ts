@@ -20,6 +20,7 @@ export const OPEN_RECORD_KINDS = [
 	'open_receiving',
 	'open_exceptions',
 	'open_approvals',
+	'open_approval_steps',
 	'workflow_approver',
 	'open_payment_runs',
 	'open_expenses',

@@ -161,7 +161,7 @@ test.describe('/profile — Your data', () => {
 		await expect(blocked).toContainText(
 			'Acme Corp: 2 unpaid invoices you entered, changed or approved.'
 		);
-		await expect(blocked).toContainText('Acme Corp: 1 invoice or approval step is waiting on you.');
+		await expect(blocked).toContainText('Acme Corp: 1 invoice is waiting on you.');
 		await expect(blocked.getByRole('listitem')).toHaveCount(2);
 		await expect(card.getByTestId('account-erase-way-out')).toContainText(
 			'an admin of the workspace can deactivate you, which ends your access at once'

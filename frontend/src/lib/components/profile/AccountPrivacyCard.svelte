@@ -49,6 +49,7 @@
 		open_receiving: 'workspaces.account.blocker.openReceiving',
 		open_exceptions: 'workspaces.account.blocker.openExceptions',
 		open_approvals: 'workspaces.account.blocker.openApprovals',
+		open_approval_steps: 'workspaces.account.blocker.openApprovalSteps',
 		workflow_approver: 'workspaces.account.blocker.workflowApprover',
 		open_payment_runs: 'workspaces.account.blocker.openPaymentRuns',
 		open_expenses: 'workspaces.account.blocker.openExpenses',

@@ -56,7 +56,7 @@ from app.models.quality_inspection import QualityInspection
 from app.models.user import Role, User
 from app.models.vendor import Vendor
 from app.models.vendor_change_request import VendorChangeRequest
-from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance
+from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.services import segregation_holds
 from app.services.approval_chain import APPROVAL_SEGREGATION
 from app.utils.passwords import pwd_context
@@ -1403,6 +1403,47 @@ async def test_a_payment_run_holds_its_creator_until_it_is_finished(realdb, pat,
         )
         await s.commit()
     assert await _holds(realdb, uid) == {}
+
+
+async def test_an_open_approval_step_holds_as_a_kind_of_its_own(realdb, pat):
+    """A step assigned to the person and not yet completed would be stranded.
+    It is counted apart from the invoices waiting on them (decisions §835):
+    steps have no list, invoices do. Completing the step ends the hold."""
+    uid = pat["user_id"]
+    invoice_id = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    async with realdb.sessionmaker("a")() as s:
+        definition = WorkflowDefinition(
+            name=f"step-{uuid.uuid4().hex[:6]}",
+            steps_config={"steps": []},
+            is_active=False,
+            organization_id=realdb.info("a").org_id,
+        )
+        s.add(definition)
+        await s.flush()
+        instance = WorkflowInstance(
+            definition_id=definition.id,
+            invoice_id=invoice_id,
+            steps_config_snapshot={"steps": []},
+        )
+        s.add(instance)
+        await s.flush()
+        step = WorkflowStep(
+            instance_id=instance.id, step_number=1, step_type="approval", assigned_to=uid
+        )
+        s.add(step)
+        await s.commit()
+        step_id = step.id
+    assert await _holds(realdb, uid) == {"open_approval_steps": 1}
+    await _assigned(realdb, uid)
+    assert await _holds(realdb, uid) == {"open_approvals": 1, "open_approval_steps": 1}
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            update(WorkflowStep)
+            .where(WorkflowStep.id == step_id)
+            .values(completed_at=datetime.now(UTC))
+        )
+        await s.commit()
+    assert await _holds(realdb, uid) == {"open_approvals": 1}
 
 
 async def test_a_working_portal_login_holds_whoever_provisioned_it(realdb, pat):

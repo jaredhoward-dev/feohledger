@@ -442,18 +442,20 @@ deferred row links the `open_invoices`, `open_exceptions`,
 `workflow_approver`, `open_payment_runs`, `open_expenses`,
 `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`,
 `open_vendor_reviews`, `recurring_templates` and `open_intake_requests` kinds
-to their list pages with `held_by=<user id>`: the records that count counted,
-in this workspace only (`user.manage` only; decisions §819, §820, §827, §835).
-Three are stated, not linked: `open_approvals` mixes invoices and workflow
-steps under one count, and `open_receiving` and `open_portal_logins` have no
-workspace-wide list:
+to their list pages with `held_by=<user id>`, and `open_approvals` to
+`/invoices?waiting_on=<user id>` (that page's `held_by` already means
+`open_invoices`): the records that count counted, in this workspace only
+(`user.manage` only; decisions §819, §820, §827, §835). Three are stated, not
+linked, because they have no workspace-wide list: `open_approval_steps`,
+`open_receiving` and `open_portal_logins`:
 
 | `kind` | Counts | How it is cleared |
 |---|---|---|
 | `open_invoices` | invoices not yet paid that the person entered, changed or approved, or on which they cleared a payment hold | the invoice is paid or closed (`done`); a rejected or draft invoice nobody wants is deleted, or resubmitted and decided by someone else |
 | `open_receiving` | unpaid invoices whose goods receipt or quality inspection they recorded, and receipts or inspections they recorded on a purchase order that can still be billed (the invoice has not arrived yet) | the invoice is paid; the order is closed or cancelled; or the receipt is cancelled |
 | `open_exceptions` | open or escalated payment-blocking exceptions their own action raised | someone else resolves or dismisses the exception |
-| `open_approvals` | invoices or approval steps assigned to them, and invoices awaiting approval whose approval step names them | the invoice is reassigned, decided, or sent back and re-routed |
+| `open_approvals` | invoices assigned to them, and invoices awaiting approval whose approval step names them. One row per invoice. Until decisions §835 it also counted open approval steps; a deferred erasure stored before then reads as invoices | the invoice is reassigned, decided, or sent back and re-routed |
+| `open_approval_steps` | approval steps not yet completed that are, or were before an escalation, assigned to them | the step's invoice is reassigned or decided |
 | `workflow_approver` | active workflow definitions that name them as an approver | an admin takes them out of the workflow's approvers |
 | `open_payment_runs` | payment runs they created that are not finished (every status except `completed` and `cancelled`) | the run completes or is cancelled; a `partial` or `failed` run is retried by someone else until it completes |
 | `open_expenses` | their submitted expense reports (and reports with a line they keyed). Until decisions §835 it also counted pending pre-approval requests; a deferred erasure stored before then reads as expense reports | the report is approved or rejected |
@@ -738,7 +740,7 @@ before any password is asked for, with `params.blockers`:
 | `workspace_member` (`name`, `slug`, `is_owner`, `sign_in_url`) | still an active member of another workspace | signs in there and leaves it (`POST /api/auth/memberships/leave`); an owner transfers ownership or closes the workspace first |
 | `workspace_owner` (`name`, `slug`) | owns the workspace this session is in | transfers ownership, or closes the workspace |
 | `last_admin` (`name`, `slug`) | is its last active admin | makes someone else an admin, or closes the workspace |
-| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`, `open_vendor_reviews`, `open_portal_logins`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
+| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `open_approval_steps`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`, `open_vendor_reviews`, `open_portal_logins`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
 
 A membership another workspace has already **ended** does not block by
 itself (its open records that rest on the account id do, the last row): the

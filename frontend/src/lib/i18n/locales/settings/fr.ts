@@ -2141,6 +2141,7 @@ export const messages = {
 	'admin.privacy.deferred.next.openReceiving': "Payez la facture, clôturez ou annulez la commande, ou annulez la réception.",
 	'admin.privacy.deferred.next.openExceptions': "Une autre personne les résout ou les écarte.",
 	'admin.privacy.deferred.next.openApprovals': "Réattribuez-les ou faites-les décider.",
+	'admin.privacy.deferred.next.openApprovalSteps': "Réattribuez-les ou faites-les décider.",
 	'admin.privacy.deferred.next.workflowApprover': "Retirez-la des approbateurs du workflow.",
 	'admin.privacy.deferred.next.openPaymentRuns': "Terminez ou annulez le lot. Un lot en échec ou payé en partie ne peut pas être annulé aujourd’hui : une autre personne le relance jusqu’à ce qu’il aboutisse et, d’ici là, aucun administrateur ne peut lever ce blocage.",
 	'admin.privacy.deferred.next.openExpenses': "Approuvez-les ou rejetez-les.",
