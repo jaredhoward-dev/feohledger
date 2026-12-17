@@ -165,6 +165,13 @@ fils for a three-decimal currency (KWD, BHD, OMR, …), the cent for every
 other. A KWD forecast of `1.234 + 2.001` reads `3.235`, not `3.24`; a USD or
 JPY figure is what it was.
 
+**The save body follows it (decisions §840).** `POST
+/api/cash-flow/plans/{plan_id}/save` takes `opening_balance`,
+`min_balance_threshold` and `cash_budget` at up to three decimal places and
+holds them to the reporting currency's: a KWD workspace saves `1000.125`, a
+USD one sending a third place gets a 422 naming the field (the same shape as
+every other money body's refusal), before the stale-plan guard.
+
 **Role gating per tool.** The five cash tools (the four §4 planning tools plus
 `propose_payment_plan`, §5) are finance-leader reads —
 `admin` / `ap_manager` / `cfo` (`api/cash_flow.COPILOT_ROLES` — wider than
