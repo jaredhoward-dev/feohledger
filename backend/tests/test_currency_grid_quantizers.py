@@ -148,8 +148,12 @@ async def _discount_round_places(reporting_currency: str) -> list[str]:
     assert out["reporting_currency"] == reporting_currency
     (stmt,) = db.statements
     sql = str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
-    # The two per-row discount figures: `round(<base> * percent / 100, <places>)`.
-    return re.findall(r"/ 100, (\d)\)", sql)
+    # The two per-row discount figures: `round(<base> * percent / 100, <places>)`,
+    # by the label each is selected under.
+    face = re.search(r", (\d)\) AS discount_amount\b(?!_)", sql)
+    reporting = re.search(r", (\d)\) AS discount_amount_reporting\b", sql)
+    assert face is not None and reporting is not None, sql
+    return [face.group(1), reporting.group(1)]
 
 
 async def test_dashboard_discount_sql_rounds_the_reporting_leg_to_fils_for_kwd():
