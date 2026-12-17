@@ -1872,7 +1872,10 @@ the runbook, no acceptance record on signup).
       their step and decimal places from the amount's currency (§838).
       The reporting rollups round on the reporting currency's grid, and the
       cash-flow plan save body and the international-tax calculators take
-      their currency's minor units (§840).
+      their currency's minor units (§840). The flush hook rounds every money
+      row on its currency's grid, looking a parent's code up when the session
+      does not hold it, and puts card rebates and payment-run totals on their
+      card's and their payments' currency (§846).
       **What is left:**
       - An expense policy with no `threshold_currency` is held to two places
         by design, so a fils threshold names its code (§836).
@@ -1883,9 +1886,6 @@ the runbook, no acceptance record on signup).
         Accounting, Sage Intacct, SYSPRO, Merge.dev, Blackbaud) put the exact
         `Decimal` on the wire, and whether each stores a third decimal for a
         three-decimal currency has not been checked against the vendor's API.
-      - The flush hook still leaves `payment_runs.total_amount`,
-        `card_rebates`, and a line item or payment whose parent is not in the
-        session at three places, unrounded.
       - Money inputs: the advanced-search amount range (web and mobile) has
         no currency in scope and stays at two places on the web. The web has
         no shared `<MoneyInput>` component: 34 inputs call the helper
