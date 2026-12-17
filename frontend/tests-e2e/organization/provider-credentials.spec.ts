@@ -412,10 +412,14 @@ test.describe('/organization provider credentials', () => {
 		const orgUrl = `${API_BASE}/api/organization`;
 		const credsUrl = `${API_BASE}/api/organization/credentials`;
 		const putUrl = `${credsUrl}/cards`;
-		let orgBody: { slug: string; settings: Record<string, unknown> } | null = null;
+		// A holder, not a `let`: the routes assign it, and TypeScript would
+		// narrow a closure-assigned `let` to its `null` initializer below.
+		const seen: { org: { slug: string; settings: Record<string, unknown> } | null } = {
+			org: null
+		};
 		await page.route(orgUrl, async (route) => {
 			const method = route.request().method();
-			if (method === 'PATCH') return route.fulfill({ json: orgBody });
+			if (method === 'PATCH') return route.fulfill({ json: seen.org });
 			if (method !== 'GET') return route.fallback();
 			const resp = await route.fetch();
 			const body = await resp.json();
@@ -423,7 +427,7 @@ test.describe('/organization provider credentials', () => {
 				...body.settings,
 				cards: { enabled: true, program_type: 'byok', provider: 'lithic', region: 'US' }
 			};
-			orgBody = body;
+			seen.org = body;
 			return route.fulfill({ response: resp, json: body });
 		});
 		await page.route(credsUrl, (route) =>
@@ -453,6 +457,8 @@ test.describe('/organization provider credentials', () => {
 		try {
 			await page.goto('/organization?section=cards');
 			await loaded;
+			const slug = seen.org?.slug;
+			expect(slug).toBeTruthy();
 
 			// Lithic's label names the prefix the server requires.
 			const field = page.getByLabel('Webhook signing secret (whsec_…)', { exact: true });
@@ -463,7 +469,7 @@ test.describe('/organization provider credentials', () => {
 			// The per-tenant route (decisions §830) on the API origin, tied to
 			// the field as its description, with a named copy button.
 			const url = page.getByTestId('cards-webhook-url');
-			await expect(url).toHaveText(`${API_BASE}/api/cards/webhook/${orgBody!.slug}/lithic`);
+			await expect(url).toHaveText(`${API_BASE}/api/cards/webhook/${slug}/lithic`);
 			await expect(field).toHaveAttribute(
 				'aria-describedby',
 				'cards-webhook-signing-secret-hint cards-webhook-url-hint cards-webhook-url-url'
@@ -478,7 +484,7 @@ test.describe('/organization provider credentials', () => {
 			// Nium's is a partner key, and its URL names Nium.
 			await page.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('nium');
 			await expect(page.getByLabel('Partner key', { exact: true })).toBeVisible();
-			await expect(url).toHaveText(`${API_BASE}/api/cards/webhook/${orgBody!.slug}/nium`);
+			await expect(url).toHaveText(`${API_BASE}/api/cards/webhook/${slug}/nium`);
 			await page.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('lithic');
 
 			await field.fill(CARD_WEBHOOK_SECRET);
