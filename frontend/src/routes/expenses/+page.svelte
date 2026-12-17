@@ -78,6 +78,7 @@
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import FilterChips from '#lib/components/ui/FilterChips.svelte';
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import KpiCard from '#lib/components/ui/KpiCard.svelte';
@@ -134,6 +135,11 @@
 		return TABS.includes(raw as Tab) ? (raw as Tab) : 'expenses';
 	}
 	let tab = $state<Tab>(parseTab(page.url.searchParams.get('tab')));
+	// `?held_by=<user id>` on the Reports or Pre-approvals tab: the submitted
+	// reports, or pending requests, holding that person's delete or erasure
+	// (a refused removal's "show these" link, decisions §835). It belongs to
+	// the list it was opened on, so a tab switch drops it.
+	let heldBy = $state(page.url.searchParams.get('held_by') ?? '');
 
 	// --- Expenses tab filter state (URL-backed) ---
 	let search = $state(page.url.searchParams.get('search') ?? '');
@@ -360,6 +366,9 @@
 			if (tab === 'preapprovals' && preapprovalStatus !== 'all')
 				url.searchParams.set('pa_status', preapprovalStatus);
 			else url.searchParams.delete('pa_status');
+			if ((tab === 'reports' || tab === 'preapprovals') && heldBy)
+				url.searchParams.set('held_by', heldBy);
+			else url.searchParams.delete('held_by');
 			// Reconciliation status filter only belongs in the URL while on the cards tab.
 			if (tab === 'cards' && reconFilter !== 'all') url.searchParams.set('recon', reconFilter);
 			else url.searchParams.delete('recon');
@@ -730,7 +739,10 @@
 			reportsErrored = false;
 		}
 		try {
+			// Untracked: the tab's `$effect` declares `heldBy` itself.
+			const held = untrack(() => heldBy);
 			const res = await listExpenseReports({
+				...(held ? { held_by: held } : {}),
 				page: nextPage,
 				page_size: REPORTS_PAGE_SIZE
 			});
@@ -756,9 +768,14 @@
 		}
 	}
 
-	// Load reports whenever the Reports tab is active.
+	// Load reports whenever the Reports tab is active, and again when its
+	// `held_by` filter is cleared.
 	$effect(() => {
-		if (tab === 'reports') loadReports();
+		if (tab === 'reports') {
+			heldBy;
+			loadReports();
+			syncUrl();
+		}
 	});
 
 	async function openReport(r: ExpenseReport) {
@@ -971,10 +988,13 @@
 		if (type === 'enter' || !to) return;
 		const next = parseTab(to.url.searchParams.get('tab'));
 		if (next !== tab) switchTab(next);
+		// After the switch, which drops the filter of the tab left behind.
+		heldBy = to.url.searchParams.get('held_by') ?? '';
 	});
 
 	function switchTab(next: Tab) {
 		tab = next;
+		heldBy = '';
 		closeReport();
 		closeMatchPicker();
 		showReject = false;
@@ -1119,8 +1139,10 @@
 			// Untracked: this is called from the tab's `$effect`, which declares
 			// `preapprovalStatus` itself; a load-more must not become a dependency.
 			const status = untrack(() => preapprovalStatus);
+			const held = untrack(() => heldBy);
 			const res = await listPreapprovals({
 				...(status !== 'all' ? { status } : {}),
+				...(held ? { held_by: held } : {}),
 				page: nextPage,
 				page_size: PREAPPROVALS_PAGE_SIZE
 			});
@@ -1151,6 +1173,7 @@
 	$effect(() => {
 		if (tab === 'preapprovals') {
 			preapprovalStatus;
+			heldBy;
 			loadPreapprovals();
 			syncUrl();
 		}
@@ -1460,6 +1483,14 @@
 		}
 	}
 </script>
+
+{#snippet heldByChip(label: string)}
+	{#if heldBy}
+		<div class="filter-row">
+			<RemovableFilterChip {label} onclear={() => (heldBy = '')} testId="held-by-filter" />
+		</div>
+	{/if}
+{/snippet}
 
 <svelte:window onclick={onWindowClick} />
 
@@ -1772,12 +1803,14 @@
 				</DataTable>
 			</div>
 		{:else if reportsErrored}
+			{@render heldByChip(m('expenses.reports.filter.heldBy'))}
 			<LoadError
 				message={m('expenses.reports.toast.loadFailed')}
 				onretry={() => loadReports()}
 				testId="expense-reports-error"
 			/>
 		{:else}
+			{@render heldByChip(m('expenses.reports.filter.heldBy'))}
 			<DataTable
 				columns={[
 					{ label: m('expenses.reports.col.reportNumber') },
@@ -1787,7 +1820,7 @@
 				]}
 				isEmpty={reports.length === 0}
 				loading={reportsLoading}
-				empty={m('expenses.reports.empty')}
+				empty={m(heldBy ? 'expenses.reports.emptyHeldBy' : 'expenses.reports.empty')}
 			>
 				{#snippet body()}
 					{#each reports as r (r.id)}
@@ -1895,6 +1928,13 @@
 		<!-- ==================== Pre-approvals tab ==================== -->
 		<div class="filter-row">
 			<FilterChips chips={PREAPPROVAL_CHIPS} bind:active={preapprovalStatus} />
+			{#if heldBy}
+				<RemovableFilterChip
+					label={m('expenses.preapprovals.filter.heldBy')}
+					onclear={() => (heldBy = '')}
+					testId="held-by-filter"
+				/>
+			{/if}
 		</div>
 
 		{#if preapprovalsErrored}
@@ -1915,7 +1955,7 @@
 			]}
 			isEmpty={preapprovals.length === 0}
 			loading={preapprovalsLoading}
-			empty={m('expenses.preapprovals.empty')}
+			empty={m(heldBy ? 'expenses.preapprovals.emptyHeldBy' : 'expenses.preapprovals.empty')}
 		>
 			{#snippet body()}
 				{#each preapprovals as pa (pa.id)}

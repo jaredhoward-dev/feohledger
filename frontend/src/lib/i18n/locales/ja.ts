@@ -2507,6 +2507,8 @@ export const messages = {
 
 	'expenses.reports.openAria': 'レポート {number} を開く',
 	'expenses.reports.empty': '経費レポートはまだありません。',
+	'expenses.reports.emptyHeldBy': 'このユーザーに関わる提出済みの経費レポートはありません。',
+	'expenses.reports.filter.heldBy': 'ユーザー削除を保留中',
 	'expenses.reports.toast.loadFailed': '経費レポートを読み込めませんでした',
 	'expenses.reports.loadMore': 'さらに読み込む（{total}件中{shown}件）',
 	'expenses.reports.showingAll': '{total, plural, other {全 # 件のレポートを表示中}}',
@@ -2555,6 +2557,8 @@ export const messages = {
 	'expenses.preapprovals.reject': '却下',
 	'expenses.preapprovals.confirmReject': '却下を確認',
 	'expenses.preapprovals.empty': '事前承認リクエストはありません。',
+	'expenses.preapprovals.emptyHeldBy': 'このユーザーに関わる保留中の事前承認リクエストはありません。',
+	'expenses.preapprovals.filter.heldBy': 'ユーザー削除を保留中',
 	'expenses.preapprovals.toast.loadFailed': '事前承認を読み込めませんでした',
 	'expenses.preapprovals.toast.created': '事前承認リクエストを作成しました',
 	'expenses.preapprovals.toast.approved': '事前承認を承認しました',

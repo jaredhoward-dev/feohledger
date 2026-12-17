@@ -2161,6 +2161,7 @@ export const enSettings = {
 	'admin.privacy.deferred.next.workflowApprover': "Take them out of the workflow's approvers.",
 	'admin.privacy.deferred.next.openPaymentRuns': "Complete or cancel the run. A failed or partly paid run cannot be cancelled today: someone else retries it until it completes, and until then no admin action clears this.",
 	'admin.privacy.deferred.next.openExpenses': "Approve or reject them.",
+	'admin.privacy.deferred.next.openExpensePreapprovals': "Approve or reject them.",
 	'admin.privacy.deferred.next.openRequisitions': "Approve, convert or cancel them.",
 	'admin.privacy.deferred.next.openVendorReviews': "Someone else adjudicates the screen or lifts the block, or deactivates the portal login they set up.",
 	'admin.privacy.deferred.next.openVendorChanges': "Someone else approves or rejects the change.",

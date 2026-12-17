@@ -309,6 +309,8 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 									open_invoices: 2,
 									workflow_approver: 1,
 									open_payment_runs: 1,
+									open_expenses: 1,
+									open_expense_preapprovals: 2,
 									open_requisitions: 1,
 									open_vendor_changes: 1,
 									open_intake_requests: 1
@@ -461,6 +463,64 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 			// The chip unmounted; focus went to the page heading, not <body>.
 			await expect(page.locator('main h1, h1').first(), kind).toBeFocused();
 			await expect(page).not.toHaveURL(/held_by=/);
+		}
+	});
+
+	test('links expense reports and pre-approval requests to a tab each of /expenses (decisions §835)', async ({
+		page
+	}) => {
+		const cases = [
+			[
+				'open_expenses',
+				'Show these expense reports',
+				'reports',
+				'/api/expense-reports',
+				'No submitted expense report rests on this person.'
+			],
+			[
+				'open_expense_preapprovals',
+				'Show these pre-approval requests',
+				'preapprovals',
+				'/api/expense-preapprovals',
+				'No pending pre-approval request rests on this person.'
+			]
+		] as const;
+		for (const [kind, text, tab, api, empty] of cases) {
+			await page.goto('/admin/privacy');
+			const link = page
+				.locator('tbody tr', { hasText: SUBJECT })
+				.getByTestId(`erasure-deferred-show-${kind}`);
+			await expect(link).toHaveText(text);
+			await expect(link).toHaveAttribute('href', `/expenses?tab=${tab}&held_by=${SUBJECT}`);
+
+			// Followed, the tab asks the server for that person's records (none:
+			// the subject is not a person in this workspace), says so, and shows
+			// the chip; the chip clears the filter from the next read and the URL
+			// and leaves the tab where it was.
+			const listed = page.waitForResponse(
+				(r) =>
+					new URL(r.url()).pathname === api &&
+					new URL(r.url()).searchParams.get('held_by') === SUBJECT
+			);
+			await link.click();
+			await expect(page).toHaveURL(new RegExp(`tab=${tab}`));
+			await expect(page).toHaveURL(new RegExp(`held_by=${SUBJECT}`));
+			const resp = await listed;
+			expect(resp.status(), kind).toBe(200);
+			expect(((await resp.json()) as { items: unknown[] }).items, kind).toEqual([]);
+			await expect(page.getByText(empty)).toBeVisible();
+			const chip = page.getByTestId('held-by-filter');
+			await expect(chip).toHaveText(/Holding a person's removal/);
+
+			const unfiltered = page.waitForResponse(
+				(r) =>
+					new URL(r.url()).pathname === api && !new URL(r.url()).searchParams.has('held_by')
+			);
+			await chip.click();
+			expect((await unfiltered).status(), kind).toBe(200);
+			await expect(page.getByTestId('held-by-filter')).toHaveCount(0);
+			await expect(page).not.toHaveURL(/held_by=/);
+			await expect(page).toHaveURL(new RegExp(`tab=${tab}`));
 		}
 	});
 

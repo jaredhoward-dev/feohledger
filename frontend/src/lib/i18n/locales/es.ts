@@ -2547,6 +2547,8 @@ export const messages = {
 
 	'expenses.reports.openAria': 'Abrir informe {number}',
 	'expenses.reports.empty': 'Aún no hay informes de gastos.',
+	'expenses.reports.emptyHeldBy': 'Ningún informe de gastos enviado depende de esta persona.',
+	'expenses.reports.filter.heldBy': 'Retienen la eliminación de una persona',
 	'expenses.reports.toast.loadFailed': 'No se pudieron cargar los informes de gastos',
 	'expenses.reports.loadMore': 'Cargar más ({shown} de {total})',
 	'expenses.reports.showingAll': '{total, plural, one {Mostrando # informe} other {Mostrando los # informes}}',
@@ -2595,6 +2597,8 @@ export const messages = {
 	'expenses.preapprovals.reject': 'Rechazar',
 	'expenses.preapprovals.confirmReject': 'Confirmar rechazo',
 	'expenses.preapprovals.empty': 'No hay solicitudes de preaprobación.',
+	'expenses.preapprovals.emptyHeldBy': 'Ninguna solicitud de preaprobación pendiente depende de esta persona.',
+	'expenses.preapprovals.filter.heldBy': 'Retienen la eliminación de una persona',
 	'expenses.preapprovals.toast.loadFailed': 'No se pudieron cargar las preaprobaciones',
 	'expenses.preapprovals.toast.created': 'Solicitud de preaprobación creada',
 	'expenses.preapprovals.toast.approved': 'Preaprobación aprobada',

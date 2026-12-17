@@ -23,6 +23,7 @@ export const OPEN_RECORD_KINDS = [
 	'workflow_approver',
 	'open_payment_runs',
 	'open_expenses',
+	'open_expense_preapprovals',
 	'open_requisitions',
 	'open_vendor_changes',
 	'open_vendor_reviews',

@@ -2134,6 +2134,7 @@ export const messages = {
 	'admin.privacy.deferred.next.workflowApprover': "ワークフローの承認者から外します。",
 	'admin.privacy.deferred.next.openPaymentRuns': "支払実行を完了または取消します。失敗した実行や一部のみ支払われた実行は現在取り消せません。別の方が完了するまで再試行する必要があり、それまでは管理者の操作では解消できません。",
 	'admin.privacy.deferred.next.openExpenses': "承認または却下します。",
+	'admin.privacy.deferred.next.openExpensePreapprovals': "承認または却下します。",
 	'admin.privacy.deferred.next.openRequisitions': "承認、発注への変換、または取消をします。",
 	'admin.privacy.deferred.next.openVendorReviews': "別の方がスクリーニングを判定するかブロックを解除するか、この方が設定したポータルログインを無効化します。",
 	'admin.privacy.deferred.next.openVendorChanges': "別の方が変更を承認または却下します。",

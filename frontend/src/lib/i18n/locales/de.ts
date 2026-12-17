@@ -2549,6 +2549,8 @@ export const messages = {
 
 	'expenses.reports.openAria': 'Bericht {number} öffnen',
 	'expenses.reports.empty': 'Noch keine Ausgabenberichte.',
+	'expenses.reports.emptyHeldBy': 'Kein eingereichter Ausgabenbericht hängt an dieser Person.',
+	'expenses.reports.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'expenses.reports.toast.loadFailed': 'Ausgabenberichte konnten nicht geladen werden',
 	'expenses.reports.loadMore': 'Mehr laden ({shown} von {total})',
 	'expenses.reports.showingAll': '{total, plural, one {Alle # Bericht werden angezeigt} other {Alle # Berichte werden angezeigt}}',
@@ -2597,6 +2599,8 @@ export const messages = {
 	'expenses.preapprovals.reject': 'Ablehnen',
 	'expenses.preapprovals.confirmReject': 'Ablehnung bestätigen',
 	'expenses.preapprovals.empty': 'Keine Vorabgenehmigungsanfragen.',
+	'expenses.preapprovals.emptyHeldBy': 'Keine offene Vorabgenehmigungsanfrage hängt an dieser Person.',
+	'expenses.preapprovals.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'expenses.preapprovals.toast.loadFailed': 'Vorabgenehmigungen konnten nicht geladen werden',
 	'expenses.preapprovals.toast.created': 'Vorabgenehmigungsanfrage erstellt',
 	'expenses.preapprovals.toast.approved': 'Vorabgenehmigung genehmigt',

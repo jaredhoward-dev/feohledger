@@ -413,6 +413,7 @@ const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
 	workflow_approver: 'refusal.openRecords.workflowApprover',
 	open_payment_runs: 'refusal.openRecords.openPaymentRuns',
 	open_expenses: 'refusal.openRecords.openExpenses',
+	open_expense_preapprovals: 'refusal.openRecords.openExpensePreapprovals',
 	open_requisitions: 'refusal.openRecords.openRequisitions',
 	open_vendor_changes: 'refusal.openRecords.openVendorChanges',
 	open_vendor_reviews: 'refusal.openRecords.openVendorReviews',
@@ -426,7 +427,7 @@ export function openRecordParts(holds: unknown, t: Translate): string[] {
 }
 
 /** The kinds a list page can show for one person, and its label: the
- *  refusal's "show these" link (decisions §819, §820, §827). The page's filter is
+ *  refusal's "show these" link (decisions §819, §820, §827, §835). The page's filter is
  *  resolved by the same server pass that counted the kind, so the list is
  *  exactly the records counted. A kind not here is stated, not linked. */
 const OPEN_RECORD_LISTS: Partial<
@@ -445,6 +446,18 @@ const OPEN_RECORD_LISTS: Partial<
 		label: 'refusal.openRecords.showPaymentRuns'
 	},
 	workflow_approver: { path: '/workflows', label: 'refusal.openRecords.showWorkflows' },
+	// Submitted reports and pending pre-approvals are a tab each of /expenses
+	// (decisions §835).
+	open_expenses: {
+		path: '/expenses',
+		query: { tab: 'reports' },
+		label: 'refusal.openRecords.showExpenseReports'
+	},
+	open_expense_preapprovals: {
+		path: '/expenses',
+		query: { tab: 'preapprovals' },
+		label: 'refusal.openRecords.showExpensePreapprovals'
+	},
 	open_requisitions: { path: '/requisitions', label: 'refusal.openRecords.showRequisitions' },
 	// Pending is the queue's default chip, and only pending changes hold.
 	open_vendor_changes: {

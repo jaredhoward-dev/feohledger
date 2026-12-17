@@ -2549,6 +2549,8 @@ export const messages = {
 
 	'expenses.reports.openAria': 'Ouvrir le rapport {number}',
 	'expenses.reports.empty': 'Aucun rapport de dépenses pour le moment.',
+	'expenses.reports.emptyHeldBy': 'Aucun rapport de dépenses soumis ne dépend de cette personne.',
+	'expenses.reports.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'expenses.reports.toast.loadFailed': 'Échec du chargement des rapports de dépenses',
 	'expenses.reports.loadMore': 'Charger plus ({shown} sur {total})',
 	'expenses.reports.showingAll': '{total, plural, one {Affichage du # rapport} other {Affichage des # rapports}}',
@@ -2597,6 +2599,8 @@ export const messages = {
 	'expenses.preapprovals.reject': 'Rejeter',
 	'expenses.preapprovals.confirmReject': 'Confirmer le rejet',
 	'expenses.preapprovals.empty': 'Aucune demande de pré-approbation.',
+	'expenses.preapprovals.emptyHeldBy': 'Aucune demande de pré-approbation en attente ne dépend de cette personne.',
+	'expenses.preapprovals.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'expenses.preapprovals.toast.loadFailed': 'Échec du chargement des pré-approbations',
 	'expenses.preapprovals.toast.created': 'Demande de pré-approbation créée',
 	'expenses.preapprovals.toast.approved': 'Pré-approbation approuvée',

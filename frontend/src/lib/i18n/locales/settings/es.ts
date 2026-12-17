@@ -2144,6 +2144,7 @@ export const messages = {
 	'admin.privacy.deferred.next.workflowApprover': "Quítela de los aprobadores del flujo.",
 	'admin.privacy.deferred.next.openPaymentRuns': "Complete o cancele la ejecución. Una ejecución fallida o pagada en parte no se puede cancelar hoy: otra persona la reintenta hasta completarla y, hasta entonces, ningún administrador puede resolverlo.",
 	'admin.privacy.deferred.next.openExpenses': "Apruébelos o rechácelos.",
+	'admin.privacy.deferred.next.openExpensePreapprovals': "Apruébelos o rechácelos.",
 	'admin.privacy.deferred.next.openRequisitions': "Apruébelas, conviértalas o cancélelas.",
 	'admin.privacy.deferred.next.openVendorReviews': "Otra persona resuelve la verificación o levanta el bloqueo, o desactiva el acceso al portal que esta persona creó.",
 	'admin.privacy.deferred.next.openVendorChanges': "Otra persona aprueba o rechaza el cambio.",

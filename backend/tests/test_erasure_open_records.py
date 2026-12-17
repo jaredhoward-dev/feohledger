@@ -953,7 +953,7 @@ KINDS = [
     (_assigned, "open_approvals"),
     (_payment_run, "open_payment_runs"),
     (_expense_report, "open_expenses"),
-    (_preapproval, "open_expenses"),
+    (_preapproval, "open_expense_preapprovals"),
     (_requisition, "open_requisitions"),
     (_edited_requisition, "open_requisitions"),
     (_bank_change, "open_vendor_changes"),
@@ -1071,6 +1071,17 @@ async def test_a_line_someone_else_keyed_on_a_submitted_report_holds_its_author(
         )
         await s.commit()
     assert await _holds(realdb, uid) == {"open_expenses": 1}
+
+
+async def test_a_report_and_a_preapproval_hold_as_a_kind_each(realdb, pat):
+    """One count per table, so each links to a list of its own (decisions
+    §835): a submitted report and a pending pre-approval request are never
+    summed under one kind."""
+    uid = pat["user_id"]
+    await _expense_report(realdb, uid)
+    await _preapproval(realdb, uid)
+    await _preapproval(realdb, uid)
+    assert await _holds(realdb, uid) == {"open_expenses": 1, "open_expense_preapprovals": 2}
 
 
 # ---------------------------------------------------------------------------

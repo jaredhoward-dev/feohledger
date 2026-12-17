@@ -110,8 +110,13 @@ KIND_OPEN_APPROVALS = "open_approvals"
 KIND_WORKFLOW_APPROVER = "workflow_approver"
 #: Payment runs they created that are not finished.
 KIND_OPEN_PAYMENT_RUNS = "open_payment_runs"
-#: Their expense reports and pre-approval requests awaiting a decision.
+#: Submitted expense reports they own or keyed a line of, awaiting a decision.
+#: The name predates the split (``docs/decisions.md`` §835): it once counted
+#: pre-approval requests too, and a deferred erasure stored under it still
+#: reads as expense reports.
 KIND_OPEN_EXPENSES = "open_expenses"
+#: Their expense pre-approval requests awaiting a decision.
+KIND_OPEN_EXPENSE_PREAPPROVALS = "open_expense_preapprovals"
 #: Purchase requisitions they requested or edited, not yet approved.
 KIND_OPEN_REQUISITIONS = "open_requisitions"
 #: Vendor bank or tax changes awaiting a second person that they staged
@@ -135,6 +140,7 @@ KINDS: tuple[str, ...] = (
     KIND_WORKFLOW_APPROVER,
     KIND_OPEN_PAYMENT_RUNS,
     KIND_OPEN_EXPENSES,
+    KIND_OPEN_EXPENSE_PREAPPROVALS,
     KIND_OPEN_REQUISITIONS,
     KIND_OPEN_VENDOR_CHANGES,
     KIND_OPEN_VENDOR_REVIEWS,
@@ -479,16 +485,11 @@ async def _payment_runs(session: AsyncSession, tally: _Tally) -> None:
     session.expunge_all()
 
 
-async def _expenses(session: AsyncSession, tally: _Tally) -> None:
-    """Submitted expense reports (owner and line authors) and pending
-    pre-approval requests (requester)."""
-    from app.models.expense import (
-        ExpensePreapproval,
-        ExpenseReport,
-        ExpenseReportStatus,
-        PreapprovalStatus,
-    )
-    from app.services.approval_chain import violates_segregation
+async def _expense_reports(session: AsyncSession, tally: _Tally) -> None:
+    """Submitted expense reports, by owner and line authors: the approval
+    door's own refusal. One row per report, so ``GET /api/expense-reports``
+    can list them (``docs/decisions.md`` §835)."""
+    from app.models.expense import ExpenseReport, ExpenseReportStatus
     from app.services.expense_controls import report_segregation_refusal
 
     reports = (
@@ -505,7 +506,17 @@ async def _expenses(session: AsyncSession, tally: _Tally) -> None:
     for report in reports:
         for person in tally.ids.values():
             if report_segregation_refusal(report, person) is not None:
-                tally.add(person, KIND_OPEN_EXPENSES)
+                tally.add(person, KIND_OPEN_EXPENSES, record=report.id)
+    session.expunge_all()
+
+
+async def _expense_preapprovals(session: AsyncSession, tally: _Tally) -> None:
+    """Pending expense pre-approval requests, by requester. A pass and a kind
+    of their own, so ``GET /api/expense-preapprovals`` can list exactly the
+    requests counted (``docs/decisions.md`` §835)."""
+    from app.models.expense import ExpensePreapproval, PreapprovalStatus
+    from app.services.approval_chain import violates_segregation
+
     requests = (
         (
             await session.execute(
@@ -524,7 +535,7 @@ async def _expenses(session: AsyncSession, tally: _Tally) -> None:
         )
         for person in tally.ids.values():
             if violates_segregation(subject, person, {}):
-                tally.add(person, KIND_OPEN_EXPENSES)
+                tally.add(person, KIND_OPEN_EXPENSE_PREAPPROVALS, record=request.id)
     session.expunge_all()
 
 
@@ -729,7 +740,8 @@ async def open_records(
         await _workflow_definitions(session, tally)
         await _exceptions(session, tally)
         await _payment_runs(session, tally)
-        await _expenses(session, tally)
+        await _expense_reports(session, tally)
+        await _expense_preapprovals(session, tally)
         await _requisitions(session, tally)
         await _vendor_changes(session, tally)
         await _vendor_reviews(session, tally)
@@ -745,13 +757,15 @@ async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
 
 #: The kinds a list page can show for one person, and the pass that counts
 #: each: :func:`open_record_ids` runs only that pass (``docs/decisions.md``
-#: §819, §820, §827). A kind not here is stated by count, not listed: each of those
+#: §819, §820, §827, §835). A kind not here is stated by count, not listed: each of those
 #: mixes two or three kinds of row under one count, so no single list shows it.
 LISTABLE_KINDS = {
     KIND_OPEN_INVOICES: _invoices,
     KIND_OPEN_EXCEPTIONS: _exceptions,
     KIND_WORKFLOW_APPROVER: _workflow_definitions,
     KIND_OPEN_PAYMENT_RUNS: _payment_runs,
+    KIND_OPEN_EXPENSES: _expense_reports,
+    KIND_OPEN_EXPENSE_PREAPPROVALS: _expense_preapprovals,
     KIND_OPEN_REQUISITIONS: _requisitions,
     KIND_OPEN_VENDOR_CHANGES: _vendor_changes,
     KIND_RECURRING_TEMPLATES: _recurring_templates,

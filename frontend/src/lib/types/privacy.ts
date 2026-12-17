@@ -183,6 +183,7 @@ export const DEFERRED_NEXT_KEYS: Readonly<Record<string, MessageKey>> = {
 	workflow_approver: 'admin.privacy.deferred.next.workflowApprover',
 	open_payment_runs: 'admin.privacy.deferred.next.openPaymentRuns',
 	open_expenses: 'admin.privacy.deferred.next.openExpenses',
+	open_expense_preapprovals: 'admin.privacy.deferred.next.openExpensePreapprovals',
 	open_requisitions: 'admin.privacy.deferred.next.openRequisitions',
 	open_vendor_changes: 'admin.privacy.deferred.next.openVendorChanges',
 	open_vendor_reviews: 'admin.privacy.deferred.next.openVendorReviews',

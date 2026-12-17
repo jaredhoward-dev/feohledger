@@ -2707,6 +2707,8 @@ export const en = {
 
 	'expenses.reports.openAria': 'Open report {number}',
 	'expenses.reports.empty': 'No expense reports yet.',
+	'expenses.reports.emptyHeldBy': 'No submitted expense report rests on this person.',
+	'expenses.reports.filter.heldBy': "Holding a person's removal",
 	'expenses.reports.toast.loadFailed': 'Failed to load expense reports',
 	'expenses.reports.loadMore': 'Load more ({shown} of {total})',
 	'expenses.reports.showingAll': '{total, plural, one {Showing all # report} other {Showing all # reports}}',
@@ -2757,6 +2759,8 @@ export const en = {
 	'expenses.preapprovals.reject': 'Reject',
 	'expenses.preapprovals.confirmReject': 'Confirm reject',
 	'expenses.preapprovals.empty': 'No pre-approval requests.',
+	'expenses.preapprovals.emptyHeldBy': 'No pending pre-approval request rests on this person.',
+	'expenses.preapprovals.filter.heldBy': "Holding a person's removal",
 	'expenses.preapprovals.toast.loadFailed': 'Failed to load pre-approvals',
 	'expenses.preapprovals.toast.created': 'Pre-approval request created',
 	'expenses.preapprovals.toast.approved': 'Pre-approval approved',

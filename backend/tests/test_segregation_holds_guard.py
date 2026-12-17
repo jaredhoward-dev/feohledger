@@ -63,7 +63,10 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("expense_reports", "employee_user_id"): (HELD, holds.KIND_OPEN_EXPENSES),
     ("expense_reports", "approved_by"): (NOT_A_SET, "recorded, never compared"),
     ("expenses", "created_by_user_id"): (HELD, holds.KIND_OPEN_EXPENSES),
-    ("expense_preapprovals", "requester_user_id"): (HELD, holds.KIND_OPEN_EXPENSES),
+    ("expense_preapprovals", "requester_user_id"): (
+        HELD,
+        holds.KIND_OPEN_EXPENSE_PREAPPROVALS,
+    ),
     ("expense_preapprovals", "decided_by"): (NOT_A_SET, "recorded, never compared"),
     # --- procurement
     ("purchase_requisitions", "requester_user_id"): (HELD, holds.KIND_OPEN_REQUISITIONS),
@@ -201,7 +204,7 @@ REFUSAL_CODES: dict[str, str] = {
     "segregation_actors": holds.KIND_OPEN_INVOICES,
     "requisition_approval_segregation": holds.KIND_OPEN_REQUISITIONS,
     "expense_report_approval_segregation": holds.KIND_OPEN_EXPENSES,
-    "expense_preapproval_segregation": holds.KIND_OPEN_EXPENSES,
+    "expense_preapproval_segregation": holds.KIND_OPEN_EXPENSE_PREAPPROVALS,
     "sanctions_adjudication_segregation": holds.KIND_OPEN_VENDOR_REVIEWS,
     "vendor_unblock_adjudicator": holds.KIND_OPEN_VENDOR_REVIEWS,
     "vendor_change_self_requested": holds.KIND_OPEN_VENDOR_CHANGES,

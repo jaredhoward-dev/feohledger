@@ -2144,6 +2144,7 @@ export const messages = {
 	'admin.privacy.deferred.next.workflowApprover': "Entfernen Sie die Person aus den Genehmigern des Workflows.",
 	'admin.privacy.deferred.next.openPaymentRuns': "Schließen Sie den Lauf ab oder stornieren Sie ihn. Ein fehlgeschlagener oder teilweise bezahlter Lauf lässt sich derzeit nicht stornieren: Jemand anderes wiederholt ihn, bis er abgeschlossen ist; bis dahin kann kein Admin dies auflösen.",
 	'admin.privacy.deferred.next.openExpenses': "Genehmigen Sie sie oder lehnen Sie sie ab.",
+	'admin.privacy.deferred.next.openExpensePreapprovals': "Genehmigen Sie sie oder lehnen Sie sie ab.",
 	'admin.privacy.deferred.next.openRequisitions': "Genehmigen, umwandeln oder stornieren Sie sie.",
 	'admin.privacy.deferred.next.openVendorReviews': "Jemand anderes entscheidet die Prüfung oder hebt die Sperre auf, oder deaktiviert den von der Person eingerichteten Portalzugang.",
 	'admin.privacy.deferred.next.openVendorChanges': "Jemand anderes genehmigt die Änderung oder lehnt sie ab.",

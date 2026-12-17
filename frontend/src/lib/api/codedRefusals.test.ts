@@ -2229,7 +2229,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
-	it('links the kinds a list can show to that list, filtered to the person (decisions §819, §820, §827)', () => {
+	it('links the kinds a list can show to that list, filtered to the person (decisions §819, §820, §827, §835)', () => {
 		const uid = '7d4c2e1a-0000-4000-8000-000000000001';
 		const every = Object.fromEntries(OPEN_RECORD_KINDS.map((kind, i) => [kind, i + 1]));
 		for (const [locale, messages] of LOCALES) {
@@ -2240,6 +2240,8 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				'open_exceptions',
 				'workflow_approver',
 				'open_payment_runs',
+				'open_expenses',
+				'open_expense_preapprovals',
 				'open_requisitions',
 				'open_vendor_changes',
 				'recurring_templates',
@@ -2250,6 +2252,8 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				`/exceptions?status=all&held_by=${uid}`,
 				`/workflows?held_by=${uid}`,
 				`/payments?tab=runs&held_by=${uid}`,
+				`/expenses?tab=reports&held_by=${uid}`,
+				`/expenses?tab=preapprovals&held_by=${uid}`,
 				`/requisitions?held_by=${uid}`,
 				`/vendors/change-requests?held_by=${uid}`,
 				`/recurring?held_by=${uid}`,
@@ -2262,7 +2266,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 		const t = translator(LOCALES[0][1] as Record<string, string>, LOCALES[0][0]);
 		// No count of a linkable kind, or no person to filter on: no link.
-		expect(openRecordLinks({ open_expenses: 2 }, uid, t)).toEqual([]);
+		expect(openRecordLinks({ open_approvals: 2 }, uid, t)).toEqual([]);
 		expect(openRecordLinks({ open_invoices: 0 }, uid, t)).toEqual([]);
 		expect(openRecordLinks(every, '', t)).toEqual([]);
 	});
