@@ -23,6 +23,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import PaginationParams, paginated, pagination_params
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -85,6 +86,7 @@ def _inspection_list_filters(
     gr_id: uuid.UUID | None,
     result: str | None,
     entity_id: uuid.UUID | None,
+    only_ids: set[uuid.UUID] | None = None,
 ):
     """The predicates the inspection page and its row count both apply.
 
@@ -93,6 +95,8 @@ def _inspection_list_filters(
     here uses.
     """
     query = apply_entity_scope(query, QualityInspection, entity_id)
+    if only_ids is not None:
+        query = query.where(QualityInspection.id.in_(only_ids))
     if gr_id is not None:
         query = query.where(QualityInspection.gr_id == gr_id)
     if result is not None:
@@ -108,9 +112,17 @@ async def list_inspections(
     result: Literal["pass", "fail", "partial"] | None = Query(
         None, description="Only inspections with this outcome."
     ),
+    held_by: uuid.UUID | None = Query(
+        None,
+        description=(
+            "Only the inspections holding this person's delete or erasure "
+            "(user.manage only; every entity)."
+        ),
+    ),
     pagination: PaginationParams = Depends(pagination_params),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     """A page of the tenant's quality inspections, newest first.
@@ -135,7 +147,15 @@ async def list_inspections(
     invoice. Typed as a ``Literal`` so a junk value is a 422 rather than a
     silently empty page; the column itself stays free-form (a QMS row is
     normalised by ``qms_sync``, not constrained by the DB).
+
+    ``held_by`` narrows to the inspections holding that person's removal
+    (``api/held_by``, decisions §843): ``user.manage`` only, every entity, and
+    an empty set matches nothing.
     """
+    from app.services.segregation_holds import KIND_OPEN_QUALITY_INSPECTIONS
+
+    only_ids = await held_by_ids(held_by, KIND_OPEN_QUALITY_INSPECTIONS, user, org)
+    entity_id = held_by_entity_scope(held_by, entity_id)
 
     def _joined(selectable):
         return _inspection_list_filters(
@@ -143,6 +163,7 @@ async def list_inspections(
             gr_id=gr_id,
             result=result,
             entity_id=entity_id,
+            only_ids=only_ids,
         )
 
     total = (

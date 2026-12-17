@@ -22,7 +22,7 @@ at once) and the erasure goes through when the records are settled.
 **Every set is read through the function that owns it**, never by restating
 its columns, so a member added to a set is covered here the day it is added:
 ``approval_chain.implicated_actors`` / ``approver_ids`` /
-``receipt_recorders_by_invoice`` / ``inspection_recorders_by_invoice`` for an
+``recorded_receipts_by_invoice`` / ``recorded_inspections_by_invoice`` for an
 invoice, ``exception_lifecycle.segregation_refusal`` for a flag,
 ``payment_controls.run_segregation_violated`` for a payment run, and so on
 (:data:`CONSULTED`). ``tests/test_segregation_holds_guard.py`` fails when a
@@ -99,9 +99,14 @@ AWAITING_APPROVAL_STATUSES: frozenset[InvoiceStatus] = LIVE_INVOICE_STATUSES - f
 # the reader's language; never an id, a number or another person.
 #: Unpaid invoices the person entered, changed, approved or cleared a hold on.
 KIND_OPEN_INVOICES = "open_invoices"
-#: Unpaid invoices whose delivery or quality inspection they recorded, and
-#: deliveries or inspections they recorded on an order not yet invoiced.
+#: Goods receipts they recorded that an open invoice is billed against (one
+#: they did not otherwise shape), or on an order not yet invoiced. The name
+#: predates the split (``docs/decisions.md`` §843): it once counted quality
+#: inspections too, and once counted invoices rather than receipts, and a
+#: deferred erasure stored under it still reads as goods receipts.
 KIND_OPEN_RECEIVING = "open_receiving"
+#: Quality inspections they recorded on the same goods.
+KIND_OPEN_QUALITY_INSPECTIONS = "open_quality_inspections"
 #: Open payment holds their own action raised.
 KIND_OPEN_EXCEPTIONS = "open_exceptions"
 #: Invoices waiting on them: assigned to them, or a named approver seat on an
@@ -144,6 +149,7 @@ KIND_OPEN_INTAKE_REQUESTS = "open_intake_requests"
 KINDS: tuple[str, ...] = (
     KIND_OPEN_INVOICES,
     KIND_OPEN_RECEIVING,
+    KIND_OPEN_QUALITY_INSPECTIONS,
     KIND_OPEN_EXCEPTIONS,
     KIND_OPEN_APPROVALS,
     KIND_OPEN_APPROVAL_STEPS,
@@ -165,8 +171,8 @@ KINDS: tuple[str, ...] = (
 CONSULTED: tuple[str, ...] = (
     "services.approval_chain:implicated_actors",
     "services.approval_chain:approver_ids",
-    "services.approval_chain:receipt_recorders_by_invoice",
-    "services.approval_chain:inspection_recorders_by_invoice",
+    "services.approval_chain:recorded_receipts_by_invoice",
+    "services.approval_chain:recorded_inspections_by_invoice",
     "services.approval_chain:_invoice_po_ids",
     "services.exception_lifecycle:segregation_refusal",
     "services.exception_lifecycle:segregation_applies",
@@ -237,11 +243,18 @@ class _Tally:
         }
 
     def add(self, user_id: object, kind: str, *, record: uuid.UUID | None = None) -> None:
+        """Count one row. A row named by ``record`` is counted once however
+        many times a pass reaches it (a receipt on an order two open invoices
+        bill), so a kind's count is always the length of its list."""
         person = self.ids.get(str(user_id))
-        if person is not None:
-            self.counts[person][kind] += 1
-            if record is not None:
-                self.records[person].setdefault(kind, set()).add(record)
+        if person is None:
+            return
+        if record is not None:
+            seen = self.records[person].setdefault(kind, set())
+            if record in seen:
+                return
+            seen.add(record)
+        self.counts[person][kind] += 1
 
     def result(self) -> dict[uuid.UUID, dict[str, int]]:
         return {
@@ -264,8 +277,8 @@ async def _invoices(session: AsyncSession, tally: _Tally) -> set[uuid.UUID]:
         approver_ids,
         chain_state_of,
         implicated_actors,
-        inspection_recorders_by_invoice,
-        receipt_recorders_by_invoice,
+        recorded_inspections_by_invoice,
+        recorded_receipts_by_invoice,
     )
     from app.services.exception_lifecycle import CLEARING_ACTIONS, RESOLUTION_STATUSES
     from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
@@ -298,8 +311,8 @@ async def _invoices(session: AsyncSession, tally: _Tally) -> set[uuid.UUID]:
                 )
             ).scalars()
         }
-        receivers = await receipt_recorders_by_invoice(session, invoices)
-        inspectors = await inspection_recorders_by_invoice(session, invoices)
+        receipts = await recorded_receipts_by_invoice(session, invoices)
+        inspections = await recorded_inspections_by_invoice(session, invoices)
         # A hold someone cleared stays cleared only while its decider is
         # independent of the invoice (`exception_lifecycle.clearance_stands`
         # re-asks with `decided_by_user_id`), so the decider's id is part of
@@ -324,8 +337,18 @@ async def _invoices(session: AsyncSession, tally: _Tally) -> set[uuid.UUID]:
             )
             for person in wanted & shaped:
                 tally.add(person, KIND_OPEN_INVOICES, record=inv.id)
-            for person in (wanted & (receivers[inv.id] | inspectors[inv.id])) - shaped:
-                tally.add(person, KIND_OPEN_RECEIVING)
+            # The goods behind an invoice the person did not otherwise shape:
+            # one count per receipt or inspection, not per invoice, so the
+            # list is the records (decisions §843). Shaped, the invoice count
+            # already holds them and settling it frees both.
+            for person, recorded in receipts[inv.id].items():
+                if person in wanted and person not in shaped:
+                    for gr_id in recorded:
+                        tally.add(person, KIND_OPEN_RECEIVING, record=gr_id)
+            for person, recorded in inspections[inv.id].items():
+                if person in wanted and person not in shaped:
+                    for qi_id in recorded:
+                        tally.add(person, KIND_OPEN_QUALITY_INSPECTIONS, record=qi_id)
 
             waiting: set[str] = set()
             if inv.assigned_to_id is not None and str(inv.assigned_to_id) in wanted:
@@ -378,7 +401,7 @@ async def _goods_not_yet_invoiced(
 
     receipts = (
         await session.execute(
-            select(GoodsReceipt.po_id, GoodsReceipt.recorded_by_user_id).where(
+            select(GoodsReceipt.id, GoodsReceipt.po_id, GoodsReceipt.recorded_by_user_id).where(
                 GoodsReceipt.source == GR_SOURCE_MANUAL,
                 GoodsReceipt.recorded_by_user_id.in_(people),
                 live_receipt,
@@ -390,6 +413,7 @@ async def _goods_not_yet_invoiced(
     inspections = (
         await session.execute(
             select(
+                QualityInspection.id,
                 func.coalesce(QualityInspection.po_id, GoodsReceipt.po_id),
                 QualityInspection.recorded_by_user_id,
             )
@@ -404,9 +428,21 @@ async def _goods_not_yet_invoiced(
             )
         )
     ).all()
-    for po_id, recorder in (*receipts, *inspections):
+    for gr_id, po_id, recorder in receipts:
         if po_id not in billed_pos:
-            tally.add(recorder, KIND_OPEN_RECEIVING)
+            tally.add(recorder, KIND_OPEN_RECEIVING, record=gr_id)
+    for qi_id, po_id, recorder in inspections:
+        if po_id not in billed_pos:
+            tally.add(recorder, KIND_OPEN_QUALITY_INSPECTIONS, record=qi_id)
+
+
+async def _receiving(session: AsyncSession, tally: _Tally) -> None:
+    """The invoice pass, then the goods not yet invoiced: everything counted
+    as :data:`KIND_OPEN_RECEIVING` and :data:`KIND_OPEN_QUALITY_INSPECTIONS`
+    (``docs/decisions.md`` §843). The invoice pass counts its own kinds as
+    well; the tally keeps them apart."""
+    billed_pos = await _invoices(session, tally)
+    await _goods_not_yet_invoiced(session, tally, billed_pos)
 
 
 async def _in_flight(session: AsyncSession, tally: _Tally) -> None:
@@ -753,8 +789,7 @@ async def open_records(
         return {}
     factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
     async with factory() as session:
-        billed_pos = await _invoices(session, tally)
-        await _goods_not_yet_invoiced(session, tally, billed_pos)
+        await _receiving(session, tally)
         await _in_flight(session, tally)
         await _workflow_definitions(session, tally)
         await _exceptions(session, tally)
@@ -777,12 +812,15 @@ async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
 
 #: The kinds a list page can show for one person, and the pass that counts
 #: each: :func:`open_record_ids` runs only that pass (``docs/decisions.md``
-#: §819, §820, §827, §835). A kind not here is stated by count, not listed:
-#: approval steps, receiving and portal logins have no list of their own. The
-#: invoice pass counts two kinds, each with its own rows.
+#: §819, §820, §827, §835, §843). A kind not here is stated by count, not
+#: listed: approval steps and portal logins have no list of their own. The
+#: invoice pass counts two kinds, each with its own rows, and the receiving
+#: pass (the invoice pass and the goods not yet invoiced) two more.
 LISTABLE_KINDS = {
     KIND_OPEN_INVOICES: _invoices,
     KIND_OPEN_APPROVALS: _invoices,
+    KIND_OPEN_RECEIVING: _receiving,
+    KIND_OPEN_QUALITY_INSPECTIONS: _receiving,
     KIND_OPEN_EXCEPTIONS: _exceptions,
     KIND_WORKFLOW_APPROVER: _workflow_definitions,
     KIND_OPEN_PAYMENT_RUNS: _payment_runs,
