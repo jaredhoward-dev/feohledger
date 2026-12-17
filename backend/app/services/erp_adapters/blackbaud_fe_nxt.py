@@ -565,6 +565,11 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
     """Direct integration with Financial Edge NXT through the SKY API."""
 
     erp_type = "blackbaud_fe_nxt"
+    #: Fail closed at 2 (decisions §844): the FE NXT Accounts Payable entities
+    #: reference (https://developer.blackbaud.com/skyapi/products/fenxt/accounts-payable/entities)
+    #: types invoice and distribution amounts as numbers without stating the
+    #: places kept.
+    bill_amount_places = 2
     oauth_provider = BLACKBAUD_OAUTH
     #: The push's pre-create lookup, offered read-only as
     #: :meth:`find_posted_bill` (decisions §556, §600). It matches on the
@@ -1064,6 +1069,8 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
         body = self._preflight(payload)
         if isinstance(body, str):
             return erp_preflight_refusal(PROVIDER, body)
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         refusal = await self.call_budget().check(
             reserve=push_call_reserve(

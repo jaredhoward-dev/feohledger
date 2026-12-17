@@ -336,6 +336,12 @@ class XeroAdapter(OAuthErpAdapter):
     """Direct integration with the Xero Accounting API."""
 
     erp_type = "xero"
+    #: Fail closed at 2 (decisions §844): Xero's Invoices reference
+    #: (https://developer.xero.com/documentation/api/accounting/invoices) lets
+    #: ``unitdp=4`` widen only ``UnitAmount``; it states no wider place count
+    #: for ``LineAmount`` or the totals, which Xero computes and rounds itself
+    #: (https://developer.xero.com/documentation/guides/how-to-guides/rounding-in-xero).
+    bill_amount_places = 2
     oauth_provider = XERO_OAUTH
     #: Bills' payment status flows back (``bill_report`` / ``changed_bills``)
     #: and our payments are written back (``post_payment``), so a confirmed
@@ -572,6 +578,8 @@ class XeroAdapter(OAuthErpAdapter):
             allocation = allocate_bill_lines(payload)
         except BillRefusal as refusal:
             return erp_preflight_refusal(PROVIDER, refusal.reason)
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         status = str(self.config.get("bill_status") or "AUTHORISED").upper()
         if status not in _BILL_STATUSES:

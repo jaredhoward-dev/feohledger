@@ -1876,13 +1876,15 @@ the runbook, no acceptance record on signup).
       **What is left:**
       - An expense policy with no `threshold_currency` is held to two places
         by design, so a fils threshold names its code (§836).
-      - ERP pushes: Sage Accounting (ZA) refuses an amount finer than the cent
-        (`line_amount_precision`, §837) because nothing shows its API stores a
-        third decimal; Business Central refuses on the currency's exponent.
-        The other adapters (QuickBooks Online, Xero, NetSuite, Sage
-        Accounting, Sage Intacct, SYSPRO, Merge.dev, Blackbaud) put the exact
-        `Decimal` on the wire, and whether each stores a third decimal for a
-        three-decimal currency has not been checked against the vendor's API.
+      - ERP payment and discount-credit write-backs: every bill push now
+        states the places its ERP stores and refuses a finer amount
+        `line_amount_precision` before any call (§844; only Business Central
+        and the mock take a fils bill, the rest fail closed at 2). The
+        write-backs of QuickBooks Online, Xero and NetSuite (`post_payment`,
+        the discount credit) do not run that check yet: a fils payment there
+        is sent as given. And Business Central's check reads the ISO
+        exponent, not the company's own Amount Rounding Precision for the
+        currency, which an admin may have left at 0.01.
       - The flush hook still leaves `payment_runs.total_amount`,
         `card_rebates`, and a line item or payment whose parent is not in the
         session at three places, unrounded.
@@ -1897,11 +1899,13 @@ the runbook, no acceptance record on signup).
         so a three-decimal amount has no conformant form, and rounding it would
         misstate the money. Such an invoice is settled outside the e-invoice
         channel until a standard or CIUS admits three decimals.
-      **Durable fix:** for each ERP that takes the exact amount, confirm from
-      its API reference that a three-decimal currency keeps its third place,
-      and where it does not, refuse `line_amount_precision` as Sage
-      Accounting (ZA) does; if Sage (ZA) is shown to store three places,
-      split its VAT on the company currency's grid and drop the refusal.
+      **Durable fix:** run the write-backs through the same
+      `bill_amount_places` check (`erp_adapters/amount_precision.py`); have
+      Business Central read the currency's Amount Rounding Precision from the
+      company and refuse past it; widen an adapter that fails closed at 2
+      only when its vendor's reference (or a sandbox recording) shows a third
+      place kept, cited beside the attribute; if Sage (ZA) is shown to store
+      three places, split its VAT on the company currency's grid.
       **Trigger:** the first tenant or vendor invoicing in a three-decimal
       currency, or a Gulf-state payment rail.
 - [ ] **(c) A platform-program card tenant cannot have its own URL.** Under
