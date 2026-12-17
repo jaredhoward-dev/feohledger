@@ -483,7 +483,12 @@ the invoice's currency. A cell wider than that is reported as `amount invalid: �
 for that row and the rest of the import proceeds.
 
 That bound is enforced in `_parse_decimal` (`services/csv_import.py`) via the
-shared `services/numeric_bounds.fits_numeric` against `MONEY_NUMERIC`. Without it
+shared `services/numeric_bounds.fits_money`: `fits_numeric` against
+`MONEY_NUMERIC`, which is read from `models/money_grid` (the constant the
+columns are built from) so the two cannot drift, checked both at the column's
+three places and at the cent, because the write rounds a row onto its
+currency's grid and a value within half a cent of the limit would otherwise fit
+here and overflow there (decisions §837). Without it
 an over-range cell parsed cleanly and raised `NumericValueOutOfRangeError` at the
 flush — which is worse than a rejected row, because the import had already
 written the rows before it.

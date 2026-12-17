@@ -12,7 +12,7 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
-	import type { MoneyAmount } from '#lib/utils/money.ts';
+	import { moneyInputStep, type MoneyAmount } from '#lib/utils/money.ts';
 	import { isMoneyInput } from '#lib/utils/moneyInput.ts';
 	import { formatPercent } from '#lib/utils/percent.ts';
 	import ApprovalMatrixEditor from '#lib/components/modals/ApprovalMatrixEditor.svelte';
@@ -613,7 +613,7 @@
 								<input
 									id="auto-approve-below"
 									type="number"
-									step="0.01"
+									step={moneyInputStep(orgCurrency.currency)}
 									min="0"
 									placeholder={m('workflows.builder.approval.noLimit')}
 									value={cfg.auto_approve_below ?? ''}
@@ -630,7 +630,7 @@
 								<input
 									id="require-cfo-above"
 									type="number"
-									step="0.01"
+									step={moneyInputStep(orgCurrency.currency)}
 									min="0"
 									placeholder={m('workflows.builder.approval.noLimit')}
 									value={cfg.require_cfo_above ?? ''}
@@ -644,7 +644,7 @@
 								<input
 									id="max-invoice-amount"
 									type="number"
-									step="0.01"
+									step={moneyInputStep(orgCurrency.currency)}
 									min="0"
 									placeholder={m('workflows.builder.approval.noLimit')}
 									value={cfg.max_invoice_amount ?? ''}

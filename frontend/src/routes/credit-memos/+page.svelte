@@ -28,7 +28,7 @@
 	import { errorMessage } from '#lib/utils/apiError.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import { formatDate } from '#lib/utils/time.ts';
-	import { DEFAULT_CURRENCY } from '#lib/utils/money.ts';
+	import { DEFAULT_CURRENCY, moneyInputStep } from '#lib/utils/money.ts';
 	import { normalizeCurrencyCode } from '#lib/utils/currencyCode.ts';
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
@@ -425,7 +425,10 @@
 		return (query) =>
 			listInvoicesEligibleForNewMemo(
 				vendorId,
-				creditAmountParam(untrack(() => formAmount)),
+				creditAmountParam(
+					untrack(() => formAmount),
+					untrack(() => formCurrency)
+				),
 				query
 			);
 	});
@@ -483,6 +486,13 @@
 			? linkedInvoice.currency?.trim().toUpperCase() || orgCurrency.currency
 			: null
 	);
+	// The currency the amount field is in: the linked invoice's on a linked
+	// create, else the form's own. Its step and its eligible-invoice filter
+	// both take their decimal places from it (decisions §838).
+	const amountCurrency = $derived(
+		linkedInvoice && formMode === 'create' ? linkedCurrency : formCurrency
+	);
+	const amountStep = $derived(moneyInputStep(amountCurrency));
 
 	async function handleCreate() {
 		if (!formMemoNumber.trim() || !formVendorId || formAmount === '' || formAmount == null) return;
@@ -811,7 +821,7 @@
 		/>
 		<label>
 			<span>{m('creditMemos.createModal.amount')} <em class="required">*</em></span>
-			<input type="number" min="0.01" step="0.01" bind:value={formAmount} required />
+			<input type="number" min={amountStep} step={amountStep} bind:value={formAmount} required />
 		</label>
 		{#if formMode === 'create'}
 			<!-- Optional: empty means "don't apply yet". Disabled until a vendor is

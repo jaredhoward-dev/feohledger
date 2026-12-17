@@ -554,6 +554,19 @@ rung 4 unreachable. The one sanctioned default is
 field needs a value; `resolvedReportingCurrency` is the abstaining accessor
 beside it.
 
+
+**An amount ENTRY field takes its decimal places from the amount's currency,
+through `lib/utils/money_input.dart`** (decisions §838). A typed comma is the decimal point only where the active locale writes one (`localeWritesDecimalComma`); elsewhere it is refused, so a pasted `12,500` is never read as 12.5. `MoneyInputFormatter(
+currency: row.currency)` holds typing and pasting to digits, one point and
+`moneyInputPlaces(currency)` places (3 for KWD, BHD, OMR, JOD, TND, LYD, IQD; 2
+for every other, a missing code included: the backend's `input_places`), and
+`isMoneyInputText` is the same rule for a Save-time validator. Never a private
+`RegExp` or `FilteringTextInputFormatter.allow(r'[\d.]')` on a money field. The
+set is a table pinned against `backend/app/utils/minor_units.py` by
+`test/utils/money_input_test.dart`, not `intl`'s digit count (CLDR gives the
+Iraqi dinar none). A field with no one currency in scope (the advanced-search
+amount range) passes none and is not bound to a places rule.
+
 ## Internationalization (i18n)
 
 **Full reference: `mobile/docs/i18n.md`** (ARB catalogues, the generated

@@ -1581,6 +1581,17 @@ the event's URL names. Register the tenant's own URL,
 (§ One URL per tenant, decisions §830), not the deprecated one without a
 sub-domain:
 
+An admin of a bring-your-own-key program does both in **Organization → Virtual
+cards** (decisions §842): the panel shows that URL, built for the workspace
+and the chosen provider, with a copy button, and takes the secret in a
+write-only field ("Webhook signing secret (whsec_…)" for Lithic, "Partner key"
+for Nium). The field is never filled from the server: it says whether a value
+is stored, a blank save keeps it, and "Remove the stored value" clears it. The
+save goes to `PUT /api/organization/credentials/cards` after the settings
+`PATCH`, so the Lithic prefix check below reads the provider just chosen. A
+platform program shows neither (its deliveries arrive on the operator's
+provider account).
+
 | Provider | What to store | What the provider sends | Verified as |
 |---|---|---|---|
 | Lithic | the webhook's **signing secret** exactly as Lithic shows it, `whsec_` prefix included (one per program — a multi-program setup needs the matching program's secret) | `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,<base64>`, space-separated during a rotation) | HMAC-SHA256 over `"{webhook-id}.{webhook-timestamp}.{raw body}"` keyed by the base64 after `whsec_`; any listed `v1` signature may match; the timestamp must be within **5 minutes** of now either way (Lithic's reference verifier's window). A secret without `whsec_` never verifies, so `PUT /api/organization/credentials/cards` refuses one (coded 422 `card_webhook_secret_format`) while the block's provider is `lithic` (decisions §562). <https://docs.lithic.com/docs/events-api> |

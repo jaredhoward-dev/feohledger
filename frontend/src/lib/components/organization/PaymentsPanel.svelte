@@ -12,11 +12,14 @@
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import SecretField from '#lib/components/ui/SecretField.svelte';
 	import CredentialResetPrompt from '#lib/components/organization/CredentialResetPrompt.svelte';
+	import WebhookUrlHint from '#lib/components/organization/WebhookUrlHint.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import { NACHA_OFFSET_ACCOUNT_TYPES } from '#lib/types/paymentExecution.ts';
 	import type { ProviderCredentialStatus } from '#lib/types/providerCredentials.ts';
+	import { getApiBase } from '#lib/tenant.ts';
+	import { tenantWebhookUrl } from '#lib/utils/webhookUrl.ts';
 	import type { NachaFields, PaymentsFields } from './panelState.ts';
 
 	let {
@@ -58,6 +61,18 @@
 
 	// A product name, not copy: it reads the same in every locale.
 	const MODERN_TREASURY = 'Modern Treasury';
+
+	// The URL this tenant registers at the processor, on the API origin, with
+	// the tenant in the path (one builder with the card panel, decisions §842).
+	const webhookUrl = $derived(
+		tenantWebhookUrl(
+			getApiBase(),
+			typeof window === 'undefined' ? '' : window.location.origin,
+			'payments',
+			org.slug,
+			'modern_treasury'
+		)
+	);
 </script>
 
 <section class="card org-panel" id="org-payments">
@@ -243,6 +258,7 @@
 					bind:clear={secretClear['payments.webhook_secret']}
 					configured={isStored('payments', 'webhook_secret')}
 					placeholder={m('org.payments.webhookSecretPlaceholder')}
+					describedBy={webhookUrl ? 'payments-webhook-url-hint payments-webhook-url-url' : undefined}
 					testId="payments-webhook-secret"
 				/>
 				<label class="switch-row">
@@ -250,10 +266,12 @@
 					<span>{m('org.payments.sandbox')}</span>
 				</label>
 			</div>
-			<p class="card-hint">
-				{m('org.payments.webhookHint')}
-				<code>{org.created_at ? `${window.location.origin.replace(window.location.host, org.slug + '.' + window.location.host)}/api/payments/webhook/${org.slug}/modern_treasury` : '...'}</code>
-			</p>
+			<WebhookUrlHint
+				id="payments-webhook-url"
+				hint={m('org.payments.webhookHint')}
+				url={webhookUrl}
+				testId="payments-webhook-url"
+			/>
 		{/if}
 
 		<div class="form-grid">

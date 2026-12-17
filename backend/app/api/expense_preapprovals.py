@@ -28,9 +28,11 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import coded_refusal
 from app.models.expense import ExpensePreapproval, PreapprovalStatus
+from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.expense import (
     ExpensePreapprovalCreate,
@@ -46,6 +48,7 @@ from app.tenant import (
     apply_entity_scope,
     ensure_in_entity_scope,
     get_entity_id,
+    get_tenant,
     get_tenant_db,
     get_write_entity_id,
 )
@@ -101,10 +104,22 @@ async def list_preapprovals(
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_AP_CLERK, ROLE_CFO)),
     status_filter: str | None = Query(None, alias="status"),
     requester_user_id: uuid.UUID | None = Query(None),
+    held_by: uuid.UUID | None = None,
+    org: Organization = Depends(get_tenant),
     pagination: PaginationParams = Depends(pagination_params),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
+    """Paginated, entity-scoped pre-approval list. ``held_by`` narrows to the
+    pending requests holding that person's removal (``api/held_by``, decisions
+    §835): ``user.manage`` only, every entity, and an empty set matches
+    nothing."""
+    from app.services.segregation_holds import KIND_OPEN_EXPENSE_PREAPPROVALS
+
+    only_ids = await held_by_ids(held_by, KIND_OPEN_EXPENSE_PREAPPROVALS, user, org)
+    entity_id = held_by_entity_scope(held_by, entity_id)
     base = apply_entity_scope(select(ExpensePreapproval), ExpensePreapproval, entity_id)
+    if only_ids is not None:
+        base = base.where(ExpensePreapproval.id.in_(only_ids))
     if status_filter:
         base = base.where(ExpensePreapproval.status == status_filter)
     if requester_user_id:

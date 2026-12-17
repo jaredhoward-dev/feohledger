@@ -381,14 +381,19 @@ async def _materialise_rows(
         # raw across whatever currencies its suppliers happen to bill in. The
         # currency comes from the caller (see this function's docstring) so
         # this branch never reaches past the session it was handed.
+        outflow_currency = reporting_currency or resolve_reporting_currency(None)
         outflow_rows = await commitment_rows(
             db,
             today=today,
             horizon_days=settings.cashflow_copilot_default_horizon_days,
             include_pending=True,
-            reporting_currency=reporting_currency or resolve_reporting_currency(None),
+            reporting_currency=outflow_currency,
         )
-        periods = bucket_outflows(outflow_rows, granularity="week", today=today)
+        # Bucket on the reporting currency's grid, as the on-demand export
+        # does, so the emailed figures equal the downloaded ones (§837).
+        periods = bucket_outflows(
+            outflow_rows, granularity="week", today=today, currency=outflow_currency
+        )
         return exporter(periods)
 
     if schedule.report_type == "aging_snapshot":

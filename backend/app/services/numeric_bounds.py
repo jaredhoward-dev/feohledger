@@ -26,15 +26,20 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-#: The shape of almost every money column in the schema (``invoices.amount``,
-#: ``corporate_card_transactions.amount``, …).
-MONEY_NUMERIC = (15, 2)
+from app.models import money_grid
+
+#: The shape of every money column in the schema (``invoices.amount``,
+#: ``corporate_card_transactions.amount``, …): ``Numeric(18, 3)`` since
+#: migration 0183. Read from ``models/money_grid``, the constant the columns
+#: themselves are built from, so the bound cannot drift from the column again
+#: (it stayed ``(15, 2)`` after 0183; decisions §837).
+MONEY_NUMERIC = money_grid.MONEY_NUMERIC
 
 #: Statement / reconciliation totals, which are wider (``bank_transactions.amount``,
 #: ``vendor_statement_recon_lines.*``, ``positive_pay_files.total_amount``):
 #: ``Numeric(21, 3)`` since migration 0184, so a fils figure keeps its third
 #: place, with 18 integer digits of headroom (16 before).
-STATEMENT_NUMERIC = (21, 3)
+STATEMENT_NUMERIC = money_grid.STATEMENT_MONEY_NUMERIC
 
 #: The three parsers that consume this, and the channel each already had for an
 #: unusable cell — the fix routes an over-range value into that channel rather
@@ -64,3 +69,20 @@ def fits_numeric(value: Decimal | None, precision: int, scale: int) -> bool:
         # precision — comfortably past anything the column could hold.
         return False
     return abs(rounded) < Decimal(10) ** (precision - scale)
+
+
+def fits_money(value: Decimal | None) -> bool:
+    """``True`` when ``value`` can be stored in a money column
+    (:data:`MONEY_NUMERIC`) on whichever grid the write rounds it to.
+
+    The column holds three places, but the write does not always round to
+    three: ``models/money_grid`` rounds a row half-up onto its CURRENCY's grid,
+    the cent for every currency that is not three-decimal. A value a hair
+    under the column's limit can therefore fit at three places and overflow
+    once it is rounded to two (``999999999999999.995`` becomes ``10**15``).
+    The parser that asks this does not know the row's currency yet, so the
+    answer has to hold on both grids: the column's own scale and the cent.
+    For any value not within half a cent of the limit the two agree.
+    """
+    precision, scale = MONEY_NUMERIC
+    return fits_numeric(value, precision, scale) and fits_numeric(value, precision - 1, scale - 1)

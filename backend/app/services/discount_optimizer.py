@@ -87,8 +87,8 @@ class OfferOpportunity:
     pay_by: date  # discount/tier deadline — latest pay date that still earns the tier
     due_date: date | None  # invoice net due date; None == horizon unknown
     # A vendor-wide offer whose stated currency none of its vendor's open
-    # invoices is in (`discount_opportunities.vendor_offer_currency_unproven`,
-    # decisions §831): its money is unconvertible whatever the code says.
+    # invoices is in (`discount_opportunities.offer_currency_unproven`,
+    # decisions §831, §841): its money is unconvertible whatever the code says.
     currency_unproven: bool = False
 
 

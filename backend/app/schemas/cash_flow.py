@@ -120,7 +120,11 @@ class CashFlowPlanSaveRequest(CashFlowPlanReplay):
       lookup, so two plans may share one.
     """
 
-    opening_balance: OptionalExactMoneyInput = Field(default=None, max_digits=15, decimal_places=2)
+    # The three money fields take up to three places at the field; the handler
+    # holds them to the reporting currency's, the currency the plan is computed
+    # and stored in (`api/cash_flow.save_plan`, decisions §840). The body names
+    # no currency, so a model validator has nothing to judge by.
+    opening_balance: OptionalExactMoneyInput = Field(default=None, max_digits=16, decimal_places=3)
     label: str | None = Field(default=None, max_length=200)
 
     # The parent's three plan-defining params are unbounded there because a
@@ -134,10 +138,10 @@ class CashFlowPlanSaveRequest(CashFlowPlanReplay):
     # a save that parsed a budget differently from the replay it extends would
     # hash to a different `plan_id` than the snapshot it is filing under.
     min_balance_threshold: OptionalExactMoneyInput = Field(
-        default=None, max_digits=15, decimal_places=2
+        default=None, max_digits=16, decimal_places=3
     )
     cash_budget: OptionalExactMoneyInput = Field(
-        default=None, ge=0, max_digits=15, decimal_places=2
+        default=None, ge=0, max_digits=16, decimal_places=3
     )
     cost_of_capital_pct: Decimal | None = Field(
         default=None, ge=0, le=100, max_digits=5, decimal_places=2

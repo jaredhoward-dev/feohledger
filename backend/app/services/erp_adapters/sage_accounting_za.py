@@ -170,6 +170,7 @@ LINE_TYPE_ACCOUNT = 1
 # VENDOR_NOT_LINKED / ACCOUNT_NOT_LINKED).
 CURRENCY_NOT_SUPPORTED = "currency_not_supported"
 FOREIGN_CURRENCY_SUPPLIER = "foreign_currency_supplier"
+LINE_AMOUNT_PRECISION = "line_amount_precision"
 DUPLICATE_INVOICE_NUMBER = "duplicate_invoice_number"
 CORRELATION_TOTAL_MISMATCH = "correlation_total_mismatch"
 TAX_TYPE_NOT_RESOLVED = "tax_type_not_resolved"
@@ -198,7 +199,19 @@ _LOOKUP_MAX_PAGES = 10
 _PAGE_SIZE = 100
 _MAX_PAGES = 10
 
+#: The grid this adapter books on. The VAT split (:func:`split_inclusive`) and
+#: the VAT tolerance are stated in cents, and nothing establishes that Sage
+#: stores a third decimal place, so an amount finer than this is refused
+#: (``line_amount_precision``) before any call instead of being rounded here or
+#: by Sage (decisions §837). Every currency but the three-decimal ones is
+#: stored on this grid already, so the refusal can only meet a company whose
+#: own currency is one of those.
 _CENT = Decimal("0.01")
+
+
+def _finer_than_the_cent(amount: Decimal | None) -> bool:
+    return amount is not None and amount.quantize(_CENT) != amount
+
 
 # The API key rides in every URL's query string.
 redact_query_strings_containing("apikey=")
@@ -706,6 +719,13 @@ class SageAccountingZaAdapter(ErpAdapter):
             return erp_preflight_refusal(PROVIDER, ACCOUNT_NOT_LINKED)
         if (payload.currency or "").upper() != self._company_currency():
             return erp_preflight_refusal(PROVIDER, CURRENCY_NOT_SUPPORTED)
+        # A fils amount (a three-decimal company currency) has no exact form on
+        # the cent grid the split below works on: refused, never rounded.
+        if any(
+            _finer_than_the_cent(amount)
+            for amount in (payload.amount, payload.tax_amount, *(a for _, a, _ in account_lines))
+        ):
+            return erp_preflight_refusal(PROVIDER, LINE_AMOUNT_PRECISION)
 
         base = await self._base()
         account_ids = list(dict.fromkeys(a for a, _, _ in account_lines if a is not None))

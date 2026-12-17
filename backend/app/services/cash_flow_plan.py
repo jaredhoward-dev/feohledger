@@ -99,13 +99,18 @@ def assemble_plan(
     granularity: str,
     horizon_days: int,
     today: date,
+    currency: str | None = None,
 ) -> PlanArtifact:
     """Assemble a plan artifact from commitment ``rows`` (the same shape
     ``commitment_rows`` returns — each carrying an ``invoice_id``) and an
     already-computed ``optimizer_result`` (the same one
     ``/api/discounts/optimize`` and the ``optimize_discount_capture`` tool
     produce for equivalent inputs — this function never re-derives or
-    duplicates that selection, only re-times the rows it already chose)."""
+    duplicates that selection, only re-times the rows it already chose).
+
+    ``currency`` is the reporting currency ``rows`` and the balance are in:
+    the periods round on its grid, so a KWD plan keeps its fils. ``None`` is
+    the cent (decisions §825, §837)."""
     selected = [r for r in optimizer_result.recommendations if r.selected]
 
     matched_invoice_ids: set[str] = set()
@@ -156,9 +161,14 @@ def assemble_plan(
     plan_rows = [row for row in rows if row.get("invoice_id") not in matched_invoice_ids]
     plan_rows.extend(retimed_rows)
 
-    plan_periods = bucket_outflows(plan_rows, granularity=granularity, today=today)
+    plan_periods = bucket_outflows(
+        plan_rows, granularity=granularity, today=today, currency=currency
+    )
     position = compute_cash_position(
-        opening_balance, plan_periods, min_balance_threshold=min_balance_threshold
+        opening_balance,
+        plan_periods,
+        min_balance_threshold=min_balance_threshold,
+        currency=currency,
     )
 
     periods: list[PlanPeriod] = []

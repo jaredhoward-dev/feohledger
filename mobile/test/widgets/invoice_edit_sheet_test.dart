@@ -17,12 +17,18 @@ import 'package:feohledger_mobile/widgets/invoice_edit_sheet.dart';
 // frozen fields read-only and omits them from the diff, from the server's own
 // `financially_locked` verdict rather than a status list.
 
-Invoice _invoice(InvoiceStatus status, {required bool locked}) => Invoice(
+Invoice _invoice(
+  InvoiceStatus status, {
+  required bool locked,
+  String currency = 'USD',
+  double amount = 1500,
+}) =>
+    Invoice(
       id: 'inv-1',
       invoiceNumber: 'INV-001',
       vendorName: 'Acme Supplies',
-      amount: 1500,
-      currency: 'USD',
+      amount: amount,
+      currency: currency,
       status: status,
       description: 'Original description',
       poNumber: 'PO-1',
@@ -106,6 +112,69 @@ Future<void> _tapButton(WidgetTester tester, String label) async {
 }
 
 void main() {
+  // decisions §838: the amount field takes the decimal places of the
+  // invoice's own currency, through `utils/money_input.dart`.
+  group('amount places follow the invoice currency', () {
+    testWidgets('a dinar invoice takes fils and sends them exactly',
+        (tester) async {
+      final result = await _openSheet(
+        tester,
+        _invoice(InvoiceStatus.readyForReview, locked: false, currency: 'KWD'),
+      );
+
+      await _enterInto(tester, 'Amount', '1600.125');
+      await _tapButton(tester, 'Save');
+
+      expect(result(), {'amount': '1600.125'});
+    });
+
+    testWidgets('a dollar invoice refuses a third decimal as it is typed',
+        (tester) async {
+      final result = await _openSheet(
+        tester,
+        _invoice(InvoiceStatus.readyForReview, locked: false),
+      );
+
+      await _enterInto(tester, 'Amount', '1600.12');
+      // The third place is refused: the field keeps what it held.
+      await _enterInto(tester, 'Amount', '1600.125');
+      expect(_fieldFor(tester, 'Amount').controller!.text, '1600.12');
+      await _tapButton(tester, 'Save');
+
+      expect(result(), {'amount': '1600.12'});
+    });
+
+    testWidgets('a fourth decimal is refused in a dinar field too',
+        (tester) async {
+      await _openSheet(
+        tester,
+        _invoice(InvoiceStatus.readyForReview, locked: false, currency: 'BHD'),
+      );
+
+      await _enterInto(tester, 'Amount', '7.125');
+      await _enterInto(tester, 'Amount', '7.1255');
+      expect(_fieldFor(tester, 'Amount').controller!.text, '7.125');
+    });
+
+    testWidgets(
+        'an amount held with more places than its currency does not block '
+        'another edit', (tester) async {
+      final result = await _openSheet(
+        tester,
+        _invoice(
+          InvoiceStatus.readyForReview,
+          locked: false,
+          amount: 10.125,
+        ),
+      );
+
+      await _enterInto(tester, 'Description', 'Updated description');
+      await _tapButton(tester, 'Save');
+
+      expect(result(), {'description': 'Updated description'});
+    });
+  });
+
   group('unlocked invoice', () {
     testWidgets('amount and vendor stay editable and ride the diff',
         (tester) async {

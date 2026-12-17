@@ -20,6 +20,7 @@ import type { ProviderCredentialStatus } from '#lib/types/providerCredentials.ts
 const SECRET = 'mt_e2e_api_key_never_rendered_0001';
 const BYOK_SECRET = 'sk-e2e-byok-key-never-rendered-0001';
 const OPENAI_SECRET = 'sk-e2e-openai-key-never-rendered-0001';
+const CARD_WEBHOOK_SECRET = 'whsec_e2e_card_webhook_never_rendered_0001';
 const KEEP = 'Leave blank to keep the stored value';
 
 async function credentialStatus(
@@ -397,6 +398,114 @@ test.describe('/organization provider credentials', () => {
 			await expect(mode).toBeVisible();
 			await expect(mode.locator('option:checked')).toHaveText('Production');
 		} finally {
+			await page.unroute(orgUrl);
+		}
+	});
+
+	test('a BYOK card program takes the webhook signing secret and shows the URL to register', async ({
+		page
+	}) => {
+		// Decisions §842. Stubbed end to end (the org read, its PATCH and the
+		// credentials PUT), so no tenant state changes; that the server seals
+		// the value and checks Lithic's prefix is pytest's
+		// (`backend/tests/test_provider_credentials.py`).
+		const orgUrl = `${API_BASE}/api/organization`;
+		const credsUrl = `${API_BASE}/api/organization/credentials`;
+		const putUrl = `${credsUrl}/cards`;
+		// A holder, not a `let`: the routes assign it, and TypeScript would
+		// narrow a closure-assigned `let` to its `null` initializer below.
+		const seen: { org: { slug: string; settings: Record<string, unknown> } | null } = {
+			org: null
+		};
+		await page.route(orgUrl, async (route) => {
+			const method = route.request().method();
+			if (method === 'PATCH') return route.fulfill({ json: seen.org });
+			if (method !== 'GET') return route.fallback();
+			const resp = await route.fetch();
+			const body = await resp.json();
+			body.settings = {
+				...body.settings,
+				cards: { enabled: true, program_type: 'byok', provider: 'lithic', region: 'US' }
+			};
+			seen.org = body;
+			return route.fulfill({ response: resp, json: body });
+		});
+		await page.route(credsUrl, (route) =>
+			route.request().method() === 'GET'
+				? route.fulfill({
+						json: { erp: [], payments: [], cards: [], commerce: [], extraction: [] }
+					})
+				: route.fallback()
+		);
+		const puts: unknown[] = [];
+		await page.route(putUrl, (route) => {
+			if (route.request().method() !== 'PUT') return route.fallback();
+			puts.push(route.request().postDataJSON());
+			return route.fulfill({
+				json: {
+					erp: [],
+					payments: [],
+					cards: ['webhook_signing_secret'],
+					commerce: [],
+					extraction: []
+				}
+			});
+		});
+		const loaded = page.waitForResponse(
+			(r) => r.url() === orgUrl && r.request().method() === 'GET'
+		);
+		try {
+			await page.goto('/organization?section=cards');
+			await loaded;
+			const slug = seen.org?.slug;
+			expect(slug).toBeTruthy();
+
+			// Lithic's label names the prefix the server requires.
+			const field = page.getByLabel('Webhook signing secret (whsec_…)', { exact: true });
+			await expect(field).toBeVisible();
+			await expect(field).toHaveValue('');
+			await expect(field).toHaveAttribute('data-secret-saved', 'false');
+
+			// The per-tenant route (decisions §830) on the API origin, tied to
+			// the field as its description, with a named copy button.
+			const url = page.getByTestId('cards-webhook-url');
+			await expect(url).toHaveText(`${API_BASE}/api/cards/webhook/${slug}/lithic`);
+			await expect(field).toHaveAttribute(
+				'aria-describedby',
+				'cards-webhook-signing-secret-hint cards-webhook-url-hint cards-webhook-url-url'
+			);
+			await expect(page.locator('#cards-webhook-url-hint')).toHaveText(
+				'Register this address as the webhook at Lithic, then save its signing secret here:'
+			);
+			await expect(
+				page.getByRole('button', { name: 'Copy the webhook address', exact: true })
+			).toBeVisible();
+
+			// Nium's is a partner key, and its URL names Nium.
+			await page.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('nium');
+			await expect(page.getByLabel('Partner key', { exact: true })).toBeVisible();
+			await expect(url).toHaveText(`${API_BASE}/api/cards/webhook/${slug}/nium`);
+			await page.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('lithic');
+
+			await field.fill(CARD_WEBHOOK_SECRET);
+			const saved = page.waitForResponse(
+				(r) => r.url() === putUrl && r.request().method() === 'PUT'
+			);
+			await page.getByRole('button', { name: 'Save Card Settings', exact: true }).click();
+			expect((await saved).status()).toBe(200);
+			// Only the typed secret travels, in the body, to the credentials
+			// endpoint; the settings PATCH never carries it.
+			expect(puts).toEqual([{ set: { webhook_signing_secret: CARD_WEBHOOK_SECRET } }]);
+
+			// Write-only: emptied after the save, and reported as stored.
+			await expect(field).toHaveValue('');
+			await expect(field).toHaveAttribute('data-secret-saved', 'true');
+			await expect(field).toHaveAttribute('placeholder', KEEP);
+			await expect(page.getByTestId('cards-webhook-signing-secret-clear')).toBeVisible();
+			await expect(page.locator('body')).not.toContainText(CARD_WEBHOOK_SECRET);
+		} finally {
+			await page.unroute(putUrl);
+			await page.unroute(credsUrl);
 			await page.unroute(orgUrl);
 		}
 	});

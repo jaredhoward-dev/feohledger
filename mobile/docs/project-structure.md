@@ -69,6 +69,7 @@ mobile/
 │   │   └── payment_store.dart # Payment history (`GET /api/payments`): SequencedFetch + `OfflineStore.cachedFetch`, `loadError` / `actionError`
 │   ├── utils/
 │   │   ├── money.dart           # THE money formatter — formatMoney (num) / formatMoneyString (exact decimal) / formatMoneyCompact + normalizeCurrencyCode; a figure is formatted with the currency its own payload names, and renders BARE when none can be proven (never a substituted `$`)
+│   │   ├── money_input.dart     # what an amount ENTRY field may carry — moneyInputPlaces(currency) (3 for the dinar-family currencies, 2 otherwise; mirrors the backend's input_places, pinned by a test that reads its table), isMoneyInputText, MoneyInputFormatter; no screen writes its own decimal regex for an amount (decisions §838)
 │   │   ├── a11y.dart            # A11y.announce — screen-reader live-region announcements (SemanticsService, Directionality-aware)
 │   │   ├── debouncer.dart       # Trailing-edge debounce for search-as-you-type
 │   │   ├── session_clock.dart # Pure session-renewal timing: readTokenTimes (exp / sxp / rat, unverified), clockOffsetFor, sessionState (renew from 5 min or a third of the token's life; expired; final at sxp or once refused) (decisions §779; twin of the web's sessionClock.ts)

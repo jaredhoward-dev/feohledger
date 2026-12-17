@@ -649,7 +649,18 @@ a definition as JSON). All wrap the shared `ui/Modal.svelte` and call the
   in by the owner, since the row is shared with `invoices/EmailIntakeLine` — the "Or email bills
   to" line under the Invoices page header, which loads the role-open read itself, renders nothing
   while it loads so the filters and table beneath never drop, and never loads the `settings`
-  slice; #797). The form layout every
+  slice; #797). `PaymentsPanel` and `CardsPanel` show the per-tenant webhook URL the tenant
+  registers at its provider through one component, `WebhookUrlHint` (`id hint url testId`,
+  decisions §842): the hint sentence (`#{id}-hint`), the URL (`#{id}-url`) in an
+  `IntakeAddressRow` with its copy button (accessible name "Copy the webhook address"; the
+  result is announced by the toast, and the URL stays selectable when the clipboard is refused).
+  The signing-secret `SecretField` beside it passes both ids as `describedBy`. The URL comes from
+  `tenantWebhookUrl(apiBase, pageOrigin, family, slug, provider)` (`#lib/utils/webhookUrl.ts`):
+  the API origin (`getApiBase()`, the page origin on a vanity host) and the tenant in the path;
+  `''` (nothing rendered) until the slug and provider are known. `CardsPanel` shows it, and the
+  `cards.webhook_signing_secret` field (labelled "Webhook signing secret (whsec_…)" for Lithic,
+  "Partner key" for Nium; one stored value, one bound field), only for a bring-your-own-key
+  program. Never build a webhook URL inline in a panel. The form layout every
   panel shares — `.form-grid` with its ≤640px one-column rule, `.full-width`, `.section-footer` —
   is declared **once** in `src/app.css` under `.org-panel`, and a panel that uses any of them
   wears `class="card org-panel"` on its root `<section>` (decisions §530); a scoped copy is refused

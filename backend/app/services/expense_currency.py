@@ -52,8 +52,7 @@ from app.services.currency_conversion import convert_amount
 from app.services.fx_adapters import FXAdapter
 from app.services.fx_adapters.base import quantize_rate
 from app.utils.currency_code import iso_currency_or_none
-
-_MONEY_QUANT = Decimal("0.01")
+from app.utils.minor_units import input_step
 
 
 class ExpenseConversionError(ValueError):
@@ -70,8 +69,12 @@ class ExpenseConversionError(ValueError):
         self.target_currency = target_currency
 
 
-def _quantize_money(value: Decimal) -> Decimal:
-    return value.quantize(_MONEY_QUANT, rounding=ROUND_HALF_UP)
+def _quantize_money(value: Decimal, currency: str | None) -> Decimal:
+    """``value`` on the grid ``currency``'s stored money is kept on: the fils
+    for a three-decimal currency, the cent otherwise (`minor_units.input_step`,
+    decisions §825, §840). A fixed cent here re-rounded a KWD line the lock had
+    kept exact, so 25.134 read as 25.13 against a 25.130 policy threshold."""
+    return value.quantize(input_step(currency), rounding=ROUND_HALF_UP)
 
 
 def normalize_currency(code: object) -> str | None:
@@ -216,9 +219,9 @@ def line_amount_in_report_currency(
     if tgt is None:
         return None
     if converted_amount is not None and normalize_currency(converted_currency) == tgt:
-        return _quantize_money(Decimal(str(converted_amount)))
+        return _quantize_money(Decimal(str(converted_amount)), tgt)
     if normalize_currency(currency) == tgt:
-        return _quantize_money(Decimal(str(amount or 0)))
+        return _quantize_money(Decimal(str(amount or 0)), tgt)
     return None
 
 
@@ -324,8 +327,8 @@ def rollup_report_lines(rows: list[dict], *, report_currency: str) -> ReportRoll
     by_currency = tuple(
         CurrencyBucket(
             currency=cur,
-            original_amount=_quantize_money(b["original_amount"]),
-            report_amount=_quantize_money(b["report_amount"]),
+            original_amount=_quantize_money(b["original_amount"], cur or None),
+            report_amount=_quantize_money(b["report_amount"], tgt),
             count=b["count"],
             unconverted_count=b["unconverted_count"],
         )
@@ -333,7 +336,7 @@ def rollup_report_lines(rows: list[dict], *, report_currency: str) -> ReportRoll
     )
     return ReportRollup(
         currency=tgt or "",
-        total=_quantize_money(total),
+        total=_quantize_money(total, tgt),
         count=sum(b.count for b in by_currency),
         # The COUNT, not `len(unconverted_ids)`. `unconverted_ids` only collects
         # rows that carried an id, so deriving the count from it silently
@@ -423,7 +426,7 @@ def report_amount_for_gate(report, *, reporting_currency: str) -> Decimal | None
         return None
     locked_cur = normalize_currency(getattr(report, "reporting_currency", None))
     if locked is not None and locked_cur == tgt:
-        return _quantize_money(Decimal(str(locked)))
+        return _quantize_money(Decimal(str(locked)), tgt)
     if normalize_currency(report.currency) == tgt:
-        return _quantize_money(Decimal(str(report.total_amount or 0)))
+        return _quantize_money(Decimal(str(report.total_amount or 0)), tgt)
     return None

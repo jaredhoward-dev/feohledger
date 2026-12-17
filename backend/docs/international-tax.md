@@ -14,7 +14,10 @@ separate from `/api/tax` (which owns US 1099 tracking).
 > `Decimal` percents (`Decimal("20")` = 20%). Tax rounds half-up (the standard
 > direction for VAT/GST) to the minor unit of the **caller's** currency
 > (`utils/minor_units.quantize_money`, decisions §622): ¥1,005 at 10% is ¥101,
-> not ¥100.50.
+> not ¥100.50. The three calculator bodies (`net_amount`, `gross_amount`) take
+> the same unit on input: three places for a three-decimal currency (a KWD
+> base of `1234.125` is taxed to the fils), two for a cent currency, none for
+> the yen; anything finer is a 422 (decisions §840).
 
 > **The currency is the caller's, and it is required.** `POST /vat`, `/gst` and
 > `/withholding` take a `currency` (ISO 4217, through the shared `CurrencyCode`

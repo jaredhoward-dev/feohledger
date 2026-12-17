@@ -15,12 +15,12 @@ right vendor / contract / catalog line before raising a requisition.
 
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.api.pagination import PageMeta
 from app.models.procurement import CatalogType
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
-from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_places
 from app.schemas.organization import looks_like_http_url
 
 
@@ -47,9 +47,10 @@ class CatalogItemBase(BaseModel):
     sku: str | None = Field(default=None, max_length=100)
     name: str = Field(..., max_length=255)
     description: str | None = None
-    # Digits match `catalog_items.unit_price` Numeric(18, 3). A catalog list
-    # price is never negative.
-    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    # Up to three places at the field, held to the item's own currency below
+    # (create) or by the PATCH handler (decisions §836). A catalog list price
+    # is never negative.
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     currency: CurrencyCode = "USD"
     uom: str | None = Field(default=None, max_length=20)
     vendor_id: str | None = None
@@ -59,7 +60,12 @@ class CatalogItemBase(BaseModel):
 
 
 class CatalogItemCreate(CatalogItemBase):
-    pass
+    @model_validator(mode="after")
+    def _places_fit_currency(self) -> "CatalogItemCreate":
+        # A KWD list price keeps its fils; a USD one with a third place is a
+        # 422 (decisions §836).
+        refuse_excess_places((("unit_price", self.unit_price),), self.currency)
+        return self
 
 
 class CatalogItemUpdate(BaseModel):
@@ -68,7 +74,8 @@ class CatalogItemUpdate(BaseModel):
     sku: str | None = Field(default=None, max_length=100)
     name: str | None = Field(default=None, max_length=255)
     description: str | None = None
-    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    # Held by the handler to the currency the item will have after the edit.
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     currency: OptionalCurrencyCode = None
     uom: str | None = Field(default=None, max_length=20)
     vendor_id: str | None = None

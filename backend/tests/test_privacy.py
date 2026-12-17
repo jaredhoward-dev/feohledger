@@ -460,6 +460,8 @@ async def test_erasure_redacts_vendor_contact_preserves_money(realdb):
         assert vu.full_name == "[redacted]"
         assert vu.email.endswith("@redacted.invalid")
         assert vu.is_active is False
+        # The mark the readers key on (decisions §839).
+        assert vu.erased_at is not None
 
         # MONEY TRAIL UNTOUCHED.
         inv = await s.get(Invoice, invoice_id)
@@ -654,6 +656,7 @@ async def test_erasure_vendor_user_redacts_pii_and_idempotent(realdb):
         assert vu.hashed_password is None
         assert vu.mfa_secret is None
         assert vu.is_active is False
+        assert vu.erased_at is not None
 
     # Re-running by the (now tombstoned) email no longer resolves — the subject
     # has been erased — so a second attempt is a clean 404, not a re-redaction.

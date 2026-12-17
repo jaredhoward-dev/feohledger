@@ -33,6 +33,7 @@
 	import { normalizeCurrencyCode } from '#lib/utils/currencyCode.ts';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import { normalizeMoneyInput } from '#lib/utils/moneyInput.ts';
+	import { moneyInputStep } from '#lib/utils/money.ts';
 	import {
 		createReconciliation,
 		uploadReconciliation,
@@ -374,7 +375,7 @@
 							/>
 							<input
 								type="number"
-								step="0.01"
+								step={moneyInputStep(statementCurrency)}
 								min="0"
 								value={line.amount ?? ''}
 								oninput={(e) => (line.amount = e.currentTarget.value.trim() || null)}
