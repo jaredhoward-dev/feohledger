@@ -208,6 +208,20 @@ counts such an offer as `unconvertible` whatever its code: it joins no total, no
 cash budget and no cash-flow plan, and its row keeps the code it states. The
 offer itself is left as it is; a person may decline it.
 
+**A list proves its currencies in one read (decisions §841).** The offers page,
+`POST /optimize`, the dashboard and the assistant's optimizer tool load
+`discount_opportunities.OfferCurrencyProof` once over the offers they are about
+to answer for: one statement reading the open-invoice currencies of every
+listed vendor (the vendor ids as a single array parameter), kept per vendor and
+invoice entity. Each offer is then narrowed as the create's single read
+(`vendor_open_currencies`) narrows it: an offer with an entity sees that
+entity's invoices, an offer with none sees every entity's. Both reads are built
+on one "open invoice" statement and both answer through
+`offer_currency_unproven`, so the page cannot disagree with the create.
+`build_opportunity` requires the proof as an argument; it has no per-offer
+fallback. Guard: `tests/test_discount_offer_currency_proof.py` (the two reads
+agree case by case, and the page's statement count does not grow with it).
+
 `services/cash_flow_plan.assemble_plan` honours the same flag: an
 `unconvertible` offer is never re-timed onto the plan's cash curve (the curve
 is in the reporting currency; its outlay is not) and is listed in
