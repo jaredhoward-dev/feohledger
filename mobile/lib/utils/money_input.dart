@@ -1,7 +1,4 @@
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
-
-import 'package:feohledger_mobile/utils/format_locale.dart';
 
 import 'package:feohledger_mobile/utils/money.dart';
 
@@ -64,7 +61,7 @@ class MoneyInputFormatter extends TextInputFormatter {
   });
 
   /// Whether the active locale writes its decimal separator as a comma
-  /// ([localeWritesDecimalComma]). Only then is a typed comma the point.
+  /// (`localeWritesDecimalComma` in `utils/numbers.dart`). Only then is a typed comma the point.
   final bool decimalComma;
 
   /// The ISO 4217 code the amount is denominated in, or `null` when the
@@ -91,8 +88,3 @@ class MoneyInputFormatter extends TextInputFormatter {
     return edit.text.length < oldValue.text.length ? edit : oldValue;
   }
 }
-
-/// Whether the locale the formatters use ([activeFormatLocale]) writes its
-/// decimal separator as a comma, as German, French, Spanish and Portuguese do.
-bool localeWritesDecimalComma() =>
-    NumberFormat.decimalPattern(activeFormatLocale).symbols.DECIMAL_SEP == ',';

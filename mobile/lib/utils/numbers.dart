@@ -53,3 +53,8 @@ int _decimalsIn(String raw) {
   final dot = raw.indexOf('.');
   return dot < 0 ? 0 : raw.length - dot - 1;
 }
+
+/// Whether the locale the formatters use ([activeFormatLocale]) writes its
+/// decimal separator as a comma, as German, French, Spanish and Portuguese do.
+bool localeWritesDecimalComma() =>
+    NumberFormat.decimalPattern(activeFormatLocale).symbols.DECIMAL_SEP == ',';
