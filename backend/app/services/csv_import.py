@@ -53,7 +53,7 @@ from app.services.invoice_warnings import (
     normalize_invoice_number,
     refresh_warnings,
 )
-from app.services.numeric_bounds import MONEY_NUMERIC, fits_numeric
+from app.services.numeric_bounds import fits_money
 from app.services.vendor_matching import scope_vendor_candidates
 from app.services.vendor_tax_id import resolve_masked_tax_id
 from app.utils.currency_code import normalize_iso_currency
@@ -546,7 +546,7 @@ def _parse_decimal(raw: str | None) -> Decimal | None:
         value = Decimal(cleaned)
     except (InvalidOperation, ValueError):
         return None
-    return value if fits_numeric(value, *MONEY_NUMERIC) else None
+    return value if fits_money(value) else None
 
 
 def _parse_date(raw: str | None, *, day_first: bool = False) -> date | None:
