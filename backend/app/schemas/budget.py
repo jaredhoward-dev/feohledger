@@ -11,12 +11,12 @@ Never ``float`` on a column or in an in-memory total.
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.api.pagination import PageMeta
 from app.models.procurement import BudgetDimension
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
-from app.schemas.money import MoneyAmount
+from app.schemas.money import MoneyAmount, refuse_excess_places
 
 # ---------------------------------------------------------------------------
 # Budgets
@@ -30,15 +30,21 @@ class BudgetBase(BaseModel):
     period: str | None = Field(default=None, max_length=20)
     period_start: date | None = None
     period_end: date | None = None
-    # Digits match `budgets.amount` Numeric(18, 3). An allocation is never
+    # Up to three places at the field, held to the budget's own currency below
+    # (create) or by the PATCH handler (decisions §836). An allocation is never
     # negative — `0` already expresses a frozen budget.
-    amount: Decimal = Field(ge=0, max_digits=15, decimal_places=2)
+    amount: Decimal = Field(ge=0, max_digits=16, decimal_places=3)
     currency: CurrencyCode = "USD"
     notes: str | None = None
 
 
 class BudgetCreate(BudgetBase):
-    pass
+    @model_validator(mode="after")
+    def _places_fit_currency(self) -> "BudgetCreate":
+        # A KWD allocation keeps its fils; a USD one with a third place is a
+        # 422 (decisions §836).
+        refuse_excess_places((("amount", self.amount),), self.currency)
+        return self
 
 
 class BudgetUpdate(BaseModel):
@@ -50,7 +56,7 @@ class BudgetUpdate(BaseModel):
     period: str | None = Field(default=None, max_length=20)
     period_start: date | None = None
     period_end: date | None = None
-    amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     currency: OptionalCurrencyCode = None
     notes: str | None = None
 

@@ -51,30 +51,47 @@ in. Most money is stored as `Numeric(18, 3)` (migration 0183), and a money
 input takes **its currency's own minor units** (`minor_units.input_places`): a
 figure in a three-decimal currency (BHD, IQD, JOD, KWD, LYD, OMR, TND) may
 carry a third place, and a third place in any other currency is still a 422
-(decisions §823, §824). The field itself is bounded at 16 digits and 3 places
+(decisions §823, §824, §836). The field itself is bounded at 16 digits and 3 places
 (13 integer digits, as before); the currency check is then made where the
 currency is known:
 
 - **A body that names its currency** is judged by its own model validator: the
   invoice body, expense create, corporate-card transaction, expense
-  pre-approval and contract create (header and lines).
+  pre-approval, contract create (header and lines), and the catalog-item,
+  budget, intake, recurring-template and requisition creates (a requisition
+  line by the requisition's `currency`, named `line_items.0.unit_price`).
 - **A body that does not** is judged by its handler against the parent record's
   currency: the invoice line-item `PUT` and approve-with-corrections (the
   invoice's), `POST /api/payments`, `/api/payments/record-outside` and
   `/api/exceptions/{id}/record-erp-payment` (the invoice's), credit-memo create
   (the currency it is booked in, once resolved), and a contract's renew and
-  create-PO (the contract's). The refusal has the body-level shape:
+  create-PO (the contract's), and a discount offer's `base_amount` (the
+  currency `POST /api/discounts/offers` resolves: the invoice's, the body's or
+  the vendor's open invoices'; that one also refuses a fraction of a yen,
+  decisions §655). The refusal has the body-level shape:
   `[{type: "value_error", loc: ["body", "<field>"], msg}]`; a line is named
   by its index (`0.unit_price`, `line_items.0.total`).
+- **An edit** (`PATCH`) is judged by its handler against the code the record
+  will have after it: the body's `currency`, else the stored one
+  (`api/refusals.refuse_places_after_edit` for a catalog item, budget, intake,
+  recurring template and expense policy; a requisition's lines likewise).
 - **An edit that re-codes a record** re-judges the figures it leaves alone: a
-  KWD `12.345` invoice, credit memo, contract or expense re-coded to USD is a
-  422 naming the field, never a silent round by the flush hook
+  KWD `12.345` invoice, credit memo, contract, expense, catalog item, budget,
+  intake, recurring template or requisition line re-coded to USD is a 422
+  naming the field, never a silent round by the flush hook
   (`models/money_grid`); the same edit stating the figure on the new grid goes
   through.
+- **An expense policy's thresholds** (`category_limit`,
+  `requires_preapproval_above`, `requires_receipt_above`) are judged by its
+  `threshold_currency`. **Unset, they take two places**: unset means the
+  organisation's reporting currency, read when an expense is evaluated and free
+  to change afterwards, so a fils threshold must name its three-decimal
+  `threshold_currency`, and clearing the code under a stored fils threshold is
+  a 422 naming it. `per_diem_amount` is judged by the code the
+  `per_diem_currency` column takes (the caller's, else the threshold
+  currency's, else `USD`) (decisions §836).
 
-Expense-policy thresholds and the procurement, budget and statement bodies
-still take two places. Quantities are `Numeric(12, 4)`, and a few totals are
-`Numeric(18, 2)`.
+Quantities are `Numeric(12, 4)`, and a few totals are `Numeric(18, 2)`.
 
 - A value wider than its column returns **422** with a `decimal_max_digits`
   error. It used to pass validation and raise `NumericValueOutOfRangeError` at
