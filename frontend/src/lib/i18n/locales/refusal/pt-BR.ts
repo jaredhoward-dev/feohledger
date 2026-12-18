@@ -561,6 +561,7 @@ export const messages = {
 	'refusal.openRecords.openInvoices': "{n, plural, one {# fatura não paga que ela lançou, alterou ou aprovou} other {# faturas não pagas que ela lançou, alterou ou aprovou}}",
 	'refusal.openRecords.showInvoices': 'Mostrar estas faturas',
 	'refusal.openRecords.showGoodsReceipts': 'Mostrar estes recebimentos',
+	'refusal.openRecords.showPortalLogins': "Mostrar estes acessos ao portal",
 	'refusal.openRecords.showQualityInspections': 'Mostrar estas inspeções',
 	'refusal.openRecords.showExceptions': 'Mostrar estas exceções',
 	'refusal.openRecords.showPaymentRuns': 'Mostrar estes lotes de pagamento',

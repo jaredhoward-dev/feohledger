@@ -496,6 +496,11 @@ const OPEN_RECORD_LISTS: Partial<
 		path: '/vendors/screening',
 		label: 'refusal.openRecords.showVendorReviews'
 	},
+	// Working logins the person provisioned, across every vendor (§847).
+	open_portal_logins: {
+		path: '/vendors/portal-logins',
+		label: 'refusal.openRecords.showPortalLogins'
+	},
 	recurring_templates: { path: '/recurring', label: 'refusal.openRecords.showRecurringTemplates' },
 	open_intake_requests: { path: '/intake', label: 'refusal.openRecords.showIntakeRequests' }
 };

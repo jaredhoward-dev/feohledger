@@ -561,6 +561,7 @@ export const messages = {
 	'refusal.openRecords.openInvoices': "{n, plural, other {本人が入力・変更・承認した未払いの請求書 # 件}}",
 	'refusal.openRecords.showInvoices': 'これらの請求書を表示',
 	'refusal.openRecords.showGoodsReceipts': 'これらの入荷を表示',
+	'refusal.openRecords.showPortalLogins': "これらのポータルログインを表示",
 	'refusal.openRecords.showQualityInspections': 'これらの品質検査を表示',
 	'refusal.openRecords.showExceptions': 'これらの例外を表示',
 	'refusal.openRecords.showPaymentRuns': 'これらの支払実行を表示',

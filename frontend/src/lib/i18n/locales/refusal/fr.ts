@@ -561,6 +561,7 @@ export const messages = {
 	'refusal.openRecords.openInvoices': "{n, plural, one {# facture impayée qu’elle a saisie, modifiée ou approuvée} other {# factures impayées qu’elle a saisies, modifiées ou approuvées}}",
 	'refusal.openRecords.showInvoices': 'Afficher ces factures',
 	'refusal.openRecords.showGoodsReceipts': 'Afficher ces réceptions',
+	'refusal.openRecords.showPortalLogins': "Afficher ces accès au portail",
 	'refusal.openRecords.showQualityInspections': 'Afficher ces inspections',
 	'refusal.openRecords.showExceptions': 'Afficher ces exceptions',
 	'refusal.openRecords.showPaymentRuns': 'Afficher ces lots de paiement',
