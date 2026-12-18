@@ -1766,6 +1766,8 @@ const BUILDERS: Record<string, Builder> = {
 	// An invoice create / edit's currency (`api/refusals.invoice_currency`,
 	// decisions §460): the edit form can now change it (§697).
 	invoice_currency_required: fixed('refusal.invoiceCurrencyRequired'),
+	// Re-coding an invoice that has a payment row (decisions §849).
+	invoice_currency_has_payments: fixed('refusal.invoiceCurrencyHasPayments'),
 	invoice_currency_invalid: (p, t) => {
 		const value = str(p, 'value');
 		return value === null ? null : t('refusal.invoiceCurrencyInvalid', { value });

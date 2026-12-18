@@ -366,6 +366,11 @@ INVOICE_CURRENCY_REQUIRED = "invoice_currency_required"
 #: The same field holding something that is not a three-letter ISO 4217 code.
 #: Params: ``value``.
 INVOICE_CURRENCY_INVALID = "invoice_currency_invalid"
+#: ``PATCH /api/invoices/{id}`` changing the currency of an invoice that has a
+#: payment row in any status (a void one included). A payment's amount records
+#: what was sent in the invoice's currency; re-coding the invoice would restate
+#: it, and a run's total and label with it (decisions §849).
+INVOICE_CURRENCY_HAS_PAYMENTS = "invoice_currency_has_payments"
 
 
 def invoice_currency(raw: str | None, *, creating: bool = False) -> str:
