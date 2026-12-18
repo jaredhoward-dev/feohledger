@@ -113,8 +113,10 @@ KIND_OPEN_EXCEPTIONS = "open_exceptions"
 #: invoice awaiting approval. The name predates the split
 #: (``docs/decisions.md`` §835): it once counted open approval steps too.
 KIND_OPEN_APPROVALS = "open_approvals"
-#: Approval steps not yet completed that are, or were before an escalation,
-#: assigned to them.
+#: Invoices with an approval step not yet completed that is, or was before an
+#: escalation, assigned to them: one per invoice, however many steps it holds
+#: (``docs/decisions.md`` §852). A deferred erasure stored before then counted
+#: steps, not invoices.
 KIND_OPEN_APPROVAL_STEPS = "open_approval_steps"
 #: Active approval workflows that name them.
 KIND_WORKFLOW_APPROVER = "workflow_approver"
@@ -447,21 +449,24 @@ async def _receiving(session: AsyncSession, tally: _Tally) -> None:
 
 async def _in_flight(session: AsyncSession, tally: _Tally) -> None:
     """Work that would be stranded: approval steps not yet completed that are
-    (or were, before an escalation) assigned to the person. Invoice
+    (or were, before an escalation) assigned to the person, counted once per
+    invoice the steps sit on, so ``GET /api/invoices?steps_on=`` can list
+    exactly the invoices counted (``docs/decisions.md`` §852). Invoice
     assignments and seats are counted in the invoice pass, active workflow
     definitions in :func:`_workflow_definitions`. A kind of its own
-    (``docs/decisions.md`` §835), stated by count: steps have no list."""
+    (``docs/decisions.md`` §835)."""
     for person in tally.ids.values():
-        steps = await session.execute(
+        invoices = await session.execute(
             text(
-                "SELECT COUNT(*) FROM workflow_steps "
-                "WHERE (assigned_to = :uid OR original_assigned_to = :uid) "
-                "AND completed_at IS NULL"
+                "SELECT DISTINCT wi.invoice_id FROM workflow_steps ws "
+                "JOIN workflow_instances wi ON wi.id = ws.instance_id "
+                "WHERE (ws.assigned_to = :uid OR ws.original_assigned_to = :uid) "
+                "AND ws.completed_at IS NULL"
             ),
             {"uid": person},
         )
-        for _ in range(int(steps.scalar() or 0)):
-            tally.add(person, KIND_OPEN_APPROVAL_STEPS)
+        for (invoice_id,) in invoices.all():
+            tally.add(person, KIND_OPEN_APPROVAL_STEPS, record=invoice_id)
 
 
 async def _workflow_definitions(session: AsyncSession, tally: _Tally) -> None:
@@ -812,13 +817,13 @@ async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
 
 #: The kinds a list page can show for one person, and the pass that counts
 #: each: :func:`open_record_ids` runs only that pass (``docs/decisions.md``
-#: §819, §820, §827, §835, §843, §847). A kind not here is stated by count,
-#: not listed: approval steps have no list of their own. The
+#: §819, §820, §827, §835, §843, §847, §852). Every kind is listed. The
 #: invoice pass counts two kinds, each with its own rows, and the receiving
 #: pass (the invoice pass and the goods not yet invoiced) two more.
 LISTABLE_KINDS = {
     KIND_OPEN_INVOICES: _invoices,
     KIND_OPEN_APPROVALS: _invoices,
+    KIND_OPEN_APPROVAL_STEPS: _in_flight,
     KIND_OPEN_RECEIVING: _receiving,
     KIND_OPEN_QUALITY_INSPECTIONS: _receiving,
     KIND_OPEN_EXCEPTIONS: _exceptions,

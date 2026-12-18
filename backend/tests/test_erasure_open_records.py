@@ -1406,12 +1406,8 @@ async def test_a_payment_run_holds_its_creator_until_it_is_finished(realdb, pat,
     assert await _holds(realdb, uid) == {}
 
 
-async def test_an_open_approval_step_holds_as_a_kind_of_its_own(realdb, pat):
-    """A step assigned to the person and not yet completed would be stranded.
-    It is counted apart from the invoices waiting on them (decisions §835):
-    steps have no list, invoices do. Completing the step ends the hold."""
-    uid = pat["user_id"]
-    invoice_id = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+async def _open_steps(realdb, invoice_id, *assignees, original=None) -> list[uuid.UUID]:
+    """An approval workflow on ``invoice_id`` with one open step per assignee."""
     async with realdb.sessionmaker("a")() as s:
         definition = WorkflowDefinition(
             name=f"step-{uuid.uuid4().hex[:6]}",
@@ -1428,23 +1424,63 @@ async def test_an_open_approval_step_holds_as_a_kind_of_its_own(realdb, pat):
         )
         s.add(instance)
         await s.flush()
-        step = WorkflowStep(
-            instance_id=instance.id, step_number=1, step_type="approval", assigned_to=uid
-        )
-        s.add(step)
+        steps = [
+            WorkflowStep(
+                instance_id=instance.id,
+                step_number=n,
+                step_type="approval",
+                assigned_to=assignee,
+                original_assigned_to=original,
+            )
+            for n, assignee in enumerate(assignees, start=1)
+        ]
+        s.add_all(steps)
         await s.commit()
-        step_id = step.id
+        return [step.id for step in steps]
+
+
+async def test_an_open_approval_step_holds_as_a_kind_of_its_own(realdb, pat):
+    """A step assigned to the person and not yet completed would be stranded.
+    It is counted apart from the invoices waiting on them (decisions §835),
+    once per invoice the steps sit on (§852): two open steps on one invoice
+    are one record, so the count is the length of the ``steps_on`` list.
+    Completing the steps ends the hold."""
+    uid = pat["user_id"]
+    invoice_id = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    step_ids = await _open_steps(realdb, invoice_id, uid, uid)
     assert await _holds(realdb, uid) == {"open_approval_steps": 1}
+    db_name = realdb.info("a").db_name
+    assert await segregation_holds.open_record_ids(db_name, uid, "open_approval_steps") == {
+        invoice_id
+    }
     await _assigned(realdb, uid)
     assert await _holds(realdb, uid) == {"open_approvals": 1, "open_approval_steps": 1}
     async with realdb.sessionmaker("a")() as s:
         await s.execute(
             update(WorkflowStep)
-            .where(WorkflowStep.id == step_id)
+            .where(WorkflowStep.id.in_(step_ids))
             .values(completed_at=datetime.now(UTC))
         )
         await s.commit()
     assert await _holds(realdb, uid) == {"open_approvals": 1}
+
+
+async def test_an_escalated_step_holds_its_original_assignee_per_invoice(realdb, pat):
+    """A step escalated away from the person still holds them (its
+    ``original_assigned_to``); steps on two invoices are two records (§852)."""
+    uid = pat["user_id"]
+    first = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    second = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    await _open_steps(realdb, first, uuid.uuid4(), original=uid)
+    await _open_steps(realdb, second, uid)
+    # Someone else's step holds nobody here.
+    await _open_steps(realdb, await _invoice(realdb, uploaded_by_id=uuid.uuid4()), uuid.uuid4())
+    assert await _holds(realdb, uid) == {"open_approval_steps": 2}
+    db_name = realdb.info("a").db_name
+    assert await segregation_holds.open_record_ids(db_name, uid, "open_approval_steps") == {
+        first,
+        second,
+    }
 
 
 async def test_a_working_portal_login_holds_whoever_provisioned_it(realdb, pat):

@@ -10,7 +10,9 @@ sanctions reviews it left alone in ``open_vendor_reviews``
 (``/vendors/screening``) and the invoices waiting on the person it left alone
 in ``open_approvals`` (``/invoices?waiting_on=``); and the goods receipts
 and quality inspections §843 split ``open_receiving`` into
-(``/goods-receipts``, ``/goods-receipts?tab=inspections``).
+(``/goods-receipts``, ``/goods-receipts?tab=inspections``); and the invoices
+an open approval step of the person's sits on, which §852 made a list of
+(``/invoices?steps_on=``).
 
 Per kind, the list (and its summary, where the page has one) shows exactly the
 records the refusal counted: ``segregation_holds.open_record_ids`` runs the
@@ -55,6 +57,7 @@ from tests.test_erasure_open_records import (  # noqa: F401
     _entity,
     _holds,
     _invoice,
+    _open_steps,
     pat,
 )
 
@@ -554,6 +557,57 @@ async def test_the_invoices_waiting_on_a_person_list_under_waiting_on(realdb, pa
     async with realdb.client(key="a", role="ap_manager") as c:
         for route in ("/api/invoices", "/api/invoices/counts", "/api/invoices/ids"):
             answer = await c.get(route, params={"waiting_on": str(uid)})
+            assert answer.status_code == 403, (route, answer.text)
+
+
+async def test_the_invoices_a_persons_open_steps_sit_on_list_under_steps_on(realdb, pat):
+    """``held_by`` and ``waiting_on`` already name two kinds on ``/invoices``,
+    so ``open_approval_steps`` takes a third parameter (decisions §852). The
+    list, its select-all set and its counts are exactly the invoices that
+    kind counted, whatever entity is selected; asked with ``waiting_on``, an
+    invoice must be in both sets; only ``user.manage`` is answered."""
+    uid = pat["user_id"]
+    two_steps = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    await _open_steps(realdb, two_steps, uid, uid)
+    also_assigned = await _invoice(realdb, uploaded_by_id=uuid.uuid4(), assigned_to_id=uid)
+    await _open_steps(realdb, also_assigned, uid)
+    # Assigned with no step of theirs: `open_approvals` only.
+    await _invoice(realdb, uploaded_by_id=uuid.uuid4(), assigned_to_id=uid)
+    # Someone else's step.
+    await _open_steps(realdb, await _invoice(realdb, uploaded_by_id=uuid.uuid4()), uuid.uuid4())
+    stepped = {two_steps, also_assigned}
+
+    assert await _holds(realdb, uid) == {"open_approvals": 2, "open_approval_steps": 2}
+
+    async with realdb.sessionmaker("a")() as s:
+        sibling = Entity(
+            name=f"Sibling {uuid.uuid4().hex[:4]}",
+            slug=f"sib-{uuid.uuid4().hex[:6]}",
+            organization_id=realdb.info("a").org_id,
+        )
+        s.add(sibling)
+        await s.commit()
+        sibling_id = sibling.id
+
+    params = {"steps_on": str(uid), "page_size": 100}
+    async with realdb.client(key="a", role="admin") as c:
+        for headers in ({}, {"X-Entity-ID": str(sibling_id)}):
+            listed = await c.get("/api/invoices", params=params, headers=headers)
+            assert listed.status_code == 200, listed.text
+            assert {uuid.UUID(i["id"]) for i in listed.json()["items"]} == stepped
+            assert listed.json()["total"] == 2
+            counts = await c.get("/api/invoices/counts", params=params, headers=headers)
+            assert counts.status_code == 200, counts.text
+            assert counts.json()["total"] == 2
+            ids = await c.get("/api/invoices/ids", params=params, headers=headers)
+            assert ids.status_code == 200, ids.text
+            assert {uuid.UUID(i) for i in ids.json()["ids"]} == stepped
+        narrowed = await c.get("/api/invoices", params={**params, "waiting_on": str(uid)})
+        assert narrowed.status_code == 200, narrowed.text
+        assert {uuid.UUID(i["id"]) for i in narrowed.json()["items"]} == {also_assigned}
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for route in ("/api/invoices", "/api/invoices/counts", "/api/invoices/ids"):
+            answer = await c.get(route, params={"steps_on": str(uid)})
             assert answer.status_code == 403, (route, answer.text)
 
 
