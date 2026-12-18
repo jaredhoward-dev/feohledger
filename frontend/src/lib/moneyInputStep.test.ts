@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-// A money input takes its `step` from its currency (decisions §838;
-// frontend/docs/ui-patterns.md § Money inputs). A literal `step="0.01"` on a
-// number input makes the browser refuse a dinar amount with fils before it is
-// ever sent, while the server accepts it. This is a source-text guard (the
-// frontend's vitest setup targets pure modules, per frontend/CLAUDE.md): a
-// .svelte file writes the literal only where the field is not an amount of
-// money in a known currency, and says so here.
+// A money input is a `<MoneyInput currency=…>` (decisions §838, §850;
+// frontend/docs/component-library.md § MoneyInput), which takes its `step` from
+// the amount's currency. A literal `step="0.01"` on a number input makes the
+// browser refuse a dinar amount with fils before it is ever sent, while the
+// server accepts it, and a hand-rolled `step={moneyInputStep(…)}` is the same
+// field built outside the component. This is a source-text guard: a .svelte
+// file writes the literal only where the field is not an amount of money in a
+// known currency, and says so here; only the component calls the helper.
 
 const RAW = import.meta.glob('/src/**/*.svelte', {
 	query: '?raw',
@@ -14,7 +15,7 @@ const RAW = import.meta.glob('/src/**/*.svelte', {
 	eager: true
 }) as Record<string, string>;
 
-const LITERAL = /step=(?:"0\.01"|\{0\.01\}|\{'0\.01'\})/g;
+const LITERAL = /step=(?:"0\.0?01"|\{0\.0?01\}|\{'0\.0?01'\})/g;
 
 const COUNTS = new Map<string, number>(
 	Object.entries(RAW)
@@ -46,6 +47,10 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
 		count: 2,
 		why: 'the tax rate percent and a line quantity'
 	},
+	'lib/components/modals/PolicyModal.svelte': {
+		count: 1,
+		why: 'the mileage rate, a per-distance rate kept at three places (decisions §838)'
+	},
 	'routes/workflows/[id]/+page.svelte': {
 		count: 1,
 		why: 'the auto-approve confidence slider, a ratio'
@@ -65,7 +70,21 @@ describe('money inputs take their step from the currency', () => {
 		expect(found).toEqual(allowed);
 	});
 
-	it('every form that had a literal money step now reads moneyInputStep', () => {
+	it('no .svelte file but MoneyInput builds a step from the helper', () => {
+		const handRolled = Object.entries(RAW)
+			.filter(([path, source]) => !path.endsWith('/ui/MoneyInput.svelte') && /moneyInputStep\b/.test(source))
+			.map(([path]) => path.replace(/^\/src\//, ''))
+			.sort();
+		expect(handRolled).toEqual([]);
+	});
+
+	it('MoneyInput takes its step from moneyInputStep', () => {
+		expect(RAW['/src/lib/components/ui/MoneyInput.svelte']).toMatch(
+			/step = \$derived\(moneyInputStep\(currency\)\)/
+		);
+	});
+
+	it('every form that had a literal money step uses MoneyInput', () => {
 		for (const file of [
 			'lib/components/modals/ApprovalMatrixEditor.svelte',
 			'lib/components/modals/BudgetModal.svelte',
@@ -83,7 +102,7 @@ describe('money inputs take their step from the currency', () => {
 			'routes/expenses/+page.svelte',
 			'routes/workflows/[id]/+page.svelte'
 		]) {
-			expect(RAW[`/src/${file}`], file).toMatch(/moneyInputStep\(/);
+			expect(RAW[`/src/${file}`], file).toMatch(/<MoneyInput\b[^>]*\bcurrency=\{/);
 		}
 	});
 });

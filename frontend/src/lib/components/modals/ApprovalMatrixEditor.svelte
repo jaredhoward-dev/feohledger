@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import type {
 		ApprovalLevelConfig,
 		RoutingField,
@@ -13,7 +14,6 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
-	import { moneyInputStep } from '#lib/utils/money.ts';
 
 	type Props = {
 		chain: ApprovalLevelConfig[];
@@ -181,10 +181,9 @@
 						<label class="field-label" for="matrix-min-{levelIdx}">{m('approvalMatrix.minAmount', { currency: orgCurrency.label })}</label>
 						<HelpTip term="approval-threshold" />
 					</div>
-					<input
+					<MoneyInput
 						id="matrix-min-{levelIdx}"
-						type="number"
-						step={moneyInputStep(orgCurrency.currency)}
+						currency={orgCurrency.currency}
 						min="0"
 						placeholder={m('approvalMatrix.noMin')}
 						value={level.min_amount ?? ''}
@@ -196,9 +195,8 @@
 				</div>
 				<label class="field">
 					<span>{m('approvalMatrix.maxAmount', { currency: orgCurrency.label })}</span>
-					<input
-						type="number"
-						step={moneyInputStep(orgCurrency.currency)}
+					<MoneyInput
+						currency={orgCurrency.currency}
 						min="0"
 						placeholder={m('approvalMatrix.noMax')}
 						value={level.max_amount ?? ''}
@@ -477,6 +475,7 @@
 	}
 
 	.field input,
+	.field :global(input:where(.money-input)),
 	.field select {
 		/* base look (border/radius/colour/font/chevron) from the global recipe */
 		padding: 8px 30px 8px 10px;
@@ -485,6 +484,7 @@
 	}
 
 	.field input:focus,
+	.field :global(input:where(.money-input):focus),
 	.field select:focus {
 		outline: none;
 		border-color: var(--accent);
@@ -527,7 +527,8 @@
 	}
 
 	.rule-row select,
-	.rule-row input {
+	.rule-row input,
+	.rule-row :global(input:where(.money-input)) {
 		padding: 6px 8px;
 		border: 1px solid var(--border);
 		border-radius: 4px;
@@ -538,7 +539,8 @@
 	}
 
 	.rule-row select:focus,
-	.rule-row input:focus {
+	.rule-row input:focus,
+	.rule-row :global(input:where(.money-input):focus) {
 		outline: none;
 		border-color: var(--accent);
 		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);

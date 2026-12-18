@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import { formatPercent } from '#lib/utils/percent.ts';
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
@@ -9,7 +10,7 @@
 	import Money from '#lib/components/ui/Money.svelte';
 	import KpiCard from '#lib/components/ui/KpiCard.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
-	import { moneyInputStep, formatMoney, isNegativeAmount } from '#lib/utils/money.ts';
+	import { formatMoney, isNegativeAmount } from '#lib/utils/money.ts';
 	import { normalizeMoneyInput } from '#lib/utils/moneyInput.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { createBudget, updateBudget, getBudgetSpend } from '#lib/api/budgets.ts';
@@ -224,9 +225,8 @@
 			</label>
 			<label>
 				<span>{m('budgets.modal.field.amount')} <em class="required">*</em></span>
-				<input
-					type="number"
-					step={moneyInputStep(currency)}
+				<MoneyInput
+					currency={currency}
 					min="0"
 					value={amount}
 					oninput={(e) => (amount = e.currentTarget.value)}
@@ -284,6 +284,7 @@
 		grid-column: 1 / -1;
 	}
 	.form-grid input,
+	.form-grid :global(input:where(.money-input)),
 	.form-grid select,
 	.form-grid textarea {
 		padding: 7px 9px;
@@ -295,6 +296,7 @@
 		font-size: 0.88rem;
 	}
 	.form-grid input:disabled,
+	.form-grid :global(input:where(.money-input):disabled),
 	.form-grid select:disabled,
 	.form-grid textarea:disabled {
 		opacity: 0.7;

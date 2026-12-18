@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
 	import type { IntakeRequest, IntakeType } from '#lib/types/intake.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
@@ -16,7 +17,7 @@
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { normalizeMoneyInput } from '#lib/utils/moneyInput.ts';
-	import { moneyInputStep, DEFAULT_CURRENCY } from '#lib/utils/money.ts';
+	import { DEFAULT_CURRENCY } from '#lib/utils/money.ts';
 	import { createIntake, updateIntake } from '#lib/api/intake.ts';
 
 	let {
@@ -185,9 +186,8 @@
 			</label>
 			<label>
 				<span>{m('intake.modal.field.estimatedAmount')}</span>
-				<input
-					type="number"
-					step={moneyInputStep(currency)}
+				<MoneyInput
+					currency={currency}
 					min="0"
 					value={estimated_amount}
 					oninput={(e) => (estimated_amount = e.currentTarget.value)}
@@ -277,6 +277,7 @@
 		grid-column: 1 / -1;
 	}
 	.form-grid input,
+	.form-grid :global(input:where(.money-input)),
 	.form-grid select,
 	.form-grid textarea {
 		padding: 7px 9px;
@@ -288,6 +289,7 @@
 		font-size: 0.88rem;
 	}
 	.form-grid input:disabled,
+	.form-grid :global(input:where(.money-input):disabled),
 	.form-grid select:disabled,
 	.form-grid textarea:disabled {
 		opacity: 0.7;
