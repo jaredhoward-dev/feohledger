@@ -46566,100 +46566,140 @@ same way.
   third place as their bill APIs (NetSuite's currency precision is 0 or 2 for
   every record), so the same fail-closed 2 applies, narrowed to the
   currency's own places.
-- *Called in each write-back, before its first network call*, after the
-  cheaper pre-flight checks (bill id, mapped accounts, Xero's payments scope)
-  so those keep their codes. The refusal is `not_posted`, which the write-back
-  already handles: the payment write records `payment.erp_post_failed` and
-  opens the `erp_reconciliation` exception, clearing its reservation (nothing
-  reached the ERP, so the sweep has nothing to resend); a first credit attempt
-  records `payment.erp_discount_credit_failed`, drops its reservation, and the
-  bill's open balance is flagged with `discount_credit_failure:
-  line_amount_precision` for the bookkeeper. No new code: the shared refusal
-  code fits, and the browser already localizes it.
-- *A credit already created is applied as it stands.* A retry carrying
-  `credit_id` (a credit an earlier attempt created, §577) skips the check: a
-  pre-flight `not_posted` refusal there would read as "nothing stands" while
-  our credit does, and refusing would only strand it.
+- *Called after the lookup for our own earlier write, before anything is
+  created.* Not before the first network call, as the bill push does: the
+  write-back is idempotent on the payment id, and `erp_payment_writeback`
+  resumes a write left unconfirmed (`_resume_one_write`) by asking the
+  adapter again, relying on it to find our payment and answer "already in
+  the ERP". A write left unconfirmed before this check existed may stand in
+  the ERP, booked at the cent; a refusal ahead of the lookup would answer it
+  `not_posted`, `_clear_write` would drop its record, and our books would say
+  nothing was posted while the ERP holds our payment, so a later pass could
+  pay the bill twice. The round's review found the first version of this
+  decision placed the check first; it now sits after `_our_bill_payment`
+  (QuickBooks), `_our_payments` (Xero) and `_our_payment` (NetSuite), and
+  after `_our_discount_credit` / `_our_credit_notes` for the credit, and is
+  returned there as `CURRENCY_MISMATCH` already is, ahead of the remaining
+  pre-create checks.
+- *A fresh refusal is recorded, not retried.* The refusal is `not_posted`,
+  which the write-back already handles: the payment write records
+  `payment.erp_post_failed` and opens the `erp_reconciliation` exception,
+  clearing its reservation (this attempt created nothing, so the sweep has
+  nothing to resend); a first credit attempt records
+  `payment.erp_discount_credit_failed`, drops its reservation, and the bill's
+  open balance is flagged with `discount_credit_failure:
+  line_amount_precision` for the bookkeeper (a retry over an earlier record
+  keeps that record, §581). No new code: the shared refusal code fits, and
+  the browser already localizes it.
+- *A credit of ours already in the ERP is applied as it stands.* One found by
+  its marker returns before the check; a retry carrying `credit_id` (a credit
+  an earlier attempt created, §577) skips it in QuickBooks, and in Xero the
+  check runs only when no credit note of ours is live, right before the
+  create. Refusing there would strand a credit that stands.
 - *Registry-wide pin.* `test_every_registered_adapter_write_back_is_pinned_here`
   lists every registered adapter that overrides `post_payment` or
-  `post_discount_credit` and fails on one not listed under the refusal tests,
-  so a new adapter's write-back cannot skip the check unseen.
+  `post_discount_credit` and fails on one not listed;
+  `test_each_write_back_checks_after_its_own_lookup_and_before_any_create`
+  holds each listed write-back to calling the check after its named lookup.
+  Each adapter's own test module drives both orders against its fake ERP.
 
 Business Central, Sage Accounting, Sage Accounting (ZA), Sage Intacct,
 SYSPRO, Merge.dev, Blackbaud FE NXT and the mock implement no write-back
 (they inherit the base refusal), so nothing to change there.
 
 **Rejected.** Rounding the payment to the ERP's places: the bill would show a
-different sum paid than the one that reached the supplier. Checking in
-`services/erp_payment_writeback` instead of the adapter: the places are the
-adapter's fact, and a check outside it is skipped by any other caller of
-`post_payment` (the sweep's resume path, a future rail). Checking a recorded
-credit too: see above.
+different sum paid than the one that reached the supplier. Checking before
+the first network call, as the bill push does: it breaks the resume's
+idempotency (above). Checking in `services/erp_payment_writeback` instead of
+the adapter: the places are the adapter's fact, the own-write lookup is the
+adapter's, and a check outside it is skipped by any other caller of
+`post_payment`. Checking a credit already in the ERP: see above.
 
-**Left open** (`docs/followups.md`, the three-decimal entry): Business
-Central's check reads the ISO exponent, not the company's own Amount Rounding
-Precision; widening an adapter to 3 waits on its vendor's reference or a
-sandbox recording.
+**Left open** (`docs/followups.md`, the three-decimal entry): widening an
+adapter to 3 waits on its vendor's reference or a sandbox recording.
 
-**Pinned.** `backend/tests/test_erp_amount_precision.py`: per write-back,
-115.005 KWD, 100.50 JPY and 9.991 USD refused `line_amount_precision`,
-`not_posted`, non-retryable, with no HTTP call; 115.25 USD, 115.250 KWD and
-115 JPY go past the check; a discount credit with a recorded `credit_id` is
-not refused on precision; the registry-wide pin.
+**Pinned.** `backend/tests/test_erp_amount_precision.py`: the registry pin;
+the check after each write-back's own lookup; per adapter, 115.005 KWD,
+100.50 JPY and 9.991 USD refused `line_amount_precision`, `not_posted`,
+non-retryable; 115.25 USD, 115.250 KWD and 115 JPY go past the check; a
+discount credit with a recorded `credit_id` is not refused on precision.
+`test_qbo_status_sync_adapter.py`, `test_xero_status_sync_adapter.py`,
+`test_netsuite_status_sync_adapter.py`: a fresh payment finer than the cent
+refused with no create; a resumed write against a payment of ours already in
+the ERP answered "already there" with its id, not refused; QuickBooks and
+Xero, a fresh discount credit finer than the cent refused with no create.
 
-## 849. A currency set later re-rounds the stored children the flush does not hold (closes the §846 review's unloaded-lines follow-up)
+## 849. A currency set later re-rounds the stored lines the flush does not hold, never a payment, and an invoice with a payment is not re-coded (closes the §846 review's unloaded-lines follow-up)
 
 **Context.** When an invoice's currency changed in a flush (most often NULL →
 a code, after intake), `money_grid._children_in_session` re-rounded only the
 line items the session held. A line the session never loaded kept the column's
 three places: a USD line at `12.345`, which the ERP push later refuses with
 `line_amount_precision`, a refusal that names no cause an operator can act on.
-The same gap held for every child whose money is on its parent's code: PO,
-requisition and contract lines, vendor-statement recon lines, a payment's
-`amount` (its invoice's code) and a card rebate (its card's code).
+PO, requisition and contract lines and vendor-statement recon lines (the
+`PARENT_OF` tables) had the same gap.
 
-**Decision.** The flush hook re-rounds the stored children in the database, in
-the same flush. For each persistent parent whose `currency` changed to a real
-code, `_re_round_stored_children` sends one `UPDATE <child> SET x =
-round(x, places), ... WHERE <fk> = :parent AND (x <> round(x, places) OR ...)`
-per child table (from `PARENT_OF` and `FK_PARENT_OF`), through
-`session.execute`, so it runs inside the caller's transaction like §846's
-lookup.
+**Decision.**
 
-- `places` is `input_places(code)`, the grid `input_step` names (the one the
-  hook rounds in memory to), so a yen figure keeps two places as before.
-- Postgres `round(numeric, n)` rounds half away from zero on both signs, which
-  is what `ROUND_HALF_UP` does to a `Decimal`; a test pins `-2.345 → -2.35` both ways.
-- Only the figures the parent's code governs are rounded: every money column of
-  a line table, but on `payments` only `amount` (`settled_amount` and
-  `source_amount` have codes of their own, and `discount_amount` has no known
-  grid).
-- Rows the session holds with their foreign key loaded are excluded (`NOT IN`):
-  the hook rounds those in memory and the flush writes them, so each row has
-  one writer and is rounded once. This also covers a held row the flush moves to
-  another parent, which must not be rounded on this parent's grid. An expired
-  row is not excluded. It has no pending change and reloads the rounded figure.
-- A pending parent (no stored children) and a code going to NULL or blank (no
-  grid) send nothing.
-- In-session children found by `FK_PARENT_OF` (payments, rebates) are now
-  re-rounded in memory too, not only `PARENT_OF` lines.
+1. **Stored lines are re-rounded in the database, in the same flush.** For
+   each persistent parent whose `currency` changed to a real code,
+   `_re_round_stored_children` sends one `UPDATE <line table> SET x =
+   round(x, places), ... WHERE <fk> = :parent AND (x <> round(x, places) OR
+   ...)` through `session.execute`, so it runs inside the caller's
+   transaction like §846's lookup.
+   - `places` is `input_places(code)`, the grid `input_step` names (the one the
+     hook rounds in memory to), so a yen figure keeps two places as before.
+   - Postgres `round(numeric, n)` rounds half away from zero on both signs,
+     which is what `ROUND_HALF_UP` does to a `Decimal`; a test pins
+     `-2.345 → -2.35` both ways.
+   - **Each row has one writer.** The UPDATE excludes a held row only when
+     memory rounds it: its foreign key and every money attribute are loaded
+     (the hook rounds it and the flush writes it). It also excludes a held row
+     whose loaded foreign key names another parent, because this flush moves
+     it. A held row with any money attribute expired or deferred is included,
+     since memory cannot round a figure it does not hold.
+   - A pending parent (no stored lines) and a code going to NULL or blank (no
+     grid) send nothing.
+2. **A payment and a card rebate are never re-graded.** `FK_PARENT_OF`'s rows
+   take their parent's grid when they are written (§846), but a currency change
+   re-rounds neither, in memory or in the database. A payment's `amount`
+   records what was sent (a void payment keeps its row as that record), and a
+   rebate records what was earned. Re-rounding them on a new code rewrote the
+   record with no audit row. For example, a voided KWD payment of `113.275`
+   became `113.28` after its invoice was recalled and re-coded to USD.
+3. **An invoice with a payment is not re-coded.** `PATCH /api/invoices/{id}`
+   changing `currency` on an invoice with a payment row in any status is a 409
+   `invoice_currency_has_payments` (`api/invoices.refuse_recode_with_payments`,
+   localized in all six locales through `codedRefusals.ts`). Restating it
+   would leave the payment, and the run total and label that read the
+   invoice's code, in a currency they were never paid in. Extraction is the
+   other door that writes `Invoice.currency`, and a re-read of such an invoice
+   keeps its currency (`_apply_extraction(keep_currency=True)`). The
+   approve-with-corrections body carries no currency. Vendor priors fill only
+   an empty code, which an invoice that was paid never has.
 
 **Rejected.** Refusing to set a currency on an invoice whose lines are off its
 grid. The PATCH door already refuses a re-code that would lose a place
 (§823); the writers this hook backstops are extraction, intake and the ERP
 sync, which have no person to answer a refusal. A refusal there would strand
-the invoice with no code. The flush already rounds the lines it holds by the
-same rule, so rounding the unheld ones as well makes the result the same
-whatever the session happened to load.
+the invoice with no code. Re-grading a payment with an audit row instead of
+refusing the re-code was also rejected: the payment is what the bank moved, and
+no audit row makes a restated figure true.
 
-`tests/test_money_three_decimals.py` covers this against Postgres: a line and a
-payment stored at three places under a NULL-coded invoice, with a new session
-that loads only the invoice and sets USD, leave both on the cent grid. A held
-and edited line is written once, another invoice's line is untouched, a KWD
-code keeps the fils, and a negative line rounds away from zero. A no-database
-session pins the statements: line items and payments (`amount` only),
-`NOT IN` only when the session holds a row, and nothing for a pending or
-NULL-coded parent.
+`tests/test_money_three_decimals.py` covers this against Postgres:
+
+- A line stored at three places under a NULL-coded invoice is on the cent grid
+  after a new session loads only the invoice and sets USD.
+- A payment on that invoice keeps `7.005`.
+- A held and edited line is written once.
+- A held line whose money was expired is rounded by the UPDATE.
+- Another invoice's line is untouched, a KWD code keeps the fils, and a
+  negative line rounds away from zero.
+- A voided KWD payment of `113.275` on a recalled invoice: the currency PATCH
+  is the coded 409, and a direct re-code still leaves the payment at `113.275`.
+
+A no-database session pins the statements: only line tables, `NOT IN` only
+when the session holds a row, and nothing for a pending or NULL-coded parent.
 
 ## 850. Every web money field is one `<MoneyInput>` component (closes the §838 "no shared `<MoneyInput>`" follow-up)
 
@@ -46716,78 +46756,103 @@ component owns the step, not the look. *Global unscoped CSS for
 `.money-input`*: it would restyle every converted field the same way and
 reach fields on pages that never asked for it.
 
-## 851. Business Central holds a bill to the company's own Amount Rounding Precision for its currency (narrows the §823 three-decimal follow-up)
+## 851. Business Central holds a fils bill to the company's own Amount Rounding Precision for its currency (narrows the §823 three-decimal follow-up)
 
 **Problem.** §844 left Business Central at `bill_amount_places = None`: a line
 was checked against the currency's ISO exponent only. BC rounds a purchase
 line to the Amount Rounding Precision the company set for the currency, which
-an admin may have left at 0.01 for KWD (or set to 1 for a two-decimal one). A
-115.005 KWD bill then went out as a draft that BC rounded to 115.01; the draft's
-total check caught it (`posted_total_mismatch`, draft deleted), but only after a
-draft was made, and under a code that does not say why.
+an admin may have left at 0.01 for KWD. A 115.005 KWD bill then went out as a
+draft that BC rounded to 115.01. The draft's total check caught it
+(`posted_total_mismatch`, draft deleted), but only after a draft was made, and
+under a code that does not say why.
 
 **Decision.**
 
-- *Read the company's precision, once per push, before the draft.* After the
-  pre-create lookup finds no bill, `post_invoice` calls `_bc_rounding_refusal`:
+- *Read the company's precision for a fils bill, once per push, before the
+  draft.* After the pre-create lookup finds no bill, `post_invoice` calls
+  `_bc_rounding_refusal`. When any amount it would send (the approved amount,
+  a gross line, a net line) is finer than the cent, it reads
   `GET companies({id})/currencies?$filter=code eq '<ISO>'` and the row's
-  `amountRoundingPrecision` (API v2.0 `currency` entity, "the size of the
-  interval to be used when rounding amounts for this currency",
-  https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_currency
+  `amountRoundingPrecision`. That is the API v2.0 `currency` entity, "the size
+  of the interval to be used when rounding amounts for this currency"
+  (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_currency
   and its GET page
   https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/api/dynamics_currency_get,
-  checked 2026-12-17). The value is cached on the adapter for the push
-  (`_push_precision`, reset at the top of every `post_invoice`; an adapter is
-  built per dispatch).
+  checked 2026-12-17). Only a three-decimal currency reaches the read, since
+  the ISO check refuses a fils amount in any other. The value is cached on
+  the adapter for the push (`_push_precision`, reset at the top of every
+  `post_invoice`; an adapter is built per dispatch).
 - *A multiple of the precision, not a count of places.* The approved amount
   and each gross line must be an exact multiple (`amount % precision == 0`), so
-  a 0.05 precision keeps 100.15 and refuses 100.17. Off the grid: refused
-  `line_amount_precision`, `not_posted` (the lookup just found no bill, and no
-  draft exists). A net line off the grid drops the net set with the same code,
-  as a net finer than the currency already does; `_reprice_to_net` (the path a
-  found draft of ours can take) checks the net again before creating it and
-  refuses with nothing left in BC. The ISO-exponent check in
-  `_bc_invoice_lines` stays, so the limit is the coarser of the two.
-- *No read when it cannot matter.* A bill whose every amount is a whole number
-  makes no call: any precision of a unit or finer keeps it. That keeps the
-  common case at today's call count.
-- *Fail closed to the cent, and refuse on a failed read.* When BC lists no row
-  for the currency, several rows, or a value that is missing, zero, negative or
-  not a number, the cent applies, the default every ERP with a silent
-  reference gets (§844). The common case is the company's local currency: it
-  is normally not on the Currencies list, and its precision is on the General
-  Ledger Setup, whose API v2.0 entity does not expose it
+  a 0.005 precision keeps 115.005 and refuses 115.003, and a 5 precision
+  refuses 12.000. Off the grid: refused `line_amount_precision`, `not_posted`
+  (the lookup just found no bill, and no draft exists). A net line off the
+  grid drops the net set with the same code, as a net finer than the currency
+  already does. `_reprice_to_net` (the path a found draft of ours can take)
+  checks the net again before creating it and refuses with nothing left in
+  BC. The ISO-exponent check in `_bc_invoice_lines` stays.
+- *A currency BC does not list gets §844's check only.* That is usually the
+  company's local currency: it is normally not on the Currencies list, and its
+  precision is on the General Ledger Setup, whose API v2.0 entity does not
+  expose it
   (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_generalledgersetup,
-  checked 2026-12-17: `localCurrencyCode` but no rounding field). So a fils
-  bill in a KWD-LCY company is now refused where §844 sent it. That is a
-  refusal the customer sees, against a bill BC might round. A non-200 read is
-  `erp_http_failure` (retryable as its status says), and a 200 whose body is
-  not a collection is a retryable failure, never "no precision": no draft is
-  made either way.
+  checked 2026-12-17: `localCurrencyCode` but no rounding field). The draft's
+  total check is the guard there. When BC rounds a line, the draft no longer
+  totals the approved amount, `_bc_taxed_on_top` is false (its excluding
+  total is no longer the approved amount), and `_verify_and_post` deletes the
+  draft and refuses `posted_total_mismatch`. A company whose local currency
+  keeps the fils posts its fils bill, as under §844.
+- *A bill on the cent makes no read.* Only a precision coarser than the cent
+  (1, 5, 10) could round it, including a whole amount on a grid above one
+  (12 on 5). The draft's total check refuses that case the same way, so the
+  read would change only the code and when it is said, at one more call on
+  every bill.
+- *A listed row with no usable precision is held to the cent; a failed read
+  is refused retryably.* Several rows, or a value that is missing, zero,
+  negative or not a number, means BC says the currency is set up and we
+  cannot read how, so the cent applies (§844's default for a silent
+  reference). A non-200 read is `erp_http_failure` (retryable as its status
+  says), and a 200 whose body is not a collection is a retryable failure,
+  never "not listed". No draft is made in either case.
 
-**Rejected.** Treating a failed read as the cent: a transient 503 would become
-a permanent refusal of a bill that may well be fine; a retry costs nothing,
-since no draft exists. Reading on every push: one more call on every bill for
-an answer that cannot change a whole-number one, and the draft's total check
-still backstops a precision coarser than a unit. Reading the LCY row from
-`companyInformation` and assuming the ISO exponent for it: that is the
-assumption this decision removes. Refusing before the lookup: a bill an
-earlier attempt already made (before an admin changed the precision) would be
-reported `not_posted` while it stands in BC.
+**Rejected.** The cent for an unlisted currency (the first version of this
+decision): it refused every fils bill of a company whose local currency is
+KWD, BHD or OMR, which §844 posted and BC may store, while the total check
+already stops a rounded one. Treating a failed read as the cent or as
+unlisted: a transient 503 would become a permanent refusal or an unchecked
+push; a retry costs nothing, since no draft exists. Reading on every push (or
+on every bill with a fractional amount): one more call on bills whose outcome
+it cannot change, and the first version's whole-number shortcut was wrong for
+a precision above one. Refusing before the lookup: a bill an earlier attempt
+already made (before an admin changed the precision) would be reported
+`not_posted` while it stands in BC.
 
-**Known gap.** A currency that is both on the Currencies list and the company's
-LCY is checked against the list's row, not the General Ledger Setup's; a
-difference there is still caught by the draft's total check.
+**Left open** (`docs/followups.md`, the three-decimal entry). The total check
+sees the total only. Where the precision is not read (an unlisted currency, or
+a precision coarser than the cent), fils roundings on two lines that cancel in
+the sum (1.004 + 1.006 booked as 1.00 + 1.01) post at the right total with
+each line's coding off by under the precision. A currency both on the list and
+the company's local currency is checked against the list's row, not the
+General Ledger Setup's; a total difference there is still caught.
 
 **Pinned.** `backend/tests/test_erp_bc_rounding_precision.py`, against
-tools/fake-erp in-process (its new `GET …/currencies`, EUR 0.01, KWD 0.001,
-USD the unlisted LCY; its totals now round on the listed precision): KWD fils
-posts at 0.001 and is refused at 0.01 with no create (header or lines); EUR
-at 1 refuses 100.50; a 0.05 grid keeps 100.15 and refuses 100.17; an unlisted
-currency, an unusable value and duplicate rows fall to the cent; 503 / 429
-retryable and 403 not, with no draft; an unreadable 200 retryable; whole
-numbers make no read; one read per push and a fresh one next push; the net
-set dropped, the reprice refused before its create, and a VAT company's push
-refused `line_amount_precision` with nothing left in BC.
-`test_erp_adapter_money_exact.py`'s four BC pushes with fractional amounts now
-answer the currencies read (no row, the cent).
+tools/fake-erp in-process. Its `GET …/currencies` lists EUR at 0.01 and KWD at
+0.001, with USD the unlisted local currency; its totals round each line to a
+multiple of the listed precision, or of `D365_LCY_ROUNDING_PRECISION` (0.01)
+for an unlisted one. The cases:
+- KWD fils posts at 0.001 and is refused at 0.01 with no create (header or
+  lines).
+- A 0.005 grid keeps 115.005 and refuses 115.003; a 5 grid refuses 12.000 when
+  read.
+- A bill on the cent makes no read: EUR at 1 (100.50) and EUR at 5 (12.00) are
+  refused `posted_total_mismatch` with the draft deleted.
+- Unlisted KWD posts a fils bill when the ledger keeps the fils, and is
+  refused `posted_total_mismatch` with the draft deleted when it keeps the
+  cent.
+- A listed row with an unusable value, or duplicate rows, is held to the cent.
+- A 503 or 429 read is retryable and a 403 is not, with no draft; an
+  unreadable 200 is retryable.
+- One read per push, and a fresh one on the next push.
+- The net set is dropped off the grid; the reprice is refused before its
+  create, and proceeds for an unlisted currency; a VAT company's push is
+  refused `line_amount_precision` with nothing left in BC.
