@@ -90,7 +90,13 @@ surfaces:
   flips a `Draft` to `Open` and moves its etag (400 for anything already posted);
   `GET …/purchaseInvoices({id})`; `DELETE …/purchaseInvoices({id})` (`If-Match`
   must be the current etag or `*`, else 412; drafts only);
-  `GET …/vendors?$top=1` (test_connection). OData base is `/d365`, i.e.
+  `GET …/vendors?$top=1` (test_connection);
+  `GET …/currencies` (optionally `$filter=code eq '<ISO>'`): EUR at an
+  `amountRoundingPrecision` of 0.01 and KWD at 0.001; USD, the fake LCY, is
+  not listed. A purchaseInvoice's totals round each line to a multiple of the
+  listed precision, or of `D365_LCY_ROUNDING_PRECISION` (0.01) for an unlisted
+  currency, as BC does (decisions §851).
+  OData base is `/d365`, i.e.
   `/d365/{environment}/api/v2.0/companies({company_id})/<resource>`.
 
 ## Fixed fixtures (e2e asserts these literals — do not change)

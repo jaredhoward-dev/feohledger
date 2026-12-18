@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
@@ -26,7 +27,7 @@
 	import { ApiError } from '#lib/api.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { formatCount } from '#lib/utils/count.ts';
-	import type { MoneyAmount } from '#lib/utils/money.ts';
+	import { type MoneyAmount } from '#lib/utils/money.ts';
 	import { isMoneyInput } from '#lib/utils/moneyInput.ts';
 	import {
 		createContract,
@@ -466,9 +467,8 @@
 			</label>
 			<label>
 				<span>{m('contracts.modal.field.totalValue')}</span>
-				<input
-					type="number"
-					step="0.01"
+				<MoneyInput
+					currency={currency}
 					min="0"
 					value={total_value ?? ''}
 					oninput={(e) => (total_value = e.currentTarget.value.trim() || null)}
@@ -478,9 +478,8 @@
 			</label>
 			<label>
 				<span>{m('contracts.modal.field.spendLimit')}</span>
-				<input
-					type="number"
-					step="0.01"
+				<MoneyInput
+					currency={currency}
 					min="0"
 					value={spend_limit ?? ''}
 					oninput={(e) => (spend_limit = e.currentTarget.value.trim() || null)}
@@ -591,8 +590,8 @@
 								<td class="li-num">{idx + 1}</td>
 								<td><input type="text" class="li-input" aria-label={m('contracts.modal.line.descriptionAria', { n: idx + 1 })} value={li.description ?? ''} oninput={(e) => updateLine(idx, 'description', e.currentTarget.value)} disabled={!canEditFigures} /></td>
 								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.quantityAria', { n: idx + 1 })} value={li.quantity ?? ''} oninput={(e) => updateLine(idx, 'quantity', numOrNull(e.currentTarget.value))} disabled={!canEditFigures} /></td>
-								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLine(idx, 'unit_price', e.currentTarget.value.trim() || null)} disabled={!canEditFigures} /></td>
-								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLine(idx, 'total', e.currentTarget.value.trim() || null)} disabled={!canEditFigures} /></td>
+								<td><MoneyInput class="li-input right" currency={currency} aria-label={m('contracts.modal.line.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLine(idx, 'unit_price', e.currentTarget.value.trim() || null)} disabled={!canEditFigures} /></td>
+								<td><MoneyInput class="li-input right" currency={currency} aria-label={m('contracts.modal.line.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLine(idx, 'total', e.currentTarget.value.trim() || null)} disabled={!canEditFigures} /></td>
 								<td><input type="text" class="li-input li-gl" aria-label={m('contracts.modal.line.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} oninput={(e) => updateLine(idx, 'gl_account', e.currentTarget.value)} disabled={!canEditFigures} /></td>
 								{#if canEditFigures}
 									<td><button type="button" class="li-delete" aria-label={m('contracts.modal.line.removeAria', { n: idx + 1 })} onclick={() => removeLine(idx)}>&times;</button></td>
@@ -635,11 +634,11 @@
 					</label>
 					<label>
 						<span>{m('contracts.modal.renew.totalValue')}</span>
-						<input type="number" step="0.01" min="0" value={renewTotalValue ?? ''} oninput={(e) => (renewTotalValue = e.currentTarget.value.trim() || null)} />
+						<MoneyInput currency={contract?.currency ?? currency} min="0" value={renewTotalValue ?? ''} oninput={(e) => (renewTotalValue = e.currentTarget.value.trim() || null)} />
 					</label>
 					<label>
 						<span>{m('contracts.modal.renew.spendLimit')}</span>
-						<input type="number" step="0.01" min="0" value={renewSpendLimit ?? ''} oninput={(e) => (renewSpendLimit = e.currentTarget.value.trim() || null)} />
+						<MoneyInput currency={contract?.currency ?? currency} min="0" value={renewSpendLimit ?? ''} oninput={(e) => (renewSpendLimit = e.currentTarget.value.trim() || null)} />
 					</label>
 				</div>
 				<div class="sub-form-actions">
@@ -662,7 +661,7 @@
 					</label>
 					<label>
 						<span>{m('contracts.modal.createPo.total')}</span>
-						<input type="number" step="0.01" min="0" value={poTotal ?? ''} oninput={(e) => (poTotal = e.currentTarget.value.trim() || null)} />
+						<MoneyInput currency={contract?.currency ?? currency} min="0" value={poTotal ?? ''} oninput={(e) => (poTotal = e.currentTarget.value.trim() || null)} />
 					</label>
 				</div>
 				{#if poTotal !== null && (contract?.line_items?.length ?? 0) > 0}
@@ -785,6 +784,7 @@
 	   is a SHORTHAND — it reset `background-image`, the drawn tick, so the
 	   Not-to-exceed / Auto-renew toggle rendered identically checked and unchecked. */
 	.form-grid input:not([type='checkbox']):not([type='radio']),
+	.form-grid :global(input:where(.money-input):not([type='checkbox']):not([type='radio'])),
 	.form-grid select,
 	.form-grid textarea {
 		padding: 7px 9px;
@@ -797,6 +797,7 @@
 	}
 
 	.form-grid input:disabled,
+	.form-grid :global(input:where(.money-input):disabled),
 	.form-grid select:disabled,
 	.form-grid textarea:disabled {
 		opacity: 0.7;
@@ -886,7 +887,8 @@
 		color: var(--text-muted);
 		width: 24px;
 	}
-	.li-input {
+	.li-input,
+	.line-items-table :global(input:where(.money-input).li-input) {
 		width: 100%;
 		padding: 5px 7px;
 		border-radius: 4px;
@@ -896,9 +898,11 @@
 		font-family: inherit;
 		font-size: 0.82rem;
 	}
-	.li-input.right { text-align: right; }
+	.li-input.right,
+	.line-items-table :global(input:where(.money-input).li-input.right) { text-align: right; }
 	.li-input.li-gl { width: 80px; }
-	.li-input:disabled { opacity: 0.7; }
+	.li-input:disabled,
+	.line-items-table :global(input:where(.money-input).li-input:disabled) { opacity: 0.7; }
 	.li-delete {
 		border: none;
 		background: none;
@@ -960,7 +964,8 @@
 	/* Text-entry recipe. No checkbox sits under this selector today, but it
 	   outranks the global control base in `app.css`, so the carve-out keeps a
 	   later one from losing its tick (`background:` resets the drawn mark). */
-	.sub-form-grid input:not([type='checkbox']):not([type='radio']) {
+	.sub-form-grid input:not([type='checkbox']):not([type='radio']),
+	.sub-form-grid :global(input:where(.money-input):not([type='checkbox']):not([type='radio'])) {
 		padding: 6px 8px;
 		border-radius: 5px;
 		border: 1px solid var(--border);

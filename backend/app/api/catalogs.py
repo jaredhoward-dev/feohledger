@@ -38,6 +38,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.pagination import PaginationParams, pagination_params
+from app.api.refusals import refuse_places_after_edit
 from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -652,6 +653,9 @@ async def update_item(
 ):
     item = await _get_item_or_404(db, item_id, entity_id)
     payload = body.model_dump(exclude_unset=True)
+    # The price is held to the currency the item will have after this edit
+    # (decisions §836).
+    refuse_places_after_edit(item, payload, ("unit_price",))
 
     changed: list[str] = []
     if "vendor_id" in payload:

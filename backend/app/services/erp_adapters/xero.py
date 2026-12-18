@@ -75,6 +75,7 @@ import httpx
 
 from app.config import settings
 from app.services import erp_oauth
+from app.services.erp_adapters.amount_precision import writeback_precision_refusal
 from app.services.erp_adapters.base import (
     BILL_NOT_IN_ERP,
     BILL_PAYMENT_VOIDED,
@@ -336,6 +337,12 @@ class XeroAdapter(OAuthErpAdapter):
     """Direct integration with the Xero Accounting API."""
 
     erp_type = "xero"
+    #: Fail closed at 2 (decisions §844): Xero's Invoices reference
+    #: (https://developer.xero.com/documentation/api/accounting/invoices) lets
+    #: ``unitdp=4`` widen only ``UnitAmount``; it states no wider place count
+    #: for ``LineAmount`` or the totals, which Xero computes and rounds itself
+    #: (https://developer.xero.com/documentation/guides/how-to-guides/rounding-in-xero).
+    bill_amount_places = 2
     oauth_provider = XERO_OAUTH
     #: Bills' payment status flows back (``bill_report`` / ``changed_bills``)
     #: and our payments are written back (``post_payment``), so a confirmed
@@ -572,6 +579,8 @@ class XeroAdapter(OAuthErpAdapter):
             allocation = allocate_bill_lines(payload)
         except BillRefusal as refusal:
             return erp_preflight_refusal(PROVIDER, refusal.reason)
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         status = str(self.config.get("bill_status") or "AUTHORISED").upper()
         if status not in _BILL_STATUSES:
@@ -1179,6 +1188,16 @@ class XeroAdapter(OAuthErpAdapter):
                     )
                 if ours:
                     return erp_refusal(PROVIDER, BILL_PAYMENT_VOIDED)
+                # After the lookup for our own payment, never before: a write left
+                # unconfirmed before this check existed may stand in the ERP, and
+                # the resume must find it, not drop its record (decisions §848).
+                # Before anything is created, a fils payment is refused rather than
+                # booked rounded to the cent.
+                refused = writeback_precision_refusal(
+                    self, payload.amount, payload.currency, PROVIDER
+                )
+                if refused is not None:
+                    return refused
                 # Fail closed: a bill or a payment that states no currency is
                 # not known to be in the same one, so the figure is not posted.
                 bill_currency = iso_currency_or_none(bill.get("CurrencyCode"))
@@ -1443,6 +1462,14 @@ class XeroAdapter(OAuthErpAdapter):
                     refused.refusal_params = {"document": "discount_credit"}
                     return refused
                 if credit is None:
+                    # Only a credit note about to be created: one of ours found
+                    # live (or recorded) is allocated as it stands; a fils
+                    # discount is never booked rounded to the cent (§848).
+                    refused = writeback_precision_refusal(
+                        self, payload.amount, payload.currency, PROVIDER
+                    )
+                    if refused is not None:
+                        return refused
                     contact_id = (bill.get("Contact") or {}).get("ContactID")
                     body = {
                         "CreditNotes": [

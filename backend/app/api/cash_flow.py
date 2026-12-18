@@ -51,7 +51,7 @@ from app.api.deps import (
     ROLE_CFO,
     require_roles,
 )
-from app.api.refusals import coded_refusal
+from app.api.refusals import coded_refusal, refuse_places_beyond
 from app.config import settings
 from app.database import get_control_db
 from app.models.cash_plan import CashPlan
@@ -789,6 +789,18 @@ async def save_plan(
     _require_enabled()
     today = utc_today()
 
+    # The plan is computed and stored in the reporting currency, and the body
+    # names none, so its three money figures are held to that currency's places
+    # here: a KWD plan keeps its fils, a USD one with a third place is a 422
+    # naming the field, never a silent round at the flush (decisions §840).
+    refuse_places_beyond(
+        (
+            (name, getattr(body, name))
+            for name in ("opening_balance", "min_balance_threshold", "cash_budget")
+        ),
+        resolve_reporting_currency(org.settings),
+    )
+
     resolved = await _resolve_and_verify_plan(
         body=body,
         plan_id=plan_id,
@@ -1048,7 +1060,11 @@ async def _actual_outflows(
             {"due_date": completed_at.date(), "amount": Decimal(str(amount)), "committed": True}
         )
 
-    buckets = bucket_outflows(actual_rows, granularity=granularity, today=plan_date)
+    # The plan's own currency, so the actual side rounds on the grid the
+    # planned side was frozen on (decisions §837).
+    buckets = bucket_outflows(
+        actual_rows, granularity=granularity, today=plan_date, currency=reporting_currency
+    )
     by_period = {b["period"]: Decimal(str(b["scheduled_amount"])) for b in buckets}
     return by_period, undated_count, unconvertible
 

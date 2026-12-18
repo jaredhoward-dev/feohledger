@@ -81,6 +81,8 @@ def _make_db():
     generic.scalar_one_or_none = MagicMock(return_value=None)
     # No row for the locked re-read before an approval: decide from the double.
     generic.one_or_none = MagicMock(return_value=None)
+    # No payment row: the read may set the currency (§849).
+    generic.first = MagicMock(return_value=None)
     db.execute = AsyncMock(side_effect=[generic] * 60)
     return db
 

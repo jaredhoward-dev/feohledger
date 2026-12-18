@@ -121,13 +121,21 @@ export interface InspectionSyncResult {
  * offered no way to ask.
  */
 export function listInspections(
-	opts: { grId?: string; page?: number; pageSize?: number } = {}
+	opts: {
+		grId?: string;
+		/** Only the inspections holding this person's removal (`user.manage`
+		 *  only; decisions §843). */
+		heldBy?: string;
+		page?: number;
+		pageSize?: number;
+	} = {}
 ): Promise<PagedResponse<Inspection>> {
 	const params = new URLSearchParams({
 		page: String(opts.page ?? 1),
 		page_size: String(opts.pageSize ?? DEFAULT_PAGE_SIZE)
 	});
 	if (opts.grId) params.set('gr_id', opts.grId);
+	if (opts.heldBy) params.set('held_by', opts.heldBy);
 	return api.get<PagedResponse<Inspection>>(`/api/inspections?${params}`);
 }
 

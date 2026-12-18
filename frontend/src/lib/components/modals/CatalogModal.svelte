@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import type { Catalog, CatalogItem, CatalogType } from '#lib/types/catalog.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import { CATALOG_TYPES, CATALOG_TYPE_LABEL_KEYS } from '#lib/types/catalog.ts';
@@ -288,9 +289,8 @@
 						bind:value={newName}
 					/>
 					<input type="text" placeholder={m('catalogs.modal.add.skuPlaceholder')} aria-label={m('catalogs.modal.add.skuAria')} bind:value={newSku} />
-					<input
-						type="number"
-						step="0.01"
+					<MoneyInput
+						currency={newCurrency}
 						min="0"
 						placeholder={m('catalogs.modal.add.pricePlaceholder')}
 						aria-label={m('catalogs.modal.add.priceAria')}
@@ -375,6 +375,7 @@
 	   is a SHORTHAND — it reset `background-image`, the drawn tick, so the
 	   Active / Preferred toggle rendered identically checked and unchecked. */
 	.form-grid input:not([type='checkbox']):not([type='radio']),
+	.form-grid :global(input:where(.money-input):not([type='checkbox']):not([type='radio'])),
 	.form-grid select,
 	.form-grid textarea {
 		padding: 7px 9px;
@@ -386,6 +387,7 @@
 		font-size: 0.88rem;
 	}
 	.form-grid input:disabled,
+	.form-grid :global(input:where(.money-input):disabled),
 	.form-grid select:disabled,
 	.form-grid textarea:disabled {
 		opacity: 0.7;
@@ -447,6 +449,7 @@
 		align-items: center;
 	}
 	.add-item input,
+	.add-item :global(input:where(.money-input)),
 	.add-item select {
 		/* base look (border/colour/font/chevron) from the global select recipe */
 		padding: 6px 30px 6px 8px;

@@ -47,14 +47,18 @@
 		// a count per kind, never which records or who else is on them.
 		open_invoices: 'workspaces.account.blocker.openInvoices',
 		open_receiving: 'workspaces.account.blocker.openReceiving',
+		open_quality_inspections: 'workspaces.account.blocker.openQualityInspections',
 		open_exceptions: 'workspaces.account.blocker.openExceptions',
 		open_approvals: 'workspaces.account.blocker.openApprovals',
+		open_approval_steps: 'workspaces.account.blocker.openApprovalSteps',
 		workflow_approver: 'workspaces.account.blocker.workflowApprover',
 		open_payment_runs: 'workspaces.account.blocker.openPaymentRuns',
 		open_expenses: 'workspaces.account.blocker.openExpenses',
+		open_expense_preapprovals: 'workspaces.account.blocker.openExpensePreapprovals',
 		open_requisitions: 'workspaces.account.blocker.openRequisitions',
 		open_vendor_changes: 'workspaces.account.blocker.openVendorChanges',
 		open_vendor_reviews: 'workspaces.account.blocker.openVendorReviews',
+		open_portal_logins: 'workspaces.account.blocker.openPortalLogins',
 		// Standing references on a live row (decisions §767).
 		recurring_templates: 'workspaces.account.blocker.recurringTemplates',
 		open_intake_requests: 'workspaces.account.blocker.openIntakeRequests'

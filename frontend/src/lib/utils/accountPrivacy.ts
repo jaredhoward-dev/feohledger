@@ -18,14 +18,18 @@ import { entryUrl, type LinkHostCheck } from '#lib/utils/workspaces.ts';
 export const OPEN_RECORD_KINDS = [
 	'open_invoices',
 	'open_receiving',
+	'open_quality_inspections',
 	'open_exceptions',
 	'open_approvals',
+	'open_approval_steps',
 	'workflow_approver',
 	'open_payment_runs',
 	'open_expenses',
+	'open_expense_preapprovals',
 	'open_requisitions',
 	'open_vendor_changes',
 	'open_vendor_reviews',
+	'open_portal_logins',
 	'recurring_templates',
 	'open_intake_requests'
 ] as const;

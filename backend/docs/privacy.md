@@ -438,27 +438,35 @@ An erasure of a `user` is **deferred** (`409 erasure_open_records`) while a
 record that is still open in this workspace rests on the person's account id
 (`services/segregation_holds`, decisions §754). `params.holds` is
 `{kind: count}`; no record and no other person is named. The admin page's
-deferred row links the `open_invoices`, `open_exceptions`,
-`workflow_approver`, `open_payment_runs`, `open_requisitions`,
-`open_vendor_changes`, `recurring_templates` and `open_intake_requests` kinds
-to their list pages with `held_by=<user id>`: the records that count counted,
-in this workspace only (`user.manage` only; decisions §819, §820, §827).
-`open_receiving`,
-`open_approvals`, `open_expenses` and `open_vendor_reviews` each mix two or
-three kinds of row under one count and are stated, not linked:
+deferred row links the `open_invoices`, `open_receiving`,
+`open_quality_inspections`, `open_exceptions`,
+`workflow_approver`, `open_payment_runs`, `open_expenses`,
+`open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`,
+`open_vendor_reviews`, `open_portal_logins` (`/vendors/portal-logins`, every
+vendor's logins), `recurring_templates` and `open_intake_requests` kinds
+to their list pages with `held_by=<user id>`, and `open_approvals` to
+`/invoices?waiting_on=<user id>` (that page's `held_by` already means
+`open_invoices`): the records that count counted, in this workspace only
+(`user.manage` only; decisions §819, §820, §827, §835, §843, §847). One is
+stated, not linked, because it has no workspace-wide list:
+`open_approval_steps`:
 
 | `kind` | Counts | How it is cleared |
 |---|---|---|
 | `open_invoices` | invoices not yet paid that the person entered, changed or approved, or on which they cleared a payment hold | the invoice is paid or closed (`done`); a rejected or draft invoice nobody wants is deleted, or resubmitted and decided by someone else |
-| `open_receiving` | unpaid invoices whose goods receipt or quality inspection they recorded, and receipts or inspections they recorded on a purchase order that can still be billed (the invoice has not arrived yet) | the invoice is paid; the order is closed or cancelled; or the receipt is cancelled |
+| `open_receiving` | live goods receipts they recorded on a purchase order an unpaid invoice is billed against (one they did not otherwise shape: that invoice is `open_invoices`), or on an order that can still be billed (the invoice has not arrived yet). One row per receipt. Until decisions §843 it counted invoices, and inspections too; a deferred erasure stored before then reads as goods receipts | the invoice is paid; the order is closed or cancelled; or the receipt is cancelled |
+| `open_quality_inspections` | quality inspections they recorded on the same goods: on such an order, or on a live receipt on one. One row per inspection | the invoice is paid; the order is closed or cancelled; or the receipt the inspection was recorded on is cancelled |
 | `open_exceptions` | open or escalated payment-blocking exceptions their own action raised | someone else resolves or dismisses the exception |
-| `open_approvals` | invoices or approval steps assigned to them, and invoices awaiting approval whose approval step names them | the invoice is reassigned, decided, or sent back and re-routed |
+| `open_approvals` | invoices assigned to them, and invoices awaiting approval whose approval step names them. One row per invoice. Until decisions §835 it also counted open approval steps; a deferred erasure stored before then reads as invoices | the invoice is reassigned, decided, or sent back and re-routed |
+| `open_approval_steps` | approval steps not yet completed that are, or were before an escalation, assigned to them | the step's invoice is reassigned or decided |
 | `workflow_approver` | active workflow definitions that name them as an approver | an admin takes them out of the workflow's approvers |
 | `open_payment_runs` | payment runs they created that are not finished (every status except `completed` and `cancelled`) | the run completes or is cancelled; a `partial` or `failed` run is retried by someone else until it completes |
-| `open_expenses` | their submitted expense reports (and reports with a line they keyed) and pending pre-approval requests | the report or request is approved or rejected |
+| `open_expenses` | their submitted expense reports (and reports with a line they keyed). Until decisions §835 it also counted pending pre-approval requests; a deferred erasure stored before then reads as expense reports | the report is approved or rejected |
+| `open_expense_preapprovals` | their pending expense pre-approval requests | the request is approved or rejected |
 | `open_requisitions` | purchase requisitions they requested or edited that can still be approved (draft, submitted, pending approval, rejected) | the requisition is approved, converted or cancelled |
 | `open_vendor_changes` | pending vendor bank or tax changes they staged (themselves, or through a portal login they provisioned) | the change is approved or rejected by someone else |
-| `open_vendor_reviews` | working supplier-portal logins they provisioned; sanctions screens awaiting adjudication on a vendor they onboarded or whose bank details they put in place; blocked vendors whose match they adjudicated | the portal login is deactivated or has its password reset by someone else; the screen is adjudicated; the block is lifted by someone else or the adjudication revoked |
+| `open_vendor_reviews` | sanctions screens awaiting adjudication on a vendor they onboarded or whose bank details they put in place; blocked vendors whose match they adjudicated. One row per vendor, all in the screening review queue. Until decisions §827 and §835 it also counted bank changes and portal logins; a deferred erasure stored before then reads as sanctions reviews | the screen is adjudicated; the block is lifted by someone else or the adjudication revoked |
+| `open_portal_logins` | working supplier-portal logins they provisioned (invited, or reset the password of). One row per login | the portal login is deactivated or has its password reset by someone else |
 | `recurring_templates` | recurring invoice templates they created or materially edited that can still generate an invoice (active or paused; each invoice a template generates is stamped with its author and material editors) | the template is ended, or deleted if it has generated nothing; someone else can set it up again under their own name. The audit trail names who created and edited each template (`recurring_template.created`, `recurring_template.updated`) |
 | `open_intake_requests` | intake requests they raised or edited that can still be converted to a requisition (open, in review, approved, rejected; the requisition takes its requester and editors from the intake) | the request is converted (the requisition then holds as `open_requisitions` until it is decided), cancelled (a rejected one after it is reopened) or deleted |
 
@@ -735,7 +743,7 @@ before any password is asked for, with `params.blockers`:
 | `workspace_member` (`name`, `slug`, `is_owner`, `sign_in_url`) | still an active member of another workspace | signs in there and leaves it (`POST /api/auth/memberships/leave`); an owner transfers ownership or closes the workspace first |
 | `workspace_owner` (`name`, `slug`) | owns the workspace this session is in | transfers ownership, or closes the workspace |
 | `last_admin` (`name`, `slug`) | is its last active admin | makes someone else an admin, or closes the workspace |
-| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_requisitions`, `open_vendor_changes`, `open_vendor_reviews`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
+| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `open_approval_steps`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`, `open_vendor_reviews`, `open_portal_logins`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
 
 A membership another workspace has already **ended** does not block by
 itself (its open records that rest on the account id do, the last row): the
@@ -932,6 +940,21 @@ invitation (`membership_invitations.ReservedAddress`). Migration
 old rule (tombstone address and switched off), dated by the row's
 `updated_at`.
 
+**A supplier-portal login is marked the same way** (decisions §839). The
+erasure sets `vendor_users.erased_at` (`privacy_erasure._redact_vendor_user`,
+the `vendor_user` leg and the `vendor_contact` leg's portal users), and
+nothing else writes it; `privacy_erasure.vendor_user_is_erased` reads only
+the column, so the AP-side reactivation (`409 portal_user_erased`), the
+`erased` flag on the portal-user list and the erasure's re-run check follow.
+A deactivated login whose address merely has the tombstone shape can be
+reactivated, and an erasure of it still clears it. The column is not in any
+API response or export. The one route that writes `vendor_users.email`, the
+portal invite, refuses an address on `redacted.invalid` (422), and a supplier
+cannot propose one as the vendor's contact email (`PATCH /api/portal/company`,
+400). Tenant migration `0187_vendor_users_erased_at` set the column on every
+login holding the tombstone with its own id and switched off, which is what
+the erasure writes, dated by the row's `updated_at`.
+
 ### Received PEPPOL e-invoice records
 
 An inbound `peppol_transmissions` row is part of the transactional record, not
@@ -1008,8 +1031,8 @@ data layer:
 
 Re-running erasure on an already-erased subject is a safe no-op (`status:
 "noop"`, `already_erased: true`, no further mutation). The prior run is detected
-by `users.erased_at` (`user`, decisions §829) or the tombstone email
-(`vendor_user`) or by all contact fields already
+by `users.erased_at` (`user`, decisions §829) or `vendor_users.erased_at`
+(`vendor_user`, decisions §839) or by all contact fields already
 being NULL with no portal user / chat body left to redact (`vendor_contact`).
 Every leg added after the first — documents, passkeys and sessions, device
 tokens and preferences, notifications, chat, change requests, screening

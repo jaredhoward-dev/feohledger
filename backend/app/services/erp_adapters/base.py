@@ -419,11 +419,13 @@ def erp_refusal(provider: str, reason: str) -> ErpPostResult:
 
 
 def erp_preflight_refusal(provider: str, reason: str) -> ErpPostResult:
-    """:func:`erp_refusal` for a refusal made before the adapter's first
-    network call, which therefore left nothing in the ERP
-    (``ErpPostResult.not_posted``). Use it ONLY there: a refusal after any
-    request — a lookup that found our own earlier bill, a lost read-back — may
-    stand beside a document, and must stay the fail-closed :func:`erp_refusal`.
+    """:func:`erp_refusal` for a refusal that left nothing in the ERP
+    (``ErpPostResult.not_posted``): one made before the adapter's first
+    network call, or after a read-only lookup that proved nothing of ours
+    stands and before any create (decisions §848, §851). Use it ONLY there: a
+    refusal after a lookup that found our own earlier document, a create, or a
+    lost read-back may stand beside a document, and must stay the fail-closed
+    :func:`erp_refusal`.
     """
     result = erp_refusal(provider, reason)
     result.not_posted = True
@@ -1079,6 +1081,13 @@ class ErpAdapter:
     """Base class for ERP integrations. Subclass and implement all methods."""
 
     erp_type: str = "base"
+    #: The most decimal places this ERP's bill API stores on a line amount and
+    #: a total, from its vendor's API reference; ``None`` when that reference
+    #: shows it stores the currency's own places. 2, the default, is also the
+    #: fail-closed answer for a reference that is silent: a fils amount (a
+    #: three-decimal currency) is then refused ``line_amount_precision`` before
+    #: any call, never rounded (``amount_precision``, decisions §837, §844).
+    bill_amount_places: int | None = 2
     #: True for an adapter whose bills' payment status flows back to us
     #: (``bill_report`` / ``changed_bills``) AND whose payments we write back
     #: (``post_payment``). Only then may a confirmed push leave the invoice
@@ -1154,6 +1163,25 @@ class ErpAdapter:
         from app.services.erp_oauth import REVOKE_UNSUPPORTED
 
         return REVOKE_UNSUPPORTED
+
+    def amount_precision_refusal(
+        self, payload: InvoicePayload, provider: str
+    ) -> ErpPostResult | None:
+        """The pre-flight refusal for an amount finer than this ERP stores, else None.
+
+        Every direct adapter's ``post_invoice`` calls this before its first
+        network call (:attr:`bill_amount_places`, decisions §844), except
+        Business Central, whose ``_bc_invoice_lines`` refuses with the same
+        code on the currency's own places.
+        """
+        from app.services.erp_adapters.amount_precision import (
+            LINE_AMOUNT_PRECISION,
+            exceeds_stored_places,
+        )
+
+        if exceeds_stored_places(payload, self.bill_amount_places):
+            return erp_preflight_refusal(provider, LINE_AMOUNT_PRECISION)
+        return None
 
     async def post_invoice(self, payload: InvoicePayload) -> ErpPostResult:
         """Send an invoice to the ERP. Returns the ERP document ID."""

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from app.api.cards import _DEFAULT_REBATE_RATE, _resolve_rebate_rate
+from app.api.cards import _DEFAULT_REBATE_RATE, _rebate_amount, _resolve_rebate_rate
 
 
 def test_default_when_no_rate_configured():
@@ -44,3 +44,25 @@ def test_rebate_amount_quantizes_to_cents():
 
     amount = (Decimal("1000.005") * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     assert amount == Decimal("15.00")
+
+
+def test_both_rebate_writers_round_on_the_cards_currency():
+    """Settlement and a further clearing both go through `_rebate_amount`:
+    a KWD card keeps its fils (1234.567 x 1.5% = 18.518505 -> 18.519, not
+    18.52), a USD card rounds to the cent (decisions §846)."""
+    rate = Decimal("0.015")
+    assert _rebate_amount(Decimal("1234.567"), rate, "KWD") == Decimal("18.519")
+    assert _rebate_amount(Decimal("1234.56"), rate, "USD") == Decimal("18.52")
+
+
+def test_no_rebate_writer_rounds_on_its_own():
+    """Each writer calls the helper; a writer that quantizes inline could drop
+    the fils again without failing the test above."""
+    import inspect
+
+    import app.api.cards as cards
+
+    source = inspect.getsource(cards)
+    assert source.count("_rebate_amount(") == 3  # the definition and two writers
+    assert "rebate_rate).quantize(" not in source
+    assert "rebate.rate).quantize(" not in source

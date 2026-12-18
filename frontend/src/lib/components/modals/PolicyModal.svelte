@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import type { ExpensePolicy, ExpensePolicyCreate } from '#lib/types/expense.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
@@ -6,7 +7,7 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { createPolicy, updatePolicy } from '#lib/api/expenses.ts';
-	import type { MoneyAmount } from '#lib/utils/money.ts';
+	import { type MoneyAmount } from '#lib/utils/money.ts';
 	import { isMoneyInput } from '#lib/utils/moneyInput.ts';
 
 	let {
@@ -32,6 +33,9 @@
 	// reporting currency", which the backend resolves at evaluation time — the
 	// meaning a bare threshold number always implicitly had.
 	let threshold_currency = $state(policy?.threshold_currency ?? '');
+	// The inputs step by the NAMED threshold currency only. A blank one is held to
+	// two places by the server (decisions §836: the reporting currency is read at
+	// evaluation and can change), so a fils threshold needs its code typed.
 	let category_limit = $state<string | null>(moneyText(policy?.category_limit));
 	let requires_receipt_above = $state<string | null>(moneyText(policy?.requires_receipt_above));
 	let requires_preapproval_above = $state<string | null>(
@@ -146,9 +150,8 @@
 			</label>
 			<label>
 				<span>{m('policyModal.field.categoryLimit')}</span>
-				<input
-					type="number"
-					step="0.01"
+				<MoneyInput
+					currency={threshold_currency}
 					min="0"
 					value={category_limit ?? ''}
 					oninput={(e) => (category_limit = e.currentTarget.value.trim() || null)}
@@ -157,9 +160,8 @@
 			</label>
 			<label>
 				<span>{m('policyModal.field.receiptAbove')}</span>
-				<input
-					type="number"
-					step="0.01"
+				<MoneyInput
+					currency={threshold_currency}
 					min="0"
 					value={requires_receipt_above ?? ''}
 					oninput={(e) => (requires_receipt_above = e.currentTarget.value.trim() || null)}
@@ -168,9 +170,8 @@
 			</label>
 			<label>
 				<span>{m('policyModal.field.preapprovalAbove')}</span>
-				<input
-					type="number"
-					step="0.01"
+				<MoneyInput
+					currency={threshold_currency}
 					min="0"
 					value={requires_preapproval_above ?? ''}
 					oninput={(e) => (requires_preapproval_above = e.currentTarget.value.trim() || null)}
@@ -179,9 +180,8 @@
 			</label>
 			<label>
 				<span>{m('policyModal.field.perDiem')}</span>
-				<input
-					type="number"
-					step="0.01"
+				<MoneyInput
+					currency={threshold_currency}
 					min="0"
 					value={per_diem_amount ?? ''}
 					oninput={(e) => (per_diem_amount = e.currentTarget.value.trim() || null)}
@@ -246,7 +246,8 @@
 	   which outranks the global control base in `app.css`, and `background:`
 	   is a SHORTHAND — it reset `background-image`, the drawn tick, so the
 	   Active toggle rendered identically checked and unchecked. */
-	.form-grid input:not([type='checkbox']):not([type='radio']) {
+	.form-grid input:not([type='checkbox']):not([type='radio']),
+	.form-grid :global(input:where(.money-input):not([type='checkbox']):not([type='radio'])) {
 		padding: 7px 9px;
 		border-radius: 5px;
 		border: 1px solid var(--border);
@@ -256,7 +257,8 @@
 		font-size: 0.88rem;
 	}
 
-	.form-grid input:disabled {
+	.form-grid input:disabled,
+	.form-grid :global(input:where(.money-input):disabled) {
 		opacity: 0.7;
 		cursor: not-allowed;
 	}

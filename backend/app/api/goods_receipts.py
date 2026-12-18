@@ -23,6 +23,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import PaginationParams, paginated, pagination_params
 from app.models.organization import Organization
 from app.models.procurement import GoodsReceipt, PurchaseOrder
@@ -75,12 +76,24 @@ async def list_goods_receipts(
     # 500). Same fix `GET /api/purchase-orders`' `vendor_id` filter carries.
     po_id: uuid.UUID | None = None,
     status_filter: str | None = Query(None, alias="status"),
+    held_by: uuid.UUID | None = None,
     pagination: PaginationParams = Depends(pagination_params),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
+    """A page of the workspace's goods receipts, newest first. ``held_by``
+    narrows to the receipts holding that person's removal (``api/held_by``,
+    decisions §843): ``user.manage`` only, every entity, and an empty set
+    matches nothing."""
+    from app.services.segregation_holds import KIND_OPEN_RECEIVING
+
+    only_ids = await held_by_ids(held_by, KIND_OPEN_RECEIVING, user, org)
+    entity_id = held_by_entity_scope(held_by, entity_id)
     base = apply_entity_scope(select(GoodsReceipt), GoodsReceipt, entity_id)
+    if only_ids is not None:
+        base = base.where(GoodsReceipt.id.in_(only_ids))
     if po_id:
         base = base.where(GoodsReceipt.po_id == po_id)
     if status_filter:

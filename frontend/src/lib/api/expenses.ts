@@ -191,6 +191,9 @@ export function listExpenseReports(
 		/** Only reports the caller owns (`employee_user_id`) — the only ones
 		 *  they may compose. */
 		mine?: boolean;
+		/** Only the submitted reports holding this person's removal
+		 *  (`user.manage` only; decisions §835). */
+		held_by?: string;
 		page?: number;
 		page_size?: number;
 	} = {}
@@ -198,6 +201,7 @@ export function listExpenseReports(
 	const qs = new URLSearchParams();
 	if (params.status) qs.set('status', params.status);
 	if (params.mine) qs.set('mine', 'true');
+	if (params.held_by) qs.set('held_by', params.held_by);
 	qs.set('page', String(params.page ?? 1));
 	qs.set('page_size', String(params.page_size ?? 20));
 	return api.get<ExpenseReportListResponse>(`/api/expense-reports?${qs}`);
@@ -312,11 +316,20 @@ export function deletePolicy(id: string): Promise<void> {
 // ========================= WF3: Pre-approvals =========================
 
 export function listPreapprovals(
-	params: { status?: string; requester_user_id?: string; page?: number; page_size?: number } = {}
+	params: {
+		status?: string;
+		requester_user_id?: string;
+		/** Only the pending requests holding this person's removal
+		 *  (`user.manage` only; decisions §835). */
+		held_by?: string;
+		page?: number;
+		page_size?: number;
+	} = {}
 ): Promise<Paginated<ExpensePreapproval>> {
 	const qs = new URLSearchParams();
 	if (params.status) qs.set('status', params.status);
 	if (params.requester_user_id) qs.set('requester_user_id', params.requester_user_id);
+	if (params.held_by) qs.set('held_by', params.held_by);
 	qs.set('page', String(params.page ?? 1));
 	qs.set('page_size', String(params.page_size ?? 20));
 	return api.get<Paginated<ExpensePreapproval>>(`/api/expense-preapprovals?${qs}`);

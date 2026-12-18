@@ -608,10 +608,16 @@ There is no route that deletes one (`docs/decisions.md` §715).
   vendor's own (reactivate it instead), the generic 409 otherwise. A reset of
   a deactivated login is `409 portal_user_deactivated`.
 - **An erased login stays deactivated for good.** A privacy erasure
-  (`privacy_erasure._redact_vendor_user`) redacts the address and clears the
-  password; `reactivate` refuses it (`409 portal_user_erased`), and the list
-  marks it `erased` so the page offers it nothing. The supplier's real address
-  is free again, so a new invite works.
+  (`privacy_erasure._redact_vendor_user`) redacts the address, clears the
+  password and sets `vendor_users.erased_at`, which nothing else writes;
+  `reactivate` refuses it (`409 portal_user_erased`), and the list marks it
+  `erased` so the page offers it nothing. Erased is that column, never the
+  address: a deactivated login whose address only looks like a tombstone can
+  be reactivated (decisions §839, tenant migration 0187). The supplier's real
+  address is free again, so a new invite works.
+- **An invite refuses an address on `redacted.invalid`** (422), the domain
+  the erasure writes; so does a supplier's proposed contact email
+  (`PATCH /api/portal/company`, 400).
 - **Workspace closure** is blocked by an *active* portal login only
   (`workspace_closure.TENANT_CHECKS`), as it is by another active user.
 

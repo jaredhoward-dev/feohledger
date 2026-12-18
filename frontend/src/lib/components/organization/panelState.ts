@@ -102,8 +102,11 @@ export interface BrandingFields {
 
 /**
  * Organization → Virtual cards (`settings.cards`). `apiKey` / `clientSecret`
- * are write-only credentials: they start empty and hold only what the admin
- * types (a blank one keeps the stored value).
+ * / `webhookSigningSecret` are write-only credentials: they start empty and
+ * hold only what the admin types (a blank one keeps the stored value).
+ * `webhookSigningSecret` is the one sealed `cards.webhook_signing_secret`,
+ * whichever provider is chosen: Lithic's `whsec_…` secret or Nium's partner
+ * key (decisions §842).
  */
 export interface CardsFields {
 	enabled: boolean;
@@ -113,6 +116,7 @@ export interface CardsFields {
 	apiKey: string;
 	clientId: string;
 	clientSecret: string;
+	webhookSigningSecret: string;
 	customerHashId: string;
 	walletHashId: string;
 	expiryDays: number;

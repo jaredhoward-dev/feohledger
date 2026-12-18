@@ -1229,3 +1229,91 @@ async def test_draft_run_refuses_an_entity_plan_id_from_another_entity(realdb):
 
     async with mk_a() as sa:
         assert (await sa.execute(select(PaymentRun))).scalars().all() == []
+
+
+# ===========================================================================
+# The save body's money takes the reporting currency's places (decisions §840)
+# ===========================================================================
+
+_PLAN_MONEY_FIELDS = ("opening_balance", "min_balance_threshold", "cash_budget")
+
+
+@pytest.mark.parametrize("field", _PLAN_MONEY_FIELDS)
+def test_save_body_money_fields_take_three_places_and_no_more(field):
+    """The field's own bound is the column's three places; which currency may
+    use the third is the handler's call, since the body names none."""
+    from pydantic import ValidationError
+
+    from app.schemas.cash_flow import CashFlowPlanSaveRequest
+
+    ok = CashFlowPlanSaveRequest(granularity="week", **{field: "1234.125"})
+    assert getattr(ok, field) == Decimal("1234.125")
+    with pytest.raises(ValidationError):
+        CashFlowPlanSaveRequest(granularity="week", **{field: "1234.1255"})
+    with pytest.raises(ValidationError):
+        CashFlowPlanSaveRequest(granularity="week", **{field: "12345678901234.5"})
+
+
+@pytest.mark.parametrize("field", _PLAN_MONEY_FIELDS)
+async def test_save_refuses_a_third_place_under_a_cent_reporting_currency(realdb, field):
+    """A USD plan's figure with a third place is a 422 naming the field, before
+    the stale-plan guard, and nothing is stored."""
+    from app.models.cash_plan import CashPlan
+
+    plan = await _propose_plan(realdb)
+    body = _replay_body(plan)
+    body[field] = "1000.125"
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(f"/api/cash-flow/plans/{plan.plan_id}/save", json=body)
+    assert resp.status_code == 422, resp.text
+    (detail,) = resp.json()["detail"]
+    assert detail["loc"] == ["body", field]
+    assert "more decimal places than USD allows" in detail["msg"]
+
+    mk_a = realdb.sessionmaker("a")
+    async with mk_a() as sa:
+        assert (await sa.execute(select(CashPlan))).scalars().all() == []
+
+
+async def test_save_keeps_the_fils_of_a_kwd_reporting_plan(realdb):
+    """A workspace reporting in KWD saves a plan whose opening balance, floor
+    and budget carry fils, and reads them back exactly."""
+    from sqlalchemy import update
+
+    from app.models.cash_plan import CashPlan
+    from app.models.organization import Organization
+
+    info = realdb.info("a")
+    ctrl_mk = realdb.control_sessionmaker()
+    async with ctrl_mk() as ctrl:
+        await ctrl.execute(
+            update(Organization)
+            .where(Organization.id == info.org_id)
+            .values(settings={"reporting_currency": "KWD"})
+        )
+        await ctrl.commit()
+
+    plan = await _propose_plan(
+        realdb,
+        opening_balance=Decimal("1000.125"),
+        min_balance_threshold=Decimal("10.005"),
+        cash_budget=Decimal("250.375"),
+    )
+    assert plan.currency == "KWD"
+    body = _replay_body(plan)
+    body["opening_balance"] = "1000.125"
+    assert body["min_balance_threshold"] == "10.005"
+    assert body["cash_budget"] == "250.375"
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(f"/api/cash-flow/plans/{plan.plan_id}/save", json=body)
+    assert resp.status_code == 201, resp.text
+
+    mk_a = realdb.sessionmaker("a")
+    async with mk_a() as sa:
+        (row,) = (await sa.execute(select(CashPlan))).scalars().all()
+    assert row.currency == "KWD"
+    assert row.opening_balance == Decimal("1000.125")
+    assert row.min_balance_threshold == Decimal("10.005")
+    assert row.cash_budget == Decimal("250.375")

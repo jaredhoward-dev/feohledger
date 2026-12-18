@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
 	import VendorNameInput from '#lib/components/ui/VendorNameInput.svelte';
 	import type { Invoice } from '#lib/types/invoice.ts';
@@ -135,9 +136,8 @@
 			</label>
 			<label>
 				<span>{m('invoices.modal.field.amount')} <em class="required">*</em></span>
-				<input
-					type="number"
-					step="0.01"
+				<MoneyInput
+					currency={currency}
 					min="0"
 					value={amount ?? ''}
 					oninput={(e) => {

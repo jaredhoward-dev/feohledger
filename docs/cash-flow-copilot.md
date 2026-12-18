@@ -157,6 +157,21 @@ general assistant's `get_payment_forecast` reads the same rows and reports the
 same `overdue` slice.
 | `optimize_discount_capture` | `cash_budget?`, `cost_of_capital_pct?` | ranked recommendations `[{offer_id, vendor, apr, savings, pay_by, selected}]` + `total_savings_selected` |
 
+**Figures round on the reporting currency's grid (decisions §825, §837).**
+Every tool, `propose_payment_plan`'s periods and the plan-vs-actual buckets
+pass the org's reporting currency (the saved plan's own, for the variance)
+into the cash-flow functions, which round on `minor_units.input_step`: the
+fils for a three-decimal currency (KWD, BHD, OMR, …), the cent for every
+other. A KWD forecast of `1.234 + 2.001` reads `3.235`, not `3.24`; a USD or
+JPY figure is what it was.
+
+**The save body follows it (decisions §840).** `POST
+/api/cash-flow/plans/{plan_id}/save` takes `opening_balance`,
+`min_balance_threshold` and `cash_budget` at up to three decimal places and
+holds them to the reporting currency's: a KWD workspace saves `1000.125`, a
+USD one sending a third place gets a 422 naming the field (the same shape as
+every other money body's refusal), before the stale-plan guard.
+
 **Role gating per tool.** The five cash tools (the four §4 planning tools plus
 `propose_payment_plan`, §5) are finance-leader reads —
 `admin` / `ap_manager` / `cfo` (`api/cash_flow.COPILOT_ROLES` — wider than

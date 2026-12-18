@@ -46,6 +46,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.config import settings
+from app.services.erp_adapters.amount_precision import LINE_AMOUNT_PRECISION, finer_than
 from app.services.erp_adapters.base import (
     BILL_VOID_DRAFT_ONLY,
     POSTED_TOTAL_MISMATCH,
@@ -114,7 +115,6 @@ _DEFAULT_BASE_URL = f"https://{_BC_API_HOST}/v2.0"
 EXISTING_INVOICE_NOT_OPEN = "existing_invoice_not_open"
 #: A line's gross has more decimal places than the invoice currency carries, so
 #: it cannot be sent at the currency's scale without rounding money.
-LINE_AMOUNT_PRECISION = "line_amount_precision"
 #: The invoice number is longer than BC's ``Vendor Invoice No.`` (35).
 DOC_NUMBER_TOO_LONG = "doc_number_too_long"
 #: BC refused the create or the post, and a read-back says why: the vendor is
@@ -191,6 +191,14 @@ class BusinessCentralAdapter(ErpAdapter):
     """
 
     erp_type = "dynamics_365_bc"
+    #: The currency's own places: BC rounds a purchase line to each currency's
+    #: own Amount Rounding Precision, set per currency on its Currencies list
+    #: (https://learn.microsoft.com/en-us/dynamics365/business-central/finance-set-up-currencies),
+    #: and ``_bc_invoice_lines`` refuses a line finer than the currency's ISO
+    #: exponent (decisions §844). The company's own precision for the bill's
+    #: currency, which may be coarser, is read per push and checked before the
+    #: draft is created (``_bc_rounding_refusal``, decisions §851).
+    bill_amount_places = None
     #: ``void_invoice`` deletes a purchaseInvoice only while it is a draft; a
     #: posted one is reversed by a corrective credit memo in BC (decisions §542).
     bill_void_scope = BILL_VOID_DRAFT_ONLY
@@ -374,6 +382,10 @@ class BusinessCentralAdapter(ErpAdapter):
         lines = _bc_invoice_lines(payload)
         if isinstance(lines, str):
             return erp_preflight_refusal(_PROVIDER, lines)
+        # The company's Amount Rounding Precision per currency, read at most
+        # once per push (decisions §851). An adapter is built per dispatch, so
+        # this never outlives the push.
+        self._push_precision: dict[str, Decimal | ErpPostResult] = {}
         if not settings.erp_d365_api_base:
             try:
                 self._admin_base_url()
@@ -450,6 +462,15 @@ class BusinessCentralAdapter(ErpAdapter):
                 own[found_id] = payload.own_orphan_document_fingerprint
             return _mark_own(result, own)
 
+        # Before step 1: every amount the push sends must be a multiple of the
+        # Amount Rounding Precision the company keeps for this currency, or BC
+        # would round the line itself (decisions §851). The lookup just found
+        # no bill under this vendor and number, so a refusal here leaves
+        # nothing in BC.
+        checked = await self._bc_rounding_refusal(headers, payload, lines)
+        if isinstance(checked, ErpPostResult):
+            return checked
+        lines = checked
         # Step 1: create the purchase invoice (a draft) at the gross amounts.
         created = await self._create_draft(payload, lines.gross, headers, own)
         if isinstance(created, ErpPostResult):
@@ -897,6 +918,94 @@ class BusinessCentralAdapter(ErpAdapter):
             refusal_provider=_PROVIDER,
         )
 
+    async def _bc_rounding_refusal(
+        self, headers: dict, payload: InvoicePayload, lines: _BcLines
+    ) -> _BcLines | ErpPostResult:
+        """``lines`` checked against the company's Amount Rounding Precision for
+        the bill's currency (decisions §851), or the result that stops the push.
+
+        BC rounds a purchase line's amount to the precision the company set for
+        the currency (``currencies.amountRoundingPrecision``), which an admin
+        may have left at 0.01 for a three-decimal currency. ``_bc_invoice_lines``
+        already refuses past the ISO exponent; this refuses what is on the ISO
+        grid but not on BC's.
+
+        * No amount finer than the cent → no read. Only a three-decimal
+          currency gets here (the ISO check refuses a fils amount in any
+          other), and that is the case a cent-level precision misstates. A
+          precision coarser than the cent (1, 5, 10) is not read: a draft BC
+          rounds is refused by the draft's total check (``_verify_and_post``:
+          ``posted_total_mismatch``, the draft deleted), so the read would
+          change only the code and when it is said.
+        * The currency is not on BC's Currencies list (the company's local
+          currency normally is not) → no further check: ``_bc_invoice_lines``'
+          ISO check stands, as under §844, and the draft's total check is the
+          backstop.
+        * A gross line or the approved amount off the stated grid → refused
+          ``line_amount_precision``, ``not_posted`` (called only before the
+          create, after a lookup that found no bill).
+        * A net line off the grid → the net set is dropped with that reason,
+          so a VAT company that taxes on top refuses it as it refuses a net
+          finer than the currency (``_verify_and_post``).
+        * The read failed → that failure, retryable as its status says; no
+          draft exists yet.
+        """
+        gross = [payload.amount, *(line["unitCost"] for line in lines.gross)]
+        net = [line["unitCost"] for line in lines.net or []]
+        if not any(finer_than(amount, 2) for amount in [*gross, *net]):
+            return lines
+        precision = await self._rounding_precision(headers, payload.currency)
+        if precision is None:
+            return lines
+        if isinstance(precision, ErpPostResult):
+            return precision
+        if not all(_on_grid(amount, precision) for amount in gross):
+            return erp_preflight_refusal(_PROVIDER, LINE_AMOUNT_PRECISION)
+        if not all(_on_grid(amount, precision) for amount in net):
+            return _BcLines(gross=lines.gross, net=None, net_refusal=LINE_AMOUNT_PRECISION)
+        return lines
+
+    async def _rounding_precision(
+        self, headers: dict, currency: str | None
+    ) -> Decimal | ErpPostResult | None:
+        """The Amount Rounding Precision the company keeps for ``currency``.
+
+        ``GET companies({id})/currencies?$filter=code eq '<code>'``: API v2.0's
+        currency entity states ``amountRoundingPrecision`` (decimal, "the size
+        of the interval to be used when rounding amounts for this currency"),
+        https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_currency
+        (checked 2026-12-17).
+
+        None when the currency is not on the company's Currencies list: the
+        company's local currency normally is not, and its precision lives on
+        the General Ledger Setup, whose API v2.0 entity does not expose it
+        (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_generalledgersetup).
+        The caller then adds no refusal: refusing at the cent there refused
+        every fils bill of a company whose local currency keeps the fils.
+        The cent (0.01) when a row answers but states no usable precision
+        (several rows, or a value missing, zero, negative or not a number):
+        BC says the currency is set up, and we cannot read how. A failed read
+        is the failed result, never a precision. Cached per push in
+        ``_push_precision``.
+        """
+        code = iso_currency_or_none(currency) or ""
+        cache = getattr(self, "_push_precision", None)
+        if cache is None:
+            cache = self._push_precision = {}
+        if code in cache:
+            return cache[code]
+        precision: Decimal | ErpPostResult | None = None
+        if code:
+            async with httpx.AsyncClient(timeout=15) as client:
+                resp = await client.get(
+                    await self._api_url("currencies"),
+                    params={"$filter": f"code eq '{code}'"},
+                    headers=headers,
+                )
+            precision = _read_rounding_precision(resp)
+        cache[code] = precision
+        return precision
+
     async def _local_currency(self, client, headers: dict) -> str | ErpPostResult:
         """The company's local currency code (BC's LCY), upper-cased, from
         ``GET companies({id})/companyInformation``; "" when BC states none.
@@ -937,6 +1046,15 @@ class BusinessCentralAdapter(ErpAdapter):
         reprice. A failed create is retryable: nothing is left in BC, and the
         retry starts again from the lookup.
         """
+        # The net lines on the company's rounding grid (decisions §851): the
+        # draft before this one is deleted, so a refusal leaves nothing in BC.
+        net = [line["unitCost"] for line in lines.net or []]
+        if any(finer_than(amount, 2) for amount in net):
+            precision = await self._rounding_precision(headers, payload.currency)
+            if isinstance(precision, ErpPostResult):
+                return precision
+            if precision is not None and not all(_on_grid(a, precision) for a in net):
+                return erp_refusal(_PROVIDER, LINE_AMOUNT_PRECISION)
         created = await self._create_draft(payload, lines.net or [], headers, own)
         if isinstance(created, ErpPostResult):
             return created
@@ -1287,6 +1405,45 @@ def _bc_invoice_lines(payload: InvoicePayload) -> _BcLines | str:
             return _BcLines(gross=gross, net=None, net_refusal=LINE_AMOUNT_PRECISION)
         net.append(_bc_line(line.account_erp_id, amount.quantize(scale), line.description))
     return _BcLines(gross=gross, net=net)
+
+
+#: The precision assumed when BC lists the bill's currency but states no
+#: usable precision for it (decisions §851): the cent, as for every ERP whose
+#: reference is silent.
+_CENT = Decimal("0.01")
+
+
+def _on_grid(amount: Decimal | None, precision: Decimal) -> bool:
+    """Whether ``amount`` is an exact multiple of ``precision``."""
+    return amount is None or amount % precision == 0
+
+
+def _read_rounding_precision(resp) -> Decimal | ErpPostResult | None:
+    """``amountRoundingPrecision`` from a ``currencies`` filter response.
+
+    A non-200 is the HTTP failure; a 200 whose body is not a collection is a
+    retryable failure (an unread answer is not "no precision"). No row is None
+    (the currency is not on the list); one row with a positive, finite
+    precision gives it; anything else gives the cent.
+    """
+    if resp.status_code != 200:
+        return erp_http_failure(_PROVIDER, resp.status_code)
+    try:
+        body = loads_exact_json(resp.content)
+    except ValueError:
+        body = None
+    rows = body.get("value") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        return ErpPostResult(success=False, message=erp_failure_message(_PROVIDER, 200))
+    rows = [row for row in rows if isinstance(row, dict)]
+    if not rows:
+        return None
+    if len(rows) != 1:
+        return _CENT
+    precision = _bc_decimal(rows[0].get("amountRoundingPrecision"))
+    if precision is None or not precision.is_finite() or precision <= 0:
+        return _CENT
+    return precision
 
 
 def _bc_taxed_on_top(record: dict, payload: InvoicePayload) -> bool:

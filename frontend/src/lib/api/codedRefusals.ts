@@ -408,14 +408,18 @@ const fixed =
 const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
 	open_invoices: 'refusal.openRecords.openInvoices',
 	open_receiving: 'refusal.openRecords.openReceiving',
+	open_quality_inspections: 'refusal.openRecords.openQualityInspections',
 	open_exceptions: 'refusal.openRecords.openExceptions',
 	open_approvals: 'refusal.openRecords.openApprovals',
+	open_approval_steps: 'refusal.openRecords.openApprovalSteps',
 	workflow_approver: 'refusal.openRecords.workflowApprover',
 	open_payment_runs: 'refusal.openRecords.openPaymentRuns',
 	open_expenses: 'refusal.openRecords.openExpenses',
+	open_expense_preapprovals: 'refusal.openRecords.openExpensePreapprovals',
 	open_requisitions: 'refusal.openRecords.openRequisitions',
 	open_vendor_changes: 'refusal.openRecords.openVendorChanges',
 	open_vendor_reviews: 'refusal.openRecords.openVendorReviews',
+	open_portal_logins: 'refusal.openRecords.openPortalLogins',
 	recurring_templates: 'refusal.openRecords.recurringTemplates',
 	open_intake_requests: 'refusal.openRecords.openIntakeRequests'
 };
@@ -426,13 +430,37 @@ export function openRecordParts(holds: unknown, t: Translate): string[] {
 }
 
 /** The kinds a list page can show for one person, and its label: the
- *  refusal's "show these" link (decisions §819, §820, §827). The page's filter is
+ *  refusal's "show these" link (decisions §819, §820, §827, §835, §843). The page's filter is
  *  resolved by the same server pass that counted the kind, so the list is
  *  exactly the records counted. A kind not here is stated, not linked. */
 const OPEN_RECORD_LISTS: Partial<
-	Record<OpenRecordKind, { path: string; query?: Record<string, string>; label: MessageKey }>
+	Record<
+		OpenRecordKind,
+		{
+			path: string;
+			query?: Record<string, string>;
+			/** The list's parameter for the person; `held_by` unless the page
+			 *  already uses that for another kind. */
+			param?: string;
+			label: MessageKey;
+		}
+	>
 > = {
 	open_invoices: { path: '/invoices', label: 'refusal.openRecords.showInvoices' },
+	// Receipts and inspections are a tab each of /goods-receipts (decisions §843).
+	open_receiving: { path: '/goods-receipts', label: 'refusal.openRecords.showGoodsReceipts' },
+	open_quality_inspections: {
+		path: '/goods-receipts',
+		query: { tab: 'inspections' },
+		label: 'refusal.openRecords.showQualityInspections'
+	},
+	// The same page as `open_invoices`, whose `held_by` it cannot share: the
+	// invoices waiting on the person are a different set (decisions §835).
+	open_approvals: {
+		path: '/invoices',
+		param: 'waiting_on',
+		label: 'refusal.openRecords.showApprovals'
+	},
 	// Open AND escalated hold; the queue's default chip is Open alone.
 	open_exceptions: {
 		path: '/exceptions',
@@ -445,11 +473,33 @@ const OPEN_RECORD_LISTS: Partial<
 		label: 'refusal.openRecords.showPaymentRuns'
 	},
 	workflow_approver: { path: '/workflows', label: 'refusal.openRecords.showWorkflows' },
+	// Submitted reports and pending pre-approvals are a tab each of /expenses
+	// (decisions §835).
+	open_expenses: {
+		path: '/expenses',
+		query: { tab: 'reports' },
+		label: 'refusal.openRecords.showExpenseReports'
+	},
+	open_expense_preapprovals: {
+		path: '/expenses',
+		query: { tab: 'preapprovals' },
+		label: 'refusal.openRecords.showExpensePreapprovals'
+	},
 	open_requisitions: { path: '/requisitions', label: 'refusal.openRecords.showRequisitions' },
 	// Pending is the queue's default chip, and only pending changes hold.
 	open_vendor_changes: {
 		path: '/vendors/change-requests',
 		label: 'refusal.openRecords.showVendorChanges'
+	},
+	// Every flagged vendor counted is in the screening review queue (§835).
+	open_vendor_reviews: {
+		path: '/vendors/screening',
+		label: 'refusal.openRecords.showVendorReviews'
+	},
+	// Working logins the person provisioned, across every vendor (§847).
+	open_portal_logins: {
+		path: '/vendors/portal-logins',
+		label: 'refusal.openRecords.showPortalLogins'
 	},
 	recurring_templates: { path: '/recurring', label: 'refusal.openRecords.showRecurringTemplates' },
 	open_intake_requests: { path: '/intake', label: 'refusal.openRecords.showIntakeRequests' }
@@ -467,7 +517,7 @@ export function openRecordLinks(
 	for (const { kind, count } of openRecordCounts(holds)) {
 		const list = OPEN_RECORD_LISTS[kind];
 		if (!list) continue;
-		const query = new URLSearchParams({ ...list.query, held_by: userId });
+		const query = new URLSearchParams({ ...list.query, [list.param ?? 'held_by']: userId });
 		out.push({ kind, href: `${list.path}?${query}`, label: t(list.label, { n: count }) });
 	}
 	return out;
@@ -1716,6 +1766,8 @@ const BUILDERS: Record<string, Builder> = {
 	// An invoice create / edit's currency (`api/refusals.invoice_currency`,
 	// decisions §460): the edit form can now change it (§697).
 	invoice_currency_required: fixed('refusal.invoiceCurrencyRequired'),
+	// Re-coding an invoice that has a payment row (decisions §849).
+	invoice_currency_has_payments: fixed('refusal.invoiceCurrencyHasPayments'),
 	invoice_currency_invalid: (p, t) => {
 		const value = str(p, 'value');
 		return value === null ? null : t('refusal.invoiceCurrencyInvalid', { value });

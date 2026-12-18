@@ -1414,6 +1414,28 @@ POST /subscriptions
   salesInvoice field), so the idempotency key is BC's own duplicate key: the
   vendor (`vendorId`) and the Vendor Invoice No. (`vendorInvoiceNumber`) — see
   [Business Central: chart, POs and void](#business-central-chart-pos-and-void)
+- **Amounts are held to the company's own rounding precision** (decisions
+  §851). BC rounds a purchase line to the Amount Rounding Precision the
+  company set for the currency, which may be coarser than the ISO exponent (a
+  KWD left at 0.01). Before creating the draft, a push with any amount finer
+  than the cent (only a three-decimal currency gets that far) reads
+  `GET companies({id})/currencies?$filter=code eq '<ISO>'`
+  (API v2.0 `currency.amountRoundingPrecision`,
+  <https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_currency>),
+  once per push, and refuses `line_amount_precision` (`not_posted`) when the
+  approved amount or a gross line is not a multiple of it; a net line off it
+  drops the net reprice with the same code. A listed row with no usable value
+  (or several rows) is held to the cent. A failed read fails the push
+  retryably, with no draft made.
+  A currency BC does not list gets no further check beyond the ISO exponent.
+  That is usually the company's local currency, whose precision lives on the
+  General Ledger Setup, which API v2.0 does not expose. Neither does a bill on
+  the cent, where only a precision coarser than the cent (1, 5) could round
+  it. In both cases a rounded draft no longer totals the approved amount, so
+  the draft's total check refuses it `posted_total_mismatch` and deletes the
+  draft. That check sees the total only: fils roundings on two lines that
+  cancel in the sum post at the right total with each line's coding off by
+  under the precision (`docs/followups.md`).
 
 ---
 
@@ -2249,6 +2271,60 @@ before any adapter). What the user does: set the invoice's currency, then send
 again. Tests: `tests/test_erp_export_blocking_exceptions.py` (each door ×
 blank / whitespace / malformed, a normalisable code still books, `_call_erp`,
 the payload).
+
+### An amount finer than the ERP stores refuses the push
+
+Every adapter states `bill_amount_places` (`ErpAdapter`): the most decimal
+places its bill API stores on a line amount and a total, from the vendor's own
+API reference, or `None` when that reference shows it keeps the currency's own
+places (decisions §837, §844). Each `post_invoice` calls
+`amount_precision_refusal` (`erp_adapters/amount_precision.py`) before its
+first network call: if the header amount, subtotal, tax, discount, shipping,
+any line's total or tax, or any allocated bill line's gross, tax or net is
+finer than those places, the push is refused `line_amount_precision`
+(`not_posted`), never rounded. A line's unit price is not checked; the line
+amount it yields is.
+
+| Adapter | Places | Basis (cited beside the attribute) |
+|---|---|---|
+| Business Central | the currency's, then the company's | `_bc_invoice_lines` refuses a line past the ISO exponent; before the draft, a bill with an amount finer than the cent is held to the company's own Amount Rounding Precision for a currency BC lists; an unlisted one (usually the local currency) and a coarser precision are left to the draft's total check (§ 1 below, decisions §851) |
+| NetSuite | 2 | currency precision is 0 or 2 only |
+| Sage Intacct | 2 | `txnAmount` is `decimal-precision-2`; the XML API rounds past 2 |
+| QuickBooks Online, Xero, Sage Accounting, Sage Accounting (ZA), SYSPRO, Merge.dev, Blackbaud FE NXT | 2 | reference silent on a third place: fail closed |
+| mock | the currency's | books what it is sent |
+
+The limit is the currency's own places narrowed by the adapter's (`min`), so
+the refusal meets two cases: a three-decimal currency (KWD, BHD, OMR, JOD,
+TND, ...) with a non-zero third place, where 115.000 KWD posts and 115.005 KWD
+is refused everywhere but Business Central; and a zero-decimal currency
+entered with cents, which §823 admits, where 115.50 JPY is refused by every
+adapter rather than rounded to 116 inside the ERP. Widening an adapter to 3 needs its vendor's reference to
+say so, cited beside the attribute; `tests/test_erp_amount_precision.py` pins
+each value.
+
+**The write-backs run the same check (decisions §848).** Every adapter method
+that sends money after the bill, `post_payment` (QuickBooks Online, Xero,
+NetSuite) and `post_discount_credit` (QuickBooks Online, Xero), calls
+`writeback_precision_refusal` on its amount, on the same places, **after its
+lookup for our own earlier write and before anything is created**. The order
+matters: the write-back is idempotent on the payment id, and a write left
+unconfirmed (perhaps before this check existed, booked by the ERP at the cent)
+is resumed by asking the adapter again. That resume must find our payment and
+answer "already in the ERP"; a refusal there would drop the write's record
+while the ERP holds the payment, and a later pass could pay the bill twice. A
+fresh fils payment (115.005 KWD) or a JPY amount with cents is refused
+`line_amount_precision` (`not_posted`): the write-back records
+`payment.erp_post_failed` (or `payment.erp_discount_credit_failed`, with the
+bill's open balance flagged for the bookkeeper) and an `erp_reconciliation`
+exception and drops its reservation, so the sweep has nothing to resend. A
+discount credit of ours already in the ERP (found by its marker, or recorded
+as `credit_id`) is applied as it stands, not refused. Business Central, Sage,
+SYSPRO, Merge.dev and Blackbaud take no write-back.
+`test_every_registered_adapter_write_back_is_pinned_here` fails on any
+registered adapter that overrides a write-back without being listed, and
+`test_each_write_back_checks_after_its_own_lookup_and_before_any_create` holds
+each listed one to that order; each adapter's own test module drives both the
+resumed and the fresh case against its fake ERP.
 
 ## GL accounts and vendors are linked by the ERP's unique key
 
@@ -4455,6 +4531,15 @@ made while posting a bill stop at 10 pages.
   `company_subscription_inactive`, `bill_refused`, plus the shared line codes
   `line_amount_missing` / `amount_mismatch` / `tax_not_itemised` from
   `bill_lines`.
+- **Amounts go on the cent, or not at all (decisions §837, §844).** The inclusive
+  VAT split and the VAT tolerance are stated in cents, and nothing establishes
+  that Sage stores a third decimal place (`bill_amount_places = 2`, the shared
+  check of [An amount finer than the ERP stores refuses the push](#an-amount-finer-than-the-erp-stores-refuses-the-push)). An invoice whose amount, tax or any
+  line is finer than the cent is refused `line_amount_precision` before any
+  call (`not_posted`), never rounded here or by Sage. Every currency but the
+  three-decimal ones (KWD, BHD, OMR, …) is stored on the cent already, so
+  this can only meet a company whose `company_currency` is one of those; an
+  amount on the cent in such a currency posts as any other.
 - **Sandbox host.** Sage issues the first API key against a separate
   "Resellers (Sandbox)" environment. Its host is not published, so `base_url`
   is not widened to it (it would be handed the key and the password); point

@@ -47,6 +47,7 @@ from app.services.payment_controls import (
     cfo_approval_decision,
 )
 from app.tenant import apply_entity_scope
+from app.utils.minor_units import quantize_money
 
 logger = logging.getLogger(__name__)
 
@@ -1586,6 +1587,12 @@ async def create_payment_run_for_invoices(
             org.id,
             reporting_currency,
         )
+
+    # Round the total once here, on the run's one currency, so the audit row
+    # and the response state the figure the column holds; the flush hook
+    # re-rounds it only as a backstop (decisions §846).
+    if len(currencies) == 1:
+        total = quantize_money(total, next(iter(currencies)))
 
     run = PaymentRun(
         organization_id=org_id,

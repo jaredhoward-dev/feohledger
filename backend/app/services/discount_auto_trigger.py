@@ -78,7 +78,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import any_, literal, select, true
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
@@ -101,7 +102,8 @@ from app.services.discount_offers import (
     tier_deadline,
 )
 from app.services.discount_roi import compute_roi, days_between
-from app.services.payment_schedules import latest_schedule
+from app.services.open_ap_due import effective_due_of
+from app.services.payment_schedules import current_schedule_of_row
 from app.services.sweep_health import SWEEP_DISCOUNT_AUTO_TRIGGER, run_sweep_loop
 from app.utils.dates import utc_today
 
@@ -166,6 +168,14 @@ def _tier_deadline(offer: DiscountOffer, tier: dict, ref_today: date) -> date:
     return tier_deadline(offer, tier, fallback_reference=ref_today)
 
 
+def _invoice_ids_param(invoice_ids: set[uuid.UUID]):
+    """The offers' invoice ids as ONE array parameter (``= ANY(:ids)``), not an
+    expanding ``IN``: an optimizer run reads every open offer, and a bind per
+    invoice grows towards asyncpg's 32 767-parameter ceiling (decisions §841,
+    §845)."""
+    return any_(literal(sorted(invoice_ids), ARRAY(UUID(as_uuid=True))))
+
+
 async def _resolve_due_date(db: AsyncSession, offer: DiscountOffer) -> date | None:
     """Net due date for an invoice-scoped offer — ``PaymentSchedule.due_date``
     (the authoritative payment due date) falling back to ``Invoice.due_date``.
@@ -177,15 +187,42 @@ async def _resolve_due_date(db: AsyncSession, offer: DiscountOffer) -> date | No
     **unknown**. Callers must propagate that as ``None`` rather than
     substituting ``pay_by``: that reads as zero days accelerated, which is a
     measurement, not an absence.
+
+    The single-offer form of :func:`offer_due_dates`, which it delegates to, so
+    the sweep and an optimizer run read one rule.
     """
-    if offer.invoice_id is None:
-        return None
-    schedule = await latest_schedule(db, offer.invoice_id)
-    if schedule is not None and schedule.due_date is not None:
-        return schedule.due_date
-    return (
-        await db.execute(select(Invoice.due_date).where(Invoice.id == offer.invoice_id))
-    ).scalar_one_or_none()
+    return (await offer_due_dates(db, [offer])).get(offer.id)
+
+
+async def offer_due_dates(
+    db: AsyncSession, offers: list[DiscountOffer]
+) -> dict[uuid.UUID, date | None]:
+    """:func:`_resolve_due_date` for many offers in one query — what an
+    optimizer run reads (``discount_opportunities.OfferInvoiceFacts``), so it
+    costs one due-date read, not one per offer (decisions §845).
+
+    The invoice's current schedule (``payment_schedules.current_schedule_of_row``,
+    the row ``latest_schedule`` returns) by its due date, else the invoice's own
+    (``open_ap_due.effective_due_of``, the one effective-due rule). ``None`` for
+    an offer with no invoice, or whose invoice is gone."""
+    invoice_ids = {o.invoice_id for o in offers if o.invoice_id is not None}
+    due_by_invoice: dict = {}
+    if invoice_ids:
+        schedule = current_schedule_of_row()
+        due_by_invoice = dict(
+            (
+                await db.execute(
+                    select(Invoice.id, effective_due_of(schedule.due_date))
+                    .select_from(Invoice)
+                    .outerjoin(schedule, true())
+                    .where(Invoice.id == _invoice_ids_param(invoice_ids))
+                )
+            ).all()
+        )
+    return {
+        offer.id: due_by_invoice.get(offer.invoice_id) if offer.invoice_id is not None else None
+        for offer in offers
+    }
 
 
 async def settled_invoice_status(db: AsyncSession, offer: DiscountOffer) -> str | None:
@@ -205,16 +242,19 @@ async def settled_invoice_statuses(
     db: AsyncSession, offers: list[DiscountOffer]
 ) -> dict[uuid.UUID, str | None]:
     """:func:`settled_invoice_status` for many offers in one query — what the
-    offer list's accept verdicts read (``api/discounts.accept_refusal``), so a
-    page of offers costs one invoice read, not one per row. The single-offer
-    form delegates here, so there is one rule."""
+    offer list's accept verdicts read (``api/discounts.accept_refusal``) and an
+    optimizer run reads (``discount_opportunities.OfferInvoiceFacts``), so a
+    page of offers or a run costs one invoice read, not one per row. The
+    single-offer form delegates here, so there is one rule."""
     invoice_ids = {o.invoice_id for o in offers if o.invoice_id is not None}
     statuses: dict = {}
     if invoice_ids:
         statuses = dict(
             (
                 await db.execute(
-                    select(Invoice.id, Invoice.status).where(Invoice.id.in_(invoice_ids))
+                    select(Invoice.id, Invoice.status).where(
+                        Invoice.id == _invoice_ids_param(invoice_ids)
+                    )
                 )
             ).all()
         )

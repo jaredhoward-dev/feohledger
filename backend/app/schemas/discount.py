@@ -82,8 +82,11 @@ class DiscountOfferCreate(BaseModel):
     vendor_id: UUID | None = None
     source: OfferSource = OfferSource.supplier
     tiers: list[DiscountTier] = Field(..., min_length=1)
-    # Digits match `discount_offers.base_amount` Numeric(18, 3).
-    base_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    # Up to three places at the field. The body's currency is optional and an
+    # invoice-scoped offer takes its invoice's, so the handler holds the base
+    # to the currency it resolves (`api/discounts.create_offer`, decisions
+    # §655, §836): a KWD base keeps its fils, a USD third place is a 422.
+    base_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     currency: OptionalCurrencyCode = None
     valid_from: date | None = None
     valid_until: date | None = None

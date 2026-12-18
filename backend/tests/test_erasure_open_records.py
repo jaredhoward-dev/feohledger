@@ -56,7 +56,7 @@ from app.models.quality_inspection import QualityInspection
 from app.models.user import Role, User
 from app.models.vendor import Vendor
 from app.models.vendor_change_request import VendorChangeRequest
-from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance
+from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.services import segregation_holds
 from app.services.approval_chain import APPROVAL_SEGREGATION
 from app.utils.passwords import pwd_context
@@ -944,7 +944,7 @@ async def _onboarded_flagged_vendor(realdb, uid) -> None:
 
 KINDS = [
     (_receipt, "open_receiving"),
-    (_inspection, "open_receiving"),
+    (_inspection, "open_quality_inspections"),
     (_raised_flag, "open_exceptions"),
     (_cleared_hold, "open_invoices"),
     (_approved_by, "open_invoices"),
@@ -953,7 +953,7 @@ KINDS = [
     (_assigned, "open_approvals"),
     (_payment_run, "open_payment_runs"),
     (_expense_report, "open_expenses"),
-    (_preapproval, "open_expenses"),
+    (_preapproval, "open_expense_preapprovals"),
     (_requisition, "open_requisitions"),
     (_edited_requisition, "open_requisitions"),
     (_bank_change, "open_vendor_changes"),
@@ -1071,6 +1071,17 @@ async def test_a_line_someone_else_keyed_on_a_submitted_report_holds_its_author(
         )
         await s.commit()
     assert await _holds(realdb, uid) == {"open_expenses": 1}
+
+
+async def test_a_report_and_a_preapproval_hold_as_a_kind_each(realdb, pat):
+    """One count per table, so each links to a list of its own (decisions
+    §835): a submitted report and a pending pre-approval request are never
+    summed under one kind."""
+    uid = pat["user_id"]
+    await _expense_report(realdb, uid)
+    await _preapproval(realdb, uid)
+    await _preapproval(realdb, uid)
+    assert await _holds(realdb, uid) == {"open_expenses": 1, "open_expense_preapprovals": 2}
 
 
 # ---------------------------------------------------------------------------
@@ -1353,12 +1364,13 @@ async def test_goods_received_before_their_invoice_arrives_hold_the_recorder(rea
         number, po_id = po.po_number, po.id
     # The live receipt and the inspection on the open order; not the cancelled
     # receipt, and not the one on an order that is closed.
-    assert await _holds(realdb, uid) == {"open_receiving": 2}
+    held = {"open_receiving": 1, "open_quality_inspections": 1}
+    assert await _holds(realdb, uid) == held
     assert (await _admin_erase(realdb, pat["email"])).status_code == 409
 
-    # The invoice arrives: the order is now counted once, with its invoice.
+    # The invoice arrives: the same two records, now reached through it.
     invoice_id = await _billed_against(realdb, number)
-    assert await _holds(realdb, uid) == {"open_receiving": 1}
+    assert await _holds(realdb, uid) == held
     # Paid, and the order closed: nothing more can be billed against it.
     await _set_status(realdb, invoice_id, InvoiceStatus.paid)
     async with realdb.sessionmaker("a")() as s:
@@ -1394,9 +1406,51 @@ async def test_a_payment_run_holds_its_creator_until_it_is_finished(realdb, pat,
     assert await _holds(realdb, uid) == {}
 
 
+async def test_an_open_approval_step_holds_as_a_kind_of_its_own(realdb, pat):
+    """A step assigned to the person and not yet completed would be stranded.
+    It is counted apart from the invoices waiting on them (decisions §835):
+    steps have no list, invoices do. Completing the step ends the hold."""
+    uid = pat["user_id"]
+    invoice_id = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    async with realdb.sessionmaker("a")() as s:
+        definition = WorkflowDefinition(
+            name=f"step-{uuid.uuid4().hex[:6]}",
+            steps_config={"steps": []},
+            is_active=False,
+            organization_id=realdb.info("a").org_id,
+        )
+        s.add(definition)
+        await s.flush()
+        instance = WorkflowInstance(
+            definition_id=definition.id,
+            invoice_id=invoice_id,
+            steps_config_snapshot={"steps": []},
+        )
+        s.add(instance)
+        await s.flush()
+        step = WorkflowStep(
+            instance_id=instance.id, step_number=1, step_type="approval", assigned_to=uid
+        )
+        s.add(step)
+        await s.commit()
+        step_id = step.id
+    assert await _holds(realdb, uid) == {"open_approval_steps": 1}
+    await _assigned(realdb, uid)
+    assert await _holds(realdb, uid) == {"open_approvals": 1, "open_approval_steps": 1}
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            update(WorkflowStep)
+            .where(WorkflowStep.id == step_id)
+            .values(completed_at=datetime.now(UTC))
+        )
+        await s.commit()
+    assert await _holds(realdb, uid) == {"open_approvals": 1}
+
+
 async def test_a_working_portal_login_holds_whoever_provisioned_it(realdb, pat):
     """Every bank change the login stages carries its provisioner as the one
-    who may not approve it. Switching the login off ends the hold."""
+    who may not approve it. Switching the login off ends the hold. A kind of
+    its own, apart from the sanctions reviews (decisions §835)."""
     from app.models.vendor_user import VendorUser
 
     uid = pat["user_id"]
@@ -1416,7 +1470,17 @@ async def test_a_working_portal_login_holds_whoever_provisioned_it(realdb, pat):
         s.add(login)
         await s.commit()
         login_id = login.id
-    assert await _holds(realdb, uid) == {"open_vendor_reviews": 1}
+    assert await _holds(realdb, uid) == {"open_portal_logins": 1}
+    await _onboarded_flagged_vendor(realdb, uid)
+    assert await _holds(realdb, uid) == {"open_vendor_reviews": 1, "open_portal_logins": 1}
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            update(Vendor)
+            .where(Vendor.onboarded_by_user_id == uid)
+            .values(screening_status="clear")
+        )
+        await s.commit()
+    assert await _holds(realdb, uid) == {"open_portal_logins": 1}
     async with realdb.sessionmaker("a")() as s:
         await s.execute(update(VendorUser).where(VendorUser.id == login_id).values(is_active=False))
         await s.commit()

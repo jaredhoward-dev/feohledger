@@ -224,6 +224,7 @@ describe('codedRefusalText', () => {
 		['credit_memo_entity_mismatch', 'refusal.creditMemoEntityMismatch'],
 		['credit_memo_currency_mismatch', 'refusal.creditMemoCurrencyMismatch'],
 		['discount_offer_invoice_currency_unknown', 'refusal.discountOfferInvoiceCurrencyUnknown'],
+		['invoice_currency_has_payments', 'refusal.invoiceCurrencyHasPayments'],
 		['discount_offer_invoice_currency_mismatch', 'refusal.discountOfferInvoiceCurrencyMismatch'],
 		['discount_offer_vendor_currency_required', 'refusal.discountOfferVendorCurrencyRequired'],
 		['discount_bulk_no_open_invoices', 'refusal.discountBulkNoOpenInvoices'],
@@ -2229,7 +2230,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
-	it('links the kinds a list can show to that list, filtered to the person (decisions §819, §820, §827)', () => {
+	it('links the kinds a list can show to that list, filtered to the person (decisions §819, §820, §827, §835, §843, §847)', () => {
 		const uid = '7d4c2e1a-0000-4000-8000-000000000001';
 		const every = Object.fromEntries(OPEN_RECORD_KINDS.map((kind, i) => [kind, i + 1]));
 		for (const [locale, messages] of LOCALES) {
@@ -2237,21 +2238,35 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			const links = openRecordLinks(every, uid, t);
 			expect(links.map((l) => l.kind), locale).toEqual([
 				'open_invoices',
+				'open_receiving',
+				'open_quality_inspections',
 				'open_exceptions',
+				'open_approvals',
 				'workflow_approver',
 				'open_payment_runs',
+				'open_expenses',
+				'open_expense_preapprovals',
 				'open_requisitions',
 				'open_vendor_changes',
+				'open_vendor_reviews',
+				'open_portal_logins',
 				'recurring_templates',
 				'open_intake_requests'
 			]);
 			expect(links.map((l) => l.href)).toEqual([
 				`/invoices?held_by=${uid}`,
+				`/goods-receipts?held_by=${uid}`,
+				`/goods-receipts?tab=inspections&held_by=${uid}`,
 				`/exceptions?status=all&held_by=${uid}`,
+				`/invoices?waiting_on=${uid}`,
 				`/workflows?held_by=${uid}`,
 				`/payments?tab=runs&held_by=${uid}`,
+				`/expenses?tab=reports&held_by=${uid}`,
+				`/expenses?tab=preapprovals&held_by=${uid}`,
 				`/requisitions?held_by=${uid}`,
 				`/vendors/change-requests?held_by=${uid}`,
+				`/vendors/screening?held_by=${uid}`,
+				`/vendors/portal-logins?held_by=${uid}`,
 				`/recurring?held_by=${uid}`,
 				`/intake?held_by=${uid}`
 			]);
@@ -2262,7 +2277,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 		const t = translator(LOCALES[0][1] as Record<string, string>, LOCALES[0][0]);
 		// No count of a linkable kind, or no person to filter on: no link.
-		expect(openRecordLinks({ open_expenses: 2 }, uid, t)).toEqual([]);
+		expect(openRecordLinks({ open_approval_steps: 2 }, uid, t)).toEqual([]);
 		expect(openRecordLinks({ open_invoices: 0 }, uid, t)).toEqual([]);
 		expect(openRecordLinks(every, '', t)).toEqual([]);
 	});

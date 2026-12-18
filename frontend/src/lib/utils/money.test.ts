@@ -6,10 +6,13 @@ import {
 	formatMoney,
 	isNegativeAmount,
 	isPositiveAmount,
+	moneyInputPlaces,
+	moneyInputStep,
 	moneyInputText,
 	parseMoneyForLayout,
 	scaleMoney,
 	sumMoney,
+	THREE_DECIMAL_CURRENCIES,
 	sumMoneyExact
 } from './money';
 import { getActiveFormatLocale, setActiveFormatLocale } from '#lib/i18n/formatLocale.ts';
@@ -411,6 +414,56 @@ describe('currencyMinorUnits', () => {
 		expect(currencyMinorUnits(null)).toBe(2);
 		expect(currencyMinorUnits('')).toBe(2);
 		expect(currencyMinorUnits('dollars')).toBe(2);
+	});
+});
+
+// decisions §838: what a money input may carry is what the server accepts
+// (`minor_units.input_places`), not what `Intl` displays.
+describe('moneyInputPlaces / moneyInputStep', () => {
+	it('gives a three-decimal currency its third place', () => {
+		for (const code of ['KWD', 'BHD', 'OMR', 'JOD', 'TND', 'LYD', 'IQD']) {
+			expect(moneyInputPlaces(code), code).toBe(3);
+			expect(moneyInputStep(code), code).toBe('0.001');
+		}
+		expect(moneyInputStep(' kwd ')).toBe('0.001');
+	});
+
+	it('keeps two places for every other currency, the zero-decimal ones included', () => {
+		// The server takes 100.50 JPY as it always has (`input_places` is 2), so
+		// the field must not start refusing it.
+		for (const code of ['USD', 'EUR', 'GBP', 'ZAR', 'JPY', 'KRW']) {
+			expect(moneyInputPlaces(code), code).toBe(2);
+			expect(moneyInputStep(code), code).toBe('0.01');
+		}
+	});
+
+	it('is two places with no usable code', () => {
+		for (const code of [null, undefined, '', 'dinar', 'KW']) {
+			expect(moneyInputPlaces(code)).toBe(2);
+			expect(moneyInputStep(code)).toBe('0.01');
+		}
+	});
+
+	it('does not follow Intl where CLDR and the ledger disagree', () => {
+		// CLDR gives the Iraqi dinar no display digits; the columns store fils.
+		expect(moneyInputPlaces('IQD')).toBe(3);
+	});
+
+	it('holds exactly the backend\'s three-decimal set', async () => {
+		// The drift guard: read the backend's exponent table and compare. A
+		// currency added there without its row here would be refused its
+		// third place by the browser alone.
+		const { readFileSync } = await import('node:fs');
+		const source = readFileSync(
+			new URL('../../../../backend/app/utils/minor_units.py', import.meta.url),
+			'utf8'
+		);
+		const table = /_MINOR_UNIT_EXPONENTS[^=]*=\s*\{([\s\S]*?)\n\}/.exec(source);
+		expect(table, 'the exponent table in minor_units.py').not.toBeNull();
+		const rows = [...table![1].matchAll(/"([A-Z]{3})":\s*(\d+)/g)];
+		expect(rows.length).toBeGreaterThan(10);
+		const backend = rows.filter(([, , exp]) => Number(exp) >= 3).map(([, code]) => code);
+		expect(backend.sort()).toEqual([...THREE_DECIMAL_CURRENCIES].sort());
 	});
 });
 

@@ -751,6 +751,11 @@ class SysproAdapter(ErpAdapter):
     """Direct integration with a customer-hosted SYSPRO 8 e.net REST endpoint."""
 
     erp_type = "syspro"
+    #: Fail closed at 2 (decisions §844): no public SYSPRO reference was found
+    #: that states how many places an AP invoice amount keeps for a
+    #: three-decimal currency (a search for its AP invoice posting business
+    #: object returned none).
+    bill_amount_places = 2
     # Nothing to revoke (decisions §407): the stored operator login is the
     # access, and e.net's Logoff ends a session (every operation already sends
     # it), never the operator. The customer ends it in Operator Maintenance.
@@ -1001,6 +1006,8 @@ class SysproAdapter(ErpAdapter):
         lines = bill_lines(payload)
         if isinstance(lines, str):
             return erp_preflight_refusal(PROVIDER, lines)
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         base = await self._rest_base()
         try:

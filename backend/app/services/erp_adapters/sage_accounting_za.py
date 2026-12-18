@@ -198,7 +198,12 @@ _LOOKUP_MAX_PAGES = 10
 _PAGE_SIZE = 100
 _MAX_PAGES = 10
 
+#: The grid this adapter books on: the VAT split (:func:`split_inclusive`) and
+#: the VAT tolerance are stated in cents. An amount finer than it is refused
+#: before any call by the shared check (``bill_amount_places``, decisions
+#: §837, §844).
 _CENT = Decimal("0.01")
+
 
 # The API key rides in every URL's query string.
 redact_query_strings_containing("apikey=")
@@ -345,6 +350,9 @@ class SageAccountingZaAdapter(ErpAdapter):
     """Direct integration with Sage Business Cloud Accounting (South Africa)."""
 
     erp_type = "sage_accounting_za"
+    #: 2: the VAT split and tolerance work in cents, and nothing in Sage's
+    #: reference shows it stores a third place (decisions §837, §844).
+    bill_amount_places = 2
     #: The push's idempotency lookup is offered on its own
     #: (:meth:`find_posted_bill`, decisions §576). Its key is our correlation
     #: id in ``Reference``, unique to one invoice, so it is not shared.
@@ -706,6 +714,10 @@ class SageAccountingZaAdapter(ErpAdapter):
             return erp_preflight_refusal(PROVIDER, ACCOUNT_NOT_LINKED)
         if (payload.currency or "").upper() != self._company_currency():
             return erp_preflight_refusal(PROVIDER, CURRENCY_NOT_SUPPORTED)
+        # A fils amount (a three-decimal company currency) has no exact form on
+        # the cent grid the split below works on: refused, never rounded.
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         base = await self._base()
         account_ids = list(dict.fromkeys(a for a, _, _ in account_lines if a is not None))

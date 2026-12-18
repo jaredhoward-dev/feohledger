@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import { api } from '#lib/api.ts';
 	import { appendUnique } from '#lib/utils/pagination.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
@@ -425,7 +426,10 @@
 		return (query) =>
 			listInvoicesEligibleForNewMemo(
 				vendorId,
-				creditAmountParam(untrack(() => formAmount)),
+				creditAmountParam(
+					untrack(() => formAmount),
+					untrack(() => formCurrency)
+				),
 				query
 			);
 	});
@@ -482,6 +486,12 @@
 		linkedInvoice
 			? linkedInvoice.currency?.trim().toUpperCase() || orgCurrency.currency
 			: null
+	);
+	// The currency the amount field is in: the linked invoice's on a linked
+	// create, else the form's own. `MoneyInput` (step and min) and the eligible-invoice
+	// filter both take their decimal places from it (decisions §838).
+	const amountCurrency = $derived(
+		linkedInvoice && formMode === 'create' ? linkedCurrency : formCurrency
 	);
 
 	async function handleCreate() {
@@ -811,7 +821,7 @@
 		/>
 		<label>
 			<span>{m('creditMemos.createModal.amount')} <em class="required">*</em></span>
-			<input type="number" min="0.01" step="0.01" bind:value={formAmount} required />
+			<MoneyInput minStep currency={amountCurrency} bind:value={formAmount} required />
 		</label>
 		{#if formMode === 'create'}
 			<!-- Optional: empty means "don't apply yet". Disabled until a vendor is

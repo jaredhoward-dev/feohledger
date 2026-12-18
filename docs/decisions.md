@@ -45469,3 +45469,1390 @@ an organization's default policy expires it within 366 days. Keeping the
 **Not yet proven:** that a live Dependabot pip bump is synced and its CI and
 `lint title` run with no approval. #887 is not Dependabot's, so its own run
 exercises neither the push path nor the secret store.
+
+## 835. A refused removal links its expense reports, pre-approval requests, sanctions reviews and waiting invoices; three mixed kinds split (#614; follows §819, §820 and §827)
+
+**Context.** §819, §820 and §827 linked eight kinds of a refused delete or
+erasure to their lists and left four stated by count, because each mixed two
+kinds of row or had no list. `open_expenses` counted submitted expense reports
+(`expense_reports`) and pending pre-approval requests (`expense_preapprovals`)
+under one number. `open_vendor_reviews` counted flagged vendors (`vendors`: a
+sanctions screen awaiting adjudication, or a block whose match the person
+adjudicated) and working supplier-portal logins (`vendor_users`).
+`open_approvals` counted invoices waiting on the person (`invoices`: assigned
+to them, or a named approver seat) and open approval steps (`workflow_steps`).
+
+**Decision.** Each mixed kind splits into one kind per table, each counted by
+the pass that reads that table, and the four with a list take §819's shape:
+
+| kind | list | endpoints |
+|---|---|---|
+| `open_expenses` | `/expenses?tab=reports` | `GET /api/expense-reports` |
+| `open_expense_preapprovals` (new) | `/expenses?tab=preapprovals` | `GET /api/expense-preapprovals` |
+| `open_vendor_reviews` | `/vendors/screening` | `GET /api/vendors/screening/review-queue`, `GET /api/vendors/counts`; also `GET /api/vendors`, `/ids` |
+| `open_portal_logins` (new) | none: stated by count | none |
+| `open_approvals` | `/invoices?waiting_on=` | `GET /api/invoices`, `/counts`, `/ids` (`waiting_on`) |
+| `open_approval_steps` (new) | none: stated by count | none |
+
+`segregation_holds._expenses` becomes `_expense_reports` and
+`_expense_preapprovals`; `_vendor_reviews` keeps the flagged vendors and
+`_portal_logins` takes the logins. Each asks the same owner it asked before
+(`report_segregation_refusal`, `violates_segregation`, `segregation_actors`,
+`unblock_refusal`). The invoice pass keeps `open_approvals` (assignments and
+seats, already one count per invoice) and `_in_flight` counts its steps as
+`open_approval_steps`. The listable passes pass `record=` to the tally and
+join `LISTABLE_KINDS`; every endpoint narrows through `api/held_by.held_by_ids`
+and widens its entity scope through `held_by_entity_scope`; only `user.manage`
+may ask. Each page keeps the filter in the URL and shows it as a chip that
+clears it, and `codedRefusals.OPEN_RECORD_LISTS` gains the four rows.
+
+- **The old names keep the listable half.** `open_expenses` now means expense
+  reports, `open_vendor_reviews` sanctions reviews and `open_approvals`
+  waiting invoices, as §827 left `open_vendor_reviews` in place when the bank
+  changes left it. A deferred erasure stored before this change may hold
+  pre-approvals inside `open_expenses`, portal logins inside
+  `open_vendor_reviews` or steps inside `open_approvals`; its row reads under
+  the narrower label and its link opens the list as it is today, which is
+  read live. No count is lost, and the next attempt records the split.
+- **`/invoices` takes `waiting_on`, not a second meaning of `held_by`.**
+  `held_by` on that page is the `open_invoices` set (§819). The invoices
+  waiting on a person are another set from the same pass, so the list, its
+  counts and its select-all take `waiting_on=<user id>`, resolved for
+  `open_approvals` under the same `user.manage` rule and workspace-wide
+  scope; asked together, an invoice must be in both. `OPEN_RECORD_LISTS`
+  gains an optional `param` for the one page that needs it, and the page
+  shows a chip of its own (`waiting-on-filter`).
+- **One pass, two listable kinds.** `LISTABLE_KINDS` maps both
+  `open_invoices` and `open_approvals` to `_invoices`; `open_record_ids`
+  returns the rows that pass recorded for the kind asked.
+- **Approval steps stay stated.** A step has no list, and a step left open
+  on a settled invoice still holds (the delete always refused on it), so
+  folding steps into the invoice count would either drop those or list
+  invoices the count did not name.
+- **The screening cards narrow with the queue.** `/vendors/screening` draws
+  its three figures from `GET /api/vendors/counts`, not from the queue, so
+  that endpoint takes `held_by` too; the filter lives in
+  `_vendor_list_filters` (`only_ids`), so the vendor list, its select-all set
+  and its tallies cannot describe different sets. Every vendor the pass counts
+  is in the queue: both read `match` and `review`
+  (`sanctions_adjudication.ADJUDICABLE_SCREENING_STATUSES`).
+- **A report is listed for a line's author too.** The approval door refuses
+  whoever keyed a line of someone else's report, so the pass counts it and the
+  Reports tab lists it; an `employee_user_id` filter would have listed fewer
+  reports than were counted.
+- **The expenses filter belongs to the tab it was opened on.** `/expenses`
+  holds five tabs behind one URL; `held_by` rides only the Reports and
+  Pre-approvals tabs and a tab switch drops it, so a filter opened for one
+  list never narrows another unseen.
+- **Portal logins stay stated, with their own sentence and remedy.** They are
+  managed per vendor and have no workspace-wide list; a count labelled for
+  what it is ("working supplier-portal login they set up", cleared by
+  deactivating it or resetting its password) is more use than one folded into
+  "sanctions review".
+- **The segregation codes move with the rows.** In the guard test,
+  `expense_preapproval_segregation` and `expense_preapprovals.requester_user_id`
+  map to `open_expense_preapprovals`, and `vendor_users.provisioned_by_user_id`
+  to `open_portal_logins`.
+
+**Still not linked.** `open_receiving` (receipts and inspections),
+`open_portal_logins` and `open_approval_steps`: none has a workspace-wide
+list. Tracked in `docs/followups.md`.
+
+**Alternatives rejected.**
+
+- *Retire `open_expenses` and `open_vendor_reviews` for two new names each.*
+  Every stored deferral under the old name would become a kind no client
+  knows, and its count would drop off the admin's row; keeping the name loses
+  nothing and follows §827.
+- *A `held_by` on the screening queue alone.* The cards above it would keep
+  counting every flagged vendor in the workspace over a table showing two.
+- *One `/expenses?held_by=` link for both expense kinds.* The page has no
+  list that shows reports and pre-approval requests together; one link could
+  open only one of them and the count beside it would be the sum.
+- *`/invoices?held_by=` showing the union of `open_invoices` and
+  `open_approvals`.* The list would show more invoices than either count
+  named, which is the drift §819 was written to prevent.
+- *A `held_kind=` selector beside `held_by`.* Two parameters that only mean
+  something together, on every list, for the one page that has two kinds.
+
+Tests: `backend/tests/test_held_by_procurement_lists.py` (reports, incl. a
+line keyed on someone else's report, pre-approvals and flagged vendors: the
+list and its tallies are exactly the counted records, with and without a
+sibling entity selected; a decided one, another person's and another
+workspace's are not listed; 403 without `user.manage`; the screening queue,
+`/counts` and `/ids` narrow together and a portal login lists no vendor;
+`waiting_on` lists exactly the waiting invoices on the list, its counts and
+its select-all set, intersects with `held_by`, and is 403 without
+`user.manage`), `backend/tests/test_erasure_open_records.py` (a report and a
+pre-approval hold as a kind each; a portal login holds as
+`open_portal_logins` beside a sanctions review; an open step holds as
+`open_approval_steps` beside an assigned invoice),
+`backend/tests/test_segregation_holds_guard.py`,
+`frontend/src/lib/api/codedRefusals.test.ts` (the twelve links in all six
+locales; the links match `LISTABLE_KINDS`),
+`frontend/tests-e2e/admin/privacy.spec.ts` (the four links from a deferred
+erasure, followed, chip cleared; the portal-login and approval-step counts
+stated without a link), `frontend/tests-e2e/auth/account-privacy.spec.ts`
+(the narrowed sentence).
+
+## 836. The procurement, budget, discount, recurring and expense-policy bodies take their currency's minor units (closes the §823 request-schema follow-up)
+
+**Context.** §824 moved the invoice-adjacent request bodies off
+`decimal_places=2` and left seven for other work: catalog items, budgets,
+intake requests, requisition lines, discount offers, recurring templates and
+expense-policy thresholds. Every column behind them has been `Numeric(18, 3)`
+since migration 0183, and the flush hook already rounds each on its own
+currency (`models/money_grid`), so nothing but the request field stood between
+a KWD tenant and a fils list price, allocation or rent: the body answered 422
+for an amount the column stores exactly. A fils unit price could reach a
+requisition only through punch-out, and such a requisition could then not be
+edited, because the edit form re-sends every line.
+
+**Decision.**
+
+1. **Each of those fields takes up to three places at the field**
+   (`max_digits=16, decimal_places=3`: 13 integer digits, as before), and the
+   currency is judged by §824's two mechanisms, not a third:
+   - **a create body names its currency**, so its model validator judges
+     (`schemas/money.refuse_excess_places`): `CatalogItemCreate`,
+     `BudgetCreate`, `IntakeRequestCreate`, `RecurringTemplateCreate`,
+     `ExpensePolicyCreate`, and `RequisitionCreate` for its lines (a line
+     carries no code; the refusal names `line_items.N.unit_price`);
+   - **a PATCH is judged by its handler** against the code the record will
+     have after the edit, the body's `currency` else the stored one
+     (`api/refusals.refuse_places_after_edit`, built on
+     `refuse_places_beyond`): catalog item, budget, intake, recurring template,
+     expense policy; a requisition's lines by
+     `api/requisitions._refuse_places_beyond_requisition_currency`.
+   A two-decimal currency still refuses a third place, a zero-decimal one keeps
+   the two places `input_places` has always allowed it, and four places are
+   refused for every currency.
+2. **A re-code is a 422 door here too** (§824 point 2). A PATCH that changes
+   the code re-judges the figures it leaves alone: a KWD `12.345` budget,
+   catalog price, estimate, template amount or requisition line re-coded to
+   USD is refused naming the field; the same edit restating the figure goes
+   through. The flush hook stays the backstop for every other writer.
+3. **An expense policy with no `threshold_currency` is held to two places.**
+   Unset means "the organisation's reporting currency", resolved when an
+   expense is evaluated (`expense_policy.threshold_currency_for`), not when
+   the policy is written, and the reporting currency can change afterwards.
+   Two places are valid in every currency, so the fail-closed reading is that
+   a fils threshold must name its three-decimal `threshold_currency`.
+   Clearing the code (`threshold_currency: null`) under a stored fils
+   threshold is refused the same way a re-code to USD is. `per_diem_amount` is
+   judged by the code the `per_diem_currency` column takes on that write (the
+   caller's, else the threshold currency it is kept in step with, else `USD`),
+   because that is the column the flush hook rounds it on
+   (`money_grid.CURRENCY_COLUMN_OF`); `ExpensePolicyCreate.
+   effective_per_diem_currency` is the one statement of that rule, read by
+   the validator and the create handler. `mileage_rate` is a rate
+   (`Numeric(10, 4)`) and is unchanged.
+4. **A discount offer's base is judged by the check `create_offer` already
+   had** (§655): after the handler resolves the offer's currency (the
+   invoice's, the body's, or the one the vendor's open invoices share) it
+   refuses a base that is not on `quantize_money`'s grid. Only the field
+   widened. That check is stricter than `input_places` for a zero-decimal
+   currency (a fraction of a yen is refused), which is the existing behaviour
+   and is kept.
+
+No column changed and none needed to: all seven are `Money()`.
+
+**Rejected.**
+- *Resolving an unset `threshold_currency` to the reporting currency at write
+  time* (so a KWD-reporting workspace could leave the code unset and still
+  enter fils). The policy would then hold a figure valid only while the
+  reporting currency stays three-decimal; changing it to USD would leave
+  `25.125` to be compared as dollars with no door to refuse it, since the
+  setting lives on the control plane and the policy in the tenant. Stamping
+  the reporting currency onto the row instead would silently change what
+  "unset" means for that policy.
+- *A model validator on the PATCH bodies when they name a currency*, as the
+  invoice PATCH has. The handler check runs before any write and covers both
+  cases, so the validator would be a second statement of the same rule.
+- *Moving the discount base onto `refuse_places_beyond`* for a uniform error
+  shape. It would loosen the yen rule §655 set, and the base amount is what
+  the savings are computed from.
+- *Refusing a fraction of a yen on these bodies.* `input_places` allows a
+  zero-decimal currency two places so that nothing accepted before 0183 is
+  refused now (§823); these bodies follow the rule every other body has.
+
+**Not changed.** The cash-flow plan save body (`CashFlowPlanSaveRequest`) and
+the international-tax calculators still take two places (their columns are
+three); the platform billing bodies are USD by definition. Tracked in the
+§823 follow-up entry.
+
+**Tests.** `backend/tests/test_money_three_decimal_procurement_inputs.py`:
+each create body across KWD / BHD / OMR / JOD / TND and USD / EUR / JPY, the
+PATCH rule and the re-code door for each record, the policy's unset and
+cleared code, and four routes read back from the database (budget, recurring
+template, expense policy, vendor-scoped discount offer).
+`test_schema_decimal_bounds.py` needed no roster change: it already accepts a
+money field at two or three places and derives the rest.
+
+## 837. The discount tile, the cash-flow plan, the assistant tools and the CSV range check follow the currency's grid; Sage Accounting (ZA) refuses fils (closes the §825 fixed-cent quantizer follow-up but for the reporting rollup)
+
+**Context.** §825 moved the computed money figures onto
+`minor_units.input_step(currency)` and left five sites on the fixed cent: the
+discount-capture metrics (and the dashboard's per-row `round(numeric, 2)`),
+the assistant tools, the cash-flow plan and its plan-vs-actual buckets (they
+called the §825 cash-flow functions without a currency), the ERP payloads,
+and `numeric_bounds.MONEY_NUMERIC`, which csv_import still range-checked at
+`(15, 2)` although every money column has been `Numeric(18, 3)` since 0183.
+
+**Decision.**
+
+1. **Discount capture: the reporting leg moves, the face-value leg does not.**
+   `compute_discount_capture` and `discount_capture_from_grouped_rows` take
+   the reporting `currency` and quantize the three `*_amount_reporting`
+   totals on `input_step(currency)`; `dashboard_metrics.discount_capture`
+   rounds each row's reporting discount to
+   `input_places(s.reporting_currency)` places in SQL and passes that currency
+   to the reducer. The face-value `*_amount` totals sum invoices of every
+   currency and are denominated in none, so by §825 item 3 they keep the cent,
+   per row and in total.
+2. **The plan and the tools pass the reporting currency down.**
+   `cash_flow_plan.assemble_plan` takes `currency` (default `None`, the cent)
+   and hands it to `bucket_outflows` / `compute_cash_position`;
+   `propose_payment_plan`, `get_cashflow_forecast`, `get_cash_position`,
+   `run_payment_whatif` and `get_payment_forecast` resolve the org's reporting
+   currency once and pass it to the cash-flow functions and the plan;
+   `api/cash_flow._actual_outflows` buckets on the saved plan's own currency,
+   the grid its planned side was frozen on. `forecast.py`'s two totals and
+   `vendor_spend.py`'s per-vendor amount quantize on `input_step(currency)`,
+   and `vendor_spend` passes the currency to `compute_supplier_concentration`.
+3. **`numeric_bounds.MONEY_NUMERIC` is the column's own constant**
+   (`models/money_grid.MONEY_NUMERIC`, `(18, 3)`), and `STATEMENT_NUMERIC` is
+   `money_grid.STATEMENT_MONEY_NUMERIC`, so the bound cannot stay behind a
+   widening again. csv_import asks the new `fits_money`, which checks the
+   value at the column's three places **and** at the cent: the write rounds a
+   row half-up onto its currency's grid, the parser does not know the
+   currency, and `999999999999999.995` fits at three places but is `10**15`
+   at two. The accepted magnitude grows from 13 to 15 integer digits, which
+   is what the column and `csv-import.md` already stated.
+4. **ERP payloads.** The only fixed-cent quantizers under
+   `services/erp_adapters` were Sage Accounting (ZA)'s inclusive VAT split and
+   VAT tolerance. Nothing establishes that Sage stores a third decimal, so
+   the adapter now refuses an invoice whose amount, tax or any line is finer
+   than the cent with the existing `line_amount_precision` code, before any
+   call (`not_posted`), as Business Central already refuses an amount finer
+   than its currency and as §823 refuses a fils e-invoice. Every other
+   currency is stored on the cent, so a ZAR company sees no change. The other
+   adapters have no quantizer: Business Central refuses on the currency's
+   exponent, and the rest put the exact `Decimal` on the wire.
+5. Rounding modes are unchanged at every site (§825 item 4), and every new
+   `currency` argument defaults to `None`, the cent (§825 item 5). A two- or
+   zero-decimal figure is byte-identical to before.
+
+**Rejected.** Rounding the face-value discount per row on the invoice's own
+grid (a `CASE` on `THREE_DECIMAL_CURRENCIES`): the total it feeds is a
+mixed-currency sum on the cent, so the fils would be kept per row and cut at
+the total. Splitting Sage (ZA)'s VAT on `input_step(company_currency)`: it
+would put a three-place `Exclusive` on the wire of an API not shown to accept
+one. A new refusal code for Sage (ZA): `line_amount_precision` already says
+what happened, in six locales. Keeping `MONEY_NUMERIC` a literal `(18, 3)`:
+that is how it drifted. Checking csv_import at three places only: a value
+within half a cent of the limit would pass the parser and overflow at the
+flush, the failure the check exists to prevent.
+
+**Not done here** (follow-up): `currency_conversion`'s reporting rollups
+(`rollup_to_reporting_currency`, `rollup_from_grouped_rows`, the vendor
+rollups built on them and the per-row `reporting_amount_for_row`) quantize `total_reporting_amount` and each bucket with
+`quantize_money(value, None)`, the cent, so the dashboard's reporting totals
+and the per-vendor amounts `vendor_spend.py` receives arrive cent-rounded for
+a KWD reporting currency; the tool's own quantizer no longer cuts them, but
+there is nothing left to keep. Whether the ERPs that take the exact `Decimal`
+store a third decimal for a three-decimal currency has not been checked
+against each vendor's API.
+
+## 838. A money input takes its decimal places from the amount's currency (closes the §823 "inputs may still step at 0.01" follow-up)
+
+**Context.** §823–§826 made the columns, request bodies and computed figures
+exact to the fils, but the entry fields were never audited. On the web every
+money field was an `<input type="number" step="0.01">` with the step written
+as a literal, 34 of them across twelve modals and three routes, so the
+browser's own validity refused a dinar amount with fils before it was sent:
+a KWD invoice extracted at `12.345` opened in the invoice modal already
+invalid and could not be saved from the browser at all. The credit-memo
+page's eligible-invoice filter (`creditAmountParam`) withheld a three-place
+amount for every currency. On mobile the one amount field (the invoice edit
+sheet) had the opposite gap: it filtered to digits and points and accepted any
+number of decimals, leaving the server to refuse them. The web had no shared
+money-input component, and `currencyMinorUnits` reads `Intl`, whose CLDR data
+gives the Iraqi dinar no digits while the backend stores its fils.
+
+**Decision.**
+
+1. **One helper per platform mirrors `minor_units.input_places`.** Web:
+   `moneyInputPlaces(currency)` and `moneyInputStep(currency)` in
+   `frontend/src/lib/utils/money.ts` (3 / `0.001` for KWD, BHD, OMR, JOD, TND,
+   LYD, IQD; 2 / `0.01` for every other, a missing or unknown code and the
+   zero-decimal currencies included). Mobile: `moneyInputPlaces`,
+   `isMoneyInputText` and `MoneyInputFormatter` in
+   `mobile/lib/utils/money_input.dart`.
+2. **The three-decimal set is a client table pinned to the backend's.**
+   `money.test.ts` and `test/utils/money_input_test.dart` each read
+   `backend/app/utils/minor_units.py`, take the exponent-3 rows and compare.
+   A currency added to the backend table fails both suites until the clients
+   follow.
+3. **Every web money input reads its step from the helper**, with the currency
+   the amount is denominated in: the form's own currency field (invoice create
+   and edit, including the line unit price / tax / total and the subtotal, tax,
+   shipping and discount amounts; contract header and lines; expense; budget;
+   recurring template; intake; requisition unit price; catalog price; vendor
+   statement lines; credit memo, which takes the linked invoice's currency on a
+   linked create), the contract's stored currency for renew and create-PO, the
+   policy's `threshold_currency` or else the reporting currency, and
+   `orgCurrency.currency` for the reporting-currency thresholds (approval
+   matrix, workflow approval step, expense pre-approval). `creditAmountParam`
+   takes the memo's currency and withholds only what create would refuse.
+   `src/lib/moneyInputStep.test.ts` fails on a literal `step="0.01"` in any
+   `.svelte` file outside an exact-count list of non-money fields.
+4. **The mobile amount field is held to the currency's places as it is typed**
+   (`MoneyInputFormatter(currency: invoice.currency)`), and the Save validator
+   reads the same rule. An edit that shortens the text is always allowed, and
+   an amount left unchanged is not judged, so a row held with more places than
+   its currency can still be corrected or left alone.
+5. **A zero-decimal currency keeps two places on entry**, as the backend's
+   `input_places` does (§823): the server takes `100.50` JPY as it always has,
+   and a field stepping at 1 would mark an existing such amount invalid and
+   block the save.
+
+**Left at 0.01 / unbound, by design.** The advanced-search amount range on
+both platforms (a search across invoices of every currency: no one currency in
+scope). Fields that are not money keep their own steps: quantities, the tax
+rate and discount tier percents, mileage and the mileage rate, the
+auto-approve confidence slider. The platform-billing figures
+(`types/billing.ts`) are USD by contract.
+
+**Rejected.** *Reading the places from `Intl` / `intl`* (no table): CLDR's
+digit count is a display convention and disagrees with the ledger for IQD, so
+the browser would refuse fils the server accepts. *Stepping a yen field at 1*:
+see 5; it would refuse input the server accepts and existing rows hold.
+*A generated module (`gen:` / `check:` pair)* for seven codes: the two tests
+read the backend table directly, which is the same guarantee with no build
+step. *A `<MoneyInput>` component replacing all 34 inputs in this change*: the
+sites differ in binding (`bind:value` number vs. exact-string `oninput`),
+`min`, required, classes and labelling, so a component is a behavioural
+rewrite of every money form; the helper plus the source guard fixes the defect
+without it. The component remains worth doing and is recorded as a follow-up.
+*Refusing a third decimal with a new validation message on mobile*: the
+formatter needs no new string, and the existing "Enter a valid amount"
+sentence covers the Save-time check.
+
+**Not changed.** The request bodies behind these inputs moved in the same
+round (§836), so the input and the server agree for the procurement, budget,
+catalog, intake, discount and recurring forms. Two exceptions follow §836's
+rules: an expense policy with no named threshold currency is held to two
+places, so its inputs step at 0.01 until a code is typed, and the cash-flow
+plan save body and the international-tax calculators are still at two places
+(tracked in `followups.md`).
+
+## 839. An erased supplier-portal login is marked by `vendor_users.erased_at`, not by its address (closes the §829 portal follow-up)
+
+**Problem.** §829 moved employee accounts to `users.erased_at`, and left
+the portal login on the old rule: `privacy_erasure.vendor_user_is_erased`
+read the tombstone address (`erased+<id>@redacted.invalid`) and nothing
+else. Three readers went through it or repeated it: the AP-side reactivation
+(`409 portal_user_erased`), the `erased` flag on the portal-user list, and
+the erasure's own re-run check (`_redact_vendor_user`, and
+`erase_vendor_user`'s `was_tombstoned`). The one route that writes
+`vendor_users.email`, the portal invite, took any address. So a login
+invited at that shape and later deactivated could never be brought back,
+was shown as erased, and an erasure of it cleared neither its name nor its
+password, because the erasure read its own work as already done.
+
+**Decision.** The same two halves as §829:
+
+- *`vendor_users.erased_at`* (nullable, `timestamptz`, tenant, migration
+  `0187_vendor_users_erased_at`), set by `_redact_vendor_user` (the
+  `vendor_user` leg and the `vendor_contact` leg's portal users, both with
+  the erasure's own `now`) and written by nothing else, never cleared.
+  `vendor_user_is_erased` reads only the column, and `erase_vendor_user`'s
+  re-run count goes through it, so the reactivation, the list and the
+  re-run check all follow. The column is in no API response, schema, export
+  or client model: the list's existing `erased` boolean is derived from it.
+- *No path but the erasure writes a portal login on `redacted.invalid`*
+  (`utils/emails.is_reserved_erasure_address`): `PortalInviteRequest`
+  refuses it with the 422 and message an admin gets for an account
+  (`schemas/admin.RESERVED_ADDRESS_MESSAGE`). The invite is the only writer
+  of `vendor_users.email` outside the erasure; no route renames a portal
+  login. A supplier's proposed *contact* email (`PATCH /api/portal/company`,
+  which stages a `vendors.email` change and never touches a login) refuses
+  the domain too, as not an address (400, the existing message, the value
+  not echoed): the follow-up named it, and nobody has a mailbox there.
+
+**Backfill.** The migration sets `erased_at` where the address is the
+tombstone built from the row's **own id** and the login is switched off,
+to the row's `updated_at`, `now()` only where that is NULL. That is
+narrower than the old reader (any tombstone-shaped address) and narrower
+than 0185's `LIKE`, on purpose: the erasure has only ever written a row's
+own id, and an invite cannot produce it because the id is generated after
+the address is accepted, so the test separates the erasure's rows from a
+typed look-alike, which 0185 could not do for an address an IdP or admin
+chose. A tombstoned login cannot sign in, be reset or be reactivated, so
+the erasure is its last writer and `updated_at` is its time. The tenant's
+`data_subject_requests` rows were not used for the time: a login erased
+through its vendor's `vendor_contact` request has no row naming it. A
+look-alike row stays unmarked, which makes it reactivatable and erasable
+again; that is the fix, not a regression.
+
+**Rejected.** Refusing the domain on invite alone: rows from before the
+refusal keep the shape, and any later writer of `vendor_users.email` would
+have to remember the rule. The column alone: a live login holding the
+reserved shape still reads as erased to a person looking at the row.
+Backfilling on the shape as the old reader did: it would carry the defect
+into the column for good. Exposing `erased_at` on `PortalUserResponse`: the
+page needs only the boolean it already has. Refusing the reserved domain on
+every writer of `vendors.email` (AP edit, CSV import, ERP vendor sync):
+that column is a contact address, the `vendor_contact` erasure nulls it and
+never writes a tombstone there, and nothing reads it as an erasure mark.
+
+**Tests.** `test_migration_0187_vendor_users_erased_at.py` (chain and id
+length; column; backfill of four shapes; idempotent re-run; downgrade;
+control-plane no-op), `test_vendor_portal_user_password_reset.py` (the
+erasure stamps the column and a re-run does not move it; a deactivated
+login with the tombstone shape and no `erased_at` is listed as not erased,
+reactivates, and is still redacted by an erasure; the invite refuses three
+spellings of the domain), `test_privacy.py` (both erasure legs set the
+column through the API), `test_portal_self_service.py` (the contact-email
+refusal stages, applies and mails nothing).
+
+## 840. The reporting rollups round on the reporting currency's grid, and the plan save body and the tax calculators take their currency's minor units (closes the §837 reporting-rollup follow-up and the §836 request-schema follow-up)
+
+**Context.** §825 and §837 moved every computed money figure onto
+`minor_units.input_step(currency)` except `currency_conversion`'s reporting
+rollups: `rollup_from_grouped_rows`, the row-at-a-time
+`rollup_to_reporting_currency`, the vendor rollups built on them and the
+per-row resolvers quantized with `quantize_money(value, None)`, the cent. A
+KWD reporting total on the dashboard and in CFO analytics, and the per-vendor
+amount the assistant's `vendor_spend` tool receives, arrived on the cent. The
+same module cut three more restated figures to the cent: a same-currency
+`convert_amount` (the figure `expense_currency` locks for a KWD expense in a
+KWD workspace), the same-currency branch of `reporting_amount_at_locked_rate`
+(the amount the approval, payment and structuring thresholds compare), and
+`UnrealizedFXEntry.open_original_amount`. Separately, §836 left two request
+bodies at `decimal_places=2` over `Numeric(18, 3)` columns: the cash-flow plan
+save body and the international-tax calculators.
+
+The grouped reducer's docstring also rested its equality with the fold on
+"invoice money columns are 2dp", which stopped being true at migration 0183:
+the fold rounded each row to the cent before adding, the SQL adds exact rows
+and rounds the sum, so two unconverted KWD rows of `1.005` beside a USD
+reporting currency were `2.02` in the fold and `2.01` on the dashboard.
+
+**Decision.**
+
+1. **A figure the module restates or sums is on `input_step` of the currency
+   it is denominated in** (`currency_conversion._on_grid`, half-up as before).
+   In a rollup: each bucket's `reporting_amount` and `total_reporting_amount`
+   on the reporting currency's grid; each bucket's `original_amount` on that
+   bucket's own currency's (§825 item 2: the currency of the set it rounds);
+   the unknown-currency bucket on the cent, as an absent code always is.
+   `VendorSpendEntry.amount` is the rollup's total, so it follows.
+2. **A figure converted at a rate keeps `quantize_money`** (the reporting
+   currency's own exponent: whole yen, fils): `convert_amount` across
+   currencies, `materialize_reporting_amount`, the locked-rate product and
+   the unrealized mark-to-market. Only the no-rate branches moved. A
+   zero-decimal reporting currency therefore still totals at cents, because
+   its rows are stored and accepted at cents (§823 item 3); nothing in a two-
+   or zero-decimal book changes.
+3. **The fold and the grouped reducer round at the same two points.** The
+   rule behind `reporting_amount_for_row` is now `_resolve_row`, which returns
+   the unrounded figure and the currency it is in. The fold adds those exact
+   values, as Postgres does inside the `GROUP BY`, rounds each bucket once,
+   and totals the rounded buckets, which is what `rollup_from_grouped_rows`
+   has always done. They are equal for every input, a three-decimal row
+   beside a cent reporting currency included; the equality no longer depends
+   on the scale of the money columns.
+4. **The per-row resolvers.** `reporting_amount_for_row`: a locked or
+   same-currency figure on the reporting currency's grid; a face-value
+   fallback on the row's own (it is still that currency's amount, flagged
+   `unconverted`); an unknown currency on the cent.
+   `reporting_amount_at_locked_rate` and same-currency `convert_amount`
+   restate on the same rule, so a KWD `1000.005` reaches a KWD threshold as
+   `1000.005`, not `1000.01`.
+5. **The plan save body** (`CashFlowPlanSaveRequest.opening_balance`,
+   `min_balance_threshold`, `cash_budget`) takes three places at the field
+   (`max_digits=16, decimal_places=3`: 13 integer digits, as before) and is
+   judged by its handler, §836's mechanism for a body that names no currency:
+   `save_plan` calls `refusals.refuse_places_beyond` with the org's reporting
+   currency, the currency the plan is computed and stored in, before the
+   stale-plan guard. A USD plan with a third place is a 422 naming the field.
+6. **The tax calculators** (`VATRequest.net_amount`, `GSTRequest.net_amount`,
+   `WithholdingRequest.gross_amount`) take three places at the field. Each
+   body names its currency and already refuses, in its model validator, an
+   amount finer than `quantize_money`'s grid (§622), so only the field
+   widened, as §836 item 4 did for the discount base. That check is stricter
+   than `input_places` for the yen (no fraction), which is the existing
+   behaviour and is kept. The services already compute on `quantize_money`.
+
+A cent or zero-decimal reporting currency's rollup is byte-identical to
+before for a book in cent and zero-decimal currencies. One figure moves for a
+cent reporting currency: a three-decimal bucket's `original_amount` (and the
+unrealized-FX `open_original_amount`) now shows the fils the invoices carry
+instead of a cent-rounded sum of them.
+
+**Rejected.**
+- *`quantize_money(value, reporting_currency)` for the buckets and the total.*
+  It rounds a JPY reporting total to the whole yen while the rows it sums are
+  stored at cents, so every zero-decimal workspace's dashboard would move
+  (§825 item 1).
+- *The reporting currency's grid for `original_amount` too.* A KWD bucket
+  under a USD reporting currency would stay cut to the cent, and a USD bucket
+  under KWD would print a third place its currency does not have.
+- *Keeping the fold's per-row rounding and only changing the step.* The fold
+  and the SQL sum then still disagree whenever a row is finer than the grid
+  it is rounded on (a fils row at face value under a cent reporting
+  currency), which is the equality the dashboard's `GROUP BY` rests on.
+- *The finest grid in the book for a part-converted total.* The total is
+  labelled with the reporting currency and says how many rows it could not
+  convert; it is rounded as that currency (§825's rejected option, restated).
+- *A model validator on the plan save body.* It names no currency; resolving
+  the reporting currency needs the organisation, which the handler has.
+- *Moving the tax bodies onto `refuse_excess_places`.* It would let a
+  fraction of a yen through a calculator that then rounds the base, the
+  silent change §622 refused.
+
+**Not changed.** `CashFlowPlanReplay` (the enact routes' body) stays
+unbounded: it is only hashed into `plan_id`, never stored. The SQL builders
+(`invoice_reporting_amount_sql`, the `*_select` functions) never rounded and
+did not need to. Callers were not touched: every one passes the reporting
+currency already.
+
+**Tests.** `backend/tests/test_currency_conversion.py`: both rollup paths for
+a KWD book (printed scale, not only value), BHD / OMR / JOD / TND totals,
+USD / EUR / JPY printing as before, fils rows under a USD reporting currency
+folding as the grouped path does, the vendor rollup, each branch of the two
+row resolvers, same-currency `convert_amount`, the unrealized-FX original
+amount. `test_cash_flow_saved_plans.py`: the body's bounds, the 422 per field
+under USD with nothing stored, a KWD plan saved and read back to the fils.
+`test_intl_tax_vat.py`: the three bodies across the three-decimal currencies,
+the refusals (USD / EUR third place, a fraction of a yen, a fourth place, 14
+integer digits), and VAT on a dinar base to the fils.
+
+**Added in review.** Three sites the first pass left on the cent moved too.
+`expense_currency` re-rounded every line, bucket, report total and gate
+amount to a fixed cent after the lock had kept the fils, so a KWD expense of
+25.134 read as 25.13 against a 25.130 policy threshold; its one quantizer now
+takes the currency (`input_step`). The dashboard's
+`upcoming_total_amount_reporting` is put back on the reporting currency's
+grid, since a face-value fallback row now keeps its own fils. And the two
+rollup paths break ties on the currency code, so they agree on order when two
+buckets round to the same value.
+
+## 841. A list of discount offers proves its currencies in one grouped read (closes a §831 follow-up)
+
+**Context.** §831 flags a vendor-wide offer whose currency none of its vendor's
+open invoices is in (`currency_unproven`), computed at read time.
+`vendor_offer_currency_unproven` ran once per offer in
+`api/discounts._offer_responses` and in
+`discount_opportunities.build_opportunity`, so the offers page cost one query
+per row, and `POST /optimize`, the dashboard and the assistant's optimizer tool
+one per open offer.
+
+**Decision.**
+
+- **One grouped read.** `discount_opportunities.OfferCurrencyProof.load(db,
+  offers)` reads the distinct (vendor, invoice entity, currency) of the open
+  invoices of every vendor the vendor-wide offers name, in one statement, and
+  none at all when no offer needs proof. The vendor ids travel as a single
+  array parameter (`= ANY(:ids)`), not an expanding `IN`: the optimizer walks
+  every open offer, and a bind per vendor grows towards asyncpg's 32 767
+  ceiling.
+- **Entity scope is applied per offer, in memory, as `apply_entity_scope`
+  applies it in SQL.** The read keeps currencies per (vendor, entity); an offer
+  with an entity sees that entity's invoices only, an offer with none sees the
+  vendor's invoices in every entity. This is what
+  `vendor_open_currencies(db, vendor_id, entity_id)` returns for the same
+  offer.
+- **One rule, two fetches.** `offer_currency_unproven(offer, open_currencies)`
+  decides the flag (vendor-wide scope, then §831's
+  `currency_unproven_against`). The single read (`vendor_open_currencies`, what
+  `POST /offers` refuses on) and the grouped read both select from one "open
+  invoice" statement (`_open_invoice_currencies`, `OPEN_AP_STATUSES`) and both
+  answer through that rule.
+- **`build_opportunity` requires the proof.** `currency_proof` is a required
+  keyword, loaded once by each of its three callers. The detail, accept and
+  decline responses go through `_offer_responses` with a list of one, which is
+  the same grouped read over one vendor: one query, as before. `POST /offers`
+  is unchanged: it refuses on the single read and computes no flag.
+- **`vendor_offer_currency_unproven` is removed.** With every response on the
+  grouped path it had no caller left, and a per-offer helper that still worked
+  was the way back to the N+1.
+
+`tests/test_discount_offer_currency_proof.py` holds both reads to stated
+answers case by case (no open invoice, one currency, several, uncoded
+invoices, closed invoices only, each entity scope, an offer with no entity, an
+invoice-scoped offer), and pins the cost: the offers page issues the same
+number of statements for 2 rows as for 20, and the page, the optimizer and the
+dashboard each issue exactly one currency read. No migration.
+
+**Rejected.** An optional `currency_proof` on `build_opportunity` falling back
+to the per-offer read (a new caller that forgets it reintroduces the N+1 with
+no failing test); a grouped query keyed on each offer's (vendor, entity) pair
+(a tuple `IN` or a join against the offers needs a second shape for the
+entity-less offer, and so a second statement of the scope rule); a correlated
+`EXISTS` column on the offers query (the list and the three optimizer queries
+would each restate the predicate in SQL, apart from the Python rule the create
+refuses on); caching the vendor's currencies on the offer or the vendor row
+(§831 already rejected a stored value that goes stale as invoices open and
+close).
+
+## 842. The card settings panel takes the webhook signing secret and shows the per-tenant URL to register (closes the §830 card-panel follow-up)
+
+**Problem.** §830 gave card webhooks a per-tenant URL, and the credentials
+endpoint has sealed `cards.webhook_signing_secret` since §555 / §562, but
+Organization → Virtual cards asked a bring-your-own-key tenant only for the
+provider's API key / client secret. The signing secret could be set only by
+calling `PUT /api/organization/credentials/cards` by hand, and the URL was
+only in the docs. The payments panel did show its URL, built inline as the
+page origin with the workspace slug prepended to the host: on a workspace
+host that doubled the sub-domain (`acme.acme.…`), and on a platform host it
+named the web app, not the API the processor must call.
+
+**Decision.**
+
+- *One field for the one stored value.* `CardsPanel` gains a `SecretField`
+  bound to `cardsFields.webhookSigningSecret`, labelled by provider: "Webhook
+  signing secret (whsec_…)" for Lithic, "Partner key" for Nium. Write-only
+  like the panel's other secrets: empty on load, "a value is stored" from the
+  names-only status, blank keeps, the remove toggle clears. `saveCards` sends
+  it with the other card secrets to the existing credentials endpoint, after
+  the settings `PATCH`, so the server's Lithic `whsec_` check (§562) reads
+  the provider just chosen; the typed value is emptied after the save. No
+  backend change: the endpoint already accepts, seals and reports the path,
+  and the 422 `card_webhook_secret_format` is already localized.
+- *One builder and one view for the URL.* `tenantWebhookUrl(apiBase,
+  pageOrigin, family, slug, provider)` (`lib/utils/webhookUrl.ts`) builds
+  `<api origin>/api/<payments|cards>/webhook/<slug>/<provider>`: the API
+  origin (`getApiBase()`; the page origin on a vanity host, where the API is
+  same-origin), the tenant in the path only. `WebhookUrlHint` renders the hint
+  sentence, the URL and a copy button (through the existing
+  `IntakeAddressRow`), and both panels use it, so the payments panel's URL is
+  corrected by the same change and gains the copy button.
+- *Accessibility.* The secret field's `aria-describedby` names its own stored
+  / not-stored hint, then the URL hint and the URL. The copy button's
+  accessible name says what it copies; the result is announced by the toast
+  (polite; the failure assertive), and the URL stays selectable when the
+  clipboard is refused.
+- *Bring-your-own-key only.* A platform program shows neither the field nor
+  the URL: its deliveries arrive on the operator's provider account (the
+  platform-program follow-up of §830 stays open).
+
+**Rejected.** A second field per provider (`lithicWebhookSecret`,
+`niumPartnerKey`): there is one sealed path, so two fields would need a rule
+for which wins and would show "stored" on both. Returning the URL from the
+backend: the browser already knows the API origin and the slug, and SCIM's
+base URL is built the same way (§510). Keeping the payments panel's inline
+URL and copying it for cards: it would have copied the doubled sub-domain.
+Showing the URL for a platform program: the tenant has nowhere to register
+it.
+
+**Pinned.** `lib/utils/webhookUrl.test.ts` (API origin, vanity fallback, no
+doubled sub-domain, empty until slug and provider are known); the six locales
+through the parity guard; `tests-e2e/organization/provider-credentials.spec.ts`
+(labels per provider, the URL, `aria-describedby`, the PUT body carrying only
+the typed secret, the field emptied and reported stored after the save). The
+server rules stay `backend/tests/test_provider_credentials.py`'s.
+
+## 843. A refused removal links its goods receipts and quality inspections; `open_receiving` splits and counts rows (#614; follows §819, §820, §827 and §835)
+
+**Context.** §835 left three kinds of a refused delete or erasure stated by
+count. One, `open_receiving`, mixed two tables and counted neither's rows:
+for an open invoice it counted the invoice once per person whose receipt or
+inspection was on its order (`approval_chain.receipt_recorders_by_invoice` /
+`inspection_recorders_by_invoice` return people, not rows), and for an order
+not yet invoiced it counted each receipt and inspection row. No list could
+show that number. Both tables already have a workspace-wide list on one page:
+`GET /api/goods-receipts` (the Receipts tab of `/goods-receipts`) and
+`GET /api/inspections` (its Inspections tab).
+
+**Decision.** The kind splits into one per table, each counting rows, and both
+take §819's shape:
+
+| kind | list | endpoints |
+|---|---|---|
+| `open_receiving` | `/goods-receipts` | `GET /api/goods-receipts` |
+| `open_quality_inspections` (new) | `/goods-receipts?tab=inspections` | `GET /api/inspections` |
+
+- **The owners return the rows.** `approval_chain` gains
+  `recorded_receipts_by_invoice` and `recorded_inspections_by_invoice`
+  (`{invoice id: {recorder: row ids}}`), the same queries with the row id
+  selected; `receipt_recorders_by_invoice` and
+  `inspection_recorders_by_invoice` are now their recorder keys, so the
+  approval door and the removal pass still read one set. `CONSULTED` names
+  the new two.
+- **One count per row.** The invoice pass adds each receipt and inspection id
+  behind an open invoice; `_goods_not_yet_invoiced` adds each row on an order
+  not yet invoiced. A receipt on an order two open invoices bill is reached
+  twice, so `_Tally.add` counts a named record once per person and kind; every
+  kind's count is now the length of its list by construction, not by each
+  pass's care.
+- **The invoice still absorbs what its shaper recorded.** Goods behind an
+  invoice the person entered, changed or approved are not counted again as
+  receiving: the `open_invoices` count already holds the person, settling
+  that invoice frees both, and the invoice list shows it. This is the rule
+  the count had; only its unit changed.
+- **One pass for both kinds.** `_receiving` runs the invoice pass and then the
+  goods not yet invoiced (`open_records` calls it in their place), and
+  `LISTABLE_KINDS` maps both new kinds to it, as `open_invoices` and
+  `open_approvals` share `_invoices`. A receipts list therefore costs the
+  invoice scan, like the invoices list.
+- **The old name keeps the receipts.** `open_receiving` now means goods
+  receipts, as §827 and §835 kept their old names for the listable half. A
+  deferred erasure stored before this change may hold inspections, or an
+  invoice count, under `open_receiving`; its row reads under the receipts
+  label and its link opens the receipts list as it is today, which is read
+  live. No count is lost, and the next attempt records the split. The
+  segregation codes move with the rows: in the guard test,
+  `approval_segregation_inspector` and `quality_inspections.recorded_by_user_id`
+  map to `open_quality_inspections`.
+- **The filter belongs to the tab it was opened on.** `/goods-receipts` holds
+  both tabs behind one URL; `held_by` narrows only the tab that is showing
+  and a tab switch drops it, as `/expenses` does (§835). Clearing the chip
+  reloads that tab's list whole.
+- **The wiring is §819's.** Both endpoints narrow through
+  `api/held_by.held_by_ids` (`user.manage` only, 403 `role_not_permitted`
+  otherwise) and widen their entity scope through `held_by_entity_scope`; the
+  inspection filter lives in `_inspection_list_filters` (`only_ids`), so the
+  page and its `total` describe one set. `codedRefusals.OPEN_RECORD_LISTS`
+  gains the two rows, and the vitest pin against `LISTABLE_KINDS` keeps them
+  in step.
+
+**Still not linked.** `open_portal_logins` and `open_approval_steps`: neither
+has a workspace-wide list. Tracked in `docs/followups.md`.
+
+**Alternatives rejected.**
+
+- *Keep `open_receiving` counting invoices and link `/invoices`.* The invoice
+  list has no filter for "goods recorded by", and a receipt on an order not
+  yet invoiced has no invoice to show: the list would name fewer records than
+  the count.
+- *One link opening the Receipts tab for both kinds.* An inspection recorded
+  on a PO with no receipt, or on a receipt someone else recorded, would not be
+  in it; the count beside it would be the sum.
+- *Drop the shaped-invoice exclusion and count every receipt.* Honest per
+  table, but it would change who is held for what without changing whether
+  they are held, and double the rows an admin sees for one invoice they can
+  settle once. Kept as it was.
+- *A `/goods-receipts` page of its own for inspections.* Inspections are tied
+  to receipts and already live on this page's second tab (the page's own
+  reasoning); a second route would split one subject in two.
+
+Tests: `backend/tests/test_held_by_procurement_lists.py` (receipts and
+inspections, each on an invoiced order and on one not yet invoiced: the list
+is exactly the counted records, with and without a sibling entity selected; a
+cancelled receipt, an inspection on a closed order, another person's and
+another workspace's are not listed; 403 without `user.manage`; a receipt two
+open invoices bill is counted and listed once, and one on an invoice the
+person uploaded is held by the invoice, not listed again),
+`backend/tests/test_erasure_open_records.py` (a receipt and an inspection hold
+as a kind each; the goods recorded before the invoice still count the same two
+rows once it arrives), `backend/tests/test_segregation_holds_guard.py`,
+`frontend/src/lib/api/codedRefusals.test.ts` (the fourteen links in all six
+locales; the links match `LISTABLE_KINDS`),
+`frontend/tests-e2e/admin/privacy.spec.ts` (the two links from a deferred
+erasure, followed, chip cleared, the Inspections tab kept).
+
+## 844. Every ERP bill push states the decimal places its API stores, and refuses a finer amount (narrows the §837 ERP follow-up)
+
+**Problem.** §837 made Sage Accounting (ZA) refuse an amount finer than the
+cent (`line_amount_precision`), and Business Central refused a line finer than
+the currency's ISO exponent. Every other adapter (QuickBooks Online, Xero,
+NetSuite, Sage Accounting, Sage Intacct, SYSPRO, Merge.dev, Blackbaud FE NXT)
+put the exact `Decimal` on the wire unchecked. For a three-decimal currency
+(KWD, BHD, OMR, JOD, TND, ...) an ERP that keeps two places rounds 115.005 to
+115.01 or 115.00 itself, and the bill it books differs from the one approved,
+with nothing on our side to say so.
+
+**Decision.**
+
+- *One attribute, one check.* `ErpAdapter.bill_amount_places` states the most
+  decimal places the ERP's bill API stores on a line amount and a total, or
+  `None` when the vendor's reference shows it keeps the currency's own places
+  (`utils/minor_units.exponent_for`). The default is 2, which is also the
+  fail-closed answer. `ErpAdapter.amount_precision_refusal(payload, provider)`
+  (`erp_adapters/amount_precision.py`) checks the header amount, subtotal,
+  tax, discount, shipping, each line's total and tax, and each allocated bill
+  line's gross, tax and net; any finer than the places is refused
+  `line_amount_precision` through `erp_preflight_refusal` (`not_posted`),
+  never rounded. Every real adapter's `post_invoice` calls it after its own
+  line allocation (so `amount_mismatch` and the rest keep their codes) and
+  before its first network call. Sage (ZA)'s own `_finer_than_the_cent` is
+  gone: it states `bill_amount_places = 2` and calls the shared check.
+  `LINE_AMOUNT_PRECISION` lives in `amount_precision`; Sage (ZA) and BC import
+  it.
+- *A unit price is not a booked amount.* Several ERPs keep a unit price to
+  four or more places (Xero's `unitdp=4`); the check reads the line amount the
+  price yields, not the price.
+- *What each vendor's reference says, cited beside its attribute.*
+  - Business Central: `None`. BC rounds purchase-line amounts to each
+    currency's own Amount Rounding Precision, set per currency
+    (https://learn.microsoft.com/en-us/dynamics365/business-central/finance-set-up-currencies);
+    `_bc_invoice_lines` already refuses past the ISO exponent. A fils line
+    goes on the wire as 115.005.
+  - NetSuite: 2. Currency precision is 0 or 2 and nothing else
+    (https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N1397831.html).
+  - Sage Intacct: 2. The Bill lines reference types `txnAmount` as
+    `decimal-precision-2`
+    (https://developer.sage.com/intacct/docs/openapi/ap/accounts-payable.bill-line/tag/Bill-lines),
+    and the XML API rounds an amount past two places
+    (https://developer.intacct.com/api/accounts-payable/ap-payments).
+  - Fail closed at 2, the reference silent on a third place:
+    QuickBooks Online (Bill reference,
+    https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/bill,
+    types `Line.Amount` / `TotalAmt` as Decimal with no place count); Xero
+    (https://developer.xero.com/documentation/api/accounting/invoices and
+    https://developer.xero.com/documentation/guides/how-to-guides/rounding-in-xero:
+    `unitdp=4` widens `UnitAmount` only, and no wider count is stated for
+    `LineAmount` or the totals); Sage Accounting
+    (https://developer.columbus.sage.com/docs/services/57c9493f00c9d3171caa8dcb/operations/postPurchaseInvoices,
+    purchase invoice amounts typed as doubles, no place count); Merge.dev
+    (https://docs.merge.dev/merge-unified/accounting/common-models/invoices/retrieve
+    types `total_amount` as a double, and the ERP behind it decides what is
+    kept); Blackbaud FE NXT
+    (https://developer.blackbaud.com/skyapi/products/fenxt/accounts-payable/entities,
+    amounts typed as numbers); SYSPRO (a search found no public reference that
+    states it); Sage Accounting (ZA) (§837's reason).
+- *A cap only narrows the currency's own places* (`stored_places` is the
+  `min` of the two). A two-decimal currency's amounts are on the cent grid
+  already. A zero-decimal one is not always: §823 admits `115.50` JPY on entry,
+  and an ERP that keeps two places for USD keeps none for JPY, so it would book
+  116. Every adapter refuses that before the call, Business Central included,
+  on its currency exponent; the round's money-path review found the first
+  version, which used the cap alone, let it through to be created and then
+  voided (or, for SYSPRO and Blackbaud, booked rounded). 115.000 KWD posts to
+  every adapter; 115.005 KWD posts only to Business Central (and the mock).
+  `test_erp_amount_precision` lists every registered adapter and fails on one
+  it does not pin, since a new adapter must call the check itself.
+
+**Rejected.** Rounding to the ERP's places: it books a different sum than the
+one approved, which is the defect. Assuming the currency's places where a
+reference is silent: an ERP that rounds quietly would turn that assumption
+into a misstated bill, and failing closed costs only a refusal the customer
+can see and act on. A per-adapter check written in each module (Sage (ZA)'s
+and BC's shape): eight copies of one rule drift, and a ninth adapter would
+start without it. Checking at `services/erp._call_erp` instead of inside
+`post_invoice`: the adapter owns its line allocation, and a refusal from the
+allocation (`amount_mismatch`, `tax_not_itemised`) should keep its own code
+ahead of a precision one.
+
+**Left open** (`docs/followups.md`, the three-decimal entry): the payment and
+discount-credit write-backs of QuickBooks Online, Xero and NetSuite do not run
+the check yet; Business Central reads the ISO exponent, not the company's
+configured Amount Rounding Precision; widening an adapter to 3 waits on its
+vendor's reference or a sandbox recording.
+
+**Pinned.** `backend/tests/test_erp_amount_precision.py`: each adapter's
+`bill_amount_places`; per refusing adapter, a fils header, a fils tax and fils
+lines refused `line_amount_precision` with `not_posted` and no HTTP call; per
+adapter, 115.25 USD, 115.250 KWD and 115 JPY unaffected; BC's fils line on the
+wire as 115.005 and a fourth place refused. The Blackbaud and Intacct
+exponent-notation tests now use `Decimal("1E+3")`, since 0.00001 is refused.
+
+## 845. An optimizer run reads its offers' invoice status and due date in two statements (closes the §841 per-offer follow-up)
+
+**Context.** §841 moved the currency proof of every offer an optimizer run
+ranks into one grouped read, but `discount_opportunities.build_opportunity`
+still asked two things per offer: whether its invoice was already settled
+(`discount_auto_trigger.settled_invoice_status`, one invoice read) and its net
+due date (`_resolve_due_date`, a schedule read and then, without a schedule
+date, an invoice read). `POST /api/discounts/optimize`, the dashboard's
+`projected_savings` and the assistant's optimizer tool (and so the cash-flow
+plan built on it) therefore cost O(open offers) statements. `name_maps`, read
+in the same runs, also bound one parameter per vendor and per invoice through
+an expanding `IN`.
+
+**Decision.**
+
+- **One loader beside the currency proof.**
+  `discount_opportunities.OfferInvoiceFacts.load(db, offers)` reads every
+  offer's settled status with `settled_invoice_statuses` (already the offers
+  page's grouped read) and every offer's due date with the new
+  `discount_auto_trigger.offer_due_dates`: two statements for the whole run,
+  none per offer.
+- **One rule per question, the single forms delegating.** `offer_due_dates`
+  selects each invoice with its current schedule joined laterally
+  (`payment_schedules.current_schedule_of_row`, the row `latest_schedule`
+  returns) through `open_ap_due.effective_due_of` (the schedule's due date,
+  else the invoice's). `_resolve_due_date` now delegates to it with a list of
+  one, as `settled_invoice_status` already delegates to the grouped status
+  read, so the auto-capture sweep, the per-invoice reads and a run cannot
+  come to disagree. Precedence and semantics are unchanged: no invoice is
+  `None`, a settled invoice is `paid` / `done`, an unscheduled invoice gives
+  its own due date, the newer of two schedules wins.
+- **`build_opportunity` requires the facts and takes no session.**
+  `invoice_facts` is a required keyword beside `currency_proof`, for the
+  reason §841 gave: an optional one lets a new caller fall back to a query per
+  offer with no failing test. With both in hand the builder reads nothing, so
+  it is a plain function. Asking the facts about an offer they were not
+  loaded for raises `KeyError`: a silent `None` would read as "not settled,
+  no due date" and rank an offer nobody can take.
+- **Ids travel as one array parameter.** Both grouped reads and `name_maps`
+  bind their ids as a single `= ANY(:ids)` array, as §841's currency read
+  does, so a run's largest statement carries the same number of parameters
+  for four offers as for four hundred.
+- **Entity scope is unchanged.** It is applied where it always was, to the
+  callers' own offer query; the facts read only the invoices those offers
+  name, as the per-offer reads did.
+
+`tests/test_discount_offer_invoice_facts.py` holds the grouped and single
+reads to stated answers case by case (no invoice, no schedule, a schedule, a
+newer schedule over an older one, no due date anywhere, `paid`, `done`, an
+invoice in another entity) and the opportunities built from them, and pins
+the cost: `POST /optimize`, the dashboard and the assistant's optimizer each
+issue the same number of statements, and the same largest bind count, for 4
+offers as for 24, with exactly one status read and one due-date read and no
+per-invoice schedule read. No migration.
+
+**Rejected.** One statement carrying both status and due date (it would
+restate the settled rule in a second place, apart from
+`settled_invoice_statuses`, which the offers page and every accept path
+read); an optional `invoice_facts` falling back to the per-offer reads (the
+§841 reasoning); joining `latest_schedules()` instead of the lateral row (its
+`DISTINCT ON` reads every schedule in the tenant whatever the run names,
+§569); batching the auto-capture sweep the same way (it handles each offer
+in its own transaction under a claim, and its per-offer read sits inside
+that claim on purpose, so it keeps the single form, which now shares the
+rule).
+
+## 846. The money flush hook looks up a parent it does not hold, and gives card rebates and payment-run totals their currency (narrows the §823 three-decimal follow-up)
+
+**Context.** §823's `before_flush` hook (`app/models/money_grid.py`) rounds each
+written money figure half-up onto its row's currency grid, but found a parent's
+code only in memory. Three kinds of row were left at the column's three places,
+unrounded: a line item or payment whose parent the session did not hold (a
+`Payment(invoice_id=…)` or `InvoiceLineItem(invoice_id=…)` built in a fresh
+session), `card_rebates` (no code, no relationship to its card), and
+`payment_runs.total_amount` (no code at all). A USD figure in any of them kept
+a third decimal no USD amount has, and the rebate writer in `api/cards.py`
+rounded to the cent by hand, which dropped a KWD rebate's fils.
+
+**Decision.**
+
+- **A parent the session does not hold is looked up, inside the flush.**
+  `before_flush` runs on the sync session inside the async session's greenlet,
+  so `session.execute(select(Parent.currency).where(pk == fk))` under
+  `no_autoflush` is ordinary IO there. The in-memory read comes first (loaded
+  relationship, identity map, `session.new`); the query runs only when none has
+  the code loaded (an expired parent included), once per parent per flush (a
+  cache in `session.info`, cleared at the start and end of each hook).
+- **A card rebate is in its card's currency.** `FK_PARENT_OF` names the
+  foreign key and model for the two tables with no relationship to their
+  parent: `payments` → `invoices` (as before) and `card_rebates` →
+  `virtual_cards`. Both rebate writers in `api/cards.py` (the settlement and the
+  incremental-clearing re-base) now round on `input_step(card.currency)` at
+  source instead of `0.01`.
+- **A payment run's total is on the one currency its payments' invoices
+  share.** That is the authoritative source: run creation 422s a run spanning
+  two currencies, and `services/payment_runs.one_currency` already reads a
+  run's currency this way for the API and Positive Pay. The hook takes the legs
+  the session holds (pending ones included) plus the ones the database has.
+  Run creation writes the run before its payments (they need its id, and with
+  no relationship the unit of work does not order the two INSERTs), so the
+  flush that adds a payment to a run, or moves one onto it, re-rounds that
+  run's total.
+- **Unknowable stays exact, never cents.** No such parent, a NULL or blank
+  code, a run with no payments, or a legacy run whose legs disagree keeps the
+  column's three places, as §823 does for a NULL-coded row. Raising instead was
+  considered: every run is first flushed with no legs, so a refusal would fail
+  every run creation, and a dinar figure kept at three places misstates
+  nothing.
+
+No migration: every currency the hook needs is already in the tenant database.
+`tests/test_money_three_decimals.py` covers each row kind against Postgres: a
+line item and a payment whose invoice is not in the session, a rebate whose
+card is not in the session and one whose card is, a run rounded by the flush
+that adds its first payment and a later write of its total with none of its
+payments loaded, and the empty and mixed-currency runs that keep three places;
+each with a KWD figure of four or more places stored at three and a USD one at
+two.
+
+**Rejected.** A `currency` column on `payment_runs` and `card_rebates`
+(migration 0188): the code is already derivable from the rows they total or
+belong to, and a second copy can disagree with them; a `relationship()` on
+`CardRebate` and `Payment` just to reach the parent (still a lazy load when
+not loaded, which a flush must not trigger, so the lookup is needed anyway);
+rounding the run total in its creator only (every other writer of the column
+would stay unrounded, which is what the hook exists to prevent).
+
+**Also from the money-path review.** The run's creator rounds its total on
+the run's one currency before it writes the audit row, so the audit row and
+the response state the figure the column holds; the hook stays the backstop
+for every other writer. Both card-rebate writers (settlement, and a further
+clearing that re-bases a pending rebate) go through one `_rebate_amount`,
+tested on a KWD and a USD card, and the card dashboard's projected annual
+rebate rounds on the reporting currency's grid, not the cent.
+
+## 847. A refused removal links its supplier-portal logins, through a workspace-wide login list (#614; follows §819, §835 and §843)
+
+**Context.** After §843, two kinds of a refused delete or erasure were still
+stated by count with no link, because neither had a workspace-wide list. One
+was `open_portal_logins`: the working supplier-portal logins the person
+provisioned (invited, or reset the password of), each of which stamps their
+id on every bank or tax change it stages as the one who may not approve it
+(`requester_provisioned_by_user_id`, §835). Portal logins were listed only per
+vendor (`GET /api/vendors/{id}/portal-users`, the Portal users dialog on
+`/vendors`), so an admin told "2 working supplier-portal logins they set up"
+had to open vendors one at a time to find them.
+
+**Decision.** A workspace-wide list of portal logins, then §819's wiring:
+
+| kind | list | endpoint |
+|---|---|---|
+| `open_portal_logins` | `/vendors/portal-logins` | `GET /api/vendors/portal-users` |
+
+- **The list is the per-vendor list across vendors.** `GET
+  /api/vendors/portal-users` returns the same `PortalUserResponse` rows as the
+  per-vendor route, each with its `vendor_name`, newest first, paged, and
+  `active=true|false` to narrow to working or deactivated logins. Its gate is
+  the per-vendor list's (admin, ap_manager, cfo): it is the same rows, not a
+  wider read. It is declared before the parametric `/{vendor_id}` routes, as
+  `/change-requests` and `/screening/review-queue` are. Its entity scope is the
+  vendor's, shared vendors included, as the per-vendor route resolves it.
+- **The page is read-only.** `/vendors/portal-logins` lists the logins; a
+  login is still deactivated, reactivated or reset from its vendor's Portal
+  users dialog, where the confirmations and refusals already live. The page
+  is not in the sidebar: it is reached from the refusal's link. It redirects
+  anyone outside the list's roles, as `/vendors/change-requests` does.
+- **One count per login.** `_portal_logins` passes `record=` to the tally, so
+  the count is the length of the list by construction, and
+  `LISTABLE_KINDS` maps the kind to that pass. The list narrows through
+  `api/held_by.held_by_ids` (`user.manage` only, 403 `role_not_permitted`
+  otherwise) and widens its entity scope through `held_by_entity_scope`. The
+  page keeps `held_by` in the URL with a chip that clears it and reloads the
+  whole list. `codedRefusals.OPEN_RECORD_LISTS` gains the row
+  (**Show these portal logins**), and the vitest pin against `LISTABLE_KINDS`
+  keeps the two in step.
+
+**Still not linked.** `open_approval_steps` (open workflow steps assigned to
+the person). Steps have no list of their own; the durable fix is a filter on
+`/invoices` for the invoices the steps sit on, with the count moved to one per
+invoice. Tracked in `docs/followups.md`.
+
+**Alternatives rejected.**
+
+- *Link the vendor list filtered to the vendors whose logins hold the person.*
+  A vendor with three logins, one of them the person's, would show as one row
+  beside a count of one or three; the admin would still open its dialog to
+  find which login. The list would not be the records counted.
+- *A Portal logins tab on `/vendors`.* `/vendors` is a list of vendors with its
+  own filters, sort, select-all and bulk actions, all of which would have to
+  learn which tab they belong to. A sub-route, as `/vendors/screening` and
+  `/vendors/change-requests` are, keeps the vendor list as it is.
+- *Deactivate or reset from the new page.* Two places to manage a login would
+  mean two copies of the confirm, refusal and erased-login rules. The link's
+  job is to show which logins hold the person; the vendor dialog acts on them.
+
+## 848. A payment or discount-credit write-back refuses an amount finer than its ERP stores (narrows the §844 three-decimal follow-up)
+
+**Problem.** §844 made every bill push check the places its ERP stores and
+refuse a finer amount `line_amount_precision` before any call. The write-backs
+that send money after the bill did not: QuickBooks Online, Xero and NetSuite
+`post_payment`, and the QuickBooks Online and Xero `post_discount_credit`
+(§575). A payment of 115.005 KWD went on the wire as given, and an ERP that
+keeps two places booked 115.01 or 115.00: the bill shows over- or under-paid
+there, which is the misstatement §844 refuses for the bill itself. A JPY
+payment carrying cents (§823 admits them) would be rounded to whole yen the
+same way.
+
+**Decision.**
+
+- *One check, the bill's places.* `amount_precision.writeback_precision_refusal(adapter,
+  amount, currency, provider)` refuses an amount finer than
+  `stored_places(adapter.bill_amount_places, currency)` with
+  `erp_preflight_refusal(provider, "line_amount_precision")`. No second
+  attribute: the payment and credit APIs of these ERPs are as silent on a
+  third place as their bill APIs (NetSuite's currency precision is 0 or 2 for
+  every record), so the same fail-closed 2 applies, narrowed to the
+  currency's own places.
+- *Called after the lookup for our own earlier write, before anything is
+  created.* Not before the first network call, as the bill push does: the
+  write-back is idempotent on the payment id, and `erp_payment_writeback`
+  resumes a write left unconfirmed (`_resume_one_write`) by asking the
+  adapter again, relying on it to find our payment and answer "already in
+  the ERP". A write left unconfirmed before this check existed may stand in
+  the ERP, booked at the cent; a refusal ahead of the lookup would answer it
+  `not_posted`, `_clear_write` would drop its record, and our books would say
+  nothing was posted while the ERP holds our payment, so a later pass could
+  pay the bill twice. The round's review found the first version of this
+  decision placed the check first; it now sits after `_our_bill_payment`
+  (QuickBooks), `_our_payments` (Xero) and `_our_payment` (NetSuite), and
+  after `_our_discount_credit` / `_our_credit_notes` for the credit, and is
+  returned there as `CURRENCY_MISMATCH` already is, ahead of the remaining
+  pre-create checks.
+- *A fresh refusal is recorded, not retried.* The refusal is `not_posted`,
+  which the write-back already handles: the payment write records
+  `payment.erp_post_failed` and opens the `erp_reconciliation` exception,
+  clearing its reservation (this attempt created nothing, so the sweep has
+  nothing to resend); a first credit attempt records
+  `payment.erp_discount_credit_failed`, drops its reservation, and the bill's
+  open balance is flagged with `discount_credit_failure:
+  line_amount_precision` for the bookkeeper (a retry over an earlier record
+  keeps that record, §581). No new code: the shared refusal code fits, and
+  the browser already localizes it.
+- *A credit of ours already in the ERP is applied as it stands.* One found by
+  its marker returns before the check; a retry carrying `credit_id` (a credit
+  an earlier attempt created, §577) skips it in QuickBooks, and in Xero the
+  check runs only when no credit note of ours is live, right before the
+  create. Refusing there would strand a credit that stands.
+- *Registry-wide pin.* `test_every_registered_adapter_write_back_is_pinned_here`
+  lists every registered adapter that overrides `post_payment` or
+  `post_discount_credit` and fails on one not listed;
+  `test_each_write_back_checks_after_its_own_lookup_and_before_any_create`
+  holds each listed write-back to calling the check after its named lookup.
+  Each adapter's own test module drives both orders against its fake ERP.
+
+Business Central, Sage Accounting, Sage Accounting (ZA), Sage Intacct,
+SYSPRO, Merge.dev, Blackbaud FE NXT and the mock implement no write-back
+(they inherit the base refusal), so nothing to change there.
+
+**Rejected.** Rounding the payment to the ERP's places: the bill would show a
+different sum paid than the one that reached the supplier. Checking before
+the first network call, as the bill push does: it breaks the resume's
+idempotency (above). Checking in `services/erp_payment_writeback` instead of
+the adapter: the places are the adapter's fact, the own-write lookup is the
+adapter's, and a check outside it is skipped by any other caller of
+`post_payment`. Checking a credit already in the ERP: see above.
+
+**Left open** (`docs/followups.md`, the three-decimal entry): widening an
+adapter to 3 waits on its vendor's reference or a sandbox recording.
+
+**Pinned.** `backend/tests/test_erp_amount_precision.py`: the registry pin;
+the check after each write-back's own lookup; per adapter, 115.005 KWD,
+100.50 JPY and 9.991 USD refused `line_amount_precision`, `not_posted`,
+non-retryable; 115.25 USD, 115.250 KWD and 115 JPY go past the check; a
+discount credit with a recorded `credit_id` is not refused on precision.
+`test_qbo_status_sync_adapter.py`, `test_xero_status_sync_adapter.py`,
+`test_netsuite_status_sync_adapter.py`: a fresh payment finer than the cent
+refused with no create; a resumed write against a payment of ours already in
+the ERP answered "already there" with its id, not refused; QuickBooks and
+Xero, a fresh discount credit finer than the cent refused with no create.
+
+## 849. A currency set later re-rounds the stored lines the flush does not hold, never a payment, and an invoice with a payment is not re-coded (closes the §846 review's unloaded-lines follow-up)
+
+**Context.** When an invoice's currency changed in a flush (most often NULL →
+a code, after intake), `money_grid._children_in_session` re-rounded only the
+line items the session held. A line the session never loaded kept the column's
+three places: a USD line at `12.345`, which the ERP push later refuses with
+`line_amount_precision`, a refusal that names no cause an operator can act on.
+PO, requisition and contract lines and vendor-statement recon lines (the
+`PARENT_OF` tables) had the same gap.
+
+**Decision.**
+
+1. **Stored lines are re-rounded in the database, in the same flush.** For
+   each persistent parent whose `currency` changed to a real code,
+   `_re_round_stored_children` sends one `UPDATE <line table> SET x =
+   round(x, places), ... WHERE <fk> = :parent AND (x <> round(x, places) OR
+   ...)` through `session.execute`, so it runs inside the caller's
+   transaction like §846's lookup.
+   - `places` is `input_places(code)`, the grid `input_step` names (the one the
+     hook rounds in memory to), so a yen figure keeps two places as before.
+   - Postgres `round(numeric, n)` rounds half away from zero on both signs,
+     which is what `ROUND_HALF_UP` does to a `Decimal`; a test pins
+     `-2.345 → -2.35` both ways.
+   - **Each row has one writer.** The UPDATE excludes a held row only when
+     memory rounds it: its foreign key and every money attribute are loaded
+     (the hook rounds it and the flush writes it). It also excludes a held row
+     whose loaded foreign key names another parent, because this flush moves
+     it. A held row with any money attribute expired or deferred is included,
+     since memory cannot round a figure it does not hold.
+   - A pending parent (no stored lines) and a code going to NULL or blank (no
+     grid) send nothing.
+2. **A payment and a card rebate are never re-graded.** `FK_PARENT_OF`'s rows
+   take their parent's grid when they are written (§846), but a currency change
+   re-rounds neither, in memory or in the database. A payment's `amount`
+   records what was sent (a void payment keeps its row as that record), and a
+   rebate records what was earned. Re-rounding them on a new code rewrote the
+   record with no audit row. For example, a voided KWD payment of `113.275`
+   became `113.28` after its invoice was recalled and re-coded to USD.
+3. **An invoice with a payment is not re-coded.** `PATCH /api/invoices/{id}`
+   changing `currency` on an invoice with a payment row in any status is a 409
+   `invoice_currency_has_payments` (`api/invoices.refuse_recode_with_payments`,
+   localized in all six locales through `codedRefusals.ts`). Restating it
+   would leave the payment, and the run total and label that read the
+   invoice's code, in a currency they were never paid in. Extraction is the
+   other door that writes `Invoice.currency`, and a re-read of such an invoice
+   keeps its currency (`_apply_extraction(keep_currency=True)`). The
+   approve-with-corrections body carries no currency. Vendor priors fill only
+   an empty code, which an invoice that was paid never has.
+
+**Rejected.** Refusing to set a currency on an invoice whose lines are off its
+grid. The PATCH door already refuses a re-code that would lose a place
+(§823); the writers this hook backstops are extraction, intake and the ERP
+sync, which have no person to answer a refusal. A refusal there would strand
+the invoice with no code. Re-grading a payment with an audit row instead of
+refusing the re-code was also rejected: the payment is what the bank moved, and
+no audit row makes a restated figure true.
+
+`tests/test_money_three_decimals.py` covers this against Postgres:
+
+- A line stored at three places under a NULL-coded invoice is on the cent grid
+  after a new session loads only the invoice and sets USD.
+- A payment on that invoice keeps `7.005`.
+- A held and edited line is written once.
+- A held line whose money was expired is rounded by the UPDATE.
+- Another invoice's line is untouched, a KWD code keeps the fils, and a
+  negative line rounds away from zero.
+- A voided KWD payment of `113.275` on a recalled invoice: the currency PATCH
+  is the coded 409, and a direct re-code still leaves the payment at `113.275`.
+
+A no-database session pins the statements: only line tables, `NOT IN` only
+when the session holds a row, and nothing for a pending or NULL-coded parent.
+
+## 850. Every web money field is one `<MoneyInput>` component (closes the §838 "no shared `<MoneyInput>`" follow-up)
+
+**Context.** §838 gave every web money input a step read from the amount's
+currency, but left the 34 fields each calling `moneyInputStep(currency)` on a
+hand-written `<input type="number">`, guarded by a source test. §838 rejected a
+component in that change because the sites differ in binding (`bind:value`
+number vs. `value` plus an exact-text `oninput`), `min`, required, classes and
+labelling, and recorded it as a follow-up.
+
+**Decision.**
+
+1. **`frontend/src/lib/components/ui/MoneyInput.svelte`** renders
+   `<input type="number" inputmode="decimal">` with `step` derived from
+   `moneyInputStep(currency)`. The caller passes the currency the amount is
+   denominated in, exactly as §838 3 lists. Everything else the sites wrote
+   (`id`, `name`, `min`, `required`, `disabled`, `placeholder`, `aria-label`,
+   `aria-describedby`, `data-testid`, `class`, the event handlers) passes
+   straight through, and the component binds `value` internally, so both
+   binding styles work unchanged: a `bind:value` site still gets a number, and
+   a `value` + `oninput` site still reads the exact text it saves. `minStep`
+   sets `min` to one step (the credit memo's strictly positive amount, which
+   had `min={amountStep}`). An optional `error` sentence marks the field
+   `aria-invalid` and describes it; no site uses it yet, as none had an
+   inline money error before.
+2. **All 34 fields moved onto it** (twelve modals and three routes: invoice
+   create and edit, with the line unit price / tax / total and the four
+   header amounts; contract header, lines, renew and create-PO; expense;
+   budget; recurring; intake; requisition unit price; catalog price;
+   vendor-statement lines; expense policy thresholds; approval matrix;
+   workflow approval step; expense pre-approval; credit memo). The DOM each
+   renders is the element it rendered before, plus `inputmode="decimal"` and
+   the class `money-input`, so no e2e selector moved.
+3. **Styling stays the parent's.** A Svelte parent's scoped `input` rules do
+   not reach an element a child component renders. Each converted form adds a
+   peer selector beside its own, `.form-grid :global(input:where(.money-input))`
+   beside `.form-grid input`; the `:where()` keeps the specificity of the
+   scoped original, so the cascade against the global `.modal input` recipe
+   in `app.css` is what it was.
+4. **The guard moves with it.** `src/lib/moneyInputStep.test.ts` now fails on
+   any `.svelte` file but the component calling `moneyInputStep`, on a literal
+   `step="0.01"` or `"0.001"` outside its exact-count list of non-money fields
+   (the mileage rate joins the list it was already on in §838's prose), and on
+   any of the fifteen §838 forms not using `<MoneyInput currency=…>`.
+   `MoneyInput.test.ts` renders the component and pins the step per currency,
+   the pass-through attributes and the error wiring.
+
+**Rejected.** *A text input with our own parser* (as `QuantityInput` does):
+it would change what every field accepts and what the e2e specs type, and the
+number input's own step validity is the check §838 relies on. *Restyling
+every money field to one look inside the component*: the fields sit in
+table cells, form grids and sub-forms with different, deliberate recipes; the
+component owns the step, not the look. *Global unscoped CSS for
+`.money-input`*: it would restyle every converted field the same way and
+reach fields on pages that never asked for it.
+
+## 851. Business Central holds a fils bill to the company's own Amount Rounding Precision for its currency (narrows the §823 three-decimal follow-up)
+
+**Problem.** §844 left Business Central at `bill_amount_places = None`: a line
+was checked against the currency's ISO exponent only. BC rounds a purchase
+line to the Amount Rounding Precision the company set for the currency, which
+an admin may have left at 0.01 for KWD. A 115.005 KWD bill then went out as a
+draft that BC rounded to 115.01. The draft's total check caught it
+(`posted_total_mismatch`, draft deleted), but only after a draft was made, and
+under a code that does not say why.
+
+**Decision.**
+
+- *Read the company's precision for a fils bill, once per push, before the
+  draft.* After the pre-create lookup finds no bill, `post_invoice` calls
+  `_bc_rounding_refusal`. When any amount it would send (the approved amount,
+  a gross line, a net line) is finer than the cent, it reads
+  `GET companies({id})/currencies?$filter=code eq '<ISO>'` and the row's
+  `amountRoundingPrecision`. That is the API v2.0 `currency` entity, "the size
+  of the interval to be used when rounding amounts for this currency"
+  (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_currency
+  and its GET page
+  https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/api/dynamics_currency_get,
+  checked 2026-12-17). Only a three-decimal currency reaches the read, since
+  the ISO check refuses a fils amount in any other. The value is cached on
+  the adapter for the push (`_push_precision`, reset at the top of every
+  `post_invoice`; an adapter is built per dispatch).
+- *A multiple of the precision, not a count of places.* The approved amount
+  and each gross line must be an exact multiple (`amount % precision == 0`), so
+  a 0.005 precision keeps 115.005 and refuses 115.003, and a 5 precision
+  refuses 12.000. Off the grid: refused `line_amount_precision`, `not_posted`
+  (the lookup just found no bill, and no draft exists). A net line off the
+  grid drops the net set with the same code, as a net finer than the currency
+  already does. `_reprice_to_net` (the path a found draft of ours can take)
+  checks the net again before creating it and refuses with nothing left in
+  BC. The ISO-exponent check in `_bc_invoice_lines` stays.
+- *A currency BC does not list gets §844's check only.* That is usually the
+  company's local currency: it is normally not on the Currencies list, and its
+  precision is on the General Ledger Setup, whose API v2.0 entity does not
+  expose it
+  (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_generalledgersetup,
+  checked 2026-12-17: `localCurrencyCode` but no rounding field). The draft's
+  total check is the guard there. When BC rounds a line, the draft no longer
+  totals the approved amount, `_bc_taxed_on_top` is false (its excluding
+  total is no longer the approved amount), and `_verify_and_post` deletes the
+  draft and refuses `posted_total_mismatch`. A company whose local currency
+  keeps the fils posts its fils bill, as under §844.
+- *A bill on the cent makes no read.* Only a precision coarser than the cent
+  (1, 5, 10) could round it, including a whole amount on a grid above one
+  (12 on 5). The draft's total check refuses that case the same way, so the
+  read would change only the code and when it is said, at one more call on
+  every bill.
+- *A listed row with no usable precision is held to the cent; a failed read
+  is refused retryably.* Several rows, or a value that is missing, zero,
+  negative or not a number, means BC says the currency is set up and we
+  cannot read how, so the cent applies (§844's default for a silent
+  reference). A non-200 read is `erp_http_failure` (retryable as its status
+  says), and a 200 whose body is not a collection is a retryable failure,
+  never "not listed". No draft is made in either case.
+
+**Rejected.** The cent for an unlisted currency (the first version of this
+decision): it refused every fils bill of a company whose local currency is
+KWD, BHD or OMR, which §844 posted and BC may store, while the total check
+already stops a rounded one. Treating a failed read as the cent or as
+unlisted: a transient 503 would become a permanent refusal or an unchecked
+push; a retry costs nothing, since no draft exists. Reading on every push (or
+on every bill with a fractional amount): one more call on bills whose outcome
+it cannot change, and the first version's whole-number shortcut was wrong for
+a precision above one. Refusing before the lookup: a bill an earlier attempt
+already made (before an admin changed the precision) would be reported
+`not_posted` while it stands in BC.
+
+**Left open** (`docs/followups.md`, the three-decimal entry). The total check
+sees the total only. Where the precision is not read (an unlisted currency, or
+a precision coarser than the cent), fils roundings on two lines that cancel in
+the sum (1.004 + 1.006 booked as 1.00 + 1.01) post at the right total with
+each line's coding off by under the precision. A currency both on the list and
+the company's local currency is checked against the list's row, not the
+General Ledger Setup's; a total difference there is still caught.
+
+**Pinned.** `backend/tests/test_erp_bc_rounding_precision.py`, against
+tools/fake-erp in-process. Its `GET …/currencies` lists EUR at 0.01 and KWD at
+0.001, with USD the unlisted local currency; its totals round each line to a
+multiple of the listed precision, or of `D365_LCY_ROUNDING_PRECISION` (0.01)
+for an unlisted one. The cases:
+- KWD fils posts at 0.001 and is refused at 0.01 with no create (header or
+  lines).
+- A 0.005 grid keeps 115.005 and refuses 115.003; a 5 grid refuses 12.000 when
+  read.
+- A bill on the cent makes no read: EUR at 1 (100.50) and EUR at 5 (12.00) are
+  refused `posted_total_mismatch` with the draft deleted.
+- Unlisted KWD posts a fils bill when the ledger keeps the fils, and is
+  refused `posted_total_mismatch` with the draft deleted when it keeps the
+  cent.
+- A listed row with an unusable value, or duplicate rows, is held to the cent.
+- A 503 or 429 read is retryable and a 403 is not, with no draft; an
+  unreadable 200 is retryable.
+- One read per push, and a fresh one on the next push.
+- The net set is dropped off the grid; the reprice is refused before its
+  create, and proceeds for an unlisted currency; a VAT company's push is
+  refused `line_amount_precision` with nothing left in BC.

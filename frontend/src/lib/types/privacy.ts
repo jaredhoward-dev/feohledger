@@ -178,14 +178,18 @@ export type DataSubjectRequestStatus = 'completed' | 'failed' | 'noop' | 'deferr
 export const DEFERRED_NEXT_KEYS: Readonly<Record<string, MessageKey>> = {
 	open_invoices: 'admin.privacy.deferred.next.openInvoices',
 	open_receiving: 'admin.privacy.deferred.next.openReceiving',
+	open_quality_inspections: 'admin.privacy.deferred.next.openQualityInspections',
 	open_exceptions: 'admin.privacy.deferred.next.openExceptions',
 	open_approvals: 'admin.privacy.deferred.next.openApprovals',
+	open_approval_steps: 'admin.privacy.deferred.next.openApprovalSteps',
 	workflow_approver: 'admin.privacy.deferred.next.workflowApprover',
 	open_payment_runs: 'admin.privacy.deferred.next.openPaymentRuns',
 	open_expenses: 'admin.privacy.deferred.next.openExpenses',
+	open_expense_preapprovals: 'admin.privacy.deferred.next.openExpensePreapprovals',
 	open_requisitions: 'admin.privacy.deferred.next.openRequisitions',
 	open_vendor_changes: 'admin.privacy.deferred.next.openVendorChanges',
 	open_vendor_reviews: 'admin.privacy.deferred.next.openVendorReviews',
+	open_portal_logins: 'admin.privacy.deferred.next.openPortalLogins',
 	recurring_templates: 'admin.privacy.deferred.next.recurringTemplates',
 	open_intake_requests: 'admin.privacy.deferred.next.openIntakeRequests'
 };

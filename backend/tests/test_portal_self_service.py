@@ -771,6 +771,40 @@ async def test_company_patch_a_second_different_email_409s_and_applies_nothing(
 
 
 @pytest.mark.asyncio
+async def test_company_patch_refuses_a_contact_email_on_the_erasure_domain(realdb, sent_notices):
+    """``redacted.invalid`` is the erasure's own domain (decisions §839): a
+    supplier cannot propose it. 400 as any non-address, nothing staged or
+    applied, nobody mailed, and the value is not in the answer."""
+    from app.services.post_commit import drain_post_commit
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    await _set_vendor_email(mk, vendor_id, "billing@acme-supply.test")
+    proposed = f"erased+{uuid.uuid4()}@Redacted.Invalid"
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        resp = await client.patch(
+            "/api/portal/company", json={"email": proposed, "phone": "555-0199"}
+        )
+    await drain_post_commit()
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"] == "email is not a valid email address"
+    async with mk() as s:
+        v = (await s.execute(select(Vendor).where(Vendor.id == vendor_id))).scalar_one()
+        assert v.email == "billing@acme-supply.test"
+        assert v.phone is None, "a refused save applies none of its fields"
+        staged = (
+            await s.execute(
+                select(func.count())
+                .select_from(VendorChangeRequest)
+                .where(VendorChangeRequest.vendor_id == vendor_id)
+            )
+        ).scalar_one()
+    assert staged == 0
+    assert sent_notices == []
+
+
+@pytest.mark.asyncio
 async def test_the_notice_reaches_the_email_adapter_addressed_to_the_old_address(
     realdb, monkeypatch
 ):

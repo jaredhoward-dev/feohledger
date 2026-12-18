@@ -585,6 +585,11 @@ class MergeDevAdapter(ErpAdapter):
     """
 
     erp_type = "merge_dev"
+    #: Fail closed at 2 (decisions §844): Merge's Invoice model
+    #: (https://docs.merge.dev/merge-unified/accounting/common-models/invoices/retrieve)
+    #: types ``total_amount`` as a double and states no place count, and the
+    #: ERP behind Merge decides what it keeps.
+    bill_amount_places = 2
     # Every PO with no number used to be filed under this one row (§328).
     retired_po_numbers = ("UNKNOWN",)
     # Tenant deletion deletes the linked account (`revoke_stored_access`), but
@@ -790,6 +795,8 @@ class MergeDevAdapter(ErpAdapter):
         # fall back to the name or the code.
         if not payload.vendor_erp_id:
             return erp_preflight_refusal(PROVIDER, VENDOR_NOT_LINKED)
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
         try:
             self._base()
         except MergeConfigError:

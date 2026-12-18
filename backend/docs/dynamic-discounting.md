@@ -37,7 +37,11 @@ discount left a net (¥120,987.86) the processor can only send as a whole yen
 (`payment_adapters.base.to_minor_units`), so every discounted JPY / KRW payment
 settled as an amount mismatch. The exponent table and the quantizer are one
 module, `app/utils/minor_units.py`, shared with FX conversion and the payment
-adapters; a three-decimal currency rounds to the columns' two places.
+adapters; a three-decimal currency keeps its three places (the columns are
+`Numeric(18, 3)`). `POST /offers` takes a `base_amount` of up to three places
+and refuses (422) one finer than its resolved currency's minor unit: a KWD
+base keeps its fils, a USD third place or a fraction of a yen is refused
+(decisions §655, §836).
 Migration is tenant-only (gated on `invoices`), idempotent
 (`CREATE TABLE IF NOT EXISTS`), and fans out via
 `scripts/migrate_all_tenants.py`. Fresh tenants get the table from
@@ -203,6 +207,35 @@ change. The optimizer reads it through `OfferOpportunity.currency_unproven` and
 counts such an offer as `unconvertible` whatever its code: it joins no total, no
 cash budget and no cash-flow plan, and its row keeps the code it states. The
 offer itself is left as it is; a person may decline it.
+
+**A list proves its currencies in one read (decisions §841).** The offers page,
+`POST /optimize`, the dashboard and the assistant's optimizer tool load
+`discount_opportunities.OfferCurrencyProof` once over the offers they are about
+to answer for: one statement reading the open-invoice currencies of every
+listed vendor (the vendor ids as a single array parameter), kept per vendor and
+invoice entity. Each offer is then narrowed as the create's single read
+(`vendor_open_currencies`) narrows it: an offer with an entity sees that
+entity's invoices, an offer with none sees every entity's. Both reads are built
+on one "open invoice" statement and both answer through
+`offer_currency_unproven`, so the page cannot disagree with the create.
+`build_opportunity` requires the proof as an argument; it has no per-offer
+fallback. Guard: `tests/test_discount_offer_currency_proof.py` (the two reads
+agree case by case, and the page's statement count does not grow with it).
+
+**A run reads its offers' invoices in two statements (decisions §845).** The
+same three optimizer callers also load `discount_opportunities.OfferInvoiceFacts`
+once: each offer's settled invoice status (`settled_invoice_statuses`, the gate
+every accept path refuses on) and its net due date
+(`discount_auto_trigger.offer_due_dates`: the invoice's current payment
+schedule, else its own due date; `None` for an offer with no invoice). The
+single-offer forms, `settled_invoice_status` and `_resolve_due_date`, delegate
+to them, so the sweep and a run read one rule. `build_opportunity` takes both
+proofs as required arguments and issues no query of its own; asking the facts
+about an offer they were not loaded for raises rather than reading as "not
+settled". The invoice and vendor ids travel as single array parameters
+(`name_maps` too), so a run's statement count and bind count are the same for
+four offers as for four hundred. Guard:
+`tests/test_discount_offer_invoice_facts.py`.
 
 `services/cash_flow_plan.assemble_plan` honours the same flag: an
 `unconvertible` offer is never re-timed onto the plan's cash curve (the curve

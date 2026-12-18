@@ -20,14 +20,17 @@ from app.utils.minor_units import quantize_money
 
 def _refuse_finer_than_minor_unit(amount: Decimal, currency: str, field: str) -> None:
     """A ¥104.5 base names an amount the yen cannot hold. Rounding it silently
-    would compute tax on a figure the caller never sent; refuse it instead."""
+    would compute tax on a figure the caller never sent; refuse it instead.
+
+    The fields take three places so a dinar base keeps its fils; this is what
+    holds a dollar base to two and a yen base to none (decisions §840)."""
     if quantize_money(amount, currency) != amount:
         raise ValueError(f"{field} has more decimal places than {currency} allows")
 
 
 # --- VAT ---------------------------------------------------------------------
 class VATRequest(BaseModel):
-    net_amount: Decimal = Field(..., ge=0, max_digits=15, decimal_places=2)
+    net_amount: Decimal = Field(..., ge=0, max_digits=16, decimal_places=3)
     # The currency the amount is in. Required: the response is labelled with it
     # and rounds to its minor unit, and a supplier's country does not say what
     # currency it invoiced in (decisions §160 / §196 — never stamp one).
@@ -58,7 +61,7 @@ class VATResponse(BaseModel):
 
 # --- GST ---------------------------------------------------------------------
 class GSTRequest(BaseModel):
-    net_amount: Decimal = Field(..., ge=0, max_digits=15, decimal_places=2)
+    net_amount: Decimal = Field(..., ge=0, max_digits=16, decimal_places=3)
     # The currency the amount is in. Required: the response is labelled with it
     # and rounds to its minor unit, and a supplier's country does not say what
     # currency it invoiced in (decisions §160 / §196 — never stamp one).
@@ -88,7 +91,7 @@ class GSTResponse(BaseModel):
 
 # --- Withholding -------------------------------------------------------------
 class WithholdingRequest(BaseModel):
-    gross_amount: Decimal = Field(..., ge=0, max_digits=15, decimal_places=2)
+    gross_amount: Decimal = Field(..., ge=0, max_digits=16, decimal_places=3)
     # The currency the amount is in. Required: the response is labelled with it
     # and rounds to its minor unit, and a supplier's country does not say what
     # currency it invoiced in (decisions §160 / §196 — never stamp one).

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import { formatPercent } from '#lib/utils/percent.ts';
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
@@ -224,9 +225,8 @@
 			</label>
 			<label>
 				<span>{m('budgets.modal.field.amount')} <em class="required">*</em></span>
-				<input
-					type="number"
-					step="0.01"
+				<MoneyInput
+					currency={currency}
 					min="0"
 					value={amount}
 					oninput={(e) => (amount = e.currentTarget.value)}
@@ -284,6 +284,7 @@
 		grid-column: 1 / -1;
 	}
 	.form-grid input,
+	.form-grid :global(input:where(.money-input)),
 	.form-grid select,
 	.form-grid textarea {
 		padding: 7px 9px;
@@ -295,6 +296,7 @@
 		font-size: 0.88rem;
 	}
 	.form-grid input:disabled,
+	.form-grid :global(input:where(.money-input):disabled),
 	.form-grid select:disabled,
 	.form-grid textarea:disabled {
 		opacity: 0.7;

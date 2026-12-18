@@ -33,6 +33,7 @@ from joserfc import jwt
 from joserfc.jwk import ECKey, RSAKey
 
 from app.config import settings
+from app.services.erp_adapters.amount_precision import writeback_precision_refusal
 from app.services.erp_adapters.base import (
     BILL_NOT_IN_ERP,
     BILL_PAYMENT_VOIDED,
@@ -396,6 +397,10 @@ class NetSuiteAdapter(ErpAdapter):
     """
 
     erp_type = "netsuite"
+    #: NetSuite's currency precision is 0 or 2 places, nothing else
+    #: (https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N1397831.html),
+    #: so a fils amount has no stored form and is refused (decisions §844).
+    bill_amount_places = 2
     #: Bills can sync back and our payments can be written back (decisions
     #: §536). A bill carries our marker (its ``externalId`` is the invoice's
     #: correlation id), so it is matched by that, as QuickBooks' are. Only for
@@ -835,6 +840,8 @@ class NetSuiteAdapter(ErpAdapter):
         expense_lines = _netsuite_expense_lines(payload)
         if isinstance(expense_lines, str):
             return erp_preflight_refusal("NetSuite", expense_lines)
+        if (refusal := self.amount_precision_refusal(payload, "NetSuite")) is not None:
+            return refusal
         try:
             await self._check_config()
         except NetSuiteConfigError as exc:
@@ -1366,6 +1373,16 @@ class NetSuiteAdapter(ErpAdapter):
                     message="Already in NetSuite (idempotent: found by externalId)",
                     bill_balance_after=await self._open_balance(bill_id),
                 )
+            # After the lookup for our own payment, never before: a write left
+            # unconfirmed before this check existed may stand in the ERP, and
+            # the resume must find it, not drop its record (decisions §848).
+            # Before anything is created, a fils payment is refused rather than
+            # booked rounded to the cent.
+            refused = writeback_precision_refusal(
+                self, payload.amount, payload.currency, "NetSuite"
+            )
+            if refused is not None:
+                return refused
             found, bill = await self._bill_for_status(bill_id)
             if found == "gone":
                 return _nothing_posted(erp_refusal("NetSuite", BILL_NOT_IN_ERP))

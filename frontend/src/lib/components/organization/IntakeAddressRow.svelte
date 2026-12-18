@@ -16,7 +16,8 @@
 		copyLabel,
 		copiedLabel,
 		copyAria,
-		testId = 'email-intake-address'
+		testId = 'email-intake-address',
+		addressId
 	}: {
 		address: string;
 		copied: boolean;
@@ -25,11 +26,13 @@
 		copiedLabel: string;
 		copyAria: string;
 		testId?: string;
+		/** An id for the address itself, for a field that names it in `aria-describedby`. */
+		addressId?: string;
 	} = $props();
 </script>
 
 <div class="intake-address-row">
-	<code class="intake-address mono" data-testid={testId}>{address}</code>
+	<code class="intake-address mono" id={addressId} data-testid={testId}>{address}</code>
 	<!-- The shared .btn-secondary (app.css): copy is "any other action", and
 	     the primitive owns the hover, disabled and theme rules a scoped copy
 	     of the section-button recipe had lost. -->

@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Iterable
 from datetime import date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import Select, any_, literal, select
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.discount import OFFER_SCOPE_VENDOR, DiscountOffer
@@ -24,9 +26,9 @@ from app.models.payment import Payment
 from app.models.vendor import Vendor
 from app.services import discount_offers as offers_svc
 from app.services.discount_auto_trigger import (
-    _resolve_due_date,
     _tier_deadline,
-    settled_invoice_status,
+    offer_due_dates,
+    settled_invoice_statuses,
 )
 from app.services.discount_optimizer import OfferOpportunity
 from app.services.payment_runs import payable_currency_code
@@ -36,25 +38,44 @@ from app.utils.currency_code import iso_currency_or_none
 logger = logging.getLogger(__name__)
 
 
+def _uuid_array_any(ids: Iterable[uuid.UUID]):
+    """``= ANY(:ids)`` over ONE array parameter, not an expanding ``IN`` that
+    binds a parameter per id towards asyncpg's 32 767 ceiling (§841)."""
+    return any_(literal(sorted(ids), ARRAY(UUID(as_uuid=True))))
+
+
 async def name_maps(
     db: AsyncSession, offers: list[DiscountOffer]
 ) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, tuple[str, str | None]]]:
-    """Batch-resolve vendor names + invoice (number, vendor_name) for a page."""
+    """Batch-resolve vendor names + invoice (number, vendor_name) for a page
+    or an optimizer run. The ids travel as one array parameter each, as in
+    ``OfferCurrencyProof.load``: a run names every open offer (decisions §845)."""
     vendor_ids = {o.vendor_id for o in offers if o.vendor_id}
     invoice_ids = {o.invoice_id for o in offers if o.invoice_id}
     vmap: dict[uuid.UUID, str] = {}
     imap: dict[uuid.UUID, tuple[str, str | None]] = {}
     if vendor_ids:
-        rows = await db.execute(select(Vendor.id, Vendor.name).where(Vendor.id.in_(vendor_ids)))
+        rows = await db.execute(
+            select(Vendor.id, Vendor.name).where(Vendor.id == _uuid_array_any(vendor_ids))
+        )
         vmap = {vid: name for vid, name in rows.all()}
     if invoice_ids:
         rows = await db.execute(
             select(Invoice.id, Invoice.invoice_number, Invoice.vendor_name).where(
-                Invoice.id.in_(invoice_ids)
+                Invoice.id == _uuid_array_any(invoice_ids)
             )
         )
         imap = {iid: (num, vname) for iid, num, vname in rows.all()}
     return vmap, imap
+
+
+def _open_invoice_currencies() -> Select:
+    """A vendor's open invoices, as (vendor, entity, currency) — the ONE
+    statement of "open invoice" both currency reads below are built on, so the
+    single read and the grouped read cannot come to mean different rows."""
+    return select(Invoice.vendor_id, Invoice.entity_id, Invoice.currency).where(
+        Invoice.status.in_(OPEN_AP_STATUSES)
+    )
 
 
 async def vendor_open_currencies(
@@ -65,14 +86,12 @@ async def vendor_open_currencies(
     code). Empty when the vendor has no open invoice there."""
     rows = await db.execute(
         apply_entity_scope(
-            select(Invoice.currency)
-            .where(Invoice.vendor_id == vendor_id, Invoice.status.in_(OPEN_AP_STATUSES))
-            .distinct(),
+            _open_invoice_currencies().where(Invoice.vendor_id == vendor_id).distinct(),
             Invoice,
             entity_id,
         )
     )
-    return {payable_currency_code(cur) for (cur,) in rows.all()}
+    return {payable_currency_code(cur) for _vendor, _entity, cur in rows.all()}
 
 
 def currency_unproven_against(currency: str | None, open_currencies: set[str | None]) -> bool:
@@ -86,21 +105,125 @@ def currency_unproven_against(currency: str | None, open_currencies: set[str | N
     return code is None or code not in open_currencies
 
 
-async def vendor_offer_currency_unproven(db: AsyncSession, offer: DiscountOffer) -> bool:
-    """Read-time flag for a vendor-wide offer whose currency none of its
-    vendor's open invoices (in the offer's entity) is in — chiefly offers made
-    before §656, which took the organisation's currency. Never written to the
-    row: the vendor's open invoices change, and the flag follows them."""
-    if offer.scope != OFFER_SCOPE_VENDOR or offer.vendor_id is None:
+def offer_needs_currency_proof(offer: DiscountOffer) -> bool:
+    """Only a vendor-wide offer is proven against its vendor's invoices: an
+    invoice-scoped one takes its invoice's own currency (§656)."""
+    return offer.scope == OFFER_SCOPE_VENDOR and offer.vendor_id is not None
+
+
+def offer_currency_unproven(offer: DiscountOffer, open_currencies: set[str | None]) -> bool:
+    """The rule behind every ``currency_unproven`` flag: a vendor-wide offer
+    whose currency none of its vendor's open invoices (in the offer's entity)
+    is in — chiefly offers made before §656, which took the organisation's
+    currency. Never written to the row: the vendor's open invoices change, and
+    the flag follows them.
+
+    ``open_currencies`` is that set, however it was fetched: one vendor's by
+    ``vendor_open_currencies`` (what ``POST /offers`` refuses on), or a whole
+    list's by ``OfferCurrencyProof``. Both answer through here, so they cannot
+    come to disagree (decisions §841)."""
+    if not offer_needs_currency_proof(offer):
         return False
-    open_currencies = await vendor_open_currencies(db, offer.vendor_id, offer.entity_id)
     return currency_unproven_against(offer.currency, open_currencies)
 
 
-async def build_opportunity(
-    db: AsyncSession, offer: DiscountOffer, *, today: date
+class OfferCurrencyProof:
+    """The open-invoice currencies of every vendor a list of offers names, read
+    in ONE statement, so a page of offers or an optimizer run proves each
+    offer's currency without a query per offer (decisions §841).
+
+    Rows are kept per (vendor, invoice entity) and narrowed per offer in
+    ``open_currencies``, which mirrors ``apply_entity_scope`` as
+    ``vendor_open_currencies`` applies it: an offer with an entity sees that
+    entity's invoices only, an offer with none sees the vendor's invoices in
+    every entity."""
+
+    def __init__(self, by_vendor: dict[uuid.UUID, dict[uuid.UUID | None, set[str | None]]]) -> None:
+        self._by_vendor = by_vendor
+
+    @classmethod
+    async def load(cls, db: AsyncSession, offers: Iterable[DiscountOffer]) -> OfferCurrencyProof:
+        vendor_ids = sorted({o.vendor_id for o in offers if offer_needs_currency_proof(o)})
+        by_vendor: dict[uuid.UUID, dict[uuid.UUID | None, set[str | None]]] = {}
+        if not vendor_ids:
+            return cls(by_vendor)
+        # The ids travel as ONE array parameter, not an `IN (:id_1 … :id_n)`:
+        # the optimizer walks every open offer, and an expanding IN grows a
+        # bind per vendor until asyncpg's 32 767-parameter ceiling refuses it.
+        rows = await db.execute(
+            _open_invoice_currencies()
+            .where(Invoice.vendor_id == _uuid_array_any(vendor_ids))
+            .distinct()
+        )
+        for vendor_id, entity_id, cur in rows.all():
+            by_vendor.setdefault(vendor_id, {}).setdefault(entity_id, set()).add(
+                payable_currency_code(cur)
+            )
+        return cls(by_vendor)
+
+    def open_currencies(self, offer: DiscountOffer) -> set[str | None]:
+        """What ``vendor_open_currencies(db, offer.vendor_id, offer.entity_id)``
+        would return, from the grouped read."""
+        by_entity = self._by_vendor.get(offer.vendor_id, {})
+        if offer.entity_id is None:
+            return set().union(*by_entity.values())
+        return set(by_entity.get(offer.entity_id, ()))
+
+    def unproven(self, offer: DiscountOffer) -> bool:
+        return offer_currency_unproven(offer, self.open_currencies(offer))
+
+
+class OfferInvoiceFacts:
+    """Each offer's invoice status and net due date, read for a whole list of
+    offers in two statements, so an optimizer run ranks N offers without a
+    query per offer (decisions §845).
+
+    Both come from the same rules the single-offer reads use, which delegate to
+    them: ``settled_invoice_statuses`` (the gate every accept path refuses on)
+    and ``offer_due_dates`` (the sweep's ``_resolve_due_date``: the invoice's
+    current schedule, else its own due date). Asking about an offer the facts
+    were not loaded for raises ``KeyError``: a silent ``None`` would read as
+    "not settled, no due date" and rank an offer nobody can take."""
+
+    def __init__(
+        self,
+        settled: dict[uuid.UUID, str | None],
+        due_dates: dict[uuid.UUID, date | None],
+    ) -> None:
+        self._settled = settled
+        self._due_dates = due_dates
+
+    @classmethod
+    async def load(cls, db: AsyncSession, offers: Iterable[DiscountOffer]) -> OfferInvoiceFacts:
+        offers = list(offers)
+        return cls(
+            await settled_invoice_statuses(db, offers),
+            await offer_due_dates(db, offers),
+        )
+
+    def settled_status(self, offer: DiscountOffer) -> str | None:
+        """``settled_invoice_status(db, offer)``, from the grouped read."""
+        return self._settled[offer.id]
+
+    def due_date(self, offer: DiscountOffer) -> date | None:
+        """``_resolve_due_date(db, offer)``, from the grouped read."""
+        return self._due_dates[offer.id]
+
+
+def build_opportunity(
+    offer: DiscountOffer,
+    *,
+    today: date,
+    currency_proof: OfferCurrencyProof,
+    invoice_facts: OfferInvoiceFacts,
 ) -> OfferOpportunity | None:
     """Turn an open offer into a ranked optimizer opportunity (best tier today).
+
+    ``currency_proof`` and ``invoice_facts`` are loaded once by the caller over
+    every offer it is about to rank (``OfferCurrencyProof.load``,
+    ``OfferInvoiceFacts.load``), and are required: an optional one would let a
+    new caller fall back to a query per offer (decisions §841, §845). With both
+    in hand it reads nothing itself, so it takes no session.
 
     Returns ``None`` when no tier is still achievable, or the offer's invoice is
     already paid / done. Reuses the sweep's
@@ -118,7 +241,7 @@ async def build_opportunity(
     # not an opportunity: ranking it inflated `/optimize`'s totals, the
     # dashboard's `projected_savings` and the copilot's plan by savings nobody
     # can realize — the same gate every accept path refuses on.
-    if await settled_invoice_status(db, offer) is not None:
+    if invoice_facts.settled_status(offer) is not None:
         return None
     pay_by = _tier_deadline(offer, tier, today)
     # `pay_by` is deliberately NOT the last fallback. It used to be, and it made
@@ -128,7 +251,7 @@ async def build_opportunity(
     # positive `net_benefit`, so the offer was permanently unrecommendable.
     # `None` means "no horizon"; the optimizer reports it as unrankable rather
     # than ranking it at zero.
-    due_date = await _resolve_due_date(db, offer) or offer.valid_until
+    due_date = invoice_facts.due_date(offer) or offer.valid_until
     return OfferOpportunity(
         offer_id=str(offer.id),
         invoice_id=str(offer.invoice_id) if offer.invoice_id else None,
@@ -146,7 +269,7 @@ async def build_opportunity(
         # A vendor-wide offer whose currency its vendor's open invoices do not
         # prove (§831): `optimize` reads it as unconvertible, so it joins no
         # total and no cash budget, while its row keeps the code it states.
-        currency_unproven=await vendor_offer_currency_unproven(db, offer),
+        currency_unproven=currency_proof.unproven(offer),
         tier_days=int(tier["days"]),
         discount_percent=offers_svc.tier_percent(tier),
         pay_by=pay_by,

@@ -66,10 +66,11 @@ from app.services.discount_auto_trigger import (
     settled_invoice_statuses,
 )
 from app.services.discount_opportunities import (
+    OfferCurrencyProof,
+    OfferInvoiceFacts,
     build_opportunity,
     currency_unproven_against,
     name_maps,
-    vendor_offer_currency_unproven,
     vendor_open_currencies,
 )
 from app.services.discount_optimizer import optimize
@@ -372,10 +373,12 @@ async def _offer_responses(
     vmap, imap = await name_maps(db, offers)
     may_decide = holds_any_role(user, _ACCEPT_ROLES)
     settled = await settled_invoice_statuses(db, offers) if may_decide else {}
+    # One grouped read for the whole page, never a query per offer (§841).
+    currency_proof = await OfferCurrencyProof.load(db, offers)
     out: list[DiscountOfferResponse] = []
     for offer in offers:
         resp = _response(offer, vmap, imap, today=today)
-        resp.currency_unproven = await vendor_offer_currency_unproven(db, offer)
+        resp.currency_unproven = currency_proof.unproven(offer)
         if may_decide:
             accept = accept_refusal(offer, settled_status=settled.get(offer.id), today=today)
             decline = decline_refusal(offer, today=today)
@@ -887,8 +890,12 @@ async def optimize_discounts(
     )
     offer_by_id = {str(o.id): o for o in rows}
     opportunities = []
+    currency_proof = await OfferCurrencyProof.load(db, rows)
+    invoice_facts = await OfferInvoiceFacts.load(db, rows)
     for offer in rows:
-        opp = await build_opportunity(db, offer, today=today)
+        opp = build_opportunity(
+            offer, today=today, currency_proof=currency_proof, invoice_facts=invoice_facts
+        )
         if opp is not None:
             opportunities.append(opp)
 
@@ -1170,8 +1177,12 @@ async def dashboard(
         .all()
     )
     opportunities = []
+    currency_proof = await OfferCurrencyProof.load(db, open_offers)
+    invoice_facts = await OfferInvoiceFacts.load(db, open_offers)
     for offer in open_offers:
-        opp = await build_opportunity(db, offer, today=today)
+        opp = build_opportunity(
+            offer, today=today, currency_proof=currency_proof, invoice_facts=invoice_facts
+        )
         if opp is not None:
             opportunities.append(opp)
     result = optimize(
