@@ -58,6 +58,7 @@ from app.api.pagination import (
 )
 from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions
 from app.api.refusals import (
+    INVOICE_CURRENCY_HAS_PAYMENTS,
     coded_refusal,
     invoice_currency,
     places_refusal,
@@ -2026,6 +2027,33 @@ async def refuse_places_beyond_currency(
                 raise places_refusal(f"line_items.{name}", currency)
 
 
+async def refuse_recode_with_payments(
+    db: AsyncSession, invoice: Invoice, update_data: dict
+) -> None:
+    """409 ``invoice_currency_has_payments`` when the edit changes the
+    currency of an invoice that has a payment row in any status.
+
+    A payment's ``amount`` is what was sent, in the invoice's currency; a void
+    payment keeps its row as that record. Re-coding the invoice would restate
+    every such payment (and a run's total and label) in a currency it was
+    never paid in, so the money stays as recorded and the re-code is refused
+    (decisions §849)."""
+    if "currency" not in update_data or update_data["currency"] == invoice.currency:
+        return
+    paid = (
+        await db.execute(select(Payment.id).where(Payment.invoice_id == invoice.id).limit(1))
+    ).first()
+    if paid is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(
+                INVOICE_CURRENCY_HAS_PAYMENTS,
+                "This invoice has a payment on record, so its currency cannot be changed: "
+                "the payment states what was paid in the invoice's current currency.",
+            ),
+        )
+
+
 @router.patch("/{invoice_id}", response_model=InvoiceResponse)
 async def update_invoice(
     invoice_id: uuid.UUID,
@@ -2098,6 +2126,7 @@ async def update_invoice(
     # so a legacy row already holding `""` stays editable for everything else.
     if "currency" in update_data:
         update_data["currency"] = invoice_currency(update_data["currency"])
+    await refuse_recode_with_payments(db, invoice, update_data)
     await refuse_places_beyond_currency(db, invoice, update_data)
     # Map frontend field name to DB column
     if "vendor" in update_data:

@@ -37,10 +37,10 @@ matched shares one grid. A payment run is first written before its payments
 the run's total once its currency is known.
 
 When a row's currency changes in a flush, every money figure it governs is
-re-rounded onto the new grid: its in-session children (line items, payments,
-card rebates) in memory, and the children the session does not hold by one
-``UPDATE ... SET x = round(x, places)`` per child table in the same flush
-(decisions §849). The PATCH
+re-rounded onto the new grid: its in-session line items in memory, and the
+lines the session does not hold by one ``UPDATE ... SET x = round(x, places)``
+per line table in the same flush. A payment's amount and a card rebate are
+records of money sent or earned and are never re-graded (decisions §849). The PATCH
 door refuses such a re-code when it would lose a place
 (``api/invoices.refuse_places_beyond_currency``); this is the backstop for
 every other writer.
@@ -479,46 +479,32 @@ def round_money_values(model, values: dict) -> dict:
 
 
 def _child_link(child_mapper):
-    """``(parent_mapper, fk_key, fk_column)`` when ``child_mapper``'s money is
-    in its parent's currency (``PARENT_OF`` or ``FK_PARENT_OF``), else ``None``.
-    ``fk_key`` is the child attribute holding the parent's primary key."""
+    """``(parent_mapper, fk_key, fk_column)`` when ``child_mapper`` is a line
+    table whose money is re-graded with its parent's currency (``PARENT_OF``),
+    else ``None``. ``fk_key`` is the child attribute holding the parent's key.
+
+    ``FK_PARENT_OF``'s rows are deliberately not here: a payment's ``amount``
+    records what was sent and a card rebate what was earned, so neither is
+    ever re-graded when its parent's code changes (the PATCH door refuses
+    re-coding an invoice that has a payment, decisions §849)."""
     table = getattr(child_mapper.local_table, "name", None)
     rel_name = PARENT_OF.get(table)
-    if rel_name is not None:
-        if rel_name not in child_mapper.relationships:
-            return None
-        rel = child_mapper.relationships[rel_name]
-        local = list(rel.local_columns)
-        if len(local) != 1:
-            return None
-        return rel.mapper, child_mapper.get_property_by_column(local[0]).key, local[0]
-    spec = FK_PARENT_OF.get(table)
-    if spec is None:
+    if rel_name is None or rel_name not in child_mapper.relationships:
         return None
-    import importlib
-
-    fk_key, module, name = spec
-    parent_mapper = sa_inspect(getattr(importlib.import_module(module), name))
-    return parent_mapper, fk_key, child_mapper.columns[fk_key]
-
-
-def _parent_governed(table: str, column: str) -> bool:
-    """True when ``column`` of a child ``table`` is on its parent's grid (not
-    on a code of its own, as a payment's ``settled_amount`` /
-    ``source_amount`` are). A payment's only such figure is ``amount``
-    (``_payment_currency``)."""
-    if (table, column) in CURRENCY_COLUMN_OF:
-        return False
-    return table != "payments" or column == "amount"
+    rel = child_mapper.relationships[rel_name]
+    local = list(rel.local_columns)
+    if len(local) != 1:
+        return None
+    return rel.mapper, child_mapper.get_property_by_column(local[0]).key, local[0]
 
 
-#: Per parent class: ``[(child_mapper, fk_key, fk_column, money_columns)]``.
+#: Per parent class: ``[(child_mapper, fk_key, fk_column, money_keys, columns)]``.
 _CHILD_SPECS: dict[type, list] = {}
 
 
 def _child_specs(parent_mapper):
-    """Every child table whose money ``parent_mapper``'s ``currency`` governs,
-    with the money columns it governs there."""
+    """Every line table whose money ``parent_mapper``'s ``currency`` governs,
+    with its money columns (attribute keys, and the columns)."""
     specs = _CHILD_SPECS.get(parent_mapper.class_)
     if specs is None:
         specs = []
@@ -526,20 +512,22 @@ def _child_specs(parent_mapper):
             link = _child_link(child_mapper)
             if link is None or not parent_mapper.isa(link[0]):
                 continue
-            table = child_mapper.local_table.name
-            columns = [
-                prop.columns[0]
+            props = [
+                prop
                 for prop in child_mapper.column_attrs
-                if _is_money(prop.columns[0]) and _parent_governed(table, prop.columns[0].name)
+                if _is_money(prop.columns[0])
+                and (child_mapper.local_table.name, prop.columns[0].name) not in CURRENCY_COLUMN_OF
             ]
-            if columns:
-                specs.append((child_mapper, link[1], link[2], columns))
+            if props:
+                keys = [prop.key for prop in props]
+                columns = [prop.columns[0] for prop in props]
+                specs.append((child_mapper, link[1], link[2], keys, columns))
         _CHILD_SPECS[parent_mapper.class_] = specs
     return specs
 
 
 def _children_in_session(session, parent):
-    """Child rows already in ``session`` whose parent is ``parent`` (by the
+    """Line rows already in ``session`` whose parent is ``parent`` (by the
     foreign key the session holds for them)."""
     parent_mapper = sa_inspect(parent).mapper
     pk = sa_inspect(parent).identity
@@ -555,21 +543,23 @@ def _children_in_session(session, parent):
 
 
 def _re_round_stored_children(session, parent) -> None:
-    """Re-round, in the database, the money of ``parent``'s children the
-    session does not hold, onto the grid of ``parent``'s new ``currency``.
+    """Re-round, in the database, the money of ``parent``'s lines the session
+    does not round in memory, onto the grid of ``parent``'s new ``currency``.
 
-    The in-session children are re-rounded in memory (``round_money_on``) and
-    written by this flush; a child the session never loaded would otherwise
+    The in-session lines are re-rounded in memory (``round_money_on``) and
+    written by this flush; a line the session never loaded would otherwise
     keep the figure it was stored at — a USD line at ``12.345`` after its
     invoice's code went from NULL to USD, which the ERP later refuses
-    (decisions §849). One ``UPDATE`` per child table, in the caller's
+    (decisions §849). One ``UPDATE`` per line table, in the caller's
     transaction: ``round(x, places)`` is half away from zero on ``numeric``,
     the hook's ``ROUND_HALF_UP``, and ``places`` is ``input_places`` — the
-    grid ``input_step`` names. Excluded: every row the session holds with its
-    foreign key loaded (those are the flush's to write, so each row is rounded
-    by one writer, never twice, and a row this flush moves to another parent
-    is not rounded on this one's grid). An expired row is not excluded: it
-    carries no pending change and reloads the rounded figure."""
+    grid ``input_step`` names.
+
+    Excluded, so each row has one writer: a held row whose money attributes
+    are all loaded (rounded in memory, written by this flush), and a held row
+    whose loaded foreign key names another parent (this flush moves it; it is
+    not on this parent's grid). A held row with any money attribute expired or
+    deferred is included: memory cannot round what it does not hold."""
     state = sa_inspect(parent)
     if not state.identity:
         return
@@ -578,14 +568,16 @@ def _re_round_stored_children(session, parent) -> None:
         return
     places = input_places(code)
     parent_pk = state.identity[0]
-    for child_mapper, fk_key, fk_column, columns in _child_specs(state.mapper):
-        held = [
-            obj_state.identity[0]
-            for obj_state in (sa_inspect(o) for o in session.identity_map.values())
-            if obj_state.mapper.isa(child_mapper)
-            and obj_state.identity
-            and fk_key in obj_state.dict
-        ]
+    for child_mapper, fk_key, fk_column, keys, columns in _child_specs(state.mapper):
+        held = []
+        for obj in session.identity_map.values():
+            obj_state = sa_inspect(obj)
+            if not (obj_state.mapper.isa(child_mapper) and obj_state.identity):
+                continue
+            moving = fk_key in obj_state.dict and obj_state.dict[fk_key] != parent_pk
+            loaded = fk_key in obj_state.dict and all(k in obj_state.dict for k in keys)
+            if moving or loaded:
+                held.append(obj_state.identity[0])
         table = child_mapper.local_table
         pk_column = child_mapper.primary_key[0]
         stmt = (

@@ -394,6 +394,7 @@ export const messages = {
 	'refusal.csvCurrencyInvalid': "{value} ist kein dreistelliger Währungscode wie USD oder EUR, daher wurde diese Zeile nicht importiert.",
 	'refusal.invoiceCurrencyRequired': "Eine Rechnung braucht eine Währung. Geben Sie ihren dreistelligen Code ein, etwa USD oder EUR; sie wird nie angenommen.",
 	'refusal.invoiceCurrencyInvalid': "{value} ist kein dreistelliger Währungscode wie USD oder EUR.",
+	'refusal.invoiceCurrencyHasPayments': "Für diese Rechnung ist eine Zahlung erfasst, daher kann ihre Währung nicht geändert werden: Die Zahlung hält fest, was in der aktuellen Währung der Rechnung gezahlt wurde.",
 	'refusal.csvCardAmountInvalid': "Der Betrag {value} ist keine Zahl, daher wurde diese Zeile nicht importiert.",
 	'refusal.csvDateMissing': "Die Spalte date ist leer, daher wurde diese Zeile nicht importiert.",
 	'refusal.csvDateInvalid': "Das Datum {value} kann dieser Import nicht lesen, daher wurde diese Zeile nicht importiert.",

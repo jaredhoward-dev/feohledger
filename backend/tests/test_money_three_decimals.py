@@ -345,12 +345,11 @@ def test_a_currency_change_re_rounds_the_figures_it_governs():
     assert other.total == Decimal("9.876")
     # The lines and payments the session does not hold are re-rounded in the
     # database, sparing the rows the session holds (decisions §849).
+    # A payment is a record of what was sent and is never re-graded.
     sent = {table: (cols, sql) for table, cols, sql in _re_rounds(s)}
-    assert set(sent) == {"invoice_line_items", "payments"}
-    assert sent["payments"][0] == ["amount"]
+    assert set(sent) == {"invoice_line_items"}
     assert {"total", "unit_price"} <= set(sent["invoice_line_items"][0])
     assert "NOT IN" in sent["invoice_line_items"][1]
-    assert "NOT IN" not in sent["payments"][1]
 
 
 def test_a_currency_change_on_a_pending_or_code_less_parent_sends_nothing():
@@ -835,10 +834,11 @@ async def test_a_payment_run_with_no_known_currency_keeps_three_places(realdb):
 
 @pytest.mark.asyncio
 async def test_a_currency_set_later_re_rounds_the_lines_the_session_never_loaded(realdb):
-    """An intake invoice with no code gets a line at 12.345 and a payment at
-    7.005 (no grid yet, so both keep three places). A later session loads only
-    the invoice and sets USD: the stored line and payment are put on the cent
-    grid in that flush, not left for the ERP to refuse (decisions §849). A
+    """An intake invoice with no code gets a line at 12.345 (no grid yet, so it
+    keeps three places). A later session loads only the invoice and sets USD:
+    the stored line is put on the cent grid in that flush, not left for the ERP
+    to refuse (decisions §849). A payment row is a record of what was sent and
+    keeps its figure. A
     line the session holds and edits is written by the flush, once; another
     invoice's line is untouched; and a KWD code keeps the fils."""
     from sqlalchemy import select
@@ -871,7 +871,7 @@ async def test_a_currency_set_later_re_rounds_the_lines_the_session_never_loaded
     line = InvoiceLineItem.total
     assert await _stored(mk, line, InvoiceLineItem.id, unloaded.id) == Decimal("12.35")
     assert await _stored(mk, line, InvoiceLineItem.id, edited.id) == Decimal("2.23")
-    assert await _stored(mk, Payment.amount, Payment.id, pay.id) == Decimal("7.01")
+    assert await _stored(mk, Payment.amount, Payment.id, pay.id) == Decimal("7.005")
     assert await _stored(mk, line, InvoiceLineItem.id, bystander.id) == Decimal("12.345")
     assert await _stored(mk, line, InvoiceLineItem.id, fils.id) == Decimal("12.346")
 
@@ -896,3 +896,65 @@ async def test_a_negative_stored_line_rounds_away_from_zero_like_the_hook(realdb
     assert await _stored(mk, InvoiceLineItem.total, InvoiceLineItem.id, credit.id) == Decimal(
         "-2.35"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_held_line_with_its_money_expired_is_rounded_in_the_database(realdb):
+    """A line the session holds with its foreign key loaded but its money
+    expired cannot be rounded in memory, so the UPDATE must not skip it."""
+    from sqlalchemy import select
+
+    mk = realdb.sessionmaker("a")
+    (blank,), _ent = await _seed_invoices(mk, realdb.info("a").org_id, None)
+    async with mk() as s:
+        line = InvoiceLineItem(invoice_id=blank, total=Decimal("4.445"))
+        s.add(line)
+        await s.commit()
+    async with mk() as s:
+        held = (
+            await s.execute(select(InvoiceLineItem).where(InvoiceLineItem.id == line.id))
+        ).scalar_one()
+        s.expire(held, ["total", "unit_price"])
+        assert "invoice_id" in held.__dict__
+        inv = (await s.execute(select(Invoice).where(Invoice.id == blank))).scalar_one()
+        inv.currency = "USD"
+        await s.commit()
+    assert await _stored(mk, InvoiceLineItem.total, InvoiceLineItem.id, line.id) == Decimal("4.45")
+
+
+@pytest.mark.asyncio
+async def test_a_voided_payment_keeps_its_amount_and_its_invoice_cannot_be_re_coded(realdb):
+    """A completed KWD payment voided (row kept) and its invoice recalled: a
+    currency PATCH is a coded 409, and no writer that re-codes the invoice
+    anyway restates what left the bank (decisions §849)."""
+    from sqlalchemy import select, update
+
+    from app.models.invoice import InvoiceStatus
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    (kwd,), ent = await _seed_invoices(mk, org_id, "KWD")
+    async with mk() as s:
+        pay = Payment(invoice_id=kwd, entity_id=ent, amount=Decimal("113.275"), status="voided")
+        s.add(pay)
+        await s.execute(
+            update(Invoice)
+            .where(Invoice.id == kwd)
+            .values(status=InvoiceStatus.ready_for_review, amount=Decimal("113.28"))
+        )
+        await s.commit()
+    async with realdb.client(key="a", role="admin") as c:
+        refused = await c.patch(f"/api/invoices/{kwd}", json={"currency": "USD"})
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "invoice_currency_has_payments"
+    async with mk() as s:
+        assert (
+            await s.execute(select(Invoice.currency).where(Invoice.id == kwd))
+        ).scalar_one() == "KWD"
+        # Any other writer that re-codes it: the payment is still not re-graded.
+        inv = (await s.execute(select(Invoice).where(Invoice.id == kwd))).scalar_one()
+        held = (await s.execute(select(Payment).where(Payment.id == pay.id))).scalar_one()
+        inv.currency = "USD"
+        await s.commit()
+        assert held.amount == Decimal("113.275")
+    assert await _stored(mk, Payment.amount, Payment.id, pay.id) == Decimal("113.275")

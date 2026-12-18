@@ -1072,8 +1072,21 @@ async def run_extraction(
         ):
             raise _ReadSuperseded(result.provider)
 
-        # Apply extracted fields to invoice
-        _apply_extraction(invoice, result, amount_convention, org_settings=org_settings)
+        # Apply extracted fields to invoice. An invoice with a payment row (a
+        # void one included) keeps its currency: the payment records what was
+        # sent in it, and the edit form refuses the same re-code (§849).
+        from app.models.payment import Payment
+
+        has_payment = (
+            await db.execute(sa_select(Payment.id).where(Payment.invoice_id == invoice.id).limit(1))
+        ).first() is not None
+        _apply_extraction(
+            invoice,
+            result,
+            amount_convention,
+            org_settings=org_settings,
+            keep_currency=has_payment,
+        )
 
         # A read that ran supersedes an earlier pause notice. `refresh_warnings`
         # carries `ai_reading_paused` forward as an upstream type, so nothing
@@ -2242,6 +2255,8 @@ def _apply_extraction(
     result: ExtractionResult,
     convention: AmountConvention | None = None,
     org_settings: dict | None = None,
+    *,
+    keep_currency: bool = False,
 ) -> None:
     """Apply extracted fields to the invoice record.
 
@@ -2322,7 +2337,9 @@ def _apply_extraction(
     # field is empty, never a default (`CurrencyEvidence`). On a conflict the
     # row's currency is left as it was, beside amounts that were left as they
     # were: neither half of the contradiction is written.
-    if evidence.currency is not None:
+    # ``keep_currency``: the invoice has a payment row, whose amount records
+    # what was sent in the current code; a re-read never re-codes it (§849).
+    if evidence.currency is not None and not keep_currency:
         invoice.currency = evidence.currency
 
     # Payment method — map free-form to canonical dropdown values.
