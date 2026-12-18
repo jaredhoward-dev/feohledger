@@ -4365,27 +4365,41 @@ def _d365_maybe_lose_read(company_id: str, record: dict) -> None:
     raise _d365_error(503, "ServiceUnavailable", "The service is temporarily unavailable.")
 
 
+def _d365_round(amount: Decimal, step: Decimal) -> Decimal:
+    """`amount` to the nearest multiple of `step` (half up), as BC rounds an
+    amount to a currency's Amount Rounding Precision (0.05, 1 and 5 included)."""
+    from decimal import ROUND_HALF_UP
+
+    return (amount / step).to_integral_value(ROUND_HALF_UP) * step
+
+
 def _d365_invoice_totals(raw_body: bytes, company_id: str) -> dict:
     """`totalAmountExcludingTax` / `totalTaxAmount` / `totalAmountIncludingTax`
-    as BC computes them: the lines' quantity x unitCost, plus the company's VAT.
-    Summed in Decimal (the body is parsed without a float hop), rounded to the
-    invoice currency's `amountRoundingPrecision` on the Currencies list (the
-    cent for one not listed, as the LCY), and rendered as JSON numbers."""
+    as BC computes them: each line's quantity x unitCost rounded to the invoice
+    currency's `amountRoundingPrecision` on the Currencies list
+    (`D365_LCY_ROUNDING_PRECISION` for one not listed, as the LCY), summed in
+    Decimal (the body is parsed without a float hop), plus the company's VAT,
+    and rendered as JSON numbers."""
     import json
 
     body = json.loads(raw_body, parse_float=Decimal)
     code = str(body.get("currencyCode") or "").upper()
     listed = next((c for c in D365_CURRENCIES if c["code"] == code), None)
-    step = Decimal(str(listed["amountRoundingPrecision"])) if listed else Decimal("0.01")
+    step = (
+        Decimal(str(listed["amountRoundingPrecision"])) if listed else D365_LCY_ROUNDING_PRECISION
+    )
     net = sum(
         (
-            Decimal(str(line.get("quantity", 1))) * Decimal(str(line.get("unitCost", 0)))
+            _d365_round(
+                Decimal(str(line.get("quantity", 1))) * Decimal(str(line.get("unitCost", 0))),
+                step,
+            )
             for line in body.get("purchaseInvoiceLines") or []
         ),
         Decimal(0),
-    ).quantize(step)
+    )
     rate = D365_VAT_COMPANIES.get(company_id, Decimal(0))
-    tax = (net * rate / Decimal(100)).quantize(step)
+    tax = _d365_round(net * rate / Decimal(100), step)
     return {
         "totalAmountExcludingTax": float(net),
         "totalTaxAmount": float(tax),
@@ -4466,6 +4480,11 @@ D365_CURRENCIES: list[dict] = [
     {"id": "cur-kwd", "code": "KWD", "displayName": "Kuwaiti dinar", "symbol": "KD",
      "amountDecimalPlaces": "3:3", "amountRoundingPrecision": 0.001},
 ]
+
+# The LCY's Amount Rounding Precision (BC keeps it on the General Ledger
+# Setup, which API v2.0 does not expose). A test sets it to model a company
+# whose local currency keeps the fils.
+D365_LCY_ROUNDING_PRECISION = Decimal("0.01")
 
 _D365_CURRENCY_FILTER = re.compile(r"code\s+eq\s+'([A-Za-z]{3})'", re.IGNORECASE)
 

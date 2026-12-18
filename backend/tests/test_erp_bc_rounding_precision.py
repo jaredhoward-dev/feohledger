@@ -2,9 +2,11 @@
 
 BC rounds a purchase line to the precision the company set for the currency
 (API v2.0 ``currency.amountRoundingPrecision``), which an admin may have left
-at 0.01 for a three-decimal currency. Before the draft is created, a push with a
-fractional amount reads it once and refuses ``line_amount_precision`` past it;
-the cent applies when BC states none (decisions §851).
+at 0.01 for a three-decimal currency. Before the draft is created, a push with
+an amount finer than the cent reads it once and refuses
+``line_amount_precision`` off it. A currency BC does not list (usually the local
+currency) gets §844's ISO check only, and the draft's total check is the
+backstop for it and for a precision coarser than the cent (decisions §851).
 
 The adapter runs against tools/fake-erp in-process (``httpx.ASGITransport``),
 whose Currencies list is EUR at 0.01 and KWD at 0.001, with USD (its LCY)
@@ -23,7 +25,12 @@ import pytest
 from app.config import settings
 from app.services.erp_adapters import dynamics_365_bc as bc
 from app.services.erp_adapters.amount_precision import LINE_AMOUNT_PRECISION
-from app.services.erp_adapters.base import InvoicePayload, LineItemPayload
+from app.services.erp_adapters.base import (
+    POSTED_TOTAL_MISMATCH,
+    ErpPostResult,
+    InvoicePayload,
+    LineItemPayload,
+)
 from app.services.erp_adapters.dynamics_365_bc import (
     BusinessCentralAdapter,
     _bc_line,
@@ -153,43 +160,98 @@ def test_a_fils_line_is_refused_even_when_the_header_is_on_the_cent(fake, monkey
     assert _creates(fake) == 0
 
 
-def test_a_cent_bill_is_refused_where_the_company_rounds_to_whole_units(fake, monkeypatch):
-    """The precision can be coarser than the ISO exponent: EUR set to 1."""
+def _deletes(fake) -> int:
+    return sum(1 for method, _path, _q in fake.calls if method == "DELETE")
+
+
+def test_a_precision_coarser_than_the_cent_is_left_to_the_draft_total_check(fake, monkeypatch):
+    """No read for a bill on the cent: a coarser precision (EUR at 1) makes BC
+    round the draft, and the total check refuses it and deletes the draft."""
     _set_precision(fake, monkeypatch, "EUR", 1)
     result = asyncio.run(_adapter().post_invoice(_payload(Decimal("100.50"), "EUR")))
 
-    assert result.refusal_code == LINE_AMOUNT_PRECISION
-    assert result.not_posted is True
-    assert _creates(fake) == 0
+    assert result.refusal_code == POSTED_TOTAL_MISMATCH
+    assert _currency_reads(fake) == []
+    assert _creates(fake) == 1 and _deletes(fake) == 1
+    assert fake.STATE["d365_invoices"] == {}
 
 
-def test_an_amount_on_a_coarse_grid_still_posts(fake, monkeypatch):
-    """A multiple of the precision, not just fewer places: 0.05 keeps 100.15."""
-    _set_precision(fake, monkeypatch, "EUR", 0.05)
-    result = asyncio.run(_adapter().post_invoice(_payload(Decimal("100.15"), "EUR")))
+def test_a_whole_amount_off_a_grid_above_one_is_caught_too(fake, monkeypatch):
+    """12 is whole but not a multiple of 5: BC books 10, so the draft's total
+    check refuses it (the read is skipped, not the protection)."""
+    _set_precision(fake, monkeypatch, "EUR", 5)
+    result = asyncio.run(_adapter().post_invoice(_payload(Decimal("12.00"), "EUR")))
+
+    assert result.refusal_code == POSTED_TOTAL_MISMATCH
+    assert fake.STATE["d365_invoices"] == {}
+
+
+def test_a_whole_amount_off_a_grid_above_one_is_refused_when_read(monkeypatch):
+    """When the read happens (a fils amount elsewhere on the bill), the grid
+    is a multiple, not a count of places: 12 on a 5 grid is refused."""
+    _with_precision(monkeypatch, Decimal("5"))
+    lines = _lines(["12.000", "3.005"], None)
+    checked = asyncio.run(_adapter()._bc_rounding_refusal({}, _payload(Decimal("15.005")), lines))
+    assert isinstance(checked, ErpPostResult)
+    assert checked.refusal_code == LINE_AMOUNT_PRECISION
+
+
+def test_a_multiple_of_the_stated_precision_posts(fake, monkeypatch):
+    """A multiple of the precision, not just fewer places: 0.005 keeps 115.005
+    and refuses 115.003."""
+    _set_precision(fake, monkeypatch, "KWD", 0.005)
+    result = asyncio.run(_adapter().post_invoice(_payload(Decimal("115.005"))))
     assert result.success, result.message
 
     fake.STATE = fake._fresh_state()
     result = asyncio.run(
-        _adapter().post_invoice(_payload(Decimal("100.17"), "EUR", invoice_number="INV-2"))
+        _adapter().post_invoice(_payload(Decimal("115.003"), invoice_number="INV-2"))
     )
     assert result.refusal_code == LINE_AMOUNT_PRECISION
+    assert _creates(fake) == 1  # the first push's only
 
 
-# --- BC states no precision: the cent ----------------------------------------
+# --- the currency is not on BC's Currencies list: §844's check only ----------
 
 
-def test_an_unlisted_currency_is_held_to_the_cent(fake, monkeypatch):
+def test_an_unlisted_currency_that_keeps_the_fils_posts(fake, monkeypatch):
     """The LCY is normally not on the Currencies list, and API v2.0's General
-    Ledger Setup does not expose its precision: the cent, fail closed."""
+    Ledger Setup does not expose its precision. A KWD company whose ledger
+    keeps the fils posts its fils bill, as under §844."""
+    _set_precision(fake, monkeypatch, "KWD", None)
+    monkeypatch.setattr(fake, "D365_LCY_ROUNDING_PRECISION", Decimal("0.001"))
+    result = asyncio.run(_adapter().post_invoice(_payload(Decimal("115.005"))))
+
+    assert result.success, result.message
+    assert len(_currency_reads(fake)) == 1
+
+
+def test_an_unlisted_currency_left_at_the_cent_is_refused_by_the_total_check(fake, monkeypatch):
+    """The same bill where the ledger keeps the cent: BC rounds the draft to
+    115.01, the total check refuses it and the draft is deleted."""
     _set_precision(fake, monkeypatch, "KWD", None)
     result = asyncio.run(_adapter().post_invoice(_payload(Decimal("115.005"))))
-    assert result.refusal_code == LINE_AMOUNT_PRECISION
-    assert _creates(fake) == 0
 
-    fake.STATE = fake._fresh_state()
-    result = asyncio.run(_adapter().post_invoice(_payload(Decimal("100.25"), "USD")))
-    assert result.success, result.message
+    assert result.refusal_code == POSTED_TOTAL_MISMATCH
+    assert _creates(fake) == 1 and _deletes(fake) == 1
+    assert fake.STATE["d365_invoices"] == {}
+
+
+def test_an_unlisted_currency_lets_the_net_reprice_proceed(monkeypatch):
+    _with_precision(monkeypatch, None)
+    created: list[list[dict]] = []
+
+    async def create(self, payload, lines, headers, own=None):
+        created.append(lines)
+        return ErpPostResult(success=False, message="stop here")
+
+    monkeypatch.setattr(BusinessCentralAdapter, "_create_draft", create)
+    lines = _lines(["115.000"], ["100.005"])
+    asyncio.run(_adapter()._reprice_to_net(_payload(Decimal("115.000")), lines, {}))
+    assert created == [lines.net]
+
+
+# --- BC lists the currency but states no usable precision: the cent --------
 
 
 @pytest.mark.parametrize("stated", [None, 0, -0.001, "not a number", "", True])
@@ -242,14 +304,17 @@ def test_an_unreadable_200_is_a_retryable_failure_not_the_cent():
 def test_the_precision_is_read_exactly():
     body = b'{"value": [{"code": "KWD", "amountRoundingPrecision": 0.001}]}'
     assert _read_rounding_precision(_response(200, body)) == Decimal("0.001")
-    assert _read_rounding_precision(_response(200, b'{"value": []}')) == Decimal("0.01")
+    assert _read_rounding_precision(_response(200, b'{"value": []}')) is None
 
 
 # --- no read when it cannot matter; one read per push ------------------------
 
 
-def test_a_whole_number_bill_makes_no_read(fake):
-    result = asyncio.run(_adapter().post_invoice(_payload(Decimal("115.000"))))
+@pytest.mark.parametrize(
+    ("amount", "currency"), [(Decimal("115.000"), "KWD"), (Decimal("100.25"), "EUR")]
+)
+def test_a_bill_on_the_cent_makes_no_read(fake, amount, currency):
+    result = asyncio.run(_adapter().post_invoice(_payload(amount, currency)))
     assert result.success, result.message
     assert _currency_reads(fake) == []
 
@@ -284,7 +349,7 @@ def _lines(gross: list[str], net: list[str] | None) -> _BcLines:
     )
 
 
-def _with_precision(monkeypatch, precision: Decimal) -> list[str]:
+def _with_precision(monkeypatch, precision: Decimal | None) -> list[str]:
     asked: list[str] = []
 
     async def stated(self, headers, currency):

@@ -424,14 +424,6 @@ def _bc_draft(doc_id: str, total: Decimal, status: str = "Draft") -> MagicMock:
     return resp
 
 
-def _bc_no_currency_row() -> MagicMock:
-    """The ``currencies`` read a fractional push makes first (decisions §851):
-    no row for USD (the company's local currency), so the cent applies."""
-    resp = _mock_response(200, {})
-    resp.content = dumps_exact_json({"value": []}).encode()
-    return resp
-
-
 def test_d365_compares_the_drafts_total_exactly(monkeypatch):
     """BC's `totalAmountIncludingTax` is read without a float hop: a total one
     double-rounding away from the approved amount is a mismatch, and the
@@ -444,7 +436,6 @@ def test_d365_compares_the_drafts_total_exactly(monkeypatch):
             client.get = AsyncMock(
                 side_effect=[
                     _mock_response(200, {"value": []}),
-                    _bc_no_currency_row(),
                     _bc_draft("bc-9", total),
                     _bc_draft("bc-9", total, "Open"),
                 ]
@@ -473,7 +464,6 @@ def test_d365_posts_exact_decimal_unit_costs(monkeypatch):
         client.get = AsyncMock(
             side_effect=[
                 _mock_response(200, {"value": []}),
-                _bc_no_currency_row(),
                 _bc_draft("bc-1", LOSSY_AMOUNT),
                 _bc_draft("bc-1", LOSSY_AMOUNT, "Open"),
             ]
@@ -519,7 +509,6 @@ def test_d365_sends_the_line_gross_at_the_currency_scale(monkeypatch):
         client.get = AsyncMock(
             side_effect=[
                 _mock_response(200, {"value": []}),
-                _bc_no_currency_row(),
                 _bc_draft("bc-3", Decimal("4375.00")),
                 _bc_draft("bc-3", Decimal("4375.00"), "Open"),
             ]
@@ -549,7 +538,6 @@ def test_d365_header_only_invoice_posts_the_exact_amount(monkeypatch):
         client.get = AsyncMock(
             side_effect=[
                 _mock_response(200, {"value": []}),
-                _bc_no_currency_row(),
                 _bc_draft("bc-2", LOSSY_AMOUNT),
                 _bc_draft("bc-2", LOSSY_AMOUNT, "Open"),
             ]
