@@ -762,19 +762,19 @@ async def _portal_logins(session: AsyncSession, tally: _Tally) -> None:
     (``requester_provisioned_by_user_id``). Ended in one act by anyone else:
     deactivate the login, or reset its password, which re-stamps it.
 
-    A kind of its own (``docs/decisions.md`` §835), stated by count: portal
-    logins are managed per vendor and have no workspace-wide list."""
+    A kind of its own (``docs/decisions.md`` §835), one count per login,
+    listed across every vendor by ``GET /api/vendors/portal-users`` (§847)."""
     from app.models.vendor_user import VendorUser
 
-    for provisioner in (
+    for login_id, provisioner in (
         await session.execute(
-            select(VendorUser.provisioned_by_user_id).where(
+            select(VendorUser.id, VendorUser.provisioned_by_user_id).where(
                 VendorUser.is_active.is_(True),
                 VendorUser.provisioned_by_user_id.in_(list(tally.ids.values())),
             )
         )
-    ).scalars():
-        tally.add(provisioner, KIND_OPEN_PORTAL_LOGINS)
+    ).all():
+        tally.add(provisioner, KIND_OPEN_PORTAL_LOGINS, record=login_id)
 
 
 async def open_records(
@@ -812,8 +812,8 @@ async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
 
 #: The kinds a list page can show for one person, and the pass that counts
 #: each: :func:`open_record_ids` runs only that pass (``docs/decisions.md``
-#: §819, §820, §827, §835, §843). A kind not here is stated by count, not
-#: listed: approval steps and portal logins have no list of their own. The
+#: §819, §820, §827, §835, §843, §847). A kind not here is stated by count,
+#: not listed: approval steps have no list of their own. The
 #: invoice pass counts two kinds, each with its own rows, and the receiving
 #: pass (the invoice pass and the goods not yet invoiced) two more.
 LISTABLE_KINDS = {
@@ -829,6 +829,7 @@ LISTABLE_KINDS = {
     KIND_OPEN_REQUISITIONS: _requisitions,
     KIND_OPEN_VENDOR_CHANGES: _vendor_changes,
     KIND_OPEN_VENDOR_REVIEWS: _vendor_reviews,
+    KIND_OPEN_PORTAL_LOGINS: _portal_logins,
     KIND_RECURRING_TEMPLATES: _recurring_templates,
     KIND_OPEN_INTAKE_REQUESTS: _intake_requests,
 }

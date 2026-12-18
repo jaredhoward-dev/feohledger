@@ -28,6 +28,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.erp_listing_sync import read_listing_committing_pages
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -1313,6 +1314,60 @@ def _change_request_approve_verdict(req, user: User, may_approve: bool) -> dict 
         return role_not_permitted()
     refusal = change_request_approve_refusal(req, user.id)
     return refusal.verdict() if refusal is not None else None
+
+
+# ---------- Supplier-portal logins, every vendor ----------
+#
+# Declared before the parametric `/{vendor_id}` routes, as `/change-requests`
+# and `/screening/review-queue` are, so "portal-users" is never read as an id.
+
+
+@router.get("/portal-users")
+async def list_all_portal_users(
+    pagination: PaginationParams = Depends(pagination_params),
+    held_by: uuid.UUID | None = None,
+    active: bool | None = None,
+    db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
+    # The per-vendor list's gate (`GET /{vendor_id}/portal-users`): this is the
+    # same rows across every vendor, not a wider read.
+    user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO)),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """Every supplier-portal login in the workspace, newest first, each with
+    its vendor's name. ``active`` narrows to working (``true``) or deactivated
+    (``false``) logins. ``held_by`` narrows to the working logins that person
+    provisioned, the ones holding their delete or erasure (``api/held_by``,
+    decisions §847): ``user.manage`` only, every entity, and an empty set
+    matches nothing."""
+    from app.services.segregation_holds import KIND_OPEN_PORTAL_LOGINS
+
+    only_ids = await held_by_ids(held_by, KIND_OPEN_PORTAL_LOGINS, user, org)
+    entity_id = held_by_entity_scope(held_by, entity_id)
+    query = apply_entity_scope(
+        select(VendorUser, Vendor.name).join(Vendor, Vendor.id == VendorUser.vendor_id),
+        Vendor,
+        entity_id,
+        include_shared=True,
+    )
+    if only_ids is not None:
+        query = query.where(VendorUser.id.in_(only_ids))
+    if active is not None:
+        query = query.where(VendorUser.is_active.is_(active))
+
+    total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar() or 0
+    rows = (
+        await db.execute(
+            query.order_by(VendorUser.created_at.desc(), VendorUser.id.desc())
+            .offset(pagination.offset)
+            .limit(pagination.limit)
+        )
+    ).all()
+    items = [
+        {**_vendor_user_response(vu).model_dump(mode="json"), "vendor_name": name}
+        for vu, name in rows
+    ]
+    return paginated(items, total, pagination)
 
 
 # ---------- Sanctions / risk screening ----------

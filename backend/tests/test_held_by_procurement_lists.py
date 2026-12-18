@@ -247,6 +247,29 @@ async def _flagged_vendor_row(realdb, key, uid, is_open):
         return row.id
 
 
+async def _portal_login_row(realdb, key, uid, is_open):
+    """A supplier-portal login ``uid`` provisioned, on a vendor of its own:
+    working while open, deactivated once closed."""
+    from app.models.vendor_user import VendorUser
+
+    org_id = realdb.info(key).org_id
+    async with realdb.sessionmaker(key)() as s:
+        vendor = Vendor(name=f"Portal {uuid.uuid4().hex[:6]}", organization_id=org_id)
+        s.add(vendor)
+        await s.flush()
+        row = VendorUser(
+            vendor_id=vendor.id,
+            organization_id=org_id,
+            email=f"ap-{uuid.uuid4().hex[:8]}@supplier.test",
+            full_name="Supplier Clerk",
+            is_active=is_open,
+            provisioned_by_user_id=uid,
+        )
+        s.add(row)
+        await s.commit()
+        return row.id
+
+
 async def _order(s, key, realdb, *, billed: bool) -> PurchaseOrder:
     """An open order; ``billed`` puts an approved invoice someone else
     uploaded against it, so its goods are counted with that invoice."""
@@ -364,6 +387,7 @@ async def _unbilled_inspection_row(realdb, key, uid, is_open):
             (_flagged_vendor_row,),
             ("/api/vendors", "/api/vendors/counts"),
         ),
+        ("open_portal_logins", (_portal_login_row,), ("/api/vendors/portal-users",)),
         (
             "open_receiving",
             (_billed_receipt_row, _unbilled_receipt_row),
@@ -614,3 +638,31 @@ async def test_a_receipt_two_open_invoices_bill_is_one_record(realdb, pat):
     assert await _holds(realdb, uid) == {"open_invoices": 1, "open_receiving": 1}
     db_name = realdb.info("a").db_name
     assert await segregation_holds.open_record_ids(db_name, uid, "open_receiving") == {twice_id}
+
+
+async def test_the_workspace_portal_login_list_spans_vendors_and_filters(realdb, pat):
+    """``GET /api/vendors/portal-users`` (decisions §847) lists every vendor's
+    logins with the vendor's name, ``active`` narrows to working or
+    deactivated ones, and the per-vendor list's roles read it: a clerk is
+    refused, as on the per-vendor list."""
+    uid = pat["user_id"]
+    working = {await _portal_login_row(realdb, "a", uid, True) for _ in range(2)}
+    ended = await _portal_login_row(realdb, "a", uuid.uuid4(), False)
+    await _portal_login_row(realdb, "b", uid, True)
+
+    async with realdb.client(key="a", role="cfo") as c:
+        everyone = await c.get("/api/vendors/portal-users", params={"page_size": 100})
+        assert everyone.status_code == 200, everyone.text
+        listed = {uuid.UUID(i["id"]): i for i in everyone.json()["items"]}
+        assert working | {ended} <= set(listed)
+        assert all(i["vendor_name"].startswith("Portal ") for i in listed.values())
+
+        on = await c.get("/api/vendors/portal-users", params={"active": "true", "page_size": 100})
+        assert ended not in {uuid.UUID(i["id"]) for i in on.json()["items"]}
+        off = await c.get("/api/vendors/portal-users", params={"active": "false", "page_size": 100})
+        off_ids = {uuid.UUID(i["id"]) for i in off.json()["items"]}
+        assert ended in off_ids and not (working & off_ids)
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        refused = await c.get("/api/vendors/portal-users")
+        assert refused.status_code == 403, refused.text

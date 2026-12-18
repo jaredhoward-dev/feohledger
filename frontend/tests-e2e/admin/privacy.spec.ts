@@ -569,13 +569,8 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		await expect(page).not.toHaveURL(/waiting_on=/);
 	});
 
-	test('links sanctions reviews to the screening queue and states portal logins (decisions §835)', async ({
-		page
-	}) => {
+	test('links sanctions reviews to the screening queue (decisions §835)', async ({ page }) => {
 		const note = page.locator('tbody tr', { hasText: SUBJECT }).getByTestId('erasure-deferred');
-		// A portal login has no workspace-wide list: counted and stated, no link.
-		await expect(note).toContainText('1 working supplier-portal login they set up');
-		await expect(note.getByTestId('erasure-deferred-show-open_portal_logins')).toHaveCount(0);
 		const link = note.getByTestId('erasure-deferred-show-open_vendor_reviews');
 		await expect(link).toHaveText('Show these sanctions reviews');
 		await expect(link).toHaveAttribute('href', `/vendors/screening?held_by=${SUBJECT}`);
@@ -672,6 +667,41 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 			await expect(page).not.toHaveURL(/held_by=/);
 			if (kind === 'open_quality_inspections') await expect(page).toHaveURL(/tab=inspections/);
 		}
+	});
+
+	test('links portal logins to the workspace-wide login list (decisions §847)', async ({ page }) => {
+		const note = page.locator('tbody tr', { hasText: SUBJECT }).getByTestId('erasure-deferred');
+		await expect(note).toContainText('1 working supplier-portal login they set up');
+		const link = note.getByTestId('erasure-deferred-show-open_portal_logins');
+		await expect(link).toHaveText('Show these portal logins');
+		await expect(link).toHaveAttribute('href', `/vendors/portal-logins?held_by=${SUBJECT}`);
+
+		// Followed, the list asks the server for that person's logins (none: the
+		// subject is not a person in this workspace), says so, and shows the
+		// chip; the chip clears the filter from the next read and the URL.
+		const api = '/api/vendors/portal-users';
+		const listed = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === api &&
+				new URL(r.url()).searchParams.get('held_by') === SUBJECT
+		);
+		await link.click();
+		await expect(page).toHaveURL(/\/vendors\/portal-logins/);
+		await expect(page).toHaveURL(new RegExp(`held_by=${SUBJECT}`));
+		const resp = await listed;
+		expect(resp.status()).toBe(200);
+		expect(((await resp.json()) as { items: unknown[] }).items).toEqual([]);
+		await expect(page.getByText('No working portal login rests on this person.')).toBeVisible();
+		const chip = page.getByTestId('held-by-filter');
+		await expect(chip).toHaveText(/Holding a person's removal/);
+
+		const unfiltered = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === api && !new URL(r.url()).searchParams.has('held_by')
+		);
+		await chip.click();
+		expect((await unfiltered).status()).toBe(200);
+		await expect(page.getByTestId('held-by-filter')).toHaveCount(0);
+		await expect(page).not.toHaveURL(/held_by=/);
 	});
 
 	test('Try again opens the erasure for that account id; the id can be copied', async ({

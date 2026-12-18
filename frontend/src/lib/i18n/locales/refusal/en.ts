@@ -559,6 +559,7 @@ export const enRefusal = {
 	'refusal.openRecords.openInvoices': "{n, plural, one {# unpaid invoice they entered, changed or approved} other {# unpaid invoices they entered, changed or approved}}",
 	'refusal.openRecords.showInvoices': 'Show these invoices',
 	'refusal.openRecords.showGoodsReceipts': 'Show these goods receipts',
+	'refusal.openRecords.showPortalLogins': "Show these portal logins",
 	'refusal.openRecords.showQualityInspections': 'Show these inspections',
 	'refusal.openRecords.showExceptions': 'Show these exceptions',
 	'refusal.openRecords.showPaymentRuns': 'Show these payment runs',

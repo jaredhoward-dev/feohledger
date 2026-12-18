@@ -442,13 +442,14 @@ deferred row links the `open_invoices`, `open_receiving`,
 `open_quality_inspections`, `open_exceptions`,
 `workflow_approver`, `open_payment_runs`, `open_expenses`,
 `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`,
-`open_vendor_reviews`, `recurring_templates` and `open_intake_requests` kinds
+`open_vendor_reviews`, `open_portal_logins` (`/vendors/portal-logins`, every
+vendor's logins), `recurring_templates` and `open_intake_requests` kinds
 to their list pages with `held_by=<user id>`, and `open_approvals` to
 `/invoices?waiting_on=<user id>` (that page's `held_by` already means
 `open_invoices`): the records that count counted, in this workspace only
-(`user.manage` only; decisions §819, §820, §827, §835, §843). Two are stated,
-not linked, because they have no workspace-wide list: `open_approval_steps`
-and `open_portal_logins`:
+(`user.manage` only; decisions §819, §820, §827, §835, §843, §847). One is
+stated, not linked, because it has no workspace-wide list:
+`open_approval_steps`:
 
 | `kind` | Counts | How it is cleared |
 |---|---|---|
@@ -465,7 +466,7 @@ and `open_portal_logins`:
 | `open_requisitions` | purchase requisitions they requested or edited that can still be approved (draft, submitted, pending approval, rejected) | the requisition is approved, converted or cancelled |
 | `open_vendor_changes` | pending vendor bank or tax changes they staged (themselves, or through a portal login they provisioned) | the change is approved or rejected by someone else |
 | `open_vendor_reviews` | sanctions screens awaiting adjudication on a vendor they onboarded or whose bank details they put in place; blocked vendors whose match they adjudicated. One row per vendor, all in the screening review queue. Until decisions §827 and §835 it also counted bank changes and portal logins; a deferred erasure stored before then reads as sanctions reviews | the screen is adjudicated; the block is lifted by someone else or the adjudication revoked |
-| `open_portal_logins` | working supplier-portal logins they provisioned (invited, or reset the password of) | the portal login is deactivated or has its password reset by someone else |
+| `open_portal_logins` | working supplier-portal logins they provisioned (invited, or reset the password of). One row per login | the portal login is deactivated or has its password reset by someone else |
 | `recurring_templates` | recurring invoice templates they created or materially edited that can still generate an invoice (active or paused; each invoice a template generates is stamped with its author and material editors) | the template is ended, or deleted if it has generated nothing; someone else can set it up again under their own name. The audit trail names who created and edited each template (`recurring_template.created`, `recurring_template.updated`) |
 | `open_intake_requests` | intake requests they raised or edited that can still be converted to a requisition (open, in review, approved, rejected; the requisition takes its requester and editors from the intake) | the request is converted (the requisition then holds as `open_requisitions` until it is decided), cancelled (a rejected one after it is reopened) or deleted |
 
