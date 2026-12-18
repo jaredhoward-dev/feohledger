@@ -444,12 +444,12 @@ deferred row links the `open_invoices`, `open_receiving`,
 `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`,
 `open_vendor_reviews`, `open_portal_logins` (`/vendors/portal-logins`, every
 vendor's logins), `recurring_templates` and `open_intake_requests` kinds
-to their list pages with `held_by=<user id>`, and `open_approvals` to
-`/invoices?waiting_on=<user id>` (that page's `held_by` already means
+to their list pages with `held_by=<user id>`, `open_approvals` to
+`/invoices?waiting_on=<user id>` and `open_approval_steps` to
+`/invoices?steps_on=<user id>` (that page's `held_by` already means
 `open_invoices`): the records that count counted, in this workspace only
-(`user.manage` only; decisions §819, §820, §827, §835, §843, §847). One is
-stated, not linked, because it has no workspace-wide list:
-`open_approval_steps`:
+(`user.manage` only; decisions §819, §820, §827, §835, §843, §847, §852).
+Every kind is linked:
 
 | `kind` | Counts | How it is cleared |
 |---|---|---|
@@ -458,7 +458,7 @@ stated, not linked, because it has no workspace-wide list:
 | `open_quality_inspections` | quality inspections they recorded on the same goods: on such an order, or on a live receipt on one. One row per inspection | the invoice is paid; the order is closed or cancelled; or the receipt the inspection was recorded on is cancelled |
 | `open_exceptions` | open or escalated payment-blocking exceptions their own action raised | someone else resolves or dismisses the exception |
 | `open_approvals` | invoices assigned to them, and invoices awaiting approval whose approval step names them. One row per invoice. Until decisions §835 it also counted open approval steps; a deferred erasure stored before then reads as invoices | the invoice is reassigned, decided, or sent back and re-routed |
-| `open_approval_steps` | approval steps not yet completed that are, or were before an escalation, assigned to them | the step's invoice is reassigned or decided |
+| `open_approval_steps` | invoices with an approval step not yet completed that is, or was before an escalation, assigned to them. One row per invoice, however many of its steps are theirs. Until decisions §852 it counted steps; a deferred erasure stored before then reads as steps | the step's invoice is reassigned or decided |
 | `workflow_approver` | active workflow definitions that name them as an approver | an admin takes them out of the workflow's approvers |
 | `open_payment_runs` | payment runs they created that are not finished (every status except `completed` and `cancelled`) | the run completes or is cancelled; a `partial` or `failed` run is retried by someone else until it completes |
 | `open_expenses` | their submitted expense reports (and reports with a line they keyed). Until decisions §835 it also counted pending pre-approval requests; a deferred erasure stored before then reads as expense reports | the report is approved or rejected |
