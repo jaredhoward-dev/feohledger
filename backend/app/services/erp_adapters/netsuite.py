@@ -33,6 +33,7 @@ from joserfc import jwt
 from joserfc.jwk import ECKey, RSAKey
 
 from app.config import settings
+from app.services.erp_adapters.amount_precision import writeback_precision_refusal
 from app.services.erp_adapters.base import (
     BILL_NOT_IN_ERP,
     BILL_PAYMENT_VOIDED,
@@ -1358,6 +1359,10 @@ class NetSuiteAdapter(ErpAdapter):
         account_id = str(payload.pay_from_account_erp_id or "")
         if not _INTERNAL_ID_RE.fullmatch(account_id):
             return erp_preflight_refusal("NetSuite", PAYMENT_ACCOUNT_NOT_MAPPED)
+        # A fils payment would be booked rounded to the cent (decisions §848).
+        refused = writeback_precision_refusal(self, payload.amount, payload.currency, "NetSuite")
+        if refused is not None:
+            return refused
         bill_id = str(payload.bill_id)
         try:
             status, ours = await self._our_payment(payload.payment_id)

@@ -75,6 +75,7 @@ import httpx
 
 from app.config import settings
 from app.services import erp_oauth
+from app.services.erp_adapters.amount_precision import writeback_precision_refusal
 from app.services.erp_adapters.base import (
     BILL_NOT_IN_ERP,
     BILL_PAYMENT_VOIDED,
@@ -1168,6 +1169,10 @@ class XeroAdapter(OAuthErpAdapter):
             return erp_preflight_refusal(PROVIDER, PAYMENTS_SCOPE_MISSING)
         if not payload.pay_from_account_erp_id:
             return erp_preflight_refusal(PROVIDER, PAYMENT_ACCOUNT_NOT_MAPPED)
+        # A fils payment would be booked rounded to the cent (decisions §848).
+        refused = writeback_precision_refusal(self, payload.amount, payload.currency, PROVIDER)
+        if refused is not None:
+            return refused
         try:
             headers = await self._headers()
             async with self.oauth_client(timeout=30) as client:
@@ -1383,6 +1388,12 @@ class XeroAdapter(OAuthErpAdapter):
             refused = erp_preflight_refusal(PROVIDER, PAYMENT_ACCOUNT_NOT_MAPPED)
             refused.refusal_params = {"account": "discount"}
             return refused
+        # A fils discount would be booked rounded to the cent (decisions §848).
+        # A credit an earlier attempt already created is allocated as it stands.
+        if not payload.credit_id:
+            refused = writeback_precision_refusal(self, payload.amount, payload.currency, PROVIDER)
+            if refused is not None:
+                return refused
         # What a failure below may leave in Xero (decisions §582): until the
         # create goes out, nothing (``not_posted``, so the write-back drops its
         # reservation and a later pass retries); once a note of ours is known

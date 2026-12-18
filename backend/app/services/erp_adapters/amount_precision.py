@@ -16,6 +16,12 @@ one approved. The limit is the currency's own places narrowed by the cap, so
 the refusal meets a three-decimal amount the ERP keeps to the cent, and a
 zero-decimal amount entered with cents (``100.50`` JPY, which §823 admits).
 
+The write-backs that send money after the bill (a payment, an early-payment
+discount booked as a vendor credit) run the same check on their amount with
+:func:`writeback_precision_refusal`, on the same places: a payment of 115.005
+KWD to an ERP that keeps two places would be booked as 115.01 or 115.00, and
+the bill left over- or under-paid there (decisions §848).
+
 Not an adapter itself; it registers nothing.
 """
 
@@ -24,7 +30,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from decimal import Decimal
 
-from app.services.erp_adapters.base import InvoicePayload
+from app.services.erp_adapters.base import (
+    ErpAdapter,
+    ErpPostResult,
+    InvoicePayload,
+    erp_preflight_refusal,
+)
 from app.services.erp_adapters.bill_allocation import BillRefusal, allocate_bill_lines
 from app.utils.minor_units import exponent_for
 
@@ -85,3 +96,22 @@ def exceeds_stored_places(payload: InvoicePayload, places: int | None) -> bool:
     """Whether any amount of ``payload`` is finer than the ERP stores for its currency."""
     limit = stored_places(places, payload.currency)
     return any(finer_than(amount, limit) for amount in bill_amounts(payload))
+
+
+def writeback_precision_refusal(
+    adapter: ErpAdapter, amount: Decimal | None, currency: str | None, provider: str
+) -> ErpPostResult | None:
+    """The pre-flight refusal for a write-back amount finer than the ERP stores, else None.
+
+    Every adapter's ``post_payment`` and ``post_discount_credit`` calls this
+    before its first network call (decisions §848), on
+    :attr:`ErpAdapter.bill_amount_places` narrowed to the currency's own
+    places, exactly as a bill push is checked (§844). The refusal is
+    ``line_amount_precision`` and ``not_posted``: the write-back records it
+    (``payment.erp_post_failed`` / ``payment.erp_discount_credit_failed`` and
+    an ``erp_reconciliation`` exception) and drops its reservation, since
+    nothing reached the ERP; it is never retried as a transient failure.
+    """
+    if finer_than(amount, stored_places(adapter.bill_amount_places, currency)):
+        return erp_preflight_refusal(provider, LINE_AMOUNT_PRECISION)
+    return None

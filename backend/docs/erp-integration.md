@@ -2280,6 +2280,21 @@ adapter rather than rounded to 116 inside the ERP. Widening an adapter to 3 need
 say so, cited beside the attribute; `tests/test_erp_amount_precision.py` pins
 each value.
 
+**The write-backs run the same check (decisions §848).** Every adapter method
+that sends money after the bill, `post_payment` (QuickBooks Online, Xero,
+NetSuite) and `post_discount_credit` (QuickBooks Online, Xero), calls
+`writeback_precision_refusal` on its amount before its first network call, on
+the same places. A fils payment (115.005 KWD) or a JPY amount with cents is
+refused `line_amount_precision` (`not_posted`): the write-back records
+`payment.erp_post_failed` (or `payment.erp_discount_credit_failed`, with the
+bill's open balance flagged for the bookkeeper) and an `erp_reconciliation`
+exception and drops its reservation, so the sweep has nothing to resend. A discount credit an
+earlier attempt already created (`credit_id`) is applied as it stands, not
+refused. Business Central, Sage, SYSPRO, Merge.dev and Blackbaud take no
+write-back. `test_every_registered_adapter_write_back_is_pinned_here` fails on
+any registered adapter that overrides a write-back without being listed
+under the refusal tests.
+
 ## GL accounts and vendors are linked by the ERP's unique key
 
 A bill posts on `gl_accounts.erp_account_id` (§ above), so which ERP account a

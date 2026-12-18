@@ -18,12 +18,15 @@ from app.services.erp_adapters.amount_precision import (
     LINE_AMOUNT_PRECISION,
     exceeds_stored_places,
     finer_than,
+    writeback_precision_refusal,
 )
 from app.services.erp_adapters.base import (
     ERP_REFUSAL_CODES,
+    DiscountCreditPayload,
     ErpAdapter,
     InvoicePayload,
     LineItemPayload,
+    PaymentPayload,
 )
 from app.services.erp_adapters.blackbaud_fe_nxt import BlackbaudFeNxtAdapter
 from app.services.erp_adapters.dynamics_365_bc import (
@@ -215,3 +218,131 @@ def test_unit_price_is_not_a_booked_amount():
 )
 def test_finer_than(amount, places, finer):
     assert finer_than(amount, places) is finer
+
+
+# --- Write-backs: a payment and a discount credit (decisions §848) ----------
+
+#: Every adapter method that sends a money amount to the ERP after the bill.
+WRITEBACK_METHODS = ("post_payment", "post_discount_credit")
+
+#: Every (adapter, write-back) a registered adapter implements, with the config
+#: that gets it past the checks that come before the precision one.
+WRITEBACKS: list[tuple[type[ErpAdapter], str, dict]] = [
+    (QuickBooksOnlineAdapter, "post_payment", {}),
+    (XeroAdapter, "post_payment", {}),
+    (
+        NetSuiteAdapter,
+        "post_payment",
+        {
+            "account_id": "1234567",
+            "consumer_key": "ck",
+            "consumer_secret": "cs",
+            "token_id": "ti",
+            "token_secret": "ts",
+        },
+    ),
+    (QuickBooksOnlineAdapter, "post_discount_credit", {}),
+    (XeroAdapter, "post_discount_credit", {}),
+]
+
+
+def _writeback_payload(method: str, amount: Decimal, currency: str, **overrides):
+    if method == "post_payment":
+        fields = dict(
+            payment_id="11111111-1111-1111-1111-111111111111",
+            bill_id="123",
+            amount=amount,
+            currency=currency,
+            paid_on=date(2026, 2, 1),
+            pay_from_account_erp_id="45",
+            vendor_erp_id="12",
+        )
+        fields.update(overrides)
+        return PaymentPayload(**fields)
+    fields = dict(
+        payment_id="11111111-1111-1111-1111-111111111111",
+        bill_id="123",
+        amount=amount,
+        currency=currency,
+        credit_on=date(2026, 2, 1),
+        discount_account_erp_id="46",
+        pay_from_account_erp_id="45",
+    )
+    fields.update(overrides)
+    return DiscountCreditPayload(**fields)
+
+
+def _writeback_id(value):
+    return getattr(value, "__name__", value if isinstance(value, str) else "")
+
+
+def test_every_registered_adapter_write_back_is_pinned_here():
+    """An adapter that overrides a write-back must call
+    ``writeback_precision_refusal`` itself; listing it here is what puts it
+    under the refusal tests below, so a new one that is not listed fails."""
+    from app.services.erp_adapters import dispatcher
+
+    dispatcher.load_builtin_adapters()
+    implemented = {
+        (cls, method)
+        for cls in set(dispatcher._ADAPTER_REGISTRY.values())
+        for method in WRITEBACK_METHODS
+        if getattr(cls, method) is not getattr(ErpAdapter, method)
+    }
+    assert implemented == {(cls, method) for cls, method, _config in WRITEBACKS}
+
+
+@pytest.mark.parametrize(("cls", "method", "config"), WRITEBACKS, ids=_writeback_id)
+@pytest.mark.parametrize(
+    ("amount", "currency"), [(FILS, "KWD"), (Decimal("100.50"), "JPY"), (Decimal("9.991"), "USD")]
+)
+def test_a_write_back_finer_than_stored_is_refused_before_any_call(
+    cls, method, config, amount, currency, no_network
+):
+    """A fils payment or discount would be booked rounded to the cent (and a
+    JPY amount with cents to whole yen), leaving the bill over- or under-paid
+    in the ERP: refused, recorded as nothing sent, never rounded."""
+    payload = _writeback_payload(method, amount, currency)
+    result = asyncio.run(getattr(cls(config), method)(payload))
+    assert not result.success and not result.retryable
+    assert result.refusal_code == LINE_AMOUNT_PRECISION
+    assert result.not_posted is True
+
+
+@pytest.mark.parametrize(("cls", "method", "config"), WRITEBACKS, ids=_writeback_id)
+@pytest.mark.parametrize(
+    ("amount", "currency"),
+    [(Decimal("115.25"), "USD"), (Decimal("115.250"), "KWD"), (Decimal("115"), "JPY")],
+)
+def test_a_write_back_on_the_stored_grid_goes_past_the_check(
+    cls, method, config, amount, currency, monkeypatch
+):
+    reached: list[bool] = []
+
+    async def reach(*_args, **_kwargs):
+        reached.append(True)
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", reach)
+    result = asyncio.run(getattr(cls(config), method)(_writeback_payload(method, amount, currency)))
+    assert result.refusal_code != LINE_AMOUNT_PRECISION
+    assert writeback_precision_refusal(cls(config), amount, currency, "ERP") is None
+
+
+@pytest.mark.parametrize(
+    ("cls", "config"),
+    [(cls, config) for cls, method, config in WRITEBACKS if method == "post_discount_credit"],
+    ids=_writeback_id,
+)
+def test_a_recorded_discount_credit_is_applied_as_it_stands(cls, config, monkeypatch):
+    """A credit an earlier attempt created (``credit_id``) is already in the
+    ERP: a pre-flight ``not_posted`` refusal would drop the record of it, so
+    the retry is not refused on precision and finishes that credit."""
+
+    async def reach(*_args, **_kwargs):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", reach)
+    payload = _writeback_payload("post_discount_credit", FILS, "KWD", credit_id="77")
+    result = asyncio.run(cls(config).post_discount_credit(payload))
+    assert result.refusal_code != LINE_AMOUNT_PRECISION
