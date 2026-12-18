@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import { MAX_UPLOAD_BYTES } from '#lib/api.ts';
 	import type {
 		Reconciliation,
@@ -33,7 +34,6 @@
 	import { normalizeCurrencyCode } from '#lib/utils/currencyCode.ts';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import { normalizeMoneyInput } from '#lib/utils/moneyInput.ts';
-	import { moneyInputStep } from '#lib/utils/money.ts';
 	import {
 		createReconciliation,
 		uploadReconciliation,
@@ -373,9 +373,8 @@
 								aria-label={m('vendorStatements.modal.lineInvoiceAria', { n: idx + 1 })}
 								disabled={!canEdit}
 							/>
-							<input
-								type="number"
-								step={moneyInputStep(statementCurrency)}
+							<MoneyInput
+								currency={statementCurrency}
 								min="0"
 								value={line.amount ?? ''}
 								oninput={(e) => (line.amount = e.currentTarget.value.trim() || null)}
@@ -870,6 +869,7 @@
 		grid-column: 1 / -1;
 	}
 	.form-grid input,
+	.form-grid :global(input:where(.money-input)),
 	.form-grid select {
 		padding: 7px 9px;
 		border-radius: 5px;
@@ -880,6 +880,7 @@
 		font-size: 0.88rem;
 	}
 	.form-grid input:disabled,
+	.form-grid :global(input:where(.money-input):disabled),
 	.form-grid select:disabled {
 		opacity: 0.7;
 		cursor: not-allowed;
@@ -916,7 +917,8 @@
 		font-size: 0.72rem;
 		color: var(--text-muted);
 	}
-	.line-row input {
+	.line-row input,
+	.line-row :global(input:where(.money-input)) {
 		padding: 6px 8px;
 		border-radius: 5px;
 		border: 1px solid var(--border);
@@ -977,7 +979,8 @@
 		font-size: 0.82rem;
 		color: var(--text-muted);
 	}
-	.note-field input {
+	.note-field input,
+	.note-field :global(input:where(.money-input)) {
 		padding: 7px 9px;
 		border-radius: 5px;
 		border: 1px solid var(--border);

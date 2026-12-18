@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { formatPercent, formatRatioPercent } from '#lib/utils/percent.ts';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import MenuButton from '#lib/components/ui/MenuButton.svelte';
 	import type { Invoice, AuditSummary } from '#lib/types/invoice.ts';
 	import {
@@ -11,7 +12,7 @@
 		inInvoiceEntryWindow,
 		extractionAllowed
 	} from '#lib/types/invoice.ts';
-	import { moneyInputStep, formatMoney, isNegativeAmount, isPositiveAmount, moneyInputText, type MoneyAmount } from '#lib/utils/money.ts';
+	import { formatMoney, isNegativeAmount, isPositiveAmount, moneyInputText, type MoneyAmount } from '#lib/utils/money.ts';
 	import { INVOICE_FILE_ACCEPT } from '#lib/utils/invoiceFiles.ts';
 	import { fieldConfidences, type FieldConfidence } from '#lib/utils/extractionConfidence.ts';
 	import { invoiceStore } from '#lib/stores/invoices.svelte.ts';
@@ -2585,7 +2586,7 @@
 					</label>
 					<label class:field-error={submitOffered && !isPositiveAmount(amount)}>
 						<span>{m('invoices.modal.field.amount')}{#if currency.trim()} <span class="field-unit" data-testid="invoice-amount-currency">({currency.trim().toUpperCase()})</span>{/if} <em class="required">*</em> {#if dot('amount', amount)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.amount)}" data-tip="{Math.round(fieldConfidence.amount * 100)}% — {confidenceLabel(fieldConfidence.amount)}"></span>{/if}</span>
-						<input type="number" step={moneyInputStep(currency)} bind:value={amount} required disabled={financiallyLocked} />
+						<MoneyInput currency={currency} bind:value={amount} required disabled={financiallyLocked} />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.currency')} <em class="required">*</em></span>
@@ -2651,19 +2652,19 @@
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.subtotal')}</span>
-						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={subtotal} disabled={financiallyLocked} data-testid="invoice-subtotal" />
+						<MoneyInput currency={currency} min="0" bind:value={subtotal} disabled={financiallyLocked} data-testid="invoice-subtotal" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.taxAmount')}</span>
-						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={tax_amount} disabled={financiallyLocked} data-testid="invoice-tax-amount" />
+						<MoneyInput currency={currency} min="0" bind:value={tax_amount} disabled={financiallyLocked} data-testid="invoice-tax-amount" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.shippingAmount')}</span>
-						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={shipping_amount} disabled={financiallyLocked} data-testid="invoice-shipping-amount" />
+						<MoneyInput currency={currency} min="0" bind:value={shipping_amount} disabled={financiallyLocked} data-testid="invoice-shipping-amount" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.discountAmount')}</span>
-						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={discount_amount} disabled={financiallyLocked} data-testid="invoice-discount-amount" />
+						<MoneyInput currency={currency} min="0" bind:value={discount_amount} disabled={financiallyLocked} data-testid="invoice-discount-amount" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.vendorTaxId')} {#if dot('vendor_tax_id', vendor_tax_id)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.vendor_tax_id)}" data-tip="{Math.round(fieldConfidence.vendor_tax_id * 100)}% — {confidenceLabel(fieldConfidence.vendor_tax_id)}"></span>{/if}</span>
@@ -2810,9 +2811,9 @@
 										<td class="li-num">{idx + 1}</td>
 										<td><input type="text" class="li-input" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.descriptionAria', { n: idx + 1 })} value={li.description ?? ''} oninput={(e) => updateLineItem(idx, 'description', e.currentTarget.value)} /></td>
 										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.quantityAria', { n: idx + 1 })} value={li.quantity ?? ''} oninput={(e) => updateLineItem(idx, 'quantity', e.currentTarget.value ? parseFloat(e.currentTarget.value) : null)} /></td>
-										<td><input type="number" class="li-input right" step={moneyInputStep(currency)} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLineItem(idx, 'unit_price', e.currentTarget.value || null)} /></td>
-										<td><input type="number" class="li-input right" step={moneyInputStep(currency)} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.taxAria', { n: idx + 1 })} value={li.tax ?? ''} oninput={(e) => updateLineItem(idx, 'tax', e.currentTarget.value || null)} /></td>
-										<td><input type="number" class="li-input right" step={moneyInputStep(currency)} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLineItem(idx, 'total', e.currentTarget.value || null)} /></td>
+										<td><MoneyInput class="li-input right" currency={currency} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLineItem(idx, 'unit_price', e.currentTarget.value || null)} /></td>
+										<td><MoneyInput class="li-input right" currency={currency} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.taxAria', { n: idx + 1 })} value={li.tax ?? ''} oninput={(e) => updateLineItem(idx, 'tax', e.currentTarget.value || null)} /></td>
+										<td><MoneyInput class="li-input right" currency={currency} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLineItem(idx, 'total', e.currentTarget.value || null)} /></td>
 										<td>
 										{#if glAccounts.length > 0}
 											<select class="li-input li-gl" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} onchange={(e) => updateLineItem(idx, 'gl_account', e.currentTarget.value)}>
@@ -4198,6 +4199,7 @@
 	   font/padding, + the select chevron + its 30px gutter) comes from the
 	   global `.modal input` / `.modal select` rules in app.css. */
 	input,
+	.invoice-form :global(input:where(.money-input)),
 	select {
 		min-width: 0;
 		width: 100%;
@@ -4205,6 +4207,7 @@
 	}
 
 	input:focus,
+	.invoice-form :global(input:where(.money-input):not(.li-input):focus),
 	select:focus {
 		outline: none;
 		border-color: var(--accent);
@@ -4318,7 +4321,8 @@
 		width: 28px;
 	}
 
-	.li-input {
+	.li-input,
+	.line-items-table :global(input:where(.money-input).li-input) {
 		width: 100%;
 		min-width: 0;
 		box-sizing: border-box;
@@ -4335,28 +4339,34 @@
 	   in a narrow modal pane meant amounts like "$7,000.00" got clipped to "70".
 	   Keep semantic type=number for keyboard + inputmode behaviour. */
 	.li-input[type='number']::-webkit-inner-spin-button,
-	.li-input[type='number']::-webkit-outer-spin-button {
+	.line-items-table :global(input:where(.money-input).li-input[type='number']::-webkit-inner-spin-button),
+	.li-input[type='number']::-webkit-outer-spin-button,
+	.line-items-table :global(input:where(.money-input).li-input[type='number']::-webkit-outer-spin-button) {
 		-webkit-appearance: none;
 		margin: 0;
 	}
-	.li-input[type='number'] {
+	.li-input[type='number'],
+	.line-items-table :global(input:where(.money-input).li-input[type='number']) {
 		-moz-appearance: textfield;
 		appearance: textfield;
 	}
 
-	.li-input:focus {
+	.li-input:focus,
+	.line-items-table :global(input:where(.money-input).li-input:focus) {
 		outline: none;
 		border-color: var(--accent);
 		background: var(--bg);
 		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent);
 	}
 
-	.li-input:hover:not(:focus) {
+	.li-input:hover:not(:focus),
+	.line-items-table :global(input:where(.money-input).li-input:hover:not(:focus)) {
 		border-color: var(--border);
 		background: var(--bg);
 	}
 
-	.li-input.right {
+	.li-input.right,
+	.line-items-table :global(input:where(.money-input).li-input.right) {
 		text-align: right;
 		font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
 	}
@@ -5058,6 +5068,7 @@
 	}
 
 	.field-error input,
+	.field-error :global(input:where(.money-input)),
 	.field-error select {
 		border-color: var(--danger);
 	}

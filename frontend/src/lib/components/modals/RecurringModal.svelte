@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import type {
@@ -27,7 +28,6 @@
 	import { listGlAccounts, listInvoiceChart } from '#lib/api/glAccounts.ts';
 	import { glAccountOptionLabel, type GlAccountOption } from '#lib/types/glAccount.ts';
 	import { entityStore } from '#lib/stores/entity.svelte.ts';
-	import { moneyInputStep } from '#lib/utils/money.ts';
 	import {
 		createRecurring,
 		updateRecurring,
@@ -289,9 +289,8 @@
 			/>
 			<label>
 				<span>{m('recurring.modal.field.amount')}</span>
-				<input
-					type="number"
-					step={moneyInputStep(currency)}
+				<MoneyInput
+					currency={currency}
 					min="0"
 					value={amount}
 					oninput={(e) => (amount = e.currentTarget.value)}
@@ -569,6 +568,7 @@
 	}
 
 	.form-grid input,
+	.form-grid :global(input:where(.money-input)),
 	.form-grid select,
 	.form-grid textarea {
 		padding: 7px 9px;
@@ -581,6 +581,7 @@
 	}
 
 	.form-grid input:disabled,
+	.form-grid :global(input:where(.money-input):disabled),
 	.form-grid select:disabled,
 	.form-grid textarea:disabled {
 		opacity: 0.7;

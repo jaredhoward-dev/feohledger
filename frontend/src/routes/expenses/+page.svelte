@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import type {
@@ -93,7 +94,7 @@
 	import ExpenseStatusCell from '#lib/components/ui/ExpenseStatusCell.svelte';
 	import { composableReports, splitAttachable, type ExpensePickerOption } from '#lib/utils/expensePicker.ts';
 	import type { SearchPickerLoad } from '#lib/utils/searchPicker.ts';
-	import { moneyInputStep, DEFAULT_CURRENCY, formatMoney } from '#lib/utils/money.ts';
+	import { DEFAULT_CURRENCY, formatMoney } from '#lib/utils/money.ts';
 	import { formatCurrencyTotals } from '#lib/utils/currencyGroups.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import ExpenseModal from '#lib/components/modals/ExpenseModal.svelte';
@@ -2281,9 +2282,8 @@
 				</label>
 				<label>
 					<span>{m('expenses.newPreapproval.estimated')} <em class="required">*</em></span>
-					<input
-						type="number"
-						step={moneyInputStep(orgCurrency.currency)}
+					<MoneyInput
+						currency={orgCurrency.currency}
 						min="0"
 						value={paAmount ?? ''}
 						oninput={(e) => (paAmount = e.currentTarget.value.trim() || null)}
@@ -2522,6 +2522,7 @@
 	   outranks the global control base in `app.css`, so the carve-out keeps a
 	   later one from losing its tick (`background:` resets the drawn mark). */
 	.report-form input:not([type='checkbox']):not([type='radio']),
+	.report-form :global(input:where(.money-input)),
 	.report-form textarea {
 		padding: 7px 9px;
 		border-radius: 5px;

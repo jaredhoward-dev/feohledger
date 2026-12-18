@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { guardUnsavedChanges } from '#lib/stores/unsavedChanges.svelte.ts';
@@ -12,7 +13,7 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
-	import { moneyInputStep, type MoneyAmount } from '#lib/utils/money.ts';
+	import { type MoneyAmount } from '#lib/utils/money.ts';
 	import { isMoneyInput } from '#lib/utils/moneyInput.ts';
 	import { formatPercent } from '#lib/utils/percent.ts';
 	import ApprovalMatrixEditor from '#lib/components/modals/ApprovalMatrixEditor.svelte';
@@ -610,10 +611,9 @@
 
 							<div class="field">
 								<label for="auto-approve-below">{m('workflows.builder.approval.autoApproveBelow', { currency: orgCurrency.label })}</label>
-								<input
+								<MoneyInput
 									id="auto-approve-below"
-									type="number"
-									step={moneyInputStep(orgCurrency.currency)}
+									currency={orgCurrency.currency}
 									min="0"
 									placeholder={m('workflows.builder.approval.noLimit')}
 									value={cfg.auto_approve_below ?? ''}
@@ -627,10 +627,9 @@
 									<label for="require-cfo-above">{m('workflows.builder.approval.requireCfoAbove', { currency: orgCurrency.label })}</label>
 									<HelpTip term="cfo-gate" />
 								</div>
-								<input
+								<MoneyInput
 									id="require-cfo-above"
-									type="number"
-									step={moneyInputStep(orgCurrency.currency)}
+									currency={orgCurrency.currency}
 									min="0"
 									placeholder={m('workflows.builder.approval.noLimit')}
 									value={cfg.require_cfo_above ?? ''}
@@ -641,10 +640,9 @@
 
 							<div class="field">
 								<label for="max-invoice-amount">{m('workflows.builder.approval.maxInvoiceAmount', { currency: orgCurrency.label })}</label>
-								<input
+								<MoneyInput
 									id="max-invoice-amount"
-									type="number"
-									step={moneyInputStep(orgCurrency.currency)}
+									currency={orgCurrency.currency}
 									min="0"
 									placeholder={m('workflows.builder.approval.noLimit')}
 									value={cfg.max_invoice_amount ?? ''}
@@ -1044,6 +1042,7 @@
 	.field input[type='text'],
 	.field input[type='url'],
 	.field input[type='number'],
+	.field :global(input:where(.money-input)[type='number']),
 	.field select {
 		/* base look (border/colour/font/chevron) from the global select recipe */
 		width: 100%;
@@ -1054,6 +1053,7 @@
 	}
 
 	.field input:focus,
+	.field :global(input:where(.money-input):focus),
 	.field select:focus {
 		border-color: var(--accent);
 		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);

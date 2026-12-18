@@ -1540,7 +1540,7 @@ the `ui/` primitive in the Source column.
 | Status badge (invoice) | `<StatusBadge>` (tone from `INVOICE_STATUS_TONES`) | `ui/StatusBadge.svelte` |
 | Tinted badge (any tone) | `<Badge tone=…>` | `ui/Badge.svelte` |
 | Money / currency | `<Money>` / `formatMoney` | `ui/Money.svelte` / `utils/money.ts` |
-| Money input step | `step={moneyInputStep(currency)}` on the `<input type="number">`, never `step="0.01"` (`docs/money-formatting.md`) | `utils/money.ts` |
+| Money input | `<MoneyInput currency={…}>` (step from the amount's currency), never a raw `<input type="number" step=…>` (`docs/money-formatting.md`) | `ui/MoneyInput.svelte` |
 | Field-level advisory | `.field-warning` (`role="status"`) | `ui/FieldWarning.svelte` |
 | Zero-data onboarding block | `.empty-state` (+ `data-testid`) | `ui/EmptyState.svelte` |
 | Setup steps with done states | `.setup-checklist` (`li[data-done]`) | `ui/SetupChecklist.svelte` |
