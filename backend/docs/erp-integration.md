@@ -1414,6 +1414,23 @@ POST /subscriptions
   salesInvoice field), so the idempotency key is BC's own duplicate key: the
   vendor (`vendorId`) and the Vendor Invoice No. (`vendorInvoiceNumber`) — see
   [Business Central: chart, POs and void](#business-central-chart-pos-and-void)
+- **Amounts are held to the company's own rounding precision** (decisions
+  §851). BC rounds a purchase line to the Amount Rounding Precision the
+  company set for the currency, which may be coarser than the ISO exponent (a
+  KWD left at 0.01). Before creating the draft, a push with any fractional
+  amount reads `GET companies({id})/currencies?$filter=code eq '<ISO>'`
+  (API v2.0 `currency.amountRoundingPrecision`,
+  <https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_currency>),
+  once per push, and refuses `line_amount_precision` (`not_posted`) when the
+  approved amount or a gross line is not a multiple of it; a net line off it
+  drops the net reprice with the same code. A whole-number bill makes no read.
+  When BC lists no row for the currency (the company's local currency
+  normally has none: its precision lives on the General Ledger Setup, whose
+  API v2.0 entity does not expose it), lists several, or states no positive
+  value, the cent applies: a fils bill in the local currency is refused until
+  that precision can be read. A failed read fails the push retryably, with no
+  draft made. A precision coarser than the cent on an unlisted currency is
+  still caught by the draft's total check (`posted_total_mismatch`).
 
 ---
 
@@ -2265,7 +2282,7 @@ amount it yields is.
 
 | Adapter | Places | Basis (cited beside the attribute) |
 |---|---|---|
-| Business Central | the currency's | Amount Rounding Precision per currency; `_bc_invoice_lines` also refuses a line past the ISO exponent |
+| Business Central | the currency's, then the company's | `_bc_invoice_lines` refuses a line past the ISO exponent; before the draft, a bill with a fractional amount is held to the company's own Amount Rounding Precision for its currency, the cent when BC states none (§ 1 below, decisions §851) |
 | NetSuite | 2 | currency precision is 0 or 2 only |
 | Sage Intacct | 2 | `txnAmount` is `decimal-precision-2`; the XML API rounds past 2 |
 | QuickBooks Online, Xero, Sage Accounting, Sage Accounting (ZA), SYSPRO, Merge.dev, Blackbaud FE NXT | 2 | reference silent on a third place: fail closed |

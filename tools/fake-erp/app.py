@@ -4369,19 +4369,23 @@ def _d365_invoice_totals(raw_body: bytes, company_id: str) -> dict:
     """`totalAmountExcludingTax` / `totalTaxAmount` / `totalAmountIncludingTax`
     as BC computes them: the lines' quantity x unitCost, plus the company's VAT.
     Summed in Decimal (the body is parsed without a float hop), rounded to the
-    cent, and rendered as JSON numbers."""
+    invoice currency's `amountRoundingPrecision` on the Currencies list (the
+    cent for one not listed, as the LCY), and rendered as JSON numbers."""
     import json
 
     body = json.loads(raw_body, parse_float=Decimal)
+    code = str(body.get("currencyCode") or "").upper()
+    listed = next((c for c in D365_CURRENCIES if c["code"] == code), None)
+    step = Decimal(str(listed["amountRoundingPrecision"])) if listed else Decimal("0.01")
     net = sum(
         (
             Decimal(str(line.get("quantity", 1))) * Decimal(str(line.get("unitCost", 0)))
             for line in body.get("purchaseInvoiceLines") or []
         ),
         Decimal(0),
-    ).quantize(Decimal("0.01"))
+    ).quantize(step)
     rate = D365_VAT_COMPANIES.get(company_id, Decimal(0))
-    tax = (net * rate / Decimal(100)).quantize(Decimal("0.01"))
+    tax = (net * rate / Decimal(100)).quantize(step)
     return {
         "totalAmountExcludingTax": float(net),
         "totalTaxAmount": float(tax),
@@ -4451,6 +4455,35 @@ async def d365_company_information(request: Request, environment: str, company_i
     `currencyCode` is the company's LCY."""
     _require_d365_auth(request)
     return {"id": f"ci-{company_id}", "displayName": "Fake BC Company", "currencyCode": D365_LOCAL_CURRENCY}
+
+
+# The fake company's Currencies list, as API v2.0's `currency` entity states
+# it. USD, the LCY, is not on it (BC keeps the local currency's precision on
+# the General Ledger Setup); KWD keeps the fils, as an admin sets it.
+D365_CURRENCIES: list[dict] = [
+    {"id": "cur-eur", "code": "EUR", "displayName": "Euro", "symbol": "€",
+     "amountDecimalPlaces": "2:2", "amountRoundingPrecision": 0.01},
+    {"id": "cur-kwd", "code": "KWD", "displayName": "Kuwaiti dinar", "symbol": "KD",
+     "amountDecimalPlaces": "3:3", "amountRoundingPrecision": 0.001},
+]
+
+_D365_CURRENCY_FILTER = re.compile(r"code\s+eq\s+'([A-Za-z]{3})'", re.IGNORECASE)
+
+
+@d365_sync.get("/{environment}/api/v2.0/companies({company_id})/currencies")
+async def d365_list_currencies(request: Request, environment: str, company_id: str) -> dict:
+    """The company's Currencies list, optionally filtered `code eq '<ISO>'`
+    (the shape the adapter sends to read a currency's Amount Rounding
+    Precision before a fractional bill, decisions §851)."""
+    _require_d365_auth(request)
+    filter_expr = request.query_params.get("$filter", "").strip()
+    rows = copy.deepcopy(D365_CURRENCIES)
+    if filter_expr:
+        match = _D365_CURRENCY_FILTER.fullmatch(filter_expr)
+        if not match:
+            raise _d365_error(400, "BadRequest", "Could not find a property named in the filter.")
+        rows = [r for r in rows if r["code"] == match.group(1).upper()]
+    return {"value": rows}
 
 
 @d365_sync.get(
