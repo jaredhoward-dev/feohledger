@@ -104,13 +104,16 @@ def writeback_precision_refusal(
     """The pre-flight refusal for a write-back amount finer than the ERP stores, else None.
 
     Every adapter's ``post_payment`` and ``post_discount_credit`` calls this
-    before its first network call (decisions §848), on
+    after its lookup for our own earlier write and before anything is created
+    (decisions §848): a write left unconfirmed may already stand in the ERP,
+    and the resume must find it (idempotent on the payment id), never refuse
+    it and drop its record. Checked on
     :attr:`ErpAdapter.bill_amount_places` narrowed to the currency's own
     places, exactly as a bill push is checked (§844). The refusal is
     ``line_amount_precision`` and ``not_posted``: the write-back records it
     (``payment.erp_post_failed`` / ``payment.erp_discount_credit_failed`` and
     an ``erp_reconciliation`` exception) and drops its reservation, since
-    nothing reached the ERP; it is never retried as a transient failure.
+    this attempt created nothing; it is never retried as a transient failure.
     """
     if finer_than(amount, stored_places(adapter.bill_amount_places, currency)):
         return erp_preflight_refusal(provider, LINE_AMOUNT_PRECISION)

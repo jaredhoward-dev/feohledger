@@ -1254,10 +1254,6 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
             return _nothing_posted(erp_refusal(PROVIDER, BILL_NOT_IN_ERP))
         if not payload.pay_from_account_erp_id:
             return _nothing_posted(erp_refusal(PROVIDER, PAYMENT_ACCOUNT_NOT_MAPPED))
-        # A fils payment would be booked rounded to the cent (decisions §848).
-        refused = writeback_precision_refusal(self, payload.amount, payload.currency, PROVIDER)
-        if refused is not None:
-            return refused
         try:
             bill = await self._live_bill(payload.bill_id)
             if bill is None:
@@ -1272,6 +1268,14 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
                 )
             if existing is not None:
                 return erp_refusal(PROVIDER, BILL_PAYMENT_VOIDED)
+            # After the lookup for our own payment, never before: a write left
+            # unconfirmed before this check existed may stand in the ERP, and
+            # the resume must find it, not drop its record (decisions §848).
+            # Before anything is created, a fils payment is refused rather than
+            # booked rounded to the cent.
+            refused = writeback_precision_refusal(self, payload.amount, payload.currency, PROVIDER)
+            if refused is not None:
+                return refused
             # Fail closed: QuickBooks states every bill's currency (the home
             # one included), so a bill or a payment without one is not known
             # to be in the same currency, and the figure is not posted.
@@ -1450,12 +1454,6 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
                 refused = _nothing_posted(erp_refusal(PROVIDER, PAYMENT_ACCOUNT_NOT_MAPPED))
                 refused.refusal_params = {"account": account}
                 return refused
-        # A fils discount would be booked rounded to the cent (decisions §848).
-        # A credit an earlier attempt already created is applied as it stands.
-        if not payload.credit_id:
-            refused = writeback_precision_refusal(self, payload.amount, payload.currency, PROVIDER)
-            if refused is not None:
-                return refused
         # Until the VendorCredit create goes out nothing of this attempt is in
         # QuickBooks: a failure before it (a 5xx or network error reading the
         # bill, a token refresh) is ``not_posted``, so the write-back drops
@@ -1478,6 +1476,16 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
                     message="Discount credit already in QuickBooks Online (found by PrivateNote)",
                     bill_balance_after=_dec(bill.get("Balance")),
                 )
+            # After the lookup for our own credit, and only when a new one would
+            # be created: a credit an earlier attempt created (``credit_id``) is
+            # applied as it stands; a fils discount is never booked rounded to
+            # the cent (decisions §848).
+            if not payload.credit_id:
+                refused = writeback_precision_refusal(
+                    self, payload.amount, payload.currency, PROVIDER
+                )
+                if refused is not None:
+                    return refused
             bill_currency = iso_currency_or_none((bill.get("CurrencyRef") or {}).get("value"))
             if bill_currency is None or bill_currency != iso_currency_or_none(payload.currency):
                 return _nothing_posted(erp_refusal(PROVIDER, CURRENCY_MISMATCH))

@@ -1169,10 +1169,6 @@ class XeroAdapter(OAuthErpAdapter):
             return erp_preflight_refusal(PROVIDER, PAYMENTS_SCOPE_MISSING)
         if not payload.pay_from_account_erp_id:
             return erp_preflight_refusal(PROVIDER, PAYMENT_ACCOUNT_NOT_MAPPED)
-        # A fils payment would be booked rounded to the cent (decisions §848).
-        refused = writeback_precision_refusal(self, payload.amount, payload.currency, PROVIDER)
-        if refused is not None:
-            return refused
         try:
             headers = await self._headers()
             async with self.oauth_client(timeout=30) as client:
@@ -1192,6 +1188,16 @@ class XeroAdapter(OAuthErpAdapter):
                     )
                 if ours:
                     return erp_refusal(PROVIDER, BILL_PAYMENT_VOIDED)
+                # After the lookup for our own payment, never before: a write left
+                # unconfirmed before this check existed may stand in the ERP, and
+                # the resume must find it, not drop its record (decisions §848).
+                # Before anything is created, a fils payment is refused rather than
+                # booked rounded to the cent.
+                refused = writeback_precision_refusal(
+                    self, payload.amount, payload.currency, PROVIDER
+                )
+                if refused is not None:
+                    return refused
                 # Fail closed: a bill or a payment that states no currency is
                 # not known to be in the same one, so the figure is not posted.
                 bill_currency = iso_currency_or_none(bill.get("CurrencyCode"))
@@ -1388,12 +1394,6 @@ class XeroAdapter(OAuthErpAdapter):
             refused = erp_preflight_refusal(PROVIDER, PAYMENT_ACCOUNT_NOT_MAPPED)
             refused.refusal_params = {"account": "discount"}
             return refused
-        # A fils discount would be booked rounded to the cent (decisions §848).
-        # A credit an earlier attempt already created is allocated as it stands.
-        if not payload.credit_id:
-            refused = writeback_precision_refusal(self, payload.amount, payload.currency, PROVIDER)
-            if refused is not None:
-                return refused
         # What a failure below may leave in Xero (decisions §582): until the
         # create goes out, nothing (``not_posted``, so the write-back drops its
         # reservation and a later pass retries); once a note of ours is known
@@ -1462,6 +1462,14 @@ class XeroAdapter(OAuthErpAdapter):
                     refused.refusal_params = {"document": "discount_credit"}
                     return refused
                 if credit is None:
+                    # Only a credit note about to be created: one of ours found
+                    # live (or recorded) is allocated as it stands; a fils
+                    # discount is never booked rounded to the cent (§848).
+                    refused = writeback_precision_refusal(
+                        self, payload.amount, payload.currency, PROVIDER
+                    )
+                    if refused is not None:
+                        return refused
                     contact_id = (bill.get("Contact") or {}).get("ContactID")
                     body = {
                         "CreditNotes": [

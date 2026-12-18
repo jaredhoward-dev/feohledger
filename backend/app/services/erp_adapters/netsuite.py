@@ -1359,10 +1359,6 @@ class NetSuiteAdapter(ErpAdapter):
         account_id = str(payload.pay_from_account_erp_id or "")
         if not _INTERNAL_ID_RE.fullmatch(account_id):
             return erp_preflight_refusal("NetSuite", PAYMENT_ACCOUNT_NOT_MAPPED)
-        # A fils payment would be booked rounded to the cent (decisions §848).
-        refused = writeback_precision_refusal(self, payload.amount, payload.currency, "NetSuite")
-        if refused is not None:
-            return refused
         bill_id = str(payload.bill_id)
         try:
             status, ours = await self._our_payment(payload.payment_id)
@@ -1377,6 +1373,16 @@ class NetSuiteAdapter(ErpAdapter):
                     message="Already in NetSuite (idempotent: found by externalId)",
                     bill_balance_after=await self._open_balance(bill_id),
                 )
+            # After the lookup for our own payment, never before: a write left
+            # unconfirmed before this check existed may stand in the ERP, and
+            # the resume must find it, not drop its record (decisions §848).
+            # Before anything is created, a fils payment is refused rather than
+            # booked rounded to the cent.
+            refused = writeback_precision_refusal(
+                self, payload.amount, payload.currency, "NetSuite"
+            )
+            if refused is not None:
+                return refused
             found, bill = await self._bill_for_status(bill_id)
             if found == "gone":
                 return _nothing_posted(erp_refusal("NetSuite", BILL_NOT_IN_ERP))
