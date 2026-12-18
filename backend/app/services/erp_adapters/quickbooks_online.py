@@ -76,6 +76,7 @@ import httpx
 from app.config import settings
 from app.models.gl_account import GL_CODE_MAX_LENGTH
 from app.services import erp_oauth
+from app.services.erp_adapters.amount_precision import writeback_precision_refusal
 from app.services.erp_adapters.base import (
     BILL_NOT_IN_ERP,
     BILL_PAYMENT_VOIDED,
@@ -1253,6 +1254,10 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
             return _nothing_posted(erp_refusal(PROVIDER, BILL_NOT_IN_ERP))
         if not payload.pay_from_account_erp_id:
             return _nothing_posted(erp_refusal(PROVIDER, PAYMENT_ACCOUNT_NOT_MAPPED))
+        # A fils payment would be booked rounded to the cent (decisions §848).
+        refused = writeback_precision_refusal(self, payload.amount, payload.currency, PROVIDER)
+        if refused is not None:
+            return refused
         try:
             bill = await self._live_bill(payload.bill_id)
             if bill is None:
@@ -1444,6 +1449,12 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
             if not erp_id:
                 refused = _nothing_posted(erp_refusal(PROVIDER, PAYMENT_ACCOUNT_NOT_MAPPED))
                 refused.refusal_params = {"account": account}
+                return refused
+        # A fils discount would be booked rounded to the cent (decisions §848).
+        # A credit an earlier attempt already created is applied as it stands.
+        if not payload.credit_id:
+            refused = writeback_precision_refusal(self, payload.amount, payload.currency, PROVIDER)
+            if refused is not None:
                 return refused
         # Until the VendorCredit create goes out nothing of this attempt is in
         # QuickBooks: a failure before it (a 5xx or network error reading the
