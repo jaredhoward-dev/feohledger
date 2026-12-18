@@ -8,6 +8,7 @@ refused ``line_amount_precision``; a two-decimal amount is unaffected.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from datetime import date
 from decimal import Decimal
 
@@ -226,10 +227,16 @@ def test_finer_than(amount, places, finer):
 WRITEBACK_METHODS = ("post_payment", "post_discount_credit")
 
 #: Every (adapter, write-back) a registered adapter implements, with the config
-#: that gets it past the checks that come before the precision one.
-WRITEBACKS: list[tuple[type[ErpAdapter], str, dict]] = [
-    (QuickBooksOnlineAdapter, "post_payment", {}),
-    (XeroAdapter, "post_payment", {}),
+#: that gets it past the checks that come before the precision one, and the
+#: lookup for our own earlier write that must run BEFORE that check: a write
+#: left unconfirmed may already stand in the ERP, and the resume must find it,
+#: never refuse it and drop its record (decisions §848). Each adapter's own
+#: test module drives both cases against its fake ERP (``test_a_resumed_write_
+#: finds_our_payment_before_the_precision_check``, ``..._is_refused_before_
+#: anything_is_created``).
+WRITEBACKS: list[tuple[type[ErpAdapter], str, dict, str]] = [
+    (QuickBooksOnlineAdapter, "post_payment", {}, "_our_bill_payment("),
+    (XeroAdapter, "post_payment", {}, "_our_payments("),
     (
         NetSuiteAdapter,
         "post_payment",
@@ -240,9 +247,10 @@ WRITEBACKS: list[tuple[type[ErpAdapter], str, dict]] = [
             "token_id": "ti",
             "token_secret": "ts",
         },
+        "_our_payment(",
     ),
-    (QuickBooksOnlineAdapter, "post_discount_credit", {}),
-    (XeroAdapter, "post_discount_credit", {}),
+    (QuickBooksOnlineAdapter, "post_discount_credit", {}, "_our_discount_credit("),
+    (XeroAdapter, "post_discount_credit", {}, "_our_credit_notes("),
 ]
 
 
@@ -279,7 +287,7 @@ def _writeback_id(value):
 def test_every_registered_adapter_write_back_is_pinned_here():
     """An adapter that overrides a write-back must call
     ``writeback_precision_refusal`` itself; listing it here is what puts it
-    under the refusal tests below, so a new one that is not listed fails."""
+    under the tests below, so a new one that is not listed fails."""
     from app.services.erp_adapters import dispatcher
 
     dispatcher.load_builtin_adapters()
@@ -289,33 +297,42 @@ def test_every_registered_adapter_write_back_is_pinned_here():
         for method in WRITEBACK_METHODS
         if getattr(cls, method) is not getattr(ErpAdapter, method)
     }
-    assert implemented == {(cls, method) for cls, method, _config in WRITEBACKS}
+    assert implemented == {(cls, method) for cls, method, _config, _lookup in WRITEBACKS}
 
 
-@pytest.mark.parametrize(("cls", "method", "config"), WRITEBACKS, ids=_writeback_id)
+@pytest.mark.parametrize(("cls", "method", "_config", "lookup"), WRITEBACKS, ids=_writeback_id)
+def test_each_write_back_checks_after_its_own_lookup_and_before_any_create(
+    cls, method, _config, lookup
+):
+    """The check is in the write-back, after the lookup for our own earlier
+    write and before the create: refusing first would make a resumed write
+    against a payment already in the ERP drop its record (decisions §848)."""
+    source = inspect.getsource(getattr(cls, method))
+    assert "writeback_precision_refusal(" in source
+    assert source.index(lookup) < source.index("writeback_precision_refusal(")
+
+
+@pytest.mark.parametrize(("cls", "_method", "config", "_lookup"), WRITEBACKS, ids=_writeback_id)
 @pytest.mark.parametrize(
     ("amount", "currency"), [(FILS, "KWD"), (Decimal("100.50"), "JPY"), (Decimal("9.991"), "USD")]
 )
-def test_a_write_back_finer_than_stored_is_refused_before_any_call(
-    cls, method, config, amount, currency, no_network
-):
+def test_a_write_back_finer_than_stored_is_refused(cls, _method, config, _lookup, amount, currency):
     """A fils payment or discount would be booked rounded to the cent (and a
     JPY amount with cents to whole yen), leaving the bill over- or under-paid
-    in the ERP: refused, recorded as nothing sent, never rounded."""
-    payload = _writeback_payload(method, amount, currency)
-    result = asyncio.run(getattr(cls(config), method)(payload))
-    assert not result.success and not result.retryable
+    in the ERP: refused, recorded as nothing created, never rounded."""
+    result = writeback_precision_refusal(cls(config), amount, currency, "ERP")
+    assert result is not None and not result.success and not result.retryable
     assert result.refusal_code == LINE_AMOUNT_PRECISION
     assert result.not_posted is True
 
 
-@pytest.mark.parametrize(("cls", "method", "config"), WRITEBACKS, ids=_writeback_id)
+@pytest.mark.parametrize(("cls", "method", "config", "_lookup"), WRITEBACKS, ids=_writeback_id)
 @pytest.mark.parametrize(
     ("amount", "currency"),
     [(Decimal("115.25"), "USD"), (Decimal("115.250"), "KWD"), (Decimal("115"), "JPY")],
 )
 def test_a_write_back_on_the_stored_grid_goes_past_the_check(
-    cls, method, config, amount, currency, monkeypatch
+    cls, method, config, _lookup, amount, currency, monkeypatch
 ):
     reached: list[bool] = []
 
@@ -331,7 +348,7 @@ def test_a_write_back_on_the_stored_grid_goes_past_the_check(
 
 @pytest.mark.parametrize(
     ("cls", "config"),
-    [(cls, config) for cls, method, config in WRITEBACKS if method == "post_discount_credit"],
+    [(cls, config) for cls, method, config, _l in WRITEBACKS if method == "post_discount_credit"],
     ids=_writeback_id,
 )
 def test_a_recorded_discount_credit_is_applied_as_it_stands(cls, config, monkeypatch):

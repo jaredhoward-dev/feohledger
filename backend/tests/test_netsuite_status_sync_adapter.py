@@ -282,3 +282,29 @@ def test_void_payment_leaves_a_persons_payment_alone(fake):
     _outside(fake, bill, "VendPymt", "20.00")
     result = _run(_adapter().void_payment(_pay(bill)))
     assert result.success and len(fake.STATE["netsuite_applied"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# an amount finer than NetSuite stores (decisions §848)
+# ---------------------------------------------------------------------------
+
+
+def test_a_payment_finer_than_the_cent_is_refused_before_anything_is_created(fake):
+    bill = _push(fake)
+    result = _run(_adapter().post_payment(_pay(bill, "99.995")))
+    assert not result.success and not result.retryable
+    assert result.refusal_code == "line_amount_precision" and result.not_posted
+    assert not fake.STATE.get("netsuite_applied")
+
+
+def test_a_resumed_write_finds_our_payment_before_the_precision_check(fake):
+    """A write left unconfirmed before the check existed may stand in NetSuite
+    (booked at the cent): the resume must find it, not refuse and drop its
+    record, or our books would say nothing was posted while NetSuite holds it."""
+    bill = _push(fake)
+    first = _run(_adapter().post_payment(_pay(bill, "100.00")))
+    assert first.success
+    resumed = _run(_adapter().post_payment(_pay(bill, "99.995")))
+    assert resumed.success and resumed.erp_document_id == first.erp_document_id
+    assert resumed.refusal_code is None
+    assert len(fake.STATE["netsuite_applied"]) == 1

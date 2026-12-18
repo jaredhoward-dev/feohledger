@@ -2300,17 +2300,26 @@ each value.
 **The write-backs run the same check (decisions §848).** Every adapter method
 that sends money after the bill, `post_payment` (QuickBooks Online, Xero,
 NetSuite) and `post_discount_credit` (QuickBooks Online, Xero), calls
-`writeback_precision_refusal` on its amount before its first network call, on
-the same places. A fils payment (115.005 KWD) or a JPY amount with cents is
-refused `line_amount_precision` (`not_posted`): the write-back records
+`writeback_precision_refusal` on its amount, on the same places, **after its
+lookup for our own earlier write and before anything is created**. The order
+matters: the write-back is idempotent on the payment id, and a write left
+unconfirmed (perhaps before this check existed, booked by the ERP at the cent)
+is resumed by asking the adapter again. That resume must find our payment and
+answer "already in the ERP"; a refusal there would drop the write's record
+while the ERP holds the payment, and a later pass could pay the bill twice. A
+fresh fils payment (115.005 KWD) or a JPY amount with cents is refused
+`line_amount_precision` (`not_posted`): the write-back records
 `payment.erp_post_failed` (or `payment.erp_discount_credit_failed`, with the
 bill's open balance flagged for the bookkeeper) and an `erp_reconciliation`
-exception and drops its reservation, so the sweep has nothing to resend. A discount credit an
-earlier attempt already created (`credit_id`) is applied as it stands, not
-refused. Business Central, Sage, SYSPRO, Merge.dev and Blackbaud take no
-write-back. `test_every_registered_adapter_write_back_is_pinned_here` fails on
-any registered adapter that overrides a write-back without being listed
-under the refusal tests.
+exception and drops its reservation, so the sweep has nothing to resend. A
+discount credit of ours already in the ERP (found by its marker, or recorded
+as `credit_id`) is applied as it stands, not refused. Business Central, Sage,
+SYSPRO, Merge.dev and Blackbaud take no write-back.
+`test_every_registered_adapter_write_back_is_pinned_here` fails on any
+registered adapter that overrides a write-back without being listed, and
+`test_each_write_back_checks_after_its_own_lookup_and_before_any_create` holds
+each listed one to that order; each adapter's own test module drives both the
+resumed and the fresh case against its fake ERP.
 
 ## GL accounts and vendors are linked by the ERP's unique key
 

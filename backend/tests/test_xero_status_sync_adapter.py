@@ -1226,3 +1226,35 @@ def test_a_recorded_note_without_our_number_is_held_not_dropped_on_post(xero):
     assert "discount_credit_not_ours" in result.message and not result.not_posted
     assert result.erp_document_id == failed.erp_document_id
     assert len(xero.sent("PUT", "/CreditNotes")) == 1
+
+
+# ---------------------------------------------------------------------------
+# an amount finer than Xero stores (decisions §848)
+
+
+def test_a_payment_finer_than_the_cent_is_refused_before_anything_is_created(xero):
+    xero.bill()
+    result = asyncio.run(_adapter().post_payment(_payload(amount=Decimal("249.995"))))
+    assert not result.success and not result.retryable
+    assert result.refusal_code == "line_amount_precision" and result.not_posted
+    assert xero.sent("PUT", "/Payments") == []
+
+
+def test_a_resumed_write_finds_our_payment_before_the_precision_check(xero):
+    """A write left unconfirmed before the check existed may stand in Xero
+    (booked at the cent): the resume must find it by its reference, not refuse
+    and drop its record, or a later pass would pay the bill twice."""
+    xero.bill()
+    pid = xero.pay(BILL, "250.00", reference=f"FeohLedger payment {PAYMENT_ID}")
+    resumed = asyncio.run(_adapter().post_payment(_payload(amount=Decimal("249.995"))))
+    assert resumed.success and resumed.erp_document_id == pid
+    assert resumed.refusal_code is None
+    assert xero.sent("PUT", "/Payments") == []
+
+
+def test_a_discount_credit_finer_than_the_cent_is_refused_before_it_is_created(xero):
+    _discounted_bill(xero)
+    result = asyncio.run(_adapter().post_discount_credit(_credit(amount=Decimal("4.995"))))
+    assert not result.success
+    assert result.refusal_code == "line_amount_precision" and result.not_posted
+    assert xero.sent("PUT", "/CreditNotes") == []

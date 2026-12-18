@@ -1234,3 +1234,39 @@ def test_a_bill_paid_by_hand_before_our_deferred_payment_is_not_over_applied(pai
     assert result.not_posted is True
     assert qbo.posts() == []
     assert qbo.bills["501"]["Balance"] == Decimal("100.00") - Decimal(paid_by_hand)
+
+
+# ---------------------------------------------------------------------------
+# an amount finer than QuickBooks stores (decisions §848)
+
+
+def test_a_payment_finer_than_the_cent_is_refused_before_anything_is_created():
+    qbo = _Qbo()
+    qbo.bill()
+    result = _run(qbo, lambda: _adapter().post_payment(_payload(amount=Decimal("99.995"))))
+    assert not result.success and not result.retryable
+    assert result.refusal_code == "line_amount_precision" and result.not_posted
+    assert qbo.posts() == []
+
+
+def test_a_resumed_write_finds_our_payment_before_the_precision_check():
+    """A write left unconfirmed before the check existed may stand in
+    QuickBooks (booked at the cent): the resume must find it by its
+    PrivateNote, not refuse and drop its record, or a later pass would pay the
+    bill twice."""
+    qbo = _Qbo()
+    qbo.bill()
+    pid = qbo.pay("501", "100.00", note=f"FeohLedger payment {PAYMENT_ID}")
+    resumed = _run(qbo, lambda: _adapter().post_payment(_payload(amount=Decimal("99.995"))))
+    assert resumed.success and resumed.erp_document_id == pid
+    assert resumed.refusal_code is None
+    assert qbo.posts() == []
+
+
+def test_a_discount_credit_finer_than_the_cent_is_refused_before_it_is_created():
+    qbo = _Qbo()
+    _discounted(qbo)
+    result = _run(qbo, lambda: _adapter().post_discount_credit(_credit(amount=Decimal("1.995"))))
+    assert not result.success
+    assert result.refusal_code == "line_amount_precision" and result.not_posted
+    assert _bodies(qbo, "vendorcredit") == []
