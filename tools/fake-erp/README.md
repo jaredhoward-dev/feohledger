@@ -93,7 +93,9 @@ surfaces:
   `GET …/vendors?$top=1` (test_connection);
   `GET …/currencies` (optionally `$filter=code eq '<ISO>'`): EUR at an
   `amountRoundingPrecision` of 0.01 and KWD at 0.001; USD, the fake LCY, is
-  not listed, so the adapter falls back to the cent for it (decisions §851).
+  not listed. A purchaseInvoice's totals round each line to a multiple of the
+  listed precision, or of `D365_LCY_ROUNDING_PRECISION` (0.01) for an unlisted
+  currency, as BC does (decisions §851).
   OData base is `/d365`, i.e.
   `/d365/{environment}/api/v2.0/companies({company_id})/<resource>`.
 

@@ -1417,20 +1417,25 @@ POST /subscriptions
 - **Amounts are held to the company's own rounding precision** (decisions
   §851). BC rounds a purchase line to the Amount Rounding Precision the
   company set for the currency, which may be coarser than the ISO exponent (a
-  KWD left at 0.01). Before creating the draft, a push with any fractional
-  amount reads `GET companies({id})/currencies?$filter=code eq '<ISO>'`
+  KWD left at 0.01). Before creating the draft, a push with any amount finer
+  than the cent (only a three-decimal currency gets that far) reads
+  `GET companies({id})/currencies?$filter=code eq '<ISO>'`
   (API v2.0 `currency.amountRoundingPrecision`,
   <https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_currency>),
   once per push, and refuses `line_amount_precision` (`not_posted`) when the
   approved amount or a gross line is not a multiple of it; a net line off it
-  drops the net reprice with the same code. A whole-number bill makes no read.
-  When BC lists no row for the currency (the company's local currency
-  normally has none: its precision lives on the General Ledger Setup, whose
-  API v2.0 entity does not expose it), lists several, or states no positive
-  value, the cent applies: a fils bill in the local currency is refused until
-  that precision can be read. A failed read fails the push retryably, with no
-  draft made. A precision coarser than the cent on an unlisted currency is
-  still caught by the draft's total check (`posted_total_mismatch`).
+  drops the net reprice with the same code. A listed row with no usable value
+  (or several rows) is held to the cent. A failed read fails the push
+  retryably, with no draft made.
+  A currency BC does not list gets no further check beyond the ISO exponent.
+  That is usually the company's local currency, whose precision lives on the
+  General Ledger Setup, which API v2.0 does not expose. Neither does a bill on
+  the cent, where only a precision coarser than the cent (1, 5) could round
+  it. In both cases a rounded draft no longer totals the approved amount, so
+  the draft's total check refuses it `posted_total_mismatch` and deletes the
+  draft. That check sees the total only: fils roundings on two lines that
+  cancel in the sum post at the right total with each line's coding off by
+  under the precision (`docs/followups.md`).
 
 ---
 
@@ -2282,7 +2287,7 @@ amount it yields is.
 
 | Adapter | Places | Basis (cited beside the attribute) |
 |---|---|---|
-| Business Central | the currency's, then the company's | `_bc_invoice_lines` refuses a line past the ISO exponent; before the draft, a bill with a fractional amount is held to the company's own Amount Rounding Precision for its currency, the cent when BC states none (§ 1 below, decisions §851) |
+| Business Central | the currency's, then the company's | `_bc_invoice_lines` refuses a line past the ISO exponent; before the draft, a bill with an amount finer than the cent is held to the company's own Amount Rounding Precision for a currency BC lists; an unlisted one (usually the local currency) and a coarser precision are left to the draft's total check (§ 1 below, decisions §851) |
 | NetSuite | 2 | currency precision is 0 or 2 only |
 | Sage Intacct | 2 | `txnAmount` is `decimal-precision-2`; the XML API rounds past 2 |
 | QuickBooks Online, Xero, Sage Accounting, Sage Accounting (ZA), SYSPRO, Merge.dev, Blackbaud FE NXT | 2 | reference silent on a third place: fail closed |
