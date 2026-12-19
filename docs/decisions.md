@@ -46967,6 +46967,24 @@ number and both lines, the adapter is never called, and one
 document onto the same invoice with no payment and applies it (EUR, 999.00,
 the one line).
 
+**Review.** Two reviewers found the payment check ran before
+`_still_this_read` and acted on the live row unlocked: a worker whose read had
+been superseded could still transition the invoice, and a payment written
+while the model read was not seen before the read was applied. The decision is
+now made under the row lock. `_still_this_read` takes `FOR UPDATE` for every
+starting status, not only a `pending` one. The early check before the provider
+call stays as a hint that saves the read. When it finds a payment, the pass
+takes the lock: a superseded pass rolls back and does nothing (no transition, no
+audit row, no meter row, since no provider was called), and otherwise the
+payment check is asked again under the lock before `_leave_paid_invoice_unread`
+acts. That function re-reads the stored status, so a direct call's stale
+in-memory status cannot choose the edge. The check is asked once more under
+the lock taken before the read is applied, so a payment written mid-read keeps
+the read off the invoice, with the audit row and the billed call's meter row.
+`tests/test_extraction_line_items_replace.py` adds a stale `pending_since` on a
+paid invoice (no transition, no audit row, no provider call) and a payment
+written during the read on a `new` invoice (nothing applied, one audit row).
+
 ## 854. Business Central checks each line of its own draft before posting it, and a confirmed delete of our draft is `not_posted` (narrows the §823 three-decimal follow-up)
 
 **Problem.** §851 reads the company's Amount Rounding Precision only for a
@@ -47052,6 +47070,33 @@ tools/fake-erp in-process and a stub client:
   no-tax draft reads now state `totalAmountExcludingTax` (equal to the
   including total), which a one-line draft's pre-post check reads.
 
+**Review.** A retry that recognises the earlier attempt's own draft and
+deletes it (confirmed, under its If-Match etag) removed the very document
+that attempt's uncertainty was about, yet `_call_erp` kept its orphan keys
+and `erp_outcome_unknown`, so `possibly_posted` stayed true and the approval
+could not be recalled to fix the figures. A refusal now names every draft of
+ours the attempt confirmed deleted (`ErpPostResult.deleted_document_ids`,
+deliberately not `erp_document_id`, which names a document that may stand):
+`_delete_and_refuse` names its draft, and a repriced push names the gross
+draft it deleted beside whatever the net attempt deleted. A reprice refused
+`line_amount_precision` before its net draft is made is `not_posted` too: the
+gross one is gone and nothing replaced it. `_call_erp`'s `not_posted` branch
+drops `erp_orphan_document_id` / `_number` / `_own` / `_fingerprint` and
+clears the unknown outcome only when one of those ids is the one the orphan
+keys name and mark as ours; the retry's lookup had just found nothing else
+under the bill's key. Any other deleted id (a draft this attempt made) leaves
+the recorded orphan and the unknown outcome as they were. The line check's
+delete falls back to the create's or lookup's etag, as every other delete
+does, and the fake ERP writes a line's `netAmount` / `netAmountIncludingTax`
+as exact number literals. Pinned in `tests/test_erp_push_flow.py` (an unknown
+attempt → a retry refused `line_amount_precision`, or repriced with both
+drafts deleted → orphan gone, `possibly_posted` false, `review.recall_refusal`
+clear; a different deleted id keeps both) and
+`tests/test_erp_bc_rounding_precision.py` (against the fake ERP: a VAT
+company's first attempt loses its draft read, the retry recognises the gross
+draft, reprices, and its net draft at 119.99 is refused, both drafts deleted
+and both named, gross first).
+
 ## 855. The invoice list takes a `currency` filter, and an amount range read with it is in that currency's money on web and mobile
 
 **Context.** The advanced-search amount range had no currency in scope (§850's
@@ -47092,17 +47137,45 @@ existed.
    offline cache on it. The bounds stay `double` on the phone, as before this
    change.
 
-## 856. A refresh withdraws an open `billing_drift` or `price_variance` row its own findings no longer support (closes the §833 follow-up (c))
+**Review note.** The phone first carried the bounds as `double`, which reads 9999999999999.999 as …998 and so dropped the invoice at a large fils bound; they are now the validated decimal text, sent verbatim, keyed into the offline cache, and range-checked exactly by `compareMoneyInputText` (`mobile/lib/utils/money_input.dart`).
+
+## 856. A refresh withdraws an open `billing_drift` or `price_variance` row only when its check ran over the invoice and found nothing (closes the §833 follow-up (c))
 
 **Problem.** `_refresh_billing_drift_exception` and `_refresh_price_variance` returned early when a refresh found nothing. So a row raised before the lines were corrected stayed `open` until a person dismissed it, although the invoice's own warnings had already dropped the finding.
 
-**Decision.** When the type's whole check has run and found nothing, the refresh resolves that invoice's OPEN rows of the two advisory types (`invoice_warnings.WITHDRAWN_WHEN_UNSUPPORTED`). The resolve goes through `exception_lifecycle.record_decision` with `actor_id=None`, `resolved_by: "Invoice checks"` and `via: finding_refresh`. That writes one audited `exception.resolved` row. It is the PO-match refresh's existing pattern (`_close_cleared_po_exceptions`, `via: po_match_refresh`), so no new audit action or UI label was needed.
+**Decision.** One rule for both types: **a row is withdrawn only when its check ran over the invoice and found nothing.** "Never judged" closes nothing. "No lines" counts as judged and empty.
 
+The withdrawal resolves the invoice's OPEN rows of the two advisory types (`invoice_warnings.WITHDRAWN_WHEN_UNSUPPORTED`). It goes through `exception_lifecycle.record_decision` with `actor_id=None`, `resolved_by: "Invoice checks"` and `via: finding_refresh`, which writes one audited `exception.resolved` row. That is the PO-match refresh's existing pattern (`_close_cleared_po_exceptions`, `via: po_match_refresh`), so no new audit action or UI label was needed.
+
+- **What "ran" means for price variance.** One check, gated in `refresh_warnings` and at its own top: the rule is switched on, the invoice has a vendor, it is not `new`, and it has a payable currency. Past those gates, an invoice with no priced line is judged and empty, and so is one whose lines `detect_price_variance` flags none of; either withdraws. A gate that stops the check withdraws nothing, and so does a failure inside the check's `try` (a history read, the detector).
+- **What "ran" means for billing drift.** Four rules feed one row, so each reports the code it judged into the refresh's `judged` set. `billing_drift_warnings` (`new_charge_line`, `fee_increase`) judges when the rule is switched on, the invoice has a vendor, and the lines-and-history read succeeded. `refresh_billing_drift_terms` (`late_fee_on_time_payment`, `charge_not_in_contract`) judges when the rule is switched on, there is a contract for the contract rule, the invoice has a payable currency, and its reads succeeded. An invoice with no lines is judged and empty for each rule that read it. With no `warning` finding left, a row is withdrawn only if every code it states (its own code, or each finding under `billing_drift_findings`, `_row_finding_codes`) is in `judged`. A row stating a code whose rule did not run stays.
+- **A switched-off drift rule closes nothing.** An earlier draft of this entry let it close the row, reading §833 ("the row is the queue's view of the warnings") as requiring that. §833 does not require it. Nothing reads the open row to gate anything, so leaving it costs one manual dismissal. Closing it would make an admin's switch a silent clearer of findings nobody re-judged. The rule is now the same for both types.
 - **Never a payment-blocking type.** The set holds only non-blocking types, and `_withdraw_unsupported_rows` re-checks `is_payment_blocking` at run time. So if a type later joins `PAYMENT_BLOCKING_EXCEPTION_TYPES`, its rows are never closed this way. Clearing one of those is a sign-off (§169–§170).
 - **`escalated` rows are left.** A person escalated the row with a note. The hand-off is theirs to close, and an automatic close would end it silently. Rows already resolved or dismissed are never reopened. Rows being decided (`exception_lifecycle.deciding`) are skipped. Rows are locked after the invoice and re-read (`_lock_open_rows`), so a reviewer who acted meanwhile wins.
-- **A failed read is not "no findings".** Both billing-drift modules now take an `incomplete` set and add `"billing_drift"` to it when their best-effort read fails. When that happens the refresh withdraws nothing. Price variance withdraws only from inside its own `try`, after the history read succeeded. A switched-off price-variance rule (the check does not run), a `new` invoice and an invoice with no payable currency withdraw nothing, because nothing was judged. Billing drift's switches only empty the check's answer, and the invoice's warnings drop the finding too, so a switched-off drift rule does withdraw (§833: the row is the queue's view of those warnings).
+- **Atomic with its audit row.** The withdrawal runs in a SAVEPOINT (`db.begin_nested()`). If anything raises between `record_decision`'s status change and its audit write, both roll back, the row stays `open`, and the caller logs and skips it while the invoice save commits. Without the savepoint the caller's best-effort `except` would have committed a resolved row with no `exception.resolved` row. `begin_nested` flushes pending state first, so the rollback touches only what the withdrawal changed.
 - **Findings that return raise a new row.** `record_decision` keeps no fingerprint on an actor-less decision, and `_finding_cleared_by_a_person` reads only stamped closes. So when the finding returns, `_ensure_exception` raises a fresh `open` row rather than reopening the withdrawn one. The withdrawn row and its audit row stay as history. This is idempotent: a second refresh with no findings finds no open row.
 
-**Rejected.** Reopening the withdrawn row. That would rewrite a closed row's status, and the trail would read as two closes of one row. A new audit action (`exception.withdrawn`) was also rejected: it would add six-locale labels for a close the existing actor-less `exception.resolved` + `via` already describes.
+**Rejected.** Reopening the withdrawn row: it would rewrite a closed row's status, and the trail would read as two closes of one row. A new audit action (`exception.withdrawn`): it would add six-locale labels for a close that the existing actor-less `exception.resolved` + `via` already describes. A single "incomplete" flag for billing drift (the first cut): it caught failed reads, but it let a switched-off, vendor-less or currency-less invoice read as "judged". It was replaced by the per-code `judged` set.
 
-**Where it is pinned.** `backend/tests/test_billing_drift_realdb.py` covers five cases. Findings gone closes the row with `resolved_by` "Invoice checks", an actor-less audit row with `via: finding_refresh`, and no fingerprint; a second refresh changes nothing. Findings back raise a new open row. An escalated row is untouched. A failed read closes nothing. A payment-blocking type is never closed. `backend/tests/test_price_variance_realdb.py` covers the same close-and-re-raise path for price variance, plus an escalated row and a switched-off rule. Docs: `backend/docs/invoice-warnings.md` § Vendor billing drift and `backend/docs/exception-lifecycle.md` (the events table and the list of actor-less closers).
+**Where it is pinned.**
+
+`backend/tests/test_billing_drift_realdb.py`:
+- Findings gone closes the row: `resolved_by` "Invoice checks", an actor-less audit row with `via: finding_refresh`, no fingerprint. A second refresh changes nothing.
+- Findings back raise a new open row.
+- An escalated row is untouched.
+- A failed read closes nothing.
+- A payment-blocking type is never closed.
+- A switched-off `fee_increase` closes nothing, and the same correction with the rule on closes the row.
+- A vendor-less invoice closes nothing.
+- No lines left closes the row.
+- A failing audit write leaves the row open, with no audit row, while the save commits.
+
+`backend/tests/test_price_variance_realdb.py`:
+- The same close and re-raise path.
+- An escalated row is untouched.
+- A switched-off rule closes nothing.
+- Each gate closes nothing: no vendor, status `new`, no currency, an invalid currency.
+- No priced line left closes the row.
+- A failure in the check closes nothing.
+
+Docs: `backend/docs/invoice-warnings.md` § Vendor billing drift and `backend/docs/exception-lifecycle.md` (the events table and the list of actor-less closers).
