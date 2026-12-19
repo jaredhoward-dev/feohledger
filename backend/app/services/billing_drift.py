@@ -494,6 +494,7 @@ async def billing_drift_warnings(
     *,
     new_charge_enabled: bool,
     fee_increase_enabled: bool,
+    incomplete: set[str] | None = None,
 ) -> list[dict]:
     """The ``new_charge_line`` / ``fee_increase`` warnings for one invoice.
 
@@ -557,4 +558,8 @@ async def billing_drift_warnings(
         logger.warning(
             "billing-drift check failed for invoice; skipped (%s)", exc.__class__.__name__
         )
+        if incomplete is not None:
+            # An empty answer from a failed read is not "no drift": the caller
+            # must not withdraw a queue row on it (decisions §856).
+            incomplete.add("billing_drift")
         return []
