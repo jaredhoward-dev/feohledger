@@ -305,11 +305,18 @@ def _grace_days(value: object) -> int:
 
 
 async def refresh_billing_drift_terms(
-    db: AsyncSession, invoice: Invoice, warnings: list[dict], cfg: dict
+    db: AsyncSession,
+    invoice: Invoice,
+    warnings: list[dict],
+    cfg: dict,
+    *,
+    incomplete: set[str] | None = None,
 ) -> None:
     """Append this module's findings to ``warnings``. ``cfg`` is the merged
     ``fraud_rules``. Best-effort: a failure is logged (PII-free) and skipped,
-    because an advisory check must never break saving an invoice."""
+    because an advisory check must never break saving an invoice. A failure
+    also adds ``"billing_drift"`` to ``incomplete``, so the caller does not
+    read the missing findings as gone (decisions §856)."""
     try:
         late_on = bool(cfg.get("late_fee_on_time_enabled"))
         contract_on = bool(cfg.get("charge_not_in_contract_enabled")) and bool(
@@ -345,3 +352,5 @@ async def refresh_billing_drift_terms(
         logger.warning(
             "billing-drift terms check failed for invoice; skipped (%s)", exc.__class__.__name__
         )
+        if incomplete is not None:
+            incomplete.add("billing_drift")
