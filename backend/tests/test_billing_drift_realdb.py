@@ -583,3 +583,84 @@ async def test_a_payment_blocking_type_is_never_withdrawn(realdb, monkeypatch):
 
     statuses = {r.id: r.status for r in await _exceptions(mk, inv_id)}
     assert statuses == {drift_row.id: "open", dup_id: "open"}
+
+
+@pytest.mark.asyncio
+async def test_a_switched_off_rule_never_judged_the_invoice_and_withdraws_nothing(realdb):
+    """One rule (§856): a row is withdrawn only when its check ran over the
+    invoice and found nothing. With `fee_increase` switched off the row's
+    finding was never judged, so the row stays for a person."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+    await _refresh(mk, inv_id)
+    await _set_fee(mk, inv_id, "10.00")
+
+    off = {"fraud_rules": {**_ONLY_DRIFT["fraud_rules"], "fee_increase_enabled": False}}
+    await _refresh(mk, inv_id, settings=off)
+    assert [r.status for r in await _exceptions(mk, inv_id)] == ["open"]
+
+    # The same correction with the rule on: judged and empty, withdrawn.
+    await _refresh(mk, inv_id)
+    assert [r.status for r in await _exceptions(mk, inv_id)] == ["resolved"]
+
+
+@pytest.mark.asyncio
+async def test_a_vendor_less_invoice_was_never_judged_and_withdraws_nothing(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+    await _refresh(mk, inv_id)
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.vendor_id = None
+        await s.commit()
+    assert await _refresh(mk, inv_id) == []
+    assert [r.status for r in await _exceptions(mk, inv_id)] == ["open"]
+
+
+@pytest.mark.asyncio
+async def test_no_lines_left_is_judged_and_empty(realdb):
+    """The check ran and read the invoice's lines; there are none, so nothing
+    supports the row."""
+    from sqlalchemy import delete
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+    await _refresh(mk, inv_id)
+    async with mk() as s:
+        await s.execute(delete(InvoiceLineItem).where(InvoiceLineItem.invoice_id == inv_id))
+        await s.commit()
+    await _refresh(mk, inv_id)
+    assert [r.status for r in await _exceptions(mk, inv_id)] == ["resolved"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_audit_write_leaves_the_row_open_with_no_audit(realdb, monkeypatch):
+    """The withdrawal runs in a savepoint: a raise between the status change
+    and its audit row rolls the status back, and the save still commits."""
+    from app.services import exception_lifecycle
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+    await _refresh(mk, inv_id)
+    (row,) = await _exceptions(mk, inv_id)
+    await _set_fee(mk, inv_id, "10.00")
+
+    async def _boom(*_args, **_kwargs):
+        raise RuntimeError("audit sink down")
+
+    monkeypatch.setattr(exception_lifecycle, "dispatch_audit", _boom)
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        await refresh_warnings(s, inv, org_settings=_ONLY_DRIFT)
+        inv.notes = "the save still commits"
+        await s.commit()
+
+    (after,) = await _exceptions(mk, inv_id)
+    assert (after.id, after.status, after.resolved_by) == (row.id, "open", None)
+    assert await _audit_rows(mk, row.id, "exception.resolved") == []
+    async with mk() as s:
+        assert (await s.get(Invoice, inv_id)).notes == "the save still commits"
