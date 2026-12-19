@@ -1459,6 +1459,13 @@ POST /subscriptions
   coded post refusal, `line_amount_precision`), a refusal that deleted our
   draft with a confirmed If-Match DELETE is `not_posted`: BC refuses to delete
   a posted invoice or one changed since our read, so nothing of ours stands.
+  The refusal names every draft of ours the attempt confirmed deleted
+  (`deleted_document_ids`, never `erp_document_id`): a repriced push names the
+  gross draft beside the net one, and a reprice refused before its net draft
+  is made is `not_posted` too. When one of them is the earlier attempt's
+  draft the push recorded as its own orphan, `_call_erp` drops the orphan
+  keys and the unknown outcome, so `possibly_posted` is false and the
+  approval can be recalled to fix the figures.
 
 ---
 

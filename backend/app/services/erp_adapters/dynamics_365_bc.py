@@ -813,7 +813,13 @@ class BusinessCentralAdapter(ErpAdapter):
                         return await _delete_and_refuse(client, url, headers, etag, doc_id, reason)
                     if not await _delete_draft(client, url, headers, etag):
                         return _draft_not_deleted(doc_id, POSTED_TOTAL_MISMATCH)
-                    return await self._reprice_to_net(payload, lines, headers, own)
+                    repriced = await self._reprice_to_net(payload, lines, headers, own)
+                    # The gross draft is gone too (confirmed): named beside
+                    # whatever the net attempt deleted, so a retry that
+                    # removed an earlier attempt's gross draft lets
+                    # `services/erp` drop its orphan (decisions §854).
+                    repriced.deleted_document_ids = (doc_id, *repriced.deleted_document_ids)
+                    return repriced
                 return await _delete_and_refuse(
                     client, url, headers, etag, doc_id, POSTED_TOTAL_MISMATCH
                 )
@@ -831,7 +837,7 @@ class BusinessCentralAdapter(ErpAdapter):
                 # lines' coding moved in opposite directions (decisions §854).
                 sent = lines.gross if may_reprice else lines.net
                 checked = await _line_amounts_refusal(
-                    client, url, headers, record, sent or [], doc_id
+                    client, url, headers, record, sent or [], doc_id, known_etag
                 )
                 if checked is not None:
                     return checked
@@ -1065,7 +1071,11 @@ class BusinessCentralAdapter(ErpAdapter):
             if isinstance(precision, ErpPostResult):
                 return precision
             if precision is not None and not all(_on_grid(a, precision) for a in net):
-                return erp_refusal(_PROVIDER, LINE_AMOUNT_PRECISION)
+                # The gross draft is deleted (confirmed) and no net one made:
+                # nothing of ours stands (decisions §854).
+                refused = erp_refusal(_PROVIDER, LINE_AMOUNT_PRECISION)
+                refused.not_posted = True
+                return refused
         created = await self._create_draft(payload, lines.net or [], headers, own)
         if isinstance(created, ErpPostResult):
             return created
@@ -1631,7 +1641,13 @@ def _sent_line_amount(line: dict) -> Decimal:
 
 
 async def _line_amounts_refusal(
-    client, url: str, headers: dict, record: dict, sent: list[dict], doc_id: str
+    client,
+    url: str,
+    headers: dict,
+    record: dict,
+    sent: list[dict],
+    doc_id: str,
+    known_etag: object = None,
 ) -> ErpPostResult | None:
     """None when draft ``record`` (ours, at the approved total) books every
     line at exactly the amount we sent; else the result to return instead.
@@ -1695,7 +1711,12 @@ async def _line_amounts_refusal(
     if not differs:
         return None
     return await _delete_and_refuse(
-        client, url, headers, record.get("@odata.etag"), doc_id, LINE_AMOUNT_PRECISION
+        client,
+        url,
+        headers,
+        record.get("@odata.etag") or known_etag,
+        doc_id,
+        LINE_AMOUNT_PRECISION,
     )
 
 
@@ -1762,6 +1783,9 @@ async def _delete_and_refuse(
     if await _delete_draft(client, url, headers, etag):
         result = coded if coded is not None else erp_refusal(_PROVIDER, reason)
         result.not_posted = True
+        # Named, so a retry that removed an earlier attempt's draft lets
+        # `services/erp` drop the orphan it recorded (decisions §854).
+        result.deleted_document_ids = (doc_id,)
         return result
     return _draft_not_deleted(doc_id, reason, coded.refusal_params if coded else None)
 
