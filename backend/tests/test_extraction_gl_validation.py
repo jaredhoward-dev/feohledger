@@ -117,7 +117,19 @@ def _make_db(active_codes: list[str]):
     generic.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
     generic.scalar_one_or_none = MagicMock(return_value=None)
 
-    db.execute = AsyncMock(side_effect=[gl_result] + [generic] * 50)
+    # The payment lookup `run_extraction` asks first (decisions §853) is
+    # answered "no payment row" by its own table, so the read is applied and
+    # the GL result still reaches the GL query whatever order they run in.
+    no_payment = MagicMock()
+    no_payment.first = MagicMock(return_value=None)
+    rest = iter([gl_result] + [generic] * 50)
+
+    async def _execute(stmt, *_args, **_kw):
+        if "FROM payments" in str(stmt):
+            return no_payment
+        return next(rest)
+
+    db.execute = AsyncMock(side_effect=_execute)
     return db
 
 

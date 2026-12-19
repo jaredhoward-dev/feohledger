@@ -272,6 +272,8 @@ def _db():
     # The locked re-read before an approval (`_locked_auto_approve_suppression`)
     # finds no row, so these tests decide from the invoice double itself.
     result.one_or_none = MagicMock(return_value=None)
+    # No payment row names the invoice, so the read is applied (decisions §853).
+    result.first = MagicMock(return_value=None)
     db.execute.return_value = result
     return db
 
