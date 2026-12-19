@@ -210,6 +210,17 @@ below decide on them; an invoice with no lines costs one line read):
   push. An `info` finding stays on the invoice and opens no row. No agent
   resolver is registered for the type, so an agent run logs it and leaves it
   for a person. Tests: `backend/tests/test_billing_drift_realdb.py`.
+- **A row its findings no longer support is withdrawn** (decisions §856). A
+  refresh whose drift reads all ran and found no `warning` finding resolves
+  the invoice's OPEN `billing_drift` row (`_withdraw_unsupported_rows`), with
+  no actor, `resolved_by: "Invoice checks"` and `via: finding_refresh` on its
+  `exception.resolved` audit row. A `price_variance` row is withdrawn the same
+  way when its check runs and flags no line. A failed read (either module adds
+  `"billing_drift"` to the refresh's `incomplete` set) withdraws nothing, nor
+  does a switched-off price-variance rule. An `escalated` row is left for the
+  person who escalated it; a closed row is never reopened. The withdrawal keeps
+  no fingerprint, so a finding that comes back raises a NEW open row. Neither
+  type is payment-blocking, and the withdrawal re-checks that at run time.
 - **No unattended approval.** Any of the four billing-drift codes (these two
   and the two below) at `warning` severity makes `po_match_hold_refusal` answer
   `billing_drift` (`has_billing_drift_warning`, `BILLING_DRIFT_CODES`), so
