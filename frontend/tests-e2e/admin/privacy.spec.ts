@@ -530,13 +530,10 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		}
 	});
 
-	test('links the invoices waiting on the person under waiting_on and states approval steps (decisions §835)', async ({
+	test('links the invoices waiting on the person under waiting_on (decisions §835)', async ({
 		page
 	}) => {
 		const note = page.locator('tbody tr', { hasText: SUBJECT }).getByTestId('erasure-deferred');
-		// Approval steps have no list: counted and stated, no link.
-		await expect(note).toContainText('1 approval step waiting on them');
-		await expect(note.getByTestId('erasure-deferred-show-open_approval_steps')).toHaveCount(0);
 		const link = note.getByTestId('erasure-deferred-show-open_approvals');
 		await expect(link).toHaveText('Show the invoices waiting on them');
 		// `/invoices?held_by=` is the open_invoices set; this kind has its own.
@@ -567,6 +564,44 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		expect((await unfiltered).status()).toBe(200);
 		await expect(page.getByTestId('waiting-on-filter')).toHaveCount(0);
 		await expect(page).not.toHaveURL(/waiting_on=/);
+	});
+
+	test('links the invoices an approval step of the person sits on under steps_on (decisions §852)', async ({
+		page
+	}) => {
+		const note = page.locator('tbody tr', { hasText: SUBJECT }).getByTestId('erasure-deferred');
+		// Counted one per invoice the steps sit on, and listed like every kind.
+		await expect(note).toContainText('1 invoice with an approval step of theirs');
+		const link = note.getByTestId('erasure-deferred-show-open_approval_steps');
+		await expect(link).toHaveText('Show the invoices with their approval steps');
+		// `held_by` and `waiting_on` name other sets; this kind has its own.
+		await expect(link).toHaveAttribute('href', `/invoices?steps_on=${SUBJECT}`);
+
+		const listed = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === '/api/invoices' &&
+				new URL(r.url()).searchParams.get('steps_on') === SUBJECT &&
+				!new URL(r.url()).searchParams.has('held_by') &&
+				!new URL(r.url()).searchParams.has('waiting_on')
+		);
+		await link.click();
+		await expect(page).toHaveURL(/\/invoices/);
+		await expect(page).toHaveURL(new RegExp(`steps_on=${SUBJECT}`));
+		const resp = await listed;
+		expect(resp.status()).toBe(200);
+		expect(((await resp.json()) as { items: unknown[] }).items).toEqual([]);
+		const chip = page.getByTestId('steps-on-filter');
+		await expect(chip).toHaveText(/Approval step of a person being removed/);
+
+		const unfiltered = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === '/api/invoices' &&
+				!new URL(r.url()).searchParams.has('steps_on')
+		);
+		await chip.click();
+		expect((await unfiltered).status()).toBe(200);
+		await expect(page.getByTestId('steps-on-filter')).toHaveCount(0);
+		await expect(page).not.toHaveURL(/steps_on=/);
 	});
 
 	test('links sanctions reviews to the screening queue (decisions §835)', async ({ page }) => {
