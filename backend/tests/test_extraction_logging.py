@@ -85,6 +85,8 @@ def _make_db(re_fetch_invoice=None):
     db.add = MagicMock()
     execute_result = MagicMock()
     execute_result.scalar_one_or_none = MagicMock(return_value=re_fetch_invoice)
+    # No payment row names the invoice, so the read is applied (decisions §853).
+    execute_result.first = MagicMock(return_value=None)
     db.execute.return_value = execute_result
     return db
 
