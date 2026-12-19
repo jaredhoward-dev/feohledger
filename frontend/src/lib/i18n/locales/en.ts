@@ -5022,6 +5022,7 @@ export const en = {
 	'advancedSearch.amountMin': 'Amount Min',
 	'advancedSearch.applyFilters': 'Apply Filters',
 	'advancedSearch.clearAll': 'Clear All',
+	'advancedSearch.currency': 'Currency',
 	'advancedSearch.description': 'Description',
 	'advancedSearch.descriptionPlaceholder': 'Keywords...',
 	'advancedSearch.dueDateFrom': 'Due Date From',

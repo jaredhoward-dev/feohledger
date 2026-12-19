@@ -301,6 +301,8 @@ export interface AdvancedSearchFilters {
 	description: string;
 	amount_min: string;
 	amount_max: string;
+	/** ISO 4217 code the amount range is in; '' is every currency (decisions §855). */
+	currency: string;
 	due_date_from: string;
 	due_date_to: string;
 	statuses: InvoiceStatus[];
@@ -313,6 +315,7 @@ export const EMPTY_ADVANCED_FILTERS: AdvancedSearchFilters = {
 	description: '',
 	amount_min: '',
 	amount_max: '',
+	currency: '',
 	due_date_from: '',
 	due_date_to: '',
 	statuses: [],

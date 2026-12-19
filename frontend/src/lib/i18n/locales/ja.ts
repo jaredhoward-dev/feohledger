@@ -4765,6 +4765,7 @@ export const messages = {
 	'advancedSearch.amountMin': '金額（下限）',
 	'advancedSearch.applyFilters': 'フィルターを適用',
 	'advancedSearch.clearAll': 'すべてクリア',
+	'advancedSearch.currency': '通貨',
 	'advancedSearch.description': '説明',
 	'advancedSearch.descriptionPlaceholder': 'キーワード...',
 	'advancedSearch.dueDateFrom': '支払期日（開始）',

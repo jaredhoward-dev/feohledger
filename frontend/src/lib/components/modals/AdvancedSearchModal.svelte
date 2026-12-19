@@ -4,6 +4,8 @@
 	import type { AdvancedSearchFilters, InvoiceStatus } from '#lib/types/invoice.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
+	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 
 	let {
 		filters,
@@ -21,6 +23,10 @@
 	let description = $state(filters.description);
 	let amount_min = $state(filters.amount_min);
 	let amount_max = $state(filters.amount_max);
+	// The currency the amount range is in (decisions §855): the bounds step at
+	// its places, and the list narrows to it. Blank is every currency.
+	let currency = $state(filters.currency);
+	let currencyTouched = $state(filters.currency !== '');
 	let due_date_from = $state(filters.due_date_from);
 	let due_date_to = $state(filters.due_date_to);
 	let statuses = $state<InvoiceStatus[]>([...filters.statuses]);
@@ -41,6 +47,7 @@
 			description,
 			amount_min,
 			amount_max,
+			currency: currency.trim().toUpperCase(),
 			due_date_from,
 			due_date_to,
 			statuses,
@@ -55,6 +62,7 @@
 		description = '';
 		amount_min = '';
 		amount_max = '';
+		currency = '';
 		due_date_from = '';
 		due_date_to = '';
 		statuses = [];
@@ -81,12 +89,17 @@
 				<input type="text" placeholder={m('advancedSearch.descriptionPlaceholder')} bind:value={description} />
 			</label>
 			<label>
+				<span>{m('advancedSearch.currency')}</span>
+				<CurrencyInput bind:value={currency} bind:touched={currencyTouched} allowBlank testid="advanced-currency" />
+			</label>
+			<span aria-hidden="true"></span>
+			<label>
 				<span>{m('advancedSearch.amountMin')}</span>
-				<input type="number" step="0.01" placeholder="0.00" bind:value={amount_min} />
+				<MoneyInput {currency} placeholder="0" bind:value={amount_min} testid="advanced-amount-min" />
 			</label>
 			<label>
 				<span>{m('advancedSearch.amountMax')}</span>
-				<input type="number" step="0.01" placeholder={m('advancedSearch.amountMaxPlaceholder')} bind:value={amount_max} />
+				<MoneyInput {currency} placeholder={m('advancedSearch.amountMaxPlaceholder')} bind:value={amount_max} testid="advanced-amount-max" />
 			</label>
 			<label>
 				<span>{m('advancedSearch.dueDateFrom')}</span>
@@ -145,7 +158,8 @@
 		min-width: 0;
 	}
 
-	.form-grid input {
+	.form-grid input,
+	.form-grid :global(input.money-input) {
 		width: 100%;
 		min-width: 0;
 	}

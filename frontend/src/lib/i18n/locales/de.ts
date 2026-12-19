@@ -4834,6 +4834,7 @@ export const messages = {
 	'advancedSearch.amountMin': 'Betrag min.',
 	'advancedSearch.applyFilters': 'Filter anwenden',
 	'advancedSearch.clearAll': 'Alle löschen',
+	'advancedSearch.currency': 'Währung',
 	'advancedSearch.description': 'Beschreibung',
 	'advancedSearch.descriptionPlaceholder': 'Stichwörter...',
 	'advancedSearch.dueDateFrom': 'Fällig ab',

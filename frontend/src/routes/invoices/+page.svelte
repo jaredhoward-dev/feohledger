@@ -414,6 +414,7 @@
 		if (af.description) params.description = af.description;
 		if (af.amount_min) params.amount_min = af.amount_min;
 		if (af.amount_max) params.amount_max = af.amount_max;
+		if (af.currency) params.currency = af.currency;
 		if (af.due_date_from) params.due_date_from = af.due_date_from;
 		if (af.due_date_to) params.due_date_to = af.due_date_to;
 		if (assignedToId) params.assigned_to_id = assignedToId;
@@ -857,6 +858,7 @@
 			advancedFilters.description,
 			advancedFilters.amount_min,
 			advancedFilters.amount_max,
+			advancedFilters.currency,
 			advancedFilters.due_date_from,
 			advancedFilters.due_date_to
 		].filter((v) => v !== '').length

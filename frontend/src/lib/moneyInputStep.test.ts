@@ -33,10 +33,6 @@ const COUNTS = new Map<string, number>(
  * longer needed has to be removed.
  */
 const ALLOWED: Record<string, { count: number; why: string }> = {
-	'lib/components/modals/AdvancedSearchModal.svelte': {
-		count: 2,
-		why: 'amount range of a search across invoices of every currency; no one currency in scope'
-	},
 	'lib/components/modals/BulkNegotiationModal.svelte': {
 		count: 1,
 		why: 'a discount tier percent'
