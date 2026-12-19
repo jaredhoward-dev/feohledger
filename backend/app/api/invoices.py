@@ -172,6 +172,7 @@ from app.tenant import (
     get_write_entity_id,
 )
 from app.utils.body_limits import read_upload_or_413
+from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import resolve_day_first_preference, utc_today
 from app.utils.http import content_disposition_attachment, detail_text
 from app.utils.minor_units import excess_places
@@ -271,6 +272,7 @@ def _invoice_list_filters(
     description: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    currency: str | None = None,
     due_date_from: date | None = None,
     due_date_to: date | None = None,
     search: str | None = None,
@@ -313,6 +315,14 @@ def _invoice_list_filters(
     the approval gates and so cannot be a column predicate. An empty list
     matches nothing.
 
+    ``currency`` narrows to the invoices in that ISO 4217 code, matched as
+    the summary groups it (trimmed, uppercased), so an amount range read with
+    it is in one currency's money and steps at that currency's places. It
+    filters on its own too: a currency with no amount is "this currency's
+    invoices". An amount range without it compares face values across every
+    currency, as it always has. A malformed code is a 422, never "no filter"
+    (``docs/decisions.md`` §855).
+
     Every parameter defaults to "not filtered", so a caller names only the
     legs it applies.
     """
@@ -341,6 +351,14 @@ def _invoice_list_filters(
         query = query.where(Invoice.amount >= snap_lower_bound(amount_min, Invoice.amount))
     if amount_max is not None:
         query = query.where(Invoice.amount <= snap_upper_bound(amount_max, Invoice.amount))
+    if currency is not None and currency.strip():
+        code = iso_currency_or_none(currency)
+        if code is None:
+            raise HTTPException(
+                status_code=422,
+                detail="currency must be a three-letter ISO 4217 code, such as USD or KWD",
+            )
+        query = query.where(func.upper(func.trim(Invoice.currency)) == code)
     if due_date_from:
         query = query.where(Invoice.due_date >= due_date_from)
     if due_date_to:
@@ -428,6 +446,7 @@ async def list_invoices(
     description: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    currency: str | None = None,
     due_date_from: date | None = None,
     due_date_to: date | None = None,
     search: str | None = None,
@@ -477,6 +496,7 @@ async def list_invoices(
         description=description,
         amount_min=amount_min,
         amount_max=amount_max,
+        currency=currency,
         due_date_from=due_date_from,
         due_date_to=due_date_to,
         search=search,
@@ -553,6 +573,7 @@ async def invoice_counts(
     description: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    currency: str | None = None,
     due_date_from: date | None = None,
     due_date_to: date | None = None,
     search: str | None = None,
@@ -613,6 +634,7 @@ async def invoice_counts(
         description=description,
         amount_min=amount_min,
         amount_max=amount_max,
+        currency=currency,
         due_date_from=due_date_from,
         due_date_to=due_date_to,
         search=search,
@@ -624,10 +646,10 @@ async def invoice_counts(
     result = await db.execute(counts_q)
     counts: dict[str, int] = {}
     by_currency: dict[str | None, list] = {}
-    for db_status, currency, count, amount in result.all():
+    for db_status, group_ccy, count, amount in result.all():
         key = db_status.value if hasattr(db_status, "value") else str(db_status)
         counts[key] = counts.get(key, 0) + count
-        fold = by_currency.setdefault(currency, [Decimal("0"), 0])
+        fold = by_currency.setdefault(group_ccy, [Decimal("0"), 0])
         fold[0] += Decimal(str(amount))
         fold[1] += count
     totals = [
@@ -664,6 +686,7 @@ async def list_invoice_ids(
     description: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    currency: str | None = None,
     due_date_from: date | None = None,
     due_date_to: date | None = None,
     search: str | None = None,
@@ -707,6 +730,7 @@ async def list_invoice_ids(
         description=description,
         amount_min=amount_min,
         amount_max=amount_max,
+        currency=currency,
         due_date_from=due_date_from,
         due_date_to=due_date_to,
         search=search,
