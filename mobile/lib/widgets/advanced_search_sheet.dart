@@ -42,10 +42,8 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
     final f = widget.initial;
     _vendor = TextEditingController(text: f.vendor ?? '');
     _poNumber = TextEditingController(text: f.poNumber ?? '');
-    _amountMin =
-        TextEditingController(text: f.amountMin != null ? _num(f.amountMin!) : '');
-    _amountMax =
-        TextEditingController(text: f.amountMax != null ? _num(f.amountMax!) : '');
+    _amountMin = TextEditingController(text: f.amountMin ?? '');
+    _amountMax = TextEditingController(text: f.amountMax ?? '');
     _currency = TextEditingController(text: f.currency ?? '');
     _dueDateFrom = f.dueDateFrom;
     _dueDateTo = f.dueDateTo;
@@ -69,11 +67,6 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
     super.dispose();
   }
 
-  static String _num(double v) {
-    final s = v.toString();
-    return s.endsWith('.0') ? s.substring(0, s.length - 2) : s;
-  }
-
   String? _validateAmount(String? raw) {
     final v = (raw ?? '').trim();
     if (v.isEmpty) return null;
@@ -83,6 +76,15 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
     return null;
   }
 
+  /// Plain decimal text (any places): the range check reads it exactly.
+  static bool _plain(String v) => RegExp(r'^\d+(?:\.\d+)?$').hasMatch(v);
+
+  /// A bound as the exact text typed, or null when blank (§855).
+  static String? _bound(TextEditingController c) {
+    final v = c.text.trim();
+    return v.isEmpty ? null : v;
+  }
+
   String? _validateCurrency(String? raw) {
     final v = (raw ?? '').trim();
     if (v.isEmpty || _isoShape.hasMatch(v)) return null;
@@ -90,9 +92,9 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
   }
 
   String? _validateRange(String? _) {
-    final min = double.tryParse(_amountMin.text.trim());
-    final max = double.tryParse(_amountMax.text.trim());
-    if (min != null && max != null && min > max) {
+    final min = _amountMin.text.trim();
+    final max = _amountMax.text.trim();
+    if (_plain(min) && _plain(max) && compareMoneyInputText(min, max) > 0) {
       return AppLocalizations.of(context).advSearchMinMaxError;
     }
     return null;
@@ -104,8 +106,8 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
     return InvoiceSearchFilters(
       vendor: vendor.isEmpty ? null : vendor,
       poNumber: po.isEmpty ? null : po,
-      amountMin: double.tryParse(_amountMin.text.trim()),
-      amountMax: double.tryParse(_amountMax.text.trim()),
+      amountMin: _bound(_amountMin),
+      amountMax: _bound(_amountMax),
       currency: _currencyCode,
       dueDateFrom: _dueDateFrom,
       dueDateTo: _dueDateTo,

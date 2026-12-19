@@ -144,8 +144,8 @@ void main() {
       store.setFilters(const InvoiceSearchFilters(
         vendor: 'Acme',
         poNumber: 'PO-9',
-        amountMin: 100,
-        amountMax: 5000,
+        amountMin: '100',
+        amountMax: '5000',
       ));
 
       expect(store.filters.isEmpty, isFalse);
@@ -153,8 +153,32 @@ void main() {
       final params = await sent.future;
       expect(params['vendor'], 'Acme');
       expect(params['po_number'], 'PO-9');
-      expect(params['amount_min'], '100.0');
-      expect(params['amount_max'], '5000.0');
+      expect(params['amount_min'], '100');
+      expect(params['amount_max'], '5000');
+    });
+
+    test('a large three-decimal bound is sent exactly as typed, with its currency',
+        () async {
+      // Through a double, 9999999999999.999 is sent as …998 and the invoice
+      // at the bound drops out of the list (decisions §855).
+      final sent = Completer<Map<String, String>>();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (!sent.isCompleted) sent.complete(req.url.queryParameters);
+          return _list([]);
+        }),
+      );
+
+      store.setFilters(const InvoiceSearchFilters(
+        amountMin: '9999999999999.999',
+        amountMax: '9999999999999.999',
+        currency: 'KWD',
+      ));
+
+      final params = await sent.future;
+      expect(params['amount_min'], '9999999999999.999');
+      expect(params['amount_max'], '9999999999999.999');
+      expect(params['currency'], 'KWD');
     });
 
     test('setFilters sends due-date range as YYYY-MM-DD', () async {

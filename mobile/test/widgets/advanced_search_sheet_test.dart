@@ -66,7 +66,7 @@ void main() {
 
     expect(result, isNotNull);
     expect(result!.vendor, 'Globex');
-    expect(result!.amountMin, 100);
+    expect(result!.amountMin, '100');
     expect(result!.isEmpty, isFalse);
   });
 
@@ -130,7 +130,51 @@ void main() {
 
     expect(result, isNotNull);
     expect(result!.currency, 'KWD');
-    expect(result!.amountMin, 12.345);
+    expect(result!.amountMin, '12.345');
+  });
+
+  testWidgets('a large fils bound is returned exactly as typed', (tester) async {
+    InvoiceSearchFilters? result;
+    await tester.pumpWidget(_host(
+      const InvoiceSearchFilters(currency: 'KWD'),
+      (r) => result = r,
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // One double holds both: a range check through `double` would call these
+    // equal, and the sent bound would read …998.
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Min amount'), '9999999999999.998');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Max amount'), '9999999999999.999');
+    await tester.ensureVisible(find.text('Apply'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    expect(result!.amountMin, '9999999999999.998');
+    expect(result!.amountMax, '9999999999999.999');
+  });
+
+  testWidgets('min above max by one fils still blocks Apply', (tester) async {
+    InvoiceSearchFilters? result;
+    await tester.pumpWidget(_host(
+      const InvoiceSearchFilters(currency: 'KWD'),
+      (r) => result = r,
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Min amount'), '9999999999999.999');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Max amount'), '9999999999999.998');
+    await tester.ensureVisible(find.text('Apply'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    expect(result, isNull);
+    expect(find.text('Min must not exceed max'), findsOneWidget);
   });
 
   testWidgets('a blank currency is every currency; an incomplete one blocks Apply',

@@ -16,8 +16,12 @@ import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 class InvoiceSearchFilters {
   final String? vendor;
   final String? poNumber;
-  final double? amountMin;
-  final double? amountMax;
+  /// The amount bounds exactly as typed: plain decimal text
+  /// (`isMoneyInputText`), sent verbatim as `amount_min` / `amount_max`.
+  /// Never a `double`, which cannot hold a large fils bound: 9999999999999.999
+  /// round-trips as …998 and the invoice at the bound drops out (§855).
+  final String? amountMin;
+  final String? amountMax;
 
   /// ISO 4217 code the amount range is in; null is every currency. Sent as
   /// `currency`, which narrows the list to that currency (decisions §855).
