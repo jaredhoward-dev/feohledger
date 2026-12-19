@@ -1841,9 +1841,8 @@ async def _call_erp(
         # (decisions §854). Only for the id the orphan keys name.
         removed_orphan = bool(
             result.not_posted
-            and result.deleted_document_id
             and state.get(ORPHAN_DOCUMENT_OWN_KEY) is True
-            and state.get(ORPHAN_DOCUMENT_ID_KEY) == result.deleted_document_id
+            and state.get(ORPHAN_DOCUMENT_ID_KEY) in result.deleted_document_ids
         )
         new_state[OUTCOME_UNKNOWN_KEY] = not result.success and (
             (prior_unknown and not removed_orphan) or not result.not_posted

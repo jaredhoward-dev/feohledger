@@ -16,6 +16,7 @@ unlisted.
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -725,13 +726,13 @@ def test_a_confirmed_delete_names_the_deleted_draft():
     gone = asyncio.run(
         bc._delete_and_refuse(_StubClient(), "http://x", {}, 'W/"e1"', "d1", POSTED_TOTAL_MISMATCH)
     )
-    assert gone.deleted_document_id == "d1"
+    assert gone.deleted_document_ids == ("d1",)
     kept = asyncio.run(
         bc._delete_and_refuse(
             _StubClient(delete_status=412), "http://x", {}, 'W/"e1"', "d1", POSTED_TOTAL_MISMATCH
         )
     )
-    assert kept.deleted_document_id is None
+    assert kept.deleted_document_ids == ()
 
 
 def test_the_line_check_falls_back_to_the_known_etag():
@@ -745,3 +746,56 @@ def test_the_line_check_falls_back_to_the_known_etag():
     )
     assert result.not_posted is True
     assert client.deletes == [{"If-Match": 'W/"create"'}]
+
+
+class _FailFirst(httpx.AsyncBaseTransport):
+    """The fake's transport, answering 503 to the first request `match` picks."""
+
+    def __init__(self, inner, match):
+        self.inner, self.match, self.failed = inner, match, False
+
+    async def handle_async_request(self, request):
+        if not self.failed and self.match(request):
+            self.failed = True
+            return httpx.Response(503, json={"error": {"code": "ServiceUnavailable"}})
+        return await self.inner.handle_async_request(request)
+
+
+def test_a_repriced_retry_names_both_deleted_drafts(fake, monkeypatch):
+    """A VAT company: the first attempt makes the gross draft and loses its
+    read (an unknown outcome, the draft recorded as ours). The retry
+    recognises it, BC has taxed it on top, so it deletes it and makes the net
+    draft; BC's 20% on 99.99 is 20.00, so the net draft totals 119.99, not
+    120.00, and is deleted too. Both ids are named (decisions §854)."""
+    transport = _FailFirst(
+        httpx.ASGITransport(app=fake.app),
+        lambda r: r.method == "GET" and re.search(r"purchaseInvoices\([^)]*\)$", r.url.path),
+    )
+    calls = fake.calls
+
+    async def record(request):
+        calls.append((request.method, request.url.path, request.url.query.decode()))
+
+    def client(*args, **kwargs):
+        kwargs.setdefault("transport", transport)
+        kwargs.setdefault("event_hooks", {"request": [record]})
+        return _REAL_ASYNC_CLIENT(*args, **kwargs)
+
+    monkeypatch.setattr(bc.httpx, "AsyncClient", client)
+    adapter_config = {**_adapter().config, "company_id": "fake-vat-co"}
+    payload = _payload(Decimal("120.00"), "USD", tax_amount=Decimal("20.01"))
+
+    first = asyncio.run(BusinessCentralAdapter(adapter_config).post_invoice(payload))
+    assert first.retryable and first.erp_document_is_own
+    gross_id = first.erp_document_id
+
+    payload.own_orphan_document_id = gross_id
+    payload.own_orphan_document_fingerprint = first.erp_document_fingerprint
+    result = asyncio.run(BusinessCentralAdapter(adapter_config).post_invoice(payload))
+
+    assert result.refusal_code == POSTED_TOTAL_MISMATCH
+    assert result.not_posted is True
+    assert result.deleted_document_ids[0] == gross_id
+    assert len(result.deleted_document_ids) == 2
+    assert _creates(fake) == 2 and _deletes(fake) == 2
+    assert fake.STATE["d365_invoices"] == {}

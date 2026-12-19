@@ -2578,14 +2578,14 @@ async def _recall_refusal_for(invoice, inst):
         return await review.recall_refusal(None, invoice, actor=SimpleNamespace())
 
 
-def _retry_deleting(deleted_id: str):
+def _retry_deleting(*deleted_ids: str):
     """An unknown first attempt that left its own draft `bc-7`, then a retry
-    that recognises it, finds a line rounded, and deletes `deleted_id`."""
+    that recognises it, is refused, and confirms it deleted `deleted_ids`."""
     from app.services.erp_adapters.base import ErpPostResult, erp_refusal
 
     refusal = erp_refusal("Business Central", "line_amount_precision")
     refusal.not_posted = True
-    refusal.deleted_document_id = deleted_id
+    refusal.deleted_document_ids = deleted_ids
     return [
         ErpPostResult(
             success=False,
@@ -2674,3 +2674,37 @@ async def test_a_deleted_draft_that_is_not_the_recorded_orphan_keeps_it():
     assert inst.state_data[OUTCOME_UNKNOWN_KEY] is True
     assert possibly_posted(inst.state_data)
     assert (await _recall_refusal_for(invoice, inst))["code"] == "invoice_recall_in_erp"
+
+
+@pytest.mark.asyncio
+async def test_a_retry_that_repriced_and_deleted_both_drafts_clears_the_orphan():
+    """The recorded own draft was the gross one: the retry deleted it, made a
+    net draft, was refused and deleted that too. The gross id rides beside the
+    net one, so the orphan is dropped and the approval can be recalled."""
+    from app.services.erp import (
+        ORPHAN_DOCUMENT_ID_KEY,
+        OUTCOME_UNKNOWN_KEY,
+        ErpPostFailedError,
+        _call_erp,
+        possibly_posted,
+    )
+
+    results = _retry_deleting("bc-7", "bc-9")
+
+    class _Adapter:
+        async def post_invoice(self, payload):
+            return results.pop(0)
+
+    invoice = _invoice()
+    invoice.erp_document_id = None
+    inst = _instance(state_data={"erp_retries": 0})
+    with patch("app.services.erp.get_erp_adapter", return_value=_Adapter()):
+        with pytest.raises(ErpPostFailedError):
+            await _call_erp(_line_items_db([]), invoice, {"type": "x"}, instance=inst)
+        with pytest.raises(ErpPostRefusedError):
+            await _call_erp(_line_items_db([]), invoice, {"type": "x"}, instance=inst)
+
+    assert ORPHAN_DOCUMENT_ID_KEY not in inst.state_data
+    assert inst.state_data[OUTCOME_UNKNOWN_KEY] is False
+    assert not possibly_posted(inst.state_data)
+    assert await _recall_refusal_for(invoice, inst) is None
