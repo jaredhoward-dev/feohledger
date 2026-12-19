@@ -4385,7 +4385,7 @@ def _d365_amount_step(currency_code: object) -> Decimal:
 
 
 def _d365_line_amount(line: dict, step: Decimal) -> Decimal:
-    """A purchase line's `amountExcludingTax` as BC books it: quantity x
+    """A purchase line's `netAmount` as BC books it: quantity x
     unitCost rounded to the currency's precision (decisions §854)."""
     quantity = Decimal(str(line.get("quantity", 1)))
     return _d365_round(quantity * Decimal(str(line.get("unitCost", 0))), step)
@@ -4523,8 +4523,8 @@ async def d365_list_purchase_invoice_lines(
     draft it recorded is still exactly what it sent and, before posting a
     draft of its own, that each line is booked at what it sent. Each carries
     an id and a sequence beside the fields it was created with, as BC's do,
-    and its `amountExcludingTax` / `amountIncludingTax` rounded to the
-    currency's precision."""
+    and its `netAmount` / `netAmountIncludingTax` rounded to the currency's
+    precision."""
     _require_d365_auth(request)
     record = STATE["d365_invoices"].get(doc_id)
     if record is None:
@@ -4544,8 +4544,13 @@ async def d365_list_purchase_invoice_lines(
                 "documentId": doc_id,
                 "sequence": 10000 * (i + 1),
                 **line,
-                "amountExcludingTax": float(amount),
-                "amountIncludingTax": float(amount + tax),
+                # Like BC's own example, `amountExcludingTax` /
+                # `amountIncludingTax` read 0 on a draft; the `net*` fields
+                # carry the line (decisions §854).
+                "amountExcludingTax": 0,
+                "amountIncludingTax": 0,
+                "netAmount": float(amount),
+                "netAmountIncludingTax": float(amount + tax),
             }
         )
     return {"value": rows}

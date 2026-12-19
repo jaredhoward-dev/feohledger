@@ -1626,7 +1626,7 @@ async def _own_draft_shape(
 
 
 def _sent_line_amount(line: dict) -> Decimal:
-    """What a line we send books before tax: quantity x unit cost, exactly."""
+    """What a line we send books: quantity x unit cost, exactly."""
     return line["quantity"] * line["unitCost"]
 
 
@@ -1636,41 +1636,40 @@ async def _line_amounts_refusal(
     """None when draft ``record`` (ours, at the approved total) books every
     line at exactly the amount we sent; else the result to return instead.
 
-    BC rounds each purchase line's ``amountExcludingTax`` to the Amount
-    Rounding Precision of the invoice currency, which for the company's local
-    currency (not on the Currencies list API v2.0 exposes) or a precision
-    coarser than the cent is never read first (decisions §851). The draft's
-    total check sees the sum only, so two lines rounded in opposite directions
-    (1.004 + 1.006 booked as 1.00 + 1.01) reach the approved total with each
-    line's coding off. So, before the post:
+    BC rounds each purchase line to the Amount Rounding Precision of the
+    invoice currency, which for the company's local currency (not on the
+    Currencies list API v2.0 exposes) or a precision coarser than the cent is
+    never read first (decisions §851). The draft's total check sees the sum
+    only, so two lines rounded in opposite directions (1.004 + 1.006 booked as
+    1.00 + 1.01) reach the approved total with each line's coding off. So,
+    before the post (decisions §854):
 
-    * One line: its amount is the draft's ``totalAmountExcludingTax``, compared
-      with what we sent, with no extra call.
-    * Several: ``GET …/purchaseInvoiceLines``, each row's ``amountExcludingTax``
-      (``amountIncludingTax`` when the draft's prices include tax) paired with
-      its line (the fields ``_bc_line`` sends, as a multiset) and
-      compared exactly in Decimal. A row missing the amount, or a line set
-      that no longer pairs, is a difference.
+    * One line, and the draft states ``totalAmountExcludingTax``
+      (``totalAmountIncludingTax`` when its prices include tax): that total is
+      the line, compared with what we sent, with no extra call.
+    * Otherwise ``GET …/purchaseInvoiceLines``: each row's ``netAmount``
+      (``netAmountIncludingTax`` when prices include tax) paired with its line
+      by the fields ``_bc_line`` sends, as a multiset, and compared exactly in
+      Decimal. ``netAmount`` and not ``amountExcludingTax``: Microsoft's own
+      GET example shows ``amountExcludingTax: 0`` on a line whose
+      ``netAmount`` is its quantity x unit cost
+      (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/api/dynamics_purchaseinvoiceline_get,
+      checked 2026-12-19). A row missing the amount, or a line set that no
+      longer pairs, is a difference: fail closed.
 
     A difference deletes the draft (ours, at its real etag) and refuses
     ``line_amount_precision``; once the DELETE is confirmed nothing of ours
-    stands, so the refusal is ``not_posted`` (decisions §854). A draft the
-    DELETE did not remove is reported as still in BC. A failed lines read is
-    retryable as its status says, naming the draft, which stays for the
-    retry to recognise as ours and check again.
+    stands, so the refusal is ``not_posted``. A draft the DELETE did not
+    remove is reported as still in BC. A failed lines read is retryable as
+    its status says, naming the draft, which stays for the retry to recognise
+    as ours and check again.
     """
-    # Prices that include tax book the line at its gross: BC's including
-    # amount is then the one our unit cost set (`pricesIncludeTax`).
     inclusive = record.get("pricesIncludeTax") is True
-    line_field = "amountIncludingTax" if inclusive else "amountExcludingTax"
-    if len(sent) == 1:
-        total_field = "totalAmountIncludingTax" if inclusive else "totalAmountExcludingTax"
-        booked_total = _bc_decimal(record.get(total_field))
-        if booked_total is None or booked_total == _sent_line_amount(sent[0]):
-            # Unstated, the one line is left to the total check the caller
-            # just passed: BC's including total is that line plus its tax.
-            return None
-        differs = True
+    total_field = "totalAmountIncludingTax" if inclusive else "totalAmountExcludingTax"
+    line_field = "netAmountIncludingTax" if inclusive else "netAmount"
+    booked_total = _bc_decimal(record.get(total_field)) if len(sent) == 1 else None
+    if booked_total is not None:
+        differs = booked_total != _sent_line_amount(sent[0])
     else:
         resp = await client.get(f"{url}/purchaseInvoiceLines", headers=headers)
         if resp.status_code != 200:
@@ -1697,10 +1696,9 @@ async def _line_amounts_refusal(
         differs = booked != expected
     if not differs:
         return None
-    etag = record.get("@odata.etag")
-    if await _delete_draft(client, url, headers, etag):
-        return erp_preflight_refusal(_PROVIDER, LINE_AMOUNT_PRECISION)
-    return _draft_not_deleted(doc_id, LINE_AMOUNT_PRECISION)
+    return await _delete_and_refuse(
+        client, url, headers, record.get("@odata.etag"), doc_id, LINE_AMOUNT_PRECISION
+    )
 
 
 async def _read_invoice(client, url: str, headers: dict) -> dict | ErpPostResult:
@@ -1756,9 +1754,17 @@ async def _delete_and_refuse(
     create / lookup response's). The message says whether the draft is gone,
     so the accountant knows when one is still sitting in BC. ``coded`` is a
     refusal already built (with its params) to return when the draft is gone.
+
+    Only a draft of ours reaches here (made by this push, or recognised as an
+    earlier attempt's, §397), and only unposted: BC refuses to DELETE a posted
+    invoice, and the If-Match etag refuses one a BC user changed. So a
+    confirmed DELETE leaves nothing of ours in BC, and the refusal says so
+    (``not_posted``, decisions §854); one not confirmed names the draft.
     """
     if await _delete_draft(client, url, headers, etag):
-        return coded if coded is not None else erp_refusal(_PROVIDER, reason)
+        result = coded if coded is not None else erp_refusal(_PROVIDER, reason)
+        result.not_posted = True
+        return result
     return _draft_not_deleted(doc_id, reason, coded.refusal_params if coded else None)
 
 
