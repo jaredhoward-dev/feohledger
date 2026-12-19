@@ -659,6 +659,7 @@ export const messages = {
 	'invoices.filter.myApprovals': '自分の承認',
 	'invoices.filter.heldBy': 'ユーザー削除を保留中',
 	'invoices.filter.waitingOn': '削除対象ユーザーの対応待ち',
+	'invoices.filter.stepsOn': '削除対象ユーザーの承認ステップ',
 	'invoices.filter.assignedToAria': '担当者で絞り込み',
 	'invoices.filter.assignedToAny': '誰でも',
 	'invoices.bulk.selected': '{n, plural, other {#件を選択中}}',

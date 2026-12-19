@@ -430,9 +430,10 @@ export function openRecordParts(holds: unknown, t: Translate): string[] {
 }
 
 /** The kinds a list page can show for one person, and its label: the
- *  refusal's "show these" link (decisions §819, §820, §827, §835, §843). The page's filter is
- *  resolved by the same server pass that counted the kind, so the list is
- *  exactly the records counted. A kind not here is stated, not linked. */
+ *  refusal's "show these" link (decisions §819, §820, §827, §835, §843, §847,
+ *  §852). The page's filter is resolved by the same server pass that counted
+ *  the kind, so the list is exactly the records counted. A kind not here is
+ *  stated, not linked. */
 const OPEN_RECORD_LISTS: Partial<
 	Record<
 		OpenRecordKind,
@@ -460,6 +461,13 @@ const OPEN_RECORD_LISTS: Partial<
 		path: '/invoices',
 		param: 'waiting_on',
 		label: 'refusal.openRecords.showApprovals'
+	},
+	// The invoices an open approval step of the person's sits on: a third
+	// set on the same page, with a parameter of its own (decisions §852).
+	open_approval_steps: {
+		path: '/invoices',
+		param: 'steps_on',
+		label: 'refusal.openRecords.showApprovalSteps'
 	},
 	// Open AND escalated hold; the queue's default chip is Open alone.
 	open_exceptions: {

@@ -55,7 +55,7 @@ export const messages = {
 	'workspaces.account.blocker.openQualityInspections': "{name}：{n, plural, other {あなたが記録した品質検査のうち、未請求または未払いの品物に関するものが # 件あります。}}",
 	'workspaces.account.blocker.openExceptions': "{name}：{n, plural, other {あなたの操作で発生した未解決の支払保留が # 件あります。}}",
 	'workspaces.account.blocker.openApprovals': "{name}：{n, plural, other {あなたの対応を待っている請求書が # 件あります。}}",
-	'workspaces.account.blocker.openApprovalSteps': "{name}：{n, plural, other {あなたの対応を待っている承認ステップが # 件あります。}}",
+	'workspaces.account.blocker.openApprovalSteps': "{name}：{n, plural, other {あなたの承認ステップがある請求書が # 件あります。}}",
 	'workspaces.account.blocker.workflowApprover': "{name}：{n, plural, other {あなたを指名している有効な承認ワークフローが # 件あります。}}",
 	'workspaces.account.blocker.openPaymentRuns': "{name}：{n, plural, other {あなたが作成した未完了の支払バッチが # 件あります。}}",
 	'workspaces.account.blocker.openExpenses': "{name}：{n, plural, other {あなたの経費精算書、またはあなたが明細を入力した経費精算書のうち # 件が決定待ちです。}}",

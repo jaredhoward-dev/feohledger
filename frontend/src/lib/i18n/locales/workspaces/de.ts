@@ -55,7 +55,7 @@ export const messages = {
 	'workspaces.account.blocker.openQualityInspections': "{name}: {n, plural, one {# von Ihnen erfasste Qualitätsprüfung} other {# von Ihnen erfasste Qualitätsprüfungen}} zu noch nicht abgerechneter oder bezahlter Ware.",
 	'workspaces.account.blocker.openExceptions': "{name}: {n, plural, one {# offene Zahlungssperre} other {# offene Zahlungssperren}}, ausgelöst durch eine Ihrer Aktionen.",
 	'workspaces.account.blocker.openApprovals': "{name}: {n, plural, one {# Rechnung wartet} other {# Rechnungen warten}} auf Sie.",
-	'workspaces.account.blocker.openApprovalSteps': "{name}: {n, plural, one {# Genehmigungsschritt wartet} other {# Genehmigungsschritte warten}} auf Sie.",
+	'workspaces.account.blocker.openApprovalSteps': "{name}: {n, plural, one {# Rechnung hat} other {# Rechnungen haben}} einen Genehmigungsschritt von Ihnen.",
 	'workspaces.account.blocker.workflowApprover': "{name}: {n, plural, one {# aktiver Genehmigungsworkflow nennt} other {# aktive Genehmigungsworkflows nennen}} Sie.",
 	'workspaces.account.blocker.openPaymentRuns': "{name}: {n, plural, one {# von Ihnen angelegter Zahlungslauf ist} other {# von Ihnen angelegte Zahlungsläufe sind}} nicht abgeschlossen.",
 	'workspaces.account.blocker.openExpenses': "{name}: {n, plural, one {# Spesenabrechnung, die Ihnen gehört oder in der Sie eine Position erfasst haben, ist} other {# Spesenabrechnungen, die Ihnen gehören oder in denen Sie eine Position erfasst haben, sind}} noch nicht entschieden.",

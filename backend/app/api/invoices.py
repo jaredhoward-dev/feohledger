@@ -386,23 +386,37 @@ async def _awaiting_ids(
 
 
 async def _held_by_ids(
-    held_by: uuid.UUID | None, waiting_on: uuid.UUID | None, user: User, org: Organization
+    held_by: uuid.UUID | None,
+    waiting_on: uuid.UUID | None,
+    user: User,
+    org: Organization,
+    steps_on: uuid.UUID | None = None,
 ) -> set[uuid.UUID] | None:
     """``?held_by=<user id>``: the open invoices that hold that person's
     delete or erasure (``api/held_by``, decisions §819).
     ``?waiting_on=<user id>``: the invoices waiting on them, assigned or by a
     named approver seat, which hold it as ``open_approvals`` (decisions §835).
-    Two kinds of one refusal, each resolved by the pass that counted it; both
-    asked, an invoice must be in both. ``None`` when neither was asked."""
-    from app.services.segregation_holds import KIND_OPEN_APPROVALS, KIND_OPEN_INVOICES
+    ``?steps_on=<user id>``: the invoices with an approval step not yet
+    completed that is (or was, before an escalation) theirs, which hold it as
+    ``open_approval_steps`` (decisions §852).
+    Kinds of one refusal, each resolved by the pass that counted it; several
+    asked, an invoice must be in each. ``None`` when none was asked."""
+    from app.services.segregation_holds import (
+        KIND_OPEN_APPROVAL_STEPS,
+        KIND_OPEN_APPROVALS,
+        KIND_OPEN_INVOICES,
+    )
 
-    held = await held_by_ids(held_by, KIND_OPEN_INVOICES, user, org)
-    waiting = await held_by_ids(waiting_on, KIND_OPEN_APPROVALS, user, org)
-    if held is None:
-        return waiting
-    if waiting is None:
-        return held
-    return held & waiting
+    result: set[uuid.UUID] | None = None
+    for person, kind in (
+        (held_by, KIND_OPEN_INVOICES),
+        (waiting_on, KIND_OPEN_APPROVALS),
+        (steps_on, KIND_OPEN_APPROVAL_STEPS),
+    ):
+        found = await held_by_ids(person, kind, user, org)
+        if found is not None:
+            result = found if result is None else result & found
+    return result
 
 
 def _narrowed(only_ids: list[uuid.UUID] | None, held: set[uuid.UUID] | None):
@@ -437,6 +451,7 @@ async def list_invoices(
     awaiting_my_decision: bool = False,
     held_by: uuid.UUID | None = None,
     waiting_on: uuid.UUID | None = None,
+    steps_on: uuid.UUID | None = None,
     include: str | None = None,
     sort: SortParams = Depends(sort_params),
     db: AsyncSession = Depends(get_tenant_db),
@@ -451,7 +466,7 @@ async def list_invoices(
     actions from one request instead of one verdict read per row. Opt-in: the
     plain list never runs the approval gates."""
     # The refusal counted the whole workspace (decisions §819).
-    entity_id = held_by_entity_scope(held_by or waiting_on, entity_id)
+    entity_id = held_by_entity_scope(held_by or waiting_on or steps_on, entity_id)
     includes = {part.strip() for part in (include or "").split(",") if part.strip()}
     unknown = includes - _LIST_INCLUDES
     if unknown:
@@ -464,7 +479,7 @@ async def list_invoices(
     queue = await _awaiting(awaiting_my_decision, db, user, org, entity_id)
     only_ids = _narrowed(
         queue.ids if queue is not None else None,
-        await _held_by_ids(held_by, waiting_on, user, org),
+        await _held_by_ids(held_by, waiting_on, user, org, steps_on),
     )
     # Scope to the selected entity (None = consolidated, all entities).
     query = apply_entity_scope(select(Invoice), Invoice, entity_id)
@@ -562,6 +577,7 @@ async def invoice_counts(
     awaiting_my_decision: bool = False,
     held_by: uuid.UUID | None = None,
     waiting_on: uuid.UUID | None = None,
+    steps_on: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
@@ -590,10 +606,10 @@ async def invoice_counts(
     both "how many invoices await my decision" and "what are they worth".
     """
     # The refusal counted the whole workspace (decisions §819).
-    entity_id = held_by_entity_scope(held_by or waiting_on, entity_id)
+    entity_id = held_by_entity_scope(held_by or waiting_on or steps_on, entity_id)
     only_ids = _narrowed(
         await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id),
-        await _held_by_ids(held_by, waiting_on, user, org),
+        await _held_by_ids(held_by, waiting_on, user, org, steps_on),
     )
     # The dashboard's grouping key (`dashboard_metrics.overdue_and_due_soon`):
     # one code per currency however it was typed, blank as unknown.
@@ -674,6 +690,7 @@ async def list_invoice_ids(
     awaiting_my_decision: bool = False,
     held_by: uuid.UUID | None = None,
     waiting_on: uuid.UUID | None = None,
+    steps_on: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
@@ -692,10 +709,10 @@ async def list_invoice_ids(
     system-managed statuses a row's checkbox is already disabled for.
     """
     # The refusal counted the whole workspace (decisions §819).
-    entity_id = held_by_entity_scope(held_by or waiting_on, entity_id)
+    entity_id = held_by_entity_scope(held_by or waiting_on or steps_on, entity_id)
     only_ids = _narrowed(
         await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id),
-        await _held_by_ids(held_by, waiting_on, user, org),
+        await _held_by_ids(held_by, waiting_on, user, org, steps_on),
     )
     query = apply_entity_scope(select(Invoice.id, Invoice.updated_at), Invoice, entity_id)
     query = _invoice_list_filters(

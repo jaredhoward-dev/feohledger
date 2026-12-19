@@ -668,6 +668,7 @@ export const messages = {
 	'invoices.filter.myApprovals': 'Minhas aprovações',
 	'invoices.filter.heldBy': 'Impedem a remoção de uma pessoa',
 	'invoices.filter.waitingOn': 'Aguardando uma pessoa a ser removida',
+	'invoices.filter.stepsOn': 'Etapa de aprovação de uma pessoa a ser removida',
 	'invoices.filter.assignedToAria': 'Filtrar por revisor atribuído',
 	'invoices.filter.assignedToAny': 'Qualquer pessoa',
 	'invoices.bulk.selected': '{n, plural, one {# selecionada} other {# selecionadas}}',
