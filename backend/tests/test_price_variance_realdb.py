@@ -339,3 +339,72 @@ async def test_a_switched_off_rule_withdraws_nothing(realdb):
         await refresh_warnings(s, inv, org_settings=off)
         await s.commit()
     assert [r.status for r in await _all_rows(mk, draft)] == ["open"]
+
+
+async def _flagged_then_corrected(mk, org_id) -> uuid.UUID:
+    vendor_id = await _vendor(mk, org_id)
+    await _seed_history(mk, org_id, vendor_id)
+    draft = await _invoice(
+        mk,
+        org_id,
+        vendor_id,
+        currency="USD",
+        unit_price="13.00",
+        status=InvoiceStatus.ready_for_review,
+    )
+    await _refresh(mk, draft)
+    assert [r.status for r in await _all_rows(mk, draft)] == ["open"]
+    await _set_price(mk, draft, "10.00")
+    return draft
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "gate",
+    [
+        {"vendor_id": None},
+        {"status": InvoiceStatus.new},
+        {"currency": None},
+        {"currency": "US"},
+    ],
+    ids=["no-vendor", "status-new", "no-currency", "invalid-currency"],
+)
+async def test_a_gate_that_stops_the_check_withdraws_nothing(realdb, gate):
+    """One rule (§856): a row is withdrawn only when its check ran over the
+    invoice and found nothing. A gate that stops the check never judged it."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    draft = await _flagged_then_corrected(mk, org_id)
+    async with mk() as s:
+        await s.execute(update(Invoice).where(Invoice.id == draft).values(**gate))
+        await s.commit()
+    await _refresh(mk, draft)
+    assert [r.status for r in await _all_rows(mk, draft)] == ["open"]
+
+
+@pytest.mark.asyncio
+async def test_no_priced_line_left_is_judged_and_empty(realdb):
+    from sqlalchemy import delete
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    draft = await _flagged_then_corrected(mk, org_id)
+    async with mk() as s:
+        await s.execute(delete(InvoiceLineItem).where(InvoiceLineItem.invoice_id == draft))
+        await s.commit()
+    await _refresh(mk, draft)
+    assert [r.status for r in await _all_rows(mk, draft)] == ["resolved"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_check_withdraws_nothing(realdb, monkeypatch):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    draft = await _flagged_then_corrected(mk, org_id)
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("check failed")
+
+    monkeypatch.setattr(vendor_enrichment, "detect_price_variance", _boom)
+    await _refresh(mk, draft)
+    assert [r.status for r in await _all_rows(mk, draft)] == ["open"]
