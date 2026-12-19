@@ -378,6 +378,69 @@ async def _pause_ai_reading(
         logger.warning("[extraction] AI usage notice check failed: %s", exc.__class__.__name__)
 
 
+#: Why a read was not applied to an invoice (the audit row's ``reason``): it
+#: has a payment row, in any status (decisions §853).
+EXTRACTION_SKIPPED_INVOICE_HAS_PAYMENT = "invoice_has_payment"
+
+
+async def _has_payment_row(db: AsyncSession, invoice_id: uuid.UUID) -> bool:
+    """Whether any payment row, in any status (a voided one included), names
+    this invoice. The same question `api/invoices.refuse_recode_with_payments`
+    asks of the edit form (decisions §849)."""
+    from app.models.payment import Payment
+
+    return (
+        await db.execute(sa_select(Payment.id).where(Payment.invoice_id == invoice_id).limit(1))
+    ).first() is not None
+
+
+async def _leave_paid_invoice_unread(
+    db: AsyncSession, invoice: Invoice, *, actor_id: uuid.UUID | None
+) -> None:
+    """Refuse to read an invoice that has a payment row (decisions §853).
+
+    The model is NOT called and nothing the document says is written: the
+    amounts, lines and currency stay the ones the payment was made against. An
+    invoice in ``pending`` goes on to ``ready_for_review`` with the figures it
+    already has, so a person decides on them; it is never left in ``pending``.
+    Any other status (a direct call) keeps its status. Either way one audit
+    row, ``invoice.extraction_skipped``, names the reason.
+
+    Today no door reaches this: every payment needs an approval, and the engine
+    refuses ``→ pending`` for an invoice that was ever approved (§374). This is
+    the worker's own guard, so a future door, or a row whose approval was never
+    stamped, cannot apply a read over a payment.
+    """
+    details = {"reason": EXTRACTION_SKIPPED_INVOICE_HAS_PAYMENT}
+    if invoice.status == InvoiceStatus.pending:
+        await transition_invoice(
+            db,
+            invoice,
+            InvoiceStatus.ready_for_review,
+            actor_id=actor_id,
+            action_name="invoice.extraction_skipped",
+            details=details,
+        )
+        instance = await get_workflow_instance(db, invoice.id)
+        if instance:
+            await advance_workflow(db, instance, "review", action="extraction_skipped")
+    else:
+        from app.services.audit_dispatch import dispatch_audit
+
+        await dispatch_audit(
+            db,
+            correlation_id=invoice.correlation_id,
+            organization_id=invoice.organization_id,
+            actor_id=actor_id,
+            action="invoice.extraction_skipped",
+            entity_type="invoice",
+            entity_id=invoice.id,
+            details={**details, "status": invoice.status.value},
+        )
+    logger.info("[extraction] Invoice %s has a payment row; read not applied", invoice.id)
+    await db.commit()
+
+
 #: Why an extraction pass that WOULD have auto-approved landed at review. The
 #: code rides the `invoice.extraction_completed` audit row's details as
 #: ``auto_approve_suppressed``, so a reviewer (and the touchless-rate reader)
@@ -948,6 +1011,15 @@ async def run_extraction(
     token_usage = None
 
     try:
+        # An invoice with a payment row, a voided one included, is never read
+        # again: the payment records what was sent against these figures, and
+        # a read would rewrite the amounts, lines and currency it paid
+        # (decisions §849, §853). Checked before the provider is called, so
+        # nothing is spent on a read that could not be applied.
+        if await _has_payment_row(db, invoice_id):
+            await _leave_paid_invoice_unread(db, invoice, actor_id=actor_id)
+            return
+
         config = await _resolve_extraction_config(org_settings, organization_id=invoice_org_id)
 
         # `get_extraction_adapter` imports (and therefore registers) every
@@ -1072,21 +1144,9 @@ async def run_extraction(
         ):
             raise _ReadSuperseded(result.provider)
 
-        # Apply extracted fields to invoice. An invoice with a payment row (a
-        # void one included) keeps its currency: the payment records what was
-        # sent in it, and the edit form refuses the same re-code (§849).
-        from app.models.payment import Payment
-
-        has_payment = (
-            await db.execute(sa_select(Payment.id).where(Payment.invoice_id == invoice.id).limit(1))
-        ).first() is not None
-        _apply_extraction(
-            invoice,
-            result,
-            amount_convention,
-            org_settings=org_settings,
-            keep_currency=has_payment,
-        )
+        # Apply extracted fields to invoice. (An invoice with a payment row
+        # never gets here: `_leave_paid_invoice_unread` above, decisions §853.)
+        _apply_extraction(invoice, result, amount_convention, org_settings=org_settings)
 
         # A read that ran supersedes an earlier pause notice. `refresh_warnings`
         # carries `ai_reading_paused` forward as an upstream type, so nothing
@@ -2255,8 +2315,6 @@ def _apply_extraction(
     result: ExtractionResult,
     convention: AmountConvention | None = None,
     org_settings: dict | None = None,
-    *,
-    keep_currency: bool = False,
 ) -> None:
     """Apply extracted fields to the invoice record.
 
@@ -2336,10 +2394,9 @@ def _apply_extraction(
     # Currency — the field, or the code printed beside the amounts when the
     # field is empty, never a default (`CurrencyEvidence`). On a conflict the
     # row's currency is left as it was, beside amounts that were left as they
-    # were: neither half of the contradiction is written.
-    # ``keep_currency``: the invoice has a payment row, whose amount records
-    # what was sent in the current code; a re-read never re-codes it (§849).
-    if evidence.currency is not None and not keep_currency:
+    # were: neither half of the contradiction is written. An invoice with a
+    # payment row is never applied to at all (`_leave_paid_invoice_unread`).
+    if evidence.currency is not None:
         invoice.currency = evidence.currency
 
     # Payment method — map free-form to canonical dropdown values.

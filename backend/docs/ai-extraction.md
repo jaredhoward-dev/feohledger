@@ -300,6 +300,20 @@ self-correction pass names the conflict to the reviewer
 docks `amount` / `currency`. A symbol (`€`, `$`) is not evidence — `$` alone
 names a dozen currencies.
 
+### An invoice with a payment is never read again
+
+`run_extraction` asks first whether any payment row, in any status (a voided
+one included), names the invoice. If one does, the provider is not called and
+nothing is written: the amount, currency and lines stay the ones the payment
+was made against, the same figures `PATCH /api/invoices/{id}` refuses to
+re-code (`invoice_currency_has_payments`, `docs/decisions.md` §849, §853). An
+invoice in `pending` goes on to `ready_for_review` with the figures it already
+has, so it is never left mid-read; any other status is kept. One audit row,
+`invoice.extraction_skipped` with `reason: invoice_has_payment`, records it.
+No door reaches this today (every payment follows an approval, and the engine
+refuses `→ pending` for a once-approved invoice, §374); it is the worker's own
+guard.
+
 ### Date disambiguation (DD/MM vs MM/DD)
 
 A numeric date like `03/04/2026` is the same class of problem as the amount
