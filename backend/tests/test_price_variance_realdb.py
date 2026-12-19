@@ -210,3 +210,132 @@ async def test_open_exception_raised_with_the_raw_currency_is_not_duplicated(rea
     assert flags and flags[0]["params"]["currency"] == "USD"
     rows = await _open_rows(mk, draft)
     assert [r.id for r in rows] == [row.id]
+
+
+async def _set_price(mk, invoice_id, unit_price: str) -> None:
+    async with mk() as s:
+        line = (
+            await s.execute(select(InvoiceLineItem).where(InvoiceLineItem.invoice_id == invoice_id))
+        ).scalar_one()
+        line.unit_price = line.total = Decimal(unit_price)
+        await s.commit()
+
+
+async def _all_rows(mk, invoice_id) -> list[APException]:
+    async with mk() as s:
+        return list(
+            (
+                await s.execute(
+                    select(APException)
+                    .where(
+                        APException.invoice_id == invoice_id,
+                        APException.exception_type == "price_variance",
+                    )
+                    .order_by(APException.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_corrected_price_withdraws_the_row_and_a_new_variance_raises_a_new_one(realdb):
+    """Decisions §856: the refresh that no longer finds the variance resolves
+    its open row, audited with no actor; a variance that comes back is a new
+    row, never the withdrawn one reopened."""
+    from app.models.workflow import AuditLog
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _vendor(mk, org_id)
+    await _seed_history(mk, org_id, vendor_id)
+    draft = await _invoice(
+        mk,
+        org_id,
+        vendor_id,
+        currency="USD",
+        unit_price="13.00",
+        status=InvoiceStatus.ready_for_review,
+    )
+    await _refresh(mk, draft)
+    (row,) = await _open_rows(mk, draft)
+
+    await _set_price(mk, draft, "10.00")
+    assert await _refresh(mk, draft) == []
+
+    (closed,) = await _all_rows(mk, draft)
+    assert (closed.id, closed.status, closed.resolved_by) == (row.id, "resolved", "Invoice checks")
+    assert closed.finding_fingerprint is None
+    async with mk() as s:
+        (audit,) = (
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.entity_id == row.id, AuditLog.action == "exception.resolved"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert audit.actor_id is None
+    assert audit.details["via"] == "finding_refresh"
+
+    await _set_price(mk, draft, "13.00")
+    await _refresh(mk, draft)
+    rows = await _all_rows(mk, draft)
+    assert [(r.id == row.id, r.status) for r in rows] == [(True, "resolved"), (False, "open")]
+
+
+@pytest.mark.asyncio
+async def test_an_escalated_variance_row_is_left_for_its_person(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _vendor(mk, org_id)
+    await _seed_history(mk, org_id, vendor_id)
+    draft = await _invoice(
+        mk,
+        org_id,
+        vendor_id,
+        currency="USD",
+        unit_price="13.00",
+        status=InvoiceStatus.ready_for_review,
+    )
+    await _refresh(mk, draft)
+    (row,) = await _open_rows(mk, draft)
+    async with mk() as s:
+        await s.execute(
+            update(APException).where(APException.id == row.id).values(status="escalated")
+        )
+        await s.commit()
+
+    await _set_price(mk, draft, "10.00")
+    await _refresh(mk, draft)
+    assert [r.status for r in await _all_rows(mk, draft)] == ["escalated"]
+
+
+@pytest.mark.asyncio
+async def test_a_switched_off_rule_withdraws_nothing(realdb):
+    """With the rule off the check does not run, so nothing was judged and the
+    open row stays for a person."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id = await _vendor(mk, org_id)
+    await _seed_history(mk, org_id, vendor_id)
+    draft = await _invoice(
+        mk,
+        org_id,
+        vendor_id,
+        currency="USD",
+        unit_price="13.00",
+        status=InvoiceStatus.ready_for_review,
+    )
+    await _refresh(mk, draft)
+    await _set_price(mk, draft, "10.00")
+    off = {"fraud_rules": {**_ONLY_PRICE_VARIANCE["fraud_rules"], "price_variance_enabled": False}}
+    async with mk() as s:
+        inv = await s.get(Invoice, draft)
+        await refresh_warnings(s, inv, org_settings=off)
+        await s.commit()
+    assert [r.status for r in await _all_rows(mk, draft)] == ["open"]

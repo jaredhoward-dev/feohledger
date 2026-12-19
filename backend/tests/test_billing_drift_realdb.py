@@ -423,3 +423,163 @@ async def test_a_decided_drift_row_stays_decided_until_the_lines_change(realdb, 
         await s.commit()
     await _refresh(mk, inv_id)
     assert [r.status for r in await _exceptions(mk, inv_id)] == [status, "open"]
+
+
+# ---- withdrawal once the findings go (decisions §856) -----------------------
+
+
+async def _set_fee(mk, inv_id, amount: str) -> None:
+    async with mk() as s:
+        line = (
+            await s.execute(
+                select(InvoiceLineItem).where(
+                    InvoiceLineItem.invoice_id == inv_id,
+                    InvoiceLineItem.description == "Admin Fee",
+                )
+            )
+        ).scalar_one()
+        line.unit_price = line.total = Decimal(amount)
+        await s.commit()
+
+
+async def _set_status(mk, exc_id, status: str) -> None:
+    from sqlalchemy import update
+
+    from app.models.exception import Exception as APException
+
+    async with mk() as s:
+        await s.execute(update(APException).where(APException.id == exc_id).values(status=status))
+        await s.commit()
+
+
+async def _audit_rows(mk, exc_id, action: str) -> list:
+    from app.models.workflow import AuditLog
+
+    async with mk() as s:
+        return list(
+            (
+                await s.execute(
+                    select(AuditLog).where(AuditLog.entity_id == exc_id, AuditLog.action == action)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_corrected_invoice_withdraws_its_drift_row_with_an_audit_row(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+    await _refresh(mk, inv_id)
+    (row,) = await _exceptions(mk, inv_id)
+    assert row.status == "open"
+
+    # The fee is corrected back to last time's: no finding left.
+    await _set_fee(mk, inv_id, "10.00")
+    assert await _refresh(mk, inv_id) == []
+
+    (closed,) = await _exceptions(mk, inv_id)
+    assert closed.id == row.id
+    assert closed.status == "resolved"
+    assert closed.resolved_by == "Invoice checks"
+    assert closed.decided_by_user_id is None
+    # Not a person's verdict: no stamp to suppress a later re-raise.
+    assert closed.finding_fingerprint is None
+    (audit,) = await _audit_rows(mk, row.id, "exception.resolved")
+    assert audit.actor_id is None
+    assert audit.details["via"] == "finding_refresh"
+    assert audit.details["new_status"] == "resolved"
+
+    # Idempotent: another refresh on the same facts writes nothing more.
+    await _refresh(mk, inv_id)
+    assert [r.status for r in await _exceptions(mk, inv_id)] == ["resolved"]
+    assert len(await _audit_rows(mk, row.id, "exception.resolved")) == 1
+
+    # The drift comes back: a NEW open row; the withdrawn one is not reopened.
+    await _set_fee(mk, inv_id, "12.50")
+    await _refresh(mk, inv_id)
+    rows = await _exceptions(mk, inv_id)
+    assert [(r.id == row.id, r.status) for r in rows] == [(True, "resolved"), (False, "open")]
+
+
+@pytest.mark.asyncio
+async def test_an_escalated_drift_row_is_left_for_its_person(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+    await _refresh(mk, inv_id)
+    (row,) = await _exceptions(mk, inv_id)
+    await _set_status(mk, row.id, "escalated")
+
+    await _set_fee(mk, inv_id, "10.00")
+    await _refresh(mk, inv_id)
+
+    assert [r.status for r in await _exceptions(mk, inv_id)] == ["escalated"]
+    assert await _audit_rows(mk, row.id, "exception.resolved") == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_drift_read_withdraws_nothing(realdb, monkeypatch):
+    from sqlalchemy import text
+
+    from app.services import billing_drift
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+    await _refresh(mk, inv_id)
+    await _set_fee(mk, inv_id, "10.00")
+
+    async def _boom(db, invoice):
+        await db.execute(text("SELECT 1 / 0"))
+
+    monkeypatch.setattr(billing_drift, "_lines_and_history", _boom)
+    assert await _refresh(mk, inv_id) == []
+    # Empty because the read failed, not because the drift went: the row stays.
+    assert [r.status for r in await _exceptions(mk, inv_id)] == ["open"]
+
+
+@pytest.mark.asyncio
+async def test_a_payment_blocking_type_is_never_withdrawn(realdb, monkeypatch):
+    """Clearing a payment-blocking row is a sign-off (§169–§170): the withdrawal
+    re-checks the type at run time, and a type outside its set is not touched."""
+    from app.models.exception import Exception as APException
+    from app.services import exception_lifecycle
+    from app.services.invoice_warnings import (
+        WITHDRAWN_WHEN_UNSUPPORTED,
+        _withdraw_unsupported_rows,
+    )
+    from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
+
+    assert not WITHDRAWN_WHEN_UNSUPPORTED & set(PAYMENT_BLOCKING_EXCEPTION_TYPES)
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _drifting_invoice(mk, org_id)
+    await _refresh(mk, inv_id)
+    (drift_row,) = await _exceptions(mk, inv_id)
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        dup = APException(
+            organization_id=org_id,
+            invoice_id=inv_id,
+            exception_type="duplicate",
+            severity="warning",
+            description="Possible duplicate",
+            status="open",
+        )
+        s.add(dup)
+        await s.flush()
+        dup_id = dup.id
+        await _withdraw_unsupported_rows(s, inv, "duplicate")
+        await s.commit()
+
+    # Were billing drift ever made blocking, its rows would stay too.
+    monkeypatch.setattr(exception_lifecycle, "is_payment_blocking", lambda t: True)
+    await _set_fee(mk, inv_id, "10.00")
+    await _refresh(mk, inv_id)
+
+    statuses = {r.id: r.status for r in await _exceptions(mk, inv_id)}
+    assert statuses == {drift_row.id: "open", dup_id: "open"}
