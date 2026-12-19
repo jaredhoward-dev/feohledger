@@ -1002,6 +1002,18 @@ abstract class AppLocalizations {
   /// **'Enter a valid amount (e.g. 1000)'**
   String get advSearchInvalidAmount;
 
+  /// No description provided for @advSearchCurrency.
+  ///
+  /// In en, this message translates to:
+  /// **'Currency'**
+  String get advSearchCurrency;
+
+  /// No description provided for @advSearchInvalidCurrency.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a three-letter currency code, such as USD or KWD'**
+  String get advSearchInvalidCurrency;
+
   /// No description provided for @advSearchMinMaxError.
   ///
   /// In en, this message translates to:

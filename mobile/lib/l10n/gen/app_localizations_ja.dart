@@ -535,6 +535,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get advSearchInvalidAmount => '有効な金額を入力してください（例: 1000）';
 
   @override
+  String get advSearchCurrency => '通貨';
+
+  @override
+  String get advSearchInvalidCurrency => '3文字の通貨コードを入力してください（例: USD、KWD）';
+
+  @override
   String get advSearchMinMaxError => '最小値は最大値を超えてはいけません';
 
   @override

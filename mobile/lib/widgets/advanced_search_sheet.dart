@@ -4,10 +4,15 @@ import 'package:flutter/services.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/utils/dates.dart';
+import 'package:feohledger_mobile/utils/money_input.dart';
+import 'package:feohledger_mobile/utils/numbers.dart';
 import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 
 /// Modal bottom-sheet form for the invoice advanced search — vendor, PO number,
-/// amount range and due-date range (parity with the web `AdvancedSearchModal`).
+/// amount range in an optional currency and due-date range (parity with the
+/// web `AdvancedSearchModal`). The amounts take the currency's decimal places
+/// ([moneyInputPlaces]); a blank currency is every currency, at two places
+/// (decisions §855).
 /// Pure UI: it returns an [InvoiceSearchFilters] on Apply (or
 /// [InvoiceSearchFilters.empty] on Clear), and null on dismiss; the caller
 /// applies it to the [InvoiceStore]. Seeded with the currently-active filters
@@ -27,6 +32,7 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
   late final TextEditingController _poNumber;
   late final TextEditingController _amountMin;
   late final TextEditingController _amountMax;
+  late final TextEditingController _currency;
   DateTime? _dueDateFrom;
   DateTime? _dueDateTo;
 
@@ -40,9 +46,18 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
         TextEditingController(text: f.amountMin != null ? _num(f.amountMin!) : '');
     _amountMax =
         TextEditingController(text: f.amountMax != null ? _num(f.amountMax!) : '');
+    _currency = TextEditingController(text: f.currency ?? '');
     _dueDateFrom = f.dueDateFrom;
     _dueDateTo = f.dueDateTo;
   }
+
+  /// The typed currency as a code, or null while blank or incomplete.
+  String? get _currencyCode {
+    final code = _currency.text.trim();
+    return _isoShape.hasMatch(code) ? code : null;
+  }
+
+  static final _isoShape = RegExp(r'^[A-Z]{3}$');
 
   @override
   void dispose() {
@@ -50,6 +65,7 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
     _poNumber.dispose();
     _amountMin.dispose();
     _amountMax.dispose();
+    _currency.dispose();
     super.dispose();
   }
 
@@ -61,10 +77,16 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
   String? _validateAmount(String? raw) {
     final v = (raw ?? '').trim();
     if (v.isEmpty) return null;
-    if (!RegExp(r'^\d+(\.\d+)?$').hasMatch(v)) {
+    if (!isMoneyInputText(v, _currencyCode)) {
       return AppLocalizations.of(context).advSearchInvalidAmount;
     }
     return null;
+  }
+
+  String? _validateCurrency(String? raw) {
+    final v = (raw ?? '').trim();
+    if (v.isEmpty || _isoShape.hasMatch(v)) return null;
+    return AppLocalizations.of(context).advSearchInvalidCurrency;
   }
 
   String? _validateRange(String? _) {
@@ -84,6 +106,7 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
       poNumber: po.isEmpty ? null : po,
       amountMin: double.tryParse(_amountMin.text.trim()),
       amountMax: double.tryParse(_amountMax.text.trim()),
+      currency: _currencyCode,
       dueDateFrom: _dueDateFrom,
       dueDateTo: _dueDateTo,
     );
@@ -152,6 +175,19 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
                 _field(_vendor, l.advSearchVendor,
                     textInputAction: TextInputAction.next),
                 _field(_poNumber, l.advSearchPoNumber),
+                _field(
+                  _currency,
+                  l.advSearchCurrency,
+                  textCapitalization: TextCapitalization.characters,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z]')),
+                    LengthLimitingTextInputFormatter(3),
+                    const _UpperCaseFormatter(),
+                  ],
+                  validator: _validateCurrency,
+                  // The amounts' decimal places follow the code as it is typed.
+                  onChanged: (_) => setState(() {}),
+                ),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -162,9 +198,7 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
-                        ],
+                        inputFormatters: [_amountFormatter()],
                         validator: (v) =>
                             _validateAmount(v) ?? _validateRange(v),
                       ),
@@ -177,9 +211,7 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
-                        ],
+                        inputFormatters: [_amountFormatter()],
                         validator: _validateAmount,
                       ),
                     ),
@@ -239,6 +271,11 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
     );
   }
 
+  MoneyInputFormatter _amountFormatter() => MoneyInputFormatter(
+        currency: _currencyCode,
+        decimalComma: localeWritesDecimalComma(),
+      );
+
   Widget _field(
     TextEditingController controller,
     String label, {
@@ -246,6 +283,8 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
     List<TextInputFormatter>? inputFormatters,
     String? Function(String?)? validator,
     TextInputAction? textInputAction,
+    TextCapitalization textCapitalization = TextCapitalization.none,
+    ValueChanged<String>? onChanged,
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -255,6 +294,8 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
         inputFormatters: inputFormatters,
         validator: validator,
         textInputAction: textInputAction,
+        textCapitalization: textCapitalization,
+        onChanged: onChanged,
         decoration: InputDecoration(
           labelText: label,
           border: const OutlineInputBorder(),
@@ -302,6 +343,18 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
       ),
     );
   }
+}
+
+/// Uppercases ASCII letters as they are typed, so the field holds a code.
+class _UpperCaseFormatter extends TextInputFormatter {
+  const _UpperCaseFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) =>
+      newValue.copyWith(text: newValue.text.toUpperCase());
 }
 
 /// Open the advanced-search sheet seeded with [initial]; resolves to the chosen

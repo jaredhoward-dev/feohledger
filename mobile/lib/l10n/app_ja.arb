@@ -147,6 +147,8 @@
   "advSearchDueTo": "期限終了",
   "advSearchAny": "指定なし",
   "advSearchInvalidAmount": "有効な金額を入力してください（例: 1000）",
+  "advSearchCurrency": "通貨",
+  "advSearchInvalidCurrency": "3文字の通貨コードを入力してください（例: USD、KWD）",
   "advSearchMinMaxError": "最小値は最大値を超えてはいけません",
   "advSearchClearField": "{label}をクリア",
   "advSearchDateFieldHint": "{label}、現在 {value}。ダブルタップで変更します。",

@@ -557,6 +557,13 @@ class AppLocalizationsEs extends AppLocalizations {
       'Introduce un importe válido (p. ej. 1000)';
 
   @override
+  String get advSearchCurrency => 'Moneda';
+
+  @override
+  String get advSearchInvalidCurrency =>
+      'Introduce un código de moneda de tres letras, p. ej. USD o KWD';
+
+  @override
   String get advSearchMinMaxError => 'El mínimo no debe superar el máximo';
 
   @override

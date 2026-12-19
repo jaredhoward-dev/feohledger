@@ -560,6 +560,13 @@ class AppLocalizationsFr extends AppLocalizations {
       'Saisissez un montant valide (par ex. 1000)';
 
   @override
+  String get advSearchCurrency => 'Devise';
+
+  @override
+  String get advSearchInvalidCurrency =>
+      'Saisissez un code de devise à trois lettres, par ex. USD ou KWD';
+
+  @override
   String get advSearchMinMaxError =>
       'Le minimum ne doit pas dépasser le maximum';
 
