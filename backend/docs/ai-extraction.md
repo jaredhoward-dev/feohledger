@@ -310,6 +310,10 @@ re-code (`invoice_currency_has_payments`, `docs/decisions.md` §849, §853). An
 invoice in `pending` goes on to `ready_for_review` with the figures it already
 has, so it is never left mid-read; any other status is kept. One audit row,
 `invoice.extraction_skipped` with `reason: invoice_has_payment`, records it.
+The decision is made under the invoice's row lock (`_still_this_read`, taken
+for every starting status): asked before the provider call to save the read,
+and again before a read is applied, so a payment written while the model reads
+still keeps the read off. A pass whose read was superseded does nothing.
 No door reaches this today (every payment follows an approval, and the engine
 refuses `→ pending` for a once-approved invoice, §374); it is the worker's own
 guard.
