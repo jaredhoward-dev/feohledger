@@ -149,6 +149,7 @@ class InvoiceApi {
     String? poNumber,
     double? amountMin,
     double? amountMax,
+    String? currency,
     DateTime? dueDateFrom,
     DateTime? dueDateTo,
     bool overdue = false,
@@ -175,6 +176,7 @@ class InvoiceApi {
     }
     if (amountMin != null) params['amount_min'] = amountMin.toString();
     if (amountMax != null) params['amount_max'] = amountMax.toString();
+    if (currency != null && currency.isNotEmpty) params['currency'] = currency;
     if (dueDateFrom != null) {
       params['due_date_from'] = _isoDate(dueDateFrom);
     }

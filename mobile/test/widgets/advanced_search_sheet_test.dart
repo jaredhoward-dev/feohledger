@@ -105,6 +105,69 @@ void main() {
     expect(result, isNull);
   });
 
+  testWidgets('a three-decimal currency takes fils and is sent with the range',
+      (tester) async {
+    InvoiceSearchFilters? result;
+    await tester.pumpWidget(_host(InvoiceSearchFilters.empty, (r) => result = r));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final min = find.widgetWithText(TextFormField, 'Min amount');
+    // No currency: two places, so the third decimal is refused as typed.
+    await tester.enterText(min, '12.345');
+    expect(find.text('12.345'), findsNothing);
+
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Currency'), 'kwd');
+    await tester.pump();
+    expect(find.text('KWD'), findsOneWidget);
+    await tester.enterText(min, '12.345');
+    expect(find.text('12.345'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Apply'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    expect(result, isNotNull);
+    expect(result!.currency, 'KWD');
+    expect(result!.amountMin, 12.345);
+  });
+
+  testWidgets('a blank currency is every currency; an incomplete one blocks Apply',
+      (tester) async {
+    InvoiceSearchFilters? result;
+    await tester.pumpWidget(_host(
+      const InvoiceSearchFilters(currency: 'EUR'),
+      (r) => result = r,
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('EUR'), findsOneWidget);
+
+    final currency = find.widgetWithText(TextFormField, 'Currency');
+    await tester.enterText(currency, 'EU');
+    await tester.ensureVisible(find.text('Apply'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(result, isNull);
+    expect(
+      find.text('Enter a three-letter currency code, such as USD or KWD'),
+      findsOneWidget,
+    );
+
+    await tester.enterText(currency, '');
+    await tester.ensureVisible(find.text('Apply'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(result, isNotNull);
+    expect(result!.currency, isNull);
+  });
+
+  test('the currency counts as an active advanced filter', () {
+    expect(const InvoiceSearchFilters(currency: 'KWD').isEmpty, isFalse);
+    expect(const InvoiceSearchFilters(currency: 'KWD').activeCount, 1);
+  });
+
   testWidgets('meets a11y guidelines and labels the icon-only controls',
       (tester) async {
     final handle = tester.ensureSemantics();

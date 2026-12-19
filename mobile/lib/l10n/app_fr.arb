@@ -147,6 +147,8 @@
   "advSearchDueTo": "Échéance jusqu'au",
   "advSearchAny": "Toute",
   "advSearchInvalidAmount": "Saisissez un montant valide (par ex. 1000)",
+  "advSearchCurrency": "Devise",
+  "advSearchInvalidCurrency": "Saisissez un code de devise à trois lettres, par ex. USD ou KWD",
   "advSearchMinMaxError": "Le minimum ne doit pas dépasser le maximum",
   "advSearchClearField": "Effacer {label}",
   "advSearchDateFieldHint": "{label}, actuellement {value}. Appuyez deux fois pour modifier.",

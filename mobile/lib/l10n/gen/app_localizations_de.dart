@@ -556,6 +556,13 @@ class AppLocalizationsDe extends AppLocalizations {
   String get advSearchInvalidAmount => 'Gültigen Betrag eingeben (z. B. 1000)';
 
   @override
+  String get advSearchCurrency => 'Währung';
+
+  @override
+  String get advSearchInvalidCurrency =>
+      'Dreibuchstabigen Währungscode eingeben, z. B. USD oder KWD';
+
+  @override
   String get advSearchMinMaxError =>
       'Minimum darf das Maximum nicht überschreiten';
 

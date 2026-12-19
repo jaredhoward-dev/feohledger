@@ -557,6 +557,13 @@ class AppLocalizationsPt extends AppLocalizations {
   String get advSearchInvalidAmount => 'Insira um valor válido (ex.: 1000)';
 
   @override
+  String get advSearchCurrency => 'Moeda';
+
+  @override
+  String get advSearchInvalidCurrency =>
+      'Insira um código de moeda de três letras, ex.: USD ou KWD';
+
+  @override
   String get advSearchMinMaxError => 'O mínimo não deve exceder o máximo';
 
   @override
@@ -6520,6 +6527,13 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get advSearchInvalidAmount => 'Insira um valor válido (ex.: 1000)';
+
+  @override
+  String get advSearchCurrency => 'Moeda';
+
+  @override
+  String get advSearchInvalidCurrency =>
+      'Insira um código de moeda de três letras, ex.: USD ou KWD';
 
   @override
   String get advSearchMinMaxError => 'O mínimo não deve exceder o máximo';

@@ -147,6 +147,8 @@
   "advSearchDueTo": "Fällig bis",
   "advSearchAny": "Beliebig",
   "advSearchInvalidAmount": "Gültigen Betrag eingeben (z. B. 1000)",
+  "advSearchCurrency": "Währung",
+  "advSearchInvalidCurrency": "Dreibuchstabigen Währungscode eingeben, z. B. USD oder KWD",
   "advSearchMinMaxError": "Minimum darf das Maximum nicht überschreiten",
   "advSearchClearField": "{label} löschen",
   "advSearchDateFieldHint": "{label}, aktuell {value}. Zum Ändern doppeltippen.",

@@ -295,6 +295,8 @@
   "advSearchDueTo": "Due to",
   "advSearchAny": "Any",
   "advSearchInvalidAmount": "Enter a valid amount (e.g. 1000)",
+  "advSearchCurrency": "Currency",
+  "advSearchInvalidCurrency": "Enter a three-letter currency code, such as USD or KWD",
   "advSearchMinMaxError": "Min must not exceed max",
   "advSearchClearField": "Clear {label}",
   "@advSearchClearField": {

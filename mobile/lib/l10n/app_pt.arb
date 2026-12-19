@@ -147,6 +147,8 @@
   "advSearchDueTo": "Vencimento até",
   "advSearchAny": "Qualquer",
   "advSearchInvalidAmount": "Insira um valor válido (ex.: 1000)",
+  "advSearchCurrency": "Moeda",
+  "advSearchInvalidCurrency": "Insira um código de moeda de três letras, ex.: USD ou KWD",
   "advSearchMinMaxError": "O mínimo não deve exceder o máximo",
   "advSearchClearField": "Limpar {label}",
   "advSearchDateFieldHint": "{label}, atualmente {value}. Toque duas vezes para alterar.",
