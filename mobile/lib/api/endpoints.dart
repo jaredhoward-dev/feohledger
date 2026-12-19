@@ -147,8 +147,8 @@ class InvoiceApi {
     String? search,
     String? vendor,
     String? poNumber,
-    double? amountMin,
-    double? amountMax,
+    String? amountMin,
+    String? amountMax,
     String? currency,
     DateTime? dueDateFrom,
     DateTime? dueDateTo,
@@ -174,8 +174,13 @@ class InvoiceApi {
     if (poNumber != null && poNumber.isNotEmpty) {
       params['po_number'] = poNumber;
     }
-    if (amountMin != null) params['amount_min'] = amountMin.toString();
-    if (amountMax != null) params['amount_max'] = amountMax.toString();
+    // The bounds' exact decimal text, never through a `double` (§855).
+    if (amountMin != null && amountMin.isNotEmpty) {
+      params['amount_min'] = amountMin;
+    }
+    if (amountMax != null && amountMax.isNotEmpty) {
+      params['amount_max'] = amountMax;
+    }
     if (currency != null && currency.isNotEmpty) params['currency'] = currency;
     if (dueDateFrom != null) {
       params['due_date_from'] = _isoDate(dueDateFrom);

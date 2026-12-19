@@ -132,4 +132,26 @@ void main() {
       expect(_typed('USD', '10.125', '10.12'), '10.12');
     });
   });
+
+  group('compareMoneyInputText', () {
+    test('orders a fils apart where one double holds both', () {
+      expect(9999999999999.998 == 9999999999999.999, isTrue);
+      expect(compareMoneyInputText('9999999999999.998', '9999999999999.999'),
+          lessThan(0));
+      expect(compareMoneyInputText('9999999999999.999', '9999999999999.998'),
+          greaterThan(0));
+    });
+
+    test('reads leading and trailing zeros as the same amount', () {
+      expect(compareMoneyInputText('012.50', '12.5'), 0);
+      expect(compareMoneyInputText('100', '100.000'), 0);
+      expect(compareMoneyInputText('0', '0.00'), 0);
+    });
+
+    test('compares whole parts by size before digits', () {
+      expect(compareMoneyInputText('99.999', '100'), lessThan(0));
+      expect(compareMoneyInputText('1000', '999.99'), greaterThan(0));
+      expect(compareMoneyInputText('12.3', '12.25'), greaterThan(0));
+    });
+  });
 }
