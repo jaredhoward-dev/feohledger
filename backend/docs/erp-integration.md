@@ -1433,9 +1433,32 @@ POST /subscriptions
   the cent, where only a precision coarser than the cent (1, 5) could round
   it. In both cases a rounded draft no longer totals the approved amount, so
   the draft's total check refuses it `posted_total_mismatch` and deletes the
-  draft. That check sees the total only: fils roundings on two lines that
-  cancel in the sum post at the right total with each line's coding off by
-  under the precision (`docs/followups.md`).
+  draft.
+- **Each line of our own draft is checked before it is posted** (decisions
+  §854). The total check sees the sum only, so two lines BC rounded in
+  opposite directions (1.004 + 1.006 booked as 1.00 + 1.01) would reach the
+  approved total with each line's coding off. A draft this push made, or an
+  earlier attempt's draft recognised as ours on a retry, is compared with the
+  line set it was sent with (gross, or net after a reprice) after the total
+  check passes and before `Microsoft.NAV.post`: one line against the draft's
+  `totalAmountExcludingTax` (`totalAmountIncludingTax` when `pricesIncludeTax`)
+  with no extra call; several lines, or one with no such total stated, by
+  `GET purchaseInvoices({id})/purchaseInvoiceLines`, each row's `netAmount`
+  (`netAmountIncludingTax` when prices include tax) paired with its line and
+  compared in exact Decimal. `netAmount`, not `amountExcludingTax`: Microsoft's
+  own GET example shows `amountExcludingTax: 0` on a line whose `netAmount`
+  is quantity x unit cost
+  (<https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/api/dynamics_purchaseinvoiceline_get>).
+  Any difference, or a row with no amount, deletes the draft and refuses
+  `line_amount_precision`, `not_posted` once the If-Match DELETE is confirmed
+  (a failed DELETE says the draft is still in BC). A failed lines read is
+  retryable, names the draft and keeps it for the retry to recognise and
+  check again. A draft the lookup found and cannot prove ours (§391) is
+  checked on its total and currency only: its lines may be a person's.
+  Whatever the code (`posted_total_mismatch`, `pay_to_vendor_differs`, a
+  coded post refusal, `line_amount_precision`), a refusal that deleted our
+  draft with a confirmed If-Match DELETE is `not_posted`: BC refuses to delete
+  a posted invoice or one changed since our read, so nothing of ours stands.
 
 ---
 
@@ -2287,7 +2310,7 @@ amount it yields is.
 
 | Adapter | Places | Basis (cited beside the attribute) |
 |---|---|---|
-| Business Central | the currency's, then the company's | `_bc_invoice_lines` refuses a line past the ISO exponent; before the draft, a bill with an amount finer than the cent is held to the company's own Amount Rounding Precision for a currency BC lists; an unlisted one (usually the local currency) and a coarser precision are left to the draft's total check (§ 1 below, decisions §851) |
+| Business Central | the currency's, then the company's | `_bc_invoice_lines` refuses a line past the ISO exponent; before the draft, a bill with an amount finer than the cent is held to the company's own Amount Rounding Precision for a currency BC lists; an unlisted one (usually the local currency) and a coarser precision are caught by the draft's total check and, before the post, by a check of each line of our own draft (§ 1 below, decisions §851, §854) |
 | NetSuite | 2 | currency precision is 0 or 2 only |
 | Sage Intacct | 2 | `txnAmount` is `decimal-precision-2`; the XML API rounds past 2 |
 | QuickBooks Online, Xero, Sage Accounting, Sage Accounting (ZA), SYSPRO, Merge.dev, Blackbaud FE NXT | 2 | reference silent on a third place: fail closed |
