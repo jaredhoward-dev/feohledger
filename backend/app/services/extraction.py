@@ -406,12 +406,18 @@ async def _leave_paid_invoice_unread(
     Any other status (a direct call) keeps its status. Either way one audit
     row, ``invoice.extraction_skipped``, names the reason.
 
+    The caller decides under the row lock :func:`_still_this_read` takes, and
+    calls this only when the pass is still the read it started and the payment
+    row was found under that lock. The status is re-read here under the same
+    lock: a direct call's in-memory row may be older than the stored one.
+
     Today no door reaches this: every payment needs an approval, and the engine
     refuses ``→ pending`` for an invoice that was ever approved (§374). This is
     the worker's own guard, so a future door, or a row whose approval was never
     stamped, cannot apply a read over a payment.
     """
     details = {"reason": EXTRACTION_SKIPPED_INVOICE_HAS_PAYMENT}
+    await db.refresh(invoice, attribute_names=["status"])
     if invoice.status == InvoiceStatus.pending:
         await transition_invoice(
             db,
@@ -862,9 +868,10 @@ async def _still_this_read(
     ``pending_since``): a late answer must overwrite neither. A pass started
     on any other status (a direct call) and a vanished row keep the earlier
     behaviour.
+
+    The row is locked for every starting status, so what the caller decides
+    next (the payment-row check, decisions §853) holds until it commits.
     """
-    if not started_pending:
-        return True
     row = (
         await db.execute(
             sa_select(Invoice.status, Invoice.pending_since)
@@ -872,7 +879,7 @@ async def _still_this_read(
             .with_for_update()
         )
     ).one_or_none()
-    if row is None:
+    if not started_pending or row is None:
         return True
     status = row.status
     if isinstance(status, str) and status != InvoiceStatus.pending.value:
@@ -1014,11 +1021,25 @@ async def run_extraction(
         # An invoice with a payment row, a voided one included, is never read
         # again: the payment records what was sent against these figures, and
         # a read would rewrite the amounts, lines and currency it paid
-        # (decisions §849, §853). Checked before the provider is called, so
-        # nothing is spent on a read that could not be applied.
+        # (decisions §849, §853). Asked before the provider is called, so
+        # nothing is spent on a read that could not be applied; the answer is
+        # only a hint until it is asked again under the row lock, and a pass
+        # that is no longer this read does nothing at all.
         if await _has_payment_row(db, invoice_id):
-            await _leave_paid_invoice_unread(db, invoice, actor_id=actor_id)
-            return
+            if not await _still_this_read(
+                db, invoice_id, read_pending_since, started_pending=read_started_pending
+            ):
+                await db.rollback()
+                logger.warning(
+                    "[extraction] Read superseded for invoice %s before it began", invoice_id
+                )
+                return
+            if await _has_payment_row(db, invoice_id):
+                await _leave_paid_invoice_unread(db, invoice, actor_id=actor_id)
+                return
+            # Payment rows are never deleted, so this is unreachable today;
+            # release the lock rather than hold it across the provider call.
+            await db.commit()
 
         config = await _resolve_extraction_config(org_settings, organization_id=invoice_org_id)
 
@@ -1144,8 +1165,17 @@ async def run_extraction(
         ):
             raise _ReadSuperseded(result.provider)
 
-        # Apply extracted fields to invoice. (An invoice with a payment row
-        # never gets here: `_leave_paid_invoice_unread` above, decisions §853.)
+        # Asked again under the lock just taken: a payment row written while
+        # the model was reading still keeps the read off the invoice (§853).
+        # The provider billed the call, so the meter row is kept.
+        if await _has_payment_row(db, invoice_id):
+            await _leave_paid_invoice_unread(db, invoice, actor_id=actor_id)
+            await _record_superseded_usage(
+                db, invoice_id, invoice_org_id, org_settings, result.provider, token_usage
+            )
+            return
+
+        # Apply extracted fields to invoice.
         _apply_extraction(invoice, result, amount_convention, org_settings=org_settings)
 
         # A read that ran supersedes an earlier pause notice. `refresh_warnings`
