@@ -1,5 +1,7 @@
 import { render } from 'svelte/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('$app/env', () => ({ browser: false }));
 
 import AdvancedSearchModal from './AdvancedSearchModal.svelte';
 import { EMPTY_ADVANCED_FILTERS, type AdvancedSearchFilters } from '#lib/types/invoice.ts';
