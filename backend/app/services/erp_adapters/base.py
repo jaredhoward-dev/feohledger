@@ -508,6 +508,13 @@ class ErpPostResult:
     #: a refusal that judged no one document (Business Central's two hits under
     #: one number) never withdraws a confirmation (decisions §597).
     refused_document_id: str | None = None
+    #: With ``not_posted``: the ERP document this attempt confirmed it
+    #: DELETED before refusing (Business Central's own draft, removed under its
+    #: If-Match etag, decisions §854). Deliberately NOT ``erp_document_id``,
+    #: which names a document that may stand. ``services/erp`` reads it only to
+    #: drop the orphan keys when they name this very document, an earlier
+    #: attempt's draft the retry recognised as its own and removed.
+    deleted_document_id: str | None = None
 
 
 #: Stable reason code: a payment written back to the ERP (``post_payment``)

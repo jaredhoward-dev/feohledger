@@ -687,8 +687,12 @@ def test_the_fake_books_each_line_at_the_currency_precision(fake, monkeypatch):
         headers=headers,
     )
     assert resp.status_code == 200, resp.text
-    rows = resp.json()["value"]
-    assert [r["netAmount"] for r in rows] == [1.0, 1.01]
+    # Written as exact literals: 1.00 and 1.01, never a float's repr.
+    import json
+
+    rows = json.loads(resp.text, parse_float=Decimal)["value"]
+    assert [r["netAmount"] for r in rows] == [Decimal("1.00"), Decimal("1.01")]
+    assert [str(r["netAmount"]) for r in rows] == ["1.00", "1.01"]
     assert [r["amountExcludingTax"] for r in rows] == [0, 0]
 
 
@@ -713,3 +717,31 @@ def test_no_etag_means_no_delete_and_not_not_posted():
     )
     assert client.deletes == []
     assert result.not_posted is False
+
+
+def test_a_confirmed_delete_names_the_deleted_draft():
+    """So `services/erp` can drop the orphan it recorded for exactly that
+    draft (decisions §854); an unconfirmed one names none."""
+    gone = asyncio.run(
+        bc._delete_and_refuse(_StubClient(), "http://x", {}, 'W/"e1"', "d1", POSTED_TOTAL_MISMATCH)
+    )
+    assert gone.deleted_document_id == "d1"
+    kept = asyncio.run(
+        bc._delete_and_refuse(
+            _StubClient(delete_status=412), "http://x", {}, 'W/"e1"', "d1", POSTED_TOTAL_MISMATCH
+        )
+    )
+    assert kept.deleted_document_id is None
+
+
+def test_the_line_check_falls_back_to_the_known_etag():
+    """A draft read with no etag is deleted under the create's (or lookup's)."""
+    client = _StubClient([_row("1.00"), _row("1.01")])
+    record = {"totalAmountExcludingTax": Decimal("2.010")}
+    result = asyncio.run(
+        bc._line_amounts_refusal(
+            client, "http://x", {}, record, _sent("1.004", "1.006"), "d1", 'W/"create"'
+        )
+    )
+    assert result.not_posted is True
+    assert client.deletes == [{"If-Match": 'W/"create"'}]

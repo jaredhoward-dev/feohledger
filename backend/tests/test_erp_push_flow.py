@@ -2555,3 +2555,122 @@ async def test_an_interrupted_push_lands_at_failed_coded_and_possibly_posted(rea
     inv, _, rows = await _reload(mk, moved)
     assert inv.status == InvoiceStatus.ready_for_review
     assert rows == []
+
+
+# ---------------------------------------------------------------------------
+# A retry that deleted the earlier attempt's own draft (decisions §854).
+# ---------------------------------------------------------------------------
+
+
+async def _recall_refusal_for(invoice, inst):
+    """`review.recall_refusal` with every read but the ERP one answered clear,
+    so the ERP condition (`possibly_posted`) decides."""
+    from app.services import review
+
+    with (
+        patch("app.api.deps.holds_any_permission", return_value=True),
+        patch.object(review, "holds_recallable_approval", return_value=True),
+        patch.object(review, "get_workflow_instance", AsyncMock(return_value=inst)),
+        patch.object(review, "_peppol_transmitted", AsyncMock(return_value=False)),
+        patch.object(review, "_intercompany_recall_refusal", AsyncMock(return_value=None)),
+        patch("app.services.erp_export_gate.live_claims", AsyncMock(return_value={})),
+    ):
+        return await review.recall_refusal(None, invoice, actor=SimpleNamespace())
+
+
+def _retry_deleting(deleted_id: str):
+    """An unknown first attempt that left its own draft `bc-7`, then a retry
+    that recognises it, finds a line rounded, and deletes `deleted_id`."""
+    from app.services.erp_adapters.base import ErpPostResult, erp_refusal
+
+    refusal = erp_refusal("Business Central", "line_amount_precision")
+    refusal.not_posted = True
+    refusal.deleted_document_id = deleted_id
+    return [
+        ErpPostResult(
+            success=False,
+            message="read failed",
+            retryable=True,
+            erp_document_id="bc-7",
+            erp_document_is_own=True,
+            erp_document_fingerprint="2.01|0|2.01",
+        ),
+        refusal,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_retry_that_deleted_the_recorded_own_draft_clears_the_orphan_and_allows_recall():
+    from app.services.erp import (
+        ORPHAN_DOCUMENT_ID_KEY,
+        ORPHAN_DOCUMENT_OWN_KEY,
+        OUTCOME_UNKNOWN_KEY,
+        ErpPostFailedError,
+        _call_erp,
+        possibly_posted,
+    )
+
+    results = _retry_deleting("bc-7")
+    seen: list[str | None] = []
+
+    class _Adapter:
+        async def post_invoice(self, payload):
+            seen.append(payload.own_orphan_document_id)
+            return results.pop(0)
+
+    invoice = _invoice()
+    invoice.erp_document_id = None
+    inst = _instance(state_data={"erp_retries": 0})
+    with patch("app.services.erp.get_erp_adapter", return_value=_Adapter()):
+        with pytest.raises(ErpPostFailedError):
+            await _call_erp(_line_items_db([]), invoice, {"type": "x"}, instance=inst)
+        assert inst.state_data[ORPHAN_DOCUMENT_ID_KEY] == "bc-7"
+        assert inst.state_data[OUTCOME_UNKNOWN_KEY] is True
+        assert possibly_posted(inst.state_data)
+        refused = await _recall_refusal_for(invoice, inst)
+        assert refused["code"] == "invoice_recall_in_erp"
+
+        with pytest.raises(ErpPostRefusedError):
+            await _call_erp(_line_items_db([]), invoice, {"type": "x"}, instance=inst)
+
+    # The retry was handed the draft as ours, and deleted exactly it.
+    assert seen == [None, "bc-7"]
+    assert ORPHAN_DOCUMENT_ID_KEY not in inst.state_data
+    assert ORPHAN_DOCUMENT_OWN_KEY not in inst.state_data
+    assert inst.state_data[OUTCOME_UNKNOWN_KEY] is False
+    assert not possibly_posted(inst.state_data)
+    # So the figures can be fixed: the approval may be recalled.
+    assert await _recall_refusal_for(invoice, inst) is None
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_draft_that_is_not_the_recorded_orphan_keeps_it():
+    """Another id deleted (a draft this attempt made, say): the recorded orphan
+    may still stand, so it and the unknown outcome stay."""
+    from app.services.erp import (
+        ORPHAN_DOCUMENT_ID_KEY,
+        OUTCOME_UNKNOWN_KEY,
+        ErpPostFailedError,
+        _call_erp,
+        possibly_posted,
+    )
+
+    results = _retry_deleting("bc-8")
+
+    class _Adapter:
+        async def post_invoice(self, payload):
+            return results.pop(0)
+
+    invoice = _invoice()
+    invoice.erp_document_id = None
+    inst = _instance(state_data={"erp_retries": 0})
+    with patch("app.services.erp.get_erp_adapter", return_value=_Adapter()):
+        with pytest.raises(ErpPostFailedError):
+            await _call_erp(_line_items_db([]), invoice, {"type": "x"}, instance=inst)
+        with pytest.raises(ErpPostRefusedError):
+            await _call_erp(_line_items_db([]), invoice, {"type": "x"}, instance=inst)
+
+    assert inst.state_data[ORPHAN_DOCUMENT_ID_KEY] == "bc-7"
+    assert inst.state_data[OUTCOME_UNKNOWN_KEY] is True
+    assert possibly_posted(inst.state_data)
+    assert (await _recall_refusal_for(invoice, inst))["code"] == "invoice_recall_in_erp"

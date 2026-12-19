@@ -1834,8 +1834,19 @@ async def _call_erp(
         new_state[ATTEMPT_STARTED_AT_KEY] = attempt_started
         # A refusal the ERP answered outright adds no uncertainty of its own,
         # but cannot clear an earlier attempt's: that one may have posted.
+        # A retry that recognised the recorded orphan as its own draft and
+        # DELETED it (confirmed, under its etag) removed the very document the
+        # earlier attempt's uncertainty was about: its lookup had just found
+        # nothing else under the bill's key, so nothing of this push stands
+        # (decisions §854). Only for the id the orphan keys name.
+        removed_orphan = bool(
+            result.not_posted
+            and result.deleted_document_id
+            and state.get(ORPHAN_DOCUMENT_OWN_KEY) is True
+            and state.get(ORPHAN_DOCUMENT_ID_KEY) == result.deleted_document_id
+        )
         new_state[OUTCOME_UNKNOWN_KEY] = not result.success and (
-            prior_unknown or not result.not_posted
+            (prior_unknown and not removed_orphan) or not result.not_posted
         )
         if not result.success and not result.not_posted:
             # Unknown since this attempt ended: whatever it created was sent by now.
@@ -1881,6 +1892,13 @@ async def _call_erp(
             ):
                 new_state.pop(key, None)
         elif result.not_posted:
+            if removed_orphan:
+                for key in (
+                    *_ORPHAN_KEYS,
+                    ORPHAN_DOCUMENT_OWN_KEY,
+                    ORPHAN_DOCUMENT_FINGERPRINT_KEY,
+                ):
+                    new_state.pop(key, None)
             # This attempt left nothing in the ERP: its date names no bill.
             if dates_before is None:
                 new_state.pop(ATTEMPT_INVOICE_DATES_KEY, None)
