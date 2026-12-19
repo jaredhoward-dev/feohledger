@@ -1687,9 +1687,7 @@ async def _line_amounts_refusal(
                 retryable=True,
             )
         booked = Counter(
-            (_bc_line_key(row), _bc_decimal(row.get(line_field)))
-            if isinstance(row, dict)
-            else None
+            (_bc_line_key(row), _bc_decimal(row.get(line_field))) if isinstance(row, dict) else None
             for row in rows
         )
         expected = Counter((_bc_line_key(line), _sent_line_amount(line)) for line in sent)
