@@ -191,6 +191,7 @@ export const enAudit = {
 	'audit.action.invoice.extraction_dispatched': "AI extraction queued",
 	'audit.action.invoice.extraction_failed': "AI extraction failed",
 	'audit.action.invoice.extraction_failed_fallback': "AI extraction failed, sent to manual review",
+	'audit.action.invoice.extraction_skipped': "AI extraction skipped: the invoice has a payment",
 	'audit.action.invoice.extraction_reaped': "Stalled AI extraction recovered",
 	'audit.action.invoice.extraction_reset': "AI extraction reset",
 	'audit.action.invoice.extraction_timed_out': "AI extraction timed out",

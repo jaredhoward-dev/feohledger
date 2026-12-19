@@ -188,6 +188,7 @@ export const messages = {
 	'audit.action.invoice.extraction_dispatched': "AI抽出をキューに追加",
 	'audit.action.invoice.extraction_failed': "AI抽出失敗",
 	'audit.action.invoice.extraction_failed_fallback': "AI抽出失敗、手動レビューへ",
+	'audit.action.invoice.extraction_skipped': "AI抽出をスキップ：請求書に支払いがあります",
 	'audit.action.invoice.extraction_reaped': "停止したAI抽出を回収",
 	'audit.action.invoice.extraction_reset': "AI抽出をリセット",
 	'audit.action.invoice.extraction_timed_out': "AI抽出がタイムアウト",

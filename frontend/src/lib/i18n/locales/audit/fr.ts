@@ -188,6 +188,7 @@ export const messages = {
 	'audit.action.invoice.extraction_dispatched': "Extraction IA en file d'attente",
 	'audit.action.invoice.extraction_failed': "Échec de l'extraction IA",
 	'audit.action.invoice.extraction_failed_fallback': "Échec de l'extraction IA, envoyée en revue manuelle",
+	'audit.action.invoice.extraction_skipped': "Extraction IA ignorée : la facture a un paiement",
 	'audit.action.invoice.extraction_reaped': "Extraction IA bloquée récupérée",
 	'audit.action.invoice.extraction_reset': "Extraction IA réinitialisée",
 	'audit.action.invoice.extraction_timed_out': "Délai de l'extraction IA dépassé",

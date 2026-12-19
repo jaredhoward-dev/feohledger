@@ -305,6 +305,7 @@ _ACTION_PHRASES: dict[str, tuple[str, bool]] = {
     "invoice.extraction_reset": ("reset for another extraction", _PASSIVE),
     "invoice.extraction_failed": ("failed AI extraction", _ACTIVE),
     "invoice.extraction_failed_fallback": ("failed AI extraction", _ACTIVE),
+    "invoice.extraction_skipped": ("left unread because it has a payment", _PASSIVE),
     "invoice.extraction_timed_out": ("timed out during AI extraction", _ACTIVE),
     "invoice.extraction_reaped": ("timed out during AI extraction", _ACTIVE),
     "invoice.ai_reading_paused": ("held because AI reading is paused", _PASSIVE),

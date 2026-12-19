@@ -188,6 +188,7 @@ export const messages = {
 	'audit.action.invoice.extraction_dispatched': "KI-Extraktion eingereiht",
 	'audit.action.invoice.extraction_failed': "KI-Extraktion fehlgeschlagen",
 	'audit.action.invoice.extraction_failed_fallback': "KI-Extraktion fehlgeschlagen, manuelle Prüfung",
+	'audit.action.invoice.extraction_skipped': "KI-Extraktion übersprungen: Die Rechnung hat eine Zahlung",
 	'audit.action.invoice.extraction_reaped': "Hängende KI-Extraktion wiederhergestellt",
 	'audit.action.invoice.extraction_reset': "KI-Extraktion zurückgesetzt",
 	'audit.action.invoice.extraction_timed_out': "KI-Extraktion Zeitüberschreitung",
