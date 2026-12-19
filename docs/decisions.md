@@ -46856,3 +46856,253 @@ for an unlisted one. The cases:
 - The net set is dropped off the grid; the reprice is refused before its
   create, and proceeds for an unlisted currency; a VAT company's push is
   refused `line_amount_precision` with nothing left in BC.
+
+## 852. A refused removal links its open approval steps, as the invoices they sit on (follows §819, §835 and §847)
+
+**Context.** After §847, one kind of a refused delete or erasure was still
+stated by count with no link: `open_approval_steps`, the approval steps not
+yet completed that are (or were, before an escalation) assigned to the person.
+`segregation_holds._in_flight` counted them with a raw `COUNT(*)` over
+`workflow_steps`, with no row ids, so there was nothing for a list to resolve.
+Steps have no page of their own; the invoice they sit on is what an admin
+opens to reassign or decide them.
+
+**Decision.** Count the kind per invoice and list those invoices on
+`/invoices`, then §819's wiring:
+
+| kind | list | parameter |
+|---|---|---|
+| `open_approval_steps` | `/invoices` | `steps_on=<user id>` |
+
+- **One count per invoice.** `_in_flight` selects the distinct
+  `workflow_instances.invoice_id` of the person's open steps (assigned, or
+  `original_assigned_to` after an escalation) and passes `record=<invoice id>`
+  to the tally, so two open steps of theirs on one invoice are one record and
+  the count is the length of the list by construction. `LISTABLE_KINDS` maps
+  the kind to that pass, and every kind is now listed. The kind keeps its
+  name; a deferred erasure stored before this counted steps, which the privacy
+  doc's table says.
+- **A third person filter on `/invoices`.** `held_by` already means
+  `open_invoices` and `waiting_on` means `open_approvals` (§835), so this kind
+  takes `steps_on`. It goes through the same `_held_by_ids` resolver the other
+  two use, which the list, `/counts` and `/ids` all call before the shared
+  `_invoice_list_filters`, so the three describe one set: `user.manage` only
+  (403 `role_not_permitted`, through `api/held_by.held_by_ids`), every entity
+  whatever the switcher shows (`held_by_entity_scope`), and asked with
+  another of the three, an invoice must be in each set.
+- **The page.** `/invoices` reads `steps_on` into its URL state, refetches
+  and re-syncs on it like `waiting_on`, and shows a chip that clears it
+  (`steps-on-filter`, **Approval step of a person being removed**).
+  `codedRefusals.OPEN_RECORD_LISTS` gains the row (**Show the invoices with
+  their approval steps**), pinned by the vitest against `LISTABLE_KINDS`. The
+  count's own wording, in the refusal and on the person's own account page,
+  now names invoices ("2 invoices with an approval step of theirs"), in all
+  six locales.
+
+**Alternatives rejected.**
+
+- *Fold the steps into `waiting_on`.* §835 split them out because the two
+  sets differ: an invoice assigned to someone else can carry a step still
+  assigned to the person, and an escalated step holds its original assignee
+  though nothing on the invoice names them. One filter would list a set
+  neither count describes.
+- *Keep counting steps and list their invoices.* The link would then show
+  fewer rows than the count it sits beside whenever an invoice carries two of
+  the person's steps; every other kind's count is the length of its list.
+- *A workflow-steps page.* Nothing acts on a step outside its invoice; the
+  invoice is where it is reassigned or decided, so a page of steps would only
+  link onward to the invoices.
+
+## 853. An invoice with a payment row is never read again (closes the §849 review's re-read follow-up)
+
+**Context.** §849 refused re-coding the currency of an invoice with a payment
+row in any status, and made a re-read keep the currency
+(`_apply_extraction(keep_currency=True)`). The read still wrote its header
+amounts and lines, so a document in another currency would leave figures that
+disagree with the kept code and with the payment that was sent. Tracing the
+doors showed none reaches that read today: every payment row follows an
+approval (a run, a card, a recorded outside payment all need a payable
+status), approval always stamps `approval_date` / `approved_by`, and the
+engine refuses `→ pending` for a once-approved invoice (§374), which holds
+`/extract`, `POST /bulk/status` and the portal resubmit alike. What was left
+was the worker itself: a future door, or a row whose approval was never
+stamped, would still have had a read applied over a payment.
+
+**Decision.**
+
+1. **The worker asks before it reads.** `run_extraction` checks for a payment
+   row (any status, a voided one included; the same question
+   `refuse_recode_with_payments` asks) at the top of its pass, before the
+   file is fetched or the provider called. If one exists,
+   `_leave_paid_invoice_unread` writes nothing the document says: amount,
+   currency, lines, vendor and dates stay the paid ones.
+2. **The invoice is never left mid-read.** From `pending` it goes on to
+   `ready_for_review` (a valid edge) with the figures it has, and the workflow
+   advances to review, so a person decides on them. A direct call on any other
+   status keeps its status.
+3. **One audit row says what happened:** `invoice.extraction_skipped` with
+   `reason: invoice_has_payment` (the transition's row from `pending`, a plain
+   audit row otherwise).
+4. **`keep_currency` is gone.** A read over a payment is never applied, so
+   `_apply_extraction` no longer needs a flag to hold one field of it.
+
+**Rejected.**
+
+- Applying the read to everything but the money (records the result, writes
+  nothing). It spends a provider read whose answer cannot be used, and leaves
+  a second set of figures beside the paid ones for nobody to act on.
+- A coded 409 at the re-extract door. The door already refuses with
+  `invoice_once_approved_not_reread` for every invoice that can have a
+  payment; a second code there would be unreachable. The guard belongs where
+  the read is applied, which every door reaches.
+- Landing at `failed`. `failed` leads only back to re-extraction, which would
+  skip again; and `new` would reopen an entry window over paid figures.
+
+`tests/test_extraction_line_items_replace.py` covers this against Postgres: an
+invoice with a voided payment and two hand-keyed lines, read by an adapter
+returning an EUR document with other figures and a line, keeps its USD amount,
+number and both lines, the adapter is never called, and one
+`invoice.extraction_skipped` row names the reason; from `pending` it lands at
+`ready_for_review`, from `new` it stays `new`. The control reads the same
+document onto the same invoice with no payment and applies it (EUR, 999.00,
+the one line).
+
+## 854. Business Central checks each line of its own draft before posting it, and a confirmed delete of our draft is `not_posted` (narrows the §823 three-decimal follow-up)
+
+**Problem.** §851 reads the company's Amount Rounding Precision only for a
+currency on BC's Currencies list and only for a bill finer than the cent. For
+the local currency (whose precision API v2.0 does not expose) and for a
+precision coarser than the cent, the draft's total check was the only guard.
+It sees the sum, so two lines whose roundings cancel (1.004 + 1.006 booked as
+1.00 + 1.01) posted at the approved total with each line's coding off by under
+the precision.
+
+**Decision.**
+
+- *Every draft of ours is checked line by line before `Microsoft.NAV.post`.*
+  In `_verify_and_post`, after the total check passes and before the post, a
+  draft this push made, or an earlier attempt's draft recognised as ours
+  (`_own_draft_shape`, §397), goes through `_line_amounts_refusal` against the
+  line set it was sent with: gross, or net after a reprice or for a recognised
+  net draft. A retry that finds our own draft therefore gets the same check.
+- *One line, with its total stated, costs no call.* The line is the draft's
+  `totalAmountExcludingTax` (`totalAmountIncludingTax` when
+  `pricesIncludeTax`), compared with quantity x unit cost sent.
+- *Several lines, or one with no such total, are read back.*
+  `GET purchaseInvoices({id})/purchaseInvoiceLines`; each row's `netAmount`
+  (`netAmountIncludingTax` when prices include tax) is paired with its line by
+  the fields `_bc_line` sends, as a multiset, and compared in exact Decimal
+  (`loads_exact_json`). A missing amount, or a set that no longer pairs, is a
+  difference: fail closed. `netAmount` and not `amountExcludingTax`: the
+  purchaseInvoiceLine resource lists both
+  (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_purchaseinvoiceline),
+  but Microsoft's own GET example shows `amountExcludingTax: 0` and
+  `amountIncludingTax: 0` on a line whose `netAmount` is 4 x 780.7 = 3122.8
+  (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/api/dynamics_purchaseinvoiceline_get,
+  both checked 2026-12-19). `netAmount` is after discounts, and we send none,
+  so any discount on the line is a difference too.
+- *A difference deletes our draft and refuses `line_amount_precision`.* A
+  DELETE that fails reports the draft as still in BC (`_draft_not_deleted`).
+  A failed lines read is retryable as its status says, names the draft and
+  keeps the claim, so the next attempt recognises it and checks again.
+- *A confirmed DELETE of our draft is `not_posted`, for every code.*
+  `_delete_and_refuse` is reached only for a draft of ours (one the lookup
+  found and cannot prove ours returns before it), and only unposted: BC
+  refuses to DELETE a posted invoice, and the If-Match etag refuses one a BC
+  user changed. So once the DELETE is confirmed nothing of ours stands, and
+  `posted_total_mismatch`, `pay_to_vendor_differs`, a coded post refusal and
+  `line_amount_precision` all say so. Before this, only the pre-create
+  refusals did, and a deleted draft's refusal kept the outcome-unknown flag
+  set for nothing.
+- *A draft the lookup found and cannot prove ours is not line-checked.* It
+  may be the same bill keyed by hand (§391); its lines are a person's coding,
+  and it still gets the total and currency checks.
+- The fake ERP gives each line `netAmount` / `netAmountIncludingTax` rounded
+  as its totals are, with `amountExcludingTax` / `amountIncludingTax` at 0 as
+  in Microsoft's example.
+
+**Rejected.** `amountExcludingTax`: it is the documented line amount, but the
+reference's own example has it at 0 on a draft line, so a real BC could
+refuse every multi-line bill. Reading the lines only when the precision was
+not proven: it saves one read only on multi-line bills in listed currencies,
+and adds a second path. Trusting a single line with no stated excluding total
+to the total check: with tax on top, a rounded line plus its rounded tax can
+in principle land back on the approved gross.
+
+**Left open.** The lines are not read again after the post (the read after
+the post checks the total only). A draft the lookup found and cannot prove
+ours is checked on its total.
+
+**Pinned.** `backend/tests/test_erp_bc_rounding_precision.py`, against
+tools/fake-erp in-process and a stub client:
+- Unlisted KWD, ledger at the cent: 1.004 + 1.006 → refused
+  `line_amount_precision`, `not_posted`, draft deleted, no post; at 0.001 the
+  same lines post.
+- One line with a stated total makes no lines read; one with none reads them.
+- A 503 on the first lines read is retryable, names our draft and claims it;
+  the retry recognises it and refuses (cancelling roundings) or posts
+  (matching), with no second create.
+- A row with no `netAmount` is a difference; prices including tax compare
+  `netAmountIncludingTax`; a failed DELETE is reported left in BC; a 503 / 403
+  lines read keeps the draft.
+- `_delete_and_refuse`: `not_posted` only on a confirmed DELETE (204), not on
+  a 412 or with no etag; the coarser-precision total mismatch is `not_posted`.
+- The fake ERP's lines carry `netAmount` rounded to the currency's precision.
+- `test_erp_adapter_idempotency.py` / `test_erp_adapter_money_exact.py`: their
+  no-tax draft reads now state `totalAmountExcludingTax` (equal to the
+  including total), which a one-line draft's pre-post check reads.
+
+## 855. The invoice list takes a `currency` filter, and an amount range read with it is in that currency's money on web and mobile
+
+**Context.** The advanced-search amount range had no currency in scope (§850's
+follow-up): "between 10 and 20" compared face values across every currency at
+once, and the web field stepped at two places. No `currency` list filter
+existed.
+
+**Decision.**
+
+1. `GET /api/invoices`, `/counts` (chips and the per-currency `totals`) and
+   `/ids` take `currency`, applied in the shared `_invoice_list_filters`
+   builder, so the four describe one set. It matches the stored code trimmed
+   and uppercased, the way `/counts` groups its totals.
+2. A currency with no amount filters by currency alone ("this currency's
+   invoices"). Considered: scoping only the amount range. Rejected: a currency
+   chosen in the form that changes nothing when the amount is blank would
+   read as broken.
+3. An amount range without a currency stays as before (every currency), for
+   existing callers. A blank `currency` is "not chosen".
+4. A malformed code is 422, never "no filter": a range the caller scoped to a
+   currency must not come back spanning all of them.
+
+5. **Web.** The advanced-search modal has a currency field (`CurrencyInput
+   allowBlank`: blank is every currency, a malformed code blocks Apply), and
+   both bounds are `<MoneyInput currency=…>`, so a KWD range steps at 0.001.
+   The page sends it as `currency` from `buildParams`, so the list, the chips
+   and "select all N matching" carry it; it counts on the filters-set badge.
+   The modal leaves the `moneyInputStep.test.ts` allowlist.
+6. **The currency stays in page state with the amounts, not in the URL.** The
+   advanced-search filters are not URL-backed (`routes/invoices/+page.svelte`);
+   a URL holding the currency but not the range it scopes would reload as a
+   different search. Moving the whole advanced set into the URL is its own
+   change.
+7. **Mobile.** The sheet takes an optional currency code (uppercased, three
+   letters, a partial code blocks Apply); the amount fields hold that
+   currency's places through `MoneyInputFormatter` / `isMoneyInputText`
+   (`utils/money_input.dart`), and `InvoiceStore` sends it and keys the
+   offline cache on it. The bounds stay `double` on the phone, as before this
+   change.
+
+## 856. A refresh withdraws an open `billing_drift` or `price_variance` row its own findings no longer support (closes the §833 follow-up (c))
+
+**Problem.** `_refresh_billing_drift_exception` and `_refresh_price_variance` returned early when a refresh found nothing. So a row raised before the lines were corrected stayed `open` until a person dismissed it, although the invoice's own warnings had already dropped the finding.
+
+**Decision.** When the type's whole check has run and found nothing, the refresh resolves that invoice's OPEN rows of the two advisory types (`invoice_warnings.WITHDRAWN_WHEN_UNSUPPORTED`). The resolve goes through `exception_lifecycle.record_decision` with `actor_id=None`, `resolved_by: "Invoice checks"` and `via: finding_refresh`. That writes one audited `exception.resolved` row. It is the PO-match refresh's existing pattern (`_close_cleared_po_exceptions`, `via: po_match_refresh`), so no new audit action or UI label was needed.
+
+- **Never a payment-blocking type.** The set holds only non-blocking types, and `_withdraw_unsupported_rows` re-checks `is_payment_blocking` at run time. So if a type later joins `PAYMENT_BLOCKING_EXCEPTION_TYPES`, its rows are never closed this way. Clearing one of those is a sign-off (§169–§170).
+- **`escalated` rows are left.** A person escalated the row with a note. The hand-off is theirs to close, and an automatic close would end it silently. Rows already resolved or dismissed are never reopened. Rows being decided (`exception_lifecycle.deciding`) are skipped. Rows are locked after the invoice and re-read (`_lock_open_rows`), so a reviewer who acted meanwhile wins.
+- **A failed read is not "no findings".** Both billing-drift modules now take an `incomplete` set and add `"billing_drift"` to it when their best-effort read fails. When that happens the refresh withdraws nothing. Price variance withdraws only from inside its own `try`, after the history read succeeded. A switched-off price-variance rule (the check does not run), a `new` invoice and an invoice with no payable currency withdraw nothing, because nothing was judged. Billing drift's switches only empty the check's answer, and the invoice's warnings drop the finding too, so a switched-off drift rule does withdraw (§833: the row is the queue's view of those warnings).
+- **Findings that return raise a new row.** `record_decision` keeps no fingerprint on an actor-less decision, and `_finding_cleared_by_a_person` reads only stamped closes. So when the finding returns, `_ensure_exception` raises a fresh `open` row rather than reopening the withdrawn one. The withdrawn row and its audit row stay as history. This is idempotent: a second refresh with no findings finds no open row.
+
+**Rejected.** Reopening the withdrawn row. That would rewrite a closed row's status, and the trail would read as two closes of one row. A new audit action (`exception.withdrawn`) was also rejected: it would add six-locale labels for a close the existing actor-less `exception.resolved` + `via` already describes.
+
+**Where it is pinned.** `backend/tests/test_billing_drift_realdb.py` covers five cases. Findings gone closes the row with `resolved_by` "Invoice checks", an actor-less audit row with `via: finding_refresh`, and no fingerprint; a second refresh changes nothing. Findings back raise a new open row. An escalated row is untouched. A failed read closes nothing. A payment-blocking type is never closed. `backend/tests/test_price_variance_realdb.py` covers the same close-and-re-raise path for price variance, plus an escalated row and a switched-off rule. Docs: `backend/docs/invoice-warnings.md` § Vendor billing drift and `backend/docs/exception-lifecycle.md` (the events table and the list of actor-less closers).
