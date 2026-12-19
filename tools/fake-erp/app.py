@@ -4373,6 +4373,24 @@ def _d365_round(amount: Decimal, step: Decimal) -> Decimal:
     return (amount / step).to_integral_value(ROUND_HALF_UP) * step
 
 
+def _d365_amount_step(currency_code: object) -> Decimal:
+    """The Amount Rounding Precision BC rounds an amount in `currency_code` to:
+    its row on the Currencies list, else (not listed, as the LCY)
+    `D365_LCY_ROUNDING_PRECISION`."""
+    code = str(currency_code or "").upper()
+    listed = next((c for c in D365_CURRENCIES if c["code"] == code), None)
+    if listed:
+        return Decimal(str(listed["amountRoundingPrecision"]))
+    return D365_LCY_ROUNDING_PRECISION
+
+
+def _d365_line_amount(line: dict, step: Decimal) -> Decimal:
+    """A purchase line's `amountExcludingTax` as BC books it: quantity x
+    unitCost rounded to the currency's precision (decisions §854)."""
+    quantity = Decimal(str(line.get("quantity", 1)))
+    return _d365_round(quantity * Decimal(str(line.get("unitCost", 0))), step)
+
+
 def _d365_invoice_totals(raw_body: bytes, company_id: str) -> dict:
     """`totalAmountExcludingTax` / `totalTaxAmount` / `totalAmountIncludingTax`
     as BC computes them: each line's quantity x unitCost rounded to the invoice
@@ -4383,19 +4401,9 @@ def _d365_invoice_totals(raw_body: bytes, company_id: str) -> dict:
     import json
 
     body = json.loads(raw_body, parse_float=Decimal)
-    code = str(body.get("currencyCode") or "").upper()
-    listed = next((c for c in D365_CURRENCIES if c["code"] == code), None)
-    step = (
-        Decimal(str(listed["amountRoundingPrecision"])) if listed else D365_LCY_ROUNDING_PRECISION
-    )
+    step = _d365_amount_step(body.get("currencyCode"))
     net = sum(
-        (
-            _d365_round(
-                Decimal(str(line.get("quantity", 1))) * Decimal(str(line.get("unitCost", 0))),
-                step,
-            )
-            for line in body.get("purchaseInvoiceLines") or []
-        ),
+        (_d365_line_amount(line, step) for line in body.get("purchaseInvoiceLines") or []),
         Decimal(0),
     )
     rate = D365_VAT_COMPANIES.get(company_id, Decimal(0))
@@ -4512,19 +4520,35 @@ async def d365_list_purchase_invoice_lines(
     request: Request, environment: str, company_id: str, doc_id: str
 ) -> dict:
     """A purchaseInvoice's lines, as the adapter reads them to tell whether a
-    draft it recorded is still exactly what it sent. Each carries an id and a
-    sequence beside the fields it was created with, as BC's do."""
+    draft it recorded is still exactly what it sent and, before posting a
+    draft of its own, that each line is booked at what it sent. Each carries
+    an id and a sequence beside the fields it was created with, as BC's do,
+    and its `amountExcludingTax` / `amountIncludingTax` rounded to the
+    currency's precision."""
     _require_d365_auth(request)
     record = STATE["d365_invoices"].get(doc_id)
     if record is None:
         raise _d365_error(404, "BadRequest_NotFound", f"No purchaseInvoice with id {doc_id}.")
     lines = record.get("purchaseInvoiceLines") or []
-    return {
-        "value": [
-            {"id": f"{doc_id}-line-{i}", "documentId": doc_id, "sequence": 10000 * (i + 1), **line}
-            for i, line in enumerate(copy.deepcopy(lines))
-        ]
-    }
+    step = _d365_amount_step(record.get("currencyCode"))
+    rate = D365_VAT_COMPANIES.get(company_id, Decimal(0))
+    rows = []
+    for i, line in enumerate(copy.deepcopy(lines)):
+        # Each line's own amounts, rounded as the totals are: the rounding a
+        # draft's total hides when two lines' roundings cancel (decisions §854).
+        amount = _d365_line_amount(line, step)
+        tax = _d365_round(amount * rate / Decimal(100), step)
+        rows.append(
+            {
+                "id": f"{doc_id}-line-{i}",
+                "documentId": doc_id,
+                "sequence": 10000 * (i + 1),
+                **line,
+                "amountExcludingTax": float(amount),
+                "amountIncludingTax": float(amount + tax),
+            }
+        )
+    return {"value": rows}
 
 
 @d365_sync.get("/{environment}/api/v2.0/companies({company_id})/purchaseOrders")

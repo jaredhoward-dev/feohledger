@@ -824,6 +824,17 @@ class BusinessCentralAdapter(ErpAdapter):
                 )
                 if refused is not None:
                     return refused
+            else:
+                # Ours (made by this push, or an earlier attempt's draft
+                # recognised above): each line must be booked at exactly what
+                # we sent, or BC rounded one and the right total hides two
+                # lines' coding moved in opposite directions (decisions §854).
+                sent = lines.gross if may_reprice else lines.net
+                checked = await _line_amounts_refusal(
+                    client, url, headers, record, sent or [], doc_id
+                )
+                if checked is not None:
+                    return checked
 
             post_resp = await client.post(
                 await self._api_url(f"purchaseInvoices({doc_id})/Microsoft.NAV.post"),
@@ -1612,6 +1623,84 @@ async def _own_draft_shape(
             continue
         return shape
     return None
+
+
+def _sent_line_amount(line: dict) -> Decimal:
+    """What a line we send books before tax: quantity x unit cost, exactly."""
+    return line["quantity"] * line["unitCost"]
+
+
+async def _line_amounts_refusal(
+    client, url: str, headers: dict, record: dict, sent: list[dict], doc_id: str
+) -> ErpPostResult | None:
+    """None when draft ``record`` (ours, at the approved total) books every
+    line at exactly the amount we sent; else the result to return instead.
+
+    BC rounds each purchase line's ``amountExcludingTax`` to the Amount
+    Rounding Precision of the invoice currency, which for the company's local
+    currency (not on the Currencies list API v2.0 exposes) or a precision
+    coarser than the cent is never read first (decisions §851). The draft's
+    total check sees the sum only, so two lines rounded in opposite directions
+    (1.004 + 1.006 booked as 1.00 + 1.01) reach the approved total with each
+    line's coding off. So, before the post:
+
+    * One line: its amount is the draft's ``totalAmountExcludingTax``, compared
+      with what we sent, with no extra call.
+    * Several: ``GET …/purchaseInvoiceLines``, each row's ``amountExcludingTax``
+      (``amountIncludingTax`` when the draft's prices include tax) paired with
+      its line (the fields ``_bc_line`` sends, as a multiset) and
+      compared exactly in Decimal. A row missing the amount, or a line set
+      that no longer pairs, is a difference.
+
+    A difference deletes the draft (ours, at its real etag) and refuses
+    ``line_amount_precision``; once the DELETE is confirmed nothing of ours
+    stands, so the refusal is ``not_posted`` (decisions §854). A draft the
+    DELETE did not remove is reported as still in BC. A failed lines read is
+    retryable as its status says, naming the draft, which stays for the
+    retry to recognise as ours and check again.
+    """
+    # Prices that include tax book the line at its gross: BC's including
+    # amount is then the one our unit cost set (`pricesIncludeTax`).
+    inclusive = record.get("pricesIncludeTax") is True
+    line_field = "amountIncludingTax" if inclusive else "amountExcludingTax"
+    if len(sent) == 1:
+        total_field = "totalAmountIncludingTax" if inclusive else "totalAmountExcludingTax"
+        booked_total = _bc_decimal(record.get(total_field))
+        if booked_total is None or booked_total == _sent_line_amount(sent[0]):
+            # Unstated, the one line is left to the total check the caller
+            # just passed: BC's including total is that line plus its tax.
+            return None
+        differs = True
+    else:
+        resp = await client.get(f"{url}/purchaseInvoiceLines", headers=headers)
+        if resp.status_code != 200:
+            return erp_http_failure(_PROVIDER, resp.status_code, erp_document_id=doc_id)
+        try:
+            body = loads_exact_json(resp.content)
+        except ValueError:
+            body = None
+        rows = body.get("value") if isinstance(body, dict) else None
+        if not isinstance(rows, list):
+            return ErpPostResult(
+                success=False,
+                erp_document_id=doc_id,
+                message=erp_failure_message(_PROVIDER, 200),
+                retryable=True,
+            )
+        booked = Counter(
+            (_bc_line_key(row), _bc_decimal(row.get(line_field)))
+            if isinstance(row, dict)
+            else None
+            for row in rows
+        )
+        expected = Counter((_bc_line_key(line), _sent_line_amount(line)) for line in sent)
+        differs = booked != expected
+    if not differs:
+        return None
+    etag = record.get("@odata.etag")
+    if await _delete_draft(client, url, headers, etag):
+        return erp_preflight_refusal(_PROVIDER, LINE_AMOUNT_PRECISION)
+    return _draft_not_deleted(doc_id, LINE_AMOUNT_PRECISION)
 
 
 async def _read_invoice(client, url: str, headers: dict) -> dict | ErpPostResult:
