@@ -55,7 +55,7 @@ export const messages = {
 	'workspaces.account.blocker.openQualityInspections': "{name} : vous avez enregistré {n, plural, one {# inspection qualité} other {# inspections qualité}} sur des marchandises encore à facturer ou à payer.",
 	'workspaces.account.blocker.openExceptions': "{name} : {n, plural, one {# blocage de paiement ouvert déclenché} other {# blocages de paiement ouverts déclenchés}} par une de vos actions.",
 	'workspaces.account.blocker.openApprovals': "{name} : {n, plural, one {# facture attend} other {# factures attendent}} votre décision.",
-	'workspaces.account.blocker.openApprovalSteps': "{name} : {n, plural, one {# étape d’approbation attend} other {# étapes d’approbation attendent}} votre décision.",
+	'workspaces.account.blocker.openApprovalSteps': "{name} : {n, plural, one {# facture porte} other {# factures portent}} une de vos étapes d’approbation.",
 	'workspaces.account.blocker.workflowApprover': "{name} : {n, plural, one {# workflow d’approbation actif vous nomme} other {# workflows d’approbation actifs vous nomment}}.",
 	'workspaces.account.blocker.openPaymentRuns': "{name} : {n, plural, one {# lot de paiement que vous avez créé n’est pas terminé} other {# lots de paiement que vous avez créés ne sont pas terminés}}.",
 	'workspaces.account.blocker.openExpenses': "{name} : {n, plural, one {# note de frais à votre nom ou dont vous avez saisi une ligne attend} other {# notes de frais à votre nom ou dont vous avez saisi une ligne attendent}} une décision.",

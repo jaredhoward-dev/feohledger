@@ -664,6 +664,7 @@ export const messages = {
 	'invoices.filter.myApprovals': 'Meine Genehmigungen',
 	'invoices.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'invoices.filter.waitingOn': 'Warten auf eine zu entfernende Person',
+	'invoices.filter.stepsOn': 'Genehmigungsschritt einer zu entfernenden Person',
 	'invoices.filter.assignedToAria': 'Nach zugewiesenem Prüfer filtern',
 	'invoices.filter.assignedToAny': 'Jeder',
 	'invoices.bulk.selected': '{n, plural, one {# ausgewählt} other {# ausgewählt}}',

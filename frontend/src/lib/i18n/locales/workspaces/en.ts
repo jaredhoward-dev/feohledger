@@ -55,7 +55,7 @@ export const enWorkspaces = {
 	'workspaces.account.blocker.openQualityInspections': "{name}: {n, plural, one {# quality inspection} other {# quality inspections}} you recorded, on goods still to be billed or paid.",
 	'workspaces.account.blocker.openExceptions': "{name}: {n, plural, one {# open payment hold} other {# open payment holds}} raised by something you did.",
 	'workspaces.account.blocker.openApprovals': "{name}: {n, plural, one {# invoice is} other {# invoices are}} waiting on you.",
-	'workspaces.account.blocker.openApprovalSteps': "{name}: {n, plural, one {# approval step is} other {# approval steps are}} waiting on you.",
+	'workspaces.account.blocker.openApprovalSteps': "{name}: {n, plural, one {# invoice has} other {# invoices have}} an approval step of yours.",
 	'workspaces.account.blocker.workflowApprover': "{name}: {n, plural, one {# active approval workflow names} other {# active approval workflows name}} you.",
 	'workspaces.account.blocker.openPaymentRuns': "{name}: {n, plural, one {# payment run you created isn't} other {# payment runs you created aren't}} finished.",
 	'workspaces.account.blocker.openExpenses': "{name}: {n, plural, one {# expense report you own or keyed a line of is} other {# expense reports you own or keyed a line of are}} awaiting a decision.",

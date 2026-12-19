@@ -736,6 +736,7 @@ export const en = {
 	'invoices.filter.myApprovals': 'My Approvals',
 	'invoices.filter.heldBy': "Holding a person's removal",
 	'invoices.filter.waitingOn': 'Waiting on a person being removed',
+	'invoices.filter.stepsOn': 'Approval step of a person being removed',
 	'invoices.filter.assignedToAria': 'Filter by assigned reviewer',
 	'invoices.filter.assignedToAny': 'Anyone',
 	'invoices.bulk.selected': '{n, plural, one {# selected} other {# selected}}',
