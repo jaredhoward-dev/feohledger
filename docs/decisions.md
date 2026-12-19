@@ -47134,8 +47134,8 @@ existed.
    letters, a partial code blocks Apply); the amount fields hold that
    currency's places through `MoneyInputFormatter` / `isMoneyInputText`
    (`utils/money_input.dart`), and `InvoiceStore` sends it and keys the
-   offline cache on it. The bounds stay `double` on the phone, as before this
-   change.
+   offline cache on it. The bounds are the validated decimal text, sent as
+   typed (see the review note).
 
 **Review note.** The phone first carried the bounds as `double`, which reads 9999999999999.999 as …998 and so dropped the invoice at a large fils bound; they are now the validated decimal text, sent verbatim, keyed into the offline cache, and range-checked exactly by `compareMoneyInputText` (`mobile/lib/utils/money_input.dart`).
 
