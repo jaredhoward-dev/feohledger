@@ -4518,7 +4518,7 @@ async def d365_list_currencies(request: Request, environment: str, company_id: s
 )
 async def d365_list_purchase_invoice_lines(
     request: Request, environment: str, company_id: str, doc_id: str
-) -> dict:
+) -> Response:
     """A purchaseInvoice's lines, as the adapter reads them to tell whether a
     draft it recorded is still exactly what it sent and, before posting a
     draft of its own, that each line is booked at what it sent. Each carries
@@ -4549,11 +4549,13 @@ async def d365_list_purchase_invoice_lines(
                 # carry the line (decisions §854).
                 "amountExcludingTax": 0,
                 "amountIncludingTax": 0,
-                "netAmount": float(amount),
-                "netAmountIncludingTax": float(amount + tax),
+                "netAmount": amount,
+                "netAmountIncludingTax": amount + tax,
             }
         )
-    return {"value": rows}
+    # Decimal amounts written as exact number literals (no float hop), as
+    # the adapter parses them.
+    return Response(content=_netsuite_json({"value": rows}), media_type="application/json")
 
 
 @d365_sync.get("/{environment}/api/v2.0/companies({company_id})/purchaseOrders")
