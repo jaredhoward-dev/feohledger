@@ -543,7 +543,9 @@ def _bc_record(
     ``excluding`` / ``tax`` are its ``totalAmountExcludingTax`` /
     ``totalTaxAmount``, stated only when given; ``currency`` its
     ``currencyCode`` ("" = BC's blank, the company's local currency);
-    ``pay_to`` its ``payToVendorId``, stated only when given (decisions §403)."""
+    ``pay_to`` its ``payToVendorId``, stated only when given (decisions §403).
+    With neither ``excluding`` nor ``tax`` given, the excluding total is the
+    including one, as for a company that adds no tax."""
     from app.utils.json_money import dumps_exact_json
 
     record = {
@@ -558,6 +560,10 @@ def _bc_record(
         record["payToVendorId"] = pay_to
     if total is not None:
         record["totalAmountIncludingTax"] = total
+    if excluding is None and tax is None:
+        # No tax stated: BC's excluding total is its including one, and for a
+        # one-line draft that is the line the pre-post check reads (§854).
+        excluding = total
     if excluding is not None:
         record["totalAmountExcludingTax"] = excluding
     if tax is not None:
