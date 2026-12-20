@@ -797,6 +797,28 @@ void main() {
     }
   });
 
+  test('the paid-invoice freezes are stated (§849, §857, §863)', () {
+    final cases = <String, String Function(dynamic)>{
+      'invoice_currency_has_payments': (l) =>
+          l.codedRefusalInvoiceCurrencyHasPayments,
+      'invoice_amounts_have_payments': (l) =>
+          l.codedRefusalInvoiceAmountsHavePayments,
+      'invoice_payee_has_payments': (l) =>
+          l.codedRefusalInvoicePayeeHasPayments,
+    };
+    for (final entry in cases.entries) {
+      expect(codedRefusalCodes, contains(entry.key));
+      for (final l in [en, de]) {
+        expect(
+          localizeCodedRefusal(l, refusal(entry.key)),
+          entry.value(l),
+          reason: entry.key,
+        );
+      }
+      expect(entry.value(de), isNot(entry.value(en)), reason: entry.key);
+    }
+  });
+
   test('the admin user editor refusals are stated (§677, §678)', () {
     final cases = <String, String Function(dynamic)>{
       'user_roles_required': (l) => l.adminUsersRolesRequired,

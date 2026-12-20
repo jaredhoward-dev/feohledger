@@ -64,6 +64,20 @@ void main() {
       );
     });
 
+    test('has_payment is read from the server and fails closed (§863)', () {
+      Map<String, dynamic> body([Object? paid = _absent]) => {
+        'id': 'inv1',
+        'status': 'ready_for_review',
+        'created_at': '2026-01-01T00:00:00Z',
+        if (paid != _absent) 'has_payment': paid,
+      };
+      expect(Invoice.fromJson(body(true)).hasPayment, isTrue);
+      expect(Invoice.fromJson(body(false)).hasPayment, isFalse);
+      // A list row states `null` ("not asked"); a missing field the same.
+      expect(Invoice.fromJson(body(null)).hasPayment, isTrue);
+      expect(Invoice.fromJson(body()).hasPayment, isTrue);
+    });
+
     test('approved is still editable outside the money fields', () {
       // The narrower gate is the whole point: AP may keep fixing GL coding /
       // notes on an approved invoice; only money + payee are frozen.

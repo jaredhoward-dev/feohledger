@@ -564,6 +564,7 @@ void main() {
           status: InvoiceStatus.readyForReview,
           createdAt: DateTime(2026, 1, 1),
           financiallyLocked: false,
+          hasPayment: false,
         );
 
     testWidgets('meets tap-target, label and contrast guidelines',

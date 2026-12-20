@@ -676,6 +676,18 @@ class AppLocalizationsJa extends AppLocalizations {
       'この請求書は読み込み後に変更されています。再読み込みし、最新の内容を確認してから承認してください。';
 
   @override
+  String get codedRefusalInvoiceCurrencyHasPayments =>
+      'この請求書には支払いの記録があるため、通貨を変更できません。支払いは請求書の現在の通貨で支払われた金額を記録しています。';
+
+  @override
+  String get codedRefusalInvoiceAmountsHavePayments =>
+      'この請求書には支払いの記録があるため、金額と明細行を変更できません。支払いはこの請求書に対して支払われた内容を記録しています。クレジットメモまたは新しい請求書で訂正してください。';
+
+  @override
+  String get codedRefusalInvoicePayeeHasPayments =>
+      'この請求書には支払いの記録があるため、仕入先、送金先住所、支払方法を変更できません。支払いは誰に支払われたかを記録しています。別の支払先には新しい請求書が必要です。';
+
+  @override
   String get codedRefusalApprovalLevelReuse =>
       'このチェーンの前のレベルをすでに承認しています。別の承認者が必要です。';
 
@@ -1071,6 +1083,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get invoiceEditLockedHelper => '承認後は変更不可';
+
+  @override
+  String get invoiceEditPaidNotice =>
+      'この請求書には支払いの記録があるため、仕入先と金額は変更できません。勘定科目と説明は引き続き変更できます。';
+
+  @override
+  String get invoiceEditPaidHelper => '変更不可：支払記録あり';
 
   @override
   String invoiceEditDueDateHint(String value) {

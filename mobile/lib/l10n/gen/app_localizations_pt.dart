@@ -722,6 +722,18 @@ class AppLocalizationsPt extends AppLocalizations {
       'Esta fatura foi alterada depois de a ter carregado. Recarregue-a e reveja a versão atual antes de a aprovar.';
 
   @override
+  String get codedRefusalInvoiceCurrencyHasPayments =>
+      'Esta fatura tem um pagamento registado, pelo que a sua moeda não pode ser alterada: o pagamento regista o que foi pago na moeda atual da fatura.';
+
+  @override
+  String get codedRefusalInvoiceAmountsHavePayments =>
+      'Esta fatura tem um pagamento registado, pelo que os seus valores e linhas não podem ser alterados: o pagamento regista o que foi pago por ela. Corrija-a com uma nota de crédito ou uma nova fatura.';
+
+  @override
+  String get codedRefusalInvoicePayeeHasPayments =>
+      'Esta fatura tem um pagamento registado, pelo que o seu fornecedor, endereço de pagamento e forma de pagamento não podem ser alterados: o pagamento regista quem foi pago. Um beneficiário diferente exige uma nova fatura.';
+
+  @override
   String get codedRefusalApprovalLevelReuse =>
       'Você já aprovou um nível anterior desta cadeia; é necessário um aprovador diferente.';
 
@@ -1183,6 +1195,13 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get invoiceEditLockedHelper => 'Bloqueado após a aprovação';
+
+  @override
+  String get invoiceEditPaidNotice =>
+      'Esta fatura tem um pagamento registado, pelo que o fornecedor e o valor estão bloqueados. A conta contabilística e a descrição ainda podem ser alteradas.';
+
+  @override
+  String get invoiceEditPaidHelper => 'Bloqueado: há um pagamento registado';
 
   @override
   String invoiceEditDueDateHint(String value) {
@@ -6694,6 +6713,18 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
       'Esta fatura foi alterada depois que você a carregou. Recarregue-a e revise a versão atual antes de aprová-la.';
 
   @override
+  String get codedRefusalInvoiceCurrencyHasPayments =>
+      'Esta fatura tem um pagamento registrado, portanto sua moeda não pode ser alterada: o pagamento registra o que foi pago na moeda atual da fatura.';
+
+  @override
+  String get codedRefusalInvoiceAmountsHavePayments =>
+      'Esta fatura tem um pagamento registrado, portanto seus valores e itens de linha não podem ser alterados: o pagamento registra o que foi pago por ela. Corrija-a com uma nota de crédito ou uma nova fatura.';
+
+  @override
+  String get codedRefusalInvoicePayeeHasPayments =>
+      'Esta fatura tem um pagamento registrado, portanto seu fornecedor, endereço de remessa e forma de pagamento não podem ser alterados: o pagamento registra quem foi pago. Um beneficiário diferente exige uma nova fatura.';
+
+  @override
   String get codedRefusalApprovalLevelReuse =>
       'Você já aprovou um nível anterior desta cadeia; é necessário um aprovador diferente.';
 
@@ -7155,6 +7186,13 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get invoiceEditLockedHelper => 'Bloqueado após a aprovação';
+
+  @override
+  String get invoiceEditPaidNotice =>
+      'Esta fatura tem um pagamento registrado, por isso o fornecedor e o valor estão bloqueados. A conta contábil e a descrição ainda podem ser alteradas.';
+
+  @override
+  String get invoiceEditPaidHelper => 'Bloqueado: há um pagamento registrado';
 
   @override
   String invoiceEditDueDateHint(String value) {

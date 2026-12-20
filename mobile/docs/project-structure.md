@@ -27,7 +27,7 @@ mobile/
 │   │   ├── inspection.dart      # Inspection + InspectionResult enum (pass/fail/partial + unknown for a free-form/QMS value) + InspectionDraft (quantities sent as raw strings) + quantityToDisplay
 │   │   ├── audit_entry.dart     # AuditEntry + AuditFieldChange (invoice activity timeline; details.changes diff)
 │   │   ├── contract.dart        # Contract + ContractStatus enum (draft/active/expired/terminated/cancelled; isActionable gate on the lifecycle buttons)
-│   │   ├── invoice.dart         # Invoice, InvoiceStatus enum (12 states); isEditable mirrors backend IMMUTABLE_STATUSES; `Invoice.financiallyLocked` is the server's `financially_locked` verdict (missing = locked; decisions §370) + kFinancialInvoiceFields / stripFinancialFields
+│   │   ├── invoice.dart         # Invoice, InvoiceStatus enum (12 states); isEditable mirrors backend IMMUTABLE_STATUSES; `Invoice.financiallyLocked` is the server's `financially_locked` verdict (missing = locked; decisions §370) + kFinancialInvoiceFields / stripFinancialFields; `Invoice.hasPayment` is `GET /{id}`'s `has_payment` (missing = frozen; decisions §857, §863) + kPaidInvoiceFields / stripPaidFields
 │   │   ├── mfa_challenge.dart    # MFAChallenge (login MFA-challenge response) — challengeToken + offered methods (totp/email) + mustEnroll
 │   │   ├── exception.dart       # ApException, ApExceptionStatus + ApExceptionSeverity enums
 │   │   ├── invoice_counts.dart  # InvoiceCounts — `GET /api/invoices/counts`: `total` and `totals` (per-currency face money, exact decimal strings; `null` from a backend without it) from one statement

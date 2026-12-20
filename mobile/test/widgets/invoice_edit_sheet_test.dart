@@ -20,6 +20,7 @@ import 'package:feohledger_mobile/widgets/invoice_edit_sheet.dart';
 Invoice _invoice(
   InvoiceStatus status, {
   required bool locked,
+  bool paid = false,
   String currency = 'USD',
   double amount = 1500,
 }) =>
@@ -35,6 +36,7 @@ Invoice _invoice(
       glAccount: '6000',
       createdAt: DateTime(2026, 1, 1),
       financiallyLocked: locked,
+      hasPayment: paid,
     );
 
 final _recallAllowed = ActionVerdict.fromVerdicts(
@@ -196,6 +198,89 @@ void main() {
         'amount': '1600.50',
         'description': 'Updated description',
       });
+    });
+  });
+
+  // Backend decisions §857, §863: an invoice with a payment row keeps its
+  // vendor and amount even back in review after a recalled approval; GL
+  // coding and the description stay editable.
+  group('invoice with a payment on record', () {
+    testWidgets('freezes the vendor and amount with a reason, the rest open',
+        (tester) async {
+      await _openSheet(
+        tester,
+        _invoice(InvoiceStatus.readyForReview, locked: false, paid: true),
+      );
+
+      expect(_fieldFor(tester, 'Amount').readOnly, isTrue);
+      expect(_fieldFor(tester, 'Vendor').readOnly, isTrue);
+      expect(_fieldFor(tester, 'Invoice #').readOnly, isFalse);
+      expect(_fieldFor(tester, 'GL Account').readOnly, isFalse);
+      expect(_fieldFor(tester, 'Description').readOnly, isFalse);
+      expect(find.text('Frozen: a payment is on record'), findsNWidgets(2));
+      expect(find.text('Frozen after approval'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('invoice-edit-paid-notice')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('invoice-edit-locked-notice')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a GL and description edit saves without the frozen fields',
+        (tester) async {
+      final result = await _openSheet(
+        tester,
+        _invoice(InvoiceStatus.readyForReview, locked: false, paid: true),
+      );
+
+      await _enterInto(tester, 'GL Account', '6100');
+      await _enterInto(tester, 'Description', 'Re-coded');
+      await _tapButton(tester, 'Save');
+
+      expect(result(), {'gl_account': '6100', 'description': 'Re-coded'});
+    });
+
+    testWidgets('the approval lock speaks for itself when both hold',
+        (tester) async {
+      await _openSheet(
+        tester,
+        _invoice(InvoiceStatus.approved, locked: true, paid: true),
+      );
+
+      expect(
+        find.byKey(const ValueKey('invoice-edit-locked-notice')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('invoice-edit-paid-notice')),
+        findsNothing,
+      );
+    });
+
+    test('stripPaidFields keeps the invoice number, PO, GL and description',
+        () {
+      expect(
+        stripPaidFields({
+          'vendor': 'Other',
+          'amount': '1.00',
+          'currency': 'EUR',
+          'payment_method': 'wire',
+          'remit_to_address': 'x',
+          'invoice_number': 'INV-2',
+          'po_number': 'PO-2',
+          'gl_account': '6100',
+          'description': 'd',
+        }),
+        {
+          'invoice_number': 'INV-2',
+          'po_number': 'PO-2',
+          'gl_account': '6100',
+          'description': 'd',
+        },
+      );
     });
   });
 
