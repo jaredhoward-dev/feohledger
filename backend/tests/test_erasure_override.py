@@ -290,3 +290,116 @@ async def test_two_overrides_of_one_deferral_make_one_erasure(realdb, pat, admin
         if a.details.get("override_of") == str(deferred.id)
     ]
     assert len(erasures) == 1
+
+
+# --- The admin's delete past open records (decisions §864) -----------------
+#
+# The same rule as the erasure override, read by the same function: the
+# delete proceeds past a record that only rests on P's id, and is refused by
+# work waiting on P or a run of P's that can still move money.
+
+
+async def _delete_override(realdb, user_id, *, role="admin", step_up=True, reason=REASON):
+    body: dict = {"reason": reason}
+    if step_up:
+        body["step_up"] = {"code": pyotp.TOTP(SECRET).now()}
+    async with realdb.client(key="a", role=role) as c:
+        return await c.post(f"/api/admin/users/{user_id}/delete-override", json=body)
+
+
+async def _exists(realdb, user_id) -> bool:
+    async with realdb.control_sessionmaker()() as s:
+        return await s.get(User, user_id) is not None
+
+
+async def test_the_delete_override_deletes_audits_and_keeps_the_money_trail(
+    realdb, pat, admin_with_totp
+):
+    invoice_id = await _invoice(realdb, uploaded_by_id=pat["user_id"])
+    async with realdb.client(key="a", role="admin") as c:
+        plain = await c.delete(f"/api/admin/users/{pat['user_id']}")
+    assert plain.status_code == 409, plain.text
+    assert plain.json()["detail"]["code"] == "user_delete_open_records"
+
+    r = await _delete_override(realdb, pat["user_id"])
+
+    assert r.status_code == 204, r.text
+    assert not await _exists(realdb, pat["user_id"])
+    async with realdb.sessionmaker("a")() as s:
+        # The open invoice keeps the id: its segregation set still names it.
+        assert (await s.get(Invoice, invoice_id)).uploaded_by_id == pat["user_id"]
+    (row,) = await _audit(realdb, "user.delete_override", entity_id=pat["user_id"])
+    assert row.actor_id == realdb.info("a").users["admin"]
+    assert row.details == {"reason": REASON, "held_by": {"open_invoices": 1}, "step_up": "totp"}
+    assert len(await _audit(realdb, "user.deleted", entity_id=pat["user_id"])) == 1
+
+
+async def test_a_delete_override_needs_an_admin_a_second_factor_and_a_reason(
+    realdb, pat, admin_with_totp
+):
+    await _invoice(realdb, uploaded_by_id=pat["user_id"])
+
+    manager = await _delete_override(realdb, pat["user_id"], role="ap_manager")
+    no_factor = await _delete_override(realdb, pat["user_id"], step_up=False)
+    padded = await _delete_override(realdb, pat["user_id"], reason="  too short  ")
+
+    assert manager.status_code == 403, manager.text
+    assert no_factor.status_code == 403, no_factor.text
+    assert no_factor.json()["detail"]["code"] == "sensitive_step_up_required"
+    assert padded.status_code == 422, padded.text
+    assert await _exists(realdb, pat["user_id"])
+    assert await _audit(realdb, "user.delete_override", entity_id=pat["user_id"]) == []
+
+
+@pytest.mark.parametrize(
+    ("make", "blocker"),
+    [(_assigned, "open_approvals"), (_live_run, "live_payment_runs")],
+)
+async def test_what_refuses_the_erasure_override_refuses_the_delete_override(
+    realdb, pat, admin_with_totp, make, blocker
+):
+    await make(realdb, pat["user_id"])
+
+    r = await _delete_override(realdb, pat["user_id"])
+
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "user_delete_override_blocked"
+    assert detail["params"]["blockers"] == {blocker: 1}
+    assert await _exists(realdb, pat["user_id"])
+    assert await _audit(realdb, "user.delete_override", entity_id=pat["user_id"]) == []
+
+
+async def test_a_stopped_run_does_not_refuse_the_delete_override(realdb, pat, admin_with_totp):
+    run_id = await _run_with(realdb, pat["user_id"], "failed", ["failed"])
+
+    r = await _delete_override(realdb, pat["user_id"])
+
+    assert r.status_code == 204, r.text
+    async with realdb.sessionmaker("a")() as s:
+        assert (await s.get(PaymentRun, run_id)).initiated_by == pat["user_id"]
+    (row,) = await _audit(realdb, "user.delete_override", entity_id=pat["user_id"])
+    assert row.details["held_by"] == {"open_payment_runs": 1}
+
+
+async def test_a_delete_racing_the_override_removes_the_person_once(
+    realdb, pat, admin_with_totp
+):
+    # Two overrides cannot race here: the second reuses the first's TOTP code
+    # and its step-up is refused before any lock. A plain delete racing the
+    # override takes the same account row lock: whichever waits re-reads the
+    # member under it, so it finds them gone (404) or, going first, is
+    # refused by the open records (409). One delete, one override row.
+    await _invoice(realdb, uploaded_by_id=pat["user_id"])
+
+    async def plain():
+        async with realdb.client(key="a", role="admin") as c:
+            return await c.delete(f"/api/admin/users/{pat['user_id']}")
+
+    override, deleted = await asyncio.gather(_delete_override(realdb, pat["user_id"]), plain())
+
+    assert override.status_code == 204, override.text
+    assert deleted.status_code in (404, 409), deleted.text
+    assert not await _exists(realdb, pat["user_id"])
+    assert len(await _audit(realdb, "user.deleted", entity_id=pat["user_id"])) == 1
+    assert len(await _audit(realdb, "user.delete_override", entity_id=pat["user_id"])) == 1

@@ -344,6 +344,8 @@ class WebAuthnAuthFinishRequest(BaseModel):
 STEP_UP_OPERATION_DSAR_UNMASKED = "dsar_unmasked_export"
 # An admin proceeding with an erasure deferred by open records (decisions §859).
 STEP_UP_OPERATION_ERASURE_OVERRIDE = "erasure_override"
+# An admin deleting a member past open records (decisions §864).
+STEP_UP_OPERATION_USER_DELETE_OVERRIDE = "user_delete_override"
 STEP_UP_OPERATION_WORKSPACE_CLOSE = "workspace_close"
 STEP_UP_OPERATION_SCIM_TOKEN_MINT = "scim_token_mint"
 STEP_UP_OPERATION_ADMIN_ROLE_GRANT = "admin_role_grant"
@@ -391,6 +393,7 @@ STEP_UP_OPERATIONS = (
     "passkey_delete",
     STEP_UP_OPERATION_DSAR_UNMASKED,
     STEP_UP_OPERATION_ERASURE_OVERRIDE,
+    STEP_UP_OPERATION_USER_DELETE_OVERRIDE,
     STEP_UP_OPERATION_WORKSPACE_CLOSE,
     STEP_UP_OPERATION_SCIM_TOKEN_MINT,
     STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
@@ -425,6 +428,7 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
     {
         STEP_UP_OPERATION_DSAR_UNMASKED,
         STEP_UP_OPERATION_ERASURE_OVERRIDE,
+        STEP_UP_OPERATION_USER_DELETE_OVERRIDE,
         STEP_UP_OPERATION_WORKSPACE_CLOSE,
         STEP_UP_OPERATION_SCIM_TOKEN_MINT,
         STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
@@ -471,7 +475,8 @@ class WebAuthnStepUpStartRequest(BaseModel):
         ...,
         pattern=(
             "^(totp_enroll|totp_disable|passkey_register|passkey_delete"
-            "|dsar_unmasked_export|erasure_override|workspace_close|scim_token_mint"
+            "|dsar_unmasked_export|erasure_override|user_delete_override"
+            "|workspace_close|scim_token_mint"
             "|admin_role_grant|sso_settings_update|provider_credentials_update"
             "|api_key_create|role_permissions_update|partner_access_grant"
             "|partner_child_provision|workspace_owner_transfer"

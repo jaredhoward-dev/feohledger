@@ -1621,6 +1621,12 @@ async def test_a_workspace_whose_open_records_name_you_cannot_be_left(realdb, se
             assert resp.status_code == 409, resp.text
             assert resp.json()["detail"]["code"] == "membership_leave_open_records"
             assert resp.json()["detail"]["params"] == {"holds": {"open_invoices": 1}}
+            # No self-override: the person is implicated in those records, so
+            # the refusal points them to an admin, who can remove them with a
+            # recorded reason (decisions §864).
+            assert "remove you from the workspace with a recorded reason" in (
+                resp.json()["detail"]["message"]
+            )
         async with realdb.control_sessionmaker()() as s:
             still = (
                 await s.execute(

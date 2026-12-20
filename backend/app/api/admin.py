@@ -36,6 +36,7 @@ from app.api.refusals import (
     coded_refusal,
     role_in_use_detail,
     user_delete_open_records_detail,
+    user_delete_override_blocked_detail,
 )
 from app.api.set_password_links import (
     expiry_sentence,
@@ -62,11 +63,13 @@ from app.schemas.admin import (
     RoleResponse,
     UpdateRoleRequest,
     UpdateUserRequest,
+    UserDeleteOverrideRequest,
 )
 from app.schemas.auth import (
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
     STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
     STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
+    STEP_UP_OPERATION_USER_DELETE_OVERRIDE,
     STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
     MFAStepUpRequest,
 )
@@ -2411,6 +2414,63 @@ async def delete_user(
     current_user: User = Depends(require_permission(PERM_USER_MANAGE)),
     org_id: uuid.UUID = Depends(get_org_id),
 ):
+    await _delete_one_user(db, user_id, current_user=current_user, org_id=org_id)
+
+
+@router.post("/users/{user_id}/delete-override", status_code=status.HTTP_204_NO_CONTENT)
+async def override_user_delete(
+    user_id: uuid.UUID,
+    body: UserDeleteOverrideRequest,
+    db: AsyncSession = Depends(get_control_db),
+    current_user: User = Depends(require_roles(ROLE_ADMIN)),
+    org_id: uuid.UUID = Depends(get_org_id),
+    host: Annotated[str | None, Header()] = None,
+):
+    """Delete a member past the open records that refuse a plain delete
+    (``user_delete_open_records``), decisions §864.
+
+    Admin only, the erasure override's gate (§859), and behind a
+    second-factor step-up (``user_delete_override``). Refused (409
+    ``user_delete_override_blocked``, ``params.blockers``) by exactly what
+    refuses that override, read by the same function
+    (``privacy_erasure.override_blockers_holding``): work still waiting on
+    the person, or a payment run they created that can still move money.
+    Work the plain delete counts as in flight (an invoice assigned to them,
+    an approval step, a workflow naming them) refuses it too, with the plain
+    delete's reassign message. Every other open record keeps the person's
+    id. Writes a ``user.delete_override`` audit row with the reason, the
+    counts outstanding (``held_by``) and the proof, beside ``user.deleted``.
+    With nothing open it is the plain delete, and no override row is written.
+    """
+    # The step-up before anything is locked or written: a passkey proof
+    # commits the control-plane session (decisions §678).
+    step_up_proof = await require_sensitive_step_up(
+        current_user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_USER_DELETE_OVERRIDE,
+        host=host,
+    )
+    await _delete_one_user(
+        db,
+        user_id,
+        current_user=current_user,
+        org_id=org_id,
+        override={"reason": body.reason, "step_up": step_up_proof},
+    )
+
+
+async def _delete_one_user(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    current_user: User,
+    org_id: uuid.UUID,
+    override: dict | None = None,
+) -> None:
+    """The single-member delete, plain or as an admin's override of open
+    records (``override``: the reason and the step-up proof, decisions
+    §864)."""
     # Deletes the person from THIS workspace. A sole member's account goes
     # with it (by cascade, its membership and grants). An account other
     # workspaces share keeps existing: only its membership here is deleted,
@@ -2443,6 +2503,11 @@ async def delete_user(
     # workspaces removing the same person at once (or an acceptance adding a
     # membership) serialize: the second sees what the first left.
     await _lock_account(db, target.id)
+    # Re-read under the lock: a delete that held it first (a second override
+    # of the same person, decisions §864) has removed them, and this one
+    # answers 404 rather than acting on the row it read before waiting.
+    if await load_listed_member(db, user_id, org_id, active_only=False) is None:
+        raise HTTPException(status_code=404, detail="User not found")
     shared = await membership_count_any_state(db, target.id) > 1
 
     # Pre-flight safety: refuse if the user is referenced by anything that
@@ -2453,7 +2518,19 @@ async def delete_user(
     # what does apply (transfer ownership; make someone else an admin) first.
     org_q = await db.execute(select(Organization).where(Organization.id == org_id))
     org = org_q.scalar_one()
-    conflict = await _user_reference_counts(org.db_name, user_id)
+    blockers: dict[str, int] = {}
+    if override is None:
+        conflict = await _user_reference_counts(org.db_name, user_id)
+    else:
+        # The override's rule is the erasure override's, read by the same
+        # function (decisions §859, §864); the holds it reads are the ones
+        # the plain delete would have refused on. The account row lock above
+        # serializes two overrides of the same person: the second finds them
+        # gone (404).
+        from app.services.privacy_erasure import override_blockers_holding
+
+        holds, blockers = await override_blockers_holding(db, org_id, user_id)
+        conflict = await _user_reference_counts(org.db_name, user_id, open_records=holds)
 
     await _guard_owner(
         db,
@@ -2476,8 +2553,16 @@ async def delete_user(
         new_is_active=False,
         new_role_names=[],
     )
-    if conflict.blocks():
+    if override is not None and blockers:
+        raise HTTPException(status_code=409, detail=user_delete_override_blocked_detail(blockers))
+    in_flight = conflict.model_copy(update={"open_records": {}})
+    if override is not None and in_flight.blocks():
+        # Work the plain delete counts as in flight is never overridden: the
+        # admin reassigns it, as the plain delete's message says.
+        raise HTTPException(status_code=409, detail=in_flight.detail())
+    if override is None and conflict.blocks():
         raise HTTPException(status_code=409, detail=conflict.detail())
+    held_by = conflict.open_records if override is not None else {}
 
     details = user_deleted_details(
         email=target.email, role_names=role_names, was_active=_member_active(target)
@@ -2507,6 +2592,21 @@ async def delete_user(
             entity_id=user_id,
             details=details,
         )
+        if held_by:
+            # The override's own row (decisions §864): why the workspace
+            # proceeded, what was still open, and the proof. Written in the
+            # delete's transaction, so a delete never lands without it.
+            await record_auth_audit_or_raise(
+                organization_id=org_id,
+                actor_id=current_user.id,
+                action="user.delete_override",
+                entity_id=user_id,
+                details={
+                    "reason": override["reason"],
+                    "held_by": dict(held_by),
+                    "step_up": override["step_up"],
+                },
+            )
     except Exception:
         await db.rollback()
         raise HTTPException(

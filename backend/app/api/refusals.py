@@ -773,9 +773,10 @@ USER_DELETE_OPEN_RECORDS_MESSAGE = (
 MEMBERSHIP_LEAVE_OPEN_RECORDS = "membership_leave_open_records"
 MEMBERSHIP_LEAVE_OPEN_RECORDS_MESSAGE = (
     "You can't leave this workspace yet: open records here still name you (unpaid "
-    "invoices, approvals, payment runs or reviews waiting for a second person). An "
-    "admin can deactivate you now, which ends your access; leave once those records "
-    "are settled."
+    "invoices, approvals, payment runs or reviews waiting for a second person), and you "
+    "can't set aside a hold on your own records. Ask an admin: they can deactivate you "
+    "now, which ends your access, or remove you from the workspace with a recorded "
+    "reason. Otherwise leave once those records are settled."
 )
 
 
@@ -809,6 +810,26 @@ def erasure_override_blocked_detail(blockers: dict[str, int]) -> dict:
     """The 409 detail of an override refused by records it may not pass."""
     return coded_refusal(
         ERASURE_OVERRIDE_BLOCKED, ERASURE_OVERRIDE_BLOCKED_MESSAGE, blockers=dict(blockers)
+    )
+
+
+#: `POST /api/admin/users/{id}/delete-override`: an admin's delete past open
+#: records met records it may not proceed past, the same rule as the erasure
+#: override (`segregation_holds.override_blockers`, decisions §864).
+#: `params.blockers` is `{kind: count}`.
+USER_DELETE_OVERRIDE_BLOCKED = "user_delete_override_blocked"
+USER_DELETE_OVERRIDE_BLOCKED_MESSAGE = (
+    "This person can't be deleted past their open records yet: work still waits on them "
+    "(an invoice assigned to them, an approval step, a workflow that names them) or a "
+    "payment run they created can still move money. Reassign that work and finish or "
+    "cancel the run, then try again."
+)
+
+
+def user_delete_override_blocked_detail(blockers: dict[str, int]) -> dict:
+    """The 409 detail of a delete override refused by records it may not pass."""
+    return coded_refusal(
+        USER_DELETE_OVERRIDE_BLOCKED, USER_DELETE_OVERRIDE_BLOCKED_MESSAGE, blockers=dict(blockers)
     )
 
 
