@@ -5077,6 +5077,7 @@ export const messages = {
 	'invoices.modal.file.upload': 'Téléverser un fichier',
 	'invoices.modal.fileLoadError': 'Échec du chargement du fichier. Essayez de rafraîchir.',
 	'invoices.modal.financialsLocked.recall': "Le montant, le bénéficiaire, le numéro de facture, le numéro de commande, le mode de paiement et les lignes ne peuvent plus être modifiés une fois la facture approuvée : c’est ce qui a été approuvé et ce qui sera payé. Pour les corriger, retirez l’approbation : la facture repasse en examen.",
+	'invoices.modal.paidFrozen': "Un paiement est enregistré pour cette facture : ses montants, les montants des lignes, la devise, le fournisseur et le mode de paiement ne peuvent pas être modifiés. L’imputation comptable, les notes et les descriptions restent modifiables. Corrigez un montant par un avoir ou une nouvelle facture.",
 	'invoices.modal.verdictsLoadError': "Impossible de vérifier les actions que vous pouvez effectuer sur cette facture : ses informations, le fichier et les actions du workflow restent verrouillés.",
 	'invoices.modal.fullscreen': 'Plein écran',
 	'invoices.modal.header': 'Modifier la facture — {number}',
