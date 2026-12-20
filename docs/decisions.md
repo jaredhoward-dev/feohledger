@@ -47659,6 +47659,16 @@ act.
    `utils/overrideReason.ts` deciding when the reason is ready and when the
    action is offered.
 
+**The dialogs' warning, corrected.** The reason dialog, this one and
+§859's, first said the open records keep the person's id "so nobody added
+later under the same address can approve them". That is backwards:
+segregation compares ids, and an address added again is a new account in
+none of those sets, so the records do not stop it approving or paying the
+old account's work (`docs/known-issues.md`, keep the id on re-add). Both
+dialogs now say that, in all six locales; it is the risk the reason is
+written to accept. `frontend/src/lib/utils/overrideReason.test.ts` pins the
+English text.
+
 **Rejected.**
 - An `override` body on `DELETE /api/admin/users/{id}`: a body on `DELETE` is
   dropped by some clients and proxies, and the override is a different act
@@ -47674,10 +47684,15 @@ act.
 **Where it is pinned.** `backend/tests/test_erasure_override.py`: the delete
 override deletes, keeps the open invoice's uploader id and writes
 `user.delete_override` with the reason, `held_by` and the proof beside
-`user.deleted`; a non-admin, a missing factor and a padded reason are
-refused with nothing written; an assigned invoice and a live run refuse it
+`user.deleted`; a non-admin (an `ap_manager`, and a custom role holding
+`user.manage`, which still reaches the plain delete's open-records `409`), a
+missing factor and a padded reason are refused with nothing written; an assigned invoice and a live run refuse it
 with `user_delete_override_blocked` exactly as they refuse the erasure
-override; a stopped run does not; two concurrent overrides make one delete.
+override; a stopped run does not; a plain delete racing the override removes
+the person once (one `user.deleted`, one `user.delete_override`; the plain
+delete answers 404 after the override or 409 before it). Two concurrent
+overrides cannot be raced in a test: the second reuses the first's TOTP code
+and is refused at the step-up, before any lock.
 `backend/tests/test_erasure_open_records.py`: the leave refusal points the
 person to an admin. `frontend/src/lib/utils/overrideReason.test.ts` and
 `frontend/src/lib/api/codedRefusals.test.ts`: the reason rule, who is offered
