@@ -577,7 +577,8 @@ async def test_delegates_are_looked_up_only_for_an_any_level_a_refusal_reaches()
     lookup = AsyncMock(return_value={APPROVER_B: DELEGATE_D})
     org = uuid.uuid4()
     with patch("app.services.approval_chain.active_delegates", lookup):
-        # `all` mode: no delegate substitution on the approval path.
+        # `all` mode: a delegate fills only a seat its delegator could sign, so a
+        # refused seat stays refused and nothing is looked up (decisions §858).
         assert await chain_conflict_delegates([_level()], {UPLOADER}, organization_id=org) == {}
         # Nobody refused on the level: nothing a delegate could change.
         assert (

@@ -816,7 +816,7 @@ async def review_refusals(
     from app.api.deps import holds_any_permission
     from app.api.permissions import PERM_INVOICE_APPROVE
     from app.api.refusals import refusal_of, role_not_permitted
-    from app.services.approval_chain import advance_approval_chain
+    from app.services.approval_chain import advance_approval_chain, delegated_seat
 
     if not holds_any_permission(actor, {PERM_INVOICE_APPROVE}):
         return {"approve": role_not_permitted(), "reject": role_not_permitted()}
@@ -861,7 +861,17 @@ async def review_refusals(
                 org_settings=org_settings,
                 approvers=approvers,
             )
-            advance_approval_chain(scratch, actor.id)
+            seat = await delegated_seat(
+                db,
+                scratch,
+                invoice,
+                actor.id,
+                approval_config,
+                receipt_recorder_ids=receipt_recorders,
+                inspection_recorder_ids=inspection_recorders,
+                approvers=approvers,
+            )
+            advance_approval_chain(scratch, actor.id, on_behalf_of=seat)
     except HTTPException as exc:
         return {"approve": refusal_of(exc, fallback_code="approval_refused"), "reject": None}
     return {"approve": None, "reject": None}
@@ -1066,7 +1076,7 @@ async def approve_invoice(
     the invoice at another PO. ``sole_user`` is the batch's one
     ``approval_chain.SoleUserLookup`` for the same reason.
     """
-    from app.services.approval_chain import advance_approval_chain
+    from app.services.approval_chain import advance_approval_chain, delegated_seat
     from app.services.invoice_warnings import reraise_holds_cleared_by_an_approver
 
     # Read the approval config: the invoice's frozen snapshot, falling back —
@@ -1223,6 +1233,7 @@ async def approve_invoice(
 
     # Multi-level chain: check if this approval satisfies the current level
     # or if more levels remain.
+    on_behalf_of: str | None = None
     if approval_config.get("approver_strategy") == "chain" and instance:
         # Lock the workflow instance row to prevent concurrent approval races
         from app.models.workflow import WorkflowInstance
@@ -1257,9 +1268,20 @@ async def approve_invoice(
             instance, invoice, actor_id, approval_config, org_settings=org_settings
         )
 
+        # An out-of-office delegate's signature fills the delegator's seat on
+        # an `all` level (decisions §858); `delegated_seat` holds the rules.
+        on_behalf_of = await delegated_seat(
+            db,
+            instance,
+            invoice,
+            actor_id,
+            approval_config,
+            receipt_recorder_ids=None if corrections else receipt_recorders,
+            inspection_recorder_ids=None if corrections else inspection_recorders,
+        )
         # Records the approval; refuses an approver who already signed another
         # level (`approval_level_reuse`).
-        chain_complete = advance_approval_chain(instance, actor_id)
+        chain_complete = advance_approval_chain(instance, actor_id, on_behalf_of=on_behalf_of)
         # The level approver is now an approver of the invoice: a receipt or
         # inspection hold they cleared before signing is raised again
         # (decisions §422).
@@ -1299,6 +1321,7 @@ async def approve_invoice(
                 details={
                     "decision": "approved",
                     "level": approved_level,
+                    **({"on_behalf_of": on_behalf_of} if on_behalf_of else {}),
                     **({"changes": field_diff} if field_diff else {}),
                 },
             )
@@ -1348,6 +1371,8 @@ async def approve_invoice(
     await db.flush()
     signed_at = datetime.now(UTC)
     audit_details: dict = {}
+    if on_behalf_of:
+        audit_details["on_behalf_of"] = on_behalf_of
     if field_diff:
         audit_details["changes"] = field_diff
     signature = build_signature_detail(

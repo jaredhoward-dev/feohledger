@@ -3739,10 +3739,18 @@ A delegate who holds no `invoice.approve` (an ap_clerk) is refused
 (decisions §511): an invoice routed to them would sit with someone who can
 never act on it.
 
-**A delegation does not reach `parallel_mode: "all"` chain levels.** The
-delegate's approval is recorded under the delegate's own id and never satisfies
-the delegator's slot, so an `all` level still waits for the delegator
-(`docs/known-issues.md`; the operator decision is in `docs/followups.md`).
+**On a `parallel_mode: "all"` chain level the delegate fills the delegator's
+seat** (decisions §858). The approval is recorded under the delegate's own id
+with the delegator's beside it (`on_behalf_of`, on the chain's approval record
+and on the audit row), only while the delegation is in force in the invoice's
+workspace at the moment of approval. The delegate is judged as themselves —
+their own segregation set, receiving and inspecting, and limits — and one
+person signs once per level: a delegate who holds their own seat fills only
+that one, standing in for two people fills one seat, and a delegator refused on
+the invoice, or whose authority signed another level of the chain, has no seat
+a delegate can fill; a stand-in left with no seat is refused
+(`approval_not_named_approver`). Rules: `backend/docs/workflow-design.md` § Delegation /
+Out-of-Office.
 
 What `POST` refuses, and why (each a coded refusal — `delegation_invalid_id`,
 `delegation_self`, `delegation_until_invalid`, `delegation_until_past`,
