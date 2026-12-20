@@ -116,7 +116,8 @@ class ErasureOverrideRequest(BaseModel):
     """An admin's override of a deferred erasure
     (``POST /api/privacy/requests/{request_id}/override``, decisions §859).
     ``reason`` is why the workspace proceeds while records are still open; it
-    is kept on the audit row and the request history, so it names no one."""
+    is kept on the ``privacy.erasure.override`` audit row and as the note of
+    the completed request in the history, so it names no one."""
 
     reason: str = Field(..., min_length=10, max_length=500)
     step_up: MFAStepUpRequest | None = Field(
