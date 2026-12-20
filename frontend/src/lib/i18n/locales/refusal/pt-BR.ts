@@ -395,6 +395,7 @@ export const messages = {
 	'refusal.invoiceCurrencyRequired': "Uma fatura precisa de uma moeda. Digite o código de três letras, como USD ou EUR; ela nunca é presumida.",
 	'refusal.invoiceCurrencyInvalid': "{value} não é um código de moeda de três letras como USD ou EUR.",
 	'refusal.invoiceCurrencyHasPayments': "Esta fatura tem um pagamento registrado, portanto sua moeda não pode ser alterada: o pagamento registra o que foi pago na moeda atual da fatura.",
+	'refusal.invoiceAmountsHavePayments': "Esta fatura tem um pagamento registrado, portanto seus valores e itens de linha não podem ser alterados: o pagamento registra o que foi pago por ela. Corrija-a com uma nota de crédito ou uma nova fatura.",
 	'refusal.csvCardAmountInvalid': "O valor {value} não é um número, por isso esta linha não foi importada.",
 	'refusal.csvDateMissing': "A coluna date está vazia, por isso esta linha não foi importada.",
 	'refusal.csvDateInvalid': "A data {value} não é uma data que esta importação consiga ler, por isso esta linha não foi importada.",

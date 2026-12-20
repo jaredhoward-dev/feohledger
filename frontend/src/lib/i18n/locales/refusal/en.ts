@@ -393,6 +393,7 @@ export const enRefusal = {
 	'refusal.invoiceCurrencyRequired': "An invoice needs a currency. Enter its three-letter code, such as USD or EUR; it is never assumed.",
 	'refusal.invoiceCurrencyInvalid': "{value} is not a three-letter currency code such as USD or EUR.",
 	'refusal.invoiceCurrencyHasPayments': "This invoice has a payment on record, so its currency cannot be changed: the payment states what was paid in the invoice's current currency.",
+	'refusal.invoiceAmountsHavePayments': "This invoice has a payment on record, so its amounts and line items cannot be changed: the payment states what was paid for it. Correct it with a credit memo or a new invoice.",
 	'refusal.csvCardAmountInvalid': "The amount {value} is not a number, so this row was not imported.",
 	'refusal.csvDateMissing': "The date column is empty, so this row was not imported.",
 	'refusal.csvDateInvalid': "The date {value} is not a date this import can read, so this row was not imported.",
