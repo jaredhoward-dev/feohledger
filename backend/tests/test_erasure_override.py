@@ -382,9 +382,7 @@ async def test_a_stopped_run_does_not_refuse_the_delete_override(realdb, pat, ad
     assert row.details["held_by"] == {"open_payment_runs": 1}
 
 
-async def test_a_delete_racing_the_override_removes_the_person_once(
-    realdb, pat, admin_with_totp
-):
+async def test_a_delete_racing_the_override_removes_the_person_once(realdb, pat, admin_with_totp):
     # Two overrides cannot race here: the second reuses the first's TOTP code
     # and its step-up is refused before any lock. A plain delete racing the
     # override takes the same account row lock: whichever waits re-reads the
