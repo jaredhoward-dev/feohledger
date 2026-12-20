@@ -47250,41 +47250,131 @@ line or adding one, and `POST /approve` with an amount correction are each 409
 echoed amount with a new description, and the same lines re-ordered and
 re-described, still save; without a payment the same money edits save.
 
-## 858. A delegate's approval fills the delegator's seat on an `all`-mode chain level, one signature per person per level (closes the §511 follow-up (c))
+**Review.** A reviewer found three gaps. The line comparison was a multiset of
+figures, so swapping the figures of two lines (or moving one onto a line coded
+to another account) passed as "the same lines"; lines are now compared by
+line number, `(line_number, quantity, unit_price, tax, total)`, a submitted
+line with no number counted at its position as `PUT /line-items` numbers it,
+so re-ordering and re-describing still save and a swap, an added or a removed
+line is refused. Both sides were compared as written, so an echo carrying
+more or fewer places than the column stores could read as a change; each
+figure is now put on the grid its column holds before comparing (`quantity`
+four places, `tax_rate` two, money its currency's grid, three on a row with no
+code, as the flush hook stores it, §846), so `150.0` against `150.00` and a
+JPY `2470.000` against `2470` save. And the source guard only saw money
+attributes on variables named like an invoice; it now flags an assignment to
+any frozen column name (header and line) on any object, a `setattr` naming
+one, and every `update` / `delete` statement on `Invoice` or
+`InvoiceLineItem`, each needing the helper or a written exemption (the other
+models' writers are listed as such). `tests/test_invoice_paid_amount_freeze.py`
+adds the swap, the scale echoes on header and lines, and single-field changes
+of `tax_rate`, `discount_amount`, `shipping_amount`, a line's `tax` and a
+line's `total`, each refused.
 
-**Problem.** A delegate's approval was recorded under the delegate's own id, and a `parallel_mode: "all"` level is satisfied only when every id in `approver_ids` has signed. `check_level_approver` let the active delegate act on the level (§511), but their signature never filled the delegator's seat. On an `any` level that was harmless; on an `all` level the delegation did nothing, and the invoice waited for the person who was away while they believed their approvals were covered (`docs/known-issues.md`).
+**The payee freezes too.** The operator decided on 2026-12-20 that an
+invoice with a payment row in any status, a voided one included, keeps who
+it pays as well as how much. `PATCH /api/invoices/{id}` and an approval's
+corrections that move the linked vendor (`vendor_id`), `remit_to_address` or
+`payment_method` answer 409 `invoice_payee_has_payments` (six locales); a
+different payee is a new invoice. The check, `api/invoices.refuse_payee_change_with_payments`,
+runs after the edit is applied and the vendor re-linked, against
+`payee_of(invoice)` taken before it: only the link says whether a re-typed
+name names another vendor, so a spelling fix that resolves to the same vendor
+saves, and the refusal rolls the request back with whatever the re-link
+wrote. The vendor is compared by id, the address and rail as stored text
+trimmed, with a blank read as none (the blank-to-NULL rule of the PATCH).
+The exception agents that link a vendor already refuse on any invoice ever
+approved (`refuse_payee_change_after_approval`, §379), which every invoice
+with a payment is, and they only fill an empty link. The source guard in
+`tests/test_invoice_paid_amount_freeze.py` now has a payee half: any
+assignment to `vendor_id`, `vendor_name`, `remit_to_address` or
+`payment_method` on any object, a `setattr` naming one or made on an
+invoice, a call to `match_and_link_vendor`, or an UPDATE / DELETE on
+`Invoice` needs the payee helper or a written exemption. Tests: each of the
+three fields refused through `PATCH` and the vendor through `/approve` with a
+voided payment, the stored payee unchanged; an echoed name, an address with
+stray spaces and the same rail save; the same changes save with no payment.
 
-**Decision.** The operator decided it on 2026-12-19: **a delegate's approval fills the delegator's seat on an `all` level.**
+## 858. A delegate's approval fills the delegator's seat on a chain level, and a level counts seats filled, not signers (closes the §511 follow-up (c))
 
-- **Both ids are recorded.** `advance_approval_chain(instance, actor_id, on_behalf_of=...)` appends `{"user_id": <delegate>, "on_behalf_of": <delegator>, "at": ...}`. The signer is never replaced by the delegator. The `invoice.approval_step` audit row (or `invoice.approved`, when the delegate's signature completes the chain) carries the same `on_behalf_of`; its `actor_id` stays the delegate, and so does `Invoice.approved_by_user_id` when they sign last.
-- **The seat is chosen at the moment of approval.** `approval_chain.delegated_seat` reads the delegation through `active_delegates`, so it must be in force now (`delegate_until` in the future), in the invoice's workspace (§727), with a delegate who passes `delegation.is_eligible_delegate`. An expired delegation gives no seat; the approval gate already refuses the would-be delegate as `approval_not_named_approver`.
-- **The delegate is judged as themselves.** The approval path's gates run on the delegate's id exactly as before: `violates_segregation` (uploader ∪ `segregation_actor_ids`), the receiver and inspector rules, the money gates and limits. Standing in confers no privilege.
-- **One person, one signature per level.** That is the safe reading, and the one chosen:
-  - a delegate who holds their **own** seat on the level fills only that seat, never the delegator's beside it. The delegator's seat waits for the delegator, an escalation, or rework;
-  - a delegate who has **already signed** the level fills nothing more. So one delegate standing in for two named approvers fills one seat (the first unsigned one in the level's configured order), not both;
-  - a delegator whose **authority already signed another level** of the chain (personally or through a delegate) has no seat a delegate can fill. The other way round, `advance_approval_chain`'s cross-level rule (`approval_level_reuse`) now reads `signed_seats`, so a delegator whose seat a delegate filled cannot then sign another level themselves.
-- **A refused delegator's seat stays refused.** The delegator chooses their delegate. Letting the delegate fill the seat of someone the approval path would refuse on this invoice (`escalation_ineligible`: an implicated actor, a receipt or inspection recorder) would let that person route their own refused seat to someone of their choosing. That seat stays with an escalation, as §606 keeps it. So `segregation_conflicts` and `chain_conflict_delegates` still look up no delegate for an `all` level: a refused seat cannot be filled by one.
-- **One reading of "signed".** `approval_chain.signed_seats(level)` (each `user_id` plus each `on_behalf_of`) is read by `_level_satisfied` (`all` mode), `apply_escalation` (a seat filled by a delegate is kept, not substituted), `segregation_conflicts`, `review_notifications.awaiting_seats` / `_chain_signers` (a filled seat is not awaited) and the cross-level rule. `approver_ids(invoice, instance)` also counts the delegator as an approver of the invoice, so the receiving and inspecting rules (§389, §401) treat the delegator's later receipt the same way as an approver's. That is the fail-closed direction.
-- **`any` levels are unchanged.** They count distinct signers, and the delegate counts as themselves. `on_behalf_of` is written only for an `all` level. So the cross-level rule sees a delegator's authority only where a delegate filled their `all` seat. A delegate who signs an `any` level counts as themselves, as before §858, and that does not stop the delegator signing another level.
-- **A chain reset keeps whose seat was filled.** `discard_signed_chain` carries `on_behalf_of` into the `invoice.approval_chain_reset` row's discarded signatures.
-- **A stand-in with no seat to fill is refused.** This applies to an actor who is on an `all` level only as someone's delegate and has no seat to fill: a second signature after filling one, a delegator who is refused, or a delegator whose authority signed another level. They get 403 `approval_not_named_approver`, the code the gate already gives a non-named approver, so no new six-locale string is needed. Recording the signature instead would add it to the approval record as a no-op `approved` step. It would also make the delegate an approver of the invoice (§389, §401, §422) and use up their eligibility for every other level, while clearing no seat. A money-path review of the first cut found exactly that behaviour, and it is the reason for this rule.
-- **The verdict matches the door.** `review.review_refusals` runs `delegated_seat` on its scratch copy before `advance_approval_chain`, so the invoice modal's verdict reads the same rule.
+**Problem.** A delegate's approval was recorded under the delegate's own id, and the levels counted signers.
 
-**Rejected.** Documenting that an `all` level means those exact people and having the Out of office panel say so: the operator chose to count the delegate. Recording the delegator's id in place of the signer's: it would put on the record a signature the delegator never gave, and the delegate's own segregation would be checked against the wrong person afterwards. Letting a delegate who holds their own seat fill the delegator's too: one person would count twice toward a two-signature control.
+- **On a `parallel_mode: "all"` level:** the level is satisfied only when every id in `approver_ids` has signed. `check_level_approver` let the active delegate act on the level (§511), but their signature never filled the delegator's seat. The invoice waited for the person who was away, while they believed their approvals were covered (`docs/known-issues.md`).
+- **On a `parallel_mode: "any"` level:** the delegate counted as one more signer. A money-path review found two consequences.
+  - The uploader, refused by segregation, could name their own delegate, who then signed in their place on a one-signature level. In effect the uploader chose their own approver.
+  - A person and their own delegate counted as two signatures toward `required: 2`.
 
-**Where it is pinned.** `backend/tests/test_delegation_all_mode_chain.py` (through `POST /api/invoices/{id}/approve`):
-- the delegate fills the away approver's seat and the level completes when the other signs, with `on_behalf_of` on the chain record and the `invoice.approval_step` row;
-- the delegate signing last puts `on_behalf_of` on the `invoice.approved` row;
-- an expired delegation gives no seat (403 `approval_not_named_approver`);
-- a delegate who entered the invoice is refused (403 `approval_segregation`);
-- one delegate standing in for two fills one seat, and the second signature is refused;
-- a refused delegator's seat (the delegator entered the invoice) is not the delegate's to fill;
-- a delegator who signed an earlier level has no seat on the next for their delegate;
-- a delegate holding their own seat fills only that one.
+**Decision.** The operator decided this on 2026-12-19 for `all` levels and extended it to `any` levels on 2026-12-20. **A delegate's approval fills the delegator's seat on any chain level, and every level counts the seats filled, not the people who signed.**
 
-`backend/tests/test_approval_chain.py`: `on_behalf_of` satisfies an `all` level, and a signature without it does not; a delegator whose seat was filled cannot sign another level; `delegated_seat` skips a refused delegator, refuses a stand-in with no seat left, and looks nothing up for an actor named on the level.
+- **Both ids are recorded.** `advance_approval_chain(instance, actor_id, on_behalf_of=...)` appends `{"user_id": <delegate>, "on_behalf_of": <delegator>, "at": ...}`. The signer is never replaced by the delegator.
+  - The `invoice.approval_step` audit row carries the same `on_behalf_of`, or `invoice.approved` when the delegate's signature completes the chain.
+  - Its `actor_id` stays the delegate, and so does `Invoice.approved_by_user_id` when the delegate signs last.
+  - A chain reset (`discard_signed_chain`) keeps `on_behalf_of` on the signatures it discards.
+- **Seats, not signers.** `approval_chain.filled_seats(level)` gives one seat per approval: the delegator the approval was signed for, or else the signer. `_level_satisfied` counts it in both modes:
+  - `all` needs every named seat filled;
+  - `any` needs `required` of them.
 
-Docs: `backend/docs/workflow-design.md` § Delegation / Out-of-Office, `docs/authentication.md` § Delegation / Out-of-Office, `docs/known-issues.md` (struck). The help centre's Out of office text already says a delegate can approve where a chain level names you, and is now true without exception, so no string changed.
+  A person and their delegate are therefore one signature between them, in either order. The same seat count is what escalation keeps (`apply_escalation` substitutes only unfilled `all` seats) and what the awaited seats leave out (`review_notifications.awaiting_seats`). An unrestricted level (empty `approver_ids`) has no seats to stand in for, so it counts its signers as before.
+- **The seat is chosen at the moment of approval.** `approval_chain.delegated_seat` reads the delegation through `active_delegates`. The delegation must be in force now (`delegate_until` in the future), in the invoice's workspace (§727), with a delegate who passes `delegation.is_eligible_delegate`. With an expired delegation the gate refuses the would-be delegate as `approval_not_named_approver`.
+- **The delegate is judged as themselves.** The approval path's gates run on the delegate's id exactly as before:
+  - `violates_segregation` (uploader ∪ `segregation_actor_ids`);
+  - the receiver and inspector rules;
+  - the money gates and limits.
+
+  Standing in confers no privilege.
+- **One person, one signature per level.** That is the safe reading, and the one chosen.
+  - A delegate who holds their own seat on the level fills only that seat, never the delegator's beside it.
+  - A delegate who has already signed the level fills nothing more. One delegate standing in for two named approvers fills one seat, the first unfilled one in the level's configured order.
+  - A delegator whose seat is already filled has no seat left to fill. This applies whether they signed it themselves or another delegate signed for them.
+  - A delegator whose authority already signed another level of the chain (personally or through a delegate) has no seat a delegate can fill.
+  - The other way round, the cross-level rule (`approval_level_reuse`) reads `approval_chain.signed_seats`: each signer plus the delegator they signed for. So a delegator whose seat was filled on one level cannot then sign another, and neither can the delegate who filled it.
+- **A refused delegator's seat stays refused.** The delegator chooses their delegate. Suppose a delegate could fill the seat of someone the approval path refuses on this invoice (`escalation_ineligible`: an implicated actor, or a receipt or inspection recorder). That person could then route their own refused seat to someone of their choosing. On an `any` level, that is the uploader picking their approver. That seat stays with an escalation, as §606 keeps it.
+- **A stand-in with no seat to fill is refused.** An actor who is on a level only as someone's delegate, and has no seat to fill, is refused 403 `approval_not_named_approver`. That is the code the gate already gives a non-named approver, so no new six-locale string was needed. Recording such a signature instead would put a no-op `approved` step on the approval record and make the delegate an approver of the invoice (§389, §401, §422). It would also use up their eligibility for every other level while clearing no seat. A money-path review of the first cut found that behaviour, which is why this rule exists.
+- **The segregation-conflict report reads no delegation.** A delegate fills only a seat whose holder could fill it themselves: a holder who is not refused and whose authority has not signed another level. So whoever is out of office never changes whether a level can clear. `segregation_conflicts` counts, for `any` levels (§612):
+  - the seats already filled;
+  - every named seat whose holder is neither refused nor spent on another level;
+  - eligible escalation targets.
+
+  `chain_conflict_delegates` and the `delegates=` input are gone, and with them a control-plane lookup on every conflict check.
+- **The verdict matches the door.** `review.review_refusals` runs `delegated_seat` on its scratch copy before `advance_approval_chain`, so the invoice modal's approve verdict reads the same rule. The web app's chain-progress helpers (`frontend/src/lib/types/workflowInstance.ts` `filledSeats`, read by `ApprovalChainProgress`) count the same seats.
+
+**Rejected.**
+- *Documenting that an `all` level means those exact people, and having the Out of office panel say so.* The operator chose to count the delegate.
+- *Recording the delegator's id in place of the signer's.* It would put on the record a signature the delegator never gave, and afterwards check the delegate's own segregation against the wrong person.
+- *Letting a delegate who holds their own seat fill the delegator's too.* One person would count twice toward a two-signature control.
+- *Leaving `any` levels counting distinct signers, with the delegate as themselves (the 2026-12-19 cut).* It left both review findings standing: the uploader's chosen stand-in, and a person plus their delegate counting twice.
+
+**Where it is pinned.**
+
+`backend/tests/test_delegation_all_mode_chain.py`, through `POST /api/invoices/{id}/approve`:
+- `all` levels:
+  - the delegate fills the away approver's seat, and the level completes when the other signs, with `on_behalf_of` on the chain record and on the `invoice.approval_step` row;
+  - when the delegate signs last, `on_behalf_of` is on the `invoice.approved` row;
+  - an expired delegation gives no seat;
+  - a delegate who entered the invoice is refused (`approval_segregation`);
+  - one delegate standing in for two fills one seat, and the second signature is refused;
+  - a delegate holding their own seat fills only that one;
+  - a refused delegator's seat is not the delegate's to fill;
+  - a delegator who signed an earlier level leaves no seat for their delegate.
+- `any` levels:
+  - a delegate fills the away approver's seat and approves a one-signature level;
+  - the uploader's delegate is refused on a one-signature level;
+  - on a `required: 2` level a person and their delegate are one seat in either order: the delegate is refused after the person signs, and the person's signature after the delegate's still leaves the level waiting.
+
+`backend/tests/test_approval_chain.py`:
+- `on_behalf_of` satisfies an `all` level, and a signature without it does not;
+- an `any` level counts seats, not signers;
+- a delegator whose seat was filled cannot sign another level;
+- `delegated_seat` skips a refused delegator, refuses a stand-in with no seat left, and looks nothing up for an actor named on the level.
+
+`backend/tests/test_approval_chain_conflict.py`:
+- an `any` level is not rescued by a delegate;
+- a seat whose authority signed another level does not count;
+- `find_conflicts` looks up no delegation.
+
+`frontend/src/lib/types/workflowInstance.test.ts`: the progress helpers count the delegator's seat, and count a person and their delegate as one seat.
+
+Docs: `backend/docs/workflow-design.md` § Delegation / Out-of-Office and the §606/§612 conflict paragraph, `docs/authentication.md` § Delegation / Out-of-Office, `docs/known-issues.md` (struck). The help centre's Out of office text already says a delegate can approve where a chain level names you, so no string changed.
 
 ## 859. An admin can override an erasure deferred by open records, with a reason and a second factor, except past work waiting on the person or a run that can still move money (#614; narrows the §754 / §765 follow-up)
 
@@ -47292,14 +47382,14 @@ Docs: `backend/docs/workflow-design.md` § Delegation / Out-of-Office, `docs/aut
 
 **Decision.** The operator decided on 2026-12-19: an audited admin override.
 
-1. **The route.** `POST /api/privacy/requests/{request_id}/override` names the `deferred` erasure it answers and carries a `reason` (10 to 500 characters). A request that is not a deferred erasure of a `user` answers `409 erasure_override_not_deferred`; another workspace's id is a 404.
+1. **The route.** `POST /api/privacy/requests/{request_id}/override` names the `deferred` erasure it answers and carries a `reason` (10 to 500 characters). A request that is not a deferred erasure of a `user` answers `409 erasure_override_not_deferred`; another workspace's id is a 404. The deferred row is read `FOR UPDATE` and held until the request commits, so a second override of the same deferral waits, finds it `superseded` and is refused with that code: one deferral is answered by one erasure.
 2. **Who.** Admin only (`require_roles(ROLE_ADMIN)`), the same gate as `POST /api/privacy/erasure`, and behind `require_sensitive_step_up` with its own operation, `erasure_override` (the step-up the workspace closure, §306, and the unmasked export use). A passkey minted for another operation does not authorize it.
 3. **What it does.** It runs the erasure exactly as the erasure route does (one shared body, `api/privacy._erase_and_record`), with `erase_user(override_open_records=True)` skipping the §754 refusal. The deferral is closed (`superseded`, §765) in the same transaction.
-4. **What is recorded.** A `privacy.erasure.override` audit row on the deferred request: the reason, `held_by` (the counts still open when it proceeded, recomputed at that moment rather than copied from the deferral), the new erasure's request id and which proof authorized it. The erasure's own `privacy.erasure` row carries `override_of`. Counts only, as on every §754 row.
+4. **What is recorded.** A `privacy.erasure.override` audit row on the deferred request: the reason, `held_by` (the counts still open when it proceeded, recomputed at that moment rather than copied from the deferral), the new erasure's request id and which proof authorized it. The erasure's own `privacy.erasure` row carries `override_of`. Counts only, as on every §754 row. The reason is also the `note` of the completed request's history row, so the privacy page shows why the workspace proceeded.
 5. **What happens to the open records: nothing.** The erasure never clears an actor id from any record, settled or open: it tombstones the account (or ends the membership) and redacts personal text. So an open invoice keeps `uploaded_by_id`, a run keeps `initiated_by`, and every segregation set still names the erased id, which can never act again. The money trail is untouched. What the override accepts, knowingly and on the trail, is the gap §754 named: the same address added again gets a new id, which those sets do not hold (`docs/known-issues.md`; keeping the id closes it).
 6. **What it never proceeds past** (`409 erasure_override_blocked`, `params.blockers = {kind: count}`, `segregation_holds.override_blockers`), checked in the route and again in `erase_user` under the account lock:
    - **Work waiting on the person**: `open_approvals`, `open_approval_steps`, `workflow_approver`. Erasing past them would route an invoice, or every future one, to an account that can never act. An admin can reassign each today, so the override is not needed for them.
-   - **A run they created that can still move money**: reported as `live_payment_runs`, every unfinished status except `partial` and `failed`. A run that has stopped does not refuse it: its retry still reads the creator's id (`run_segregation_violated`). That makes the override the admin action for the one hold nothing cleared before.
+   - **A run they created that can still move money**: reported as `live_payment_runs`. It is read from the run's ACTIVE payments through the rollup every run gate reads (`payment_runs.derive_run_status`, as `payment_controls.run_retry_failed_refusal` does), never the stored `status`, which no webhook or reconciler rewrites (`segregation_holds.run_can_still_move_money`). A run has stopped only when its derived status is `partial` or `failed` AND none of its active payments is in flight, held for compliance or not yet attempted. So a run of a completed, a failed and a `pending_compliance` payment derives `partial` and still refuses it (a release would pay the held one), and a run still stored `submitted` whose payments all failed derives `failed` and does not. A run with no payments derives `draft` and refuses it, whatever its stored status: it can still be executed. A run that has stopped does not refuse it: its retry still reads the creator's id (`run_segregation_violated`). That makes the override the admin action for the one hold nothing cleared before.
 7. **Web.** The newest deferred row on `/admin/privacy` gains **Override** beside "Try again": a modal with the consequence, a reason field and the step-up prompt. Both new codes are localized (`refusal.erasureOverrideBlocked`, `refusal.erasureOverrideNotDeferred`), and the audit action has a label, in all six locales.
 
 **Rejected.**
@@ -47309,7 +47399,7 @@ Docs: `backend/docs/workflow-design.md` § Delegation / Out-of-Office, `docs/aut
 - *Refusing every open payment run.* It would leave `partial` and `failed` runs, the case with no cancel route, holding the erasure with no way out.
 - *The person's own deletion and the admin's delete / the person's leave.* Not covered: the override is the workspace's decision about its own records, and the delete and leave are not requests the workspace owes an answer to by a deadline. They stay in the follow-up.
 
-**Where it is pinned.** `backend/tests/test_erasure_override.py`: the override erases, closes the deferral, writes both audit rows with the reason, `held_by` and the proof, and the open invoice keeps the uploader's id and amount; a non-admin is 403; no second factor is 403 `sensitive_step_up_required` with nothing changed; an empty reason is 422; an assigned invoice and an `approved` run refuse with `open_approvals` / `live_payment_runs`, nothing erased, the deferral still standing; a `partial` and a `failed` run do not refuse it and keep `initiated_by`; a completed request is `erasure_override_not_deferred` and an unknown id 404.
+**Where it is pinned.** `backend/tests/test_erasure_override.py`: the override erases, closes the deferral, writes both audit rows with the reason, `held_by` and the proof, and the open invoice keeps the uploader's id and amount; a non-admin is 403; no second factor is 403 `sensitive_step_up_required` with nothing changed; an empty reason is 422; an assigned invoice and an `approved` run refuse with `open_approvals` / `live_payment_runs`, nothing erased, the deferral still standing; a `partial` and a `failed` run do not refuse it and keep `initiated_by`; a run stored `partial` with a completed, a failed and a held payment refuses it, and one stored `submitted` whose payments all failed does not; the completed request's note is the reason; two concurrent overrides of one deferral give one 200 and one `erasure_override_not_deferred`, with one erasure and one override audit row; a completed request is `erasure_override_not_deferred` and an unknown id 404.
 
 Docs: `backend/docs/privacy.md` § Deferred while open records still name the person; `docs/known-issues.md` (the re-add gap the override reopens).
 
