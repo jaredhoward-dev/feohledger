@@ -13,15 +13,16 @@ override with a code of their own.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import pyotp
 import pytest
 from sqlalchemy import select
 
-from app.models.data_subject_request import DataSubjectRequest
-from app.models.invoice import Invoice
-from app.models.payment import PaymentRun
+from app.models.data_subject_request import STATUS_COMPLETED, DataSubjectRequest
+from app.models.invoice import Invoice, InvoiceStatus
+from app.models.payment import Payment, PaymentRun
 from app.models.user import User
 from tests.test_erasure_open_records import (  # noqa: F401
     AMOUNT,
@@ -94,6 +95,11 @@ async def test_the_override_erases_closes_the_deferral_audits_and_keeps_the_mone
         if a.details.get("override_of") == str(deferred.id)
     ]
     assert erasure.details["subject_id"] == str(pat["user_id"])
+    # The history shows why: the reason is the completed request's note.
+    async with realdb.sessionmaker("a")() as s:
+        done = await s.get(DataSubjectRequest, uuid.UUID(r.json()["request_id"]))
+        assert done.status == STATUS_COMPLETED
+        assert done.note == REASON
 
 
 async def test_a_non_admin_cannot_override(realdb, pat, admin_with_totp):
@@ -154,11 +160,15 @@ async def test_work_waiting_on_the_person_or_a_live_run_refuses_the_override(
     assert [d.id for d in await _deferrals(realdb, pat["user_id"])] == [deferred.id]
 
 
-@pytest.mark.parametrize("status", ["partial", "failed"])
+@pytest.mark.parametrize(
+    ("status", "payments"), [("partial", ["completed", "failed"]), ("failed", ["failed"])]
+)
 async def test_a_stopped_run_with_no_cancel_route_does_not_refuse_it(
-    realdb, pat, admin_with_totp, status
+    realdb, pat, admin_with_totp, status, payments
 ):
-    run_id = await _run_row(realdb, "a", pat["user_id"], status)
+    # Stopped by what its payments say, not by the stored column alone: a run
+    # with no payments derives `draft` and can still be executed.
+    run_id = await _run_with(realdb, pat["user_id"], status, payments)
     deferred = await _deferred(realdb, pat["user_id"])
 
     r = await _override(realdb, deferred.id)
@@ -193,3 +203,84 @@ async def test_only_a_deferred_erasure_can_be_overridden(realdb, pat, admin_with
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "erasure_override_not_deferred"
     assert missing.status_code == 404
+
+
+async def _run_with(realdb, uid, stored: str, statuses: list[str]) -> uuid.UUID:
+    """A run of ``uid``'s stored as ``stored``, one payment per status, each
+    on an invoice of its own (one live payment per invoice) entered by
+    someone else, so only the run holds ``uid``."""
+    invoices = [
+        await _invoice(realdb, status=InvoiceStatus.payment_scheduled, uploaded_by_id=uuid.uuid4())
+        for _ in statuses
+    ]
+    async with realdb.sessionmaker("a")() as s:
+        run = PaymentRun(
+            organization_id=realdb.info("a").org_id,
+            status=stored,
+            total_amount=AMOUNT,
+            initiated_by=uid,
+            requires_cfo_approval=False,
+        )
+        s.add(run)
+        await s.flush()
+        for invoice_id, status in zip(invoices, statuses, strict=True):
+            s.add(
+                Payment(
+                    invoice_id=invoice_id,
+                    payment_run_id=run.id,
+                    amount=AMOUNT,
+                    method="ach",
+                    status=status,
+                    correlation_id=uuid.uuid4(),
+                )
+            )
+        await s.commit()
+        return run.id
+
+
+async def test_a_partial_run_with_a_held_payment_can_still_move_money_and_refuses_it(
+    realdb, pat, admin_with_totp
+):
+    # Derived `partial`, but a release of the held payment would pay it: the
+    # run is read from its payments, never the stored column (decisions §859).
+    await _run_with(
+        realdb, pat["user_id"], "partial", ["completed", "failed", "pending_compliance"]
+    )
+    deferred = await _deferred(realdb, pat["user_id"])
+
+    r = await _override(realdb, deferred.id)
+
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["params"]["blockers"] == {"live_payment_runs": 1}
+
+
+async def test_a_run_stored_submitted_whose_payments_all_failed_does_not_refuse_it(
+    realdb, pat, admin_with_totp
+):
+    # The stored column still says `submitted`; its payments say `failed`.
+    await _run_with(realdb, pat["user_id"], "submitted", ["failed", "failed"])
+    deferred = await _deferred(realdb, pat["user_id"])
+
+    r = await _override(realdb, deferred.id)
+
+    assert r.status_code == 200, r.text
+
+
+async def test_two_overrides_of_one_deferral_make_one_erasure(realdb, pat, admin_with_totp):
+    await _invoice(realdb, uploaded_by_id=pat["user_id"])
+    deferred = await _deferred(realdb, pat["user_id"])
+
+    first, second = await asyncio.gather(
+        _override(realdb, deferred.id), _override(realdb, deferred.id)
+    )
+
+    assert sorted([first.status_code, second.status_code]) == [200, 409]
+    refused = first if first.status_code == 409 else second
+    assert refused.json()["detail"]["code"] == "erasure_override_not_deferred"
+    assert len(await _audit(realdb, "privacy.erasure.override", entity_id=deferred.id)) == 1
+    erasures = [
+        a
+        for a in await _audit(realdb, "privacy.erasure")
+        if a.details.get("override_of") == str(deferred.id)
+    ]
+    assert len(erasures) == 1

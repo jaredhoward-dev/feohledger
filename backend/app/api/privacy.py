@@ -777,10 +777,15 @@ async def override_deferred_erasure(
     """
     deferred = (
         await db.execute(
-            select(DataSubjectRequest).where(
+            select(DataSubjectRequest)
+            .where(
                 DataSubjectRequest.id == request_id,
                 DataSubjectRequest.organization_id == org.id,
             )
+            # Locked until this request commits: a second override of the same
+            # deferral waits here, then finds it closed (`superseded`) and is
+            # refused, so one deferral is answered by one erasure.
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if deferred is None:
@@ -813,7 +818,9 @@ async def override_deferred_erasure(
     return await _erase_and_record(
         subject_type=SUBJECT_USER,
         subject_id=subject_id,
-        note=deferred.note,
+        # The override's reason is the new request's note, so the history
+        # shows why the workspace proceeded.
+        note=body.reason,
         org=org,
         db=db,
         control_db=control_db,

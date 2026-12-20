@@ -552,7 +552,11 @@ retry.
 **An admin can override a deferral** (decisions §859).
 `POST /api/privacy/requests/{request_id}/override` names the `deferred`
 erasure it answers and carries a `reason` (10 to 500 characters, kept on the
-audit trail, so it names no one). Admin only, like the erasure, and behind a
+audit trail and as the `note` of the completed request in the history, so it
+names no one). The deferred row is locked for the length of the request: a
+second override of the same deferral waits, then finds it closed and is
+refused (`erasure_override_not_deferred`), so one deferral is answered by one
+erasure. Admin only, like the erasure, and behind a
 second-factor step-up (operation `erasure_override`, the same
 `require_sensitive_step_up` the workspace closure and the unmasked export
 use). It then runs the erasure exactly as `POST /api/privacy/erasure` does,
@@ -580,10 +584,17 @@ under the account lock:
   future one, routed to an account that can never act again; an admin can
   reassign each today.
 - **A payment run they created that can still move money**
-  (`live_payment_runs`): any unfinished status except `partial` and
-  `failed`. A run that has stopped does not refuse it; its retry still reads
-  the creator's id. This is the hold no admin action cleared before: a
-  `partial` or `failed` run has no cancel route.
+  (`live_payment_runs`), read from the run's active payments through the
+  same rollup every run gate reads (`payment_runs.derive_run_status`), never
+  the stored `status`, which no webhook or reconciler rewrites
+  (`segregation_holds.run_can_still_move_money`). A run has stopped only
+  when that derived status is `partial` or `failed` and none of its active
+  payments is still in flight, held for compliance or not yet attempted. So
+  a run of a completed, a failed and a held payment refuses it (releasing
+  the hold would pay it), and a run still stored `submitted` whose payments
+  all failed does not. A run that has stopped does not refuse it; its retry
+  still reads the creator's id. This is the hold no admin action cleared
+  before: a `partial` or `failed` run has no cancel route.
 
 A request that is not a deferred erasure of a member answers
 `409 erasure_override_not_deferred`. The admin page offers **Override** on the
