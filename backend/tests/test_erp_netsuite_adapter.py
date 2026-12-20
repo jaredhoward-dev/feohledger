@@ -30,6 +30,8 @@ from app.services.erp_adapters.base import (
     ErpListingIncomplete,
     InvoicePayload,
     LineItemPayload,
+    ListingGap,
+    read_listing_pages,
 )
 from app.services.erp_adapters.netsuite import NetSuiteAdapter
 from tests.fake_erp_module import load_fake_erp
@@ -972,3 +974,160 @@ def test_a_lookup_with_a_config_netsuite_cannot_take_raises():
 def test_a_lookup_without_a_correlation_id_raises():
     with pytest.raises(ValueError):
         _run(_adapter().find_posted_bill(_payload(correlation_id="")))
+
+
+# --- Streamed chart and vendor listings, paged by id (decisions §610, §860) ---
+
+
+def _walk(fetch_page, collection: str, applied: list | None = None):
+    async def on_partial(rows):
+        if applied is not None:
+            applied.append([getattr(r, "erp_vendor_id", None) or r.erp_account_id for r in rows])
+
+    return _run(
+        read_listing_pages(
+            fetch_page, provider="NetSuite", collection=collection, on_partial_page=on_partial
+        )
+    )
+
+
+def _suiteql_requests(monkeypatch, fake) -> list[tuple[str, dict]]:
+    """Each SuiteQL request's query string and body, as fake-erp received it."""
+    seen: list[tuple[str, dict]] = []
+    transport = httpx.ASGITransport(app=fake.app)
+
+    async def record(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/suiteql"):
+            seen.append((request.url.query.decode(), json.loads(request.content)))
+        return await transport.handle_async_request(request)
+
+    def client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(record)
+        return _REAL_ASYNC_CLIENT(*args, **kwargs)
+
+    monkeypatch.setattr(netsuite.httpx, "AsyncClient", client)
+    return seen
+
+
+def test_the_vendor_walk_reads_every_page_by_id_and_matches_the_one_shot_listing(fake, monkeypatch):
+    monkeypatch.setattr(netsuite, "_LISTING_PAGE_SIZE", 2)
+    seen = _suiteql_requests(monkeypatch, fake)
+    applied: list = []
+    walked = _walk(_adapter().list_vendor_page, "vendors", applied)
+
+    assert [v.erp_vendor_id for v in walked] == ["25", "26", "27", "28"]
+    # Only the page before the last is handed over before the walk ends: the
+    # absence rules run on `walked` alone, once the last page is read.
+    assert applied == [["25", "26"]]
+    assert [q for q, _ in seen] == ["limit=2&offset=0", "limit=2&offset=0"]
+    assert "WHERE" not in seen[0][1]["q"]
+    assert seen[1][1]["q"].endswith("FROM vendor WHERE id > 26 ORDER BY id")
+    assert walked == _run(_adapter().list_vendors())
+    assert {v.erp_vendor_id: v.active for v in walked}["27"] is False
+
+
+def test_the_chart_walk_reads_every_page_by_id_and_matches_the_one_shot_listing(fake, monkeypatch):
+    monkeypatch.setattr(netsuite, "_LISTING_PAGE_SIZE", 3)
+    applied: list = []
+    walked = _walk(_adapter().list_gl_account_page, "accounts", applied)
+
+    assert [a.erp_account_id for a in walked] == ["120", "121", "122", "123"]
+    assert applied == [["120", "121", "122"]]
+    assert walked == _run(_adapter().list_gl_accounts())
+
+
+def test_a_one_page_listing_hands_nothing_over_before_it_ends(fake):
+    applied: list = []
+    walked = _walk(_adapter().list_gl_account_page, "accounts", applied)
+    assert len(walked) == 4 and applied == []
+
+
+def test_a_row_deleted_between_pages_never_shifts_the_next_page(fake, monkeypatch):
+    """An offset walk would skip vendor 27 once 25 is gone; the id walk reads
+    past the last id it saw, so the deletion moves nothing."""
+    monkeypatch.setattr(netsuite, "_LISTING_PAGE_SIZE", 2)
+    adapter = _adapter()
+    first = _run(adapter.list_vendor_page(None))
+    monkeypatch.setattr(
+        fake,
+        "NETSUITE_SUITEQL_VENDOR_FIXTURES",
+        [r for r in fake.NETSUITE_SUITEQL_VENDOR_FIXTURES if r["id"] != "25"],
+    )
+    second = _run(adapter.list_vendor_page(first.next_cursor))
+    assert first.next_cursor == "26"
+    assert [v.erp_vendor_id for v in second.rows] == ["27", "28"]
+    assert second.next_cursor is None
+
+
+def test_a_failed_later_page_raises_and_counts_the_page_applied(fake, monkeypatch):
+    """Decisions §610: the pages before the failure were applied (and are
+    kept); the walk returns nothing, so no absence rule runs."""
+    monkeypatch.setattr(netsuite, "_LISTING_PAGE_SIZE", 2)
+    real = netsuite.NetSuiteAdapter._suiteql_request
+
+    async def fail_past_first(self, client, query, **kw):
+        if "WHERE id >" in query:
+            raise ErpListingIncomplete("NetSuite", kw["collection"], ListingGap.fetch_failed)
+        return await real(self, client, query, **kw)
+
+    monkeypatch.setattr(netsuite.NetSuiteAdapter, "_suiteql_request", fail_past_first)
+    applied: list = []
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _walk(_adapter().list_vendor_page, "vendors", applied)
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 1
+    assert applied == [["25", "26"]]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _resp(503, {}),
+        _resp(200, text="not json"),
+        _resp(200, {"items": [], "hasMore": True}),
+        _resp(200, {"items": [{"id": "abc"}], "hasMore": True}),
+        _resp(200, {"items": [{"id": "26"}], "hasMore": False}),
+    ],
+    ids=["non-200", "unparseable", "more-but-empty", "id-not-a-number", "id-not-past-cursor"],
+)
+def test_an_unusable_page_is_a_failed_read_never_an_empty_last_page(answer):
+    with patch("httpx.AsyncClient") as cm:
+        cm.return_value.__aenter__.return_value.post = AsyncMock(return_value=answer)
+        with pytest.raises(ErpListingIncomplete) as exc:
+            _run(_adapter().list_vendor_page("26"))
+    assert exc.value.gap is ListingGap.fetch_failed
+
+
+@pytest.mark.parametrize("cursor", ["", "abc", "26; DROP", "1.5", "9" * 19])
+def test_a_cursor_never_issued_is_refused_before_any_request(cursor):
+    with patch("httpx.AsyncClient") as cm:
+        client = cm.return_value.__aenter__.return_value
+        client.post = AsyncMock()
+        with pytest.raises(ErpListingIncomplete) as exc:
+            _run(_adapter().list_gl_account_page(cursor))
+    assert exc.value.gap is ListingGap.fetch_failed
+    client.post.assert_not_awaited()
+
+
+def test_fake_suiteql_refuses_paging_netsuite_refuses(fake):
+    """Oracle's Collection Paging: at most 1000 a page, offset divisible by limit."""
+
+    async def ask(query: str):
+        transport = httpx.ASGITransport(app=fake.app)
+        async with _REAL_ASYNC_CLIENT(transport=transport, base_url="http://fake-erp.test") as c:
+            return await c.post(
+                f"/netsuite/services/rest/query/v1/suiteql?{query}",
+                json={"q": "SELECT id FROM vendor ORDER BY id"},
+                headers={
+                    "Prefer": "transient",
+                    "Authorization": _adapter()._auth_header(
+                        "POST", "http://fake-erp.test/netsuite/services/rest/query/v1/suiteql"
+                    ),
+                },
+            )
+
+    for bad in ("limit=1001&offset=0", "limit=2&offset=3", "limit=0&offset=0"):
+        assert _run(ask(bad)).status_code == 400, bad
+    ok = _run(ask("limit=2&offset=2")).json()
+    assert [r["id"] for r in ok["items"]] == ["27", "28"]
+    assert ok["hasMore"] is False and ok["totalResults"] == 4

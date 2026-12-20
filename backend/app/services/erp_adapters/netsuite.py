@@ -53,6 +53,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     PaymentPayload,
     PoLinePayload,
     PoListing,
@@ -75,20 +76,42 @@ from app.utils.url_safety import UnsafeUrlError, pinned_async_client, resolve_pu
 
 logger = logging.getLogger(__name__)
 
-#: SuiteQL pages at 100 rows. Every listing (chart, vendors, POs) reads up to
-#: ``SYNC_LISTING_MAX_ROWS`` and raises past it.
+#: SuiteQL pages at 100 rows. Every one-shot listing (chart, vendors, POs)
+#: reads up to ``SYNC_LISTING_MAX_ROWS`` and raises past it; the streamed chart
+#: and vendor pages (``_LISTING_PAGE_SIZE``) have no row bound.
 _PAGE_SIZE = 100
 
 #: Vendor sync. The REST record collection (``GET /vendor``) returns only ids
 #: and links — no names — so it would cost one more request per vendor.
 #: ``BUILTIN.DF(terms)`` is the payment term's display name, not its id.
-_VENDOR_QUERY = (
+_VENDOR_SELECT = (
     "SELECT id, entityid, companyname, email, phone, BUILTIN.DF(terms) AS terms, isinactive "
-    "FROM vendor ORDER BY id"
+    "FROM vendor"
 )
+_VENDOR_QUERY = f"{_VENDOR_SELECT} ORDER BY id"
 
 #: Chart sync (see ``list_gl_accounts``). ``ORDER BY`` keeps offset paging stable.
-_ACCOUNT_QUERY = "SELECT id, acctnumber, fullname, accttype, isinactive FROM account ORDER BY id"
+_ACCOUNT_SELECT = "SELECT id, acctnumber, fullname, accttype, isinactive FROM account"
+_ACCOUNT_QUERY = f"{_ACCOUNT_SELECT} ORDER BY id"
+
+#: Rows one page of the STREAMED chart and vendor listings asks for
+#: (``list_vendor_page`` / ``list_gl_account_page``, decisions §610, §860).
+#: Oracle's "Collection Paging" (SuiteTalk REST Web Services, NetSuite Help
+#: Center section 156414087576) gives 1000 results a page as the default and
+#: the most a page returns, ``hasMore`` / ``totalResults`` / ``count`` and
+#: ``next`` links on each page, an ``offset`` that must be divisible by the
+#: ``limit``, and at most 1000 pages (100,000 results without SuiteAnalytics
+#: Connect; "Executing SuiteQL Queries Through REST Web Services", section
+#: 157909186990, states the same 100,000 cap for SuiteQL). So the streamed
+#: listings never page by ``offset``: each page is the next 1000 rows past the
+#: last id read (``WHERE id > <last> ORDER BY id``, offset 0), which no
+#: offset cap stops, and which no row deleted or added mid-walk shifts — an
+#: offset walk would skip a row when an earlier one was deleted between two
+#: pages, and the syncs read a skipped row as absent (decisions §284).
+_LISTING_PAGE_SIZE = 1000
+
+#: A streamed listing's cursor: the internal id of the last row read.
+_KEYSET_CURSOR = re.compile(r"-?[0-9]{1,18}")
 
 #: Purchase-order sync. ``t.entity`` is the vendor's internal id — the same
 #: ``vendor.id`` that ``list_vendors`` reports as ``erp_vendor_id`` — so the PO
@@ -1520,30 +1543,75 @@ class NetSuiteAdapter(ErpAdapter):
         """
         rows: list[dict] = []
         offset = 0
-        body_text = dumps_exact_json({"q": query})
         async with self._client(timeout=30) as client:
             for _ in range(sync_listing_pages(_PAGE_SIZE)):
-                url = f"{self._suiteql_url()}?limit={_PAGE_SIZE}&offset={offset}"
-                headers = {"Content-Type": "application/json", "Prefer": "transient"}
-                try:
-                    resp = await self._send(client, "POST", url, content=body_text, headers=headers)
-                except httpx.HTTPError:
-                    raise ErpListingIncomplete(
-                        "NetSuite", collection, ListingGap.fetch_failed
-                    ) from None
-                if resp.status_code != 200:
-                    raise ErpListingIncomplete("NetSuite", collection, ListingGap.fetch_failed)
-                try:
-                    body = loads_exact_json(resp.content)
-                except ValueError:
-                    raise ErpListingIncomplete(
-                        "NetSuite", collection, ListingGap.fetch_failed
-                    ) from None
-                rows.extend(r for r in body.get("items") or [] if isinstance(r, dict))
+                body = await self._suiteql_request(
+                    client, query, collection=collection, limit=_PAGE_SIZE, offset=offset
+                )
+                rows.extend(_suiteql_items(body))
                 if not body.get("hasMore"):
                     return rows
                 offset += _PAGE_SIZE
         raise ErpListingIncomplete("NetSuite", collection, ListingGap.truncated)
+
+    async def _suiteql_request(
+        self, client: httpx.AsyncClient, query: str, *, collection: str, limit: int, offset: int
+    ) -> dict:
+        """One SuiteQL page's parsed body, or :class:`ErpListingIncomplete`
+        ``fetch_failed`` for a network error, a non-200 or an unparseable
+        body. Parsed with ``loads_exact_json``: a money column is never a float."""
+        url = f"{self._suiteql_url()}?limit={limit}&offset={offset}"
+        headers = {"Content-Type": "application/json", "Prefer": "transient"}
+        body_text = dumps_exact_json({"q": query})
+        try:
+            resp = await self._send(client, "POST", url, content=body_text, headers=headers)
+        except httpx.HTTPError:
+            raise ErpListingIncomplete("NetSuite", collection, ListingGap.fetch_failed) from None
+        if resp.status_code != 200:
+            raise ErpListingIncomplete("NetSuite", collection, ListingGap.fetch_failed)
+        try:
+            body = loads_exact_json(resp.content)
+        except ValueError:
+            raise ErpListingIncomplete("NetSuite", collection, ListingGap.fetch_failed) from None
+        if not isinstance(body, dict):
+            raise ErpListingIncomplete("NetSuite", collection, ListingGap.fetch_failed)
+        return body
+
+    async def _keyset_page(
+        self, select: str, cursor: str | None, *, collection: str
+    ) -> tuple[list[dict], str | None]:
+        """One page (``_LISTING_PAGE_SIZE`` rows) of a streamed listing: the
+        rows of ``select`` past the id ``cursor`` names, in id order, and the
+        cursor for the next page (the last id read), None once NetSuite says
+        ``hasMore`` is false.
+
+        Raises :class:`ErpListingIncomplete` ``fetch_failed`` — never an empty
+        last page — for a failed read, a cursor this adapter never issued (it
+        is interpolated into the query, so only an integer is accepted), or a
+        page that cannot carry the walk on: ``hasMore`` with no row, or a row
+        whose id is not past the cursor (a filter NetSuite did not apply would
+        otherwise serve the same rows again).
+        """
+        if cursor is None:
+            query, after = f"{select} ORDER BY id", None
+        elif _KEYSET_CURSOR.fullmatch(cursor):
+            after = int(cursor)
+            query = f"{select} WHERE id > {after} ORDER BY id"
+        else:
+            raise ErpListingIncomplete("NetSuite", collection, ListingGap.fetch_failed)
+        async with self._client(timeout=30) as client:
+            body = await self._suiteql_request(
+                client, query, collection=collection, limit=_LISTING_PAGE_SIZE, offset=0
+            )
+        rows = _suiteql_items(body)
+        ids = [_int_id(r.get("id")) for r in rows]
+        if any(i is None or (after is not None and i <= after) for i in ids):
+            raise ErpListingIncomplete("NetSuite", collection, ListingGap.fetch_failed)
+        if not body.get("hasMore"):
+            return rows, None
+        if not ids:
+            raise ErpListingIncomplete("NetSuite", collection, ListingGap.fetch_failed)
+        return rows, str(max(i for i in ids if i is not None))
 
     async def _suiteql_facts(self, query: str) -> list[dict] | None:
         """The rows of a SuiteQL read made to decide one thing, or None when
@@ -1585,6 +1653,22 @@ class NetSuiteAdapter(ErpAdapter):
             if acct is not None:
                 out.append(acct)
         return out
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page (1,000 vendors) of :meth:`list_vendors`, mapped the same
+        way, for the streamed vendor sync (decisions §610, §860). Paged by id
+        (:meth:`_keyset_page`), so no listing length stops the walk."""
+        raws, next_cursor = await self._keyset_page(_VENDOR_SELECT, cursor, collection="vendors")
+        rows = [v for raw in raws if (v := _netsuite_vendor_to_payload(raw)) is not None]
+        return ListingPage(rows=rows, next_cursor=next_cursor)
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One page (1,000 accounts) of :meth:`list_gl_accounts`, for the
+        streamed chart sync (decisions §615, §860). An account's payload needs
+        nothing from another row, so a page maps on its own."""
+        raws, next_cursor = await self._keyset_page(_ACCOUNT_SELECT, cursor, collection="accounts")
+        rows = [a for raw in raws if (a := _netsuite_account_to_payload(raw)) is not None]
+        return ListingPage(rows=rows, next_cursor=next_cursor)
 
     async def list_pos(self) -> list[PoPayload]:
         return (await self.list_pos_report()).pos
@@ -1806,6 +1890,23 @@ def _netsuite_posting_state(record: dict) -> str:
     if status in ("open", "paidinfull"):
         return "posted"
     return "pending"
+
+
+def _suiteql_items(body: dict) -> list[dict]:
+    """A SuiteQL page's ``items`` that are objects."""
+    items = body.get("items")
+    return [r for r in items if isinstance(r, dict)] if isinstance(items, list) else []
+
+
+def _int_id(value: object) -> int | None:
+    """A SuiteQL internal id (a number, or its digits as a string), or None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and _KEYSET_CURSOR.fullmatch(value.strip()):
+        return int(value.strip())
+    return None
 
 
 def _ref_id(ref: object) -> str | None:

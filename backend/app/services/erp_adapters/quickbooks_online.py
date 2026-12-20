@@ -695,6 +695,13 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
             }
         )
         actives: list[dict] = []
+        if key is _vendor_name_key:
+            # The vendor sync compares names case- and space-insensitively, so
+            # an active "ACME  co" holds the name an inactive "Acme Co (deleted)"
+            # was freed from; an exact ``IN`` would not find it (decisions §860).
+            for value in wanted:
+                actives.extend(await self._vendors_named_like(value))
+            return _undeleted_all(rows, key, active_elsewhere=actives)
         for i in range(0, len(wanted), _NAME_LOOKUP_BATCH):
             names = ", ".join(_quote(v) for v in wanted[i : i + _NAME_LOOKUP_BATCH])
             found = await self._query_listing(
@@ -702,6 +709,35 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
             )
             actives.extend(r for r in found if isinstance(r, dict))
         return _undeleted_all(rows, key, active_elsewhere=actives)
+
+    async def _vendors_named_like(self, name: str) -> list[dict]:
+        """The active vendors whose ``DisplayName`` is ``name`` once case and
+        runs of blanks are ignored (:func:`_vendor_name_key`).
+
+        Intuit's query language has no ``OR`` and no ``LOWER``, so the look-up
+        is one ``LIKE`` per name with ``%`` between its words — Intuit
+        documents ``%`` as ``LIKE``'s only wildcard and DisplayName as unique
+        across vendors, customers and employees (error 6240, "Duplicate Name
+        Exists Error", developer.intuit.com › QuickBooks Online › Develop ›
+        Troubleshooting › Handling common errors; "Data queries" for ``LIKE``).
+        That the pattern matches without regard to case is our reading, which
+        fake-erp models and a sandbox has not yet confirmed (docs/followups.md).
+        Rows the pattern catches that are not
+        the same name ("Acme Big Co" for "Acme Co") are dropped here. A full
+        page of matches cannot be proved complete, so it fails the page.
+        """
+        words = name.split()
+        if not words:
+            return []
+        statement = (
+            f"select * from Vendor where DisplayName LIKE {_quote('%'.join(words))}"
+            f" MAXRESULTS {_PAGE_SIZE}"
+        )
+        found = await self._query_listing("Vendor", statement)
+        if len(found) >= _PAGE_SIZE:
+            raise ErpListingIncomplete(PROVIDER, "Vendor", ListingGap.fetch_failed)
+        want = _vendor_name_key({"DisplayName": name})
+        return [r for r in found if isinstance(r, dict) and _vendor_name_key(r) == want]
 
     # -- post --------------------------------------------------------------
 

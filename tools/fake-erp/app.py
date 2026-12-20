@@ -1334,6 +1334,24 @@ netsuite_query = APIRouter(prefix="/netsuite/services/rest/query/v1")
 _SUITEQL_ACCOUNT_Q = re.compile(r"^\s*SELECT\b.*\bFROM\s+account\b", re.IGNORECASE | re.DOTALL)
 
 
+_NETSUITE_PAGE_MAX = 1000
+#: The id filter the streamed chart and vendor listings page by
+#: (``WHERE id > <last id read> ORDER BY id``, decisions §860).
+_SUITEQL_KEYSET = re.compile(
+    r"\bWHERE\s+id\s*>\s*(-?\d+)\s+ORDER\s+BY\s+id\b", re.IGNORECASE
+)
+
+
+def _netsuite_keyset(query: str, table: list[dict]) -> list[dict]:
+    """``table`` past the id a keyset query names, in id order; the table as
+    it is for any other query (the fake ignores other WHERE clauses)."""
+    match = _SUITEQL_KEYSET.search(query)
+    if match is None:
+        return table
+    after = int(match.group(1))
+    return sorted((r for r in table if int(r["id"]) > after), key=lambda r: int(r["id"]))
+
+
 @netsuite_query.post("/suiteql")
 async def netsuite_suiteql(request: Request, limit: int = 1000, offset: int = 0) -> dict:
     """Only the ``SELECT … FROM account`` query the adapter's chart sync sends.
@@ -1344,10 +1362,16 @@ async def netsuite_suiteql(request: Request, limit: int = 1000, offset: int = 0)
     body = await request.json()
     # The vendor and purchase-order tables are resolved by
     # `_netsuite_suiteql_table` (the NetSuite block at the end of this file).
-    table = _netsuite_suiteql_table(str(body.get("q", "")))
+    query = str(body.get("q", ""))
+    table = _netsuite_suiteql_table(query)
     if table is None:
         raise _netsuite_error(400, "INVALID_SEARCH", "Unsupported query.")
-    rows = table[offset : offset + max(limit, 0)]
+    # Oracle's "Collection Paging": 1000 results a page at most, and the
+    # offset divisible by the limit (decisions §860).
+    if not 1 <= limit <= _NETSUITE_PAGE_MAX or offset < 0 or offset % limit:
+        raise _netsuite_error(400, "INVALID_PARAMETER", "Invalid limit or offset.")
+    table = _netsuite_keyset(query, table)
+    rows = table[offset : offset + limit]
     return {
         "links": [],
         "count": len(rows),

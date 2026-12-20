@@ -524,6 +524,11 @@ non-empty `Bb-Api-Subscription-Key`, as the real gateway does.
   and inactive `27`) and `SELECT … FROM transaction … type = 'PurchOrd'`
   (`PO-FAKE-NS-501` 2100.50 USD open, vendor `25`; `PO-FAKE-NS-502` 640.00 GBP
   closed, vendor `26` — each row's `vendorid` is the `t.entity` id).
+  SuiteQL pages as Oracle's "Collection Paging" says: `limit` 1–1000 and an
+  `offset` divisible by it (anything else a 400 `INVALID_PARAMETER`), with
+  `hasMore` / `totalResults` / `count`. A `… WHERE id > <n> ORDER BY id` query
+  (the streamed chart and vendor syncs' id paging, decisions §860) answers
+  only the rows past that id, in id order; every other WHERE clause is ignored.
   `DELETE /vendorBill/{id}` → 204 for a `pendingApproval` bill only
   (`/__set-status` with `"pendingApproval"`).
 
