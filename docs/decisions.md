@@ -47139,6 +47139,8 @@ existed.
 
 **Review note.** The phone first carried the bounds as `double`, which reads 9999999999999.999 as …998 and so dropped the invoice at a large fils bound; they are now the validated decimal text, sent verbatim, keyed into the offline cache, and range-checked exactly by `compareMoneyInputText` (`mobile/lib/utils/money_input.dart`).
 
+**Web bounds, as typed.** The web modal first bound both amount bounds as numbers (`bind:value` on a number input), so `2.250` went out as `2.25`, `9999999999999.999` as `…998` (the same double that dropped the phone's fils bound), a `0` bound was never sent (`buildParams` tested truthiness), and a cleared bound read as `null` and still counted on the filters-set badge. The modal now holds each bound as the input's text (`<MoneyInput value=… oninput=…>`, the documented text-valued form, so `MoneyInput` and its other call sites are unchanged), and the page's query comes from one pure function, `advancedSearchParams` (`lib/types/invoice.ts`), which sends a bound verbatim whenever it is not blank. The backend already parses the bound as `Decimal`. Pinned in `AdvancedSearchModal.test.ts` (verbatim text, `0` sent, blanks omitted) and `tests-e2e/invoices/advanced-status.spec.ts` (`amount_max=2.250` on the list and `/counts` requests).
+
 ## 856. A refresh withdraws an open `billing_drift` or `price_variance` row only when its check ran over the invoice and found nothing (closes the §833 follow-up (c))
 
 **Problem.** `_refresh_billing_drift_exception` and `_refresh_price_variance` returned early when a refresh found nothing. So a row raised before the lines were corrected stayed `open` until a person dismissed it, although the invoice's own warnings had already dropped the finding.
@@ -47179,3 +47181,211 @@ The withdrawal resolves the invoice's OPEN rows of the two advisory types (`invo
 - A failure in the check closes nothing.
 
 Docs: `backend/docs/invoice-warnings.md` § Vendor billing drift and `backend/docs/exception-lifecycle.md` (the events table and the list of actor-less closers).
+
+## 857. An invoice with a payment row keeps its amounts and lines (closes the PR #889 third review's paid-amount follow-up)
+
+**Context.** §849 refused re-coding the currency of an invoice with a payment
+row in any status, and §853 stopped extraction reading one, because either
+would rewrite the figures a payment was sent for. A person still could: after
+a payment was voided (the row kept) and the approval recalled, the invoice is
+back in review, and `PATCH /api/invoices/{id}`, `PUT /{id}/line-items` and an
+approval's corrections all changed its amount and lines. The payment's record
+and the invoice it paid could then tell two stories. The operator decided on
+2026-12-19 to freeze them, as the currency is frozen.
+
+**Decision.**
+
+1. **One helper asks, at every door.** `api/invoices.refuse_money_edit_with_payments`
+   sits beside `refuse_recode_with_payments` and shares its question,
+   `invoice_has_payment` (a payment row in any status, a voided one
+   included). It answers 409 `invoice_amounts_have_payments` (six locales)
+   when the edit changes the money of such an invoice. Three doors call it:
+   `PATCH` (header money), `PUT /line-items` (the replacement line set), and
+   `review.approve_invoice`'s corrections, which the single approve, the
+   email / chat approvals and the amount-mismatch agent all reach (the agent's
+   coordinator turns the 409 into an escalation, as it does every refusal).
+2. **Money is the header's `amount`, `subtotal`, `tax_amount`,
+   `discount_amount`, `shipping_amount` and `tax_rate`, and each line's
+   `quantity`, `unit_price`, `tax` and `total`.** `tax_rate` is not money, but
+   it states how `tax_amount` was reached, so it freezes with it. Adding or
+   removing a line changes the figures and is refused.
+3. **Only a change is refused.** A header value equal to the stored one, and a
+   line set whose figures are the same multiset (re-ordered, re-described,
+   item codes or line GL coding changed), save as before; the edit modal
+   echoes figures back on every save.
+4. **GL coding stays editable**, header and lines, and so do notes,
+   descriptions, dates and the other non-money fields the existing locks
+   allow. Coding says which account the spend books to, not what was paid or
+   how much; the payment row records amount and payee, and a re-code is a
+   books correction the accountant makes in the ledger anyway (`bulk-recode-gl`
+   exists for it). Freezing it would leave a mis-coded paid invoice with no
+   correction path at all.
+5. **A correction is a credit memo or a new invoice.** The refusal says so.
+6. **A source guard keeps the set closed.** `tests/test_invoice_paid_amount_freeze.py`
+   walks `app/` for every function that assigns an invoice money attribute,
+   `setattr`s on an invoice, or builds an `InvoiceLineItem`; each must call
+   the helper or carry an `_EXEMPT` reason (creating a new invoice, extraction
+   under §853, the reporting-currency lock fields), and a stale exemption
+   fails too.
+
+**Rejected.**
+
+- Keeping the amounts editable with the payment row as the record of what was
+  sent. Two figures for one payable, with nothing saying which a report, the
+  1099 roll-up or the next run should believe.
+- Freezing only while a payment is live (`erp_export_gate.live_claims`). The
+  voided row is exactly the case the follow-up named; §849 already counts it.
+- Freezing GL coding too (see 4).
+- Previewing the freeze in `GET /review-actions`' `edit_financials` verdict.
+  The verdict is synchronous over the loaded row and the payment question
+  needs a query; the server's coded 409 is localized, so the modal states the
+  refusal. Tracked as a follow-up so the modal can grey the money fields
+  instead of letting a person type into them.
+
+`tests/test_invoice_paid_amount_freeze.py` covers it against Postgres: with a
+voided payment row, `PATCH` of `amount`, `tax_amount`, `subtotal` or a `null`
+amount, and `PUT /line-items` changing a quantity or unit price, removing a
+line or adding one, and `POST /approve` with an amount correction are each 409
+`invoice_amounts_have_payments` and the stored figures are unchanged; an
+echoed amount with a new description, and the same lines re-ordered and
+re-described, still save; without a payment the same money edits save.
+
+## 858. A delegate's approval fills the delegator's seat on an `all`-mode chain level, one signature per person per level (closes the §511 follow-up (c))
+
+**Problem.** A delegate's approval was recorded under the delegate's own id, and a `parallel_mode: "all"` level is satisfied only when every id in `approver_ids` has signed. `check_level_approver` let the active delegate act on the level (§511), but their signature never filled the delegator's seat. On an `any` level that was harmless; on an `all` level the delegation did nothing, and the invoice waited for the person who was away while they believed their approvals were covered (`docs/known-issues.md`).
+
+**Decision.** The operator decided it on 2026-12-19: **a delegate's approval fills the delegator's seat on an `all` level.**
+
+- **Both ids are recorded.** `advance_approval_chain(instance, actor_id, on_behalf_of=...)` appends `{"user_id": <delegate>, "on_behalf_of": <delegator>, "at": ...}`. The signer is never replaced by the delegator. The `invoice.approval_step` audit row (or `invoice.approved`, when the delegate's signature completes the chain) carries the same `on_behalf_of`; its `actor_id` stays the delegate, and so does `Invoice.approved_by_user_id` when they sign last.
+- **The seat is chosen at the moment of approval.** `approval_chain.delegated_seat` reads the delegation through `active_delegates`, so it must be in force now (`delegate_until` in the future), in the invoice's workspace (§727), with a delegate who passes `delegation.is_eligible_delegate`. An expired delegation gives no seat; the approval gate already refuses the would-be delegate as `approval_not_named_approver`.
+- **The delegate is judged as themselves.** The approval path's gates run on the delegate's id exactly as before: `violates_segregation` (uploader ∪ `segregation_actor_ids`), the receiver and inspector rules, the money gates and limits. Standing in confers no privilege.
+- **One person, one signature per level.** That is the safe reading, and the one chosen:
+  - a delegate who holds their **own** seat on the level fills only that seat, never the delegator's beside it. The delegator's seat waits for the delegator, an escalation, or rework;
+  - a delegate who has **already signed** the level fills nothing more. So one delegate standing in for two named approvers fills one seat (the first unsigned one in the level's configured order), not both;
+  - a delegator whose **authority already signed another level** of the chain (personally or through a delegate) has no seat a delegate can fill. The other way round, `advance_approval_chain`'s cross-level rule (`approval_level_reuse`) now reads `signed_seats`, so a delegator whose seat a delegate filled cannot then sign another level themselves.
+- **A refused delegator's seat stays refused.** The delegator chooses their delegate. Letting the delegate fill the seat of someone the approval path would refuse on this invoice (`escalation_ineligible`: an implicated actor, a receipt or inspection recorder) would let that person route their own refused seat to someone of their choosing. That seat stays with an escalation, as §606 keeps it. So `segregation_conflicts` and `chain_conflict_delegates` still look up no delegate for an `all` level: a refused seat cannot be filled by one.
+- **One reading of "signed".** `approval_chain.signed_seats(level)` (each `user_id` plus each `on_behalf_of`) is read by `_level_satisfied` (`all` mode), `apply_escalation` (a seat filled by a delegate is kept, not substituted), `segregation_conflicts`, `review_notifications.awaiting_seats` / `_chain_signers` (a filled seat is not awaited) and the cross-level rule. `approver_ids(invoice, instance)` also counts the delegator as an approver of the invoice, so the receiving and inspecting rules (§389, §401) treat the delegator's later receipt the same way as an approver's. That is the fail-closed direction.
+- **`any` levels are unchanged.** They count distinct signers, and the delegate counts as themselves. `on_behalf_of` is written only for an `all` level. So the cross-level rule sees a delegator's authority only where a delegate filled their `all` seat. A delegate who signs an `any` level counts as themselves, as before §858, and that does not stop the delegator signing another level.
+- **A chain reset keeps whose seat was filled.** `discard_signed_chain` carries `on_behalf_of` into the `invoice.approval_chain_reset` row's discarded signatures.
+- **A stand-in with no seat to fill is refused.** This applies to an actor who is on an `all` level only as someone's delegate and has no seat to fill: a second signature after filling one, a delegator who is refused, or a delegator whose authority signed another level. They get 403 `approval_not_named_approver`, the code the gate already gives a non-named approver, so no new six-locale string is needed. Recording the signature instead would add it to the approval record as a no-op `approved` step. It would also make the delegate an approver of the invoice (§389, §401, §422) and use up their eligibility for every other level, while clearing no seat. A money-path review of the first cut found exactly that behaviour, and it is the reason for this rule.
+- **The verdict matches the door.** `review.review_refusals` runs `delegated_seat` on its scratch copy before `advance_approval_chain`, so the invoice modal's verdict reads the same rule.
+
+**Rejected.** Documenting that an `all` level means those exact people and having the Out of office panel say so: the operator chose to count the delegate. Recording the delegator's id in place of the signer's: it would put on the record a signature the delegator never gave, and the delegate's own segregation would be checked against the wrong person afterwards. Letting a delegate who holds their own seat fill the delegator's too: one person would count twice toward a two-signature control.
+
+**Where it is pinned.** `backend/tests/test_delegation_all_mode_chain.py` (through `POST /api/invoices/{id}/approve`):
+- the delegate fills the away approver's seat and the level completes when the other signs, with `on_behalf_of` on the chain record and the `invoice.approval_step` row;
+- the delegate signing last puts `on_behalf_of` on the `invoice.approved` row;
+- an expired delegation gives no seat (403 `approval_not_named_approver`);
+- a delegate who entered the invoice is refused (403 `approval_segregation`);
+- one delegate standing in for two fills one seat, and the second signature is refused;
+- a refused delegator's seat (the delegator entered the invoice) is not the delegate's to fill;
+- a delegator who signed an earlier level has no seat on the next for their delegate;
+- a delegate holding their own seat fills only that one.
+
+`backend/tests/test_approval_chain.py`: `on_behalf_of` satisfies an `all` level, and a signature without it does not; a delegator whose seat was filled cannot sign another level; `delegated_seat` skips a refused delegator, refuses a stand-in with no seat left, and looks nothing up for an actor named on the level.
+
+Docs: `backend/docs/workflow-design.md` § Delegation / Out-of-Office, `docs/authentication.md` § Delegation / Out-of-Office, `docs/known-issues.md` (struck). The help centre's Out of office text already says a delegate can approve where a chain level names you, and is now true without exception, so no string changed.
+
+## 859. An admin can override an erasure deferred by open records, with a reason and a second factor, except past work waiting on the person or a run that can still move money (#614; narrows the §754 / §765 follow-up)
+
+**Problem.** §754 defers an erasure while a record still open rests on the person's account id. A record nobody settles (a rejected invoice nobody deletes, an abandoned draft requisition, a `failed` or `partial` payment run, which has no cancel route at all) held the erasure for as long as it stayed open, while the controller's statutory deadline (one month, extendable by two) kept running. Nothing an admin could do in the app ended it.
+
+**Decision.** The operator decided on 2026-12-19: an audited admin override.
+
+1. **The route.** `POST /api/privacy/requests/{request_id}/override` names the `deferred` erasure it answers and carries a `reason` (10 to 500 characters). A request that is not a deferred erasure of a `user` answers `409 erasure_override_not_deferred`; another workspace's id is a 404.
+2. **Who.** Admin only (`require_roles(ROLE_ADMIN)`), the same gate as `POST /api/privacy/erasure`, and behind `require_sensitive_step_up` with its own operation, `erasure_override` (the step-up the workspace closure, §306, and the unmasked export use). A passkey minted for another operation does not authorize it.
+3. **What it does.** It runs the erasure exactly as the erasure route does (one shared body, `api/privacy._erase_and_record`), with `erase_user(override_open_records=True)` skipping the §754 refusal. The deferral is closed (`superseded`, §765) in the same transaction.
+4. **What is recorded.** A `privacy.erasure.override` audit row on the deferred request: the reason, `held_by` (the counts still open when it proceeded, recomputed at that moment rather than copied from the deferral), the new erasure's request id and which proof authorized it. The erasure's own `privacy.erasure` row carries `override_of`. Counts only, as on every §754 row.
+5. **What happens to the open records: nothing.** The erasure never clears an actor id from any record, settled or open: it tombstones the account (or ends the membership) and redacts personal text. So an open invoice keeps `uploaded_by_id`, a run keeps `initiated_by`, and every segregation set still names the erased id, which can never act again. The money trail is untouched. What the override accepts, knowingly and on the trail, is the gap §754 named: the same address added again gets a new id, which those sets do not hold (`docs/known-issues.md`; keeping the id closes it).
+6. **What it never proceeds past** (`409 erasure_override_blocked`, `params.blockers = {kind: count}`, `segregation_holds.override_blockers`), checked in the route and again in `erase_user` under the account lock:
+   - **Work waiting on the person**: `open_approvals`, `open_approval_steps`, `workflow_approver`. Erasing past them would route an invoice, or every future one, to an account that can never act. An admin can reassign each today, so the override is not needed for them.
+   - **A run they created that can still move money**: reported as `live_payment_runs`, every unfinished status except `partial` and `failed`. A run that has stopped does not refuse it: its retry still reads the creator's id (`run_segregation_violated`). That makes the override the admin action for the one hold nothing cleared before.
+7. **Web.** The newest deferred row on `/admin/privacy` gains **Override** beside "Try again": a modal with the consequence, a reason field and the step-up prompt. Both new codes are localized (`refusal.erasureOverrideBlocked`, `refusal.erasureOverrideNotDeferred`), and the audit action has a label, in all six locales.
+
+**Rejected.**
+- *A lapse at the statutory limit.* It erases on a clock, without anyone deciding that the open records may be passed, and the trail would name no one.
+- *Override everything, including the stranded approvals.* The person's departure would leave work routed to nobody; reassigning is already in the admin's hands, and handing seats to the owner is its own follow-up.
+- *Clearing the actor ids on the open records.* It would let the re-added address approve its own invoice outright, and rewrite the history the trail and the segregation sets read.
+- *Refusing every open payment run.* It would leave `partial` and `failed` runs, the case with no cancel route, holding the erasure with no way out.
+- *The person's own deletion and the admin's delete / the person's leave.* Not covered: the override is the workspace's decision about its own records, and the delete and leave are not requests the workspace owes an answer to by a deadline. They stay in the follow-up.
+
+**Where it is pinned.** `backend/tests/test_erasure_override.py`: the override erases, closes the deferral, writes both audit rows with the reason, `held_by` and the proof, and the open invoice keeps the uploader's id and amount; a non-admin is 403; no second factor is 403 `sensitive_step_up_required` with nothing changed; an empty reason is 422; an assigned invoice and an `approved` run refuse with `open_approvals` / `live_payment_runs`, nothing erased, the deferral still standing; a `partial` and a `failed` run do not refuse it and keep `initiated_by`; a completed request is `erasure_override_not_deferred` and an unknown id 404.
+
+Docs: `backend/docs/privacy.md` § Deferred while open records still name the person; `docs/known-issues.md` (the re-add gap the override reopens).
+
+## 860. NetSuite pages its chart and vendor syncs by id, and QuickBooks' "(deleted)" look-up ignores case and spacing (narrows the §615 follow-up (c))
+
+**Problem.** Two gaps remained in the streamed listing work of §610, §614 and §615. First, NetSuite still served its whole bounded listing as one page. A chart or vendor master over `SYNC_LISTING_MAX_ROWS` (10,000) therefore raised `ErpListingIncomplete`, and the sync answered 502 every time. Second, the QuickBooks Online page look-up for a freed name (`DisplayName IN (…)`) matched the name exactly. The vendor sync compares names case- and space-insensitively (`vendor_sync._norm_name`). Suppose an active "ACME  co" sat on another page. The page holding the inactive "Acme Co (deleted)" did not find it and stripped the suffix, so two vendors then shared one name in the sync's eyes. The whole-listing read would have kept the suffix.
+
+**Decision.**
+
+- **NetSuite overrides `list_vendor_page` and `list_gl_account_page`, paged by id rather than by offset.** Each call reads one SuiteQL page of `_LISTING_PAGE_SIZE` (1,000) rows. The first page is `… ORDER BY id`. Each later page is `… WHERE id > <last id read> ORDER BY id`, always at `offset=0`. The cursor is that last id, and `hasMore: false` ends the walk. The figures come from Oracle's SuiteTalk REST "Collection Paging" page (NetSuite Help Center section 156414087576) and "Executing SuiteQL Queries Through REST Web Services" (section 157909186990), and are cited beside the constant:
+  - at most 1,000 results a page;
+  - `hasMore`, `totalResults`, `count` and links on each page;
+  - an `offset` divisible by the `limit`;
+  - at most 100,000 SuiteQL results through offset paging.
+
+  Offset paging would have hit that 100,000 cap. It would also skip a live row whenever an earlier row was deleted between two requests, and the syncs read a skipped row as absent (§284). Id paging has neither problem. A row created mid-walk with an id below the cursor is not read by that walk, but nothing is linked to it yet, so no absence rule can misread it. The next sync picks it up.
+- **A page that cannot carry the walk on is `fetch_failed`, never an empty last page.** That covers:
+  - a cursor that is not an integer (it is interpolated into the query, so anything else is refused before any request);
+  - `hasMore` with no row;
+  - a row whose id is not past the cursor (a filter NetSuite did not apply would otherwise serve the same rows again);
+  - a non-200 or an unparseable body.
+
+  Each page goes through the existing pinned client (`_client`) and parses with `loads_exact_json`. The one-shot `list_vendors`, `list_gl_accounts` and PO listing keep their bounded offset walk, and now share a single request helper (`_suiteql_request`) with the page reads. A walk that fails mid-way behaves as §610 says: the pages already applied stay committed, `pages_applied` counts them, and no absence rule runs.
+- **fake-erp pages NetSuite the way Oracle documents it.** SuiteQL refuses a `limit` outside 1–1000 and an `offset` not divisible by the `limit` with a 400 `INVALID_PARAMETER`. A `WHERE id > n ORDER BY id` query answers only the rows past `n`, in id order. Any other WHERE clause is still ignored.
+- **QuickBooks' vendor look-up is one `DisplayName LIKE` per name, with `%` between the name's words.** Intuit's query language has no `OR` and no `LOWER`, and `%` is its only `LIKE` wildcard. The results are filtered back to the vendors whose `_vendor_name_key` equals the stripped name's, so "Acme Big Co" does not hold "Acme Co". A look-up that answers a full page (1,000) of matches cannot be proved complete, so it fails the page. The chart look-up stays the exact `FullyQualifiedName IN (…)`: `_account_code` compares exactly, so an exact look-up is what makes a page equal the whole-listing read there. The case rule follows QuickBooks' own name uniqueness (DisplayName is unique across vendors, customers and employees; error 6240 "Duplicate Name Exists Error", Intuit's "Handling common errors"). The fake's `LIKE` ignores case, but **that QuickBooks' `LIKE` ignores case is our reading, not yet confirmed against a sandbox company.** If it turns out to be case-sensitive, a case variant is still missed, and the narrowed follow-up names that check.
+
+**Rejected.**
+- NetSuite offset paging at 1,000 a page: the 100,000 cap, and the skipped row on a mid-walk delete.
+- The REST record collection (`GET /vendor?limit=&offset=`): it returns only ids and links, which costs one more request per row (§398).
+- For QuickBooks, a case-insensitive comparison of the exact `IN` results: a variant the server does not return can never be compared.
+- Enumerating spacing variants into the `IN` list: it is unbounded.
+
+**Where it is pinned.**
+
+`backend/tests/test_erp_netsuite_adapter.py`, against fake-erp in process:
+- a vendor walk and a chart walk over several pages equal the one-shot listings, and hand only the pages before the last to the partial-page hook;
+- the second request carries `WHERE id > 26`;
+- a deletion between pages shifts nothing;
+- a failed later page raises with `pages_applied == 1`;
+- each unusable page shape is `fetch_failed`;
+- a cursor never issued is refused with no request;
+- the fake refuses NetSuite's illegal paging.
+
+`backend/tests/test_erp_quickbooks_online_adapter.py`:
+- the per-name `LIKE` statements;
+- the case and spacing variants found, and the look-alike dropped;
+- a look-up too broad to read whole fails the page.
+
+`backend/tests/test_qbo_sandbox_replay.py`: the fake's `LIKE` (case ignored, `%` only).
+
+Docs: `backend/docs/erp-integration.md` (§ NetSuite chart sync, and the streamed-listing paragraphs) and `tools/fake-erp/README.md`.
+
+## 861. The supplier-portal sign-in does not name the business: the public branding response is not widened (closes the portal-name follow-up (c))
+
+**Context.** Since finding F12 the portal sign-in says it is the supplier
+portal, but a supplier invited by several customers on one platform host
+cannot tell whose portal it is on before signing in. The durable fix on file
+was to add the organization's display name to the public
+`GET /api/portal/branding` response (`api/portal.portal_branding`) and render
+"for {business}" under the heading, and it named the cost: that endpoint is
+unauthenticated, so anyone who knows a workspace's slug would learn the
+organization's name. Its docstring makes each new field a judgement call.
+
+**Decision.** The operator decided on 2026-12-19 to keep the name hidden.
+`portal_branding` keeps returning only `BrandConfig`'s white-label fields
+(product name, logo, accent colors, support and legal URLs), with the two URL
+fields it already blanks, and gains no organization name.
+
+**Why.** A tenant slug is guessable, and the name is the one fact the
+endpoint would hand to someone who is not yet a supplier of that business.
+A business that wants its suppliers to see whose portal it is has a route that
+discloses only what it chose: the white-label product name and logo, which
+the portal already shows, and a custom domain (`docs/white-label.md`).
+
+**Left as it is.** A supplier on the shared platform host with no white-label
+branding still cannot tell two customers' portals apart before signing in;
+the portal's e-mails (the invitation, a password reset) name the business
+and link to its portal (`email_text.org_name_for_email`,
+`workspace_label_for_email`).
