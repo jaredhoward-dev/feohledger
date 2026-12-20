@@ -1547,6 +1547,19 @@ and its two siblings, and
 `tests/test_payment_settlement_webhook.py::test_completed_event_on_a_stopped_payment_is_audited_and_flagged`
 and `::test_completed_event_on_a_failed_payment_is_audited_and_flagged`.
 
+### A voided payment freezes its invoice's currency and amounts
+
+A void keeps the payment row as the record of what was sent, and the invoice
+goes back to `approved`, from where a recall can return it to review. Its
+figures stay the ones that payment was sent for: while a payment row in any
+status (voided included) exists, the invoice's currency cannot be re-coded
+(409 `invoice_currency_has_payments`, decisions §849) and its header money and
+line figures cannot be changed by `PATCH`, `PUT /line-items` or an approval's
+corrections (409 `invoice_amounts_have_payments`,
+`api/invoices.refuse_money_edit_with_payments`, decisions §857); extraction
+never reads it again (§853). Notes, descriptions and GL coding stay editable.
+A wrong amount is corrected with a credit memo or a new invoice.
+
 ### A payment records the payee it paid, and a void flags a re-payment to anyone else
 
 Every payment records, at the step that releases its money, the payee it pays:

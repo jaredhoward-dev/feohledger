@@ -395,6 +395,7 @@ export const messages = {
 	'refusal.invoiceCurrencyRequired': "Une facture doit avoir une devise. Saisissez son code à trois lettres, par exemple USD ou EUR ; elle n’est jamais supposée.",
 	'refusal.invoiceCurrencyInvalid': "{value} n’est pas un code de devise à trois lettres comme USD ou EUR.",
 	'refusal.invoiceCurrencyHasPayments': "Un paiement est enregistré pour cette facture, sa devise ne peut donc pas être modifiée : le paiement indique ce qui a été payé dans la devise actuelle de la facture.",
+	'refusal.invoiceAmountsHavePayments': "Un paiement est enregistré pour cette facture, ses montants et ses lignes ne peuvent donc pas être modifiés : le paiement indique ce qui a été payé pour elle. Corrigez-la par un avoir ou une nouvelle facture.",
 	'refusal.csvCardAmountInvalid': "Le montant {value} n’est pas un nombre ; cette ligne n’a donc pas été importée.",
 	'refusal.csvDateMissing': "La colonne date est vide ; cette ligne n’a donc pas été importée.",
 	'refusal.csvDateInvalid': "La date {value} n’est pas une date que cet import sait lire ; cette ligne n’a donc pas été importée.",

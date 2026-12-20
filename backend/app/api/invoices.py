@@ -4,6 +4,7 @@ import csv
 import io
 import uuid
 import xml.etree.ElementTree as ET
+from collections import Counter
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -58,6 +59,7 @@ from app.api.pagination import (
 )
 from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions
 from app.api.refusals import (
+    INVOICE_AMOUNTS_HAVE_PAYMENTS,
     INVOICE_CURRENCY_HAS_PAYMENTS,
     coded_refusal,
     invoice_currency,
@@ -1564,6 +1566,9 @@ async def save_invoice_line_items(
             ((f"{i}.{name}", getattr(item, name)) for name in _LINE_MONEY),
             invoice.currency,
         )
+    # An invoice with a payment row keeps its lines' figures; descriptions,
+    # item codes and line GL coding stay editable (decisions §857).
+    await refuse_money_edit_with_payments(db, invoice, lines=body)
 
     # Snapshot the outgoing lines. The audit row reports counts + exact Decimal
     # totals + GL codes (never a float; never the free-form line text), but the
@@ -2068,6 +2073,80 @@ async def refuse_places_beyond_currency(
                 raise places_refusal(f"line_items.{name}", currency)
 
 
+async def invoice_has_payment(db: AsyncSession, invoice_id: uuid.UUID) -> bool:
+    """Whether a payment row exists for the invoice, in any status (a void one
+    included). The one question both payment refusals below ask (§849, §857)."""
+    return (
+        await db.execute(select(Payment.id).where(Payment.invoice_id == invoice_id).limit(1))
+    ).first() is not None
+
+
+#: The header money an invoice with a payment row keeps (decisions §857): the
+#: figures a payment was sent for. ``tax_rate`` is not money but it states how
+#: ``tax_amount`` was reached, so it freezes with it.
+PAID_HEADER_MONEY = (*_HEADER_MONEY, "tax_rate")
+#: The line columns that state money; ``line_number``, ``item_code``,
+#: ``description`` and ``gl_account`` do not, and stay editable.
+PAID_LINE_MONEY = ("quantity", "unit_price", "tax", "total")
+
+
+def _line_money(lines) -> Counter:
+    """The lines' money as a multiset: a re-ordered or re-described save of the
+    same figures is not a change; a changed, added or removed figure is."""
+    return Counter(tuple(getattr(li, n) for n in PAID_LINE_MONEY) for li in lines)
+
+
+async def refuse_money_edit_with_payments(
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    header: dict | None = None,
+    lines: list | None = None,
+) -> None:
+    """409 ``invoice_amounts_have_payments`` when an edit changes the money of
+    an invoice that has a payment row in any status (decisions §857).
+
+    ``header`` is the edit's field → value map (``PATCH``'s body, the
+    approver's corrections); only a value that differs from the stored one
+    counts, so a save that echoes the figures back is not refused. ``lines`` is
+    the full replacement line set (``PUT /line-items``), compared with the
+    stored lines on :data:`PAID_LINE_MONEY` alone.
+
+    A payment states what was sent for this invoice. Changing its amount or
+    lines afterwards would leave the payment's record and the invoice it paid
+    telling two stories; a correction goes through a credit memo or a new
+    invoice. Every writer of those fields on an existing invoice calls this;
+    ``tests/test_invoice_paid_amount_freeze.py`` keeps it so."""
+    changed = False
+    if header:
+        changed = any(
+            name in header and header[name] != getattr(invoice, name) for name in PAID_HEADER_MONEY
+        )
+    if not changed and lines is not None:
+        from app.models.invoice import InvoiceLineItem
+
+        stored = (
+            await db.execute(
+                select(*(getattr(InvoiceLineItem, n) for n in PAID_LINE_MONEY)).where(
+                    InvoiceLineItem.invoice_id == invoice.id
+                )
+            )
+        ).all()
+        stored_money = Counter(tuple(r) for r in stored)
+        changed = stored_money != _line_money(lines)
+    if not changed or not await invoice_has_payment(db, invoice.id):
+        return
+    raise HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            INVOICE_AMOUNTS_HAVE_PAYMENTS,
+            "This invoice has a payment on record, so its amounts and line items cannot be "
+            "changed: the payment states what was paid for it. Correct it with a credit memo "
+            "or a new invoice.",
+        ),
+    )
+
+
 async def refuse_recode_with_payments(
     db: AsyncSession, invoice: Invoice, update_data: dict
 ) -> None:
@@ -2081,10 +2160,7 @@ async def refuse_recode_with_payments(
     (decisions §849)."""
     if "currency" not in update_data or update_data["currency"] == invoice.currency:
         return
-    paid = (
-        await db.execute(select(Payment.id).where(Payment.invoice_id == invoice.id).limit(1))
-    ).first()
-    if paid is not None:
+    if await invoice_has_payment(db, invoice.id):
         raise HTTPException(
             status_code=409,
             detail=coded_refusal(
@@ -2168,6 +2244,7 @@ async def update_invoice(
     if "currency" in update_data:
         update_data["currency"] = invoice_currency(update_data["currency"])
     await refuse_recode_with_payments(db, invoice, update_data)
+    await refuse_money_edit_with_payments(db, invoice, header=update_data)
     await refuse_places_beyond_currency(db, invoice, update_data)
     # Map frontend field name to DB column
     if "vendor" in update_data:

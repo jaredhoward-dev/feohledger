@@ -371,6 +371,12 @@ INVOICE_CURRENCY_INVALID = "invoice_currency_invalid"
 #: what was sent in the invoice's currency; re-coding the invoice would restate
 #: it, and a run's total and label with it (decisions §849).
 INVOICE_CURRENCY_HAS_PAYMENTS = "invoice_currency_has_payments"
+#: ``PATCH /api/invoices/{id}``, ``PUT /{id}/line-items`` or an approval's
+#: corrections changing the amounts or lines of an invoice that has a payment
+#: row in any status (a void one included). The payment records what was sent
+#: for those figures; a correction is a credit memo or a new invoice
+#: (decisions §857).
+INVOICE_AMOUNTS_HAVE_PAYMENTS = "invoice_amounts_have_payments"
 
 
 def invoice_currency(raw: str | None, *, creating: bool = False) -> str:

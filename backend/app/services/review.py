@@ -1120,6 +1120,13 @@ async def approve_invoice(
                 codes=[new_gl],
             )
 
+        # An invoice with a payment row keeps its amounts (decisions §857).
+        from app.api.invoices import refuse_money_edit_with_payments
+
+        await refuse_money_edit_with_payments(
+            db, invoice, header={f: v for f, v in corrections.items() if v is not None}
+        )
+
         field_map = {"vendor": "vendor_name"}
         before: dict = {}
         after: dict = {}

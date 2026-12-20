@@ -1776,6 +1776,7 @@ const BUILDERS: Record<string, Builder> = {
 	invoice_currency_required: fixed('refusal.invoiceCurrencyRequired'),
 	// Re-coding an invoice that has a payment row (decisions §849).
 	invoice_currency_has_payments: fixed('refusal.invoiceCurrencyHasPayments'),
+	invoice_amounts_have_payments: fixed('refusal.invoiceAmountsHavePayments'),
 	invoice_currency_invalid: (p, t) => {
 		const value = str(p, 'value');
 		return value === null ? null : t('refusal.invoiceCurrencyInvalid', { value });
