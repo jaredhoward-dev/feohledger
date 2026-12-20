@@ -54,6 +54,7 @@ from app.schemas.workflow import (
     RejectRequest,
     WorkflowInstanceResponse,
 )
+from app.services import paid_invoice_freeze
 from app.services import review as review_svc
 from app.services.erp_send import schedule_auto_send, start_erp_send
 from app.services.extraction_dispatch import dispatch_extraction
@@ -627,14 +628,16 @@ async def review_actions(
     """Would each of the invoice modal's workflow actions accept the CALLER
     on this invoice right now? ``{"approve", "reject", "complete",
     "send_to_erp", "retry_erp", "resubmit", "manage_file", "edit_financials",
-    "recall_approval", "void_erp"}``
+    "edit_amounts", "edit_payee", "recall_approval", "void_erp"}``
     — each ``null`` or the coded ``{code, message, params}`` refusal its
     endpoint would answer with: ``review.review_refusals`` runs `/approve` and
     `/reject`'s gates, :func:`workflow_action_refusals` runs `/complete`,
     `/send-to-erp` and `/retry-erp`'s, :func:`resubmit_refusal` `/resubmit`'s,
     ``invoice_entry.manage_file_refusal`` the `/file` routes',
     ``invoice_entry.edit_financials_refusal`` what `PATCH` (on a financial
-    field) and `PUT /line-items` would answer (decisions §370), and
+    field) and `PUT /line-items` would answer (decisions §370),
+    ``paid_invoice_freeze.paid_edit_verdicts`` what those doors answer a change
+    to the money or payee of an invoice with a payment row (§857, §863), and
     ``review.recall_refusal`` `/recall-approval`'s (decisions §374), and — on a
     failed push that may have left a bill only — ``erp_orphan_lookup_refusal``,
     what ``GET /erp-orphan-bill`` answers before it calls the ERP (§560), and —
@@ -684,6 +687,10 @@ async def review_actions(
         "resubmit": resubmit_refusal(user, invoice),
         "manage_file": manage_file_refusal(user, invoice),
         "edit_financials": edit_financials_refusal(user, invoice),
+        # The payment freeze (decisions §857, §863): `edit_amounts` (money,
+        # line figures, currency) and `edit_payee` (vendor, remittance address,
+        # payment method), each null or what the edit doors would answer.
+        **await paid_invoice_freeze.paid_edit_verdicts(db, invoice),
         "recall_approval": await review_svc.recall_refusal(db, invoice, actor=user),
         # `POST /void-erp` (decisions §595): the bill a push left in the ERP,
         # voided from the invoice itself. The adapter's scope is read from its

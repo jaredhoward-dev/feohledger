@@ -138,6 +138,7 @@ from app.services.invoice_warnings import (
 from app.services.memberships import bound_members, members_query
 from app.services.open_ap_due import overdue_invoice_ids
 from app.services.paid_invoice_freeze import (
+    invoice_has_payment,
     payee_of,
     refuse_money_edit_with_payments,
     refuse_payee_change_with_payments,
@@ -946,7 +947,11 @@ async def get_invoice(
     invoice = result.scalar_one_or_none()
     if not invoice:
         raise HTTPException(status_code=404, detail="Invoice not found")
-    return InvoiceResponse.from_db(invoice)
+    # The payment freeze (decisions §857), stated so an edit screen greys the
+    # frozen fields instead of learning it from the save's 409 (§863).
+    response = InvoiceResponse.from_db(invoice)
+    response.has_payment = await invoice_has_payment(db, invoice.id)
+    return response
 
 
 @router.get("/{invoice_id}/priors")
