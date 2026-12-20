@@ -47479,3 +47479,273 @@ branding still cannot tell two customers' portals apart before signing in;
 the portal's e-mails (the invitation, a password reset) name the business
 and link to its portal (`email_text.org_name_for_email`,
 `workspace_label_for_email`).
+
+## 862. Releasing a held payment from a run refuses the run's creator, by the run's own maker-checker (closes the release follow-up (c))
+
+**Context.** `POST /api/payments/{id}/compliance/release` re-runs
+`_execute_single_payment` for a payment the sanctions / KYC gate parked at
+`pending_compliance`: when the hold has cleared it sends the payment to the
+processor, exactly as `/runs/{id}/execute` and `/retry-failed` do. Those two
+refuse the user who created the run (`run_segregation_violated(initiated_by,
+…)`, default on, `settings.payments.require_run_segregation: false` the
+single-operator opt-out). The release was gated by `payment.execute` and
+`payment_controls.compliance_hold_refusal`, which reads the payment's status
+only, so the run's creator could have another user execute the run and then
+send each held leg themselves: money moved on the word of the person the
+run's control exists to keep out.
+
+**Decision.** One verdict, `payment_controls.compliance_release_refusal(payment,
+run_initiated_by, actor_id, payment_config)`: the hold refusal first
+(`payment_not_on_compliance_hold`, 409), then `run_segregation_violated`
+against the payment's run's `initiated_by`, refused 403
+`payment_run_segregation` with `params.step = "compliance_release"` (the
+`_segregation_for` shape the record-outside and bank-file steps use). The
+endpoint raises from it before any lock on the processor path or dispatch
+marker is taken, and `GET /api/payments` computes each row's
+`release_refusal` from the same function, loading the page's run creators in
+one query, so the History tab hides Release for the creator instead of
+offering a control that 403s. The web app names the step
+(`refusal.paymentRunSegregationRelease`, six locales); the phone does not
+release holds and renders an unknown step by the server's sentence.
+
+**Why.** The rule is the run's, not a new one: the same predicate, the same
+opt-out and the same code, so a change to who may move a run's money changes
+the release with it. The step token lets the page say "release a held
+payment" rather than "approve or execute".
+
+**Left as it is.** Dismiss (`/compliance/dismiss`, `payment.void`) moves no
+money and is not gated. A standalone payment (`POST /api/payments`, no run)
+records no creator and is booked and sent by one person in one call with no
+maker-checker, so its release has no creator to compare and none is added
+here. A run with no recorded `initiated_by` (legacy) is not refused, as for
+execute.
+
+## 863. The edit screens grey a paid invoice's money and payee before the save, and the phone states the three paid-invoice refusals (closes the PR #889 third review's edit-modal follow-up (c))
+
+**Context.** Since §849 and §857 an invoice with a payment row in any status
+(a voided one included) refuses a change to its currency (409
+`invoice_currency_has_payments`), its money (`invoice_amounts_have_payments`)
+and its payee (`invoice_payee_has_payments`). Neither edit screen knew it
+ahead of time: `edit_financials` and `InvoiceResponse.financially_locked` say
+nothing about a payment row, so on a recalled, paid-then-voided invoice back in
+review the web modal and the mobile edit sheet let a person type a new amount,
+vendor or line figure, and only the save's 409 stopped them. The web toast was
+localized; the phone showed the server's English.
+
+**Decision.**
+
+1. **One question, asked where each screen already reads.**
+   `services/paid_invoice_freeze.invoice_has_payment` stays the only question.
+   `GET /api/invoices/{id}/review-actions` gains two verdicts from
+   `paid_invoice_freeze.paid_edit_verdicts`, `edit_amounts` and `edit_payee`,
+   each `null` or the very coded refusal the doors answer (the refusal dicts
+   are now built by `amounts_refusal()` / `payee_refusal()`, which the doors
+   share, so the verdict and the 409 cannot word it differently).
+   `GET /api/invoices/{id}` gains `has_payment: bool`. Every other
+   `InvoiceResponse` (lists, write responses) carries `null`, "not asked", so a
+   list pays no query per row.
+2. **Why two carriers.** The web modal opens on a list-row snapshot and never
+   reads the detail response; it already waits on `review-actions` before it
+   lets Save go and fails closed until it lands, so the freeze rides there and
+   is fresh on every open. The mobile detail screen reads `GET /{id}` before it
+   opens the sheet, and asks `review-actions` only for the statuses with an
+   action bar, so the sheet reads `has_payment`. Both are the one helper.
+3. **Web.** `utils/invoicePaidFreeze.invoiceFieldFreeze` reads the two
+   verdicts beside the modal's reading of `edit_financials`: a refusal (or no
+   answer yet) disables the amount, subtotal, tax amount, shipping, discount,
+   tax rate and currency (`edit_amounts`), and the vendor and payment method
+   (`edit_payee`), and leaves them out of the save, as the approval lock does.
+   Line descriptions and line GL coding stay editable; line figures are
+   disabled, Add Line and the row delete are hidden, and a line save keeps each
+   line's stored number (the server compares figures line number by line
+   number, so a renumbering would read as a change). The invoice number and PO
+   number are not part of the payment freeze and stay open. Where the approval
+   lock does not already speak, the modal says why above the form
+   (`invoices.modal.paidFrozen`, six locales).
+4. **Mobile.** `Invoice.hasPayment` (missing = frozen, as
+   `financiallyLocked`) makes the edit sheet's vendor and amount read-only with
+   a notice and helper text (seven ARB locales), and `stripPaidFields`
+   (`kPaidInvoiceFields`) keeps them out of the diff; GL account, description,
+   invoice number and PO stay open. The three codes are mapped in
+   `lib/l10n/coded_refusal_messages.dart`, and the edit sheet's failure snack
+   now reads that registry after the GL-chart one, so a refusal that does reach
+   the phone (a payment recorded after the sheet opened) is in the reader's
+   language.
+
+**Rejected.**
+
+- `has_payment` on every list row through one batched query. It would carry a
+  snapshot as old as the list into the modal, while `review-actions` is read
+  fresh on each open and is already the modal's fail-closed gate.
+- Folding the freeze into `edit_financials`. That verdict freezes the invoice
+  number and PO too and drives the "recall the approval" sentence; the payment
+  freeze keeps both open and has no recall to offer, so one code would have
+  had to mean two rules.
+- A third `edit_currency` verdict. The currency freeze is the same fact as the
+  money freeze, and the currency field follows `edit_amounts`.
+
+Tests: `backend/tests/test_invoice_paid_amount_freeze.py` (the detail's
+`has_payment` and both verdicts, with and without a voided payment; a list row
+states `null`); `frontend/src/lib/utils/invoicePaidFreeze.test.ts`;
+`frontend/tests-e2e/invoices/financial-lock.spec.ts` (a voided payment greys
+the money and payee, the note shows, and a description save carries none of
+them); mobile `test/widgets/invoice_edit_sheet_test.dart`,
+`test/screens/invoice_detail_screen_test.dart` (the sheet opens greyed from
+`has_payment`; a 409 `invoice_amounts_have_payments` is stated from its code),
+`test/l10n/coded_refusal_messages_test.dart` and `test/models/invoice_test.dart`.
+
+## 864. The admin's delete gets the erasure override's rule; the person's leave gets none (narrows the §859 override follow-up (c))
+
+**Context.** §859 gave an admin an audited override of an erasure deferred by
+open records (`POST /api/privacy/requests/{id}/override`): admin only, a
+second factor (`erasure_override`), a reason of at least ten characters
+judged trimmed, refused while work waits on the person or while a run of
+theirs can still move money (`segregation_holds.override_blockers`). Two
+other removals were refused by the same open-records check with no override
+at all: the admin's delete of a member (`409 user_delete_open_records`) and
+the person's own leave (`409 membership_leave_open_records`). An admin who
+had already decided, on the record, that the workspace proceeds past those
+records could erase the person but not delete them, which is the smaller
+act.
+
+**Decision.**
+1. **The route.** `POST /api/admin/users/{user_id}/delete-override`, body
+   `{reason, step_up}` (`schemas/admin.UserDeleteOverrideRequest`: 10 to 500
+   characters, judged trimmed and kept trimmed, as §859's). It runs the
+   single delete itself (`api/admin._delete_one_user`, now shared by
+   `DELETE /api/admin/users/{id}` and this route), so the owner, last-admin,
+   self and authorization refusals and the account row lock are the plain
+   delete's.
+2. **Who.** Admin only (`require_roles(ROLE_ADMIN)`), the erasure override's
+   gate, not `user.manage`: a custom role that may delete members may not
+   set a segregation hold aside. Behind `require_sensitive_step_up` with its
+   own operation, `user_delete_override`, taken before anything is locked
+   (a passkey proof commits the control-plane session, §678). The web
+   collects it through the app-wide prompt (`withSensitiveStepUp`).
+3. **One rule.** Which holds an override may pass is read by one function,
+   `privacy_erasure.override_blockers_holding` (the open-records scan and
+   `segregation_holds.override_blockers` over it), which both routes now
+   call, so the erasure override and the delete override cannot drift.
+   It refuses (`409 user_delete_override_blocked`, `params.blockers =
+   {kind: count}`) work waiting on the person (`open_approvals`,
+   `open_approval_steps`, `workflow_approver`) and a run of theirs that can
+   still move money (`live_payment_runs`, read from its payments by
+   `run_can_still_move_money`). The plain delete's three assignment counts
+   (an invoice assigned to them, an approval step, an active workflow naming
+   them) still answer its reassign `409`: that is work waiting on them too.
+4. **What is recorded.** `user.delete_override` (`reason`, `held_by`: the
+   counts still open at that moment, `step_up`: the proof kind), written
+   beside `user.deleted` in the delete's own transaction through
+   `record_auth_audit_or_raise`, so a delete never lands without its reason
+   (a failed write is the delete's `503`). With nothing open the route is the
+   plain delete and writes no override row.
+5. **Concurrency.** The account row lock the delete already takes first
+   (`_lock_account`) serializes two overrides of the same person: the second
+   finds the member gone and answers `404`, so one person is removed once
+   with one override row.
+6. **The leave has no override.** The person leaving is implicated in every
+   record that holds them (they entered, approved, recorded or created it),
+   and a segregation hold exists so that an implicated person cannot clear
+   their own work. A self-override would be exactly that. The `409
+   membership_leave_open_records` now says so and tells them to ask an
+   admin, who can deactivate them now or remove them with a recorded reason
+   (the delete override above). The web refusal text says the same in all
+   six locales; the phone has no leave flow.
+7. **The web.** The Users panel's "not removed" dialog offers **Remove
+   anyway** (a danger row action named for the person) to an admin, for a
+   person open records hold, beside **Deactivate instead**. It opens the
+   reason form the privacy page's override uses, now one component
+   (`components/admin/OverrideReasonModal.svelte`), with
+   `utils/overrideReason.ts` deciding when the reason is ready and when the
+   action is offered.
+
+**Rejected.**
+- An `override` body on `DELETE /api/admin/users/{id}`: a body on `DELETE` is
+  dropped by some clients and proxies, and the override is a different act
+  with a different gate.
+- `user.manage` as the gate: it would let a custom role set aside the
+  segregation sets the permission layer exists to split.
+- A self-override of the leave, even behind the account step-up: the
+  person's second factor proves who they are, not that they are independent
+  of their own records.
+- Copying the blockers rule into `api/admin`: the first change to §859's
+  rule would then reach one of the two overrides only.
+
+**Where it is pinned.** `backend/tests/test_erasure_override.py`: the delete
+override deletes, keeps the open invoice's uploader id and writes
+`user.delete_override` with the reason, `held_by` and the proof beside
+`user.deleted`; a non-admin, a missing factor and a padded reason are
+refused with nothing written; an assigned invoice and a live run refuse it
+with `user_delete_override_blocked` exactly as they refuse the erasure
+override; a stopped run does not; two concurrent overrides make one delete.
+`backend/tests/test_erasure_open_records.py`: the leave refusal points the
+person to an admin. `frontend/src/lib/utils/overrideReason.test.ts` and
+`frontend/src/lib/api/codedRefusals.test.ts`: the reason rule, who is offered
+the action, and the new refusal in every locale.
+
+Docs: `backend/docs/api-surface.md` (`/admin`), `backend/docs/privacy.md`,
+`docs/user-management.md`.
+
+## 865. Business Central pages its chart and vendor syncs by `@odata.nextLink`, and follows a link only on its own API origin (narrows the §615 follow-up (c))
+
+**Problem.** Business Central served its whole bounded listing as one page. Its one-shot `list_vendors` / `list_gl_accounts` already followed `@odata.nextLink` at 100 rows a page, but stopped at `SYNC_LISTING_MAX_ROWS` (10,000) and raised `ErpListingIncomplete` `truncated`, and the streamed syncs of §610 and §615 got that whole listing as one final page. A company with a chart or vendor master past 10,000 rows therefore answered 502 on every sync. Separately, the nextLink was followed wherever it pointed. The bearer token for the customer's whole Business Central tenant rides on every request, so a nextLink naming another host (a compromised or misbehaving response, or a proxy rewriting it) would have sent that token, and a server-side request we did not choose, to it. A body with no `value` list was read as an empty page, which ends a walk, and an empty collection reads as every link gone (§284).
+
+**Decision.**
+
+- **`BusinessCentralAdapter` overrides `list_vendor_page` and `list_gl_account_page`.** Each call reads one server-driven page, asking for `Prefer: odata.maxpagesize=1000`. The cursor is BC's own `@odata.nextLink`, resolved against the page read (OData allows a relative link). A page with no nextLink ends the walk. No `$top` is sent. The figures come from Microsoft's "Server-Driven Paging in OData Web Services" (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/webservices/server-driven-paging-in-odata-web-services, checked 2026-12-20), cited beside the constant:
+  - at most 20,000 entities a page by default, fixed online;
+  - a client lowers that per request with `Prefer: odata.maxpagesize=<n>`, never above the server's maximum;
+  - the response then carries the next page as `@odata.nextLink`.
+
+  1,000 a page, as NetSuite's (§860), keeps each request short, and `SYNC_STREAM_MAX_PAGES` still reaches a million rows. The one-shot listings and the PO listing keep their 100-row pages and their bound.
+- **A nextLink is followed only on the configured API origin.** The origin is the scheme, host and port (default filled in) of the first page's URL: the admin `base_url` already held to `api.businesscentral.dynamics.com` and the SSRF guard, or the operator's `erp_d365_api_base`. A link on any other origin, a link carrying credentials, or one that does not parse fails the page as `fetch_failed` before any request goes to it. A cursor handed back to a page method is checked the same way before a token is minted. The one-shot listings read through the same page reader (`_read_page`), so they hold links to the origin too.
+- **A page that cannot carry the walk on is `fetch_failed`, never an empty last page.** That covers:
+  - a body with no `value` list;
+  - a nextLink that is not a string;
+  - a nextLink naming the page just read;
+  - a page with a nextLink and no row;
+  - a non-200, a network error or an unparseable body.
+
+  A link that cycles back to an earlier page is `read_listing_pages`' repeated-cursor refusal, and a walk past `SYNC_STREAM_MAX_PAGES` is `truncated`. An empty page with no nextLink is an empty collection, as before.
+- **fake-erp pages Business Central the way BC does, at a small scale.** `vendors` now pages like `accounts` and `purchaseOrders`, and every page is capped at `D365_SERVER_MAX_PAGE_SIZE` (2), BC online's 20,000 scaled down to the fixtures; BC takes the smaller of that and `odata.maxpagesize`. Every BC listing the e2e specs and the in-process adapter tests read there now spans several pages and follows an absolute nextLink.
+
+**Rejected.**
+- `$top` / `$skip` client paging: Microsoft advises server-driven paging instead, and a row deleted between two requests would shift the next page and skip a live row, which the syncs read as absent.
+- Holding the nextLink to the full path prefix (`…/companies(<id>)/<collection>`): BC may render the company segment differently from how we sent it, and the credential risk is the host, not the path.
+- Raising the one-shot bound instead: it keeps one request for the whole collection, which the request's own time still stops.
+
+**Where it is pinned.**
+
+`backend/tests/test_erp_gl_sync.py`, Business Central streamed listings:
+- against fake-erp in process: a chart walk over three pages equals the one-shot listing, asks for 1,000 a page and hands the first two pages to the partial-page hook; a vendor walk over two pages keeps `$expand=paymentTerm` on the nextLink;
+- a nextLink on another host, port or scheme, with credentials, or scheme-relative, is never requested, in the page and the one-shot listing;
+- a cursor off the origin is refused with no request and no token;
+- a relative nextLink is resolved and followed;
+- an empty page ends the walk only with no nextLink; an empty page with one, a body with no `value` and a non-string link fail;
+- a self-naming link fails the page, and a cycle fails the walk.
+
+Docs: `backend/docs/erp-integration.md` (§ Business Central pages both listings by `@odata.nextLink`, and § Business Central → Paging) and `tools/fake-erp/README.md`.
+
+**Not verified:** against a real Business Central tenant. That BC renders `@odata.nextLink` absolute on the same origin as the request is Microsoft's documented behaviour and the OData convention, not something we have seen on a live company; if BC ever answered on another host, every listing would fail `fetch_failed` rather than leak, and the fix would be to widen the allowed origin deliberately.
+
+## 866. A person's own erasure deferred by open records is told to that workspace's admins, with the date an answer is due (narrows the §754 follow-up (c))
+
+**Problem.** When a person deletes their own account (`POST /api/auth/account/erasure`) and a workspace's open records still rest on their account id, the erasure is deferred and recorded in that workspace's request history and trail (§754), and the person is told it was recorded. Nobody in the workspace was told. The workspace is the controller and owes the person an answer within one month of receipt (GDPR Art. 12(3)-(4)); a row on a page nobody opens starts no one on that clock, and the §859 override is only useful to an admin who knows there is something to override.
+
+**Decision.**
+
+1. **Who and when.** After the deferral commits in a workspace, each of that workspace's admins (`resolve_role_user_ids(org, admin)`, the recipients `partner_linked` uses, §679) gets an `erasure_deferred` notification through `notify_event`: an in-app row and an email, each gated by the admin's own preference in that workspace (§724), email in their locale (six). `services/erasure_deferral_notices.notify_erasure_deferred`; `api/account_privacy._record_deferrals` only calls it. A workspace other than the one the person asked in is recorded and told on its own database and session. Once per recorded deferral: `record_deferred_erasure` now returns the new request's id, or None for a repeat with nothing changed, and a None tells nobody.
+2. **What it says.** The date the request was received, how many open records hold it and of how many kinds, and the date an answer is due. Counts and dates only: no name, no address, no record identity, the same as the Privacy page shows. `entity_type` `privacy_request`, `entity_id` the deferred request; the web opens `/admin/privacy`, where the deferred row lists each kind with a link to its records (§819) and the Override (§859).
+3. **The due date.** The request's `created_at`, on its UTC date, plus one calendar month: the same day of the next month, or that month's last day when it has none (31 January → 28 or 29 February) (`erasure_deferral_notices.answer_due`). `GET /api/privacy/requests` carries it as `answer_due` on a deferred erasure (null elsewhere), and the Privacy page's deferred row shows it in all six locales. The two further months Art. 12(3) allows for a complex request are not assumed: extending is the workspace's decision, to be taken and told to the person, and nothing in the product records one yet.
+4. **Best-effort, after the commit.** A notice that fails (recipients unreadable, a template, the database) is logged by exception class only and returns 0; the person's 409 and the recorded deferral are unchanged. The email leg itself runs post-commit through `notify_event` as every notice does.
+5. **Not for the admin's own deferral.** `POST /api/privacy/erasure` deferred by open records is answered to the admin who asked; telling them again adds nothing.
+
+**Rejected.**
+- *Queuing the notice on the deferral's own transaction (`enqueue_post_commit`).* The in-app rows have to be written to the workspace's database in a transaction of their own after the deferral commits anyway; calling the notice after the commit on its own session is the same guarantee with one fewer moving part, and is how `partner_link_notices` already does it.
+- *Naming each kind in the notice.* It would need sixteen kind labels in six email locales, a second copy of the web's labels that would drift; the Privacy page the notice opens already names and links each kind. The notice gives the counts.
+- *Assuming the three-month ceiling.* It would tell admins they have three months when the default is one.
+- *Mobile.* The phone shows no privacy requests; an `erasure_deferred` row is listed there under its generic event name and opens nothing, as `partner_linked` does.
+
+**Where it is pinned.** `backend/tests/test_erasure_deferral_notices.py`: the due-date rule (mid-month, 31 January in a common and a leap year, 31 March, 31 December, a late-evening timestamp read on its UTC date); the person's own deferral notifies exactly the workspace's admins, once, naming the request and the due date and not the person, and a repeat notifies nobody; the history returns `answer_due` on the deferred row only; a deferral in two workspaces notifies each workspace's admins on its own database; a failing recipient lookup leaves the 409 and the deferral as they were. `frontend/src/lib/utils/notificationHref.test.ts`: the notice opens `/admin/privacy`.
+
+Docs: `backend/docs/privacy.md` § Deferred while open records still name the person and § `GET /api/privacy/requests`; `backend/docs/notifications.md` § Event → recipient matrix and § Preferences.
