@@ -30,7 +30,9 @@ from tests.test_erasure_open_records import (  # noqa: F401
     _assigned,
     _audit,
     _deferrals,
+    _drop,
     _invoice,
+    _person,
     _run_row,
     pat,
 )
@@ -349,6 +351,54 @@ async def test_a_delete_override_needs_an_admin_a_second_factor_and_a_reason(
     assert padded.status_code == 422, padded.text
     assert await _exists(realdb, pat["user_id"])
     assert await _audit(realdb, "user.delete_override", entity_id=pat["user_id"]) == []
+
+
+async def test_a_custom_role_holding_user_manage_may_delete_but_not_override(
+    realdb, admin_with_totp
+):
+    # `user.manage` lets a custom role delete members; the override is
+    # admin only (`require_roles(ROLE_ADMIN)`), so a custom role cannot set a
+    # segregation hold aside (decisions §864).
+    from sqlalchemy import delete
+
+    from app.models.user import Role, UserRole
+    from app.services.memberships import load_member
+
+    # A clerk target: a `user.manage`-only caller may act on no one holding a
+    # role it could not grant (`_authorize_target_mutation`).
+    target = await _person(realdb, role="ap_clerk")
+    await _invoice(realdb, uploaded_by_id=target["user_id"])
+    info = realdb.info("a")
+    clerk = info.users["ap_clerk"]
+    async with realdb.control_sessionmaker()() as s:
+        role = Role(
+            name=f"people-{uuid.uuid4().hex[:6]}",
+            organization_id=info.org_id,
+            permissions=["user.manage"],
+        )
+        s.add(role)
+        await s.flush()
+        mid = (await load_member(s, clerk, info.org_id)).membership.id
+        s.add(UserRole(membership_id=mid, role_id=role.id))
+        await s.commit()
+        role_id = role.id
+    try:
+        async with realdb.client(key="a", role="ap_clerk") as c:
+            plain = await c.delete(f"/api/admin/users/{target['user_id']}")
+        override = await _delete_override(realdb, target["user_id"], role="ap_clerk")
+
+        # The permission gets the plain delete as far as the open records.
+        assert plain.status_code == 409, plain.text
+        assert plain.json()["detail"]["code"] == "user_delete_open_records"
+        assert override.status_code == 403, override.text
+        assert await _exists(realdb, target["user_id"])
+        assert await _audit(realdb, "user.delete_override", entity_id=target["user_id"]) == []
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(UserRole).where(UserRole.role_id == role_id))
+            await s.execute(delete(Role).where(Role.id == role_id))
+            await s.commit()
+        await _drop(realdb, target["user_id"])
 
 
 @pytest.mark.parametrize(
