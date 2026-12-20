@@ -6,7 +6,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
@@ -177,7 +177,7 @@ from app.utils.body_limits import read_upload_or_413
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import resolve_day_first_preference, utc_today
 from app.utils.http import content_disposition_attachment, detail_text
-from app.utils.minor_units import excess_places
+from app.utils.minor_units import excess_places, input_step
 from app.utils.search import ilike_contains
 
 # Past approval and handed onward: no edit, delete or bulk change. One set,
@@ -2090,10 +2090,38 @@ PAID_HEADER_MONEY = (*_HEADER_MONEY, "tax_rate")
 PAID_LINE_MONEY = ("quantity", "unit_price", "tax", "total")
 
 
-def _line_money(lines) -> Counter:
-    """The lines' money as a multiset: a re-ordered or re-described save of the
-    same figures is not a change; a changed, added or removed figure is."""
-    return Counter(tuple(getattr(li, n) for n in PAID_LINE_MONEY) for li in lines)
+#: What each frozen figure is stored at, so a submitted echo is compared on
+#: the column's own grid: ``quantity`` ``Numeric(12, 4)``, ``tax_rate``
+#: ``Numeric(5, 2)``; money is put on its currency's grid by the flush hook
+#: (``models/money_grid.round_money_on``), or kept at three places when the
+#: invoice has no code (decisions §846).
+_FIXED_STEPS = {"quantity": Decimal("0.0001"), "tax_rate": Decimal("0.01")}
+
+
+def _as_stored(name: str, value, currency: str | None):
+    """``value`` on the grid its column stores it at; None stays None."""
+    if value is None:
+        return None
+    try:
+        value = Decimal(value)
+    except (ArithmeticError, TypeError, ValueError):
+        return value
+    if not value.is_finite():
+        return value
+    step = _FIXED_STEPS.get(name) or (input_step(currency) if currency else Decimal("0.001"))
+    return value.quantize(step, rounding=ROUND_HALF_UP)
+
+
+def _line_money(rows, currency: str | None) -> Counter:
+    """The lines' money keyed by line number: ``(line_number, quantity,
+    unit_price, tax, total)`` per line. Re-ordering or re-describing the same
+    lines is not a change; a changed figure, an added or removed line, or a
+    figure moved to another line number (a swap) is. ``rows`` are
+    ``(line_number, *PAID_LINE_MONEY)`` tuples."""
+    return Counter(
+        (number, *(_as_stored(n, v, currency) for n, v in zip(PAID_LINE_MONEY, money, strict=True)))
+        for number, *money in rows
+    )
 
 
 async def refuse_money_edit_with_payments(
@@ -2110,7 +2138,9 @@ async def refuse_money_edit_with_payments(
     approver's corrections); only a value that differs from the stored one
     counts, so a save that echoes the figures back is not refused. ``lines`` is
     the full replacement line set (``PUT /line-items``), compared with the
-    stored lines on :data:`PAID_LINE_MONEY` alone.
+    stored lines line number by line number on :data:`PAID_LINE_MONEY` alone.
+    Both sides are put on the grid the column stores, so an echo written with
+    more or fewer places than the stored figure is not a change.
 
     A payment states what was sent for this invoice. Changing its amount or
     lines afterwards would leave the payment's record and the invoice it paid
@@ -2120,20 +2150,32 @@ async def refuse_money_edit_with_payments(
     changed = False
     if header:
         changed = any(
-            name in header and header[name] != getattr(invoice, name) for name in PAID_HEADER_MONEY
+            name in header
+            and _as_stored(name, header[name], invoice.currency)
+            != _as_stored(name, getattr(invoice, name), invoice.currency)
+            for name in PAID_HEADER_MONEY
         )
     if not changed and lines is not None:
         from app.models.invoice import InvoiceLineItem
 
         stored = (
             await db.execute(
-                select(*(getattr(InvoiceLineItem, n) for n in PAID_LINE_MONEY)).where(
-                    InvoiceLineItem.invoice_id == invoice.id
-                )
+                select(
+                    InvoiceLineItem.line_number,
+                    *(getattr(InvoiceLineItem, n) for n in PAID_LINE_MONEY),
+                ).where(InvoiceLineItem.invoice_id == invoice.id)
             )
         ).all()
-        stored_money = Counter(tuple(r) for r in stored)
-        changed = stored_money != _line_money(lines)
+        # A submitted line with no number is saved as its position (1-based),
+        # exactly as `PUT /line-items` numbers it.
+        submitted = [
+            (
+                li.line_number if li.line_number is not None else i + 1,
+                *(getattr(li, n) for n in PAID_LINE_MONEY),
+            )
+            for i, li in enumerate(lines)
+        ]
+        changed = _line_money(stored, invoice.currency) != _line_money(submitted, invoice.currency)
     if not changed or not await invoice_has_payment(db, invoice.id):
         return
     raise HTTPException(
