@@ -2171,8 +2171,12 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
-	it('states an override of a deferred erasure that is refused, in every locale (decisions §859)', () => {
-		for (const code of ['erasure_override_blocked', 'erasure_override_not_deferred']) {
+	it('states an override of a deferred erasure or a delete that is refused, in every locale (decisions §859, §864)', () => {
+		for (const code of [
+			'erasure_override_blocked',
+			'erasure_override_not_deferred',
+			'user_delete_override_blocked'
+		]) {
 			expect(backendSource('api/refusals.py')).toContain(`= "${code}"`);
 			for (const [locale, messages] of LOCALES) {
 				const out = localizeApiDetail(
@@ -2227,6 +2231,11 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			);
 			expect(left, locale).toBeTruthy();
 			expect(left, locale).not.toBe('server English');
+			if (locale === 'en') {
+				// The person cannot set aside their own hold; an admin can remove
+				// them with a reason (decisions §864).
+				expect(left).toContain('remove you from the workspace with a recorded reason');
+			}
 		}
 		for (const code of ['erasure_open_records', 'user_delete_open_records']) {
 			for (const [locale, messages] of LOCALES) {

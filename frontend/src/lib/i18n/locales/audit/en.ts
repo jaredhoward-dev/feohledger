@@ -371,6 +371,7 @@ export const enAudit = {
 	'audit.action.user.created': "User created",
 	'audit.action.user.deactivation_refused': "User deactivation refused",
 	'audit.action.user.deleted': "User deleted",
+	'audit.action.user.delete_override': "User deleted past open records by an admin",
 	'audit.action.user.password_reset': "User password reset",
 	'audit.action.user.sessions_revoked': "User sessions revoked",
 	'audit.action.user.invited': "User invited",

@@ -9,6 +9,7 @@
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import StepUpPrompt from '#lib/components/ui/StepUpPrompt.svelte';
+	import OverrideReasonModal from '#lib/components/admin/OverrideReasonModal.svelte';
 	import LinkedMessage from '#lib/components/ui/LinkedMessage.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import {
@@ -25,6 +26,7 @@
 	import { PERM_VENDOR_BANK_CHANGE_APPROVE } from '#lib/types/admin.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
+	import { overrideReasonReady } from '#lib/utils/overrideReason.ts';
 	import { openRecordLinks, openRecordParts } from '#lib/api/codedRefusals.ts';
 	import {
 		SUBJECT_TYPES,
@@ -299,7 +301,7 @@
 	let overrideSubmitting = $state(false);
 	let overrideStepUpOpen = $state(false);
 	let overrideStepUpError = $state<string | null>(null);
-	const overrideReasonOk = $derived(overrideReason.trim().length >= 10);
+	const overrideReasonOk = $derived(overrideReasonReady(overrideReason));
 
 	function openOverride(r: DataSubjectRequestSummary) {
 		overriding = r;
@@ -656,56 +658,19 @@
 />
 
 <!-- Override a deferred erasure (decisions §859) -->
-<Modal
+<OverrideReasonModal
 	open={overriding !== null && !overrideStepUpOpen}
-	ariaLabel={m('admin.privacy.override.title')}
-	width="md"
-	onclose={() => {
-		if (!overrideSubmitting) overriding = null;
-	}}
->
-	<h2>{m('admin.privacy.override.title')}</h2>
-	<div class="erase-warning" role="alert">{m('admin.privacy.override.body')}</div>
-	<form
-		onsubmit={(e) => {
-			e.preventDefault();
-			handleOverride();
-		}}
-	>
-		<label class="note-label" for="override-reason">{m('admin.privacy.override.reason')}</label>
-		<textarea
-			id="override-reason"
-			data-testid="erasure-override-reason"
-			bind:value={overrideReason}
-			rows="3"
-			minlength="10"
-			maxlength="500"
-			required
-			disabled={overrideSubmitting}
-		></textarea>
-		<div class="modal-footer">
-			<button
-				type="button"
-				class="btn-cancel"
-				onclick={() => (overriding = null)}
-				disabled={overrideSubmitting}
-			>
-				{m('common.cancel')}
-			</button>
-			<RowAction
-				variant="danger"
-				type="submit"
-				ariaLabel={m('common.rowActionAria', {
-					action: m('admin.privacy.override.confirm'),
-					name: overriding?.subject_id ?? ''
-				})}
-				disabled={!overrideReasonOk || overrideSubmitting}
-			>
-				{m('admin.privacy.override.confirm')}
-			</RowAction>
-		</div>
-	</form>
-</Modal>
+	title={m('admin.privacy.override.title')}
+	body={m('admin.privacy.override.body')}
+	reasonLabel={m('admin.privacy.override.reason')}
+	confirmLabel={m('admin.privacy.override.confirm')}
+	subjectName={overriding?.subject_id ?? ''}
+	busy={overrideSubmitting}
+	bind:reason={overrideReason}
+	reasonTestId="erasure-override-reason"
+	onconfirm={() => handleOverride()}
+	onclose={() => (overriding = null)}
+/>
 
 <StepUpPrompt
 	open={overrideStepUpOpen}

@@ -167,3 +167,29 @@ class ConfirmIndependentRequest(BaseModel):
     the sensitive step-up (``admin_independence_confirm``)."""
 
     step_up: MFAStepUpRequest | None = None
+
+
+class UserDeleteOverrideRequest(BaseModel):
+    """An admin's delete of a member past the open records that refuse a plain
+    delete (``POST /api/admin/users/{user_id}/delete-override``, decisions
+    §864), under the same rule as the erasure override (§859). ``reason`` is
+    why the workspace proceeds while records are still open; it is kept on
+    the ``user.delete_override`` audit row, so it names no one."""
+
+    reason: str = Field(..., min_length=10, max_length=500)
+    step_up: MFAStepUpRequest | None = Field(
+        default=None,
+        description=(
+            "A current authenticator `code`, or a passkey `assertion` minted by "
+            "/api/auth/mfa/step-up/passkey for operation `user_delete_override`."
+        ),
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_says_something(cls, value: str) -> str:
+        # Judged trimmed and kept trimmed, as the erasure override's reason is.
+        trimmed = value.strip()
+        if len(trimmed) < 10:
+            raise ValueError("reason must be at least 10 characters, not counting spaces")
+        return trimmed

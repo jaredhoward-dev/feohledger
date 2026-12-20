@@ -5752,5 +5752,6 @@ export const messages = {
 	'supplierChat.error.reopen': "スレッドを再開できませんでした",
 	'supplierChat.error.download': "ダウンロードに失敗しました",
 	'stepUpPrompt.hint.configDiscard': "停止中の設定を破棄するには 2 つ目の要素が必要です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
+	'stepUpPrompt.hint.userDeleteOverride': "未完了の記録があるまま削除するには 2 つ目の要素が必要です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'payments.cards.generateLoadFailed': "カードのフォームを読み込めませんでした。接続を確認して、もう一度お試しください。",
 } satisfies Messages;

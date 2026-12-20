@@ -368,6 +368,7 @@ export const messages = {
 	'audit.action.user.created': "Usuario creado",
 	'audit.action.user.deactivation_refused': "Desactivación de usuario rechazada",
 	'audit.action.user.deleted': "Usuario eliminado",
+	'audit.action.user.delete_override': "Usuario eliminado por un administrador pese a registros abiertos",
 	'audit.action.user.password_reset': "Contraseña de usuario restablecida",
 	'audit.action.user.sessions_revoked': "Sesiones de usuario revocadas",
 	'audit.action.user.invited': "Usuario invitado",

@@ -284,6 +284,23 @@ function createAdminStore() {
 
 	async function deleteUser(id: string): Promise<void> {
 		await api.delete(`/api/admin/users/${id}`);
+		dropDeleted(id);
+	}
+
+	/** An admin's delete past the open records that refused `deleteUser`
+	 *  (decisions §864): a reason, and the second factor the app-wide
+	 *  prompt collects (operation `user_delete_override`). */
+	async function deleteUserOverride(id: string, reason: string): Promise<void> {
+		await withSensitiveStepUp('user_delete_override', (stepUp) =>
+			api.post(`/api/admin/users/${encodeURIComponent(id)}/delete-override`, {
+				reason,
+				...(stepUp ? { step_up: stepUp } : {})
+			})
+		);
+		dropDeleted(id);
+	}
+
+	function dropDeleted(id: string) {
 		usersSequence.supersedeInFlight();
 		users = users.filter((u) => u.id !== id);
 		total = Math.max(0, total - 1);
@@ -385,6 +402,7 @@ function createAdminStore() {
 		revokeUserSessions,
 		confirmIndependent,
 		deleteUser,
+		deleteUserOverride,
 		bulkDeleteUsers,
 		createRole,
 		updateRole,

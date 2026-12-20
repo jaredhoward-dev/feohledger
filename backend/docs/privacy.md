@@ -600,6 +600,21 @@ A request that is not a deferred erasure of a member answers
 `409 erasure_override_not_deferred`. The admin page offers **Override** on the
 newest deferred row, with the reason field and the step-up.
 
+**The same override reaches the admin's delete** (decisions §864).
+`POST /api/admin/users/{user_id}/delete-override` lets an admin delete a
+member that `user_delete_open_records` refused, with a reason and a
+second-factor step-up (operation `user_delete_override`). Which holds it may
+pass is decided by the same function as the erasure override
+(`privacy_erasure.override_blockers_holding`), so the two cannot drift: work
+waiting on the person or a live run refuses it (`409
+user_delete_override_blocked`, `params.blockers`), and every other open
+record keeps the deleted id, as here. It writes `user.delete_override` with
+the reason, `held_by` and the proof. **The person's own leave has no
+override**: they are implicated in the records that hold them, so they cannot
+set aside a segregation hold on their own work. The `409
+membership_leave_open_records` tells them an admin can deactivate them, or
+remove them with a recorded reason.
+
 **Who is never held.** Someone already erased (asking again is the idempotent
 no-op; erased means `users.erased_at` is set, which only the erasure does,
 never the address shape, decisions §829), a former member (a workspace's erasure of someone
