@@ -321,6 +321,29 @@ export const EMPTY_ADVANCED_FILTERS: AdvancedSearchFilters = {
 	statuses: [],
 };
 
+/**
+ * The query an advanced search adds to an invoice-list request (the list, the
+ * `/counts` chips and the "select all N matching" ids share it).
+ *
+ * The amount bounds are sent as the decimal text typed, verbatim: `2.250`
+ * stays `2.250` and `9999999999999.999` keeps its fils, which a number would
+ * not. A bound is set when it is not blank, so a `0` bound is sent
+ * (decisions §855).
+ */
+export function advancedSearchParams(af: AdvancedSearchFilters): Record<string, string> {
+	const params: Record<string, string> = {};
+	if (af.vendor) params.vendor = af.vendor;
+	if (af.invoice_number) params.invoice_number = af.invoice_number;
+	if (af.po_number) params.po_number = af.po_number;
+	if (af.description) params.description = af.description;
+	if (af.amount_min.trim() !== '') params.amount_min = af.amount_min.trim();
+	if (af.amount_max.trim() !== '') params.amount_max = af.amount_max.trim();
+	if (af.currency) params.currency = af.currency;
+	if (af.due_date_from) params.due_date_from = af.due_date_from;
+	if (af.due_date_to) params.due_date_to = af.due_date_to;
+	return params;
+}
+
 export interface InvoiceWarning {
 	type: string;
 	severity: 'error' | 'warning' | 'info';

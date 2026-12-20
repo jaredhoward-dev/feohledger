@@ -95,11 +95,13 @@
 			<span aria-hidden="true"></span>
 			<label>
 				<span>{m('advancedSearch.amountMin')}</span>
-				<MoneyInput {currency} placeholder="0" bind:value={amount_min} testid="advanced-amount-min" />
+				<!-- The bound is the text as typed, never a bound number: a number loses
+				     trailing zeros and, past 2^53, the fils (decisions §855). -->
+				<MoneyInput {currency} placeholder="0" value={amount_min} oninput={(e) => (amount_min = e.currentTarget.value.trim())} testid="advanced-amount-min" />
 			</label>
 			<label>
 				<span>{m('advancedSearch.amountMax')}</span>
-				<MoneyInput {currency} placeholder={m('advancedSearch.amountMaxPlaceholder')} bind:value={amount_max} testid="advanced-amount-max" />
+				<MoneyInput {currency} placeholder={m('advancedSearch.amountMaxPlaceholder')} value={amount_max} oninput={(e) => (amount_max = e.currentTarget.value.trim())} testid="advanced-amount-max" />
 			</label>
 			<label>
 				<span>{m('advancedSearch.dueDateFrom')}</span>

@@ -4,7 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('$app/env', () => ({ browser: false }));
 
 import AdvancedSearchModal from './AdvancedSearchModal.svelte';
-import { EMPTY_ADVANCED_FILTERS, type AdvancedSearchFilters } from '#lib/types/invoice.ts';
+import {
+	EMPTY_ADVANCED_FILTERS,
+	advancedSearchParams,
+	type AdvancedSearchFilters
+} from '#lib/types/invoice.ts';
 
 /**
  * The amount range names its currency (decisions §855): a currency field,
@@ -49,7 +53,40 @@ describe('AdvancedSearchModal amount range', () => {
 		expect(tag(body, 'advanced-amount-max')).toMatch(/step="0\.01"/);
 	});
 
+	it('shows a bound as the text it holds, trailing zeros and all', () => {
+		const body = html({ currency: 'KWD', amount_min: '0', amount_max: '9999999999999.999' });
+		expect(tag(body, 'advanced-amount-min')).toMatch(/value="0"/);
+		expect(tag(body, 'advanced-amount-max')).toMatch(/value="9999999999999\.999"/);
+	});
+
 	it('starts every advanced filter blank, the currency included', () => {
 		expect(EMPTY_ADVANCED_FILTERS.currency).toBe('');
+	});
+});
+
+describe('advancedSearchParams', () => {
+	const params = (f: Partial<AdvancedSearchFilters>) =>
+		advancedSearchParams({ ...EMPTY_ADVANCED_FILTERS, ...f });
+
+	it('sends the bounds as the text typed, verbatim', () => {
+		expect(params({ currency: 'KWD', amount_min: '1.005', amount_max: '2.250' })).toEqual({
+			currency: 'KWD',
+			amount_min: '1.005',
+			amount_max: '2.250'
+		});
+		// Past 2^53 a number would round the fils away (…998); the text does not.
+		expect(params({ amount_max: '9999999999999.999' }).amount_max).toBe('9999999999999.999');
+	});
+
+	it('sends a 0 bound: set means not blank, not truthy', () => {
+		expect(params({ amount_min: '0', amount_max: '0.000' })).toEqual({
+			amount_min: '0',
+			amount_max: '0.000'
+		});
+	});
+
+	it('sends nothing for blank filters', () => {
+		expect(params({})).toEqual({});
+		expect(params({ amount_min: ' ', amount_max: '' })).toEqual({});
 	});
 });

@@ -8,7 +8,7 @@
 		AdvancedSearchFilters,
 		InvoiceMatchingIdsResponse
 	} from '#lib/types/invoice.ts';
-	import { INVOICE_STATUSES, INVOICE_STATUS_LABEL_KEYS, BULK_STATUS_TARGET_LABEL_KEYS, EMPTY_ADVANCED_FILTERS, SYSTEM_MANAGED_STATUSES, IMMUTABLE_STATUSES, commonTransitions, ENTRY_BULK_STATUS_TARGETS, INVOICE_ENTRY_ROLES, INVOICE_IMPORT_ROLES, INVOICE_MANAGE_ROLES, selectableMatchingTotal } from '#lib/types/invoice.ts';
+	import { INVOICE_STATUSES, INVOICE_STATUS_LABEL_KEYS, BULK_STATUS_TARGET_LABEL_KEYS, EMPTY_ADVANCED_FILTERS, SYSTEM_MANAGED_STATUSES, IMMUTABLE_STATUSES, commonTransitions, ENTRY_BULK_STATUS_TARGETS, INVOICE_ENTRY_ROLES, INVOICE_IMPORT_ROLES, INVOICE_MANAGE_ROLES, selectableMatchingTotal, advancedSearchParams } from '#lib/types/invoice.ts';
 	import { invoiceStore } from '#lib/stores/invoices.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { adminStore } from '#lib/stores/admin.svelte.ts';
@@ -412,16 +412,7 @@
 		// dependency of whichever effect happens to be calling this.
 		const currentSearch = untrack(() => search);
 		if (currentSearch.trim()) params.search = currentSearch.trim();
-		const af = advancedFilters;
-		if (af.vendor) params.vendor = af.vendor;
-		if (af.invoice_number) params.invoice_number = af.invoice_number;
-		if (af.po_number) params.po_number = af.po_number;
-		if (af.description) params.description = af.description;
-		if (af.amount_min) params.amount_min = af.amount_min;
-		if (af.amount_max) params.amount_max = af.amount_max;
-		if (af.currency) params.currency = af.currency;
-		if (af.due_date_from) params.due_date_from = af.due_date_from;
-		if (af.due_date_to) params.due_date_to = af.due_date_to;
+		Object.assign(params, advancedSearchParams(advancedFilters));
 		if (assignedToId) params.assigned_to_id = assignedToId;
 		if (myApprovalsActive) params.awaiting_my_decision = 'true';
 		if (heldBy) params.held_by = heldBy;
