@@ -1311,3 +1311,107 @@ async def test_reset_looks_up_and_locks_the_instance_for_the_patch_path():
         )
     stmt = db.execute.await_args.args[0]
     assert stmt._for_update_arg is not None
+
+
+# ---------------------------------------------------------------------------
+# A delegate's signature on an `all` level (decisions §858)
+# ---------------------------------------------------------------------------
+
+
+def _all_chain(levels):
+    return _make_instance(
+        state_data={
+            "approval_levels": {
+                "current_level": 0,
+                "levels": [
+                    {
+                        "level": i,
+                        "name": f"L{i}",
+                        "parallel_mode": "all",
+                        "approver_ids": ids,
+                        "approvals": approvals,
+                    }
+                    for i, (ids, approvals) in enumerate(levels)
+                ],
+            }
+        }
+    )
+
+
+def test_a_seat_signed_on_its_holders_behalf_satisfies_an_all_level():
+    from app.services.approval_chain import _level_satisfied, advance_approval_chain
+
+    x, y, d = (str(uuid.uuid4()) for _ in range(3))
+    instance = _all_chain([([x, y], [])])
+    assert advance_approval_chain(instance, uuid.UUID(d), on_behalf_of=x) is False
+    level = instance.state_data["approval_levels"]["levels"][0]
+    assert level["approvals"][0]["user_id"] == d
+    assert level["approvals"][0]["on_behalf_of"] == x
+    assert advance_approval_chain(instance, uuid.UUID(y)) is True
+    # Without `on_behalf_of` a delegate's signature fills no seat.
+    assert not _level_satisfied(
+        {
+            "parallel_mode": "all",
+            "approver_ids": [x, y],
+            "approvals": [{"user_id": d}, {"user_id": y}],
+        }
+    )
+
+
+def test_a_delegator_whose_seat_was_filled_cannot_sign_another_level():
+    from app.services.approval_chain import APPROVAL_LEVEL_REUSE, advance_approval_chain
+
+    x, d, z = (str(uuid.uuid4()) for _ in range(3))
+    instance = _all_chain([([x], [{"user_id": d, "on_behalf_of": x}]), ([x, z], [])])
+    instance.state_data["approval_levels"]["current_level"] = 1
+    with pytest.raises(HTTPException) as exc:
+        advance_approval_chain(instance, uuid.UUID(x))
+    assert exc.value.detail["code"] == APPROVAL_LEVEL_REUSE
+
+
+@pytest.mark.asyncio
+async def test_delegated_seat_skips_a_refused_or_cross_level_delegator():
+    from app.services.approval_chain import APPROVAL_NOT_NAMED_APPROVER, delegated_seat
+
+    x, y, d, w = (str(uuid.uuid4()) for _ in range(4))
+    lookup = AsyncMock(return_value={x: d, y: d})
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=_ORG,
+        uploaded_by_id=uuid.UUID(x),
+        segregation_actor_ids=None,
+    )
+    config = {"require_segregation": True}
+    with patch("app.services.approval_chain.active_delegates", lookup):
+        # X uploaded the invoice: their seat is not D's to fill; Y's is.
+        got = await delegated_seat(
+            None,
+            _all_chain([([x, y], [])]),
+            invoice,
+            uuid.UUID(d),
+            config,
+            receipt_recorder_ids=(),
+            inspection_recorder_ids=(),
+        )
+        assert got == y
+        # Y's authority already signed another level (through W): no seat
+        # left, and a stand-in with no seat is refused rather than recorded.
+        instance = _all_chain([([y], [{"user_id": w, "on_behalf_of": y}]), ([x, y], [])])
+        instance.state_data["approval_levels"]["current_level"] = 1
+        with pytest.raises(HTTPException) as exc:
+            await delegated_seat(
+                None,
+                instance,
+                invoice,
+                uuid.UUID(d),
+                config,
+                receipt_recorder_ids=(),
+                inspection_recorder_ids=(),
+            )
+        assert exc.value.status_code == 403
+        assert exc.value.detail["code"] == APPROVAL_NOT_NAMED_APPROVER
+        # Named on the level: signs as themselves, no seat looked up.
+        assert (
+            await delegated_seat(None, _all_chain([([d, x], [])]), invoice, uuid.UUID(d), config)
+            is None
+        )

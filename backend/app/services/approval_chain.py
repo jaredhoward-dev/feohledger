@@ -15,6 +15,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import NoReturn
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -675,7 +676,9 @@ def approver_ids(invoice: Invoice, instance: WorkflowInstance | None) -> frozens
     * Every approval recorded on its multi-level chain
       (``state_data.approval_levels.levels[].approvals[].user_id``), including a level
       signed while later levels are still open: a level approver is in the
-      approval chain of the invoice, and the chain records them by id.
+      approval chain of the invoice, and the chain records them by id. A
+      delegate's signature on an ``all`` level also names the delegator whose
+      seat it filled (``on_behalf_of``, decisions §858), who counts here too.
 
     Both are reset only where an approval stops being in force — a reject or a
     recall clears the chain, and the next approval overwrites the column — so
@@ -694,6 +697,10 @@ def approver_ids(invoice: Invoice, instance: WorkflowInstance | None) -> frozens
         for approval in approvals if isinstance(approvals, list) else ():
             if isinstance(approval, dict) and approval.get("user_id"):
                 ids.add(str(approval["user_id"]))
+            # A delegate's signature fills the delegator's `all`-mode seat
+            # (decisions §858): the delegator's authority approved too.
+            if isinstance(approval, dict) and approval.get("on_behalf_of"):
+                ids.add(str(approval["on_behalf_of"]))
     return frozenset(ids)
 
 
@@ -1234,6 +1241,11 @@ def discard_signed_chain(instance: WorkflowInstance | None) -> list[dict]:
                         "level": level.get("level"),
                         "name": level.get("name"),
                         "user_id": str(approval["user_id"]),
+                        **(
+                            {"on_behalf_of": str(approval["on_behalf_of"])}
+                            if approval.get("on_behalf_of")
+                            else {}
+                        ),
                         "at": approval.get("at"),
                     }
                 )
@@ -1590,15 +1602,16 @@ async def chain_conflict_delegates(
     those of the named approvers on every ``any``-mode level (from ``start``)
     that holds an unsigned seat ``ineligible`` refuses — the only levels whose
     report a delegate can change. Empty, with no lookup, when there is none.
-    (``all`` mode has no delegate substitution on the approval path — see
-    ``docs/known-issues.md`` — so its levels are not looked up.)"""
+    (An ``all`` level is not looked up: a delegate fills only the seat of a
+    delegator the approval path would accept (:func:`delegated_seat`), so a
+    refused seat stays refused whoever stands in — decisions §858.)"""
     refused = {str(x) for x in ineligible}
     wanted: list[str] = []
     for level in levels[max(start, 0) :]:
         if level.get("parallel_mode") == "all":
             continue
         approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
-        approved = {str(a.get("user_id")) for a in (level.get("approvals") or [])}
+        approved = signed_seats(level)
         if any(uid in refused and uid not in approved for uid in approver_ids):
             wanted.extend(uid for uid in approver_ids if uid not in wanted)
     if not wanted:
@@ -1709,15 +1722,12 @@ def segregation_conflicts(
         level = levels[idx]
         mode = level.get("parallel_mode")
         approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
-        approved = {str(a.get("user_id")) for a in (level.get("approvals") or [])}
+        approved = signed_seats(level)
         blocked = [uid for uid in approver_ids if uid not in approved and uid in refused]
         if not blocked:
             continue
         cross_level = {
-            str(a.get("user_id"))
-            for j, other in enumerate(levels)
-            if j != idx
-            for a in (other.get("approvals") or [])
+            uid for j, other in enumerate(levels) if j != idx for uid in signed_seats(other)
         }
         targets = (
             (level.get("escalation_to_user_ids") or []) if level.get("escalation_hours") else []
@@ -1754,20 +1764,149 @@ def segregation_conflicts(
     return conflicts
 
 
+def signed_seats(level: dict) -> set[str]:
+    """The ids a level's recorded approvals account for: each signer, plus the
+    delegator whose ``all``-mode seat a delegate's signature filled
+    (``on_behalf_of``, decisions §858). The one reading of "who has signed this
+    level" for seat-filling (:func:`_level_satisfied`, escalation, the awaited
+    seats) and for the cross-level rule: a seat a delegate filled for someone
+    counts as that person's signature on the level. ``on_behalf_of`` is written
+    only on ``all`` levels; on an ``any`` level a delegate counts as themselves,
+    as they always have."""
+    seats: set[str] = set()
+    for a in level.get("approvals") or []:
+        if not isinstance(a, dict):
+            continue
+        if a.get("user_id"):
+            seats.add(str(a["user_id"]))
+        if a.get("on_behalf_of"):
+            seats.add(str(a["on_behalf_of"]))
+    return seats
+
+
 def _level_satisfied(level: dict) -> bool:
     """`any` mode: distinct approver count >= required. `all` mode: every
-    listed approver has approved at least once."""
-    distinct = {a["user_id"] for a in level.get("approvals", [])}
+    listed approver's seat is signed — by them, or by their active delegate
+    on their behalf (decisions §858)."""
     if level.get("parallel_mode") == "all":
-        return all(uid in distinct for uid in level.get("approver_ids", []))
+        filled = signed_seats(level)
+        return all(str(uid) in filled for uid in level.get("approver_ids", []))
+    distinct = {a["user_id"] for a in level.get("approvals", [])}
     return len(distinct) >= level.get("required", 1)
+
+
+def _refuse_seatless_delegate() -> NoReturn:
+    """A stand-in on an ``all`` level with no seat left to fill
+    (:func:`delegated_seat`)."""
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=coded_refusal(
+            APPROVAL_NOT_NAMED_APPROVER, "You are not an authorized approver for this step."
+        ),
+    )
+
+
+async def delegated_seat(
+    db: AsyncSession,
+    instance,
+    invoice,
+    actor_id: uuid.UUID,
+    approval_config: dict,
+    *,
+    receipt_recorder_ids: Collection[str] | None = None,
+    inspection_recorder_ids: Collection[str] | None = None,
+    approvers: ApproverLookup | None = None,
+) -> str | None:
+    """The named approver whose seat on the current ``all``-mode level
+    ``actor_id``'s approval fills as their out-of-office delegate (decisions
+    §858). ``None`` when the actor signs as themselves: the level is not an
+    ``all`` level, names nobody, or names the actor. An actor who is on an
+    ``all`` level only as a stand-in and has no seat to fill is refused, 403
+    ``approval_not_named_approver``: a signature that fills nothing would still
+    make them an approver of the invoice (receiving and inspecting rules, the
+    cross-level rule) while clearing no seat. Read at the moment of approval, so the
+    delegation must be in force now, in the invoice's workspace
+    (:func:`active_delegates`, ``delegation.is_eligible_delegate``).
+
+    One person, one signature per level:
+
+    * an actor who holds their own seat on the level fills that seat only,
+      never a delegator's beside it;
+    * an actor who has already signed the level fills nothing more, so one
+      delegate standing in for two people cannot clear both seats;
+    * a delegator whose authority already signed another level of the chain
+      (themselves or through a delegate) is not filled — the cross-level rule
+      ``advance_approval_chain`` applies to the actor applies to the seat;
+    * a delegator the approval path would refuse on this invoice
+      (:func:`escalation_ineligible`: implicated, or a receipt or inspection
+      recorder) is not filled: the delegator chose the delegate, so standing
+      in would let a refused person route their own seat to someone of their
+      choosing (decisions §606 keeps that seat for an escalation).
+
+    When the actor stands in for several unsigned seats, the first in the
+    level's configured order is filled. The delegate's OWN segregation and
+    limits are judged by the approval path as for any approver.
+
+    ``receipt_recorder_ids`` / ``inspection_recorder_ids`` are the invoice's
+    recorder sets when the caller already holds them; ``None`` looks them up,
+    and only when there is a seat to judge.
+    """
+    chain = get_chain_progress(instance) if instance is not None else {}
+    levels = chain.get("levels") or []
+    current = int(chain.get("current_level", 0) or 0)
+    if current >= len(levels):
+        return None
+    level = levels[current]
+    if level.get("parallel_mode") != "all":
+        return None
+    approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
+    actor_str = str(actor_id)
+    if not approver_ids or actor_str in approver_ids:
+        return None
+    if any(str(a.get("user_id")) == actor_str for a in level.get("approvals") or []):
+        _refuse_seatless_delegate()
+    filled = signed_seats(level)
+    cross_level = {
+        uid for j, other in enumerate(levels) if j != current for uid in signed_seats(other)
+    }
+    if approval_config.get("require_segregation", True) is not False:
+        if receipt_recorder_ids is None:
+            receipt_recorder_ids = await receipt_recorders(db, invoice)
+        if inspection_recorder_ids is None:
+            inspection_recorder_ids = await inspection_recorders(db, invoice)
+    refused = escalation_ineligible(
+        invoice, approval_config, receipt_recorder_ids or (), inspection_recorder_ids or ()
+    )
+    open_seats = [
+        uid
+        for uid in approver_ids
+        if uid not in filled and uid not in cross_level and uid not in refused
+    ]
+    if not open_seats:
+        _refuse_seatless_delegate()
+    org = getattr(invoice, "organization_id", None)
+    found = (
+        await approvers.delegates(open_seats, org)
+        if approvers is not None
+        else await active_delegates(open_seats, org)
+    )
+    for uid in open_seats:
+        if found.get(uid) == actor_str:
+            return uid
+    _refuse_seatless_delegate()
 
 
 def advance_approval_chain(
     instance: WorkflowInstance,
     actor_id: uuid.UUID,
+    *,
+    on_behalf_of: str | None = None,
 ) -> bool:
     """Record an approval and advance the chain.
+
+    ``on_behalf_of`` is the delegator whose ``all``-mode seat this approval
+    fills (:func:`delegated_seat`, decisions §858); it is recorded beside the
+    signer's own id, never in place of it.
 
     Returns True if the chain is fully complete (all levels satisfied).
     Returns False if more approvals are needed.
@@ -1801,7 +1940,9 @@ def advance_approval_chain(
     for idx, lvl in enumerate(levels):
         if idx == current_idx:
             continue
-        if any(a.get("user_id") == actor_str for a in lvl.get("approvals", [])):
+        # `signed_seats`: a seat a delegate filled for this actor counts as
+        # their signature on that level (decisions §858).
+        if actor_str in signed_seats(lvl):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=coded_refusal(
@@ -1812,12 +1953,10 @@ def advance_approval_chain(
             )
 
     # Record this approval
-    current_level["approvals"].append(
-        {
-            "user_id": str(actor_id),
-            "at": now_iso,
-        }
-    )
+    approval = {"user_id": str(actor_id), "at": now_iso}
+    if on_behalf_of:
+        approval["on_behalf_of"] = str(on_behalf_of)
+    current_level["approvals"].append(approval)
 
     # Check if current level is satisfied
     if _level_satisfied(current_level):
@@ -1930,7 +2069,7 @@ def apply_escalation(
     refused = {str(uid) for uid in ineligible}
     for idx, other in enumerate(levels):
         if idx != current_idx:
-            refused.update(str(a.get("user_id")) for a in other.get("approvals", []))
+            refused.update(signed_seats(other))
     new_targets = [uid for uid in targets if uid not in existing and str(uid) not in refused]
     if not new_targets:
         # Already escalated to these users (idempotent), or every remaining
@@ -1943,8 +2082,10 @@ def apply_escalation(
         # An 'all' level needing {A, B} must not become {A, B, C} (harder to
         # clear if B is genuinely unavailable) — it becomes {A, C} once A has
         # already approved, so C alone can now clear the level.
-        approved_ids = {a["user_id"] for a in level.get("approvals", [])}
-        kept = [uid for uid in level.get("approver_ids", []) if uid in approved_ids]
+        # A seat a delegate filled is signed (decisions §858): kept, not
+        # substituted.
+        approved_ids = signed_seats(level)
+        kept = [uid for uid in level.get("approver_ids", []) if str(uid) in approved_ids]
         level["approver_ids"] = kept + [uid for uid in new_targets if uid not in kept]
     else:
         # Append, preserving the configured order. `list(set | set)` produced a

@@ -103,14 +103,10 @@ def _chain_level(instance, invoice: Invoice, approval_config: dict, org_settings
 
 
 def _chain_signers(instance) -> set[str]:
-    from app.services.approval_chain import get_chain_progress
+    from app.services.approval_chain import get_chain_progress, signed_seats
 
     chain = get_chain_progress(instance) if instance is not None else {}
-    return {
-        str(a.get("user_id"))
-        for level in (chain or {}).get("levels") or []
-        for a in level.get("approvals") or []
-    }
+    return {uid for level in (chain or {}).get("levels") or [] for uid in signed_seats(level)}
 
 
 def awaiting_seats(
@@ -134,7 +130,11 @@ def awaiting_seats(
     if strategy == "chain":
         level = _chain_level(instance, invoice, approval_config, org_settings)
         if level is not None:
-            signed_here = {str(a.get("user_id")) for a in level.get("approvals") or []}
+            # A seat a delegate signed for its holder is not awaited
+            # (decisions §858).
+            from app.services.approval_chain import signed_seats
+
+            signed_here = signed_seats(level)
             return [str(x) for x in level.get("approver_ids") or [] if str(x) not in signed_here]
     return []
 
