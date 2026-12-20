@@ -2050,7 +2050,10 @@ the runbook, no acceptance record on signup).
       response (or a coded `edit_money` verdict computed in the review-actions
       route, which can query), and grey the money fields and line figures
       from it on web and mobile, leaving notes, descriptions and GL coding
-      open. **Trigger:** the next change to `edit_financials_refusal` or the
+      open. The phone also shows the three paid-invoice refusals
+      (`invoice_currency_has_payments`, `invoice_amounts_have_payments`,
+      `invoice_payee_has_payments`) in the server's English, unlocalized.
+      **Trigger:** the next change to `edit_financials_refusal` or the
       invoice edit modal's field gating.
 ### Surfaced by the PR #889 fourth review (2026-12-20, decisions §859)
 
