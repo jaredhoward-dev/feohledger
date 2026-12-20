@@ -1926,7 +1926,9 @@ vendor whose number happened to equal it.
 with one SuiteQL query (`POST …/services/rest/query/v1/suiteql`,
 `Prefer: transient`, `SELECT id, acctnumber, fullname, accttype, isinactive FROM
 account`), paged by `offset` / `hasMore` up to `SYNC_LISTING_MAX_ROWS`
-(10,000); a failed page or a longer chart raises `ErpListingIncomplete` (§ GL
+(10,000) in the one-shot `list_gl_accounts`, and by id with no row bound in the
+streamed `list_gl_account_page` the chart sync walks (decisions §860); a failed
+page, or a longer chart in the one-shot read, raises `ErpListingIncomplete` (§ GL
 accounts and vendors are linked by the ERP's unique key → Only a whole listing
 is evidence). Inactive accounts are emitted with `active=False`, and a code
 longer than the code column (`GL_CODE_MAX_LENGTH`, 100 since migration 0114) is
@@ -2454,6 +2456,27 @@ out; its chart (`Accounts`) is unpaged in Xero and keeps the default single
 page. A page that cannot be read, or a cursor the adapter never issued, raises
 `ErpListingIncomplete` `fetch_failed` — never an empty last page. A QuickBooks listing that
 fits on one page makes no look-up at all: that page already holds every record.
+QuickBooks' vendor look-up ignores case and runs of blanks, as the vendor sync
+compares names (decisions §860): one `DisplayName LIKE 'Acme%Co'` per name
+(Intuit's query language has no `OR`), keeping only the active vendors whose
+name is the same once case and blanks are ignored, so an active "ACME  co" on
+another page keeps an inactive "Acme Co (deleted)" suffixed. A look-up that
+answers a full page of matches fails the page. The chart look-up stays the exact
+`FullyQualifiedName IN (…)`: account codes compare exactly.
+
+**NetSuite pages both listings by id** (decisions §860). `list_vendor_page` /
+`list_gl_account_page` read 1,000 rows a call through SuiteQL (Oracle's
+"Collection Paging": 1,000 a page at most), the first page `… ORDER BY id`, each
+later one `… WHERE id > <last id read> ORDER BY id`, always at `offset=0`; the
+cursor is that last id, and a page with `hasMore: false` ends the walk. Not
+`offset` paging: SuiteQL stops at 100,000 results that way, and a row deleted
+between two requests would shift the next page and skip a live row, which the
+syncs would read as absent. A page with `hasMore` and no row, a row whose id is
+not past the cursor, a cursor that is not an integer, a non-200 or an
+unparseable body raises `fetch_failed` before or instead of a page. The one-shot
+`list_vendors` / `list_gl_accounts` (and the PO listing) keep their bounded
+`offset` walk. fake-erp answers the id filter and refuses a `limit` over 1,000
+or an `offset` not divisible by it, as NetSuite does.
 
 **The chart sync walks the same way** (decisions §615). `POST
 /api/gl-accounts/sync-erp` reads `adapter.list_gl_account_page` through the
@@ -2469,9 +2492,9 @@ or 4, link by code, create or candidate refresh runs on a page: each counts or
 reads absence across the whole chart. An id two rows hold, or one listed with
 two codes on the page, waits for the whole run. The browser's
 `erp_listing_incomplete` sentence says what a partial walk updated when
-`params.pages_applied` is set. Still open: adapters other than QuickBooks and
-Xero do not override the page methods, and a walk resumes only by re-running
-it (`docs/followups.md`).
+`params.pages_applied` is set. Still open: adapters other than QuickBooks,
+Xero and NetSuite do not override the page methods, and a walk resumes only by
+re-running it (`docs/followups.md`).
 
 **A sync with no realm never touches another company's rows.** `mock`, and an
 OAuth ERP with no consent, have no realm for links (the mock's BILLS do —
