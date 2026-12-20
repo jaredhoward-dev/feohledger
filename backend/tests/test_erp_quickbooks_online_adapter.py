@@ -1420,13 +1420,63 @@ def test_a_page_strips_deleted_only_when_no_active_vendor_anywhere_holds_the_nam
     qbo = _Qbo()
     qbo.request, seen = _paged_router(
         {"Vendor": [rows]},
-        {"DisplayName IN ('Acme', 'Bolt')": [{"Id": "90", "DisplayName": "Acme"}]},
+        {
+            "DisplayName LIKE 'Acme'": [{"Id": "90", "DisplayName": "Acme"}],
+            "DisplayName LIKE 'Bolt'": [],
+        },
     )
     page = _run_with(qbo, lambda: _adapter().list_vendor_page(None))
     names = {v.erp_vendor_id: v.name for v in page.rows}
     assert {k: names[k] for k in ("5", "6")} == {"5": "Acme (deleted)", "6": "Bolt"}
     assert page.next_cursor is not None
-    assert seen[1] == "select * from Vendor where DisplayName IN ('Acme', 'Bolt') MAXRESULTS 1000"
+    assert seen[1:] == [
+        "select * from Vendor where DisplayName LIKE 'Acme' MAXRESULTS 1000",
+        "select * from Vendor where DisplayName LIKE 'Bolt' MAXRESULTS 1000",
+    ]
+
+
+def test_the_name_look_up_finds_the_freed_name_in_another_case_or_spacing(token, no_override):
+    """Decisions §860: the vendor sync compares names ignoring case and runs of
+    blanks, so an active "ACME co" on another page holds the name "Acme  Co
+    (deleted)" was freed from. The look-up asks for the words with ``%`` between
+    them and keeps only what is the same name ("Zed Big Ltd" is not "Zed Ltd")."""
+    rows = [
+        {"Id": "5", "DisplayName": "Acme  Co (deleted)", "Active": False},
+        {"Id": "6", "DisplayName": "bolt (deleted)", "Active": False},
+        {"Id": "7", "DisplayName": "Zed Ltd (deleted)", "Active": False},
+    ] + _filler_vendors(997)
+    qbo = _Qbo()
+    qbo.request, seen = _paged_router(
+        {"Vendor": [rows]},
+        {
+            "DisplayName LIKE 'Acme%Co'": [
+                {"Id": "90", "DisplayName": "ACME co"},
+                {"Id": "91", "DisplayName": "Acme Big Co"},
+            ],
+            "DisplayName LIKE 'bolt'": [{"Id": "92", "DisplayName": "Bolt "}],
+            "DisplayName LIKE 'Zed%Ltd'": [{"Id": "93", "DisplayName": "Zed Big Ltd"}],
+        },
+    )
+    page = _run_with(qbo, lambda: _adapter().list_vendor_page(None))
+    names = {v.erp_vendor_id: v.name for v in page.rows}
+    assert {k: names[k] for k in ("5", "6", "7")} == {
+        "5": "Acme  Co (deleted)",
+        "6": "bolt (deleted)",
+        "7": "Zed Ltd",
+    }
+    assert len(seen) == 4
+
+
+def test_a_name_look_up_too_broad_to_read_whole_fails_the_page(token, no_override):
+    rows = [{"Id": "5", "DisplayName": "A (deleted)", "Active": False}] + _filler_vendors(999)
+    qbo = _Qbo()
+    qbo.request, _ = _paged_router(
+        {"Vendor": [rows]},
+        {"DisplayName LIKE 'A'": [{"Id": str(i), "DisplayName": "a"} for i in range(1000)]},
+    )
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run_with(qbo, lambda: _adapter().list_vendor_page(None))
+    assert exc.value.gap is ListingGap.fetch_failed
 
 
 def _filler_vendors(n: int) -> list[dict]:

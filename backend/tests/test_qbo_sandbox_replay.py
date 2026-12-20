@@ -285,6 +285,30 @@ def test_a_query_can_look_records_up_by_name_or_id_in_a_list():
         FAKE.run_query(rows, "select * from Vendor where DisplayName IN (Zed)")
 
 
+def test_a_like_look_up_ignores_case_and_takes_only_the_percent_wildcard():
+    """The vendor page's name look-up (decisions §860): ``DisplayName LIKE
+    'Acme%Co'``, ``%`` the only wildcard, case ignored."""
+    rows = {
+        "Vendor": [
+            {"Id": "1", "DisplayName": "ACME  co", "Active": True},
+            {"Id": "2", "DisplayName": "Acme Big Co", "Active": True},
+            {"Id": "3", "DisplayName": "Acme Cola", "Active": True},
+            {"Id": "4", "DisplayName": "A_me Co", "Active": True},
+        ]
+    }
+
+    def ids(pattern):
+        statement = f"select * from Vendor where DisplayName LIKE '{pattern}' MAXRESULTS 1000"
+        return [r["Id"] for r in FAKE.run_query(rows, statement).get("Vendor", [])]
+
+    assert ids("Acme%Co") == ["1", "2"]
+    assert ids("acme  co") == ["1"]
+    assert ids("A_me%Co") == ["4"]
+    assert ids("%Cola") == ["3"]
+    with pytest.raises(FAKE.QboFault):
+        FAKE.run_query(rows, "select * from Vendor where DisplayName LIKE Acme")
+
+
 def test_only_an_inactive_records_deleted_suffix_is_removed():
     """QuickBooks appends " (deleted)" to every name of a record it makes
     inactive, a sub-account's path included. An ACTIVE record's name is the
