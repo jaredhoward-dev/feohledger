@@ -141,10 +141,30 @@ _EN: dict[str, str] = {
     ),
     # A person's own erasure is deferred by open records (decisions §866):
     # to the workspace's admins, with the date an answer is due.
+    # Plural fragments (``.one`` / ``.other``, chosen by
+    # ``notification_templates.plural_key``) and a long date, for the
+    # erasure-deferred notice (decisions §866).
+    "notif.erasure_deferred.records.one": "{count} open record",
+    "notif.erasure_deferred.records.other": "{count} open records",
+    "notif.erasure_deferred.kinds.one": "{count} kind",
+    "notif.erasure_deferred.kinds.other": "{count} kinds",
+    "notif.date": "{month} {day}, {year}",
+    "notif.month.1": "January",
+    "notif.month.2": "February",
+    "notif.month.3": "March",
+    "notif.month.4": "April",
+    "notif.month.5": "May",
+    "notif.month.6": "June",
+    "notif.month.7": "July",
+    "notif.month.8": "August",
+    "notif.month.9": "September",
+    "notif.month.10": "October",
+    "notif.month.11": "November",
+    "notif.month.12": "December",
     "notif.erasure_deferred.title": "An erasure request is waiting on open records",
     "notif.erasure_deferred.body": (
         "A person asked on {received} for their account to be erased, and "
-        "{count} open records in this workspace ({kinds} kinds) still name "
+        "{records} in this workspace ({kinds}) still name "
         "them, so the erasure is deferred. An answer is due by {due}. Privacy "
         "lists what holds it, with a link to each kind, and lets an "
         "administrator override the deferral."
@@ -262,10 +282,27 @@ _DE: dict[str, str] = {
         "Verknüpfung über den Support ({support}) lösen und prüfen Sie unter Einstellungen → "
         "Partner beitreten, wer einen Verknüpfungscode erstellt hat."
     ),
+    "notif.erasure_deferred.records.one": "{count} offener Datensatz",
+    "notif.erasure_deferred.records.other": "{count} offene Datensätze",
+    "notif.erasure_deferred.kinds.one": "{count} Art",
+    "notif.erasure_deferred.kinds.other": "{count} Arten",
+    "notif.date": "{day}. {month} {year}",
+    "notif.month.1": "Januar",
+    "notif.month.2": "Februar",
+    "notif.month.3": "März",
+    "notif.month.4": "April",
+    "notif.month.5": "Mai",
+    "notif.month.6": "Juni",
+    "notif.month.7": "Juli",
+    "notif.month.8": "August",
+    "notif.month.9": "September",
+    "notif.month.10": "Oktober",
+    "notif.month.11": "November",
+    "notif.month.12": "Dezember",
     "notif.erasure_deferred.title": "Ein Löschantrag wartet auf offene Datensätze",
     "notif.erasure_deferred.body": (
         "Eine Person hat am {received} die Löschung ihres Kontos beantragt, und "
-        "{count} offene Datensätze in diesem Arbeitsbereich ({kinds} Arten) "
+        "{records} in diesem Arbeitsbereich ({kinds}) "
         "nennen sie noch, daher ist die Löschung zurückgestellt. Eine Antwort "
         "ist bis {due} fällig. Datenschutz zeigt, was sie aufhält, mit einem "
         "Link zu jeder Art, und ein Administrator kann die Zurückstellung "
@@ -395,10 +432,27 @@ _FR: dict[str, str] = {
         "détacher en contactant le support ({support}), et vérifiez qui a généré un code de "
         "liaison dans Paramètres → Rejoindre un partenaire."
     ),
+    "notif.erasure_deferred.records.one": "{count} dossier ouvert",
+    "notif.erasure_deferred.records.other": "{count} dossiers ouverts",
+    "notif.erasure_deferred.kinds.one": "{count} type",
+    "notif.erasure_deferred.kinds.other": "{count} types",
+    "notif.date": "{day} {month} {year}",
+    "notif.month.1": "janvier",
+    "notif.month.2": "février",
+    "notif.month.3": "mars",
+    "notif.month.4": "avril",
+    "notif.month.5": "mai",
+    "notif.month.6": "juin",
+    "notif.month.7": "juillet",
+    "notif.month.8": "août",
+    "notif.month.9": "septembre",
+    "notif.month.10": "octobre",
+    "notif.month.11": "novembre",
+    "notif.month.12": "décembre",
     "notif.erasure_deferred.title": "Une demande d'effacement attend des dossiers ouverts",
     "notif.erasure_deferred.body": (
         "Une personne a demandé le {received} l'effacement de son compte, et "
-        "{count} dossiers ouverts de cet espace de travail ({kinds} types) la "
+        "{records} de cet espace de travail ({kinds}) la "
         "nomment encore : l'effacement est donc différé. Une réponse est due au "
         "plus tard le {due}. Confidentialité indique ce qui le retient, avec un "
         "lien vers chaque type, et permet à un administrateur de lever le "
@@ -527,10 +581,27 @@ _ES: dict[str, str] = {
         "esperaba, pida a soporte ({support}) que lo desvincule y revise quién generó un "
         "código de vinculación en Configuración → Unirse a un socio."
     ),
+    "notif.erasure_deferred.records.one": "{count} registro abierto",
+    "notif.erasure_deferred.records.other": "{count} registros abiertos",
+    "notif.erasure_deferred.kinds.one": "{count} tipo",
+    "notif.erasure_deferred.kinds.other": "{count} tipos",
+    "notif.date": "{day} de {month} de {year}",
+    "notif.month.1": "enero",
+    "notif.month.2": "febrero",
+    "notif.month.3": "marzo",
+    "notif.month.4": "abril",
+    "notif.month.5": "mayo",
+    "notif.month.6": "junio",
+    "notif.month.7": "julio",
+    "notif.month.8": "agosto",
+    "notif.month.9": "septiembre",
+    "notif.month.10": "octubre",
+    "notif.month.11": "noviembre",
+    "notif.month.12": "diciembre",
     "notif.erasure_deferred.title": "Una solicitud de supresión espera registros abiertos",
     "notif.erasure_deferred.body": (
-        "Una persona pidió el {received} que se suprimiera su cuenta, y {count} "
-        "registros abiertos de este espacio de trabajo ({kinds} tipos) aún la "
+        "Una persona pidió el {received} que se suprimiera su cuenta, y {records} "
+        "de este espacio de trabajo ({kinds}) aún la "
         "nombran, por lo que la supresión queda aplazada. La respuesta vence el "
         "{due}. Privacidad muestra qué la retiene, con un enlace a cada tipo, y "
         "permite a un administrador anular el aplazamiento."
@@ -655,10 +726,27 @@ _PT_BR: dict[str, str] = {
         "quem gerou um código de vínculo em Configurações → Entrar em um "
         "parceiro."
     ),
+    "notif.erasure_deferred.records.one": "{count} registro em aberto",
+    "notif.erasure_deferred.records.other": "{count} registros em aberto",
+    "notif.erasure_deferred.kinds.one": "{count} tipo",
+    "notif.erasure_deferred.kinds.other": "{count} tipos",
+    "notif.date": "{day} de {month} de {year}",
+    "notif.month.1": "janeiro",
+    "notif.month.2": "fevereiro",
+    "notif.month.3": "março",
+    "notif.month.4": "abril",
+    "notif.month.5": "maio",
+    "notif.month.6": "junho",
+    "notif.month.7": "julho",
+    "notif.month.8": "agosto",
+    "notif.month.9": "setembro",
+    "notif.month.10": "outubro",
+    "notif.month.11": "novembro",
+    "notif.month.12": "dezembro",
     "notif.erasure_deferred.title": "Uma solicitação de exclusão aguarda registros em aberto",
     "notif.erasure_deferred.body": (
-        "Uma pessoa pediu em {received} a exclusão da própria conta, e {count} "
-        "registros em aberto deste espaço de trabalho ({kinds} tipos) ainda a "
+        "Uma pessoa pediu em {received} a exclusão da própria conta, e {records} "
+        "deste espaço de trabalho ({kinds}) ainda a "
         "citam, então a exclusão foi adiada. A resposta vence em {due}. "
         "Privacidade mostra o que a retém, com um link para cada tipo, e "
         "permite que um administrador anule o adiamento."
@@ -777,10 +865,27 @@ _JA: dict[str, str] = {
         "見られません。心当たりがない場合は、サポート（{support}）に連携の解除を依頼し、設定 → パー"
         "トナーに参加 でリンクコードを発行した人を確認してください。"
     ),
+    "notif.erasure_deferred.records.one": "未完了のレコード {count} 件",
+    "notif.erasure_deferred.records.other": "未完了のレコード {count} 件",
+    "notif.erasure_deferred.kinds.one": "{count} 種類",
+    "notif.erasure_deferred.kinds.other": "{count} 種類",
+    "notif.date": "{year}年{month}{day}日",
+    "notif.month.1": "1月",
+    "notif.month.2": "2月",
+    "notif.month.3": "3月",
+    "notif.month.4": "4月",
+    "notif.month.5": "5月",
+    "notif.month.6": "6月",
+    "notif.month.7": "7月",
+    "notif.month.8": "8月",
+    "notif.month.9": "9月",
+    "notif.month.10": "10月",
+    "notif.month.11": "11月",
+    "notif.month.12": "12月",
     "notif.erasure_deferred.title": "消去リクエストが未完了のレコードを待っています",
     "notif.erasure_deferred.body": (
         "{received} にある人物がアカウントの消去を依頼しましたが、このワー"
-        "クスペースの未完了のレコード {count} 件（{kinds} 種類）がま"
+        "クスペースの{records}（{kinds}）がま"
         "だその人物を参照しているため、消去は保留されています。回答期限は {due}"
         " です。プライバシー画面で保留の理由と各種類へのリンクを確認でき、管理者は保"
         "留を解除できます。"

@@ -100,11 +100,34 @@ def test_every_event_renders():
 
             for locale in ("en", "de", "fr", "es", "pt-BR", "ja"):
                 rendered = render_erasure_deferred(
-                    received="2026-01-31", due="2026-02-28", count=3, kinds=2, locale=locale
+                    received=date(2026, 1, 31),
+                    due=date(2026, 2, 28),
+                    count=3,
+                    kinds=2,
+                    locale=locale,
                 )
-                assert "2026-01-31" in rendered.body_text and "2026-02-28" in rendered.body_text
+                # A long date in the locale's words, never the raw ISO form.
+                assert "2026-01-31" not in rendered.body_text
+                assert "31" in rendered.body_text and "28" in rendered.body_text
                 assert "3" in rendered.body_text and "2" in rendered.body_text
                 assert "{" not in rendered.title + rendered.body_text
+            en = render_erasure_deferred(
+                received=date(2026, 1, 31), due=date(2026, 2, 28), count=3, kinds=2
+            ).body_text
+            assert "January 31, 2026" in en and "February 28, 2026" in en
+            assert "3 open records" in en and "(2 kinds)" in en
+            one = render_erasure_deferred(
+                received=date(2026, 1, 31), due=date(2026, 2, 28), count=1, kinds=1
+            ).body_text
+            assert "1 open record in" in one and "(1 kind)" in one
+            de = render_erasure_deferred(
+                received=date(2026, 3, 5), due=date(2026, 4, 5), count=1, kinds=1, locale="de"
+            ).body_text
+            assert "5. März 2026" in de and "1 offener Datensatz" in de and "(1 Art)" in de
+            ja = render_erasure_deferred(
+                received=date(2026, 1, 31), due=date(2026, 2, 28), count=1, kinds=1, locale="ja"
+            ).body_text
+            assert "2026年1月31日" in ja and "2026年2月28日" in ja
             continue
         if event_type == "partner_linked":
             # A partner now manages the workspace (decisions §679): both names,

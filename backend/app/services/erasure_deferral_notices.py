@@ -71,21 +71,24 @@ async def notify_erasure_deferred(
         from app.services.notification_dispatch import notify_event, resolve_role_user_ids
         from app.services.notification_templates import render_erasure_deferred
 
-        recipients = await resolve_role_user_ids(organization_id, ROLE_ADMIN)
-        if not recipients:
-            return 0
-
         factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
         async with factory() as db:
             row = await db.get(DataSubjectRequest, request_id)
             if row is None:
                 return 0
+            # The person is never told of their own deferral this way: an
+            # admin deleting their own account already has the answer.
+            recipients = [
+                uid
+                for uid in await resolve_role_user_ids(organization_id, ROLE_ADMIN)
+                if uid != row.subject_id
+            ]
+            if not recipients:
+                return 0
             received = row.created_at or datetime.now(UTC)
             params = {
-                "received": (received.astimezone(UTC) if received.tzinfo else received)
-                .date()
-                .isoformat(),
-                "due": answer_due(received).isoformat(),
+                "received": (received.astimezone(UTC) if received.tzinfo else received).date(),
+                "due": answer_due(received),
                 "count": sum(holds.values()),
                 "kinds": len(holds),
             }
