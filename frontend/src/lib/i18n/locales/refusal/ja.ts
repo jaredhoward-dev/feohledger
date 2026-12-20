@@ -293,6 +293,7 @@ export const messages = {
 	'refusal.nachaAlreadyExported': "このバッチの銀行ファイルはすでにエクスポートされています。2 つ目のファイルをアップロードすると、仕入先に二重に支払われます。最初のファイルを銀行が受け付けなかった場合にのみ再生成してください。",
 	'refusal.paymentRunSegregationExport': "職務分掌: この支払いランを作成したユーザーは、その銀行ファイルをエクスポートすることはできません。別のユーザーが行う必要があります。",
 	'refusal.paymentRunSegregationRecord': "職務分掌: この支払いランを作成したユーザーは、支払済みとして記録することはできません。別のユーザーが行う必要があります。",
+	'refusal.paymentRunSegregationRelease': "職務分掌: この支払いランを作成したユーザーは、その中の保留中の支払いを解除することはできません。別のユーザーが行う必要があります。",
 	'refusal.paymentSettlementNotCompleted': "決済を受け入れられるのは、完了した支払いだけです。",
 	'refusal.paymentSettlementCovered': "この支払いの決済額はすでに請求書を満たしています。受け入れるものはありません。",
 	'refusal.paymentSettlementNotHeld': "この請求書は保留されていないため、受け入れるものはありません。",

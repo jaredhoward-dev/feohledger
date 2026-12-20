@@ -293,6 +293,7 @@ export const messages = {
 	'refusal.nachaAlreadyExported': "Le fichier bancaire de ce lot a déjà été exporté. Déposer un second fichier paierait ces fournisseurs deux fois. Ne le régénérez que si votre banque n'a jamais accepté le premier.",
 	'refusal.paymentRunSegregationExport': "Séparation des tâches : l'utilisateur qui a créé ce lot de paiements ne peut pas aussi exporter son fichier bancaire. Un autre utilisateur doit le faire.",
 	'refusal.paymentRunSegregationRecord': "Séparation des tâches : l'utilisateur qui a créé ce lot de paiements ne peut pas aussi l'enregistrer comme payé. Un autre utilisateur doit le faire.",
+	'refusal.paymentRunSegregationRelease': "Séparation des tâches : l'utilisateur qui a créé ce lot de paiements ne peut pas aussi en libérer un paiement retenu. Un autre utilisateur doit le faire.",
 	'refusal.paymentSettlementNotCompleted': "Seul le règlement d'un paiement terminé peut être accepté.",
 	'refusal.paymentSettlementCovered': "Le règlement de ce paiement couvre déjà la facture ; il n'y a rien à accepter.",
 	'refusal.paymentSettlementNotHeld': "Cette facture n'est plus retenue, il n'y a donc rien à accepter.",

@@ -444,7 +444,9 @@ async def test_a_release_refused_on_the_invoice_lock_leaves_no_marker(realdb, mo
             text("SELECT id FROM invoices WHERE id = :id FOR NO KEY UPDATE"),
             {"id": uuid.UUID(invoice_id)},
         )
-        async with realdb.client(key="a", role="admin") as c:
+        # Not the run's creator (the admin), whom the run's maker-checker
+        # refuses before any lock is taken (decisions §862).
+        async with realdb.client(key="a", role="ap_manager") as c:
             resp = await c.post(f"/api/payments/{payment_id}/compliance/release")
     finally:
         await holder.rollback()

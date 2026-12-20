@@ -293,6 +293,7 @@ export const messages = {
 	'refusal.nachaAlreadyExported': "Die Bankdatei dieses Laufs wurde bereits exportiert. Eine zweite hochgeladene Datei würde diese Lieferanten doppelt bezahlen. Erstellen Sie sie nur neu, wenn Ihre Bank die erste nie angenommen hat.",
 	'refusal.paymentRunSegregationExport': "Funktionstrennung: Wer diesen Zahlungslauf erstellt hat, darf nicht auch seine Bankdatei exportieren. Das muss eine andere Person tun.",
 	'refusal.paymentRunSegregationRecord': "Funktionstrennung: Wer diesen Zahlungslauf erstellt hat, darf ihn nicht auch als bezahlt erfassen. Das muss eine andere Person tun.",
+	'refusal.paymentRunSegregationRelease': "Funktionstrennung: Wer diesen Zahlungslauf erstellt hat, darf nicht auch eine zurückgehaltene Zahlung daraus freigeben. Das muss eine andere Person tun.",
 	'refusal.paymentSettlementNotCompleted': "Nur die Abrechnung einer abgeschlossenen Zahlung kann akzeptiert werden.",
 	'refusal.paymentSettlementCovered': "Die Abrechnung dieser Zahlung deckt die Rechnung bereits; es gibt nichts zu akzeptieren.",
 	'refusal.paymentSettlementNotHeld': "Diese Rechnung wird nicht mehr zurückgehalten, daher gibt es nichts zu akzeptieren.",

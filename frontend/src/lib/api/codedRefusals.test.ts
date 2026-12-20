@@ -1006,7 +1006,8 @@ describe('the no-rail pilot refusals (issue #517)', () => {
 		[undefined, 'refusal.paymentRunSegregation'],
 		['a_newer_step', 'refusal.paymentRunSegregation'],
 		['nacha_export', 'refusal.paymentRunSegregationExport'],
-		['record_outside', 'refusal.paymentRunSegregationRecord']
+		['record_outside', 'refusal.paymentRunSegregationRecord'],
+		['compliance_release', 'refusal.paymentRunSegregationRelease']
 	] as [string | undefined, RefusalTestKey][])(
 		'maker-checker on the %s step names that step (%s)',
 		(step, key) => {

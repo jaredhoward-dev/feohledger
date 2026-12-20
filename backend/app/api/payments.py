@@ -132,6 +132,7 @@ from app.services.payment_controls import (
     cfo_approval_decision,
     check_run_segregation,
     compliance_hold_refusal,
+    compliance_release_refusal,
     payment_settlement_coverage,
     payment_void_refusal,
     run_approve_refusal,
@@ -572,7 +573,14 @@ def _verdict(permitted: bool, refusal) -> dict | None:
     return refusal.verdict() if refusal is not None else None
 
 
-def payment_row_verdicts(payment: Payment, invoice: Invoice | None, user: User) -> dict:
+def payment_row_verdicts(
+    payment: Payment,
+    invoice: Invoice | None,
+    user: User,
+    *,
+    run_initiated_by: uuid.UUID | None,
+    payment_config: dict | None,
+) -> dict:
     """What the History row's four actions would answer ``user``, each the
     endpoint's permission (``holds_any_permission``, the predicate
     ``require_permission`` enforces) then the gate it raises from:
@@ -580,7 +588,9 @@ def payment_row_verdicts(payment: Payment, invoice: Invoice | None, user: User) 
     * ``void_refusal`` — ``POST /{id}/void``: ``payment.void`` +
       ``payment_controls.payment_void_refusal``;
     * ``release_refusal`` — ``POST /{id}/compliance/release``:
-      ``payment.execute`` + ``payment_controls.compliance_hold_refusal``;
+      ``payment.execute`` + ``payment_controls.compliance_release_refusal``
+      (the hold, then maker-checker against ``run_initiated_by``, the
+      payment's run's creator, under ``payment_config``'s opt-out);
     * ``dismiss_refusal`` — ``POST /{id}/compliance/dismiss``:
       ``payment.void`` + the same hold gate;
     * ``accept_settlement_refusal`` — ``POST /{id}/settlement/accept``:
@@ -596,7 +606,7 @@ def payment_row_verdicts(payment: Payment, invoice: Invoice | None, user: User) 
         "void_refusal": _verdict(may_void, payment_void_refusal(payment)),
         "release_refusal": _verdict(
             holds_any_permission(user, {PERM_PAYMENT_EXECUTE}),
-            compliance_hold_refusal(payment, "release"),
+            compliance_release_refusal(payment, run_initiated_by, user.id, payment_config),
         ),
         "dismiss_refusal": _verdict(may_void, compliance_hold_refusal(payment, "dismiss")),
         "accept_settlement_refusal": _verdict(
@@ -628,6 +638,7 @@ async def list_payments(
     user: User = Depends(
         require_permission(PERM_PAYMENT_EXECUTE, PERM_PAYMENT_VOID, PERM_PAYMENT_RECORD_EXTERNAL)
     ),
+    org: Organization = Depends(get_tenant),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     _filters = {
@@ -669,6 +680,23 @@ async def list_payments(
     query = query.offset(pagination.offset).limit(pagination.limit)
     result = await db.execute(query)
     rows = result.all()
+    # Each row's run creator, for the release verdict's maker-checker — one
+    # query for the page, not one per row.
+    run_ids = {p.payment_run_id for p, _, _ in rows if p.payment_run_id is not None}
+    run_initiators: dict[uuid.UUID, uuid.UUID | None] = (
+        dict(
+            (
+                await db.execute(
+                    select(PaymentRun.id, PaymentRun.initiated_by).where(
+                        PaymentRun.id.in_(run_ids)
+                    )
+                )
+            ).all()
+        )
+        if run_ids
+        else {}
+    )
+    payment_config = (org.settings or {}).get("payments")
 
     return PaymentListResponse(
         items=[
@@ -677,7 +705,13 @@ async def list_payments(
                 # What void / release / dismiss / accept-settlement would
                 # answer the caller: each endpoint's permission, then the gate
                 # it raises from.
-                **payment_row_verdicts(p, inv, user),
+                **payment_row_verdicts(
+                    p,
+                    inv,
+                    user,
+                    run_initiated_by=run_initiators.get(p.payment_run_id),
+                    payment_config=payment_config,
+                ),
             )
             for p, inv, card in rows
         ],
@@ -3389,9 +3423,23 @@ async def release_compliance_hold(
     response reflects that, rather than silently forcing money to move.
     """
     payment = await _get_scoped_payment(db, payment_id, entity_id, for_update=True)
-    # Only a held payment — the ONE definition the History list's
-    # `release_refusal` is read from (`payment_controls.compliance_hold_refusal`).
-    refusal = compliance_hold_refusal(payment, "release")
+    # Only a held payment, and never by the creator of the run it belongs to:
+    # a release moves money exactly as /execute does, so the run's
+    # maker-checker holds here too (decisions §862). The ONE definition the
+    # History list's `release_refusal` is read from
+    # (`payment_controls.compliance_release_refusal`).
+    run_initiated_by = (
+        (
+            await db.execute(
+                select(PaymentRun.initiated_by).where(PaymentRun.id == payment.payment_run_id)
+            )
+        ).scalar_one_or_none()
+        if payment.payment_run_id is not None
+        else None
+    )
+    refusal = compliance_release_refusal(
+        payment, run_initiated_by, user.id, (org.settings or {}).get("payments")
+    )
     if refusal is not None:
         raise refusal.http()
 

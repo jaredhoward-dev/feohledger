@@ -290,6 +290,7 @@ export const enRefusal = {
 	'refusal.nachaAlreadyExported': "This run's bank file was already exported. Uploading a second file would pay these suppliers twice. Regenerate it only if your bank never took the first one.",
 	'refusal.paymentRunSegregationExport': "Segregation of duties: the user who created this payment run cannot also export its bank file. A different user must.",
 	'refusal.paymentRunSegregationRecord': "Segregation of duties: the user who created this payment run cannot also record it as paid. A different user must.",
+	'refusal.paymentRunSegregationRelease': "Segregation of duties: the user who created this payment run cannot also release a held payment from it. A different user must.",
 	'refusal.paymentSettlementNotCompleted': "Only a completed payment's settlement can be accepted.",
 	'refusal.paymentSettlementCovered': "This payment's settlement already covers the invoice; there is nothing to accept.",
 	'refusal.paymentSettlementNotHeld': "This invoice is no longer held, so there is nothing to accept.",
