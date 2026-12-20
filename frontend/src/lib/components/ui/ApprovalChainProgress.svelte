@@ -8,7 +8,7 @@
 	// already localized from the caller, which keeps its own i18n key
 	// namespace (see frontend/CLAUDE.md § `ui/` primitives).
 	import type { ChainLevelState } from '#lib/types/workflowInstance.ts';
-	import { distinctApprovedCount } from '#lib/types/workflowInstance.ts';
+	import { distinctApprovedCount, filledSeats } from '#lib/types/workflowInstance.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 
 	let {
@@ -49,7 +49,7 @@
 	<ol class="chain-levels">
 		{#each levels as level, i (level.level ?? i)}
 			{@const st = levelStatus(i)}
-			{@const approvedIds = new Set(level.approvals.map((a) => a.user_id))}
+			{@const approvedIds = filledSeats(level)}
 			<li class="chain-level chain-level-{st}">
 				<span class="chain-marker" aria-hidden="true">
 					{#if st === 'done'}

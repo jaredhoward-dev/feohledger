@@ -11,6 +11,10 @@
 export interface ChainApprovalRecord {
 	user_id: string;
 	approved_at: string;
+	/** The named approver whose seat this signature filled as their
+	 *  out-of-office delegate (decisions §858); absent when the signer signed
+	 *  their own seat. */
+	on_behalf_of?: string;
 }
 
 export interface ChainLevelState {
@@ -55,20 +59,27 @@ export interface WorkflowInstanceDetail {
 	created_at: string;
 }
 
-/** Distinct-approver count so far at a level (mirrors the backend's own
- *  `_level_satisfied` dedup — the same user approving twice must not count
- *  twice). */
+/** The seats a level's approvals have filled: the delegator a delegate
+ *  signed for, else the signer — the backend's `approval_chain.filled_seats`
+ *  (decisions §858). A person and their delegate fill one seat between them,
+ *  and the same user approving twice fills one. */
+export function filledSeats(level: ChainLevelState): Set<string> {
+	return new Set(level.approvals.map((a) => a.on_behalf_of ?? a.user_id));
+}
+
+/** Filled-seat count so far at a level (the backend's `_level_satisfied`
+ *  count). */
 export function distinctApprovedCount(level: ChainLevelState): number {
-	return new Set(level.approvals.map((a) => a.user_id)).size;
+	return filledSeats(level).size;
 }
 
 /** How many MORE approvals this level needs before it is satisfied — the
  *  same rule `approval_chain._level_satisfied` enforces server-side:
  *  `all` mode needs every named approver to have approved at least once;
- *  `any` mode (or an unrestricted level) needs `required` distinct approvers.
+ *  `any` mode (or an unrestricted level) needs `required` filled seats.
  *  Returns 0 once satisfied, never negative. */
 export function chainLevelRemaining(level: ChainLevelState): number {
-	const approved = new Set(level.approvals.map((a) => a.user_id));
+	const approved = filledSeats(level);
 	if (level.parallel_mode === 'all' && level.approver_ids.length > 0) {
 		return level.approver_ids.filter((id) => !approved.has(id)).length;
 	}
