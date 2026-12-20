@@ -261,6 +261,7 @@ export const en = {
 	'profile.notifications.event.paymentRunCfoApproved': 'CFO approved your payment run',
 	'profile.notifications.event.partnerLinked':
 		"A partner now manages this workspace",
+	'profile.notifications.event.erasureDeferred': "A person's erasure is waiting on open records",
 	'profile.notifications.inAppFor': 'In-app notifications for {event}',
 	'profile.notifications.emailFor': 'Email notifications for {event}',
 

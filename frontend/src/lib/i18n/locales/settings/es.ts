@@ -2147,6 +2147,7 @@ export const messages = {
 	'admin.privacy.copyId': "Copiar id.",
 	'admin.privacy.status.superseded': "Realizada después",
 	'admin.privacy.deferred.lead': "No se ha borrado nada. Si esta persona aún tiene acceso, desactívela en Usuarios, lo que lo termina de inmediato. Resuelva lo que se indica aquí y vuelva a intentarlo:",
+	'admin.privacy.deferred.answerDue': 'La respuesta a esta solicitud vence el {date}, un mes después de recibirla.',
 	'admin.privacy.override.action': "Forzar",
 	'admin.privacy.override.title': "Suprimir pese a los registros abiertos",
 	'admin.privacy.override.body': "La persona se suprime ahora. Los registros abiertos conservan su id de cuenta, como los cerrados, de modo que nadie añadido después con la misma dirección pueda aprobarlos. Su motivo, y lo que seguía abierto, quedan en el registro de auditoría.",

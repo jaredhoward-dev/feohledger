@@ -94,6 +94,18 @@ def test_every_event_renders():
                 assert "2026-10" in rendered.title
                 assert rendered.body_text
             continue
+        if event_type == "erasure_deferred":
+            # Counts and dates only (decisions §866): no person is named.
+            from app.services.notification_templates import render_erasure_deferred
+
+            for locale in ("en", "de", "fr", "es", "pt-BR", "ja"):
+                rendered = render_erasure_deferred(
+                    received="2026-01-31", due="2026-02-28", count=3, kinds=2, locale=locale
+                )
+                assert "2026-01-31" in rendered.body_text and "2026-02-28" in rendered.body_text
+                assert "3" in rendered.body_text and "2" in rendered.body_text
+                assert "{" not in rendered.title + rendered.body_text
+            continue
         if event_type == "partner_linked":
             # A partner now manages the workspace (decisions §679): both names,
             # in every locale, escaped in HTML, shortened to fit the title.

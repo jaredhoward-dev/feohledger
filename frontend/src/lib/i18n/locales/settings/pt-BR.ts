@@ -2147,6 +2147,7 @@ export const messages = {
 	'admin.privacy.copyId': "Copiar id",
 	'admin.privacy.status.superseded': "Realizada depois",
 	'admin.privacy.deferred.lead': "Nada foi apagado. Se esta pessoa ainda tiver acesso, desative-a em Usuários, o que o encerra na hora. Resolva o que está listado aqui e tente novamente:",
+	'admin.privacy.deferred.answerDue': 'A resposta a esta solicitação vence em {date}, um mês após o recebimento.',
 	'admin.privacy.override.action': "Forçar",
 	'admin.privacy.override.title': "Excluir apesar dos registros em aberto",
 	'admin.privacy.override.body': "A pessoa é excluída agora. Os registros em aberto mantêm o id da conta dela, como os registros encerrados, para que ninguém adicionado depois com o mesmo endereço possa aprová-los. Seu motivo, e o que ainda estava em aberto, vão para a trilha de auditoria.",

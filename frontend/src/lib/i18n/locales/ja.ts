@@ -233,6 +233,7 @@ export const messages = {
 	'profile.notifications.event.paymentRunCfoApproved': 'CFO が支払いバッチを承認しました',
 	'profile.notifications.event.partnerLinked':
 		"パートナーがこのワークスペースを管理するようになりました",
+	'profile.notifications.event.erasureDeferred': 'ある人物の消去が未完了のレコードを待っています',
 	'profile.notifications.inAppFor': '「{event}」のアプリ内通知',
 	'profile.notifications.emailFor': '「{event}」のメール通知',
 

@@ -505,7 +505,8 @@ supervisory authority or seek a judicial remedy (Art. 12(4)). The product
 states the reason in operational terms (what is open, how many, and that
 deactivation ends access); the notice in legal terms is the workspace's to
 give. The count per kind is what tells the admin what to finish, and it
-should be finished within that period. There is no automatic lapse and no
+should be finished within that period; when the person asked themselves, the
+admins are notified with the date it is due (below). There is no automatic lapse and no
 override: a record nobody settles holds the erasure until someone does, which
 `docs/followups.md` tracks as an open decision. **This is the controller's
 decision to defend, and the reasoning here is the platform's design note, not
@@ -530,6 +531,30 @@ no workspace is told. The card tells the person the request was recorded for
 the workspace's admins. Neither row holds a name, an address or the identity
 of any record; the admin's own optional `note` is stored as typed, as on a
 completed erasure.
+
+**The workspace's admins are told when the person's own request is deferred**
+(decisions §866). Once the deferral has committed in a workspace, each of that
+workspace's admins gets an `erasure_deferred` notification, in-app and by
+email, each gated by their own preference in that workspace
+(`services/erasure_deferral_notices`, `backend/docs/notifications.md`): the
+date the request was received, how many open records hold it and of how many
+kinds, and the date an answer is due. It opens `/admin/privacy`, where the
+deferred row lists each kind with a link to its records and offers the
+override (§859). A workspace other than the one the person asked in is told
+on its own database, like its deferral. A repeat that records nothing tells
+nobody again, and an admin's own deferred erasure (they asked; they know) sends
+none. Best-effort: a notice that fails is logged by exception class only and
+never fails the person's request. Counts and dates only, no name or address.
+
+**The date an answer is due** is the request's received date (its
+`created_at`, on its UTC date) plus one calendar month: the same day of the
+next month, or that month's last day when it has none (31 January is due 28
+or 29 February) (`erasure_deferral_notices.answer_due`). `GET
+/api/privacy/requests` returns it as `answer_due` on a deferred erasure, and
+the Privacy page shows it on the deferred row; every other row has `null`.
+The two further months Art. 12(3) allows for a complex request are the
+workspace's decision to take and tell the person; the product does not assume
+them.
 
 **When the erasure is later carried out, the waiting rows are closed with
 it.** The request that completes (the admin's `POST /api/privacy/erasure`, or
@@ -641,6 +666,8 @@ folded into `status`, so an operator sees it without reading the trail.
 
 The privacy officer's request history for the tenant — PII-free (subject UUID +
 type + status + counts only).
+A deferred erasure also carries `answer_due` (`YYYY-MM-DD`, one calendar
+month after receipt, see above); `null` on every other row.
 
 ## What is redacted vs. preserved
 

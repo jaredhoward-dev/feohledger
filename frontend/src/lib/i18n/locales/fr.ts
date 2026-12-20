@@ -232,6 +232,7 @@ export const messages = {
 	'profile.notifications.event.paymentRunCfoApproved': 'Le directeur financier a approuvé votre lot de paiements',
 	'profile.notifications.event.partnerLinked':
 		"Un partenaire gère désormais cet espace de travail",
+	'profile.notifications.event.erasureDeferred': "L'effacement d'une personne attend des dossiers ouverts",
 	'profile.notifications.inAppFor': 'Notifications dans l’application pour « {event} »',
 	'profile.notifications.emailFor': 'Notifications par e-mail pour « {event} »',
 

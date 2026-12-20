@@ -606,18 +606,19 @@ async def open_records_holding_elsewhere(
     return held
 
 
-async def record_deferred_erasure_in(db_name: str, **record) -> None:
+async def record_deferred_erasure_in(db_name: str, **record) -> uuid.UUID | None:
     """:func:`record_deferred_erasure` in the workspace whose database is
     ``db_name``, on a session of its own, committed. For a workspace other
-    than the one the request is made in."""
+    than the one the request is made in. Returns what it does."""
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.database import get_tenant_engine
 
     factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
     async with factory() as session:
-        await record_deferred_erasure(session, **record)
+        request_id = await record_deferred_erasure(session, **record)
         await session.commit()
+    return request_id
 
 
 async def refuse_while_open_records_hold(
@@ -741,13 +742,14 @@ async def record_deferred_erasure(
     holds: dict[str, int],
     note: str | None,
     requested_by_subject: bool = False,
-) -> None:
+) -> uuid.UUID | None:
     """Record an erasure that was asked for and is waiting on open records: a
     ``deferred`` row in the request history and a ``privacy.erasure.deferred``
     audit row, both PII-free (the subject's id and counts per kind). Asked
     again by the same person with the same things holding it, nothing more is
     written. The caller commits. Shared by the workspace's erasure and the person's own
-    request, so the two leave the same record."""
+    request, so the two leave the same record. Returns the new request's id, or
+    None when nothing was written (the repeat above)."""
     from app.models.data_subject_request import (
         REQUEST_ERASURE,
         STATUS_DEFERRED,
@@ -775,7 +777,7 @@ async def record_deferred_erasure(
         and latest.requested_by == requested_by
     ):
         # Asked again with nothing changed: the standing row already says it.
-        return
+        return None
     request_row = DataSubjectRequest(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -809,6 +811,7 @@ async def record_deferred_erasure(
         entity_id=request_row.id,
         details=details,
     )
+    return request_row.id
 
 
 class AccountStillInWorkspaces(Exception):

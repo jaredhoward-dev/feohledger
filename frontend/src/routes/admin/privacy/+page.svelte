@@ -502,6 +502,11 @@
 									<div class="deferred" data-testid="erasure-deferred">
 										<!-- A row with no counts this build can state (an older
 										     record, a kind it predates) gets the retry alone. -->
+										{#if r.answer_due}
+											<p data-testid="erasure-deferred-due">
+												{m('admin.privacy.deferred.answerDue', { date: formatDate(r.answer_due) })}
+											</p>
+										{/if}
 										{#if lines.length > 0}
 											<p>{m('admin.privacy.deferred.lead')}</p>
 											<ul>

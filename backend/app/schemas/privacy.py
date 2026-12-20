@@ -9,7 +9,7 @@ view. The request-tracking responses are strict and PII-free.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -225,9 +225,15 @@ class DataSubjectRequestSummary(BaseModel):
     note: str | None
     created_at: datetime | None
     completed_at: datetime | None
+    # A deferred erasure only: the date an answer to the person is due, one
+    # calendar month after it was received (decisions §866,
+    # ``erasure_deferral_notices.answer_due``). None on every other row.
+    answer_due: date | None = None
 
     @classmethod
     def from_row(cls, row) -> DataSubjectRequestSummary:
+        from app.services.erasure_deferral_notices import answer_due
+
         return cls(
             id=str(row.id),
             request_type=row.request_type,
@@ -240,6 +246,13 @@ class DataSubjectRequestSummary(BaseModel):
             note=row.note,
             created_at=row.created_at,
             completed_at=row.completed_at,
+            answer_due=(
+                answer_due(row.created_at)
+                if row.status == "deferred"
+                and row.request_type == "erasure"
+                and row.created_at is not None
+                else None
+            ),
         )
 
 

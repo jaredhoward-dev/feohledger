@@ -2137,6 +2137,7 @@ export const messages = {
 	'admin.privacy.copyId': "IDをコピー",
 	'admin.privacy.status.superseded': "後日実施済み",
 	'admin.privacy.deferred.lead': "まだ何も消去されていません。この方にまだアクセス権がある場合は、「ユーザー」で無効化するとすぐに終了します。以下を完了してから、もう一度お試しください：",
+	'admin.privacy.deferred.answerDue': 'このリクエストへの回答期限は {date}（受領から 1 か月後）です。',
 	'admin.privacy.override.action': "強制する",
 	'admin.privacy.override.title': "未完了のレコードがあっても消去する",
 	'admin.privacy.override.body': "この方は今すぐ消去されます。未完了のレコードは完了済みのものと同様にアカウント ID を保持するため、後から同じアドレスで追加された人が承認することはできません。理由と未完了だった内容は監査証跡に記録されます。",

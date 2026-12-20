@@ -479,6 +479,23 @@ def render_partner_linked(
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
 
 
+def render_erasure_deferred(
+    *, received: str, due: str, count: int, kinds: int, locale: str | None = None
+) -> RenderedNotification:
+    """Tell a workspace's admins that a person's own erasure request is
+    deferred by open records here, and when an answer is due (decisions §866).
+
+    Counts and ISO dates only: no name or address of the person, who is shown
+    on the Privacy page by id as every request is.
+    """
+    from app.services.email_adapters.email_catalogue import translate
+
+    params = {"received": received, "due": due, "count": count, "kinds": kinds}
+    title = translate("notif.erasure_deferred.title", locale, **params)
+    body = translate("notif.erasure_deferred.body", locale, **params)
+    return RenderedNotification(title=title, body_text=body, body_html=_html(body))
+
+
 def _shorten(name: str, limit: int = 100) -> str:
     """``name`` cut to ``limit`` characters with an ellipsis when longer."""
     return name if len(name) <= limit else name[: limit - 1].rstrip() + "…"

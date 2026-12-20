@@ -139,6 +139,16 @@ _EN: dict[str, str] = {
         "it by contacting support at {support}, and check who generated a link code in "
         "Settings → Join a partner."
     ),
+    # A person's own erasure is deferred by open records (decisions §866):
+    # to the workspace's admins, with the date an answer is due.
+    "notif.erasure_deferred.title": "An erasure request is waiting on open records",
+    "notif.erasure_deferred.body": (
+        "A person asked on {received} for their account to be erased, and "
+        "{count} open records in this workspace ({kinds} kinds) still name "
+        "them, so the erasure is deferred. An answer is due by {due}. Privacy "
+        "lists what holds it, with a link to each kind, and lets an "
+        "administrator override the deferral."
+    ),
     "notif.open_run.label": "Open payment run",
     "notif.open_run.text": "Open the payment run: {url}",
     # Supplier-chat direct portal-link email (AP posted; supplier replies).
@@ -251,6 +261,15 @@ _DE: dict[str, str] = {
         "hinzufügt. Wenn das hier niemand erwartet hat, lassen Sie die "
         "Verknüpfung über den Support ({support}) lösen und prüfen Sie unter Einstellungen → "
         "Partner beitreten, wer einen Verknüpfungscode erstellt hat."
+    ),
+    "notif.erasure_deferred.title": "Ein Löschantrag wartet auf offene Datensätze",
+    "notif.erasure_deferred.body": (
+        "Eine Person hat am {received} die Löschung ihres Kontos beantragt, und "
+        "{count} offene Datensätze in diesem Arbeitsbereich ({kinds} Arten) "
+        "nennen sie noch, daher ist die Löschung zurückgestellt. Eine Antwort "
+        "ist bis {due} fällig. Datenschutz zeigt, was sie aufhält, mit einem "
+        "Link zu jeder Art, und ein Administrator kann die Zurückstellung "
+        "aufheben."
     ),
     "notif.open_run.label": "Zahlungslauf öffnen",
     "notif.open_run.text": "Zahlungslauf öffnen: {url}",
@@ -376,6 +395,15 @@ _FR: dict[str, str] = {
         "détacher en contactant le support ({support}), et vérifiez qui a généré un code de "
         "liaison dans Paramètres → Rejoindre un partenaire."
     ),
+    "notif.erasure_deferred.title": "Une demande d'effacement attend des dossiers ouverts",
+    "notif.erasure_deferred.body": (
+        "Une personne a demandé le {received} l'effacement de son compte, et "
+        "{count} dossiers ouverts de cet espace de travail ({kinds} types) la "
+        "nomment encore : l'effacement est donc différé. Une réponse est due au "
+        "plus tard le {due}. Confidentialité indique ce qui le retient, avec un "
+        "lien vers chaque type, et permet à un administrateur de lever le "
+        "report."
+    ),
     "notif.open_run.label": "Ouvrir le lot de paiements",
     "notif.open_run.text": "Ouvrir le lot de paiements : {url}",
     "chat.portal_link.subject": "{org} : nouveau message sur la facture {ref}",
@@ -499,6 +527,14 @@ _ES: dict[str, str] = {
         "esperaba, pida a soporte ({support}) que lo desvincule y revise quién generó un "
         "código de vinculación en Configuración → Unirse a un socio."
     ),
+    "notif.erasure_deferred.title": "Una solicitud de supresión espera registros abiertos",
+    "notif.erasure_deferred.body": (
+        "Una persona pidió el {received} que se suprimiera su cuenta, y {count} "
+        "registros abiertos de este espacio de trabajo ({kinds} tipos) aún la "
+        "nombran, por lo que la supresión queda aplazada. La respuesta vence el "
+        "{due}. Privacidad muestra qué la retiene, con un enlace a cada tipo, y "
+        "permite a un administrador anular el aplazamiento."
+    ),
     "notif.open_run.label": "Abrir lote de pago",
     "notif.open_run.text": "Abrir el lote de pago: {url}",
     "chat.portal_link.subject": "{org}: nuevo mensaje en la factura {ref}",
@@ -619,6 +655,14 @@ _PT_BR: dict[str, str] = {
         "quem gerou um código de vínculo em Configurações → Entrar em um "
         "parceiro."
     ),
+    "notif.erasure_deferred.title": "Uma solicitação de exclusão aguarda registros em aberto",
+    "notif.erasure_deferred.body": (
+        "Uma pessoa pediu em {received} a exclusão da própria conta, e {count} "
+        "registros em aberto deste espaço de trabalho ({kinds} tipos) ainda a "
+        "citam, então a exclusão foi adiada. A resposta vence em {due}. "
+        "Privacidade mostra o que a retém, com um link para cada tipo, e "
+        "permite que um administrador anule o adiamento."
+    ),
     "notif.open_run.label": "Abrir lote de pagamentos",
     "notif.open_run.text": "Abrir o lote de pagamentos: {url}",
     "chat.portal_link.subject": "{org}: nova mensagem na fatura {ref}",
@@ -732,6 +776,14 @@ _JA: dict[str, str] = {
         "きます。貴社の管理者がユーザーとして追加しない限り、請求書・仕入先などのデータは"
         "見られません。心当たりがない場合は、サポート（{support}）に連携の解除を依頼し、設定 → パー"
         "トナーに参加 でリンクコードを発行した人を確認してください。"
+    ),
+    "notif.erasure_deferred.title": "消去リクエストが未完了のレコードを待っています",
+    "notif.erasure_deferred.body": (
+        "{received} にある人物がアカウントの消去を依頼しましたが、このワー"
+        "クスペースの未完了のレコード {count} 件（{kinds} 種類）がま"
+        "だその人物を参照しているため、消去は保留されています。回答期限は {due}"
+        " です。プライバシー画面で保留の理由と各種類へのリンクを確認でき、管理者は保"
+        "留を解除できます。"
     ),
     "notif.open_run.label": "支払いバッチを開く",
     "notif.open_run.text": "支払いバッチを開く: {url}",
