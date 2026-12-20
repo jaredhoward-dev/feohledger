@@ -14,6 +14,7 @@
 	import {
 		submitDsar,
 		submitErasure,
+		overrideDeferredErasure,
 		listPrivacyRequests,
 		downloadDsarBundle
 	} from '#lib/api/privacy.ts';
@@ -288,6 +289,53 @@
 		return holds.map((h, i) => ({ what: what[i], next: m(DEFERRED_NEXT_KEYS[h.kind]) }));
 	}
 
+	// ── Override a deferral (decisions §859) ───────────────
+	// The admin proceeds despite the open records, with a reason and a second
+	// factor. The server refuses work still waiting on the person and a run
+	// that can still move money (`erasure_override_blocked`); the other open
+	// records keep the person's id, as settled ones do.
+	let overriding = $state<DataSubjectRequestSummary | null>(null);
+	let overrideReason = $state('');
+	let overrideSubmitting = $state(false);
+	let overrideStepUpOpen = $state(false);
+	let overrideStepUpError = $state<string | null>(null);
+	const overrideReasonOk = $derived(overrideReason.trim().length >= 10);
+
+	function openOverride(r: DataSubjectRequestSummary) {
+		overriding = r;
+		overrideReason = '';
+		overrideStepUpError = null;
+	}
+
+	async function handleOverride(stepUp?: StepUpProof) {
+		const r = overriding;
+		if (!r || !overrideReasonOk) return;
+		overrideSubmitting = true;
+		try {
+			await overrideDeferredErasure(r.id, {
+				reason: overrideReason.trim(),
+				...(stepUp ? { step_up: stepUp } : {})
+			});
+			overrideStepUpOpen = false;
+			overriding = null;
+			toast(m('admin.privacy.toast.overridden'), 'success');
+			await loadRequests();
+		} catch (e) {
+			const code = refusalCode(e);
+			if (code === 'sensitive_step_up_required') {
+				overrideStepUpError = null;
+				overrideStepUpOpen = true;
+			} else if (code === 'sensitive_step_up_failed' && overrideStepUpOpen) {
+				overrideStepUpError = authErrorMessage(e, m, 'stepUpPrompt.failed');
+			} else {
+				overrideStepUpOpen = false;
+				toast(privacyError(e, m('admin.privacy.error.erase')), 'error');
+			}
+		} finally {
+			overrideSubmitting = false;
+		}
+	}
+
 	/** Ask again: the same confirm-then-act erasure, addressed by account id. */
 	let formBeforeRetry: { subjectType: SubjectType; identifier: string } | null = null;
 
@@ -475,6 +523,16 @@
 										>
 											{m('common.tryAgain')}
 										</RowAction>
+										<RowAction
+											variant="danger"
+											ariaLabel={m('common.rowActionAria', {
+												action: m('admin.privacy.override.action'),
+												name: r.subject_id ?? ''
+											})}
+											onclick={() => openOverride(r)}
+										>
+											{m('admin.privacy.override.action')}
+										</RowAction>
 									</div>
 								{/if}
 							{:else}
@@ -594,6 +652,67 @@
 	oncancel={() => {
 		stepUpOpen = false;
 		stepUpError = null;
+	}}
+/>
+
+<!-- Override a deferred erasure (decisions §859) -->
+<Modal
+	open={overriding !== null && !overrideStepUpOpen}
+	ariaLabel={m('admin.privacy.override.title')}
+	width="md"
+	onclose={() => {
+		if (!overrideSubmitting) overriding = null;
+	}}
+>
+	<h2>{m('admin.privacy.override.title')}</h2>
+	<div class="erase-warning" role="alert">{m('admin.privacy.override.body')}</div>
+	<form
+		onsubmit={(e) => {
+			e.preventDefault();
+			handleOverride();
+		}}
+	>
+		<label class="note-label" for="override-reason">{m('admin.privacy.override.reason')}</label>
+		<textarea
+			id="override-reason"
+			data-testid="erasure-override-reason"
+			bind:value={overrideReason}
+			rows="3"
+			minlength="10"
+			maxlength="500"
+			required
+			disabled={overrideSubmitting}
+		></textarea>
+		<div class="modal-footer">
+			<button
+				type="button"
+				class="btn-cancel"
+				onclick={() => (overriding = null)}
+				disabled={overrideSubmitting}
+			>
+				{m('common.cancel')}
+			</button>
+			<RowAction
+				variant="danger"
+				type="submit"
+				disabled={!overrideReasonOk || overrideSubmitting}
+			>
+				{m('admin.privacy.override.confirm')}
+			</RowAction>
+		</div>
+	</form>
+</Modal>
+
+<StepUpPrompt
+	open={overrideStepUpOpen}
+	operation="erasure_override"
+	hint={m('admin.privacy.override.stepUpHint')}
+	busy={overrideSubmitting}
+	error={overrideStepUpError}
+	onproof={(proof) => handleOverride(proof)}
+	oncancel={() => {
+		overrideStepUpOpen = false;
+		overrideStepUpError = null;
 	}}
 />
 

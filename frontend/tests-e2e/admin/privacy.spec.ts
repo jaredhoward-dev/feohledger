@@ -359,7 +359,7 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		await expect(note).toContainText('2 unpaid invoices they entered, changed or approved.');
 		await expect(note).toContainText('Pay or close them');
 		await expect(note).toContainText('1 unfinished payment run they created.');
-		await expect(note).toContainText('cannot be cancelled today');
+		await expect(note).toContainText('or you override this erasure');
 		// The deferral the erasure was later carried out for is closed.
 		const closed = page.locator('tbody tr', { hasText: 'Carried out later' });
 		await expect(closed).toHaveCount(1);
@@ -757,6 +757,34 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		// Cancelled, the form is as it was before the retry borrowed it.
 		await dialog.getByRole('button', { name: 'Cancel' }).click();
 		await expect(page.locator('#privacy-identifier')).toHaveValue('');
+	});
+
+	test('Override asks for a reason, then for a second factor (decisions §859)', async ({
+		page
+	}) => {
+		const bodies: unknown[] = [];
+		await page.route('**/api/privacy/requests/r3/override', async (route) => {
+			bodies.push(route.request().postDataJSON());
+			// No proof was sent: the server asks for one.
+			await route.fulfill({
+				status: 403,
+				json: { detail: { code: 'sensitive_step_up_required', message: 'x', params: {} } }
+			});
+		});
+		const waiting = page.locator('tbody tr', { hasText: SUBJECT });
+		await waiting.getByRole('button', { name: `Override for ${SUBJECT}` }).click();
+		const dialog = page.getByRole('dialog', { name: 'Erase despite open records' });
+		await expect(dialog).toBeVisible();
+		const go = dialog.getByRole('button', { name: 'Erase now' });
+		await expect(go).toBeDisabled();
+		await dialog.getByTestId('erasure-override-reason').fill('Ticket DSR-118: the month is up');
+		await go.click();
+		// The server asked for a second factor: the prompt opens.
+		await expect.poll(() => bodies.length).toBe(1);
+		expect(bodies[0]).toEqual({ reason: 'Ticket DSR-118: the month is up' });
+		await expect(
+			page.getByRole('dialog').getByText('Overriding a deferred erasure needs your second factor.')
+		).toBeVisible();
 	});
 });
 

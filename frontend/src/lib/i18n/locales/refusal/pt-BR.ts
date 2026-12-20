@@ -226,6 +226,8 @@ export const messages = {
 	'refusal.accountErasureBlocked': "Sua conta ainda não pode ser excluída. Saia dos seus outros espaços de trabalho, transfira ou feche os que são seus e tente novamente.",
 	'refusal.accountExportUnrecorded': "Não foi possível registrar o download na trilha de auditoria, então nada foi baixado. Tente novamente.",
 	'refusal.erasureLastAdmin': "Esta pessoa é o último administrador ativo do espaço de trabalho. Torne outro usuário administrador primeiro.",
+	'refusal.erasureOverrideBlocked': "Esta exclusão ainda não pode ser forçada: ainda há trabalho esperando por esta pessoa (uma fatura atribuída a ela, uma etapa de aprovação, um fluxo que a nomeia) ou uma execução de pagamento que ela criou ainda pode movimentar dinheiro. Reatribua esse trabalho e conclua ou cancele a execução, depois force novamente.",
+	'refusal.erasureOverrideNotDeferred': "Só uma exclusão que aguarda registros em aberto pode ser forçada, e esta não aguarda.",
 	'refusal.signupEmailHasWorkspace': "Este endereço de e-mail já tem um espaço de trabalho no FeohLedger. Entre em {url}.",
 	'refusal.signupEmailHasAccountContinue': "Este endereço de e-mail já tem uma conta no FeohLedger. Entre com ela para criar este espaço de trabalho com a mesma conta.",
 	'refusal.invitationInvalid': "Este convite não pode ser usado. Ele pode ter expirado, sido retirado ou já aceito, ou foi enviado para um endereço diferente daquele com que você entrou.",

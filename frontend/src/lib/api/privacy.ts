@@ -4,6 +4,7 @@
 // erasure confirmation are the two destructive/sensitive operations here —
 // see `backend/docs/privacy.md`.
 import { api } from '#lib/api.ts';
+import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 import type {
 	DataSubjectRequestList,
 	DSARRequest,
@@ -45,6 +46,19 @@ export async function downloadDsarBundle(path: string, filename: string): Promis
  *  (`status: "noop"`). */
 export function submitErasure(body: ErasureRequest): Promise<ErasureResponse> {
 	return api.post<ErasureResponse>('/api/privacy/erasure', body);
+}
+
+/** An admin's override of an erasure deferred by open records (decisions
+ *  §859): the deferred request it answers, a reason, and a second-factor
+ *  proof (`step_up`, operation `erasure_override`). */
+export function overrideDeferredErasure(
+	requestId: string,
+	body: { reason: string; step_up?: StepUpProof }
+): Promise<ErasureResponse> {
+	return api.post<ErasureResponse>(
+		`/api/privacy/requests/${encodeURIComponent(requestId)}/override`,
+		body
+	);
 }
 
 /** The privacy officer's request history for this tenant — PII-free. */

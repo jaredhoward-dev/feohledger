@@ -226,6 +226,8 @@ export const messages = {
 	'refusal.accountErasureBlocked': "Votre compte ne peut pas encore être supprimé. Quittez vos autres espaces de travail, transférez ou fermez ceux dont vous êtes propriétaire, puis réessayez.",
 	'refusal.accountExportUnrecorded': "Le téléchargement n’a pas pu être consigné dans le journal d’audit, rien n’a donc été téléchargé. Réessayez.",
 	'refusal.erasureLastAdmin': "Cette personne est le dernier administrateur actif de l’espace de travail. Nommez d’abord un autre administrateur.",
+	'refusal.erasureOverrideBlocked': "Cet effacement ne peut pas encore être forcé : du travail attend encore cette personne (une facture qui lui est attribuée, une étape d’approbation, un workflow qui la nomme) ou un lot de paiement qu’elle a créé peut encore déplacer de l’argent. Réattribuez ce travail et terminez ou annulez le lot, puis forcez de nouveau.",
+	'refusal.erasureOverrideNotDeferred': "Seul un effacement en attente d’enregistrements ouverts peut être forcé, et celui-ci ne l’est pas.",
 	'refusal.signupEmailHasWorkspace': "Cette adresse e-mail a déjà un espace de travail FeohLedger. Connectez-vous sur {url}.",
 	'refusal.signupEmailHasAccountContinue': "Cette adresse e-mail a déjà un compte FeohLedger. Connectez-vous à ce compte pour créer cet espace de travail avec le même compte.",
 	'refusal.invitationInvalid': "Cette invitation ne peut pas être utilisée. Elle a peut-être expiré, été retirée ou déjà été acceptée, ou elle a été envoyée à une autre adresse que celle avec laquelle vous êtes connecté.",
