@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.models.data_subject_request import (
     REQUEST_TYPES,
@@ -127,6 +127,16 @@ class ErasureOverrideRequest(BaseModel):
             "/api/auth/mfa/step-up/passkey for operation `erasure_override`."
         ),
     )
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_says_something(cls, value: str) -> str:
+        # Spaces pad past ``min_length`` and say nothing: the reason is the
+        # audit row's account of why, so it is judged trimmed and kept trimmed.
+        trimmed = value.strip()
+        if len(trimmed) < 10:
+            raise ValueError("reason must be at least 10 characters, not counting spaces")
+        return trimmed
 
 
 class ErasureResponse(BaseModel):

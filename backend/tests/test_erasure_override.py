@@ -126,13 +126,19 @@ async def test_without_a_second_factor_the_override_is_refused_and_nothing_chang
     assert await _audit(realdb, "privacy.erasure.override", entity_id=deferred.id) == []
 
 
-async def test_a_reason_is_required(realdb, pat, admin_with_totp):
+@pytest.mark.parametrize("reason", ["", " " * 40, "  too short  "])
+async def test_a_reason_is_required(realdb, pat, admin_with_totp, reason):
+    # Spaces pad past the length floor and say nothing, so the reason is
+    # judged trimmed: a blank or padded-short reason is refused, and nothing
+    # is erased or audited.
     await _invoice(realdb, uploaded_by_id=pat["user_id"])
     deferred = await _deferred(realdb, pat["user_id"])
 
-    r = await _override(realdb, deferred.id, reason="")
+    r = await _override(realdb, deferred.id, reason=reason)
 
     assert r.status_code == 422, r.text
+    assert [d.id for d in await _deferrals(realdb, pat["user_id"])] == [deferred.id]
+    assert await _audit(realdb, "privacy.erasure.override", entity_id=deferred.id) == []
 
 
 async def _live_run(realdb, uid) -> None:
