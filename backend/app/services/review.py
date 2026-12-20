@@ -1123,7 +1123,7 @@ async def approve_invoice(
             )
 
         # An invoice with a payment row keeps its amounts (decisions §857).
-        from app.api.invoices import (
+        from app.services.paid_invoice_freeze import (
             payee_of,
             refuse_money_edit_with_payments,
             refuse_payee_change_with_payments,

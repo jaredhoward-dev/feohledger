@@ -385,7 +385,7 @@ EXTRACTION_SKIPPED_INVOICE_HAS_PAYMENT = "invoice_has_payment"
 
 async def _has_payment_row(db: AsyncSession, invoice_id: uuid.UUID) -> bool:
     """Whether any payment row, in any status (a voided one included), names
-    this invoice. The same question `api/invoices.refuse_recode_with_payments`
+    this invoice. The same question `services/paid_invoice_freeze.refuse_recode_with_payments`
     asks of the edit form (decisions §849)."""
     from app.models.payment import Payment
 

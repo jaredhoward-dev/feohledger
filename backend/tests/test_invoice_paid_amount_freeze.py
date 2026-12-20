@@ -1,7 +1,7 @@
 """An invoice with a payment row keeps its amounts and lines (decisions §857).
 
 Every door that changes an existing invoice's money asks
-`api/invoices.refuse_money_edit_with_payments`: a payment in any status, a
+`services/paid_invoice_freeze.refuse_money_edit_with_payments`: a payment in any status, a
 voided one included, freezes the header money and the lines' figures the way
 §849 freezes the currency. Non-money edits (notes, descriptions, GL coding)
 stay open. The last test walks `app/` so a new writer of those fields cannot
@@ -270,7 +270,7 @@ async def test_the_helper_refuses_a_correction_only_when_a_payment_exists(realdb
     from fastapi import HTTPException
     from sqlalchemy import select
 
-    from app.api.invoices import refuse_money_edit_with_payments
+    from app.services.paid_invoice_freeze import refuse_money_edit_with_payments
 
     paid_id = await _seed(realdb, paid=True)
     open_id = await _seed(realdb, paid=False)

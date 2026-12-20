@@ -1556,7 +1556,7 @@ status (voided included) exists, the invoice's currency cannot be re-coded
 (409 `invoice_currency_has_payments`, decisions §849) and its header money and
 line figures cannot be changed by `PATCH`, `PUT /line-items` or an approval's
 corrections (409 `invoice_amounts_have_payments`,
-`api/invoices.refuse_money_edit_with_payments`, decisions §857), nor its
+`services/paid_invoice_freeze.refuse_money_edit_with_payments`, decisions §857), nor its
 payee: the linked vendor, remittance address or payment method (409
 `invoice_payee_has_payments`, the same doors); extraction
 never reads it again (§853). Notes, descriptions and GL coding stay editable.

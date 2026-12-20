@@ -46669,7 +46669,7 @@ PO, requisition and contract lines and vendor-statement recon lines (the
    became `113.28` after its invoice was recalled and re-coded to USD.
 3. **An invoice with a payment is not re-coded.** `PATCH /api/invoices/{id}`
    changing `currency` on an invoice with a payment row in any status is a 409
-   `invoice_currency_has_payments` (`api/invoices.refuse_recode_with_payments`,
+   `invoice_currency_has_payments` (`services/paid_invoice_freeze.refuse_recode_with_payments`,
    localized in all six locales through `codedRefusals.ts`). Restating it
    would leave the payment, and the run total and label that read the
    invoice's code, in a currency they were never paid in. Extraction is the
@@ -47195,7 +47195,7 @@ and the invoice it paid could then tell two stories. The operator decided on
 
 **Decision.**
 
-1. **One helper asks, at every door.** `api/invoices.refuse_money_edit_with_payments`
+1. **One helper asks, at every door.** `services/paid_invoice_freeze.refuse_money_edit_with_payments`
    sits beside `refuse_recode_with_payments` and shares its question,
    `invoice_has_payment` (a payment row in any status, a voided one
    included). It answers 409 `invoice_amounts_have_payments` (six locales)
@@ -47276,7 +47276,7 @@ invoice with a payment row in any status, a voided one included, keeps who
 it pays as well as how much. `PATCH /api/invoices/{id}` and an approval's
 corrections that move the linked vendor (`vendor_id`), `remit_to_address` or
 `payment_method` answer 409 `invoice_payee_has_payments` (six locales); a
-different payee is a new invoice. The check, `api/invoices.refuse_payee_change_with_payments`,
+different payee is a new invoice. The check, `services/paid_invoice_freeze.refuse_payee_change_with_payments`,
 runs after the edit is applied and the vendor re-linked, against
 `payee_of(invoice)` taken before it: only the link says whether a re-typed
 name names another vendor, so a spelling fix that resolves to the same vendor
