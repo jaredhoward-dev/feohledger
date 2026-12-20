@@ -1315,6 +1315,8 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/privacy.py::ERASURE_LAST_ADMIN` — an admin's erasure of the
 	// workspace's last active admin.
 	erasure_last_admin: fixed('refusal.erasureLastAdmin'),
+	erasure_override_blocked: fixed('refusal.erasureOverrideBlocked'),
+	erasure_override_not_deferred: fixed('refusal.erasureOverrideNotDeferred'),
 	// `api/refusals.py::ERASURE_OPEN_RECORDS` / `USER_DELETE_OPEN_RECORDS` — an
 	// erasure or a delete of someone open records still name (decisions §754).
 	// `params.holds` is `{kind: count}`; the sentence lists what it can state

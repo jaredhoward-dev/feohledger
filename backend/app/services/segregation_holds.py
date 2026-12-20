@@ -71,7 +71,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from types import SimpleNamespace
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -852,6 +852,53 @@ async def open_record_ids(db_name: str, user_id: uuid.UUID, kind: str) -> set[uu
     async with factory() as session:
         await count_pass(session, tally)
     return tally.records[user_id].get(kind, set())
+
+
+#: The kinds an admin's override of a deferred erasure never proceeds past
+#: (``docs/decisions.md`` §859). Each is work that waits on the person and
+#: that an admin can move today (reassign the invoice, take the person off
+#: the workflow): erasing them past it would leave an invoice or every future
+#: one routed to an account that can never act again. Every other kind is a
+#: record that only rests on the person's id, which the erasure keeps on the
+#: row as it does on a settled one.
+OVERRIDE_REFUSED_KINDS: frozenset[str] = frozenset(
+    {KIND_OPEN_APPROVALS, KIND_OPEN_APPROVAL_STEPS, KIND_WORKFLOW_APPROVER}
+)
+#: The one payment-run kind refused by status: a run the person created that
+#: can still move money (anything but ``partial`` / ``failed``, which have
+#: stopped and whose retry still reads the creator's id) is never overridden.
+#: Reported under its own name so a client can say why.
+KIND_LIVE_PAYMENT_RUNS = "live_payment_runs"
+
+
+async def override_blockers(
+    db_name: str, user_id: uuid.UUID, holds: Mapping[str, int]
+) -> dict[str, int]:
+    """What in ``holds`` an override may not proceed past, as ``{kind:
+    count}`` (empty when it may proceed): the :data:`OVERRIDE_REFUSED_KINDS`
+    held, and the person's runs that can still move money, read through the
+    same pass that counted them (``docs/decisions.md`` §859)."""
+    from app.models.payment import PaymentRun
+    from app.services.payment_controls import RETRYABLE_RUN_STATUSES
+
+    blockers = {kind: count for kind, count in holds.items() if kind in OVERRIDE_REFUSED_KINDS}
+    if holds.get(KIND_OPEN_PAYMENT_RUNS):
+        run_ids = await open_record_ids(db_name, user_id, KIND_OPEN_PAYMENT_RUNS)
+        factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
+        async with factory() as session:
+            live = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(PaymentRun)
+                    .where(
+                        PaymentRun.id.in_(run_ids),
+                        PaymentRun.status.notin_(RETRYABLE_RUN_STATUSES),
+                    )
+                )
+            ).scalar_one()
+        if live:
+            blockers[KIND_LIVE_PAYMENT_RUNS] = live
+    return blockers
 
 
 class HeldByOpenRecords(Exception):

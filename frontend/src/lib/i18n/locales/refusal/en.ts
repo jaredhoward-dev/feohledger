@@ -223,6 +223,8 @@ export const enRefusal = {
 	'refusal.accountErasureBlocked': "Your account can't be deleted yet. Leave your other workspaces, and hand over or close any you own, then try again.",
 	'refusal.accountExportUnrecorded': "The download could not be recorded in the audit trail, so nothing was downloaded. Try again.",
 	'refusal.erasureLastAdmin': "This person is the workspace's last active admin. Make another user an admin first.",
+	'refusal.erasureOverrideBlocked': "This erasure can't be overridden yet: work still waits on this person (an invoice assigned to them, an approval step, a workflow that names them) or a payment run they created can still move money. Reassign that work and finish or cancel the run, then override again.",
+	'refusal.erasureOverrideNotDeferred': "Only an erasure that is waiting on open records can be overridden, and this one is not.",
 	'refusal.signupEmailHasWorkspace': "This email address already has a FeohLedger workspace. Sign in at {url}.",
 	'refusal.signupEmailHasAccountContinue': "This email address already has a FeohLedger account. Sign in to it to create this workspace with the same account.",
 	'refusal.invitationInvalid': "This invitation can't be used. It may have expired, been withdrawn or already been accepted, or it was sent to a different address than the one you're signed in with.",

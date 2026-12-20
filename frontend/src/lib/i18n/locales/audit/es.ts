@@ -326,6 +326,7 @@ export const messages = {
 	'audit.action.privacy.dsar_export.unmasked_refused': "Exportación sin enmascarar rechazada",
 	'audit.action.privacy.erasure': "Datos personales borrados",
 	'audit.action.privacy.erasure.deferred': "Borrado de datos personales aplazado (registros abiertos)",
+	'audit.action.privacy.erasure.override': "Supresión aplazada forzada por un administrador",
 	'audit.action.privacy.subprocessor_notice_sent': "Aviso de subencargados enviado",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Aviso de subencargados entregado manualmente",
 	'audit.action.punchout.cart_returned': "Carrito punch-out devuelto",

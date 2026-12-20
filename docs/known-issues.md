@@ -158,7 +158,11 @@ re-activate that row, so the account id and its history survive. For an
 erased account that needs the address kept as a salted hash on the tombstone
 for the match, which is a privacy decision to record in `docs/decisions.md`
 first. It closes all three cases, and it would let the open-records hold
-(§754) shrink to the stranded-approval part. **Trigger:** before the first
+(§754) shrink to the stranded-approval part. Since §859 an admin can override
+a deferred erasure past the records that only rest on the id; each override
+reopens this gap for those records, knowingly and on the audit trail
+(`privacy.erasure.override`), which is one more reason to keep the id.
+**Trigger:** before the first
 customer with more than one approver relies on segregation of duties with
 recurring invoices or void-and-reissue in regular use, or the next change to
 `api/admin._delete_member`.

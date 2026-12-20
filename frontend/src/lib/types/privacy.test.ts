@@ -129,9 +129,9 @@ describe('a deferred erasure', () => {
 		}
 	});
 
-	it('says a failed payment run is a hold no admin action clears today', () => {
-		expect(EN_ALL[DEFERRED_NEXT_KEYS.open_payment_runs]).toMatch(/cannot be cancelled today/);
-		expect(EN_ALL[DEFERRED_NEXT_KEYS.open_payment_runs]).toMatch(/no admin action clears this/);
+	it('says a failed payment run cannot be cancelled and that an override passes it (decisions §859)', () => {
+		expect(EN_ALL[DEFERRED_NEXT_KEYS.open_payment_runs]).toMatch(/cannot be cancelled/);
+		expect(EN_ALL[DEFERRED_NEXT_KEYS.open_payment_runs]).toMatch(/override this erasure/);
 	});
 
 	it('reads the held kinds and counts from the stored record, in the server order', () => {

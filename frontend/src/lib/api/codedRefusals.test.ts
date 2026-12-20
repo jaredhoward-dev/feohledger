@@ -2169,6 +2169,21 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
+	it('states an override of a deferred erasure that is refused, in every locale (decisions §859)', () => {
+		for (const code of ['erasure_override_blocked', 'erasure_override_not_deferred']) {
+			expect(backendSource('api/refusals.py')).toContain(`= "${code}"`);
+			for (const [locale, messages] of LOCALES) {
+				const out = localizeApiDetail(
+					{ code, message: 'server English', params: { blockers: { open_approvals: 1 } } },
+					translator(messages as Record<string, string>, locale)
+				);
+				expect(out, `${locale} ${code}`).toBeTruthy();
+				expect(out, `${locale} ${code}`).not.toBe('server English');
+				expect(out, `${locale} ${code}`).not.toContain('refusal.');
+			}
+		}
+	});
+
 	it('lists what holds an erasure or a delete, and always says the way out', () => {
 		expect(backendSource('api/refusals.py')).toContain(
 			'ERASURE_OPEN_RECORDS = "erasure_open_records"'

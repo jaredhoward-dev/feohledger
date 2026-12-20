@@ -781,6 +781,32 @@ def membership_leave_open_records_detail(holds: dict[str, int]) -> dict:
     )
 
 
+#: `POST /api/privacy/requests/{id}/override`: an admin's override of a
+#: deferred erasure met records it may not proceed past (decisions §859):
+#: work waiting on the person, or a payment run of theirs that can still move
+#: money. `params.blockers` is `{kind: count}`.
+ERASURE_OVERRIDE_BLOCKED = "erasure_override_blocked"
+ERASURE_OVERRIDE_BLOCKED_MESSAGE = (
+    "This erasure can't be overridden yet: work still waits on this person (an invoice "
+    "assigned to them, an approval step, a workflow that names them) or a payment run "
+    "they created can still move money. Reassign that work and finish or cancel the run, "
+    "then override again."
+)
+#: The request named is not an erasure of a member that is still deferred.
+ERASURE_OVERRIDE_NOT_DEFERRED = "erasure_override_not_deferred"
+ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE = (
+    "Only an erasure that is waiting on open records can be overridden, and this one "
+    "is not (it was answered, or it is not an erasure of a member)."
+)
+
+
+def erasure_override_blocked_detail(blockers: dict[str, int]) -> dict:
+    """The 409 detail of an override refused by records it may not pass."""
+    return coded_refusal(
+        ERASURE_OVERRIDE_BLOCKED, ERASURE_OVERRIDE_BLOCKED_MESSAGE, blockers=dict(blockers)
+    )
+
+
 def erasure_open_records_detail(holds: dict[str, int]) -> dict:
     """The 409 detail of an erasure deferred by open records. The same code and
     shape whether the account or only this workspace's membership would have

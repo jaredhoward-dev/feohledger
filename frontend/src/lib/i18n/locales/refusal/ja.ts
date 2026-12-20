@@ -226,6 +226,8 @@ export const messages = {
 	'refusal.accountErasureBlocked': "まだアカウントを削除できません。他のワークスペースから退出し、所有しているワークスペースを引き継ぐか閉鎖してから、もう一度お試しください。",
 	'refusal.accountExportUnrecorded': "ダウンロードを監査ログに記録できなかったため、何もダウンロードされませんでした。もう一度お試しください。",
 	'refusal.erasureLastAdmin': "この方はワークスペースで最後の有効な管理者です。先に別のユーザーを管理者にしてください。",
+	'refusal.erasureOverrideBlocked': "この消去はまだ強制できません。この方を待っている作業（割り当てられた請求書、承認ステップ、この方を指定するワークフロー）があるか、この方が作成した支払実行がまだ資金を動かせます。その作業を再割り当てし、実行を完了または取り消してから、もう一度強制してください。",
+	'refusal.erasureOverrideNotDeferred': "強制できるのは未完了のレコードを待っている消去だけで、この消去はそうではありません。",
 	'refusal.signupEmailHasWorkspace': "このメールアドレスには FeohLedger のワークスペースがすでにあります。{url} でサインインしてください。",
 	'refusal.signupEmailHasAccountContinue': "このメールアドレスには FeohLedger のアカウントがすでにあります。そのアカウントでサインインして、同じアカウントでこのワークスペースを作成してください。",
 	'refusal.invitationInvalid': "この招待は使用できません。期限切れ、取り消し済み、承諾済みのいずれかか、サインイン中のアドレスとは別のアドレスに送られた招待です。",

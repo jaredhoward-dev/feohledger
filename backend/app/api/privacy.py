@@ -57,12 +57,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_roles
 from app.api.permissions import PERM_VENDOR_BANK_CHANGE_APPROVE
-from app.api.refusals import coded_refusal, erasure_open_records_detail
+from app.api.refusals import (
+    ERASURE_OVERRIDE_NOT_DEFERRED,
+    ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE,
+    coded_refusal,
+    erasure_open_records_detail,
+    erasure_override_blocked_detail,
+)
 from app.database import get_control_db
 from app.models.data_subject_request import (
     REQUEST_DSAR_EXPORT,
     REQUEST_ERASURE,
     STATUS_COMPLETED,
+    STATUS_DEFERRED,
     STATUS_NOOP,
     SUBJECT_TYPES,
     SUBJECT_USER,
@@ -71,12 +78,13 @@ from app.models.data_subject_request import (
 )
 from app.models.organization import Organization
 from app.models.user import User
-from app.schemas.auth import STEP_UP_OPERATION_DSAR_UNMASKED
+from app.schemas.auth import STEP_UP_OPERATION_DSAR_UNMASKED, STEP_UP_OPERATION_ERASURE_OVERRIDE
 from app.schemas.privacy import (
     DataSubjectRequestList,
     DataSubjectRequestSummary,
     DSARRequest,
     DSARResponse,
+    ErasureOverrideRequest,
     ErasureRequest,
     ErasureResponse,
 )
@@ -84,7 +92,9 @@ from app.services import partner_staff
 from app.services.admin_lockout import LAST_ADMIN_MESSAGE, LastAdminLockout
 from app.services.audit_dispatch import dispatch_audit
 from app.services.privacy_erasure import (
+    OverrideBlocked,
     erase_subject,
+    override_blockers_holding,
     record_deferred_erasure,
     settle_deferred_erasures,
 )
@@ -522,15 +532,59 @@ async def erasure(
             control_db=control_db,
             tenant_db=db,
         )
+    except SubjectNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Subject not found"
+        ) from exc
+    return await _erase_and_record(
+        subject_type=body.subject_type,
+        subject_id=subject_id,
+        note=body.note,
+        org=org,
+        db=db,
+        control_db=control_db,
+        user=user,
+        now=now,
+    )
+
+
+async def _erase_and_record(
+    *,
+    subject_type: str,
+    subject_id: uuid.UUID,
+    note: str | None,
+    org: Organization,
+    db: AsyncSession,
+    control_db: AsyncSession,
+    user: User,
+    now: datetime,
+    override: dict | None = None,
+) -> ErasureResponse:
+    """Run the erasure and write its request row and audit rows: the body of
+    ``POST /privacy/erasure``, shared with an admin's override of a deferral
+    (``override``: the deferred request, the reason, what was outstanding and
+    the proof, decisions §859), which proceeds past open records an override
+    may pass and writes a ``privacy.erasure.override`` row beside the
+    erasure's own."""
+    try:
         result = await erase_subject(
-            subject_type=body.subject_type,
+            subject_type=subject_type,
             subject_id=subject_id,
             organization_id=org.id,
             control_db=control_db,
             tenant_db=db,
             now=now,
             actor_id=user.id,
+            override_open_records=override is not None,
         )
+    except OverrideBlocked as exc:
+        # Something an override may not pass appeared since the route's own
+        # read; nothing was changed.
+        await control_db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=erasure_override_blocked_detail(exc.blockers),
+        ) from None
     except SubjectNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Subject not found"
@@ -556,7 +610,7 @@ async def erasure(
             subject_id=subject_id,
             requested_by=admin_id,
             holds=exc.holds,
-            note=body.note,
+            note=note,
         )
         await db.commit()
         raise HTTPException(
@@ -570,14 +624,14 @@ async def erasure(
         id=uuid.uuid4(),
         organization_id=org.id,
         request_type=REQUEST_ERASURE,
-        subject_type=body.subject_type,
+        subject_type=subject_type,
         subject_id=subject_id,
         status=req_status,
         requested_by=user.id,
         completed_at=now,
         record_counts=result.record_counts,
         fields_redacted=result.fields_redacted,
-        note=body.note,
+        note=note,
     )
     db.add(request_row)
     # An earlier request for this person that was waiting on open records is
@@ -585,7 +639,7 @@ async def erasure(
     # history does not go on showing it as waiting (decisions §765).
     deferred_closed = (
         await settle_deferred_erasures(db, organization_id=org.id, subject_id=subject_id, now=now)
-        if body.subject_type == SUBJECT_USER
+        if subject_type == SUBJECT_USER
         else 0
     )
 
@@ -603,7 +657,7 @@ async def erasure(
         entity_type="data_subject_request",
         entity_id=request_row.id,
         details={
-            "subject_type": body.subject_type,
+            "subject_type": subject_type,
             "subject_id": str(subject_id),
             "status": req_status,
             "fields_redacted": result.fields_redacted,
@@ -615,8 +669,30 @@ async def erasure(
             # which a workspace's trail is not told (decisions §732).
             "sessions_revoked": result.sessions_revoked,
             **({"deferred_requests_closed": deferred_closed} if deferred_closed else {}),
+            **({"override_of": override["request_id"]} if override else {}),
         },
     )
+    if override:
+        # The override's own row (decisions §859): which deferral it answered,
+        # why, what was still open when it proceeded (counts only) and which
+        # proof authorized it. The records counted keep the person's id.
+        await dispatch_audit(
+            db,
+            correlation_id=correlation_id,
+            organization_id=org.id,
+            actor_id=user.id,
+            action="privacy.erasure.override",
+            entity_type="data_subject_request",
+            entity_id=uuid.UUID(override["request_id"]),
+            details={
+                "subject_type": subject_type,
+                "subject_id": str(subject_id),
+                "erasure_request_id": str(request_row.id),
+                "reason": override["reason"],
+                "held_by": override["held_by"],
+                "step_up": override["step_up"],
+            },
+        )
     # A pending bank / tax-ID change the erasure closed gets the SAME audit
     # action an AP rejection writes (`api/vendors.reject_change_request`), on
     # the vendor's own trail, so a reader of that request's history sees it
@@ -657,7 +733,7 @@ async def erasure(
 
     return ErasureResponse(
         request_id=str(request_row.id),
-        subject_type=body.subject_type,
+        subject_type=subject_type,
         subject_id=str(subject_id),
         status=req_status,
         already_erased=result.already_erased,
@@ -671,6 +747,84 @@ async def erasure(
         # Always 0 (see `ErasureResponse.passkeys_deleted`).
         passkeys_deleted=0,
         sessions_revoked=result.sessions_revoked,
+    )
+
+
+@router.post("/requests/{request_id}/override", response_model=ErasureResponse)
+async def override_deferred_erasure(
+    request_id: uuid.UUID,
+    body: ErasureOverrideRequest,
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_tenant_db),
+    control_db: AsyncSession = Depends(get_control_db),
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    host: Annotated[str | None, Header()] = None,
+):
+    """Proceed with an erasure deferred by open records (decisions §859).
+
+    Admin only, the same role as the erasure, and behind a second-factor
+    step-up (``erasure_override``): it does what the deferral held back. It
+    names the ``deferred`` request it answers and carries a reason. Refused
+    (409 ``erasure_override_blocked``, ``params.blockers``) while work still
+    waits on the person (an invoice assigned to them or awaiting their
+    seat, an approval step, an active workflow naming them) or a payment run
+    they created can still move money; a ``partial`` or ``failed`` run does
+    not refuse it. Every other open record keeps the person's id, as a
+    settled one does under the erasure, so each segregation set still holds
+    the id. The erasure then runs as ``POST /privacy/erasure`` does, closes
+    the deferral, and writes a ``privacy.erasure.override`` audit row with
+    the reason, the counts that were outstanding and the proof.
+    """
+    deferred = (
+        await db.execute(
+            select(DataSubjectRequest).where(
+                DataSubjectRequest.id == request_id,
+                DataSubjectRequest.organization_id == org.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if deferred is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
+    if (
+        deferred.request_type != REQUEST_ERASURE
+        or deferred.subject_type != SUBJECT_USER
+        or deferred.status != STATUS_DEFERRED
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                ERASURE_OVERRIDE_NOT_DEFERRED, ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE
+            ),
+        )
+    step_up_proof = await require_sensitive_step_up(
+        user,
+        body.step_up,
+        db=control_db,
+        operation=STEP_UP_OPERATION_ERASURE_OVERRIDE,
+        host=host,
+    )
+    subject_id = deferred.subject_id
+    holds, blockers = await override_blockers_holding(control_db, org.id, subject_id)
+    if blockers:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=erasure_override_blocked_detail(blockers),
+        )
+    return await _erase_and_record(
+        subject_type=SUBJECT_USER,
+        subject_id=subject_id,
+        note=deferred.note,
+        org=org,
+        db=db,
+        control_db=control_db,
+        user=user,
+        now=datetime.now(UTC),
+        override={
+            "request_id": str(request_id),
+            "reason": body.reason,
+            "held_by": holds,
+            "step_up": step_up_proof,
+        },
     )
 
 

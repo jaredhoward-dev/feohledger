@@ -226,6 +226,8 @@ export const messages = {
 	'refusal.accountErasureBlocked': "Ihr Konto kann noch nicht gelöscht werden. Verlassen Sie Ihre anderen Workspaces und übergeben oder schließen Sie die, deren Inhaber Sie sind, und versuchen Sie es dann erneut.",
 	'refusal.accountExportUnrecorded': "Der Download konnte nicht im Prüfprotokoll erfasst werden, daher wurde nichts heruntergeladen. Versuchen Sie es erneut.",
 	'refusal.erasureLastAdmin': "Diese Person ist der letzte aktive Admin des Workspaces. Machen Sie zuerst einen anderen Benutzer zum Admin.",
+	'refusal.erasureOverrideBlocked': "Diese Löschung kann noch nicht übersteuert werden: Es wartet noch Arbeit auf diese Person (eine ihr zugewiesene Rechnung, ein Genehmigungsschritt, ein Workflow, der sie nennt) oder ein von ihr erstellter Zahlungslauf kann noch Geld bewegen. Weisen Sie diese Arbeit neu zu und schließen oder stornieren Sie den Lauf, dann übersteuern Sie erneut.",
+	'refusal.erasureOverrideNotDeferred': "Nur eine Löschung, die auf offene Datensätze wartet, kann übersteuert werden, und diese tut es nicht.",
 	'refusal.signupEmailHasWorkspace': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich unter {url} an.",
 	'refusal.signupEmailHasAccountContinue': "Für diese E-Mail-Adresse gibt es bereits ein FeohLedger-Konto. Melden Sie sich damit an, um diesen Arbeitsbereich mit demselben Konto anzulegen.",
 	'refusal.invitationInvalid': "Diese Einladung kann nicht verwendet werden. Sie ist möglicherweise abgelaufen, wurde zurückgezogen oder bereits angenommen, oder sie wurde an eine andere Adresse gesendet als die, mit der Sie angemeldet sind.",
