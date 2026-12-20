@@ -29,6 +29,7 @@ export type StepUpOperation =
 	| 'passkey_delete'
 	| 'dsar_unmasked_export'
 	| 'erasure_override'
+	| 'user_delete_override'
 	| 'workspace_close'
 	| 'scim_token_mint'
 	| 'admin_role_grant'

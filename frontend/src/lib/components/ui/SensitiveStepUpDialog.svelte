@@ -20,7 +20,8 @@
 		partner_child_provision: 'stepUpPrompt.hint.partnerChildProvision',
 		admin_independence_confirm: 'stepUpPrompt.hint.adminIndependenceConfirm',
 		config_reconfirm: 'stepUpPrompt.hint.configReconfirm',
-		config_discard: 'stepUpPrompt.hint.configDiscard'
+		config_discard: 'stepUpPrompt.hint.configDiscard',
+		user_delete_override: 'stepUpPrompt.hint.userDeleteOverride'
 	};
 
 	const operation = $derived(sensitiveStepUp.operation ?? 'api_key_create');

@@ -368,6 +368,7 @@ export const messages = {
 	'audit.action.user.created': "ユーザーを作成",
 	'audit.action.user.deactivation_refused': "ユーザー無効化を拒否",
 	'audit.action.user.deleted': "ユーザーを削除",
+	'audit.action.user.delete_override': "未完了の記録があるまま管理者がユーザーを削除",
 	'audit.action.user.password_reset': "ユーザーのパスワードを再設定",
 	'audit.action.user.sessions_revoked': "ユーザーのセッションを失効",
 	'audit.action.user.invited': "ユーザーを招待",

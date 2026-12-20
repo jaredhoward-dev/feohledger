@@ -26,6 +26,8 @@
 	} from '#lib/api/workspaceOwner.ts';
 	import OwnerClaimPanel from '#lib/components/admin/OwnerClaimPanel.svelte';
 	import OwnershipDisputePanel from '#lib/components/admin/OwnershipDisputePanel.svelte';
+	import OverrideReasonModal from '#lib/components/admin/OverrideReasonModal.svelte';
+	import { canOverrideDelete } from '#lib/utils/overrideReason.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
@@ -79,6 +81,9 @@
 		id: string;
 		name: string;
 		canDeactivate: boolean;
+		/** An admin may remove them anyway, with a reason and a second
+		    factor (decisions §864). */
+		canOverride: boolean;
 		failure: BulkFailure | null;
 		message: string;
 		/** `{kind: count}` of the open records that hold them, for the
@@ -87,6 +92,39 @@
 	};
 	let notRemoved = $state<NotRemoved[]>([]);
 	let deactivatingId = $state<string | null>(null);
+
+	// ── Remove anyway (decisions §864) ─────────────────────
+	// An admin deletes past the open records, with a reason and a second
+	// factor; the server refuses work still waiting on the person and a run
+	// that can still move money (`user_delete_override_blocked`), exactly as
+	// it refuses the erasure override (§859).
+	let overrideTarget = $state<NotRemoved | null>(null);
+	let overrideReason = $state('');
+	let overrideBusy = $state(false);
+
+	function openDeleteOverride(row: NotRemoved) {
+		overrideTarget = row;
+		overrideReason = '';
+	}
+
+	async function handleDeleteOverride() {
+		const row = overrideTarget;
+		if (!row || overrideBusy) return;
+		overrideBusy = true;
+		try {
+			await adminStore.deleteUserOverride(row.id, overrideReason.trim());
+			toast(m('admin.users.deleteOverride.toast'), 'success');
+			notRemoved = notRemoved.filter((r) => r.id !== row.id);
+			overrideTarget = null;
+		} catch (err) {
+			if (!isStepUpCancelled(err)) {
+				overrideTarget = null;
+				toast(apiErrorMessage(err, m('admin.users.toast.deleteFailed')), 'error');
+			}
+		} finally {
+			overrideBusy = false;
+		}
+	}
 
 	async function deactivateInstead(row: NotRemoved) {
 		if (deactivatingId) return;
@@ -385,6 +423,13 @@
 					id: f.user_id,
 					name: u?.full_name || u?.email || f.user_id,
 					canDeactivate,
+					canOverride:
+						heldByOpenRecords(f) &&
+						canOverrideDelete({
+							isAdmin: auth.isAdmin,
+							isOwner: !!u?.is_owner,
+							holds: f.references?.open_records,
+						}),
 					failure: f,
 					message: '',
 					holds: f.references?.open_records,
@@ -562,18 +607,24 @@
 					params?: { holds?: unknown };
 				} | null;
 				const references = detail?.references;
+				const holds = detail?.params?.holds ?? references?.open_records;
 				confirmDeleteId = null;
 				notRemoved = [
 					{
 						id,
 						name: u?.full_name || u?.email || id,
 						canDeactivate,
+						canOverride: canOverrideDelete({
+							isAdmin: auth.isAdmin,
+							isOwner: !!u?.is_owner,
+							holds,
+						}),
 						failure:
 							!canDeactivate && references
 								? { user_id: id, reason: 'blocked', references }
 								: null,
 						message: err.message,
-						holds: detail?.params?.holds ?? references?.open_records,
+						holds,
 					},
 				];
 			} else {
@@ -1106,7 +1157,7 @@
 
 <!-- Not removed: why, and "Deactivate instead" where that is the way out -->
 <Modal
-	open={notRemoved.length > 0}
+	open={notRemoved.length > 0 && overrideTarget === null}
 	ariaLabel={m('admin.users.notRemoved.title')}
 	title={m('admin.users.notRemoved.title')}
 	width="sm"
@@ -1138,6 +1189,19 @@
 						{m('admin.users.notRemoved.deactivate')}
 					</RowAction>
 				{/if}
+				{#if row.canOverride}
+					<RowAction
+						variant="danger"
+						disabled={deactivatingId !== null}
+						ariaLabel={m('common.rowActionAria', {
+							action: m('admin.users.deleteOverride.action'),
+							name: row.name,
+						})}
+						onclick={() => openDeleteOverride(row)}
+					>
+						{m('admin.users.deleteOverride.action')}
+					</RowAction>
+				{/if}
 			</li>
 		{/each}
 	</ul>
@@ -1146,6 +1210,21 @@
 		<button type="button" class="btn-cancel" data-autofocus onclick={() => (notRemoved = [])}>{m('admin.apiKeys.usage.close')}</button>
 	</div>
 </Modal>
+
+<!-- Remove anyway: reason + second factor (decisions §864) -->
+<OverrideReasonModal
+	open={overrideTarget !== null}
+	title={m('admin.users.deleteOverride.title')}
+	body={m('admin.users.deleteOverride.body')}
+	reasonLabel={m('admin.users.deleteOverride.reason')}
+	confirmLabel={m('admin.users.deleteOverride.confirm')}
+	subjectName={overrideTarget?.name ?? ''}
+	busy={overrideBusy}
+	bind:reason={overrideReason}
+	reasonTestId="user-delete-override-reason"
+	onconfirm={handleDeleteOverride}
+	onclose={() => (overrideTarget = null)}
+/>
 
 <!-- The owner's own new address: their account step-up -->
 <AccountStepUpDialog

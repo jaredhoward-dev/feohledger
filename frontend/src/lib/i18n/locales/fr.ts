@@ -5841,5 +5841,6 @@ export const messages = {
 	'supplierChat.error.reopen': "Impossible de rouvrir la conversation",
 	'supplierChat.error.download': "Échec du téléchargement",
 	'stepUpPrompt.hint.configDiscard': "Supprimer un paramètre suspendu demande un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
+	'stepUpPrompt.hint.userDeleteOverride': "Retirer une personne malgré ses dossiers ouverts demande un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
 	'payments.cards.generateLoadFailed': "Le formulaire de cartes n’a pas pu être chargé. Vérifiez votre connexion et réessayez.",
 } satisfies Messages;
