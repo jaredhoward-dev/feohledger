@@ -143,9 +143,8 @@ test.describe('/invoices advanced search currency', () => {
 			const params = new URL(res.url()).searchParams;
 			expect(params.get('currency')).toBe('KWD');
 			expect(params.get('amount_min')).toBe('1.005');
-			// The bound field is a number input, so the text is the number's own
-			// form ("2.25"); the value is what the range means.
-			expect(Number(params.get('amount_max'))).toBe(2.25);
+			// The bound is the text typed, sent verbatim: trailing zero kept.
+			expect(params.get('amount_max')).toBe('2.250');
 			expect(res.ok()).toBe(true);
 		}
 		await expect(modal).toBeHidden();
