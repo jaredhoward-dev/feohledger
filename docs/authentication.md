@@ -3739,8 +3739,9 @@ A delegate who holds no `invoice.approve` (an ap_clerk) is refused
 (decisions §511): an invoice routed to them would sit with someone who can
 never act on it.
 
-**On a `parallel_mode: "all"` chain level the delegate fills the delegator's
-seat** (decisions §858). The approval is recorded under the delegate's own id
+**On a chain level, `all` or `any`, the delegate fills the delegator's
+seat** (decisions §858). A level counts seats filled, not signers, so a
+person and their own delegate are one signature between them. The approval is recorded under the delegate's own id
 with the delegator's beside it (`on_behalf_of`, on the chain's approval record
 and on the audit row), only while the delegation is in force in the invoice's
 workspace at the moment of approval. The delegate is judged as themselves —
