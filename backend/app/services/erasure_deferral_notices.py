@@ -43,9 +43,13 @@ def answer_due(received: datetime | date) -> date:
         if received.tzinfo is not None:
             received = received.astimezone(UTC)
         received = received.date()
-    year, month = (received.year + 1, 1) if received.month == 12 else (
-        received.year,
-        received.month + 1,
+    year, month = (
+        (received.year + 1, 1)
+        if received.month == 12
+        else (
+            received.year,
+            received.month + 1,
+        )
     )
     day = min(received.day, calendar.monthrange(year, month)[1])
     return date(year, month, day)
@@ -78,9 +82,9 @@ async def notify_erasure_deferred(
                 return 0
             received = row.created_at or datetime.now(UTC)
             params = {
-                "received": (
-                    received.astimezone(UTC) if received.tzinfo else received
-                ).date().isoformat(),
+                "received": (received.astimezone(UTC) if received.tzinfo else received)
+                .date()
+                .isoformat(),
                 "due": answer_due(received).isoformat(),
                 "count": sum(holds.values()),
                 "kinds": len(holds),

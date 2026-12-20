@@ -98,9 +98,7 @@ async def test_the_workspace_s_admins_are_told_once_with_the_date_an_answer_is_d
     assert a.users["admin"] in admins and uid not in admins
     assert {n.recipient_user_id for n in sent} == admins
     assert len(sent) == len(admins)
-    assert all(
-        (n.entity_type, n.entity_id) == ("privacy_request", deferral.id) for n in sent
-    )
+    assert all((n.entity_type, n.entity_id) == ("privacy_request", deferral.id) for n in sent)
     assert all(due.isoformat() in n.body and "1 open records" in n.body for n in sent)
     # Counts and dates only: nothing that names the person.
     assert all(pat["email"] not in f"{n.title} {n.body}" for n in sent)
@@ -110,9 +108,7 @@ async def test_the_workspace_s_admins_are_told_once_with_the_date_an_answer_is_d
     again = await _own_erase(realdb, token, password=None)
     assert again.status_code == 409, again.text
     assert len(await _deferrals(realdb, uid)) == 1
-    assert {n.id for n in await _notices(realdb, "a") if n.id not in before} == {
-        n.id for n in sent
-    }
+    assert {n.id for n in await _notices(realdb, "a") if n.id not in before} == {n.id for n in sent}
 
     # The history shows the due date on the deferred erasure.
     async with realdb.client(key="a", role="admin") as c:
