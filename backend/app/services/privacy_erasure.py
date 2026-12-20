@@ -745,11 +745,20 @@ async def record_deferred_erasure(
 ) -> uuid.UUID | None:
     """Record an erasure that was asked for and is waiting on open records: a
     ``deferred`` row in the request history and a ``privacy.erasure.deferred``
-    audit row, both PII-free (the subject's id and counts per kind). Asked
-    again by the same person with the same things holding it, nothing more is
-    written. The caller commits. Shared by the workspace's erasure and the person's own
-    request, so the two leave the same record. Returns the new request's id, or
-    None when nothing was written (the repeat above)."""
+    audit row, both PII-free (the subject's id and counts per kind). The caller
+    commits. Shared by the workspace's erasure and the person's own request, so
+    the two leave the same record.
+
+    **One standing deferral per requester and subject** (decisions §866).
+    Asked again by the same requester while their request still waits, it is
+    the same request: with the same things holding it nothing more is written;
+    with different counts the standing row's ``held_by`` is updated in place
+    and a ``privacy.erasure.deferred`` audit row (``updated: true``) records
+    the new counts. Its ``created_at`` is never moved, because the month an
+    answer is due in runs from the first receipt (GDPR Art. 12(3)).
+
+    Returns the new request's id when one was created, or None when the request
+    already stood (so the caller announces a deferral once)."""
     from app.models.data_subject_request import (
         REQUEST_ERASURE,
         STATUS_DEFERRED,
@@ -758,25 +767,51 @@ async def record_deferred_erasure(
     from app.services.audit_dispatch import dispatch_audit
 
     counts = {"held_by": dict(holds)}
-    latest = (
+    # The requester's standing deferral of this person: the earliest, if rows
+    # written before §866 left several. Locked, so two concurrent re-requests
+    # update it one after the other.
+    standing = (
         await tenant_db.execute(
             select(DataSubjectRequest)
             .where(
                 DataSubjectRequest.organization_id == organization_id,
                 DataSubjectRequest.request_type == REQUEST_ERASURE,
                 DataSubjectRequest.subject_id == subject_id,
+                DataSubjectRequest.requested_by == requested_by,
+                DataSubjectRequest.status == STATUS_DEFERRED,
             )
-            .order_by(DataSubjectRequest.created_at.desc())
+            .order_by(DataSubjectRequest.created_at.asc())
             .limit(1)
+            .with_for_update()
         )
     ).scalar_one_or_none()
-    if (
-        latest is not None
-        and latest.status == STATUS_DEFERRED
-        and latest.record_counts == counts
-        and latest.requested_by == requested_by
-    ):
-        # Asked again with nothing changed: the standing row already says it.
+    details: dict = {
+        "subject_type": SUBJECT_USER,
+        "subject_id": str(subject_id),
+        "status": STATUS_DEFERRED,
+        "reason": DEFERRED_BY_OPEN_RECORDS,
+        "held_by": dict(holds),
+    }
+    if requested_by_subject:
+        details["requested_by_subject"] = True
+    if standing is not None:
+        if standing.record_counts == counts:
+            # Asked again with nothing changed: the standing row already says it.
+            return None
+        # Asked again and what holds it changed: the same request, its counts
+        # brought up to date, its receipt date kept.
+        standing.record_counts = counts
+        details["updated"] = True
+        await dispatch_audit(
+            tenant_db,
+            correlation_id=uuid.uuid4(),
+            organization_id=organization_id,
+            actor_id=requested_by,
+            action="privacy.erasure.deferred",
+            entity_type="data_subject_request",
+            entity_id=standing.id,
+            details=details,
+        )
         return None
     request_row = DataSubjectRequest(
         id=uuid.uuid4(),
@@ -792,15 +827,6 @@ async def record_deferred_erasure(
         note=note,
     )
     tenant_db.add(request_row)
-    details: dict = {
-        "subject_type": SUBJECT_USER,
-        "subject_id": str(subject_id),
-        "status": STATUS_DEFERRED,
-        "reason": DEFERRED_BY_OPEN_RECORDS,
-        "held_by": dict(holds),
-    }
-    if requested_by_subject:
-        details["requested_by_subject"] = True
     await dispatch_audit(
         tenant_db,
         correlation_id=uuid.uuid4(),

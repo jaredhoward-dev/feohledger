@@ -522,8 +522,13 @@ is not erased.
 `status = deferred`, `fields_redacted = 0` and
 `record_counts = {"held_by": {kind: count}}`, and a
 `privacy.erasure.deferred` audit row with the same counts and
-`reason: erasure_open_records`. Asked again by the same person with the same
-things holding it, nothing more is written. The person's own request leaves
+`reason: erasure_open_records`. **One standing deferral per requester**
+(decisions §866): asked again by the same requester while it waits, with the
+same things holding it nothing more is written; with other counts the standing
+row's `held_by` is updated in place and another `privacy.erasure.deferred`
+audit row (`updated: true`) records the new counts. Its `created_at` never
+moves, because the month an answer is due in runs from the first receipt. The
+workspace's erasure and the person's own are separate requests, a row each. The person's own request leaves
 the same two rows (`requested_by_subject: true`), in each workspace whose
 records hold the account, and only when open records are all that holds it:
 while another workspace is still joined the request could not run anyway and
@@ -541,9 +546,12 @@ date the request was received, how many open records hold it and of how many
 kinds, and the date an answer is due. It opens `/admin/privacy`, where the
 deferred row lists each kind with a link to its records and offers the
 override (§859). A workspace other than the one the person asked in is told
-on its own database, like its deferral. A repeat that records nothing tells
-nobody again, and an admin's own deferred erasure (they asked; they know) sends
-none. Best-effort: a notice that fails is logged by exception class only and
+on its own database, like its deferral. Told once per request: a request made
+again while it waits (same or updated counts) tells nobody again; an admin's
+own deferred erasure (they asked; they know) sends none; and the person is
+never a recipient (an admin deleting their own account is not told of their
+own deferral). Counts read in the locale's plural form and dates in its long
+form ("January 31, 2026"). Best-effort: a notice that fails is logged by exception class only and
 never fails the person's request. Counts and dates only, no name or address.
 
 **The date an answer is due** is the request's received date (its

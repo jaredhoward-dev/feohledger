@@ -479,18 +479,58 @@ def render_partner_linked(
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
 
 
+#: Locales whose CLDR "one" category covers 0 as well as 1 (French and
+#: Brazilian Portuguese); every other catalogue locale is "one" for 1 only.
+_ONE_INCLUDES_ZERO = frozenset({"fr", "pt-BR"})
+
+
+def plural_key(base: str, count: int, locale: str | None) -> str:
+    """``base.one`` or ``base.other`` for ``count`` in ``locale``: the two
+    plural categories the email catalogue's locales need (Japanese has one
+    form, so its ``.one`` and ``.other`` read the same)."""
+    from app.services.email_adapters.email_catalogue import normalize_locale
+
+    loc = normalize_locale(locale)
+    one = count in (0, 1) if loc in _ONE_INCLUDES_ZERO else count == 1
+    return f"{base}.{'one' if one else 'other'}"
+
+
+def long_date(day: date, locale: str | None) -> str:
+    """``day`` written out in ``locale`` ("January 31, 2026", "31. Januar
+    2026", "2026年1月31日"), from the catalogue's month names and pattern."""
+    from app.services.email_adapters.email_catalogue import translate
+
+    return translate(
+        "notif.date",
+        locale,
+        day=day.day,
+        month=translate(f"notif.month.{day.month}", locale),
+        year=day.year,
+    )
+
+
 def render_erasure_deferred(
-    *, received: str, due: str, count: int, kinds: int, locale: str | None = None
+    *, received: date, due: date, count: int, kinds: int, locale: str | None = None
 ) -> RenderedNotification:
     """Tell a workspace's admins that a person's own erasure request is
     deferred by open records here, and when an answer is due (decisions §866).
 
-    Counts and ISO dates only: no name or address of the person, who is shown
-    on the Privacy page by id as every request is.
+    Counts and dates only: no name or address of the person, who is shown
+    on the Privacy page by id as every request is. Counts take the locale's
+    plural form and dates its long form.
     """
     from app.services.email_adapters.email_catalogue import translate
 
-    params = {"received": received, "due": due, "count": count, "kinds": kinds}
+    params = {
+        "received": long_date(received, locale),
+        "due": long_date(due, locale),
+        "records": translate(
+            plural_key("notif.erasure_deferred.records", count, locale), locale, count=count
+        ),
+        "kinds": translate(
+            plural_key("notif.erasure_deferred.kinds", kinds, locale), locale, count=kinds
+        ),
+    }
     title = translate("notif.erasure_deferred.title", locale, **params)
     body = translate("notif.erasure_deferred.body", locale, **params)
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
