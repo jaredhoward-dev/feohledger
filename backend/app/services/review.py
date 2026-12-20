@@ -1269,7 +1269,7 @@ async def approve_invoice(
         )
 
         # An out-of-office delegate's signature fills the delegator's seat on
-        # an `all` level (decisions §858); `delegated_seat` holds the rules.
+        # an `all` or `any` level (decisions §858); `delegated_seat` holds the rules.
         on_behalf_of = await delegated_seat(
             db,
             instance,

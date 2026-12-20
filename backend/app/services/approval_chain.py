@@ -697,7 +697,7 @@ def approver_ids(invoice: Invoice, instance: WorkflowInstance | None) -> frozens
         for approval in approvals if isinstance(approvals, list) else ():
             if isinstance(approval, dict) and approval.get("user_id"):
                 ids.add(str(approval["user_id"]))
-            # A delegate's signature fills the delegator's `all`-mode seat
+            # A delegate's signature fills the delegator's seat, on either level mode
             # (decisions §858): the delegator's authority approved too.
             if isinstance(approval, dict) and approval.get("on_behalf_of"):
                 ids.add(str(approval["on_behalf_of"]))
