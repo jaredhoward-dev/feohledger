@@ -686,8 +686,9 @@ change to approval-chain configuration or the workflow builder's chain step.
 
 ## ~~An out-of-office delegation cannot stand in on an `all`-mode chain level~~ — FIXED 2026-12-19
 
-**Fixed 2026-12-19 (decisions §858, the operator's decision).** A delegate's
-approval now fills the delegator's seat on an `all` level:
+**Fixed 2026-12-19 (decisions §858, the operator's decision), and extended to
+`any` levels on 2026-12-20.** A delegate's approval now fills the delegator's
+seat on a chain level, and a level counts seats filled, not signers:
 `approval_chain.delegated_seat` names the seat at the moment of approval (the
 delegation in force then, in the invoice's workspace), and
 `advance_approval_chain` records it as `on_behalf_of` beside the signer's own
