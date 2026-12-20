@@ -286,6 +286,118 @@ async def test_the_helper_refuses_a_correction_only_when_a_payment_exists(realdb
         await refuse_money_edit_with_payments(s, unpaid, header={"amount": Decimal("1")})
 
 
+# --- the payee freezes with the money ----------------------------------------
+
+PAYEE = "invoice_payee_has_payments"
+
+
+async def _vendor(realdb, name: str):
+    from sqlalchemy import select
+
+    from app.models.entity import Entity
+    from app.models.vendor import Vendor
+
+    async with realdb.sessionmaker("a")() as s:
+        ent = (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+        v = Vendor(organization_id=realdb.info("a").org_id, entity_id=ent, name=name)
+        s.add(v)
+        await s.commit()
+        return v.id
+
+
+async def _seed_payee(realdb, *, paid: bool):
+    """An invoice linked to a vendor, with a remittance address and a rail,
+    plus a second vendor another name would link to."""
+    from sqlalchemy import update
+
+    tag = uuid.uuid4().hex[:8]
+    ours = await _vendor(realdb, f"Payee Ours {tag}")
+    other_name = f"Zephyr Other {tag}"
+    await _vendor(realdb, other_name)
+    inv_id = await _seed(realdb, paid=paid)
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            update(Invoice)
+            .where(Invoice.id == inv_id)
+            .values(
+                vendor_id=ours,
+                vendor_name=f"Payee Ours {tag}",
+                remit_to_address="1 Main St",
+                payment_method="ach",
+            )
+        )
+        await s.commit()
+    return inv_id, ours, f"Payee Ours {tag}", other_name
+
+
+async def _payee(realdb, inv_id):
+    from sqlalchemy import select
+
+    async with realdb.sessionmaker("a")() as s:
+        row = (
+            await s.execute(
+                select(Invoice.vendor_id, Invoice.remit_to_address, Invoice.payment_method).where(
+                    Invoice.id == inv_id
+                )
+            )
+        ).one()
+    return tuple(row)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["vendor", "remit_to_address", "payment_method"])
+async def test_patch_refuses_a_payee_change_with_a_voided_payment(realdb, field):
+    inv_id, ours, _name, other = await _seed_payee(realdb, paid=True)
+    body = {"vendor": other, "remit_to_address": "9 Elsewhere Rd", "payment_method": "check"}
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.patch(f"/api/invoices/{inv_id}", json={field: body[field]})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == PAYEE
+    assert await _payee(realdb, inv_id) == (ours, "1 Main St", "ach")
+
+
+@pytest.mark.asyncio
+async def test_patch_allows_an_echoed_payee_with_a_payment(realdb):
+    """The same vendor name, the address with stray spaces and the same rail."""
+    inv_id, ours, name, _other = await _seed_payee(realdb, paid=True)
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.patch(
+            f"/api/invoices/{inv_id}",
+            json={
+                "vendor": name,
+                "remit_to_address": " 1 Main St ",
+                "payment_method": "ach",
+                "notes": "payee echoed",
+            },
+        )
+    assert r.status_code == 200, r.text
+    assert (await _payee(realdb, inv_id))[0] == ours
+
+
+@pytest.mark.asyncio
+async def test_patch_changes_the_payee_without_a_payment(realdb):
+    inv_id, ours, _name, other = await _seed_payee(realdb, paid=False)
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.patch(
+            f"/api/invoices/{inv_id}",
+            json={"vendor": other, "remit_to_address": "9 Elsewhere Rd", "payment_method": "check"},
+        )
+    assert r.status_code == 200, r.text
+    vendor_id, address, rail = await _payee(realdb, inv_id)
+    assert vendor_id not in (None, ours)
+    assert (address, rail) == ("9 Elsewhere Rd", "check")
+
+
+@pytest.mark.asyncio
+async def test_approve_with_a_vendor_correction_is_refused_with_a_voided_payment(realdb):
+    inv_id, ours, _name, other = await _seed_payee(realdb, paid=True)
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.post(f"/api/invoices/{inv_id}/approve", json={"vendor": other})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == PAYEE
+    assert (await _payee(realdb, inv_id))[0] == ours
+
+
 # --- every writer of an existing invoice's money asks the helper -------------
 
 #: Every frozen column name, header and line (decisions §857). The walk below
@@ -303,6 +415,9 @@ _FROZEN = {
     "tax",
     "total",
 }
+#: The payee columns (decisions §857), and the matcher that writes the link.
+_PAYEE = {"vendor_id", "vendor_name", "remit_to_address", "payment_method"}
+_LINKERS = {"match_and_link_vendor"}
 _STATEMENTS = {"update", "delete", "sa_update", "sa_delete"}
 _TABLES = {"Invoice", "InvoiceLineItem"}
 
@@ -346,25 +461,83 @@ _EXEMPT = {
 }
 
 
-def _hits(node) -> bool:
+_NOT_A_PAYEE = "writes a vendor, address or rail of another model, never an invoice's"
+_EVER_APPROVED = (
+    "links a vendor only when none is linked, and `refuse_payee_change_after_approval` "
+    "refuses it on an invoice ever approved, which every invoice with a payment is (§379)"
+)
+#: (file, function) → why it may write the payee without
+#: ``refuse_payee_change_with_payments``.
+_PAYEE_EXEMPT = {
+    ("app/api/invoices.py", "create_invoice"): "links the vendor of a new invoice",
+    ("app/api/invoices.py", "_delete_invoice_cascade"): _EXEMPT[
+        ("app/api/invoices.py", "_delete_invoice_cascade")
+    ],
+    ("app/services/audit_summary.py", "get_or_build_summary"): _EXEMPT[
+        ("app/services/audit_summary.py", "get_or_build_summary")
+    ],
+    ("app/services/currency_conversion.py", "materialize_reporting_amount"): _EXEMPT[
+        ("app/services/currency_conversion.py", "materialize_reporting_amount")
+    ],
+    ("app/services/extraction.py", "run_extraction"): _EXEMPT[
+        ("app/services/extraction.py", "run_extraction")
+    ],
+    ("app/services/extraction.py", "_apply_extraction"): _EXEMPT[
+        ("app/services/extraction.py", "_apply_extraction")
+    ],
+    ("app/services/vendor_priors.py", "apply_priors_to_invoice"): _EXEMPT[
+        ("app/services/vendor_priors.py", "apply_priors_to_invoice")
+    ],
+    ("app/services/vendor_matching.py", "match_and_link_vendor"): (
+        "the matcher itself; every function that calls it is judged here as a writer"
+    ),
+    ("app/services/exception_agents/resolvers/missing_po.py", "apply"): _EVER_APPROVED,
+    ("app/services/exception_agents/resolvers/multi_po_split.py", "apply"): _EVER_APPROVED,
+    ("app/services/invoice_warnings.py", "_llm_anomaly_check"): (
+        "names a transient candidate built for the anomaly prompt, never the stored row"
+    ),
+    ("app/api/catalogs.py", "update_item"): _NOT_A_PAYEE,
+    ("app/api/catalogs.py", "update_catalog"): _NOT_A_PAYEE,
+    ("app/api/contracts.py", "update_contract"): _NOT_A_PAYEE,
+    ("app/api/expense_cards.py", "_link_both_sides"): _NOT_A_PAYEE,
+    ("app/api/expense_cards.py", "unmatch_card_transaction"): _NOT_A_PAYEE,
+    ("app/api/intake.py", "update_intake"): _NOT_A_PAYEE,
+    ("app/api/purchase_orders.py", "sync_pos_from_erp"): _NOT_A_PAYEE,
+    ("app/api/recurring.py", "update_template"): _NOT_A_PAYEE,
+    ("app/services/erp_adapters/xero.py", "bill_report"): _NOT_A_PAYEE,
+    ("app/services/rag.py", "store_embedding"): _NOT_A_PAYEE,
+}
+
+
+def _pick(money: bool, payee: bool) -> set[str]:
+    return {k for k, on in (("money", money), ("payee", payee)) if on}
+
+
+def _kinds(node) -> set[str]:
+    """``money`` and/or ``payee`` when ``node`` may write that part of an
+    invoice; empty otherwise."""
     if isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign):
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         flat = [e for t in targets for e in (t.elts if isinstance(t, ast.Tuple) else [t])]
-        return any(isinstance(t, ast.Attribute) and t.attr in _FROZEN for t in flat)
+        attrs = {t.attr for t in flat if isinstance(t, ast.Attribute)}
+        return _pick(bool(attrs & _FROZEN), bool(attrs & _PAYEE))
     if not isinstance(node, ast.Call):
-        return False
+        return set()
     name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
     first = node.args[0] if node.args else None
     if name == "InvoiceLineItem":
-        return True
-    if name in _STATEMENTS:
-        return isinstance(first, ast.Name) and first.id in _TABLES
+        return {"money"}
+    if name in _LINKERS:
+        return {"payee"}
+    if name in _STATEMENTS and isinstance(first, ast.Name) and first.id in _TABLES:
+        return {"money", "payee"} if first.id == "Invoice" else {"money"}
     if name == "setattr" and len(node.args) > 1:
         second = node.args[1]
-        return (isinstance(first, ast.Name) and "inv" in first.id.lower()) or (
-            isinstance(second, ast.Constant) and second.value in _FROZEN
-        )
-    return False
+        if isinstance(first, ast.Name) and "inv" in first.id.lower():
+            return {"money", "payee"}
+        if isinstance(second, ast.Constant):
+            return _pick(second.value in _FROZEN, second.value in _PAYEE)
+    return set()
 
 
 def _writers():
@@ -373,39 +546,52 @@ def _writers():
     builds an InvoiceLineItem, or runs an UPDATE / DELETE on Invoice or
     InvoiceLineItem."""
     root = pathlib.Path(__file__).resolve().parents[1]
-    found: dict[tuple[str, str], ast.AST] = {}
+    found: dict[tuple[str, str], tuple[ast.AST, set[str]]] = {}
     for src in sorted((root / "app").rglob("*.py")):
         rel = src.relative_to(root).as_posix()
         for fn in ast.walk(ast.parse(src.read_text())):
-            if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef) and any(
-                _hits(n) for n in ast.walk(fn)
-            ):
-                found[(rel, fn.name)] = fn
+            if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            kinds = set().union(*(_kinds(n) for n in ast.walk(fn)))
+            if kinds:
+                found[(rel, fn.name)] = (fn, kinds)
     return found
 
 
-def test_every_invoice_money_writer_asks_the_helper_or_says_why_not():
-    writers = _writers()
-    missing = [
-        key
-        for key, fn in writers.items()
-        if key not in _EXEMPT
-        and not any(
-            isinstance(n, ast.Name | ast.Attribute)
-            and getattr(n, "id", getattr(n, "attr", None)) == "refuse_money_edit_with_payments"
-            for n in ast.walk(fn)
-        )
-    ]
-    assert not missing, (
-        "These functions write an invoice's money without "
-        "`api/invoices.refuse_money_edit_with_payments` (decisions §857); call it, or add "
-        f"an `_EXEMPT` entry saying why it cannot reach an invoice with a payment: {missing}"
+def _calls(fn, helper: str) -> bool:
+    return any(
+        isinstance(n, ast.Name | ast.Attribute)
+        and getattr(n, "id", getattr(n, "attr", None)) == helper
+        for n in ast.walk(fn)
     )
-    stale = sorted(set(_EXEMPT) - set(writers))
-    assert not stale, f"_EXEMPT names functions that no longer write invoice money: {stale}"
-    for door in (
-        ("app/api/invoices.py", "update_invoice"),
-        ("app/api/invoices.py", "save_invoice_line_items"),
-        ("app/services/review.py", "approve_invoice"),
-    ):
-        assert door in writers and door not in _EXEMPT, door
+
+
+@pytest.mark.parametrize(
+    ("kind", "helper", "exempt", "doors"),
+    [
+        (
+            "money",
+            "refuse_money_edit_with_payments",
+            _EXEMPT,
+            ("update_invoice", "save_invoice_line_items", "approve_invoice"),
+        ),
+        (
+            "payee",
+            "refuse_payee_change_with_payments",
+            _PAYEE_EXEMPT,
+            ("update_invoice", "approve_invoice"),
+        ),
+    ],
+)
+def test_every_invoice_writer_asks_the_helper_or_says_why_not(kind, helper, exempt, doors):
+    writers = {k: fn for k, (fn, kinds) in _writers().items() if kind in kinds}
+    missing = [k for k, fn in writers.items() if k not in exempt and not _calls(fn, helper)]
+    assert not missing, (
+        f"These functions write an invoice's {kind} without `api/invoices.{helper}` "
+        "(decisions §857); call it, or add an exemption saying why it cannot reach an "
+        f"invoice with a payment: {missing}"
+    )
+    stale = sorted(set(exempt) - set(writers))
+    assert not stale, f"exemptions name functions that no longer write {kind}: {stale}"
+    for door in doors:
+        assert any(k[1] == door and k not in exempt for k in writers), door

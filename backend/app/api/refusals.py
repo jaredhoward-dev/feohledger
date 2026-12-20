@@ -377,6 +377,11 @@ INVOICE_CURRENCY_HAS_PAYMENTS = "invoice_currency_has_payments"
 #: for those figures; a correction is a credit memo or a new invoice
 #: (decisions §857).
 INVOICE_AMOUNTS_HAVE_PAYMENTS = "invoice_amounts_have_payments"
+#: The same doors moving the payee (the linked vendor, the remittance address
+#: or the payment method) of an invoice with a payment row in any status. The
+#: payment records who was paid; a different payee is a new invoice
+#: (decisions §857).
+INVOICE_PAYEE_HAS_PAYMENTS = "invoice_payee_has_payments"
 
 
 def invoice_currency(raw: str | None, *, creating: bool = False) -> str:

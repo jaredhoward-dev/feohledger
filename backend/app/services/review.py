@@ -1131,11 +1131,16 @@ async def approve_invoice(
             )
 
         # An invoice with a payment row keeps its amounts (decisions §857).
-        from app.api.invoices import refuse_money_edit_with_payments
+        from app.api.invoices import (
+            payee_of,
+            refuse_money_edit_with_payments,
+            refuse_payee_change_with_payments,
+        )
 
         await refuse_money_edit_with_payments(
             db, invoice, header={f: v for f, v in corrections.items() if v is not None}
         )
+        payee_before = payee_of(invoice)
 
         field_map = {"vendor": "vendor_name"}
         before: dict = {}
@@ -1171,6 +1176,9 @@ async def approve_invoice(
                 invoice.vendor_id = None
             after["vendor_id"] = invoice.vendor_id
             diff_fields.append("vendor_id")
+
+        # The payee, judged on the link just resolved (decisions §857).
+        await refuse_payee_change_with_payments(db, invoice, payee_before)
 
         # The PATCH path's applied-credit guard, for the same reason: a
         # corrected vendor, currency or amount must not strand a credit memo
