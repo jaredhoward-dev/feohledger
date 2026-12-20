@@ -695,6 +695,10 @@
 			<RowAction
 				variant="danger"
 				type="submit"
+				ariaLabel={m('common.rowActionAria', {
+					action: m('admin.privacy.override.confirm'),
+					name: overriding?.subject_id ?? ''
+				})}
 				disabled={!overrideReasonOk || overrideSubmitting}
 			>
 				{m('admin.privacy.override.confirm')}

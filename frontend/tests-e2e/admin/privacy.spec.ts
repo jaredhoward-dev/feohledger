@@ -775,7 +775,7 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		await waiting.getByRole('button', { name: `Override for ${SUBJECT}` }).click();
 		const dialog = page.getByRole('dialog', { name: 'Erase despite open records' });
 		await expect(dialog).toBeVisible();
-		const go = dialog.getByRole('button', { name: 'Erase now' });
+		const go = dialog.getByRole('button', { name: `Erase now for ${SUBJECT}` });
 		await expect(go).toBeDisabled();
 		await dialog.getByTestId('erasure-override-reason').fill('Ticket DSR-118: the month is up');
 		await go.click();
