@@ -233,6 +233,9 @@ export interface DataSubjectRequestSummary {
 	note: string | null;
 	created_at: string | null;
 	completed_at: string | null;
+	/** A deferred erasure only: the date (YYYY-MM-DD) an answer to the person
+	 * is due, one calendar month after it was received (decisions §866). */
+	answer_due?: string | null;
 }
 
 export interface DataSubjectRequestList {

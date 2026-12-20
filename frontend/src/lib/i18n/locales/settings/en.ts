@@ -2170,6 +2170,7 @@ export const enSettings = {
 	'admin.privacy.copyId': "Copy id",
 	'admin.privacy.status.superseded': "Carried out later",
 	'admin.privacy.deferred.lead': "Nothing has been erased. If this person still has access, deactivate them under Users, which ends it at once. Settle what is listed here, then try again:",
+	'admin.privacy.deferred.answerDue': 'An answer to this request is due by {date}, one month after it was received.',
 	'admin.privacy.override.action': "Override",
 	'admin.privacy.override.title': "Erase despite open records",
 	'admin.privacy.override.body': "The person is erased now. The open records keep their account id, as settled records do, so nobody added later under the same address can approve them. Your reason, and what was still open, go on the audit trail.",

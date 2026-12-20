@@ -29,7 +29,8 @@ export type NotificationEventType =
 	| 'erp_bill_flagged'
 	| 'payment_run_awaiting_cfo'
 	| 'payment_run_cfo_approved'
-	| 'partner_linked';
+	| 'partner_linked'
+	| 'erasure_deferred';
 
 export interface Notification {
 	id: string;
@@ -108,7 +109,8 @@ export const EVENT_LABEL_KEYS: Record<NotificationEventType, MessageKey> = {
 	erp_bill_flagged: 'profile.notifications.event.erpBillFlagged',
 	payment_run_awaiting_cfo: 'profile.notifications.event.paymentRunAwaitingCfo',
 	payment_run_cfo_approved: 'profile.notifications.event.paymentRunCfoApproved',
-	partner_linked: 'profile.notifications.event.partnerLinked'
+	partner_linked: 'profile.notifications.event.partnerLinked',
+	erasure_deferred: 'profile.notifications.event.erasureDeferred'
 };
 
 /**
@@ -131,5 +133,6 @@ export const EVENT_ORDER: NotificationEventType[] = [
 	'erp_bill_flagged',
 	'payment_run_awaiting_cfo',
 	'payment_run_cfo_approved',
-	'partner_linked'
+	'partner_linked',
+	'erasure_deferred'
 ];

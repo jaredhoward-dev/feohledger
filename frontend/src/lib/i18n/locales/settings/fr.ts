@@ -2153,6 +2153,7 @@ export const messages = {
 	'admin.privacy.copyId': "Copier l’identifiant",
 	'admin.privacy.status.superseded': "Effectuée plus tard",
 	'admin.privacy.deferred.lead': "Rien n’a été effacé. Si cette personne a encore accès, désactivez-la dans Utilisateurs, ce qui y met fin aussitôt. Réglez ce qui est listé ici, puis réessayez :",
+	'admin.privacy.deferred.answerDue': 'Une réponse à cette demande est due au plus tard le {date}, un mois après sa réception.',
 	'admin.privacy.override.action': "Forcer",
 	'admin.privacy.override.title': "Effacer malgré les enregistrements ouverts",
 	'admin.privacy.override.body': "La personne est effacée maintenant. Les enregistrements ouverts conservent son identifiant de compte, comme les enregistrements soldés, afin que personne ajouté plus tard avec la même adresse ne puisse les approuver. Votre motif, et ce qui restait ouvert, sont consignés dans le journal d’audit.",

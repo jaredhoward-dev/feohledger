@@ -84,6 +84,7 @@ from app.services.audit_dispatch import (
     dispatch_auth_audit,
     record_auth_audit_or_raise,
 )
+from app.services.erasure_deferral_notices import notify_erasure_deferred
 from app.services.memberships import active_memberships
 from app.services.privacy_erasure import (
     AccountStillInWorkspaces,
@@ -336,7 +337,7 @@ async def _record_deferrals(
     in its own history and trail (``privacy_erasure.record_deferred_erasure``),
     as it does when its own admin asks: this one (``here``, its id and slug)
     on the request's tenant session, any other on a session of its own."""
-    here_id, here_slug = here
+    here_id, _here_slug = here
     by_slug: dict[str, dict[str, int]] = {}
     for blocker in blockers:
         by_slug.setdefault(blocker["slug"], {})[blocker["kind"]] = blocker["count"]
@@ -346,23 +347,35 @@ async def _record_deferrals(
         "note": "Requested by the person themselves; waiting on open records.",
         "requested_by_subject": True,
     }
-    if here_slug in by_slug:
-        await record_deferred_erasure(
-            tenant_db, organization_id=here_id, holds=by_slug.pop(here_slug), **record
+    if not by_slug:
+        return
+    workspaces = (
+        await control_db.execute(
+            select(Organization.id, Organization.slug, Organization.db_name).where(
+                Organization.slug.in_(list(by_slug))
+            )
         )
-        await tenant_db.commit()
-    if by_slug:
-        others = (
-            await control_db.execute(
-                select(Organization.id, Organization.slug, Organization.db_name).where(
-                    Organization.slug.in_(list(by_slug))
-                )
+    ).all()
+    # Each workspace's admins are told once the deferral has committed there
+    # (decisions §866); a repeat that writes nothing tells nobody again.
+    recorded: list[tuple[uuid.UUID, str, uuid.UUID, dict[str, int]]] = []
+    for org_id, slug, db_name in workspaces:
+        holds = by_slug[slug]
+        if org_id == here_id:
+            request_id = await record_deferred_erasure(
+                tenant_db, organization_id=here_id, holds=holds, **record
             )
-        ).all()
-        for org_id, slug, db_name in others:
-            await record_deferred_erasure_in(
-                db_name, organization_id=org_id, holds=by_slug[slug], **record
+            await tenant_db.commit()
+        else:
+            request_id = await record_deferred_erasure_in(
+                db_name, organization_id=org_id, holds=holds, **record
             )
+        if request_id is not None:
+            recorded.append((org_id, db_name, request_id, holds))
+    for org_id, db_name, request_id, holds in recorded:
+        await notify_erasure_deferred(
+            organization_id=org_id, db_name=db_name, request_id=request_id, holds=holds
+        )
 
 
 def _blocked(blockers: list[dict]) -> HTTPException:

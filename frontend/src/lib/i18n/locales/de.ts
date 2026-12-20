@@ -230,6 +230,7 @@ export const messages = {
 	'profile.notifications.event.paymentRunCfoApproved': 'CFO hat Ihren Zahlungslauf freigegeben',
 	'profile.notifications.event.partnerLinked':
 		"Ein Partner verwaltet jetzt diesen Arbeitsbereich",
+	'profile.notifications.event.erasureDeferred': 'Die Löschung einer Person wartet auf offene Datensätze',
 	'profile.notifications.inAppFor': 'In-App-Benachrichtigungen für „{event}“',
 	'profile.notifications.emailFor': 'E-Mail-Benachrichtigungen für „{event}“',
 
