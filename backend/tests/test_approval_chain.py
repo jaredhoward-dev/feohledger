@@ -1415,3 +1415,19 @@ async def test_delegated_seat_skips_a_refused_or_cross_level_delegator():
             await delegated_seat(None, _all_chain([([d, x], [])]), invoice, uuid.UUID(d), config)
             is None
         )
+
+
+def test_an_any_level_counts_seats_not_signers():
+    """A person and their delegate fill one seat between them (§858)."""
+    from app.services.approval_chain import _level_satisfied
+
+    x, y, d = (str(uuid.uuid4()) for _ in range(3))
+    level = {
+        "parallel_mode": "any",
+        "required": 2,
+        "approver_ids": [x, y],
+        "approvals": [{"user_id": d, "on_behalf_of": x}, {"user_id": x}],
+    }
+    assert not _level_satisfied(level)
+    level["approvals"].append({"user_id": y})
+    assert _level_satisfied(level)

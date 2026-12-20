@@ -531,33 +531,42 @@ async def test_a_closed_row_for_the_same_conflict_set_is_not_reopened():
     assert conflict_set_key(conflicts) in compiled.params.values()
 
 
-# --- `any` mode reads who may sign the way the approval gates do (§612) -------
+# --- `any` mode counts seats, and a delegate adds none (§612, §858) ---------
 
 DELEGATE_D = str(uuid.uuid4())
 
 
-def test_an_any_level_a_named_approvers_delegate_can_fill_is_not_reported():
-    """`check_level_approver` lets an active delegate sign in a named
-    approver's place, so the delegate counts toward `required`."""
+def test_an_any_level_is_not_rescued_by_a_delegate():
+    """A delegate fills only their delegator's seat (decisions §858), so B and
+    B's delegate are one seat between them, and the refused uploader's
+    stand-in fills nothing: a `required: 2` level over {uploader, B} is
+    stranded whoever is out of office."""
     level = _level(parallel_mode="any", required=2)
-    assert segregation_conflicts([level], {UPLOADER}, delegates={APPROVER_B: DELEGATE_D}) == []
-    # A refused named approver's delegate may sign too (the gate checks the
-    # delegate, not whom they stand in for).
-    assert segregation_conflicts([level], {UPLOADER}, delegates={UPLOADER: DELEGATE_D}) == []
+    assert [c["level"] for c in segregation_conflicts([level], {UPLOADER})] == [0]
+    # B's seat filled by B's delegate is still one seat.
+    level["approvals"] = [{"user_id": DELEGATE_D, "on_behalf_of": APPROVER_B}]
+    assert [c["level"] for c in segregation_conflicts([level], {UPLOADER})] == [0]
 
 
-@pytest.mark.parametrize("delegate_refused", [True, False])
-def test_an_any_level_delegate_the_gates_refuse_does_not_count(delegate_refused):
-    """A delegate who is implicated, or who signed another level of the chain
-    (`approval_level_reuse`), cannot make up the count."""
-    other = [{"user_id": DELEGATE_D}] if not delegate_refused else []
+def test_an_any_level_with_enough_eligible_seats_is_not_reported():
+    third = str(uuid.uuid4())
+    level = _level(parallel_mode="any", required=2, approver_ids=[UPLOADER, APPROVER_B, third])
+    assert segregation_conflicts([level], {UPLOADER}) == []
+
+
+def test_an_any_level_seat_whose_authority_signed_another_level_does_not_count():
+    """B's delegate signed the first level for B, so B's authority is spent:
+    B's seat on the next level cannot make up the count (§858)."""
+    third = str(uuid.uuid4())
     levels = [
-        {"name": "Managers", "parallel_mode": "any", "approvals": other},
-        _level(parallel_mode="any", required=2),
+        {
+            "name": "Managers",
+            "parallel_mode": "any",
+            "approvals": [{"user_id": DELEGATE_D, "on_behalf_of": APPROVER_B}],
+        },
+        _level(parallel_mode="any", required=2, approver_ids=[UPLOADER, APPROVER_B, third]),
     ]
-    refused = {UPLOADER, DELEGATE_D} if delegate_refused else {UPLOADER}
-    conflicts = segregation_conflicts(levels, refused, delegates={APPROVER_B: DELEGATE_D})
-    assert [c["level"] for c in conflicts] == [1]
+    assert [c["level"] for c in segregation_conflicts(levels, {UPLOADER})] == [1]
 
 
 def test_an_any_level_named_approver_who_signed_another_level_does_not_count():
@@ -571,50 +580,19 @@ def test_an_any_level_named_approver_who_signed_another_level_does_not_count():
     assert [c["level"] for c in segregation_conflicts(levels, {UPLOADER})] == [1]
 
 
-async def test_delegates_are_looked_up_only_for_an_any_level_a_refusal_reaches():
-    from app.services.approval_chain import chain_conflict_delegates
-
-    lookup = AsyncMock(return_value={APPROVER_B: DELEGATE_D})
-    org = uuid.uuid4()
-    with patch("app.services.approval_chain.active_delegates", lookup):
-        # `all` mode: a delegate fills only a seat its delegator could sign, so a
-        # refused seat stays refused and nothing is looked up (decisions §858).
-        assert await chain_conflict_delegates([_level()], {UPLOADER}, organization_id=org) == {}
-        # Nobody refused on the level: nothing a delegate could change.
-        assert (
-            await chain_conflict_delegates(
-                [_level(parallel_mode="any")], {TARGET_C}, organization_id=org
-            )
-            == {}
-        )
-        lookup.assert_not_awaited()
-        got = await chain_conflict_delegates(
-            [_level(parallel_mode="any", required=2)], {UPLOADER}, organization_id=org
-        )
-    assert got == {APPROVER_B: DELEGATE_D}
-    assert lookup.await_args.args == ([UPLOADER, APPROVER_B], org)
-
-
-async def test_find_conflicts_counts_an_active_delegate():
+async def test_find_conflicts_looks_up_no_delegation():
+    """Who is out of office cannot change the report, so none is read."""
     from app.services.approval_chain_conflict import find_conflicts
 
     config = _chain_config(parallel_mode="any", required=2)
     receipts, inspections, _ = _patched()
     lookup = AsyncMock(return_value={APPROVER_B: DELEGATE_D})
     with receipts, inspections, patch("app.services.approval_chain.active_delegates", lookup):
-        assert (
-            await find_conflicts(_db(), _invoice(), None, approval_config=config, org_settings=None)
-            == []
-        )
-    with (
-        receipts,
-        inspections,
-        patch("app.services.approval_chain.active_delegates", AsyncMock(return_value={})),
-    ):
         conflicts = await find_conflicts(
             _db(), _invoice(), None, approval_config=config, org_settings=None
         )
     assert [c["level"] for c in conflicts] == [0]
+    lookup.assert_not_awaited()
 
 
 # --- two callers at once open one row (decisions §806) ----------------------

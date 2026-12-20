@@ -1,5 +1,5 @@
-"""An out-of-office delegate's approval fills the delegator's seat on an
-``all``-mode chain level (``docs/decisions.md`` §858), proven through
+"""An out-of-office delegate's approval fills the delegator's seat on a
+chain level, ``all`` or ``any`` (``docs/decisions.md`` §858), proven through
 ``POST /api/invoices/{id}/approve``.
 
 Workspace ``b``: X and Y are both named on one ``all`` level; X is out of
@@ -92,7 +92,13 @@ async def people(realdb):
 
 
 async def _invoice_with_all_level(
-    realdb, approvers, *, uploaded_by, first_level: list | None = None
+    realdb,
+    approvers,
+    *,
+    uploaded_by,
+    first_level: list | None = None,
+    parallel_mode: str = "all",
+    required: int = 1,
 ) -> uuid.UUID:
     """An invoice in b awaiting review on a chain whose ``all`` level names
     ``approvers``; ``first_level`` puts an ``any`` level naming those ids
@@ -120,7 +126,8 @@ async def _invoice_with_all_level(
                         *before,
                         {
                             "name": "Directors",
-                            "parallel_mode": "all",
+                            "parallel_mode": parallel_mode,
+                            "required_approvals": required,
                             "approver_ids": [str(a) for a in approvers],
                         },
                     ],
@@ -319,3 +326,77 @@ async def test_a_delegator_who_signed_another_level_has_no_seat_to_fill(realdb, 
     assert resp.json()["detail"]["code"] == APPROVAL_NOT_NAMED_APPROVER
     _inv, approvals, _rows = await _state(realdb, invoice_id)
     assert [a["user_id"] for a in approvals] == [str(x["user_id"])]
+
+
+# --- `any` levels follow the same rules (decisions §858, 2026-12-20) --------
+
+
+async def test_an_any_level_delegate_fills_the_away_approvers_seat(realdb, people):
+    d = people["d"]
+    x = await people["make"]("xavier", **_away(d))
+    y = await people["make"]("yara")
+    invoice_id = await _invoice_with_all_level(
+        realdb, [x["user_id"], y["user_id"]], uploaded_by=uuid.uuid4(), parallel_mode="any"
+    )
+    resp = await _approve(realdb, people["d_token"], invoice_id)
+    assert resp.status_code == 200, resp.text
+    inv, approvals, rows = await _state(realdb, invoice_id)
+    assert inv.status != InvoiceStatus.ready_for_review
+    assert inv.approved_by_user_id == d
+    assert [(a["user_id"], a.get("on_behalf_of")) for a in approvals] == [
+        (str(d), str(x["user_id"]))
+    ]
+    assert rows[-1].details["on_behalf_of"] == str(x["user_id"])
+
+
+async def test_the_uploaders_delegate_cannot_sign_their_any_seat(realdb, people):
+    """The uploader picked their own stand-in: on a one-signature `any` level
+    that would have let them choose who approves their invoice."""
+    d = people["d"]
+    x = await people["make"]("xavier", **_away(d))
+    y = await people["make"]("yara")
+    invoice_id = await _invoice_with_all_level(
+        realdb, [x["user_id"], y["user_id"]], uploaded_by=x["user_id"], parallel_mode="any"
+    )
+    resp = await _approve(realdb, people["d_token"], invoice_id)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["code"] == APPROVAL_NOT_NAMED_APPROVER
+    inv, approvals, _rows = await _state(realdb, invoice_id)
+    assert (inv.status, approvals) == (InvoiceStatus.ready_for_review, [])
+
+
+async def test_a_person_and_their_delegate_are_one_signature_on_an_any_level(realdb, people):
+    d = people["d"]
+    x = await people["make"]("xavier", **_away(d))
+    y = await people["make"]("yara")
+    invoice_id = await _invoice_with_all_level(
+        realdb,
+        [x["user_id"], y["user_id"]],
+        uploaded_by=uuid.uuid4(),
+        parallel_mode="any",
+        required=2,
+    )
+    assert (await _approve(realdb, x["token"], invoice_id)).status_code == 200
+    resp = await _approve(realdb, people["d_token"], invoice_id)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["code"] == APPROVAL_NOT_NAMED_APPROVER
+    inv, approvals, _rows = await _state(realdb, invoice_id)
+    assert inv.status == InvoiceStatus.ready_for_review
+    assert [a["user_id"] for a in approvals] == [str(x["user_id"])]
+
+    # The other order: the delegate signs for X first, then X signs too —
+    # still one seat, so the level waits for Y.
+    other = await _invoice_with_all_level(
+        realdb,
+        [x["user_id"], y["user_id"]],
+        uploaded_by=uuid.uuid4(),
+        parallel_mode="any",
+        required=2,
+    )
+    assert (await _approve(realdb, people["d_token"], other)).status_code == 200
+    assert (await _approve(realdb, x["token"], other)).status_code == 200
+    inv, _approvals, _rows = await _state(realdb, other)
+    assert inv.status == InvoiceStatus.ready_for_review
+    assert (await _approve(realdb, y["token"], other)).status_code == 200
+    inv, _approvals, _rows = await _state(realdb, other)
+    assert inv.status != InvoiceStatus.ready_for_review

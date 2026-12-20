@@ -132,9 +132,9 @@ def awaiting_seats(
         if level is not None:
             # A seat a delegate signed for its holder is not awaited
             # (decisions §858).
-            from app.services.approval_chain import signed_seats
+            from app.services.approval_chain import filled_seats
 
-            signed_here = signed_seats(level)
+            signed_here = filled_seats(level)
             return [str(x) for x in level.get("approver_ids") or [] if str(x) not in signed_here]
     return []
 
