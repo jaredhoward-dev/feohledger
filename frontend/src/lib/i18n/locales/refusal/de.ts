@@ -398,6 +398,7 @@ export const messages = {
 	'refusal.invoiceCurrencyInvalid': "{value} ist kein dreistelliger Währungscode wie USD oder EUR.",
 	'refusal.invoiceCurrencyHasPayments': "Für diese Rechnung ist eine Zahlung erfasst, daher kann ihre Währung nicht geändert werden: Die Zahlung hält fest, was in der aktuellen Währung der Rechnung gezahlt wurde.",
 	'refusal.invoiceAmountsHavePayments': "Für diese Rechnung ist eine Zahlung erfasst, daher können ihre Beträge und Positionen nicht geändert werden: Die Zahlung hält fest, was für sie gezahlt wurde. Korrigieren Sie sie mit einer Gutschrift oder einer neuen Rechnung.",
+	'refusal.invoicePayeeHasPayments': "Für diese Rechnung ist eine Zahlung erfasst, daher können Lieferant, Zahlungsanschrift und Zahlungsart nicht geändert werden: Die Zahlung hält fest, wer bezahlt wurde. Ein anderer Zahlungsempfänger erfordert eine neue Rechnung.",
 	'refusal.csvCardAmountInvalid': "Der Betrag {value} ist keine Zahl, daher wurde diese Zeile nicht importiert.",
 	'refusal.csvDateMissing': "Die Spalte date ist leer, daher wurde diese Zeile nicht importiert.",
 	'refusal.csvDateInvalid': "Das Datum {value} kann dieser Import nicht lesen, daher wurde diese Zeile nicht importiert.",
