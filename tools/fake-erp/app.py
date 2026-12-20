@@ -1472,7 +1472,7 @@ async def d365_list_vendors(request: Request, environment: str, company_id: str)
     if "paymentTerm" in request.query_params.get("$expand", ""):
         for row in rows:
             row["paymentTerm"] = copy.deepcopy(D365_PAYMENT_TERMS.get(row.get("paymentTermsId")))
-    return {"value": rows}
+    return _d365_page(request, rows)
 
 
 # The pre-create lookup's `$filter`: `vendorId eq <guid> and vendorInvoiceNumber
@@ -4439,11 +4439,21 @@ def _d365_invoice_totals(raw_body: bytes, company_id: str) -> dict:
     }
 
 
+# The fake's own server page cap, BC online's 20,000 scaled down to the
+# fixtures: a page holds at most this many rows whatever `odata.maxpagesize`
+# asks for (BC takes the smaller of the two), so every Business Central listing
+# an e2e or adapter test reads here spans several pages and follows
+# `@odata.nextLink` (decisions §865).
+D365_SERVER_MAX_PAGE_SIZE = 2
+
+
 def _d365_page(request: Request, rows: list[dict]) -> dict:
-    """Server-driven paging: honours `Prefer: odata.maxpagesize` and `$skiptoken`
-    (an offset here), returning `@odata.nextLink` while rows remain."""
+    """Server-driven paging: honours `Prefer: odata.maxpagesize` (capped at
+    `D365_SERVER_MAX_PAGE_SIZE`) and `$skiptoken` (an offset here), returning
+    an absolute `@odata.nextLink` while rows remain."""
     match = re.search(r"odata\.maxpagesize=(\d+)", request.headers.get("prefer", ""))
-    size = int(match.group(1)) if match else 20000
+    asked = int(match.group(1)) if match else D365_SERVER_MAX_PAGE_SIZE
+    size = max(1, min(asked, D365_SERVER_MAX_PAGE_SIZE))
     skip = int(request.query_params.get("$skiptoken", "0") or 0)
     page = rows[skip : skip + size]
     body: dict = {"value": copy.deepcopy(page)}
