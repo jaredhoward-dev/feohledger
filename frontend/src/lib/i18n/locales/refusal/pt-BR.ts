@@ -293,6 +293,7 @@ export const messages = {
 	'refusal.nachaAlreadyExported': "O arquivo bancário deste lote já foi exportado. Enviar um segundo arquivo pagaria esses fornecedores duas vezes. Gere-o novamente apenas se o banco nunca aceitou o primeiro.",
 	'refusal.paymentRunSegregationExport': "Segregação de funções: o usuário que criou este lote de pagamentos não pode também exportar o arquivo bancário dele. Outro usuário precisa fazer isso.",
 	'refusal.paymentRunSegregationRecord': "Segregação de funções: o usuário que criou este lote de pagamentos não pode também registrá-lo como pago. Outro usuário precisa fazer isso.",
+	'refusal.paymentRunSegregationRelease': "Segregação de funções: o usuário que criou este lote de pagamentos não pode também liberar um pagamento retido dele. Outro usuário precisa fazer isso.",
 	'refusal.paymentSettlementNotCompleted': "Só é possível aceitar a liquidação de um pagamento concluído.",
 	'refusal.paymentSettlementCovered': "A liquidação deste pagamento já cobre a fatura; não há nada a aceitar.",
 	'refusal.paymentSettlementNotHeld': "Esta fatura não está mais retida, então não há nada a aceitar.",

@@ -1371,7 +1371,15 @@ the real gate:
   returns `hold`), the payment lands right back on `pending_compliance`
   with a fresh exception opened, rather than being forced through. AP's
   fix — attaching a real vendor, correcting sanctions data, etc. — happens
-  out-of-band before calling this.
+  out-of-band before calling this. Releasing moves money exactly as
+  `/execute` does, so on a run leg the run's maker-checker holds too: the
+  user who created the run (`PaymentRun.initiated_by`) is refused 403
+  `payment_run_segregation` with `params.step = "compliance_release"`,
+  under the same `settings.payments.require_run_segregation: false`
+  opt-out (`payment_controls.compliance_release_refusal`, the one rule the
+  endpoint and the History row's `release_refusal` read; decisions §862).
+  A standalone payment (no run) has no run creator and no such check, as
+  `POST /payments` itself has none.
 - **`POST /payments/{id}/compliance/dismiss`** (`payment.void`) — gives up
   without ever reaching the adapter: flips the payment straight to
   `failed` with `failure_reason` set from the required `{reason}` body.
@@ -3195,7 +3203,7 @@ minted virtual card is spendable, so it is a payment by another door.
 | `GET` | `/api/payments/summary` | KPIs: total paid, pending, queue count, rebates — every money figure in the org's reporting currency, with `unconverted_payment_count` / `excluded_rebate_count` reporting what each had to leave out. `CardRebate` is a **tenant** table (`decisions.md` §57), so the rebate figure is read from the tenant session and joins `virtual_cards` for its currency + entity; there is no `control_db` dependency and no try/except fallback — a DB failure is a 500, not a confident `0`. See § The payments KPIs are denominated, not just summed. |
 | `POST` | `/api/payments/{id}/void` | Void a `submitted` / `processing` / `completed` payment, or a standalone `pending` one (no run) — `payment_controls.payment_void_refusal`, the gate the History row's `void_refusal` is read from, refuses everything else (§ Only money that has left can be voided). Reverses a `virtual_card` payment's card at the provider too, and reports whether it managed to via `void_card_outcome` + `void_card_disposition` — see § Voiding a card payment cancels the card. |
 | `POST` | `/api/payments/{id}/void/retry-card-cancel` | Re-attempt ONLY the card close for an already-`voided` card payment, when the void's best-effort leg left the card live. `payment.void`-gated, idempotent, audited `payment.void_card_cancel_retried`; moves no money and re-asks no rail. 409 unless the payment is `voided` **and** `virtual_card`, and `409 credential_suspended` while the `cards` credential is suspended (§703). See § The outcome is on the response, and so is the remedy. |
-| `POST` | `/api/payments/{id}/compliance/release` | Re-run compliance-then-adapter for a payment stuck `pending_compliance`. `payment.execute`-gated, 409 outside that status. See § Sanctions / compliance hold resolution. |
+| `POST` | `/api/payments/{id}/compliance/release` | Re-run compliance-then-adapter for a payment stuck `pending_compliance`. `payment.execute`-gated, 409 outside that status, 403 `payment_run_segregation` (`step: compliance_release`) for the creator of the payment's run unless the org opted out of run segregation. See § Sanctions / compliance hold resolution. |
 | `POST` | `/api/payments/{id}/compliance/dismiss` | Give up on a payment stuck `pending_compliance` — flips it to `failed` with a required `{reason}`, never reaches the adapter. `payment.void`-gated, 409 outside that status. See § Sanctions / compliance hold resolution. |
 | `POST` | `/api/payments/{id}/settlement/accept` | Accept a short / unverifiable settlement as final and release the held invoice to `paid`, recording the required `{reason}` + figures on the append-only trail. `payment.execute`-gated; 409 when the payment isn't `completed` or when its settlement already covers the invoice. See § An under-settlement holds the invoice short of `paid`. |
 | `GET` | `/api/payments/execution-mode` | `{mode: processor \| record_only, reason}` — whether this tenant's payments are dispatched or only recorded. Display only; every dispatcher enforces it. See § Record-only mode. |

@@ -21,6 +21,8 @@ Covers, end to end over the real HTTP endpoints:
     `pending_compliance` (RBAC / guard coverage, not just the happy path)
   - a `/release` that SETTLES hands off to the ERP sync (the only path that
     marks the invoice `paid`), and one that stays held does not
+  - the run's creator cannot release a held payment from their own run — the
+    run's maker-checker, with its per-org opt-out (decisions §862)
 
 Runs against the opt-in `realdb` fixture (skips without `pnpm db:up`).
 """
@@ -37,6 +39,7 @@ from sqlalchemy import select
 
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
+from app.models.organization import Organization
 from app.models.payment import Payment
 from app.models.vendor import Vendor
 from app.models.workflow import AuditLog
@@ -180,6 +183,7 @@ async def test_release_re_dispatches_once_a_vendor_is_attached(realdb):
         async with realdb.client(key=TENANT, role="ap_manager") as mgr_client:
             await _create_and_execute_run(admin_client, mgr_client, invoice_id)
 
+    async with realdb.client(key=TENANT, role="ap_manager") as mgr_client:
         async with mk() as s:
             payment_id = (
                 await s.execute(select(Payment.id).where(Payment.invoice_id == invoice_id))
@@ -195,7 +199,9 @@ async def test_release_re_dispatches_once_a_vendor_is_attached(realdb):
             inv.vendor_id = vendor.id
             await s.commit()
 
-        release_resp = await admin_client.post(f"/api/payments/{payment_id}/compliance/release")
+        # Released by someone other than the run's creator (the admin): the
+        # run's maker-checker holds on a release too (decisions §862).
+        release_resp = await mgr_client.post(f"/api/payments/{payment_id}/compliance/release")
     assert release_resp.status_code == 200, release_resp.text
     body = release_resp.json()
     assert body["status"] != "pending_compliance"
@@ -240,13 +246,14 @@ async def test_release_that_settles_hands_off_to_the_erp_sync(realdb, monkeypatc
         async with realdb.client(key=TENANT, role="ap_manager") as mgr_client:
             run_id = await _create_and_execute_run(admin_client, mgr_client, invoice_id)
 
+    async with realdb.client(key=TENANT, role="ap_manager") as mgr_client:
         async with mk() as s:
             payment_id = (
                 await s.execute(select(Payment.id).where(Payment.invoice_id == invoice_id))
             ).scalar_one()
 
         # A release that STAYS held moves no money, so it must not dispatch.
-        held = await admin_client.post(f"/api/payments/{payment_id}/compliance/release")
+        held = await mgr_client.post(f"/api/payments/{payment_id}/compliance/release")
         assert held.status_code == 200, held.text
         assert held.json()["status"] == "pending_compliance"
         assert dispatched.await_count == 0
@@ -259,7 +266,7 @@ async def test_release_that_settles_hands_off_to_the_erp_sync(realdb, monkeypatc
             inv.vendor_id = vendor.id
             await s.commit()
 
-        released = await admin_client.post(f"/api/payments/{payment_id}/compliance/release")
+        released = await mgr_client.post(f"/api/payments/{payment_id}/compliance/release")
 
     assert released.status_code == 200, released.text
     assert released.json()["status"] == "completed"
@@ -378,3 +385,84 @@ async def test_clearing_the_hold_writes_the_append_only_audit_row(realdb):
     assert "sanctions match confirmed by counsel" in row.details["resolution"]
     # PII-lean: the generated description can name the vendor; it is not copied.
     assert "Unlinked Vendor Co" not in str(row.details)
+
+
+async def _held_run_leg(realdb, number: str) -> uuid.UUID:
+    """A run the admin creates and the AP manager executes, whose one payment
+    the gate parks at `pending_compliance`. Returns that payment's id."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    invoice_id = await _seed_unscreenable_invoice(mk, org_id, number=number, amount="500.00")
+    async with realdb.client(key=TENANT, role="admin") as admin_client:
+        async with realdb.client(key=TENANT, role="ap_manager") as mgr_client:
+            await _create_and_execute_run(admin_client, mgr_client, invoice_id)
+    async with mk() as s:
+        payment = (
+            await s.execute(select(Payment).where(Payment.invoice_id == invoice_id))
+        ).scalar_one()
+    assert payment.status == "pending_compliance"
+    return payment.id
+
+
+async def test_the_run_creator_cannot_release_a_held_payment_from_their_own_run(realdb):
+    """A release dispatches the payment exactly as `/execute` does, so the
+    run's maker-checker holds on it too: the user who created the run is
+    refused with the run's own coded refusal, naming the step, and the History
+    row's `release_refusal` says the same before the click. Another holder of
+    `payment.execute` may release it (decisions §862)."""
+    payment_id = await _held_run_leg(realdb, "PCH-SOD-1")
+    mk = realdb.sessionmaker(TENANT)
+    async with mk() as s:
+        stamped_before = (await s.get(Payment, payment_id)).dispatch_attempted_at
+
+    async with realdb.client(key=TENANT, role="admin") as creator:
+        refused = await creator.post(f"/api/payments/{payment_id}/compliance/release")
+        listing = await creator.get("/api/payments", params={"page_size": 100})
+    assert refused.status_code == 403, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "payment_run_segregation"
+    assert detail["params"] == {"step": "compliance_release"}
+    row = {i["id"]: i for i in listing.json()["items"]}[str(payment_id)]
+    assert row["release_refusal"]["code"] == "payment_run_segregation"
+    assert row["release_refusal"]["params"] == {"step": "compliance_release"}
+
+    async with mk() as s:
+        payment = await s.get(Payment, payment_id)
+        # Refused before anything was attempted: still held, no new attempt.
+        assert payment.status == "pending_compliance"
+        assert payment.dispatch_attempted_at == stamped_before
+
+    async with realdb.client(key=TENANT, role="ap_manager") as other:
+        listing = await other.get("/api/payments", params={"page_size": 100})
+        released = await other.post(f"/api/payments/{payment_id}/compliance/release")
+    row = {i["id"]: i for i in listing.json()["items"]}[str(payment_id)]
+    assert row["release_refusal"] is None
+    # The hold condition is unchanged, so it stays held — but it was accepted.
+    assert released.status_code == 200, released.text
+
+
+async def test_the_run_creator_may_release_when_the_org_opted_out_of_run_segregation(realdb):
+    """`settings.payments.require_run_segregation: false` — the single-operator
+    opt-out the run's approve / execute honour — lifts the release's check too,
+    since it is the same rule."""
+    payment_id = await _held_run_leg(realdb, "PCH-SOD-2")
+    org_id = realdb.info(TENANT).org_id
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, org_id)
+        saved = org.settings
+        payments = {**((org.settings or {}).get("payments") or {})}
+        payments["require_run_segregation"] = False
+        org.settings = {**(org.settings or {}), "payments": payments}
+        await s.commit()
+    try:
+        async with realdb.client(key=TENANT, role="admin") as creator:
+            listing = await creator.get("/api/payments", params={"page_size": 100})
+            released = await creator.post(f"/api/payments/{payment_id}/compliance/release")
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, org_id)
+            org.settings = saved
+            await s.commit()
+    row = {i["id"]: i for i in listing.json()["items"]}[str(payment_id)]
+    assert row["release_refusal"] is None
+    assert released.status_code == 200, released.text

@@ -293,6 +293,7 @@ export const messages = {
 	'refusal.nachaAlreadyExported': "El archivo bancario de este lote ya se exportó. Subir un segundo archivo pagaría dos veces a estos proveedores. Regenérelo solo si su banco nunca aceptó el primero.",
 	'refusal.paymentRunSegregationExport': "Segregación de funciones: el usuario que creó esta remesa de pagos no puede también exportar su archivo bancario. Debe hacerlo otro usuario.",
 	'refusal.paymentRunSegregationRecord': "Segregación de funciones: el usuario que creó esta remesa de pagos no puede también registrarla como pagada. Debe hacerlo otro usuario.",
+	'refusal.paymentRunSegregationRelease': "Segregación de funciones: el usuario que creó esta remesa de pagos no puede también liberar un pago retenido de ella. Debe hacerlo otro usuario.",
 	'refusal.paymentSettlementNotCompleted': "Solo se puede aceptar la liquidación de un pago completado.",
 	'refusal.paymentSettlementCovered': "La liquidación de este pago ya cubre la factura; no hay nada que aceptar.",
 	'refusal.paymentSettlementNotHeld': "Esta factura ya no está retenida, así que no hay nada que aceptar.",

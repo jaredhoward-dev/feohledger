@@ -331,6 +331,33 @@ def compliance_hold_refusal(payment, verb: str) -> ActionRefusal | None:
     )
 
 
+def compliance_release_refusal(
+    payment,
+    run_initiated_by: uuid.UUID | None,
+    actor_id: uuid.UUID,
+    payment_config: dict | None,
+) -> ActionRefusal | None:
+    """Why ``POST /api/payments/{id}/compliance/release`` would refuse
+    ``actor_id``, or ``None`` — the ONE definition the endpoint raises from and
+    the History list's ``release_refusal`` is read from.
+
+    First the hold itself (:func:`compliance_hold_refusal`), then maker-checker:
+    a release dispatches the payment to the processor exactly as ``/execute``
+    does, so on a run leg the run's creator (``run_initiated_by``, the run's
+    ``initiated_by``) is refused by the same :func:`run_segregation_violated`
+    and the same ``settings.payments.require_run_segregation`` opt-out — else
+    the creator could move money from their own run one held payment at a time
+    (``docs/decisions.md`` §862). A payment with no run passes ``None`` and has
+    no run creator to compare against. Dismiss moves no money and is not
+    gated here."""
+    refusal = compliance_hold_refusal(payment, "release")
+    if refusal is not None:
+        return refusal
+    if run_segregation_violated(run_initiated_by, actor_id, payment_config):
+        return _segregation_for("release a held payment from", "compliance_release")
+    return None
+
+
 # ── Settlement-acceptance verdict ────────────────────────────────────────
 
 PAYMENT_SETTLEMENT_NOT_COMPLETED = "payment_settlement_not_completed"
@@ -451,7 +478,7 @@ RECORDABLE_RUN_STATUSES = ("draft", "exported")
 def _segregation_for(action: str, step: str) -> ActionRefusal:
     """Maker-checker for a step other than approve / execute: the same code,
     with the step named by a stable token in ``params.step``
-    (``record_outside`` / ``nacha_export``) so the page can say which —
+    (``record_outside`` / ``nacha_export`` / ``compliance_release``) so the page can say which —
     ``action`` is only the English verb for the sentence."""
     return ActionRefusal(
         RUN_SEGREGATION,

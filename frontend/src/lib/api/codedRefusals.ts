@@ -787,12 +787,13 @@ const BUILDERS: Record<string, Builder> = {
 		return null;
 	},
 	// `services/payment_controls.py` — the run dialog's `actions` verdict
-	// Maker-checker names the step it refuses in `params.step` for the two
+	// Maker-checker names the step it refuses in `params.step` for the ones
 	// that are not approve / execute (`payment_controls._segregation_for`).
 	payment_run_segregation: (p, t) => {
 		const step = str(p, 'step');
 		if (step === 'nacha_export') return t('refusal.paymentRunSegregationExport');
 		if (step === 'record_outside') return t('refusal.paymentRunSegregationRecord');
+		if (step === 'compliance_release') return t('refusal.paymentRunSegregationRelease');
 		return t('refusal.paymentRunSegregation');
 	},
 	payment_run_awaiting_cfo: fixed('refusal.paymentRunAwaitingCfo'),
