@@ -2478,6 +2478,29 @@ unparseable body raises `fetch_failed` before or instead of a page. The one-shot
 `offset` walk. fake-erp answers the id filter and refuses a `limit` over 1,000
 or an `offset` not divisible by it, as NetSuite does.
 
+**Business Central pages both listings by `@odata.nextLink`** (decisions
+§865). `list_vendor_page` / `list_gl_account_page` read one server-driven page
+a call, asking for `Prefer: odata.maxpagesize=1000`; the cursor is BC's own
+`@odata.nextLink` (resolved against the page read, since OData allows a
+relative link), and a page without one ends the walk. Microsoft's
+"Server-Driven Paging in OData Web Services" page sets the figures: at most
+20,000 entities a page online, lowered per request with
+`odata.maxpagesize`, and server-driven paging rather than `$top` / `$skip`
+(<https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/webservices/server-driven-paging-in-odata-web-services>).
+**A nextLink is followed only on the configured API origin** (scheme, host and
+port of the URL the listing started from; no credentials in the link): the
+bearer token for the customer's whole BC tenant rides on every request, so a
+link to any other host fails the page as `fetch_failed` before a request goes
+to it. A cursor handed back to the page method is held to the same origin
+before a token is minted. A page whose nextLink names itself, a page with a
+nextLink and no row, a body with no `value` list, a non-200 or an unparseable
+body is `fetch_failed` too, never an empty last page; a link that cycles back
+to an earlier page is the walk's repeated-cursor refusal. The one-shot
+`list_vendors` / `list_gl_accounts` and the PO listing read through the same
+page reader, so they hold links to the same origin. fake-erp caps its BC pages
+at two rows (`D365_SERVER_MAX_PAGE_SIZE`, BC's 20,000 scaled down), so every
+BC listing an e2e or adapter test reads there spans several pages.
+
 **The chart sync walks the same way** (decisions §615). `POST
 /api/gl-accounts/sync-erp` reads `adapter.list_gl_account_page` through the
 same helper as the vendor sync (`api/erp_listing_sync.read_listing_committing_pages`:
@@ -4965,8 +4988,10 @@ There is no cancel or corrective-credit-memo action on the purchase side, so a
 posted invoice is reversed in BC by an accountant (corrective credit memo) and
 `void_invoice` returns `False` for it.
 
-**Paging.** Every list sync sends `Prefer: odata.maxpagesize=100` (BC's own
-server page is 20,000 rows) and follows `@odata.nextLink`. Bodies are parsed
+**Paging.** The one-shot listings send `Prefer: odata.maxpagesize=100` and
+the streamed chart and vendor pages `=1000` (BC's own server page is 20,000
+rows); both follow `@odata.nextLink`, and only on the configured API origin
+(decisions §865, § Business Central pages both listings by `@odata.nextLink`). Bodies are parsed
 with `utils/json_money.loads_exact_json`, so a total is a `Decimal` from the
 wire, never a float. The chart and vendor listings read up to
 `SYNC_LISTING_MAX_ROWS` and raise on any failure (a token failure as itself; a

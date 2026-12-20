@@ -41,7 +41,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -60,6 +60,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     PoLinePayload,
     PoListing,
     PoPayload,
@@ -89,6 +90,23 @@ from app.utils.json_money import dumps_exact_json, loads_exact_json
 #: it. BC's own server page is 20,000 rows, so without the preference one page
 #: could already be far past a bound.
 _PAGE_SIZE = 100
+
+#: Rows a page of the STREAMED chart and vendor syncs asks for
+#: (``list_gl_account_page`` / ``list_vendor_page``, decisions §865). BC pages
+#: server-side: a response holds at most 20,000 entities online (the service's
+#: Max Page Size, not changeable there), a client lowers that per request with
+#: ``Prefer: odata.maxpagesize=<n>``, and the next page is the response's
+#: ``@odata.nextLink``. Microsoft advises server-driven paging over ``$top`` /
+#: ``$skip``, so no ``$top`` is sent. Source: "Server-Driven Paging in OData
+#: Web Services", https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/webservices/server-driven-paging-in-odata-web-services
+#: (checked 2026-12-20). 1,000 a page, as NetSuite's (§860), keeps each request
+#: short while ``SYNC_STREAM_MAX_PAGES`` still reaches a million rows.
+_LISTING_PAGE_SIZE = 1000
+
+#: The chart and vendor collections, one-shot and streamed alike.
+#: ``$expand=paymentTerm`` brings each vendor's payment term in the same page.
+_VENDOR_PATH = "vendors?$expand=paymentTerm"
+_ACCOUNT_PATH = "accounts"
 
 #: BC renders an empty date field as this literal rather than null.
 _BC_BLANK_DATE = "0001-01-01"
@@ -1138,46 +1156,108 @@ class BusinessCentralAdapter(ErpAdapter):
             resp = await client.delete(url, headers={**headers, "If-Match": etag})
         return resp.status_code in (200, 204)
 
+    async def _listing_headers(self, page_size: int) -> dict:
+        token = await self._get_token()
+        return {
+            "Authorization": f"Bearer {token}",
+            "Prefer": f"odata.maxpagesize={page_size}",
+        }
+
+    async def _read_page(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        headers: dict,
+        *,
+        origin: tuple | None,
+        collection: str,
+    ) -> tuple[list[dict], str | None]:
+        """One API v2.0 page at ``url``: its rows and the absolute URL of the
+        next page (``@odata.nextLink``), None when BC sent none.
+
+        Raises :class:`ErpListingIncomplete` ``fetch_failed`` — never an empty
+        last page — for a network error, a non-200, an unparseable body, a
+        body with no ``value`` list, a ``nextLink`` that is not a string, one
+        that leaves the configured API origin (the bearer token for the
+        customer's whole BC tenant rides on every request, so a link to
+        another host is a credential leak and a server-side request we did not
+        choose), one that names the page just read (a loop), or a page with a
+        ``nextLink`` and no row (it cannot carry the walk on; decisions §865).
+        Bodies are parsed with ``loads_exact_json`` so money is never a float.
+        """
+        fail = ErpListingIncomplete(_PROVIDER, collection, ListingGap.fetch_failed)
+        try:
+            resp = await client.get(url, headers=headers)
+        except httpx.HTTPError:
+            raise fail from None
+        if resp.status_code != 200:
+            raise fail
+        try:
+            body = loads_exact_json(resp.content)
+        except ValueError:
+            raise fail from None
+        if not isinstance(body, dict) or not isinstance(body.get("value"), list):
+            raise fail
+        rows = [r for r in body["value"] if isinstance(r, dict)]
+        raw_next = body.get("@odata.nextLink")
+        if raw_next is None:
+            return rows, None
+        if not isinstance(raw_next, str) or not raw_next.strip():
+            raise fail
+        # OData lets a nextLink be relative; resolve it against the page read.
+        next_url = urljoin(url, raw_next.strip())
+        if origin is None or _bc_origin(next_url) != origin or next_url == url or not rows:
+            raise fail
+        return rows, next_url
+
     async def _list_collection(self, path: str, collection: str) -> list[dict]:
         """Every row of an API v2.0 collection, following ``@odata.nextLink``.
 
-        Read whole or not at all: a non-200, a network error, an unparseable
-        page, or more than ``SYNC_LISTING_MAX_ROWS`` rows raises
+        Read whole or not at all: any page :meth:`_read_page` refuses, or more
+        than ``SYNC_LISTING_MAX_ROWS`` rows, raises
         :class:`ErpListingIncomplete` naming ``collection``; the rows read so
         far are never returned. The chart and vendor syncs read absence as
         evidence (§284), and the PO sync reads the listing's ``skipped``
-        report, which a partial read would silently shorten (§323). Bodies are
-        parsed with ``loads_exact_json`` so money is never a float.
+        report, which a partial read would silently shorten (§323).
         """
-        token = await self._get_token()
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Prefer": f"odata.maxpagesize={_PAGE_SIZE}",
-        }
+        headers = await self._listing_headers(_PAGE_SIZE)
         rows: list[dict] = []
-        url = await self._api_url(path)
+        url: str | None = await self._api_url(path)
+        origin = _bc_origin(url)
         async with httpx.AsyncClient(timeout=30) as client:
             for _ in range(sync_listing_pages(_PAGE_SIZE)):
-                try:
-                    resp = await client.get(url, headers=headers)
-                except httpx.HTTPError:
-                    raise ErpListingIncomplete(
-                        _PROVIDER, collection, ListingGap.fetch_failed
-                    ) from None
-                if resp.status_code != 200:
-                    raise ErpListingIncomplete(_PROVIDER, collection, ListingGap.fetch_failed)
-                try:
-                    body = loads_exact_json(resp.content)
-                except ValueError:
-                    raise ErpListingIncomplete(
-                        _PROVIDER, collection, ListingGap.fetch_failed
-                    ) from None
-                rows.extend(r for r in body.get("value") or [] if isinstance(r, dict))
-                next_link = body.get("@odata.nextLink")
-                if not next_link:
+                page, url = await self._read_page(
+                    client, url, headers, origin=origin, collection=collection
+                )
+                rows.extend(page)
+                if url is None:
                     return rows
-                url = next_link
         raise ErpListingIncomplete(_PROVIDER, collection, ListingGap.truncated)
+
+    async def _collection_page(
+        self, path: str, cursor: str | None, *, collection: str
+    ) -> tuple[list[dict], str | None]:
+        """One page (``_LISTING_PAGE_SIZE`` rows) of a streamed listing: the
+        page at ``cursor`` (None: the first page of ``path``) and the cursor
+        for the next, which is BC's own ``@odata.nextLink``, None at the end.
+
+        A cursor is only ever a URL this adapter took from a page it read, but
+        it comes back through the caller, so it is held to the configured API
+        origin again before any request (and before a token is minted):
+        anything else is ``fetch_failed``. The walk's bound and its repeated-
+        cursor guard are :func:`read_listing_pages`'.
+        """
+        first = await self._api_url(path)
+        origin = _bc_origin(first)
+        if cursor is None:
+            url = first
+        elif origin is not None and _bc_origin(cursor) == origin:
+            url = cursor
+        else:
+            raise ErpListingIncomplete(_PROVIDER, collection, ListingGap.fetch_failed)
+        headers = await self._listing_headers(_LISTING_PAGE_SIZE)
+        async with httpx.AsyncClient(timeout=30) as client:
+            return await self._read_page(client, url, headers, origin=origin, collection=collection)
 
     async def list_vendors(self) -> list[VendorPayload]:
         """Every vendor via BC's ``vendors`` entity, or :class:`ErpListingIncomplete`.
@@ -1186,7 +1266,7 @@ class BusinessCentralAdapter(ErpAdapter):
         page, so its code is read without one request per vendor.
         """
         out: list[VendorPayload] = []
-        for raw in await self._list_collection("vendors?$expand=paymentTerm", "vendors"):
+        for raw in await self._list_collection(_VENDOR_PATH, "vendors"):
             vendor = _d365_vendor_to_payload(raw)
             if vendor is not None:
                 out.append(vendor)
@@ -1201,11 +1281,29 @@ class BusinessCentralAdapter(ErpAdapter):
         refuses a line on one); blocked accounts are emitted ``active=False``.
         """
         out: list[GLAccountPayload] = []
-        for raw in await self._list_collection("accounts", "accounts"):
+        for raw in await self._list_collection(_ACCOUNT_PATH, "accounts"):
             acct = _bc_account_to_payload(raw)
             if acct is not None:
                 out.append(acct)
         return out
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page (1,000 vendors) of :meth:`list_vendors`, mapped the same
+        way, for the streamed vendor sync (decisions §610, §865). Paged by
+        BC's ``@odata.nextLink`` (:meth:`_collection_page`)."""
+        raws, next_cursor = await self._collection_page(_VENDOR_PATH, cursor, collection="vendors")
+        rows = [v for raw in raws if (v := _d365_vendor_to_payload(raw)) is not None]
+        return ListingPage(rows=rows, next_cursor=next_cursor)
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One page (1,000 accounts) of :meth:`list_gl_accounts`, for the
+        streamed chart sync (decisions §615, §865). An account's payload needs
+        nothing from another row, so a page maps on its own."""
+        raws, next_cursor = await self._collection_page(
+            _ACCOUNT_PATH, cursor, collection="accounts"
+        )
+        rows = [a for raw in raws if (a := _bc_account_to_payload(raw)) is not None]
+        return ListingPage(rows=rows, next_cursor=next_cursor)
 
     async def list_pos(self) -> list[PoPayload]:
         return (await self.list_pos_report()).pos
@@ -1247,6 +1345,23 @@ class BusinessCentralAdapter(ErpAdapter):
             return resp.status_code == 200
         except Exception:
             return False
+
+
+def _bc_origin(url: str) -> tuple[str, str, int] | None:
+    """``(scheme, host, port)`` of ``url``, the default port filled in; None
+    for a URL with credentials in it or one that does not parse. Two URLs are
+    on the same API origin only when these are equal (and not None)."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.username is not None or parts.password is not None or not parts.hostname:
+        return None
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https"):
+        return None
+    return scheme, parts.hostname.lower(), port or (443 if scheme == "https" else 80)
 
 
 def _bc_posted(

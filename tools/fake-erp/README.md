@@ -509,8 +509,11 @@ non-empty `Bb-Api-Subscription-Key`, as the real gateway does.
   both). `GET …/purchaseOrders` (lines with `$expand=purchaseOrderLines`) —
   `PO-FAKE-BC-401` 1500.25, blank `currencyCode`, blank date `0001-01-01`;
   `PO-FAKE-BC-402` 820.00 EUR, status `Draft` (synced as `unissued`, decisions
-  §394). Every collection honours
-  `Prefer: odata.maxpagesize` and returns `@odata.nextLink` (`$skiptoken`).
+  §394). Every listed collection (`accounts`, `vendors`, `purchaseOrders`)
+  honours `Prefer: odata.maxpagesize`, capped at `D365_SERVER_MAX_PAGE_SIZE`
+  (2, BC online's 20,000 scaled down so every listing spans several pages), and
+  returns an absolute `@odata.nextLink` (`$skiptoken`) while rows remain
+  (decisions §865).
   `DELETE …/purchaseInvoices({id})` needs `If-Match` and deletes only a `Draft`.
   A purchaseInvoice `Account` line must carry a posting account's `accountId`.
   `GET …/companyInformation` answers one object whose `currencyCode` (`USD` for
