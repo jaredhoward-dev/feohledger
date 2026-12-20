@@ -398,6 +398,7 @@ export const messages = {
 	'refusal.invoiceCurrencyInvalid': "{value} は USD や EUR のような3文字の通貨コードではありません。",
 	'refusal.invoiceCurrencyHasPayments': "この請求書には支払いの記録があるため、通貨を変更できません。支払いは請求書の現在の通貨で支払われた金額を記録しています。",
 	'refusal.invoiceAmountsHavePayments': "この請求書には支払いの記録があるため、金額と明細行を変更できません。支払いはこの請求書に対して支払われた内容を記録しています。クレジットメモまたは新しい請求書で訂正してください。",
+	'refusal.invoicePayeeHasPayments': "この請求書には支払いの記録があるため、仕入先、送金先住所、支払方法を変更できません。支払いは誰に支払われたかを記録しています。別の支払先には新しい請求書が必要です。",
 	'refusal.csvCardAmountInvalid': "金額 {value} は数値ではないため、この行はインポートされませんでした。",
 	'refusal.csvDateMissing': "date 列が空のため、この行はインポートされませんでした。",
 	'refusal.csvDateInvalid': "日付 {value} はこのインポートで読み取れる日付ではないため、この行はインポートされませんでした。",

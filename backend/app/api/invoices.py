@@ -61,6 +61,7 @@ from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions
 from app.api.refusals import (
     INVOICE_AMOUNTS_HAVE_PAYMENTS,
     INVOICE_CURRENCY_HAS_PAYMENTS,
+    INVOICE_PAYEE_HAS_PAYMENTS,
     coded_refusal,
     invoice_currency,
     places_refusal,
@@ -2189,6 +2190,56 @@ async def refuse_money_edit_with_payments(
     )
 
 
+#: Who an invoice with a payment row pays, frozen like its money (decisions
+#: §857): the linked vendor (``vendor_id``, which the payment run reads the
+#: bank details through), the remittance address and the payment rail. The
+#: vendor NAME is not here: a re-typed name that resolves to the same vendor
+#: is a spelling fix, and one that resolves elsewhere moves ``vendor_id``.
+PAID_PAYEE = ("vendor_id", "remit_to_address", "payment_method")
+
+
+def payee_of(invoice: Invoice) -> dict:
+    """The invoice's :data:`PAID_PAYEE` as stored now, to hand back to
+    :func:`refuse_payee_change_with_payments` once an edit is applied."""
+    return {name: getattr(invoice, name) for name in PAID_PAYEE}
+
+
+def _payee_value(value):
+    """A payee value as compared: text trimmed with blank read as none (a
+    blank optional text field is stored NULL), an id as itself."""
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+async def refuse_payee_change_with_payments(
+    db: AsyncSession, invoice: Invoice, before: dict
+) -> None:
+    """409 ``invoice_payee_has_payments`` when an applied edit moved the payee
+    of an invoice that has a payment row in any status (decisions §857).
+
+    Called after the edit is applied and the vendor re-linked, because only
+    the link says whether a re-typed name names another vendor; the refusal
+    rolls the request's transaction back with everything it applied. ``before``
+    is :func:`payee_of` taken before the edit. A payment was sent to this
+    payee; a different payee is a new invoice."""
+    moved = any(
+        _payee_value(before.get(name)) != _payee_value(getattr(invoice, name))
+        for name in PAID_PAYEE
+    )
+    if not moved or not await invoice_has_payment(db, invoice.id):
+        return
+    raise HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            INVOICE_PAYEE_HAS_PAYMENTS,
+            "This invoice has a payment on record, so its vendor, remittance address and "
+            "payment method cannot be changed: the payment states who was paid. A different "
+            "payee needs a new invoice.",
+        ),
+    )
+
+
 async def refuse_recode_with_payments(
     db: AsyncSession, invoice: Invoice, update_data: dict
 ) -> None:
@@ -2311,6 +2362,7 @@ async def update_invoice(
             update_data.get("invoice_date", invoice.invoice_date),
             update_data.get("due_date", invoice.due_date),
         )
+    payee_before = payee_of(invoice)
     before = {field: getattr(invoice, field, None) for field in update_data}
     for field, value in update_data.items():
         setattr(invoice, field, value)
@@ -2343,6 +2395,10 @@ async def update_invoice(
     # A credit memo already applied here was checked against this invoice's
     # vendor, currency and balance when it was applied, and can never be undone.
     # Re-saving any of those must not quietly break that pairing (decisions §214).
+    # An invoice with a payment row keeps its payee, judged on the link the
+    # re-save above resolved (decisions §857).
+    await refuse_payee_change_with_payments(db, invoice, payee_before)
+
     if update_data.keys() & {"vendor_name", "currency", "amount"}:
         await refuse_edit_stranding_applied_credits(
             db, invoice, currency_edited="currency" in update_data
