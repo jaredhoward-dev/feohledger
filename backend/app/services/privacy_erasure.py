@@ -631,6 +631,44 @@ async def refuse_while_open_records_hold(
         raise HeldByOpenRecords(holds)
 
 
+class OverrideBlocked(Exception):
+    """An override of a deferred erasure met a kind it may not proceed past
+    (``segregation_holds.override_blockers``, decisions §859). ``blockers``
+    is ``{kind: count}``."""
+
+    def __init__(self, blockers: dict[str, int]) -> None:
+        self.blockers = dict(blockers)
+        super().__init__("open records an override may not proceed past")
+
+
+async def override_blockers_holding(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
+) -> tuple[dict[str, int], dict[str, int]]:
+    """``(holds, blockers)`` for an override of ``subject_id``'s deferred
+    erasure in this workspace: everything still resting on the id, and the
+    part of it an override may not proceed past."""
+    from app.models.organization import Organization
+    from app.services.segregation_holds import open_records_for, override_blockers
+
+    db_name = (
+        await control_db.execute(
+            select(Organization.db_name).where(Organization.id == organization_id)
+        )
+    ).scalar_one()
+    holds = await open_records_for(db_name, subject_id)
+    return holds, await override_blockers(db_name, subject_id, holds)
+
+
+async def refuse_override_blockers(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
+) -> None:
+    """Raise :class:`OverrideBlocked` while a kind an override may not
+    proceed past holds the person."""
+    _holds, blockers = await override_blockers_holding(control_db, organization_id, subject_id)
+    if blockers:
+        raise OverrideBlocked(blockers)
+
+
 async def settle_deferred_erasures(
     tenant_db: AsyncSession,
     *,
@@ -1042,6 +1080,7 @@ async def erase_user(
     now: datetime | None = None,
     actor_id: uuid.UUID | None = None,
     account_request: bool = False,
+    override_open_records: bool = False,
 ) -> ErasureResult:
     """Erase an employee from ``organization_id``.
 
@@ -1153,7 +1192,15 @@ async def erase_user(
     from app.services.member_names import is_erased_member
 
     tombstoned = is_erased_member(user)
-    if not tombstoned:
+    if override_open_records and not tombstoned:
+        # An admin's audited override of a deferral (decisions §859): the
+        # route has already refused every kind that may not be proceeded
+        # past (`segregation_holds.override_blockers`) and recorded what was
+        # outstanding. The records keep the person's id, as settled ones do.
+        # Asked again here, under the account lock, so a kind that appeared
+        # since the route's read is refused too.
+        await refuse_override_blockers(control_db, organization_id, subject_id)
+    elif not tombstoned:
         # Not while open records still rest on this account id (decisions
         # §754). Asked identically whether the account or only the membership
         # would go, so the answer says nothing of which: the account branch
@@ -1634,8 +1681,12 @@ async def erase_subject(
     tenant_db: AsyncSession,
     now: datetime | None = None,
     actor_id: uuid.UUID | None = None,
+    override_open_records: bool = False,
 ) -> ErasureResult:
     """Dispatch erasure to the per-subject-type redactor.
+
+    ``override_open_records`` is an admin's override of a deferral (decisions
+    §859); it reaches only the ``user`` leg, the only one open records hold.
 
     ``actor_id`` is the admin asking; the ``user`` leg's guards read it (an
     owner or a claim party is protected from everyone but themselves).
@@ -1653,6 +1704,7 @@ async def erase_subject(
             tenant_db=tenant_db,
             now=now,
             actor_id=actor_id,
+            override_open_records=override_open_records,
         )
     if subject_type == SUBJECT_VENDOR_USER:
         return await erase_vendor_user(

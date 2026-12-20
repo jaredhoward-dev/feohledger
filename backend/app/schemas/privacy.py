@@ -112,6 +112,22 @@ class ErasureRequest(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class ErasureOverrideRequest(BaseModel):
+    """An admin's override of a deferred erasure
+    (``POST /api/privacy/requests/{request_id}/override``, decisions §859).
+    ``reason`` is why the workspace proceeds while records are still open; it
+    is kept on the audit row and the request history, so it names no one."""
+
+    reason: str = Field(..., min_length=10, max_length=500)
+    step_up: MFAStepUpRequest | None = Field(
+        default=None,
+        description=(
+            "A current authenticator `code`, or a passkey `assertion` minted by "
+            "/api/auth/mfa/step-up/passkey for operation `erasure_override`."
+        ),
+    )
+
+
 class ErasureResponse(BaseModel):
     request_id: str
     subject_type: str

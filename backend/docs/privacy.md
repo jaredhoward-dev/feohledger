@@ -549,11 +549,45 @@ already existed (decisions §766). The admin page reads a superseded row as
 held kinds with their counts, how each is cleared (the table above), and a
 retry.
 
-**A hold no admin action clears today.** A payment run that failed or was
-only partly paid has no cancel route, so the erasure of the person who
-created it waits until someone else retries the run to completion. The page
-says so on that row. There is still no lapse and no override
-(`docs/followups.md`).
+**An admin can override a deferral** (decisions §859).
+`POST /api/privacy/requests/{request_id}/override` names the `deferred`
+erasure it answers and carries a `reason` (10 to 500 characters, kept on the
+audit trail, so it names no one). Admin only, like the erasure, and behind a
+second-factor step-up (operation `erasure_override`, the same
+`require_sensitive_step_up` the workspace closure and the unmasked export
+use). It then runs the erasure exactly as `POST /api/privacy/erasure` does,
+closes the deferral (`superseded`), and writes a `privacy.erasure.override`
+audit row on the deferred request: the reason, `held_by` (the counts still
+open when it proceeded), the new erasure's request id and which proof
+authorized it. The erasure's own `privacy.erasure` row carries
+`override_of`.
+
+What happens to the open records: nothing. The erasure never clears an
+actor id from any record, settled or open; it tombstones the account (or
+ends the membership) and redacts personal text. So an open invoice the
+person entered keeps `uploaded_by_id`, a run keeps `initiated_by`, and every
+segregation set still names the erased id: nobody added later under the same
+address, with a new id, could have been refused by that set anyway, which is
+the gap §754 named, and which the override accepts knowingly for the records
+it proceeds past. The money trail is untouched.
+
+Two things refuse it (`409 erasure_override_blocked`,
+`params.blockers = {kind: count}`), checked before anything changes and again
+under the account lock:
+
+- **Work waiting on the person**: `open_approvals`, `open_approval_steps`,
+  `workflow_approver`. Erasing past them would leave an invoice, or every
+  future one, routed to an account that can never act again; an admin can
+  reassign each today.
+- **A payment run they created that can still move money**
+  (`live_payment_runs`): any unfinished status except `partial` and
+  `failed`. A run that has stopped does not refuse it; its retry still reads
+  the creator's id. This is the hold no admin action cleared before: a
+  `partial` or `failed` run has no cancel route.
+
+A request that is not a deferred erasure of a member answers
+`409 erasure_override_not_deferred`. The admin page offers **Override** on the
+newest deferred row, with the reason field and the step-up.
 
 **Who is never held.** Someone already erased (asking again is the idempotent
 no-op; erased means `users.erased_at` is set, which only the erasure does,
