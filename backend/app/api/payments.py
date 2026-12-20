@@ -687,9 +687,7 @@ async def list_payments(
         dict(
             (
                 await db.execute(
-                    select(PaymentRun.id, PaymentRun.initiated_by).where(
-                        PaymentRun.id.in_(run_ids)
-                    )
+                    select(PaymentRun.id, PaymentRun.initiated_by).where(PaymentRun.id.in_(run_ids))
                 )
             ).all()
         )

@@ -738,9 +738,7 @@ async def test_releasing_a_still_unreadable_hold_re_runs_the_gate_and_stays_held
 
             # Not the run's creator (the admin): decisions §862.
             async with realdb.client(key=TENANT, role="ap_manager") as mgr_client:
-                released = await mgr_client.post(
-                    f"/api/payments/{payment_id}/compliance/release"
-                )
+                released = await mgr_client.post(f"/api/payments/{payment_id}/compliance/release")
 
     assert released.status_code == 200, released.text
     assert released.json()["status"] == "pending_compliance"
