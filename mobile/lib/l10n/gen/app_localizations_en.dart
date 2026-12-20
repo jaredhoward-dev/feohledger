@@ -717,6 +717,18 @@ class AppLocalizationsEn extends AppLocalizations {
       'This invoice was changed after you loaded it. Reload it and review the current version before approving.';
 
   @override
+  String get codedRefusalInvoiceCurrencyHasPayments =>
+      'This invoice has a payment on record, so its currency cannot be changed: the payment states what was paid in the invoice\'s current currency.';
+
+  @override
+  String get codedRefusalInvoiceAmountsHavePayments =>
+      'This invoice has a payment on record, so its amounts and line items cannot be changed: the payment states what was paid for it. Correct it with a credit memo or a new invoice.';
+
+  @override
+  String get codedRefusalInvoicePayeeHasPayments =>
+      'This invoice has a payment on record, so its vendor, remittance address and payment method cannot be changed: the payment states who was paid. A different payee needs a new invoice.';
+
+  @override
   String get codedRefusalApprovalLevelReuse =>
       'You already approved an earlier level of this chain; a different approver is required.';
 
@@ -1176,6 +1188,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get invoiceEditLockedHelper => 'Frozen after approval';
+
+  @override
+  String get invoiceEditPaidNotice =>
+      'A payment is on record for this invoice, so the vendor and amount are frozen. GL account and description can still be changed.';
+
+  @override
+  String get invoiceEditPaidHelper => 'Frozen: a payment is on record';
 
   @override
   String invoiceEditDueDateHint(String value) {

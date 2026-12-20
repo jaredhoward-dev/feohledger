@@ -5070,6 +5070,7 @@ export const messages = {
 	'invoices.modal.file.upload': 'Subir archivo',
 	'invoices.modal.fileLoadError': 'Error al cargar el archivo. Intente actualizar.',
 	'invoices.modal.financialsLocked.recall': "El importe, el beneficiario, el número de factura, el número de pedido, el método de pago y las líneas no pueden modificarse una vez aprobada la factura: son lo que se aprobó y lo que se pagará. Para corregirlos, retire la aprobación: la factura vuelve a revisión.",
+	'invoices.modal.paidFrozen': "Esta factura tiene un pago registrado, por lo que no se pueden modificar sus importes, las cifras de las líneas, la moneda, el proveedor ni el método de pago. La imputación contable, las notas y las descripciones siguen siendo editables. Corrija un importe con una nota de crédito o una factura nueva.",
 	'invoices.modal.verdictsLoadError': "No se pudo comprobar qué acciones puede realizar en esta factura, por lo que sus datos, el archivo y las acciones del flujo siguen bloqueados.",
 	'invoices.modal.fullscreen': 'Pantalla completa',
 	'invoices.modal.header': 'Editar factura — {number}',

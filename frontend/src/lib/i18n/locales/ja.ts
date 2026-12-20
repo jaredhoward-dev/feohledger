@@ -5009,6 +5009,7 @@ export const messages = {
 	'invoices.modal.file.upload': 'ファイルをアップロード',
 	'invoices.modal.fileLoadError': 'ファイルの読み込みに失敗しました。更新してください。',
 	'invoices.modal.financialsLocked.recall': "請求書の承認後は、金額・支払先・請求書番号・発注番号・支払方法・明細を変更できません。承認された内容がそのまま支払われます。修正するには承認を取り消してください。請求書はレビューに戻ります。",
+	'invoices.modal.paidFrozen': "この請求書には支払記録があるため、金額・明細の数値・通貨・仕入先・支払方法は変更できません。勘定科目、メモ、説明は引き続き編集できます。金額の訂正はクレジットメモまたは新しい請求書で行ってください。",
 	'invoices.modal.verdictsLoadError': "この請求書で実行できる操作を確認できなかったため、請求書の内容・ファイル・ワークフロー操作はロックされたままです。",
 	'invoices.modal.fullscreen': '全画面表示',
 	'invoices.modal.header': '請求書を編集 — {number}',

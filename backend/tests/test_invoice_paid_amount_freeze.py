@@ -398,6 +398,47 @@ async def test_approve_with_a_vendor_correction_is_refused_with_a_voided_payment
     assert (await _payee(realdb, inv_id))[0] == ours
 
 
+# --- the edit screens are told before they save (decisions §863) -------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paid", [True, False])
+async def test_the_detail_and_review_actions_state_the_payment_freeze(realdb, paid):
+    """`GET /{id}` carries `has_payment` (the mobile edit sheet's fact) and
+    `GET /review-actions` the `edit_amounts` / `edit_payee` verdicts (the web
+    modal's), each the very refusal the edit doors answer."""
+    inv_id = await _seed(realdb, paid=paid)
+    async with realdb.client(key="a", role="admin") as c:
+        detail = await c.get(f"/api/invoices/{inv_id}")
+        verdicts = await c.get(f"/api/invoices/{inv_id}/review-actions")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["has_payment"] is paid
+    assert verdicts.status_code == 200, verdicts.text
+    body = verdicts.json()
+    if paid:
+        assert body["edit_amounts"]["code"] == CODE
+        assert body["edit_payee"]["code"] == PAYEE
+    else:
+        assert body["edit_amounts"] is None
+        assert body["edit_payee"] is None
+    # The freeze leaves the rest open: an admin may still edit a recalled
+    # invoice's non-money fields.
+    assert body["edit_financials"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_list_does_not_ask_each_row_for_a_payment(realdb):
+    """`has_payment` is a detail-only read: a list row states `null` ("not
+    asked") rather than paying a query per row."""
+    await _seed(realdb, paid=True)
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.get("/api/invoices", params={"page_size": 100})
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    assert items
+    assert all(row["has_payment"] is None for row in items)
+
+
 # --- every writer of an existing invoice's money asks the helper -------------
 
 #: Every frozen column name, header and line (decisions §857). The walk below

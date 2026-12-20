@@ -43,6 +43,47 @@ async def invoice_has_payment(db: AsyncSession, invoice_id: uuid.UUID) -> bool:
     ).first() is not None
 
 
+def amounts_refusal() -> dict:
+    """The coded refusal for changing a paid invoice's money (decisions §857):
+    what :func:`refuse_money_edit_with_payments` answers, and the
+    ``edit_amounts`` verdict of ``GET /review-actions`` (§863)."""
+    return coded_refusal(
+        INVOICE_AMOUNTS_HAVE_PAYMENTS,
+        "This invoice has a payment on record, so its amounts and line items cannot be "
+        "changed: the payment states what was paid for it. Correct it with a credit memo "
+        "or a new invoice.",
+    )
+
+
+def payee_refusal() -> dict:
+    """The coded refusal for moving a paid invoice's payee (decisions §857):
+    what :func:`refuse_payee_change_with_payments` answers, and the
+    ``edit_payee`` verdict of ``GET /review-actions`` (§863)."""
+    return coded_refusal(
+        INVOICE_PAYEE_HAS_PAYMENTS,
+        "This invoice has a payment on record, so its vendor, remittance address and "
+        "payment method cannot be changed: the payment states who was paid. A different "
+        "payee needs a new invoice.",
+    )
+
+
+async def paid_edit_verdicts(db: AsyncSession, invoice: Invoice) -> dict:
+    """``{"edit_amounts", "edit_payee"}`` for ``GET /review-actions``: each
+    ``None``, or the coded refusal ``PATCH`` / ``PUT /line-items`` / an
+    approval's corrections answer a change to that part of an invoice with a
+    payment row (decisions §857, §863). One question, asked once, so the edit
+    screens grey the money, line figures, currency and payee before a save is
+    refused, and leave GL coding, notes and descriptions open. The currency
+    follows ``edit_amounts``: §849 refuses re-coding it on the same fact.
+
+    These say only whether the payment freeze holds; the role, entry window
+    and approval lock are the ``edit_financials`` verdict's, which a client
+    reads first."""
+    if not await invoice_has_payment(db, invoice.id):
+        return {"edit_amounts": None, "edit_payee": None}
+    return {"edit_amounts": amounts_refusal(), "edit_payee": payee_refusal()}
+
+
 #: The header money an invoice with a payment row keeps (decisions §857): the
 #: figures a payment was sent for. ``tax_rate`` is not money but it states how
 #: ``tax_amount`` was reached, so it freezes with it.
@@ -138,15 +179,7 @@ async def refuse_money_edit_with_payments(
         changed = _line_money(stored, invoice.currency) != _line_money(submitted, invoice.currency)
     if not changed or not await invoice_has_payment(db, invoice.id):
         return
-    raise HTTPException(
-        status_code=409,
-        detail=coded_refusal(
-            INVOICE_AMOUNTS_HAVE_PAYMENTS,
-            "This invoice has a payment on record, so its amounts and line items cannot be "
-            "changed: the payment states what was paid for it. Correct it with a credit memo "
-            "or a new invoice.",
-        ),
-    )
+    raise HTTPException(status_code=409, detail=amounts_refusal())
 
 
 #: Who an invoice with a payment row pays, frozen like its money (decisions
@@ -188,15 +221,7 @@ async def refuse_payee_change_with_payments(
     )
     if not moved or not await invoice_has_payment(db, invoice.id):
         return
-    raise HTTPException(
-        status_code=409,
-        detail=coded_refusal(
-            INVOICE_PAYEE_HAS_PAYMENTS,
-            "This invoice has a payment on record, so its vendor, remittance address and "
-            "payment method cannot be changed: the payment states who was paid. A different "
-            "payee needs a new invoice.",
-        ),
-    )
+    raise HTTPException(status_code=409, detail=payee_refusal())
 
 
 async def refuse_recode_with_payments(

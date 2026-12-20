@@ -1560,6 +1560,10 @@ corrections (409 `invoice_amounts_have_payments`,
 payee: the linked vendor, remittance address or payment method (409
 `invoice_payee_has_payments`, the same doors); extraction
 never reads it again (§853). Notes, descriptions and GL coding stay editable.
+The edit screens show the freeze before a save: `GET /review-actions` answers
+`edit_amounts` / `edit_payee` with those refusals and `GET /api/invoices/{id}`
+carries `has_payment`, so the web modal and the mobile edit sheet grey the
+frozen fields and leave the rest open (§863).
 A wrong amount is corrected with a credit memo or a new invoice, and a
 different payee is a new invoice.
 

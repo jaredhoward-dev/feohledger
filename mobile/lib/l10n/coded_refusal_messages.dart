@@ -16,7 +16,8 @@
 /// recording a payment made outside FeohLedger (the Pay tab's queue row and
 /// run, backend decisions §251), approving or executing a run (the Pay tab's
 /// run actions), a wrong code at the sign-in MFA step, recording a goods
-/// receipt (the procurement receipt form), and creating a user or granting a
+/// receipt (the procurement receipt form), saving the invoice edit sheet
+/// on an invoice with a payment row (backend decisions §863), and creating a user or granting a
 /// role (the admin user editor: no role chosen, and the second-factor gate,
 /// backend decisions §677, §678). Only those
 /// codes are mapped here; the web registry
@@ -263,6 +264,12 @@ const codedRefusalCodes = <String>{
   'segregation_implicated',
   'segregation_approver',
   'invoice_stale_approval',
+  // An invoice with a payment row keeps its currency, money and payee
+  // (`services/paid_invoice_freeze`, backend decisions §849, §857): the
+  // edit sheet's save refusals.
+  'invoice_currency_has_payments',
+  'invoice_amounts_have_payments',
+  'invoice_payee_has_payments',
   'invoice_not_recallable',
   'invoice_recall_in_erp',
   'invoice_recall_claimed',
@@ -403,6 +410,14 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
     // The invoice changed after this screen loaded it; nothing was approved.
     case 'invoice_stale_approval':
       return l.codedRefusalInvoiceStaleApproval;
+    // The paid-invoice freezes (backend decisions §849, §857): an edit to the
+    // currency, the money or the payee of an invoice with a payment row.
+    case 'invoice_currency_has_payments':
+      return l.codedRefusalInvoiceCurrencyHasPayments;
+    case 'invoice_amounts_have_payments':
+      return l.codedRefusalInvoiceAmountsHavePayments;
+    case 'invoice_payee_has_payments':
+      return l.codedRefusalInvoicePayeeHasPayments;
     // `services/review.recall_refusal` — recalling an approval (backend
     // decisions §374). `params.claim` names the rail; an unknown one keeps the
     // caller's generic failure.

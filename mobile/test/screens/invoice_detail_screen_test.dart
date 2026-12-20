@@ -58,6 +58,7 @@ Map<String, dynamic> _invoiceJson(
   List<Map<String, dynamic>>? warnings,
   Map<String, dynamic>? poMatch,
   bool? financiallyLocked,
+  bool hasPayment = false,
   String? erpDocumentId,
 }) => {
   'id': id,
@@ -81,6 +82,8 @@ Map<String, dynamic> _invoiceJson(
       financiallyLocked ??
       (_lockedStatuses.contains(status) ||
           (status == 'failed' && approvedBy != null)),
+  // `GET /{id}` states it (backend decisions §863); missing reads as frozen.
+  'has_payment': hasPayment,
   'created_at': '2026-01-01T12:00:00',
 };
 
@@ -959,6 +962,76 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('SENTINEL'), findsNothing);
+  });
+
+  testWidgets('a paid-invoice refusal is stated from its code, not the '
+      "server's English", (tester) async {
+    // Backend decisions §857, §863: a save the payment freeze refuses names
+    // the freeze in the reader's language. The `message` is a sentinel.
+    final client = _detailClient(
+      _invoiceJson('1', status: 'ready_for_review', glAccount: '6100'),
+      onPatch: (req) => http.Response(
+        jsonEncode({
+          'detail': {
+            'code': 'invoice_amounts_have_payments',
+            'message': 'SERVER ENGLISH SENTINEL',
+            'params': <String, dynamic>{},
+          },
+        }),
+        409,
+        headers: {'content-type': 'application/json'},
+      ),
+    );
+    ApiClient().debugConfigure(client: client);
+    await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
+
+    await tester.pumpWidget(_localized());
+    await _pumpUntil(tester, find.bySemanticsLabel('Edit invoice'));
+    await tester.tap(find.bySemanticsLabel('Edit invoice'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextFormField, '6100'), '6200');
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Save'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await _pumpUntil(tester, find.textContaining('payment on record'));
+
+    expect(
+      find.textContaining(
+        'Could not save changes: This invoice has a payment on record, so '
+        'its amounts and line items cannot be changed',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('SENTINEL'), findsNothing);
+  });
+
+  testWidgets('the edit sheet greys the vendor and amount of a paid invoice', (
+    tester,
+  ) async {
+    // `has_payment` on `GET /{id}` (backend decisions §863): the sheet opens
+    // with the payment freeze already shown, not learnt from the save's 409.
+    final client = _detailClient(
+      _invoiceJson('1', status: 'ready_for_review', hasPayment: true),
+    );
+    ApiClient().debugConfigure(client: client);
+    await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
+
+    await tester.pumpWidget(_localized());
+    await _pumpUntil(tester, find.bySemanticsLabel('Edit invoice'));
+    await tester.tap(find.bySemanticsLabel('Edit invoice'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('invoice-edit-paid-notice')),
+      findsOneWidget,
+    );
+    final vendor = tester.widget<TextField>(
+      find.descendant(
+        of: find.widgetWithText(TextFormField, 'Acme Corp'),
+        matching: find.byType(TextField),
+      ),
+    );
+    expect(vendor.readOnly, isTrue);
   });
 
   testWidgets('the edit sheet sends the amount as a string-Decimal', (

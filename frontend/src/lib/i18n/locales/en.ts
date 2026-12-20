@@ -5266,6 +5266,7 @@ export const en = {
 	'invoices.modal.file.upload': 'Upload File',
 	'invoices.modal.fileLoadError': 'Failed to load file. Try refreshing.',
 	'invoices.modal.financialsLocked.recall': "The amount, payee, invoice number, PO number, payment method and line items cannot be changed once the invoice is approved: they are what the approver signed off and what will be paid. To correct them, recall the approval: the invoice goes back to review.",
+	'invoices.modal.paidFrozen': "This invoice has a payment on record, so its amounts, line figures, currency, vendor and payment method cannot be changed. GL coding, notes and descriptions can still be edited. Correct an amount with a credit memo or a new invoice.",
 	'invoices.modal.verdictsLoadError': "Couldn't check which actions you can take on this invoice, so its details, file and workflow actions stay locked.",
 	'invoices.modal.fullscreen': 'Fullscreen',
 	'invoices.modal.header': 'Edit Invoice — {number}',

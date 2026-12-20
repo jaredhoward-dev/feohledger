@@ -536,6 +536,14 @@ export interface Invoice {
 	 * instead, which follows the status the modal moves the invoice to.
 	 */
 	financially_locked: boolean;
+	/**
+	 * Whether a payment row exists for the invoice, in any status — the fact
+	 * that freezes its money and payee (decisions §857). Stated by
+	 * `GET /api/invoices/{id}` only; `null` on list rows and write responses
+	 * ("not asked"). The invoice modal reads the same fact as the
+	 * `edit_amounts` / `edit_payee` verdicts (decisions §863).
+	 */
+	has_payment?: boolean | null;
 }
 
 /**

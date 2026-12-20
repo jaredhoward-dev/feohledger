@@ -726,6 +726,18 @@ class AppLocalizationsFr extends AppLocalizations {
       'Cette facture a été modifiée après son chargement. Rechargez-la et vérifiez la version actuelle avant de l’approuver.';
 
   @override
+  String get codedRefusalInvoiceCurrencyHasPayments =>
+      'Un paiement est enregistré pour cette facture, sa devise ne peut donc pas être modifiée : le paiement indique ce qui a été payé dans la devise actuelle de la facture.';
+
+  @override
+  String get codedRefusalInvoiceAmountsHavePayments =>
+      'Un paiement est enregistré pour cette facture, ses montants et ses lignes ne peuvent donc pas être modifiés : le paiement indique ce qui a été payé pour elle. Corrigez-la par un avoir ou une nouvelle facture.';
+
+  @override
+  String get codedRefusalInvoicePayeeHasPayments =>
+      'Un paiement est enregistré pour cette facture, son fournisseur, son adresse de règlement et son mode de paiement ne peuvent donc pas être modifiés : le paiement indique qui a été payé. Un autre bénéficiaire nécessite une nouvelle facture.';
+
+  @override
   String get codedRefusalApprovalLevelReuse =>
       'Vous avez déjà approuvé un niveau précédent de cette chaîne ; un autre approbateur est requis.';
 
@@ -1186,6 +1198,13 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get invoiceEditLockedHelper => 'Figé après approbation';
+
+  @override
+  String get invoiceEditPaidNotice =>
+      'Un paiement est enregistré pour cette facture : le fournisseur et le montant sont figés. Le compte général et la description restent modifiables.';
+
+  @override
+  String get invoiceEditPaidHelper => 'Figé : un paiement est enregistré';
 
   @override
   String invoiceEditDueDateHint(String value) {

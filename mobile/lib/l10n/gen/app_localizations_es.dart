@@ -722,6 +722,18 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esta factura se modificó después de que la cargara. Vuelva a cargarla y revise la versión actual antes de aprobarla.';
 
   @override
+  String get codedRefusalInvoiceCurrencyHasPayments =>
+      'Esta factura tiene un pago registrado, por lo que su moneda no se puede cambiar: el pago indica lo que se pagó en la moneda actual de la factura.';
+
+  @override
+  String get codedRefusalInvoiceAmountsHavePayments =>
+      'Esta factura tiene un pago registrado, por lo que sus importes y líneas no se pueden cambiar: el pago indica lo que se pagó por ella. Corríjala con una nota de crédito o una nueva factura.';
+
+  @override
+  String get codedRefusalInvoicePayeeHasPayments =>
+      'Esta factura tiene un pago registrado, por lo que su proveedor, dirección de remesa y método de pago no se pueden cambiar: el pago indica a quién se pagó. Un beneficiario distinto requiere una nueva factura.';
+
+  @override
   String get codedRefusalApprovalLevelReuse =>
       'Ya aprobó un nivel anterior de esta cadena; se requiere un aprobador distinto.';
 
@@ -1182,6 +1194,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get invoiceEditLockedHelper => 'Bloqueado tras la aprobación';
+
+  @override
+  String get invoiceEditPaidNotice =>
+      'Esta factura tiene un pago registrado, por lo que el proveedor y el importe están bloqueados. La cuenta contable y la descripción se pueden seguir cambiando.';
+
+  @override
+  String get invoiceEditPaidHelper => 'Bloqueado: hay un pago registrado';
 
   @override
   String invoiceEditDueDateHint(String value) {

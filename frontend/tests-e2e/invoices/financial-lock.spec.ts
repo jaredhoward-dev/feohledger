@@ -123,6 +123,48 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 		expect(tenantPsql(`SELECT ${moneySql('amount')} FROM invoices WHERE id='${id}'`).trim()).toBe('42.17');
 	});
 
+	test('a payment on record freezes the money and payee, and leaves GL coding and notes open', async ({
+		page
+	}) => {
+		// Decisions §857, §863: a payment row in any status (voided here, the
+		// recalled-after-void shape) freezes the figures and the payee even
+		// where the approval lock does not hold; the modal greys them from the
+		// `edit_amounts` / `edit_payee` verdicts instead of letting a save 409.
+		const number = `${PREFIX}-PAID-${Date.now()}`;
+		const res = await page.request.post(`${API_BASE}/api/invoices`, {
+			headers: await authedTenantHeaders(page),
+			data: { vendor: 'E2E Finlock Vendor', invoice_number: number, amount: '42.17', currency: 'USD' }
+		});
+		expect(res.status()).toBe(201);
+		const id = ((await res.json()) as { id: string }).id;
+		tenantPsql(
+			`INSERT INTO payments (id, invoice_id, amount, method, status, created_at, updated_at)
+			 VALUES (gen_random_uuid(), '${id}', 42.17, 'ach', 'voided', now(), now())`
+		);
+		const modal = await openWithVerdict(page, id, number);
+
+		await expect(modal.getByTestId('financials-locked')).toHaveCount(0);
+		await expect(modal.getByTestId('paid-frozen')).toHaveText(
+			'This invoice has a payment on record, so its amounts, line figures, currency, vendor and payment method cannot be changed. GL coding, notes and descriptions can still be edited. Correct an amount with a credit memo or a new invoice.'
+		);
+		for (const frozen of ['Amount', 'Vendor', 'Tax Rate', 'Subtotal', 'Payment Method']) {
+			await expect(field(modal, frozen), frozen).toBeDisabled();
+		}
+		await expect(field(modal, 'Invoice #')).toBeEnabled();
+		await expect(field(modal, 'Description')).toBeEnabled();
+		await expect(modal.getByRole('button', { name: '+ Add Line' })).toHaveCount(0);
+
+		await field(modal, 'Description').fill('Note on a paid invoice');
+		const patch = patchOf(page, id);
+		await modal.getByRole('button', { name: 'Save', exact: true }).click();
+		const body = (await patch.request).postDataJSON() as Record<string, unknown>;
+		for (const frozen of ['amount', 'vendor', 'tax_rate', 'subtotal', 'payment_method', 'currency']) {
+			expect(body, `the save must not carry ${frozen}`).not.toHaveProperty(frozen);
+		}
+		expect(body.description).toBe('Note on a paid invoice');
+		expect((await patch.response).status()).toBe(200);
+	});
+
 	test('past the recall (sent to the ERP), the lock states the freeze without promising a recall', async ({
 		page
 	}) => {
