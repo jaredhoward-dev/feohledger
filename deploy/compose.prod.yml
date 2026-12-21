@@ -43,7 +43,7 @@ services:
     # backend/docker-compose.yml, which is what CI starts — dev, CI and
     # production run one image, and backend/tests/test_container_supply_chain.py
     # fails if a bump moves one file without the other.
-    image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+    image: pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     # Local-database mode only: deploy/lib.sh activates `localdb` when the sops
     # env leaves FEOH_DATABASE_URL unset. With an external database (RDS) this
     # container never starts — no wasted RAM, no second database to confuse.
@@ -247,7 +247,7 @@ services:
     # and an anchor between the key and the ref would hide the postgres line
     # from it. It bumps both declarations together; tests/test_deploy_db_mode.py
     # fails if they ever differ.
-    image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+    image: pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     profiles: [tools]
     logging: *default-logging
     environment:
