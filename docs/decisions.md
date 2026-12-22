@@ -47878,9 +47878,13 @@ invoice and forgot it kept the person in the workspace.
    row from before the first tenant lock until after the tenant commit (its
    own through `guard_owner`, the others `FOR SHARE`, all at once by id), and
    every transfer, claim and removal of an owner takes that row. It is the
-   caller's own transaction, so it cannot wait on itself, and control before
-   tenant everywhere, because a cycle across two databases is a deadlock
-   neither server sees. The owner's roles are not held: losing one later is
+   caller's own transaction, so it cannot wait on itself, and that row comes
+   before any tenant row, because a cycle across two databases is a deadlock
+   neither server sees. Not every control-plane lock does: a leave or an
+   erasure ends a partner's client memberships and clears delegations after
+   the handover. No transaction found holds one of those rows while it waits
+   for a tenant's, and `docs/followups.md` has the change that would make the
+   order hold by construction. The owner's roles are not held: losing one later is
    what it is for any approver.
    *Nobody is written back.* Creating, editing or restoring a workflow, and
    creating or editing an experiment, refuse an approver the change ADDS who
