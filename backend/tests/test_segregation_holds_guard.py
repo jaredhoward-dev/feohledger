@@ -112,6 +112,7 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("audit_log", "entity_id"): (NOT_A_SET, "history"),
     ("data_subject_requests", "subject_id"): (NOT_A_SET, "the privacy request history"),
     ("data_subject_requests", "requested_by"): (NOT_A_SET, "the privacy request history"),
+    ("data_subject_requests", "extended_by"): (NOT_A_SET, "the privacy request history"),
     ("notifications", "recipient_user_id"): (NOT_A_SET, "deleted by the erasure"),
     ("notifications", "entity_id"): (NOT_A_SET, "the record a notification is about"),
     ("assistant_conversations", "user_id"): (NOT_A_SET, "whose conversation it is"),
