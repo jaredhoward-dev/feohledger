@@ -581,7 +581,8 @@ async def erase_my_account(
     for other_org_id, other_db_name in ended_databases:
         # A deferral recorded there for this request is answered too. Best
         # effort: the account is already erased, and a history row left
-        # reading "waiting" must not fail the response that says so.
+        # reading "waiting" must not fail the response that says so. One that
+        # fails is closed by `services/erasure_deferral_sweep` (decisions §869).
         try:
             await settle_deferred_erasures_in(
                 other_db_name, organization_id=other_org_id, subject_id=user_id, now=now

@@ -672,6 +672,7 @@ async def test_boot_refuses_unregistered_provider_with_webhook_enabled(monkeypat
     monkeypatch.setattr(settings, "extraction_reaper_enabled", False)
     monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
+    monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
 
     with pytest.raises(RuntimeError, match="no registered adapter"):
         async with lifespan(object()):  # pragma: no cover - never enters body
@@ -730,6 +731,7 @@ async def test_boot_allows_mock_provider_with_webhook_disabled(monkeypatch):
     monkeypatch.setattr(settings, "extraction_reaper_enabled", False)
     monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
+    monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
 
     async with lifespan(object()):
         pass
@@ -747,6 +749,7 @@ async def test_boot_allows_live_provider_with_webhook_enabled(monkeypatch):
     monkeypatch.setattr(settings, "extraction_reaper_enabled", False)
     monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
+    monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
 
     async with lifespan(object()):
         pass

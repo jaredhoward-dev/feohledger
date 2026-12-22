@@ -242,6 +242,7 @@ async def lifespan(app: FastAPI):
     from app.services.commerce_sync import run_commerce_sync_loop
     from app.services.contract_renewal import run_renewal_loop
     from app.services.discount_auto_trigger import run_discount_optimization_loop
+    from app.services.erasure_deferral_sweep import run_erasure_deferral_loop
     from app.services.erp_auto_send_sweep import run_auto_send_sweep_loop
     from app.services.erp_budget_retry_sweep import run_budget_retry_sweep_loop
     from app.services.erp_connection_health import run_connection_health_loop
@@ -448,6 +449,15 @@ async def lifespan(app: FastAPI):
     if settings.owner_claim_sweep_enabled:
         owner_claims_task = start_sweep(run_owner_claims_loop(), name="owner-claims")
 
+    # Answered erasure deferrals (decisions §869): closes, in a workspace whose
+    # database was down when a person's account deletion went through, the
+    # request that deletion answered. ON by default: our own databases only.
+    erasure_deferral_task: asyncio.Task | None = None
+    if settings.erasure_deferral_sweep_enabled:
+        erasure_deferral_task = start_sweep(
+            run_erasure_deferral_loop(), name="erasure-deferral-close"
+        )
+
     try:
         yield
     finally:
@@ -478,6 +488,7 @@ async def lifespan(app: FastAPI):
             merge_readback_task,
             audit_outbox_task,
             owner_claims_task,
+            erasure_deferral_task,
         ):
             if task is not None:
                 task.cancel()

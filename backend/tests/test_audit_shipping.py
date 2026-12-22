@@ -328,6 +328,7 @@ async def test_lifespan_does_not_start_shipper_when_disabled(monkeypatch):
     monkeypatch.setattr(main_mod.settings, "extraction_reaper_enabled", False)
     monkeypatch.setattr(main_mod.settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(main_mod.settings, "owner_claim_sweep_enabled", False)
+    monkeypatch.setattr(main_mod.settings, "erasure_deferral_sweep_enabled", False)
     monkeypatch.setattr(main_mod.settings, "audit_shipping_enabled", False)
 
     created_tasks: list[str] = []
@@ -829,6 +830,7 @@ async def test_lifespan_probes_every_configured_sink_and_boots_when_all_pass(mon
     monkeypatch.setattr(main_mod.settings, "extraction_reaper_enabled", False)
     monkeypatch.setattr(main_mod.settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(main_mod.settings, "owner_claim_sweep_enabled", False)
+    monkeypatch.setattr(main_mod.settings, "erasure_deferral_sweep_enabled", False)
 
     probes = [
         SimpleNamespace(provider_name="cloudwatch", test_connection=AsyncMock(return_value=True)),
@@ -860,6 +862,7 @@ async def test_lifespan_skips_the_probe_when_shipping_disabled(monkeypatch):
     monkeypatch.setattr(main_mod.settings, "extraction_reaper_enabled", False)
     monkeypatch.setattr(main_mod.settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(main_mod.settings, "owner_claim_sweep_enabled", False)
+    monkeypatch.setattr(main_mod.settings, "erasure_deferral_sweep_enabled", False)
 
     called = False
 

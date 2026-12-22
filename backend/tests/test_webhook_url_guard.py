@@ -233,6 +233,7 @@ async def test_boot_allows_safe_default_when_not_debug(monkeypatch):
     monkeypatch.setattr(settings, "extraction_reaper_enabled", False)
     monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
+    monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
 
     async with lifespan(object()):
         pass

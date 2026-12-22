@@ -688,6 +688,45 @@ async def settle_deferred_erasures(
     count on the erasure's own audit row; a closed request gets no row of
     its own, since the erasure's row is the event.
     """
+    return len(
+        await _close_deferred(
+            tenant_db, organization_id=organization_id, subject_id=subject_id, now=now
+        )
+    )
+
+
+async def settle_own_deferred_erasures(
+    tenant_db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    subject_id: uuid.UUID,
+    now: datetime,
+) -> list[uuid.UUID]:
+    """Close the ``deferred`` requests the person made THEMSELVES in this
+    workspace, because their account was erased from another one. Returns the
+    ids it closed; the caller commits.
+
+    A deferral this workspace's own admin asked for is left standing: it asks
+    for this workspace's records of the person, and an erasure run elsewhere
+    reaches none of them (decisions §733, §869). The admin's retry carries it
+    out, for an erased account too."""
+    return await _close_deferred(
+        tenant_db,
+        organization_id=organization_id,
+        subject_id=subject_id,
+        now=now,
+        requested_by=subject_id,
+    )
+
+
+async def _close_deferred(
+    tenant_db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    subject_id: uuid.UUID,
+    now: datetime,
+    requested_by: uuid.UUID | None = None,
+) -> list[uuid.UUID]:
     from sqlalchemy import update
 
     from app.models.data_subject_request import (
@@ -697,34 +736,38 @@ async def settle_deferred_erasures(
         DataSubjectRequest,
     )
 
+    stmt = update(DataSubjectRequest).where(
+        DataSubjectRequest.organization_id == organization_id,
+        DataSubjectRequest.request_type == REQUEST_ERASURE,
+        DataSubjectRequest.subject_type == SUBJECT_USER,
+        DataSubjectRequest.subject_id == subject_id,
+        DataSubjectRequest.status == STATUS_DEFERRED,
+    )
+    if requested_by is not None:
+        stmt = stmt.where(DataSubjectRequest.requested_by == requested_by)
     result = await tenant_db.execute(
-        update(DataSubjectRequest)
-        .where(
-            DataSubjectRequest.organization_id == organization_id,
-            DataSubjectRequest.request_type == REQUEST_ERASURE,
-            DataSubjectRequest.subject_type == SUBJECT_USER,
-            DataSubjectRequest.subject_id == subject_id,
-            DataSubjectRequest.status == STATUS_DEFERRED,
-        )
-        .values(status=STATUS_SUPERSEDED, completed_at=now)
+        stmt.values(status=STATUS_SUPERSEDED, completed_at=now)
+        .returning(DataSubjectRequest.id)
         .execution_options(synchronize_session=False)
     )
-    return result.rowcount or 0
+    return list(result.scalars().all())
 
 
 async def settle_deferred_erasures_in(db_name: str, **settle) -> int:
-    """:func:`settle_deferred_erasures` in the workspace whose database is
+    """:func:`settle_own_deferred_erasures` in the workspace whose database is
     ``db_name``, on a session of its own, committed. For a workspace other
-    than the one the erasure ran in (the person's own account deletion)."""
+    than the one the erasure ran in (the person's own account deletion).
+    Returns how many it closed. One that raises is closed later by
+    ``services/erasure_deferral_sweep`` (decisions §869)."""
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.database import get_tenant_engine
 
     factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
     async with factory() as session:
-        closed = await settle_deferred_erasures(session, **settle)
+        closed = await settle_own_deferred_erasures(session, **settle)
         await session.commit()
-        return closed
+        return len(closed)
 
 
 #: The ``reason`` a deferred erasure's audit row carries: the refusal code of

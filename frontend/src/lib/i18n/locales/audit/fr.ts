@@ -326,6 +326,7 @@ export const messages = {
 	'audit.action.privacy.dsar_export.unmasked_refused': "Export non masqué refusé",
 	'audit.action.privacy.erasure': "Données personnelles effacées",
 	'audit.action.privacy.erasure.deferred': "Effacement des données personnelles différé (dossiers ouverts)",
+	'audit.action.privacy.erasure.deferral_closed': "Effacement différé clôturé (compte déjà effacé)",
 	'audit.action.privacy.erasure.override': "Effacement différé forcé par un administrateur",
 	'audit.action.privacy.subprocessor_notice_sent': "Avis sur les sous-traitants envoyé",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Avis sur les sous-traitants remis manuellement",
