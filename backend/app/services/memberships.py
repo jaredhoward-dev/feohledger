@@ -87,7 +87,33 @@ def add_membership(
     return membership
 
 
-async def remove_membership(db: AsyncSession, user: User, membership: Membership) -> None:
+async def home_after_leaving(
+    db: AsyncSession, user: User, membership: Membership
+) -> uuid.UUID | None:
+    """The workspace :func:`remove_membership` re-homes ``user`` to when
+    ``membership`` goes: None when it is not the account's home, or is its
+    only membership."""
+    if user.organization_id != membership.organization_id:
+        return None
+    return (
+        await db.execute(
+            select(Membership.organization_id)
+            .where(Membership.user_id == user.id, Membership.id != membership.id)
+            # A workspace the person can still act in first; one that has
+            # ended their membership only when nothing else is left.
+            .order_by(Membership.is_active.desc(), Membership.created_at, Membership.id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def remove_membership(
+    db: AsyncSession,
+    user: User,
+    membership: Membership,
+    *,
+    new_home: uuid.UUID | None = None,
+) -> None:
     """End ``user``'s place in ONE workspace by deleting that membership (its
     grants cascade), leaving the account and every other membership as they
     are (#614 Phase 3, decisions §703). The caller has established that other
@@ -98,6 +124,9 @@ async def remove_membership(db: AsyncSession, user: User, membership: Membership
     Otherwise the home would name a workspace the person no longer belongs
     to, and deleting that workspace (``tenant_deletion``, which deletes the
     accounts homed there) would delete an account other workspaces still use.
+    ``new_home`` is that membership's workspace when the caller already chose
+    it (:func:`home_after_leaving`) and holds its row, which the re-homing's
+    foreign key locks (decisions §872).
     """
     from sqlalchemy import delete
 
@@ -124,16 +153,7 @@ async def remove_membership(db: AsyncSession, user: User, membership: Membership
     await db.execute(delete(UserRole).where(UserRole.membership_id == membership.id))
     await db.execute(delete(Membership).where(Membership.id == membership.id))
     if user.organization_id == left_org:
-        remaining = (
-            await db.execute(
-                select(Membership.organization_id)
-                .where(Membership.user_id == user.id, Membership.id != membership.id)
-                # A workspace the person can still act in first; one that has
-                # ended their membership only when nothing else is left.
-                .order_by(Membership.is_active.desc(), Membership.created_at, Membership.id)
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        remaining = new_home or await home_after_leaving(db, user, membership)
         if remaining is None:
             raise ValueError("remove_membership: the account has no other membership")
         user.organization_id = remaining

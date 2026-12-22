@@ -47,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.refusals import coded_refusal
 from app.models.membership import Membership
 from app.models.organization import Organization
+from app.services.workspace_locks import hold_workspaces
 from app.utils.emails import normalize_email
 
 #: Coded refusals (``frontend/src/lib/api/codedRefusals.ts`` maps them).
@@ -302,6 +303,7 @@ async def guard_owner(
     actor_user_id: uuid.UUID | None,
     ends_membership: bool,
     drops_admin: bool,
+    workspaces_held: bool = False,
 ) -> None:
     """Raise :class:`WorkspaceOwnerProtected` when this write would end the
     owner's membership (delete, deactivation, leave), or take the owner's
@@ -316,10 +318,18 @@ async def guard_owner(
 
     While a BACKED claim runs, its claimant and co-signers are protected the
     same way from anyone but themselves (:class:`ClaimPartyProtected`,
-    §709): the owner cannot remove the people whose evidence the claim is."""
+    §709): the owner cannot remove the people whose evidence the claim is.
+
+    A write that ends the membership locks here every workspace row it will
+    need, the partner's clients' included (``services/workspace_locks``,
+    decisions §872), unless the caller already holds them
+    (``workspaces_held``: a leave or an erasure, which needs others too)."""
     if not ends_membership and not drops_admin:
         return
-    await _lock_ownership(db, org_id)
+    if ends_membership and not workspaces_held:
+        await hold_workspaces(db, org_id, leaving=[target_user_id])
+    else:
+        await _lock_ownership(db, org_id)
     self_target = actor_user_id == target_user_id
     if await is_owner(db, org_id, target_user_id):
         if ends_membership:
@@ -345,14 +355,23 @@ async def is_claim_party(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID
 
 
 async def guard_owner_not_in(
-    db: AsyncSession, org_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
+    db: AsyncSession,
+    org_id: uuid.UUID,
+    user_ids: Iterable[uuid.UUID],
+    *,
+    ends_membership: bool = True,
 ) -> None:
     """Refuse a write that removes every one of ``user_ids`` when the owner is
-    among them (a batch, an IdP group change): the whole write is refused."""
+    among them (a batch, an IdP group change): the whole write is refused.
+    ``ends_membership`` as in :func:`guard_owner`; a group change only takes a
+    role."""
     ids = set(user_ids)
     if not ids:
         return
-    await _lock_ownership(db, org_id)
+    if ends_membership:
+        await hold_workspaces(db, org_id, leaving=ids)
+    else:
+        await _lock_ownership(db, org_id)
     owner = await owner_user_id(db, org_id)
     if owner is not None and owner in ids:
         raise WorkspaceOwnerProtected()

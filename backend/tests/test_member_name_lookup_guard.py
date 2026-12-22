@@ -97,6 +97,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     "app/api/scim.py": {
         "_account_is_shared": (1, LOCK, "the account row lock before SCIM counts memberships"),
         "_emails_for": (2, MEMBERS, "group members of the SCIM token's workspace"),
+        "_refuse_if_last_admin": (1, LOCK, "the account row lock before SCIM ends a membership"),
         "list_users": (1, MEMBERS, "the SCIM count of the token's workspace"),
     },
     "app/services/admin_independence.py": {

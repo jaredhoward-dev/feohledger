@@ -334,7 +334,7 @@ async def reconcile_members(db: AsyncSession, org: Organization, member_ids: set
     losing = await admins_losing_admin(db, org.id, member_ids, groups, role_map)
     # The workspace's owner keeps the admin role an IdP group gave them
     # (decisions §703, Owner model): raises WorkspaceOwnerProtected.
-    await workspace_owner.guard_owner_not_in(db, org.id, losing)
+    await workspace_owner.guard_owner_not_in(db, org.id, losing, ends_membership=False)
     await guard_admin_removal(db, org.id, removed_user_ids=losing)
     for user_id in member_ids:
         await reconcile_user_roles(db, org.id, user_id, groups, role_map)

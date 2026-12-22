@@ -557,6 +557,10 @@ workspace's owner and proceed:
   over. Another workspace's records are committed on its own database just
   before the erasure starts; if the erasure then fails, they stay with that
   owner, nothing of the person is erased, and asking again completes it.
+- **Lock order.** The account row, then every workspace row the request will
+  need in one statement by id (`services/workspace_locks`, decisions §872),
+  then the tenant's records. Two people deleting their accounts at once, each
+  with approvals in the other's workspace, wait for each other in turn.
 
 An admin's delete, and the override below, do not hand over: an admin can
 reassign the work.

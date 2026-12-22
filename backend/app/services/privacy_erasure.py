@@ -122,7 +122,12 @@ from app.models.vendor_change_request import VendorChangeRequest
 from app.models.vendor_user import VendorUser
 from app.models.webauthn_credential import WebAuthnCredential
 from app.services import invoice_objects
-from app.services.memberships import membership_count_any_state, membership_in, remove_membership
+from app.services.memberships import (
+    home_after_leaving,
+    membership_count_any_state,
+    membership_in,
+    remove_membership,
+)
 from app.services.privacy_documents import (
     DELETE,
     KIND_CHAT_ATTACHMENT,
@@ -134,6 +139,7 @@ from app.services.privacy_documents import (
 from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
+from app.services.workspace_locks import hold_workspaces
 from app.utils.emails import email_matches
 
 # Redaction tombstones. Distinct, recognisable, and PII-free. The id suffix
@@ -649,6 +655,7 @@ async def hand_over_or_refuse(
     actor_id: uuid.UUID | None,
     holds: dict[str, int],
     elsewhere: list[tuple[uuid.UUID, str, str, str, dict[str, int]]] | None = None,
+    held: frozenset[uuid.UUID],
 ) -> None:
     """Hand what waits on the person to each workspace's owner
     (``services/approval_handover``, decisions §868), or raise
@@ -665,12 +672,13 @@ async def hand_over_or_refuse(
     who can act on it, nothing of the person is erased, and asking again finds
     only what is left.
 
-    ``control_db`` already holds this workspace's row (``guard_owner``); the
-    others' are taken here, before anything is locked in a tenant."""
+    ``held`` is the workspace rows ``control_db`` holds
+    (``workspace_locks.hold_workspaces``, decisions §872), which keep each
+    owner in place until it commits. One that is not among them is refused,
+    not locked now: a later lock is out of order."""
     from app.services.approval_handover import (
         CannotHandOver,
         Handover,
-        hold_ownership,
         prepare,
         prepare_in,
     )
@@ -684,8 +692,8 @@ async def hand_over_or_refuse(
         holds and tenant_db is None
     ):
         raise refused
-    if elsewhere:
-        await hold_ownership(control_db, [there[0] for there in elsewhere])
+    if not held.issuperset({organization_id, *(there[0] for there in elsewhere)}):
+        raise refused
     others: list[Handover] = []
     try:
         for other_id, _name, _slug, db_name, _holds in elsewhere:
@@ -1127,6 +1135,7 @@ async def _erase_membership(
     result: ErasureResult,
     now: datetime,
     actor_id: uuid.UUID | None,
+    new_home: uuid.UUID | None,
 ) -> ErasureResult:
     """A WORKSPACE's erasure of a person whose account other workspaces also
     use (decisions §732): this workspace's membership and this
@@ -1224,7 +1233,7 @@ async def _erase_membership(
         control_db, partner_id=organization_id, user_ids=[subject_id], actor_id=actor_id
     )
 
-    await remove_membership(control_db, user, membership)
+    await remove_membership(control_db, user, membership, new_home=new_home)
     await _revoke_workspace_sessions(subject_id, organization_id, result)
 
     result.fields_redacted = 6 + dropped
@@ -1314,6 +1323,48 @@ async def erase_user(
         )
     shared = await membership_count_any_state(control_db, subject_id) > 1
 
+    # An account already erased has nothing of its own left to protect,
+    # whatever memberships other workspaces had ended: a workspace asking
+    # again takes the account branch below, whose legs reach that
+    # workspace's records and whose answer is the idempotent no-op.
+    #
+    # Erased means `users.erased_at` is set (`member_names.is_erased_member`,
+    # decisions §829), which only this erasure writes; never the address,
+    # which a write path could otherwise be talked into accepting.
+    from app.services.member_names import is_erased_member
+
+    tombstoned = is_erased_member(user)
+    membership_only = shared and not account_request and not tombstoned
+
+    # Every workspace row this erasure will need, at once and before anything
+    # is locked in a tenant (`services/workspace_locks`, decisions §872).
+    new_home: uuid.UUID | None = None
+    if membership_only:
+        new_home = await home_after_leaving(control_db, user, membership)
+        held = await hold_workspaces(
+            control_db,
+            organization_id,
+            leaving=[subject_id],
+            also=[new_home] if new_home else [],
+        )
+    else:
+        # The person's own request may hand approvals over in any workspace
+        # that still has a row for them. All of those, not only the ones that
+        # hold something now: that can change until the lock, and the rows
+        # cannot, because adding one takes the account lock above.
+        others = (
+            select(Membership.organization_id).where(
+                Membership.user_id == subject_id, Membership.organization_id != organization_id
+            )
+            if account_request
+            else None
+        )
+        held = await hold_workspaces(
+            control_db,
+            organization_id,
+            also=[] if others is None else (await control_db.execute(others)).scalars().all(),
+        )
+
     # Not the owner of THIS workspace: ownership is transferred first
     # (decisions §703, Owner model). Nor, by anyone else's act, the claimant
     # or a co-signer of its open backed ownership claim (decisions §709):
@@ -1330,6 +1381,7 @@ async def erase_user(
         actor_user_id=actor_id,
         ends_membership=True,
         drops_admin=True,
+        workspaces_held=True,
     )
     # Nor its last active admin: a workspace with none cannot recover on its
     # own (decisions §293). An account already tombstoned is not active, so a
@@ -1344,17 +1396,6 @@ async def erase_user(
         new_role_names=[],
     )
 
-    # An account already erased has nothing of its own left to protect,
-    # whatever memberships other workspaces had ended: a workspace asking
-    # again takes the account branch below, whose legs reach that
-    # workspace's records and whose answer is the idempotent no-op.
-    #
-    # Erased means `users.erased_at` is set (`member_names.is_erased_member`,
-    # decisions §829), which only this erasure writes; never the address,
-    # which a write path could otherwise be talked into accepting.
-    from app.services.member_names import is_erased_member
-
-    tombstoned = is_erased_member(user)
     to_hand_over: dict[str, int] = {}
     if override_open_records and not tombstoned:
         # An admin's audited override of a deferral (decisions §859): the
@@ -1375,7 +1416,7 @@ async def erase_user(
         # them goes to the owner instead (§868), below, once nothing else can
         # refuse.
         to_hand_over = await refuse_while_open_records_hold(control_db, organization_id, subject_id)
-    if shared and not account_request and not tombstoned:
+    if membership_only:
         await hand_over_or_refuse(
             tenant_db,
             control_db,
@@ -1383,6 +1424,7 @@ async def erase_user(
             subject_id=subject_id,
             actor_id=actor_id,
             holds=to_hand_over,
+            held=held,
         )
         return await _erase_membership(
             user=user,
@@ -1393,6 +1435,7 @@ async def erase_user(
             result=result,
             now=now,
             actor_id=actor_id,
+            new_home=new_home,
         )
 
     # From here on the ACCOUNT is erased.
@@ -1434,6 +1477,7 @@ async def erase_user(
         actor_id=actor_id,
         holds=to_hand_over,
         elsewhere=held_elsewhere,
+        held=held,
     )
 
     # An out-of-office another member of this workspace set naming this person
