@@ -33,6 +33,7 @@ from app.services.email_adapters.email_catalogue import (
 from app.services.email_text import free_text_for_email
 from app.services.erasure_deferral_notices import answer_due, email_erasure_extended
 from app.services.notification_templates import long_date, render_erasure_extended
+from app.services.post_commit import drain_post_commit
 from tests.test_erasure_extension import (  # noqa: F401
     REASON,
     _asked,
@@ -63,6 +64,15 @@ def outbox(monkeypatch):
     box = _Outbox()
     monkeypatch.setattr(email_adapters, "get_email_adapter", lambda: box)
     return box
+
+
+async def _asked_and_noticed(realdb, person, outbox):
+    """P asks; the admins' own notice of it (§866) is sent and set aside, so
+    what the outbox holds afterwards is what the extension sent."""
+    asked = await _asked(realdb, person)
+    await drain_post_commit()
+    outbox.sent.clear()
+    return asked
 
 
 async def _set_account(realdb, person, **values) -> None:
@@ -156,7 +166,7 @@ def test_the_longest_reason_is_sent_whole():
 async def test_the_person_is_emailed_after_the_commit_and_the_request_says_when(
     realdb, pat, session_redis, outbox, caplog
 ):
-    _token, row = await _asked(realdb, pat)
+    _token, row = await _asked_and_noticed(realdb, pat, outbox)
     await _set_account(realdb, pat, locale="de")
     due = _ceiling(row.created_at)
     seen = []
@@ -187,7 +197,7 @@ async def test_the_person_is_emailed_after_the_commit_and_the_request_says_when(
 
 @pytest.mark.asyncio
 async def test_a_workspace_s_own_request_emails_nobody(realdb, pat, session_redis, outbox):
-    _token, own = await _asked(realdb, pat)
+    _token, own = await _asked_and_noticed(realdb, pat, outbox)
     assert (await _admin_erase(realdb, pat["email"])).status_code == 409
     (theirs,) = [d for d in await _deferrals(realdb, pat["user_id"]) if d.id != own.id]
 
@@ -205,7 +215,7 @@ async def test_a_failed_email_leaves_the_extension_and_says_it_was_not_sent(
 ):
     import asyncio
 
-    _token, row = await _asked(realdb, pat)
+    _token, row = await _asked_and_noticed(realdb, pat, outbox)
     due = _ceiling(row.created_at)
 
     async def _fail():
@@ -230,7 +240,7 @@ async def test_a_failed_email_leaves_the_extension_and_says_it_was_not_sent(
 async def test_a_second_extension_is_emailed_again_and_judged_on_its_own(
     realdb, pat, session_redis, outbox
 ):
-    _token, row = await _asked(realdb, pat)
+    _token, row = await _asked_and_noticed(realdb, pat, outbox)
     first = answer_due(row.created_at)
     once, twice = first + timedelta(days=10), first + timedelta(days=20)
     assert (await _extend(realdb, row.id, once)).json()["extension_emailed_at"]
@@ -254,7 +264,7 @@ async def test_a_second_extension_is_emailed_again_and_judged_on_its_own(
 async def test_an_email_overtaken_by_another_extension_marks_nothing(
     realdb, pat, session_redis, outbox
 ):
-    _token, row = await _asked(realdb, pat)
+    _token, row = await _asked_and_noticed(realdb, pat, outbox)
     newer = datetime.now(UTC) + timedelta(minutes=1)
 
     async def _overtake():
@@ -277,7 +287,7 @@ async def test_an_email_overtaken_by_another_extension_marks_nothing(
 @pytest.mark.asyncio
 async def test_a_deactivated_person_is_still_emailed(realdb, pat, session_redis, outbox):
     """They cannot sign in to read their card: the email is all they get."""
-    _token, row = await _asked(realdb, pat)
+    _token, row = await _asked_and_noticed(realdb, pat, outbox)
     await _set_account(realdb, pat, is_active=False)
     r = await _extend(realdb, row.id, _ceiling(row.created_at))
     assert r.json()["extension_emailed_at"]
@@ -299,7 +309,7 @@ async def test_nobody_is_emailed_at_an_account_that_cannot_be_reached(
 ):
     """The erased case is an erasure landing after the extension committed:
     the route itself refuses one that was erased before."""
-    _token, row = await _asked(realdb, pat)
+    _token, row = await _asked_and_noticed(realdb, pat, outbox)
     due, at = _ceiling(row.created_at), datetime.now(UTC)
     async with realdb.sessionmaker("a")() as s:
         await s.execute(
