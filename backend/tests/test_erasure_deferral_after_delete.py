@@ -29,6 +29,7 @@ from tests.test_erasure_open_records import (  # noqa: F401
     _person,
     _set_status,
     pat,
+    session_redis,
 )
 from tests.test_erasure_override import _deferred, _delete_override, _override
 from tests.test_privacy_unmasked_step_up import admin_with_totp  # noqa: F401
@@ -109,7 +110,7 @@ async def _delete(realdb, uid: uuid.UUID, door: str) -> None:
 
 @pytest.mark.parametrize("door", ["delete", "bulk", "override"])
 async def test_a_delete_leaves_the_request_open_until_the_retry_erases_what_is_left(
-    realdb, person, admin_with_totp, door
+    realdb, person, admin_with_totp, session_redis, door
 ):
     uid = person["user_id"]
     invoice_id = await _invoice(realdb, uploaded_by_id=uid)

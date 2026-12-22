@@ -19,6 +19,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.models.workspace_closure import WorkspaceClosure
+
 REVISION = Path(__file__).resolve().parents[1] / "alembic/versions/0119_workspace_closures.py"
 
 
@@ -92,7 +94,11 @@ async def test_0119_creates_the_table_on_a_control_plane_at_the_previous_schema(
         assert unique == 1
         assert fks == 0
     finally:
-        await _run(engine, mig.upgrade)
+        # Back to the model's table, not this revision's: later revisions
+        # changed it (0142), and a closure test run after this one needs that.
+        async with engine.begin() as conn:
+            await conn.execute(text("DROP TABLE IF EXISTS workspace_closures"))
+            await conn.run_sync(WorkspaceClosure.__table__.create)
         await engine.dispose()
 
 
