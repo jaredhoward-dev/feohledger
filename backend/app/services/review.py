@@ -89,7 +89,7 @@ INVOICE_RECALL_IS_MIRROR = "invoice_recall_is_mirror"
 INVOICE_RECALL_NO_APPROVER = "invoice_recall_no_approver"
 _RECALL_NO_APPROVER_MESSAGES = {
     "recaller": (
-        "You are the only one left who can approve this invoice, and whoever recalls "
+        "This invoice can't be approved again without your approval, and whoever recalls "
         "an approval can't approve the invoice again. Ask someone else who can approve "
         "invoices to recall it."
     ),

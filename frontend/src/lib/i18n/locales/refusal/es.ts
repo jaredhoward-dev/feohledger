@@ -46,7 +46,7 @@ export const messages = {
 	'refusal.recallMirrorUnsigned': 'Esta factura se enrutó entre empresas del grupo y su factura espejo en la otra entidad copió los importes aprobados. Elimine la factura espejo (aún no está aprobada), retire después esta aprobación y vuelva a enrutar la factura cuando se apruebe de nuevo.',
 	'refusal.recallMirrorProgressed': 'Esta factura se enrutó entre empresas del grupo y su factura espejo en la otra entidad ya está aprobada o se está pagando allí. Corrija ambos lados con una nota de crédito en cada uno; esta aprobación no se puede retirar.',
 	'refusal.recallIsMirror': 'Esta factura es una factura espejo entre empresas del grupo: sus importes se copiaron de la factura de origen de la otra entidad. Elimine esta factura espejo y corrija la factura original; después vuelva a enrutarla.',
-	'refusal.recallNoApproverRecaller': "Usted es la única persona que aún puede aprobar esta factura, y quien retira una aprobación no puede volver a aprobarla. Pida a otra persona que pueda aprobar facturas que la retire.",
+	'refusal.recallNoApproverRecaller': "Esta factura no se puede volver a aprobar sin su aprobación, y quien retira una aprobación no puede volver a aprobarla. Pida a otra persona que pueda aprobar facturas que la retire.",
 	'refusal.recallNoApproverDeparted': "Esta factura necesita la aprobación de personas que ya no pueden aprobar en este espacio de trabajo, así que nadie podría volver a aprobarla. Devuelva a una de ellas el permiso de aprobación, o elimine la factura e introdúzcala de nuevo.",
 	'refusal.partnerCapabilityRequired':
 		"Este espacio de trabajo no tiene acceso de socio. Un administrador puede activarlo en Configuración de la organización → Acceso de socio.",

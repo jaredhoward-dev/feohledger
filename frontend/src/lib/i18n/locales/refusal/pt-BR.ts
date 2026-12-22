@@ -46,7 +46,7 @@ export const messages = {
 	'refusal.recallMirrorUnsigned': 'Esta fatura foi roteada entre empresas do grupo, e sua fatura espelho na outra entidade copiou os valores aprovados. Exclua a fatura espelho (ela ainda não foi aprovada), depois revogue esta aprovação e roteie a fatura novamente quando for reaprovada.',
 	'refusal.recallMirrorProgressed': 'Esta fatura foi roteada entre empresas do grupo, e sua fatura espelho na outra entidade já foi aprovada ou está sendo paga lá. Corrija os dois lados com uma nota de crédito em cada um; esta aprovação não pode ser revogada.',
 	'refusal.recallIsMirror': 'Esta fatura é uma fatura espelho entre empresas do grupo: seus valores foram copiados da fatura de origem da outra entidade. Exclua esta fatura espelho e corrija a fatura original; depois roteie-a novamente.',
-	'refusal.recallNoApproverRecaller': "Você é a única pessoa que ainda pode aprovar esta fatura, e quem revoga uma aprovação não pode aprovar a fatura de novo. Peça a outra pessoa que possa aprovar faturas para revogá-la.",
+	'refusal.recallNoApproverRecaller': "Esta fatura não pode ser aprovada de novo sem a sua aprovação, e quem revoga uma aprovação não pode aprovar a fatura de novo. Peça a outra pessoa que possa aprovar faturas para revogá-la.",
 	'refusal.recallNoApproverDeparted': "Esta fatura precisa da aprovação de pessoas que não podem mais aprovar neste espaço de trabalho, então ninguém poderia aprová-la de novo. Devolva a uma delas o acesso de aprovação, ou exclua a fatura e insira-a novamente.",
 	'refusal.partnerCapabilityRequired':
 		"Este espaço de trabalho não tem acesso de parceiro. Um administrador pode ativá-lo em Configurações da organização → Acesso de parceiro.",

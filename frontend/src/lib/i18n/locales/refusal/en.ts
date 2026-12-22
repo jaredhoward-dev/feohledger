@@ -43,7 +43,7 @@ export const enRefusal = {
 	'refusal.recallMirrorUnsigned': "This invoice has been routed inter-company, and its mirror under the other entity copied the approved figures. Delete the mirror (it hasn't been approved yet), then recall this approval, and route the invoice again once it is re-approved.",
 	'refusal.recallMirrorProgressed': "This invoice has been routed inter-company, and its mirror under the other entity has already been approved or is being paid there. Correct the pair with a credit memo on each side; this approval can't be recalled.",
 	'refusal.recallIsMirror': 'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.',
-	'refusal.recallNoApproverRecaller': "You are the only one left who can approve this invoice, and whoever recalls an approval can't approve the invoice again. Ask someone else who can approve invoices to recall it.",
+	'refusal.recallNoApproverRecaller': "This invoice can't be approved again without your approval, and whoever recalls an approval can't approve the invoice again. Ask someone else who can approve invoices to recall it.",
 	'refusal.recallNoApproverDeparted': "This invoice needs the approval of people who can no longer approve in this workspace, so nobody could approve it again. Give one of them approval access again, or delete the invoice and enter it again.",
 	'refusal.partnerCapabilityRequired':
 		"This workspace does not have partner access. An admin can turn it on in Organization settings → Partner access.",
