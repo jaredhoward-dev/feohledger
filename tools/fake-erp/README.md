@@ -65,7 +65,11 @@ surfaces:
   the deleted-record answer Merge's docs leave open; top-level `status`, `payments`,
   `applied_payments`, `applied_credit_notes`, `applied_vendor_credits`,
   `remote_was_deleted`, `modified_at`), `GET /purchase-orders` + `GET /accounts`
-  + `GET /contacts` (all cursor-paginated 2 + rest via `next` / `?cursor=`),
+  + `GET /contacts` (`MERGE_LIST_PAGE_ROWS`, 2, rows a page whatever
+  `page_size` asks: Merge's 100 scaled down, so every listing the adapter reads
+  spans several pages; `next` is an opaque `?cursor=`, null on the last page, and
+  a cursor the fake never issued is a 400, since Merge documents no answer for
+  one — decisions §871),
   `GET /accounts/{id}`, `GET /contacts/{id}`, `GET /account-details`
   (test_connection, `status: COMPLETE`), `GET /sync-status` (Merge's
   `SyncStatus` rows; `Invoice` always fresh as of now, since the fake's listing

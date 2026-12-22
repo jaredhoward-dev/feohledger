@@ -18,6 +18,7 @@ cryptography for the NetSuite OAuth 2.0 client-assertion signature check
 
 from __future__ import annotations
 
+import base64
 import calendar
 import copy
 import itertools
@@ -636,18 +637,34 @@ def _require_merge_auth(request: Request) -> None:
         raise ProviderError(401, MERGE_401)
 
 
-def _merge_paginate(items: list[dict], cursor: str | None, marker: str) -> dict:
-    """Cursor pagination: page 1 = first 2 results + next cursor; page 2 = the rest."""
+#: Rows `GET /accounts`, `/contacts` and `/purchase-orders` serve a page, whatever
+#: `page_size` asks: Merge's 100 scaled down to the fixtures, so every listing
+#: the adapter reads here spans several pages.
+MERGE_LIST_PAGE_ROWS = 2
+
+
+def _merge_cursor(start: int) -> str:
+    """An opaque cursor, as Merge's is: the adapter may only send it back."""
+    return base64.urlsafe_b64encode(f"p={start}".encode()).decode()
+
+
+def _merge_cursor_start(cursor: str | None) -> int:
+    """Where a cursor this fake issued starts. Any other is a 400 (what Merge
+    answers is undocumented), never an empty page that would end a walk."""
     if cursor is None:
-        page = items[:2]
-        next_cursor = marker if len(items) > 2 else None
-    elif cursor == marker:
-        page = items[2:]
-        next_cursor = None
-    else:
-        page = []
-        next_cursor = None
-    return {"next": next_cursor, "previous": None, "results": copy.deepcopy(page)}
+        return 0
+    try:
+        key, _, start = base64.urlsafe_b64decode(cursor.encode()).decode().partition("=")
+        if key == "p" and start.isdigit():
+            return int(start)
+    except ValueError:
+        pass
+    raise ProviderError(400, {"detail": "Invalid cursor"})
+
+
+def _merge_paginate(items: list[dict], cursor: str | None) -> dict:
+    """One page of `MERGE_LIST_PAGE_ROWS` rows and the next page's cursor."""
+    return _merge_page(items, MERGE_LIST_PAGE_ROWS, cursor)
 
 
 @merge.get("/account-details")
@@ -833,11 +850,11 @@ def _merge_page(rows: list[dict], page_size: int | None, cursor: str | None) -> 
     if page_size is None:
         return {"next": None, "previous": None, "results": _merge_jsonable(rows)}
     size = max(1, min(page_size, 100))
-    start = int(cursor) if cursor and cursor.isdigit() else 0
+    start = _merge_cursor_start(cursor)
     page = rows[start : start + size]
     more = start + size < len(rows)
     return {
-        "next": str(start + size) if more else None,
+        "next": _merge_cursor(start + size) if more else None,
         "previous": None,
         "results": _merge_jsonable(page),
     }
@@ -956,13 +973,13 @@ async def merge_get_contact(request: Request, contact_id: str) -> dict:
 @merge.get("/purchase-orders")
 async def merge_list_pos(request: Request, cursor: str | None = None) -> dict:
     _require_merge_auth(request)
-    return _merge_paginate(MERGE_PO_FIXTURES, cursor, "po-cursor-page-2")
+    return _merge_paginate(MERGE_PO_FIXTURES, cursor)
 
 
 @merge.get("/accounts")
 async def merge_list_accounts(request: Request, cursor: str | None = None) -> dict:
     _require_merge_auth(request)
-    return _merge_paginate(MERGE_ACCOUNT_FIXTURES, cursor, "account-cursor-page-2")
+    return _merge_paginate(MERGE_ACCOUNT_FIXTURES, cursor)
 
 
 @merge.get("/contacts")
@@ -983,7 +1000,7 @@ async def merge_list_contacts(
         want = is_supplier.strip().lower() == "true"
         contacts = [c for c in contacts if c["is_supplier"] is want]
     expanded = set((expand or "").split(","))
-    body = _merge_paginate(contacts, cursor, "contact-cursor-page-2")
+    body = _merge_paginate(contacts, cursor)
     for rec in body["results"]:
         for rel in ("addresses", "phone_numbers"):
             if rel not in expanded:

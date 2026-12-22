@@ -2637,7 +2637,9 @@ Expenses" after the account turned out to be top-level. Without
 `reports_parent`, an absent parent leaves ours alone. Merge.dev's
 `parent_account` is the parent's Merge id (a uuid), so it is passed as
 `parent_erp_account_id` and resolved to the parent's code within the pull — never
-stored as a code. Merge does not set `reports_parent`: a null `parent_account`
+stored as a code. A streamed page cannot name a parent on another page, so the
+sync fills those in from the whole walk (`gl_account_sync.with_parent_codes`,
+decisions §871). Merge does not set `reports_parent`: a null `parent_account`
 can mean "not reported" on the ERP behind it.
 
 A code longer than `GL_CODE_MAX_LENGTH` is refused by the sync
@@ -2810,8 +2812,9 @@ still linked in that company. Detail: [vendor-management.md](vendor-management.m
 
 **Merge.dev suppliers are Contacts.** Merge's Accounting API has no `/vendors`
 path and no Vendor model; the adapter lists `GET /contacts`
-with `expand=addresses,phone_numbers`, following `next` cursors, and any failed
-page raises `ErpListingIncomplete` (the sync answers 502 and changes nothing).
+with `expand=addresses,phone_numbers`, following `next` cursors
+(§ Merge.dev: idempotency, refusals, region and webhook → Listings), and any
+failed page raises `ErpListingIncomplete` (the sync answers 502).
 It maps `name`, `email_address`, `tax_number`, the first `phone_numbers[].number`
 and the first address's `street_1` / `street_2` / `city` / `state` / `zip_code` /
 `country`. A Contact carries **no payment term**, so `payment_terms` is always
@@ -3812,6 +3815,29 @@ write-error guides (read 2026-11-13). Reasoning: `docs/decisions.md` §399.
 - **Connection test.** `GET /account-details` must answer 200 **and** a linked
   account `status` other than `INCOMPLETE` / `RELINK_NEEDED`: Merge answers 200
   for a link that can no longer write.
+- **Listings** (decisions §871). `list_vendor_page` / `list_gl_account_page`
+  read one 100-row page a call (Merge's `page_size` maximum) for the streamed
+  chart and vendor syncs; the cursor is Merge's opaque `next`, and a null `next`
+  ends the walk. So a company past `SYNC_LISTING_MAX_ROWS` syncs, up to
+  `SYNC_STREAM_MAX_PAGES` pages (100,000 records). The cursor is only ever a
+  query parameter on the configured regional base, never a URL to follow. The
+  one-shot listings (chart, vendors, POs, and the invoice and payment change
+  feed) keep their bound and read through the same page reader, which raises
+  `ErpListingIncomplete` `fetch_failed`, never an empty last page, for a non-200,
+  a network error, an unparseable body, a body with no `results` list, a row
+  that is not an object, a `next` that is not a printable string of at most
+  2,048 characters or is the cursor just sent, and an empty page that names a
+  next one. A page of customers only has no vendor and still carries the walk on.
+  Merge allows 100 requests a minute per linked account on Launch, 400 on
+  Professional and 600 on Enterprise; a walk that runs over is answered 429 and
+  fails as above, with the pages already applied kept. Merge does not document
+  the row order, a cursor's lifetime or a `Retry-After`. It leaves records
+  deleted in the ERP out unless `include_deleted_data` is asked, which the chart
+  and vendor listings do not. Sources, read 2026-12-22:
+  [Pagination](https://docs.merge.dev/basics/pagination/),
+  [Rate limits](https://docs.merge.dev/basics/rate-limits/),
+  [OpenAPI](https://docs.merge.dev/openapi/accounting.json),
+  [Deleted data](https://help.merge.dev/en/articles/5392795-deleted-data-detection).
 - **Region.** A linked account lives on one Merge stack and its token is
   refused by the others. `settings.erp.region` (`US`, the default and what a
   block without it means, `EU` or `APAC`) picks `api.merge.dev`,

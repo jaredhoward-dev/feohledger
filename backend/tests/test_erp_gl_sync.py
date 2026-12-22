@@ -845,10 +845,14 @@ def test_merge_dev_list_gl_accounts_past_the_sync_bound_raises():
     from app.services.erp_adapters.merge_dev import MergeDevAdapter
 
     adapter = MergeDevAdapter({"api_key": "k", "account_token": "tok"})
-    page = {"results": [{"id": "m-a", "name": "A", "account_number": "1"}], "next": "more"}
+    row = {"id": "m-a", "name": "A", "account_number": "1"}
+    pages = [
+        _mock_response(200, {"results": [row], "next": f"more-{n}"})
+        for n in range(SYNC_LISTING_MAX_ROWS // 100 + 1)
+    ]
     with patch("httpx.AsyncClient") as cm:
         client = cm.return_value.__aenter__.return_value
-        client.get = AsyncMock(return_value=_mock_response(200, page))
+        client.get = AsyncMock(side_effect=pages)
         with pytest.raises(ErpListingIncomplete) as exc:
             _run(adapter.list_gl_accounts())
     assert exc.value.gap is ListingGap.truncated
