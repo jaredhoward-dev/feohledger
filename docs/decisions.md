@@ -48043,3 +48043,266 @@ Two existing past-the-bound tests (`test_erp_gl_sync.py`, `test_merge_dev_adapte
 Docs: `backend/docs/erp-integration.md` (§ Merge.dev → Listings, § Parents, Merge.dev suppliers) and `tools/fake-erp/README.md`.
 
 **Not verified:** nothing has run against a Merge linked account. Merge does not document the row order, how long a cursor stays valid, what a refused cursor answers, or whether a 429 carries `Retry-After`. A walk past 100 pages can pass Launch's 100 requests a minute; it then fails `fetch_failed` with the pages already applied kept, and the next run starts from the first page.
+
+## 872. A leave, an erasure or a removal locks every workspace row it needs at once, by id, before any tenant row (closes the §868 follow-up (c))
+
+**Problem.** A person's own account deletion locked its own workspace's
+`organizations` row first and the others that hold their approvals after it.
+Two people deleting at once, each with approvals in the other's workspace,
+waited on each other: Postgres aborted one, which answered 500. And a leave or
+a workspace's erasure locked a partner's client workspaces, the delegations and
+(through the foreign key) the account's new home after the approvals it hands
+over were locked in the tenant (§868 item 7). A cycle through two databases is
+a deadlock neither server detects.
+
+**Decision.**
+1. **One statement.** `services/workspace_locks.hold_workspaces` locks every
+   row in one `SELECT ... ORDER BY id`, then the delegation locks of the
+   workspaces whose memberships end, in the same order. It runs right after
+   the account row's lock and before the first tenant lock.
+2. **Which rows.** The workspace itself; every client the person accepted the
+   partner's invitation into and still has a membership row in; the workspace a
+   shared account is re-homed to, chosen before the lock and passed to
+   `remove_membership`; and, on the person's own deletion, every workspace with
+   a membership row for them.
+3. **The set cannot grow, so nothing is retried.** It is read under the
+   account's lock from rows that are only added under that lock (an
+   acceptance, a provisioning). It is wider than what is needed at that moment
+   on purpose: a client can reactivate an ended membership, and a workspace
+   that holds nothing can come to hold something, without the account's lock.
+   A handover that meets a workspace outside the set is refused like any other
+   it cannot make, never locked late or skipped.
+4. **One mode, the strongest needed later.** `FOR UPDATE` when a client is in
+   the set (`end_memberships` and every settings writer take that), otherwise
+   `FOR NO KEY UPDATE`, the owner and last-admin guards' own. Raising a lock
+   already held is itself a deadlock. The `FOR SHARE` a handover took on the
+   other workspaces (§868) is replaced by this.
+5. **The other removals too.** Taking the rows by id only here would have
+   deadlocked with an admin's delete or deactivation, a bulk delete or a SCIM
+   deprovision in the same partner, which took their own workspace and then the
+   clients. All of them ask `workspace_owner.guard_owner` or
+   `guard_owner_not_in` first, so those take the whole set when a membership
+   ends. A SCIM `DELETE` now locks the account row first, as `PUT` and `PATCH`
+   did.
+
+**Rejected.**
+- *Only the workspaces that hold something now, re-read after the lock, and a
+  bounded retry.* It needs a refusal nobody can act on for when it keeps
+  changing, and still misses a change after the last read.
+- *Each row in its own mode, one statement a row.* It would block less, but
+  the order would rest on a loop instead of on the statement.
+- *A retry on the deadlock error.* It hides the order, and does nothing for a
+  cycle through two databases.
+
+**Cost.** While such a request runs, a settings change in any of those
+workspaces waits, and with a client in the set so does an insert that
+references one. An erasure holds them through its object deletes. A person's
+own deletion now does so in a workspace that ended them and holds nothing.
+
+**Where it is pinned.** `backend/tests/test_workspace_lock_order.py`: two
+deletions each with approvals in the other's workspace both finish; a leave and
+a workspace's erasure, with and without a partner, hold every row and the
+delegation locks when the first tenant lock is asked for, and every later
+`organizations` lock names a row already held; an ended client membership
+counts; a workspace outside the set is refused with nothing moved; the owner
+guards take the clients when a membership ends and only their own row when a
+role does.
+
+Docs: `backend/docs/privacy.md`, `backend/docs/services-map.md`.
+
+**Not verified.** An admin's delete of a shared account still takes the new
+home's row late, through the foreign key; it holds no tenant lock then.
+
+## 873. Steps put in force must name people who are here, and a recall nobody could approve again is refused (closes two §868 follow-ups (c); follows §374, §606)
+
+**Problem.** Two ways an invoice still came to wait for someone who had left.
+1. Only active workflows hold a leave or move to the owner (§868), and only
+   edits checked the approvers they ADD. A workflow switched off while an
+   approver left, or one imported from another workspace, kept the name, and
+   switching it on routed new invoices to an account that cannot act.
+2. Seats on an approved invoice are neither counted nor handed over when their
+   holder leaves (§868). A recall (§374) puts the invoice back before them, and
+   bars the recaller. With two named approvers, one gone and the other
+   recalling, it waited for nobody.
+
+**Decision.**
+1. **Two doors put stored steps in force, and both check every approver those
+   steps name**, with the existing 409 `workflow_approver_not_member`:
+   `PATCH /api/workflows/{id}` taking `is_active` from off to on, and `POST
+   /api/experiments/{id}/start` (both arms: new invoices freeze one). Steps
+   sent in the same PATCH are the ones checked. Switching on also checks the
+   arms of an experiment already running on the workflow, and names it in
+   `params.experiment`, because the place to put that right is the experiment.
+   The other doors were read and put nothing stored in force: create,
+   from-template and import store the workflow off; no door makes a stored
+   workflow the default; a restore on an active workflow checks what it adds
+   (§868), and on an inactive one is asked at the switch; the lazily created
+   default names nobody; concluding an experiment does not apply its winner;
+   the adaptive apply changes a threshold.
+   Only the change from off to on asks. Renaming, editing, re-sending
+   `is_active: true` and switching off work on a workflow that names someone
+   gone, so it can be mended.
+   The accounts are locked before the row (`naming_approvers`, §868), so what
+   the stored steps name is read first, unlocked. Steps another admin saves in
+   between can then name someone not held, who reads as gone: refused, and
+   asking again answers.
+2. **The recall is refused, 409 `invoice_recall_no_approver`, when someone the
+   frozen steps name can no longer approve in the workspace and without them
+   the invoice could not be approved again.** It is the last of
+   `review.recall_refusal`'s checks, so `GET /review-actions` serves it and
+   the web and phone state it before anyone presses the button.
+   `params.reason` says what to do: `recaller` (it could be approved had
+   someone else recalled it, so ask them to) or `departed` (it could not,
+   whoever asks: give one of them approval access again, or delete the invoice
+   and enter it again).
+   Who could sign is the approve door's own answer
+   (`workflow_approvers.nobody_left_to_approve`): members holding
+   `invoice.approve` today, their active delegates, less everyone segregation
+   of duties refuses, the recaller included. For a chain it is
+   `approval_chain.segregation_conflicts` over the levels the invoice routes
+   to, those who cannot approve counted among the refused. One level that
+   cannot clear strands the invoice, so one is enough: an `all` level with one
+   seat empty refuses, unless an escalation target can stand in (§606).
+   A step or level that names nobody refuses nothing.
+3. **With nobody gone, nothing changes.** A sole named approver may still
+   recall, and a chain only segregation strands still opens an
+   `approval_chain_conflict` (§606).
+4. **The recall holds the people it counted on.** The door locks the accounts
+   the steps name before the invoice, the order a leave takes them in, and
+   commits before it lets go. A leave would otherwise pass between the check
+   and the commit, since it counts no seat on an approved invoice.
+
+**Why refuse, and not hand the empty seats to the owner.** Refusing is the
+smaller change and the one that cannot widen who may approve. A handover would
+still need the refusal for every case §868 refuses: no owner, the owner already
+named, having signed or shaped the invoice, a CFO's seat, the maximum amount.
+The hardest is the owner recalling. The recall bars them from the invoice they
+reopened, so their seat would be useless, and without that bar it would be a
+seat they gave themselves. Beyond that, a recall is one person's act on one
+invoice. Letting it rewrite the frozen approvers would make "recall it" a way
+to choose who signs next, where §868 moves seats only because their holder is
+going. It would also need the workspace's ownership held before the invoice.
+Nothing moves here, so no audit row, snapshot or segregation set changes.
+
+**The page judges against every member.** The workflow page loads the whole member list (`adminStore.fetchAllUsers`, 100 a page) and shows it only once complete. With the first 20 alone, an active approver further down read as "Not in the member list" beside a remove button.
+
+**Rejected.**
+- *Checking an import when it is stored.* It often comes from another
+  workspace, for its approvers to be chosen here.
+- *Dropping the names that are gone at activation.* A list left empty is open
+  to every approver.
+- *Refusing every recall that leaves nobody to sign.* That would change §374
+  and §606 for workspaces where nobody has left.
+- *Judging the CFO and maximum-amount gates on the recall.* They read figures
+  the recall exists to change (§680).
+
+**The web.** The refused switch-on offers "Show the step", which opens the
+first step naming someone who is not an active member. The approver pickers
+(a step's list, a chain level, its escalation, a parallel branch) list active
+members only, so a name left behind could be neither seen nor removed, and the
+refusal could not have been acted on: `ApproversNotActive` shows it with a
+remove button.
+
+**Where it is pinned.** `backend/tests/test_approval_handover.py`: switching on
+with someone gone, alone and with new steps; nothing switched off by a refused
+one; an active workflow that names someone gone renamed, edited, re-sent and
+switched off; an import stored, refused and mended; an experiment's start; an
+experiment running on the workflow; a switch-on that waits for a leaver.
+`backend/tests/test_invoice_recall_approval.py`: one of two gone, the other
+recalling, all gone, a member who may no longer approve, a level that cannot
+clear and ones that still can, the owner recalling, a delegate standing in,
+nobody gone, a recall that waits for a leaver, and the verdict matching the
+door. `frontend/src/lib/api/codedRefusals.test.ts`,
+`frontend/src/lib/utils/workflowSteps.test.ts`,
+`frontend/tests-e2e/workflows/lifecycle.spec.ts`,
+`mobile/test/l10n/coded_refusal_messages_test.dart`.
+
+Docs: `backend/docs/workflow-design.md`, `backend/docs/adaptive-workflows.md`,
+`backend/docs/workflow-snapshots.md`, `backend/docs/services-map.md`,
+`backend/docs/api-surface.md`, `backend/docs/api-reference.md`,
+`frontend/docs/routes-api-map.md`.
+
+**Not verified.** The browser test has not been run locally. The five
+translations have had no native reader. One person named on two levels of a
+chain, whose co-approver left, is not caught: each level alone looks clearable,
+though one person signs only one (`approval_level_reuse`).
+
+## 874. A person is emailed when the time to answer their own erasure is extended, and the request says whether it was sent (closes the §867 follow-up (c))
+
+**Problem.** An admin could record an Art. 12(3) extension on a deferred erasure (§867), and the product told the person nothing: their card showed it only if they asked again, and someone deactivated with no other workspace could not sign in to see it. Art. 12(3) has them told of the extension, and why, within one month of receipt. The form left that to the admin.
+
+**Decision.**
+
+1. **Who and what.** Extending the person's OWN request emails their account's address, in the account's locale (six): which workspace, with its address beside its name, the day they asked, the new date, the admin's reason, and the profile card's rights text word for word (a test compares the two). A workspace's own request emails nobody, as its form says.
+2. **After the commit, and awaited.** `erasure_deferral_notices.email_erasure_extended` runs once the extension and its audit row have committed, on sessions of its own, none open during the send. The route waits for it, 20 seconds at most, because the admin has to learn in the same step whether telling the person is still theirs to do. It goes through the one email adapter, so `console` works locally as for any mail.
+3. **What is recorded.** `data_subject_requests.extension_emailed_at` (tenant migration `0189_dsr_extension_emailed`): when the mail service accepted the email. NULL is "not known to be sent" and covers an adapter error, a timeout, no address, a process that died in between and a stamp that failed after a send. All of them ask the admin to tell the person, who at worst hears twice. The wording is "not confirmed as sent", which is true of every one of those. It is a time only, so the DSAR export is unchanged.
+4. **A second extension is told anew.** Recording one clears the stamp in the same transaction. The stamp is written only while the extension it was sent for is still in force (`extended_at` matches), so a slow first email cannot mark the second date as told. Every extension must move the date later within the three-month ceiling, which bounds how many emails one request can cause.
+5. **Accounts.** A deactivated account is emailed: it is the one that cannot read its card. One erased since, on the reserved erasure address, or with no usable address is not.
+6. **The reason is now mail.** It keeps §867's 10 to 500 characters. In the mail `email_text.free_text_for_email` puts it on one line without control characters or markup brackets and defangs links and domains; the HTML escapes it. It is not `name_for_email`, which drops links whole and turns the Japanese full stop into a dot: the person is owed the words. The stored reason and the card are unchanged. Neither the reason nor the address is logged (a failure logs the request id and the exception class; the local `console` adapter prints the mail, as it does every mail, and is refused in a deployed environment), and the audit row still has no reason.
+7. **What the admin sees.** The form says the reason is emailed as written and what happens if it cannot be sent. The toast and the row say "Emailed ... on {date}" or "not confirmed as sent. Tell them yourself, with the reason, by {date}", six locales, from the server's field alone.
+
+**Names in mail take their brackets off first too.** `name_for_email` removed them last, so a bracket inside a word could hide a link from the filters before it. It now removes them first, like `free_text_for_email`.
+
+**Rejected.**
+- *Queuing it with `enqueue_post_commit`.* The response would leave before the outcome is known: the page would have to show a third state, "being sent", or claim one of the other two. The guarantee it gives (never before the commit, never on a rollback) is had by calling after the commit.
+- *A status column (sent / failed / pending).* `pending` left by a dead process needs a sweep to resolve; a NULL that means "tell them yourself" is right in every case.
+- *An automatic retry or a "send again" button.* The admin can tell them directly, and the deadline is days, not minutes.
+- *A notification event with a preference.* The notice is owed, so nobody may switch it off, and an in-app row does not reach someone who cannot sign in.
+- *Refusing a reason that contains a link.* A date or a file name reads as a domain; defanging costs the reader nothing.
+
+**Where it is pinned.** `backend/tests/test_erasure_extension_email.py`: each locale's text and its own translation; the rights equal to the card's; escaping, defanged links, no typed line break; Japanese text untouched; the longest reason whole; sent after the commit with the extension visible to another session; the stamp the same in the response and the history; nothing logged or audited; nothing sent for a workspace's request; a refused and a hanging send leaving the extension and no stamp; a second extension, and one that overtakes an email in flight; deactivated, erased and unusable accounts. `backend/tests/test_migration_0189_dsr_extension_emailed.py`. `frontend/src/lib/types/privacy.test.ts` (`extensionToldKey`, the texts in six locales). `frontend/tests-e2e/admin/privacy.spec.ts`: both row states and toasts.
+
+Docs: `backend/docs/privacy.md` § Deferred while open records still name the person and § `GET /api/privacy/requests`; `backend/docs/notifications.md`; `backend/docs/api-surface.md`; `backend/docs/database.md`.
+
+**Not verified.** The Playwright cases were written, not run. No email went through SES or SMTP. A bounce is not detected. No native speaker or counsel has read the wording.
+
+## 875. The row another workspace is owed when a former member deletes their account is queued with the deletion and written after it commits (#614; completes §733, §763; uses the §703 outbox)
+
+**Problem.** A person's own account deletion tells each other workspace that had ended their membership with one `auth.account.erased` row in its trail (§733). The row was dispatched best effort after the deletion committed, so a tenant database that was down, or a process that died between the commit and the loop, lost it for good. `member_names.former_member_addresses` reads it to stop showing an erased former member's old address (§763), so a workspace that had once removed the person, taken them back and then ended them kept naming them.
+
+**Decision.**
+
+1. **Queued in the deletion's transaction, delivered after it.** `audit_outbox.enqueue` adds the row to the control-plane `audit_outbox` in the transaction that erases the account; `audit_outbox.deliver_now` writes it into the trail once that has committed. What it cannot write stays queued for the `audit-outbox` sweep, with the alertable `audit_outbox_enqueued` ERROR. The answer to the person does not change. No migration.
+2. **Not `write_or_enqueue`.** That writes to the tenant first and queues only on failure, before the caller commits. Right for a partner offboarding, wrong here: an erasure that then rolled back would leave an append-only row in another workspace saying the account was erased.
+3. **Exactly one row.** The outbox id is derived from the action, the workspace and the account (`row_id_for`), because an account is erased once. Queuing it twice keeps the first; every write takes the §703 advisory lock and looks for that id in the trail, so a lost stamp, the sweep and the request arriving together, or a row queued again after its queue entry was pruned all end as one row.
+4. **No personal data in the queue.** The account id and `requested_by_subject`, what the trail row holds, and nothing the erasure removed. Kept until delivered, then a week. A row delivered late carries `recorded_at`; one written straight away is as before.
+5. **Naming stops at the erasure, not at the row's arrival.** `former_member_addresses` also leaves out an id whose membership, active or ended, this workspace still holds on an account with `users.erased_at` (§829). Those are exactly the workspaces that are sent the row, so nobody learns anything new, and it also covers rows lost before this change. A workspace that removed the person outright holds no membership, is not told, and is still answered from its own removal row (§763, unchanged).
+
+A workspace's own erasure (`POST /api/privacy/erasure`) has no such loss: it erases the account only when no other workspace holds a membership in any state, so there is nobody to tell.
+
+**Rejected.**
+- *`users.erased_at` in place of the row.* It answers the naming question, but the workspace's trail would then have no record of why the address went.
+- *`erased_at` for every former member.* It would tell a workspace that removed someone that they later deleted their account elsewhere, which §763 decided against.
+- *A sweep over state, as §869 does for deferrals.* Nothing in the tenant marks the row as missing, so it would compare every ended membership with every trail on each tick.
+- *Backfilling rows already lost.* Point 5 covers what they were read for.
+
+**Where it is pinned.** `backend/tests/test_account_erased_marker.py`, on real databases: an ordinary deletion; the trail unreachable at the deletion and at the next try, then back; delivery never run after the commit; a deletion that rolls back; queued and delivered repeatedly and at once; a workspace with no membership unchanged. `test_member_name_lookup_guard.py` lists the new read of `users`.
+
+Docs: `backend/docs/privacy.md`, `backend/docs/background-sweeps.md`, `backend/docs/database.md`, `docs/environment.md`.
+
+**Not verified.** The outage is a trail write sent to a database that does not exist, and the crash is a delivery that never runs; no Postgres was stopped and no process killed. Rows lost in production before this change were not counted.
+
+## 876. Deleting a member does not answer their waiting erasure: the request stays open, and the page says what remains (#614; closes the §864 follow-up on a deleted member's deferral)
+
+**Problem.** An erasure held by open records is recorded as a `deferred` request (§754). When an admin then deleted the person (`DELETE /api/admin/users/{id}`, the bulk delete, or the §864 override), nothing touched the request, and the §869 sweep leaves it because a deleted account has no `erased_at`. The Privacy page kept saying "Waiting on open records", told the admin to deactivate someone who was gone, listed records that no longer held anything, and offered an override of nothing. It read as due, then overdue, with no hint that one click would finish it.
+
+**What a delete leaves.** It ends the membership (an account other workspaces share) or deletes the account row (a sole member), whose passkeys, grants and invitations go by foreign key. It erases nothing else. This workspace still holds the person's in-app notifications, `author_name` on their chat messages and their assistant-meter rows (an employee's documents are transaction evidence, which an erasure keeps too); for a shared person, also this workspace's invitations of them. The auditor export also goes on joining the address from the `user.deleted` row to their old rows until this workspace has a record of erasing them (§763). An erasure can still be run: the waiting request is itself this workspace's evidence of the id, so `POST /api/privacy/erasure` resolves it with the account row gone, takes the former-member branch (§732), which open records never hold, erases the above and closes every waiting request (§765).
+
+**Decision.**
+
+1. **The request stays `deferred`,** whoever asked for it, with its receipt and due date unchanged. A delete is not the erasure that was asked for, so it must not read as carried out while that data is there.
+2. **The row says so.** `GET /api/privacy/requests` returns `subject_removed` on a deferred erasure of someone with no membership here in any state, or of an erased account whose request here is still owed (§869's workspace request). These are exactly the people whose erasure nothing holds. The page shows "Still to be erased", one sentence on what remains, and **Try again** alone: no held kinds, no links, no override.
+3. **Read from state, not written by the delete.** No column, no migration, no second database in the delete's transaction. So a delete that fails or rolls back leaves the request as it was, every door is covered (both deletes, the bulk delete, a leave, an IdP's removal), a person added back is an ordinary member again, and rows already in this state read right at once.
+4. **The sweep does not close them.** It would call the request carried out while the records are there. It could only be right by running the erasure itself, for good and on no admin's instruction.
+5. **An override of one is a plain erasure** (`POST /api/privacy/requests/{id}/override`), as §867 made it for an erased account: no blocker refuses it and no `privacy.erasure.override` row is written, since nothing was proceeded past.
+
+**Rejected.**
+- *The delete also runs the workspace's erasure.* A delete is open to `user.manage`, an erasure to admins. It spans two databases with no shared commit, so a delete that then failed on the control plane would leave someone still a member with their records erased and their request closed. And removing a person would silently take their address off the audit export.
+- *The delete closes the request and notes what is left.* A closed request drops its due date, and the rest would never be erased.
+- *A new stored status.* It needs every door to write it, a backfill, and an undo when the person is added back.
+
+**Where it is pinned.** `backend/tests/test_erasure_deferral_after_delete.py`, on real databases: each of the three delete doors, for a sole and a shared member, leaves the workspace's request and the person's own open and marked, the due date unchanged and the notification still there, through a sweep pass; the retry erases it and closes both; with nothing left the retry answers `noop` and still closes; a delete whose audit write fails changes nothing; an override for a deleted member records none; a switched-off member is still held. `frontend/src/lib/types/privacy.test.ts`; `frontend/tests-e2e/admin/privacy.spec.ts`.
+
+Docs: `backend/docs/privacy.md` § A former member, § Deferred while open records still name the person and § `GET /api/privacy/requests`; `docs/user-management.md`.
+
+**Not verified.** The Playwright case was written, not run. The five translations have had no native reader. Leaving and an IdP's removal read the same rule but have no test of their own here.
