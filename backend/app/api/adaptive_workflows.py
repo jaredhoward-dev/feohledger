@@ -1241,7 +1241,7 @@ async def apply_routing_suggestion(
 # raise to the org-wide ``auto_approve_below`` dollar threshold from the same
 # clean-history vendor patterns that back the advisory suggestions. The POST
 # applies it **through the audited workflow-definition PATCH path** — it reuses
-# `workflow_definitions._snapshot_version` + the `workflow.version_snapshot`
+# `workflow_versions.snapshot_version` + the `workflow.version_snapshot`
 # audit dispatch so a `WorkflowVersion` snapshot + audit row land EXACTLY as a
 # manual edit through `PATCH /api/workflows/{id}` would. The threshold lives on
 # the active definition's approval step (`config.auto_approve_below`); editing it
@@ -1281,32 +1281,28 @@ def _approval_auto_below(steps_config: dict) -> Decimal:
 
 
 async def _active_workflow_definition(
-    db: AsyncSession, org_id: uuid.UUID, *, workflow_id: uuid.UUID | None = None
+    db: AsyncSession,
+    org_id: uuid.UUID,
+    *,
+    workflow_id: uuid.UUID | None = None,
+    for_update: bool = False,
 ) -> WorkflowDefinition | None:
     """The definition the threshold apply targets: the explicit ``workflow_id``
-    if given, else the org's active (then default) definition."""
+    if given, else the org's active (then default) definition. ``for_update``
+    for the apply, which writes the steps it read back (decisions §868)."""
+    query = select(WorkflowDefinition).where(WorkflowDefinition.organization_id == org_id)
     if workflow_id is not None:
-        return (
-            await db.execute(
-                select(WorkflowDefinition).where(
-                    WorkflowDefinition.id == workflow_id,
-                    WorkflowDefinition.organization_id == org_id,
-                )
-            )
-        ).scalar_one_or_none()
-    # Prefer the active definition, fall back to the default.
-    return (
-        await db.execute(
-            select(WorkflowDefinition)
-            .where(WorkflowDefinition.organization_id == org_id)
-            .order_by(
-                WorkflowDefinition.is_active.desc(),
-                WorkflowDefinition.is_default.desc(),
-                WorkflowDefinition.created_at,
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+        query = query.where(WorkflowDefinition.id == workflow_id)
+    else:
+        # Prefer the active definition, fall back to the default.
+        query = query.order_by(
+            WorkflowDefinition.is_active.desc(),
+            WorkflowDefinition.is_default.desc(),
+            WorkflowDefinition.created_at,
+        ).limit(1)
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return (await db.execute(query)).scalar_one_or_none()
 
 
 def _recommend_threshold(
@@ -1437,7 +1433,7 @@ async def apply_threshold_recommendation(
     ``auto_approve_below`` onto the workflow definition's approval step
     **through the audited workflow-definition PATCH path**.
 
-    Reuses `workflow_definitions._snapshot_version` + the
+    Reuses `workflow_versions.snapshot_version` + the
     `workflow.version_snapshot` audit dispatch, so a `WorkflowVersion` snapshot
     and an audit row land exactly as the manual `PATCH /api/workflows/{id}`
     would — the threshold change is versioned + auditable, never a raw row
@@ -1451,9 +1447,11 @@ async def apply_threshold_recommendation(
     admin can never apply a number the deterministic stats no longer support; the
     optional `expected_recommended_threshold` adds an optimistic-concurrency
     guard (409 on a mismatch)."""
-    from app.api.workflow_definitions import _snapshot_version
+    from app.services.workflow_versions import snapshot_version
 
-    defn = await _active_workflow_definition(db, org.id, workflow_id=body.workflow_id)
+    defn = await _active_workflow_definition(
+        db, org.id, workflow_id=body.workflow_id, for_update=True
+    )
     if defn is None:
         raise HTTPException(
             status_code=409,
@@ -1500,7 +1498,7 @@ async def apply_threshold_recommendation(
 
     # Snapshot the PRIOR steps_config into history BEFORE mutating — exactly the
     # manual PATCH path's behaviour (audit + version, then overwrite).
-    version = await _snapshot_version(
+    version = await snapshot_version(
         db,
         defn=defn,
         org_id=org.id,
