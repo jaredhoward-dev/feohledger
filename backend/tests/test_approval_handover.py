@@ -1153,7 +1153,8 @@ async def test_an_erasure_that_fails_after_another_workspace_s_handover_runs_aga
     in_b = await _invoice(realdb, key="b", assigned_to_id=uid)
     token = await _sign_in(realdb, "a", pat)
 
-    async def _down(*_):
+    # The first step after it: the delegation lock is taken before (§872).
+    def _down(*_):
         raise RuntimeError("after the handover")
 
     async with (
@@ -1161,7 +1162,7 @@ async def test_an_erasure_that_fails_after_another_workspace_s_handover_runs_aga
         _owned_by(realdb, b.users["cfo"], key="b"),
     ):
         with monkeypatch.context() as patched:
-            patched.setattr(delegation, "lock_workspace_delegations", _down)
+            patched.setattr(delegation, "clear_delegations_naming_stmt", _down)
             with pytest.raises(RuntimeError, match="after the handover"):
                 await _own_erase(realdb, token)
         # b's went to someone who can act on it; here nothing happened, and
