@@ -69,6 +69,13 @@ def fake_merge(monkeypatch):
     return module
 
 
+@pytest.fixture
+def merge_hosts(monkeypatch):
+    """Merge's own regional hosts, whatever base this environment configures
+    (`.env.development` names fake-erp, which outranks the region)."""
+    monkeypatch.setattr(settings, "erp_merge_api_base", merge_dev.MERGE_REGION_BASES["US"])
+
+
 async def _walk(fetch_page, collection: str = "accounts"):
     """``read_listing_pages`` over ``fetch_page``: (rows, the partial pages)."""
     partial: list[list] = []
@@ -348,7 +355,7 @@ async def test_a_po_total_is_never_read_through_a_float():
         pos = await _adapter().list_pos()
     finally:
         cm.stop()
-    assert [p.total_amount for p in pos] == [Decimal("99999999999999.99")]
+    assert [p.total for p in pos] == [Decimal("99999999999999.99")]
 
 
 async def test_a_cursor_cycle_fails_the_walk():
@@ -364,7 +371,7 @@ async def test_a_cursor_cycle_fails_the_walk():
 
 
 @pytest.mark.parametrize("page_method", ["list_gl_account_page", "list_vendor_page"])
-async def test_an_unusable_cursor_or_region_sends_nothing(page_method):
+async def test_an_unusable_cursor_or_region_sends_nothing(page_method, merge_hosts):
     cm, get = _client()
     try:
         for adapter, cursor in [
@@ -381,7 +388,7 @@ async def test_an_unusable_cursor_or_region_sends_nothing(page_method):
     get.assert_not_awaited()
 
 
-async def test_a_cursor_that_looks_like_a_url_is_only_ever_a_parameter():
+async def test_a_cursor_that_looks_like_a_url_is_only_ever_a_parameter(merge_hosts):
     evil = "https://attacker.example/steal"
     cm, get = _client(
         _json({"results": [_ROW], "next": evil}), _json({"results": [_ROW], "next": None})
@@ -390,7 +397,7 @@ async def test_a_cursor_that_looks_like_a_url_is_only_ever_a_parameter():
         await _walk(_adapter(region="EU").list_gl_account_page)
     finally:
         cm.stop()
-    base = merge_dev._api_base("EU")
+    base = "https://api-eu.merge.dev/api/accounting/v1"
     assert [c.args[0] for c in get.await_args_list] == [f"{base}/accounts"] * 2
     assert get.await_args_list[1].kwargs["params"]["cursor"] == evil
 
