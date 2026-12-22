@@ -2180,7 +2180,7 @@ export const messages = {
 	'admin.privacy.deferred.next.openExceptions': "別の方が解決または却下します。",
 	'admin.privacy.deferred.next.openApprovals': "担当を変更するか、決裁してもらいます。",
 	'admin.privacy.deferred.next.openApprovalSteps': "担当を変更するか、決裁してもらいます。",
-	'admin.privacy.deferred.next.workflowApprover': "ワークフローの承認者から外します。",
+	'admin.privacy.deferred.next.workflowApprover': "ワークフローの承認者から外し、本人を指名している実験は終了するか削除します。",
 	'admin.privacy.deferred.next.openPaymentRuns': "支払実行を完了または取消します。失敗した実行や一部のみ支払われた実行は取り消せません。別の方が完了するまで再試行するか、この消去を強制してください。停止した実行は強制を妨げません。",
 	'admin.privacy.deferred.next.openExpenses': "承認または却下します。",
 	'admin.privacy.deferred.next.openExpensePreapprovals': "承認または却下します。",

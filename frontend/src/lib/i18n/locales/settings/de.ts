@@ -2190,7 +2190,7 @@ export const messages = {
 	'admin.privacy.deferred.next.openExceptions': "Jemand anderes löst sie oder weist sie ab.",
 	'admin.privacy.deferred.next.openApprovals': "Weisen Sie sie neu zu oder lassen Sie darüber entscheiden.",
 	'admin.privacy.deferred.next.openApprovalSteps': "Weisen Sie sie neu zu oder lassen Sie darüber entscheiden.",
-	'admin.privacy.deferred.next.workflowApprover': "Entfernen Sie die Person aus den Genehmigern des Workflows.",
+	'admin.privacy.deferred.next.workflowApprover': "Entfernen Sie die Person aus den Genehmigern des Workflows und beenden oder löschen Sie ein Experiment, das sie nennt.",
 	'admin.privacy.deferred.next.openPaymentRuns': "Schließen Sie den Lauf ab oder stornieren Sie ihn. Ein fehlgeschlagener oder teilweise bezahlter Lauf lässt sich nicht stornieren: Jemand anderes wiederholt ihn, bis er abgeschlossen ist, oder Sie übersteuern diese Löschung, die ein angehaltener Lauf nicht verhindert.",
 	'admin.privacy.deferred.next.openExpenses': "Genehmigen Sie sie oder lehnen Sie sie ab.",
 	'admin.privacy.deferred.next.openExpensePreapprovals': "Genehmigen Sie sie oder lehnen Sie sie ab.",

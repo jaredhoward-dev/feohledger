@@ -2190,7 +2190,7 @@ export const messages = {
 	'admin.privacy.deferred.next.openExceptions': "Otra persona las resuelve o las descarta.",
 	'admin.privacy.deferred.next.openApprovals': "Reasígnelas o haga que se decidan.",
 	'admin.privacy.deferred.next.openApprovalSteps': "Reasígnelas o haga que se decidan.",
-	'admin.privacy.deferred.next.workflowApprover': "Quítela de los aprobadores del flujo.",
+	'admin.privacy.deferred.next.workflowApprover': "Quítela de los aprobadores del flujo y concluya o elimine el experimento que la nombre.",
 	'admin.privacy.deferred.next.openPaymentRuns': "Complete o cancele la ejecución. Una ejecución fallida o pagada en parte no se puede cancelar: otra persona la reintenta hasta completarla, o usted fuerza esta supresión, que una ejecución detenida no impide.",
 	'admin.privacy.deferred.next.openExpenses': "Apruébelos o rechácelos.",
 	'admin.privacy.deferred.next.openExpensePreapprovals': "Apruébelos o rechácelos.",

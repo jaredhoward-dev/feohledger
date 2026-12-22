@@ -2190,7 +2190,7 @@ export const messages = {
 	'admin.privacy.deferred.next.openExceptions': "Une autre personne les résout ou les écarte.",
 	'admin.privacy.deferred.next.openApprovals': "Réattribuez-les ou faites-les décider.",
 	'admin.privacy.deferred.next.openApprovalSteps': "Réattribuez-les ou faites-les décider.",
-	'admin.privacy.deferred.next.workflowApprover': "Retirez-la des approbateurs du workflow.",
+	'admin.privacy.deferred.next.workflowApprover': "Retirez-la des approbateurs du workflow, et terminez ou supprimez l’expérience qui la nomme.",
 	'admin.privacy.deferred.next.openPaymentRuns': "Terminez ou annulez le lot. Un lot en échec ou payé en partie ne peut pas être annulé : une autre personne le relance jusqu’à ce qu’il aboutisse, ou vous forcez cet effacement, qu’un lot arrêté n’empêche pas.",
 	'admin.privacy.deferred.next.openExpenses': "Approuvez-les ou rejetez-les.",
 	'admin.privacy.deferred.next.openExpensePreapprovals': "Approuvez-les ou rejetez-les.",

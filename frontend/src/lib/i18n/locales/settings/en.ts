@@ -2207,7 +2207,7 @@ export const enSettings = {
 	'admin.privacy.deferred.next.openExceptions': "Someone else resolves or dismisses them.",
 	'admin.privacy.deferred.next.openApprovals': "Reassign them, or have them decided.",
 	'admin.privacy.deferred.next.openApprovalSteps': "Reassign them, or have them decided.",
-	'admin.privacy.deferred.next.workflowApprover': "Take them out of the workflow's approvers.",
+	'admin.privacy.deferred.next.workflowApprover': "Take them out of the workflow's approvers, and conclude or delete an experiment that names them.",
 	'admin.privacy.deferred.next.openPaymentRuns': "Complete or cancel the run. A failed or partly paid run cannot be cancelled: someone else retries it until it completes, or you override this erasure, which a stopped run does not refuse.",
 	'admin.privacy.deferred.next.openExpenses': "Approve or reject them.",
 	'admin.privacy.deferred.next.openExpensePreapprovals': "Approve or reject them.",
