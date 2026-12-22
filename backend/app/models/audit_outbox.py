@@ -13,6 +13,11 @@ record that it still owes an audit row commit together, and neither exists
 without the other. ``services/audit_outbox`` writes the rest and drains this
 table on a sweep.
 
+A person deleting their account queues ``auth.account.erased`` here for every
+other workspace holding an ended membership of theirs, always and in the
+deletion's own transaction, and it is delivered after the commit
+(decisions §875).
+
 Columns
 -------
 * ``id`` — also the tenant row's ``correlation_id``: the drain writes only when

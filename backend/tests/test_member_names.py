@@ -275,8 +275,10 @@ async def _removal_row(realdb, key: str, f: dict, action: str = "user.deleted") 
 
 
 async def _former(realdb, key: str, f: dict) -> dict:
-    async with realdb.sessionmaker(key)() as s:
-        return await former_member_addresses(s, realdb.info(key).org_id, [f["user_id"], None])
+    async with realdb.sessionmaker(key)() as s, realdb.control_sessionmaker()() as control:
+        return await former_member_addresses(
+            s, control, realdb.info(key).org_id, [f["user_id"], None]
+        )
 
 
 async def test_a_current_member_is_never_answered_from_an_old_removal_row(

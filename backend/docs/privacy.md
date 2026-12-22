@@ -874,13 +874,16 @@ What a workspace sees afterwards is the same too:
   recorded (`user.deleted` / `user.left_workspace`), so "who approved this"
   keeps an answer after someone leaves
   (`member_names.former_member_addresses`, decisions §763). It is
-  read from the workspace's own trail and never from the account: nothing
+  read from the workspace's own trail and never from the account, of which
+  only "erased or not" is asked: nothing else
   the person does elsewhere changes it. No name is shown (the removal row
   holds none). Once this workspace has a record of erasing the person (a
   completed erasure in its request history, by account id for a
   [former member](#a-former-member), or the `auth.account.erased` row it is
   sent when someone it still holds an ended membership for deletes their
-  own account), the address is no longer joined to their rows, whatever the
+  own account; until that row arrives, `users.erased_at` on such a
+  membership answers the same, decisions §875), the address is no longer
+  joined to their rows, whatever the
   order of the two; the removal row itself is an audit row and is kept as
   written. A workspace that removed someone outright holds nothing that
   tells it they later deleted their account elsewhere, so it keeps showing
@@ -987,8 +990,14 @@ that asked is over when it returns. Recorded in this workspace's request
 history and trail as `privacy.erasure` with `requested_by_subject: true` and
 the proofs, requester and subject being the same id; a workspace that had
 already ended the person's membership gets `auth.account.erased` in its own
-trail. Tenant commit first, then the control plane, as above. 10 per account
-per hour.
+trail. Tenant commit first, then the control plane, as above.
+That row is queued in the control-plane `audit_outbox` in the erasure's own
+transaction and written once that has committed (decisions §875): a workspace
+whose database is down, or a process that dies right after the commit, gets it
+from the `audit-outbox` sweep, exactly once, with `recorded_at`; an erasure
+that rolls back leaves no such row anywhere. The queued row holds the account
+id and `requested_by_subject`, no name or address, and is pruned a week after
+delivery. 10 per account per hour.
 
 **Leaving a workspace is not an erasure.** A leave ends the membership, its
 settings and that workspace's sessions, and nothing else
