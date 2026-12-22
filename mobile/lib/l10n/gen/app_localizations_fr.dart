@@ -892,6 +892,14 @@ class AppLocalizationsFr extends AppLocalizations {
       'Cette facture est une facture miroir intragroupe : ses montants sont copiés de la facture d\'origine de l\'autre entité. Supprimez cette facture miroir et corrigez la facture d\'origine, puis acheminez-la à nouveau.';
 
   @override
+  String get codedRefusalRecallNoApproverRecaller =>
+      'Cette facture ne peut pas être approuvée de nouveau sans votre approbation, et quiconque retire une approbation ne peut plus approuver la facture. Demandez à une autre personne pouvant approuver des factures de la retirer.';
+
+  @override
+  String get codedRefusalRecallNoApproverDeparted =>
+      'Cette facture nécessite l’approbation de personnes qui ne peuvent plus approuver dans cet espace de travail ; personne ne pourrait donc l’approuver de nouveau. Rendez à l’une d’elles le droit d’approuver, ou supprimez la facture et saisissez-la à nouveau.';
+
+  @override
   String get codedRefusalErpVoidInProgress =>
       'Cette facture est en cours d\'annulation dans le système comptable. Patientez quelques minutes, puis vérifiez de nouveau.';
 

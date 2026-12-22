@@ -888,6 +888,14 @@ class AppLocalizationsDe extends AppLocalizations {
       'Diese Rechnung ist eine konzerninterne Spiegelrechnung: Ihre Beträge stammen aus der Ursprungsrechnung der anderen Einheit. Löschen Sie diese Spiegelrechnung, korrigieren Sie die Ursprungsrechnung und leiten Sie sie erneut weiter.';
 
   @override
+  String get codedRefusalRecallNoApproverRecaller =>
+      'Ohne Ihre Genehmigung kann diese Rechnung nicht erneut genehmigt werden, und wer eine Genehmigung zurücknimmt, kann die Rechnung nicht erneut genehmigen. Bitten Sie eine andere Person mit Genehmigungsrecht, sie zurückzunehmen.';
+
+  @override
+  String get codedRefusalRecallNoApproverDeparted =>
+      'Diese Rechnung braucht die Genehmigung von Personen, die in diesem Workspace nicht mehr genehmigen können. Niemand könnte sie also erneut genehmigen. Geben Sie einer dieser Personen das Genehmigungsrecht zurück, oder löschen Sie die Rechnung und erfassen Sie sie neu.';
+
+  @override
   String get codedRefusalErpVoidInProgress =>
       'Dieser Beleg wird gerade im Buchhaltungssystem storniert. Warten Sie einige Minuten und prüfen Sie dann erneut.';
 

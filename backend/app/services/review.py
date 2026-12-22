@@ -82,6 +82,23 @@ INVOICE_RECALL_MIRROR_PROGRESSED = "invoice_recall_mirror_progressed"
 #: it alone leaves the pair disagreeing. Delete it and correct the original
 #: (decisions §573).
 INVOICE_RECALL_IS_MIRROR = "invoice_recall_is_mirror"
+#: Recall refused: someone the frozen approval steps name can no longer approve
+#: here, and without them nobody could approve the invoice again (409).
+#: ``params.reason``: ``recaller`` (someone else may recall it) or ``departed``
+#: (``workflow_approvers.nobody_left_to_approve``, decisions §873).
+INVOICE_RECALL_NO_APPROVER = "invoice_recall_no_approver"
+_RECALL_NO_APPROVER_MESSAGES = {
+    "recaller": (
+        "This invoice can't be approved again without your approval, and whoever recalls "
+        "an approval can't approve the invoice again. Ask someone else who can approve "
+        "invoices to recall it."
+    ),
+    "departed": (
+        "This invoice needs the approval of people who can no longer approve in this "
+        "workspace, so nobody could approve it again. Give one of them approval access "
+        "again, or delete the invoice and enter it again."
+    ),
+}
 
 _RECALL_CLAIM_MESSAGES = {
     "payment": (
@@ -1559,7 +1576,59 @@ async def _intercompany_recall_refusal(db: AsyncSession, invoice: Invoice) -> di
     )
 
 
-async def recall_refusal(db: AsyncSession, invoice: Invoice, *, actor) -> dict | None:
+async def recall_approval_steps(db: AsyncSession, invoice_id: uuid.UUID) -> object:
+    """The steps a recalled ``invoice_id`` would be approved under, as
+    :func:`resolve_approval_config` picks them, read WITHOUT locking or loading
+    the invoice or its instance: the recall door holds the accounts they name
+    (``workflow_approvers.naming_approvers``) before it locks the invoice."""
+    from app.models.workflow import WorkflowInstance
+    from app.services.workflow_engine import resolve_active_workflow_definition
+
+    row = (
+        await db.execute(
+            select(
+                WorkflowInstance.steps_config_snapshot,
+                Invoice.organization_id,
+                Invoice.entity_id,
+            )
+            .select_from(Invoice)
+            .outerjoin(WorkflowInstance, WorkflowInstance.invoice_id == Invoice.id)
+            .where(Invoice.id == invoice_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    if row.steps_config_snapshot:
+        return row.steps_config_snapshot
+    defn = await resolve_active_workflow_definition(db, row.organization_id, row.entity_id)
+    return defn.steps_config if defn else None
+
+
+async def _recall_approver_refusal(
+    db: AsyncSession, invoice: Invoice, instance, *, actor, org_settings: dict | None
+) -> dict | None:
+    """The refusal of a recall that would leave the invoice waiting for nobody
+    because an approver it names is gone (decisions §873)."""
+    from app.services.workflow_approvers import nobody_left_to_approve
+
+    reason = await nobody_left_to_approve(
+        db,
+        invoice,
+        instance,
+        recaller_id=actor.id,
+        approval_config=await resolve_approval_config(db, invoice, instance),
+        org_settings=org_settings,
+    )
+    if reason is None:
+        return None
+    return coded_refusal(
+        INVOICE_RECALL_NO_APPROVER, _RECALL_NO_APPROVER_MESSAGES[reason], reason=reason
+    )
+
+
+async def recall_refusal(
+    db: AsyncSession, invoice: Invoice, *, actor, org_settings: dict | None = None
+) -> dict | None:
     """What `POST /{id}/recall-approval` would answer ``actor`` for ``invoice``
     right now — the coded refusal, or None. The ONE rule: the door raises from
     it under the row lock, and ``GET /review-actions`` serves it as
@@ -1594,7 +1663,12 @@ async def recall_refusal(db: AsyncSession, invoice: Invoice, *, actor) -> dict |
        or void the payment / card first (§578);
     7. the rest of the inter-company pair
        (:func:`_intercompany_recall_refusal`) — the other side holds a copy of
-       the approved figures and segregation set (§573).
+       the approved figures and segregation set (§573);
+    8. nobody could approve it again (``invoice_recall_no_approver``), because
+       someone its frozen steps name can no longer approve here (§873). Last:
+       its way out can be a delete, which 3 to 7 would refuse. The door holds
+       the named accounts from before it locks the invoice, so nobody it
+       counted on leaves before the recall commits.
 
     Call it on a row locked for update, as the door does: the run builder, the
     card mint and the ERP push each lock the invoice too, so no claim or push
@@ -1637,7 +1711,11 @@ async def recall_refusal(db: AsyncSession, invoice: Invoice, *, actor) -> dict |
     claim = (await live_claims(db, [invoice.id])).get(invoice.id)
     if claim is not None:
         return coded_refusal(INVOICE_RECALL_CLAIMED, _RECALL_CLAIM_MESSAGES[claim], claim=claim)
-    return intercompany
+    if intercompany is not None:
+        return intercompany
+    return await _recall_approver_refusal(
+        db, invoice, instance, actor=actor, org_settings=org_settings
+    )
 
 
 async def recall_approval(

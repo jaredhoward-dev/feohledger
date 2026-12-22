@@ -13,7 +13,9 @@ of our rails holds it or the ERP may hold its bill. Pinned here:
 * the recaller joins the segregation set;
 * the recall writes its own audit row and leaves the approval's untouched;
 * re-approval re-runs the chain and the CFO gate;
-* `POST /bulk/status` does not offer a back door.
+* `POST /bulk/status` does not offer a back door;
+* a recall is refused when an approver its steps name is gone and nobody else
+  could approve the invoice again (decisions §873).
 
 Requires the dev Postgres (`pnpm db:up`).
 """
@@ -37,6 +39,8 @@ RECALL = "invoice.approval_recalled"
 pytestmark = pytest.mark.asyncio
 
 _SEGREGATED = {"require_segregation": True}
+#: An account that is not a member here.
+_GONE = str(uuid.uuid4())
 
 
 async def _invoice(
@@ -642,6 +646,9 @@ _PARITY_SCENARIOS = {
         "state_data": {"erp_outcome_unknown": False},
     },
     **{name: kwargs for name, (kwargs, _code, _params) in _REFUSALS.items()},
+    "approver_gone": {
+        "approval_config": {**_SEGREGATED, "approver_strategy": "specific", "approver_ids": [_GONE]}
+    },
 }
 
 
@@ -690,6 +697,7 @@ async def test_the_recall_verdict_matches_what_the_door_answers(realdb, role):
             "invoice_recall_mirror_unsigned",
             "invoice_recall_mirror_progressed",
             "invoice_recall_is_mirror",
+            "invoice_recall_no_approver",
         }, seen
 
 
@@ -1133,3 +1141,194 @@ async def test_the_recall_notice_binds_the_round_it_opens(realdb, monkeypatch):
     decoded = verify_action_token(token, key)
     assert decoded is not None
     assert not approval_facts_changed(decoded, row, review_round=review_round)
+
+
+# ── An approver who has gone (decisions §873) ───────────────────────────────
+
+
+def _specific(*people, **config) -> dict:
+    return {
+        **_SEGREGATED,
+        "approver_strategy": "specific",
+        "approver_ids": [str(p) for p in people],
+        **config,
+    }
+
+
+def _level(*people, mode="any", required=1, **config) -> dict:
+    return {
+        "approver_ids": [str(p) for p in people],
+        "required_approvals": required,
+        "parallel_mode": mode,
+        **config,
+    }
+
+
+def _chain(*levels, **config) -> dict:
+    return {
+        **_SEGREGATED,
+        "approver_strategy": "chain",
+        "approval_chain": list(levels),
+        **config,
+    }
+
+
+async def _refused_for(realdb, role, approval_config, reason) -> uuid.UUID:
+    """The recall is refused for ``reason``, as its verdict says, and changes
+    nothing: not the status, the segregation set, the steps or the trail."""
+    invoice_id = await _invoice(realdb, approval_config=approval_config)
+    verdict = (await _verdict(realdb, role, invoice_id))["recall_approval"]
+    resp = await _recall(realdb, role, invoice_id)
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert detail == verdict
+    assert (detail["code"], detail["params"]) == (
+        "invoice_recall_no_approver",
+        {"reason": reason},
+    )
+    row = await _row(realdb, invoice_id)
+    assert row.status == InvoiceStatus.approved
+    assert not row.segregation_actor_ids
+    config = (await _instance(realdb, invoice_id)).steps_config_snapshot["steps"][0]["config"]
+    assert config == approval_config
+    assert await _audit(realdb, invoice_id, RECALL) == []
+    return invoice_id
+
+
+async def test_one_of_two_approvers_gone_leaves_the_other_to_approve(realdb):
+    manager = realdb.info(TENANT).users["ap_manager"]
+    for config in (_specific(manager, _GONE), _chain(_level(manager, _GONE))):
+        invoice_id = await _invoice(realdb, approval_config=config)
+        assert (await _verdict(realdb, "cfo", invoice_id))["recall_approval"] is None
+        resp = await _recall(realdb, "cfo", invoice_id)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "ready_for_review"
+        assert (await _approve(realdb, "cfo", invoice_id)).status_code == 403
+        assert (await _approve(realdb, "ap_manager", invoice_id)).status_code == 200
+        assert (await _row(realdb, invoice_id)).status == InvoiceStatus.approved
+
+
+async def test_the_last_approver_left_is_told_someone_else_must_recall(realdb):
+    manager = realdb.info(TENANT).users["ap_manager"]
+    for config in (_specific(manager, _GONE), _chain(_level(manager, _GONE))):
+        invoice_id = await _refused_for(realdb, "ap_manager", config, "recaller")
+        # What the refusal says to do works.
+        assert (await _recall(realdb, "cfo", invoice_id)).status_code == 200
+        assert (await _approve(realdb, "ap_manager", invoice_id)).status_code == 200
+
+
+async def test_all_approvers_gone_refuses_whoever_asks(realdb):
+    # One who is still a member but may no longer approve is as gone.
+    clerk = realdb.info(TENANT).users["ap_clerk"]
+    for config in (
+        _specific(_GONE),
+        _specific(_GONE, clerk),
+        _chain(_level(_GONE, clerk)),
+        _specific(_GONE, require_segregation=False),
+    ):
+        for role in ("admin", "ap_manager"):
+            await _refused_for(realdb, role, config, "departed")
+
+
+async def test_one_level_nobody_can_clear_strands_the_invoice(realdb):
+    users = realdb.info(TENANT).users
+    manager, cfo = users["ap_manager"], users["cfo"]
+    for level in (
+        _level(cfo, _GONE, mode="all"),
+        _level(cfo, _GONE, required=2),
+        # The escalation's only target is gone too.
+        _level(_GONE, mode="all", escalation_hours=1, escalation_to_user_ids=[_GONE]),
+    ):
+        await _refused_for(realdb, "admin", _chain(_level(manager), level), "departed")
+    # A level the invoice does not route to, an escalation that can still
+    # stand in, and a level open to anyone strand nothing.
+    for level in (
+        _level(_GONE, min_amount="9999999"),
+        _level(_GONE, mode="all", escalation_hours=1, escalation_to_user_ids=[str(cfo)]),
+        _level(),
+    ):
+        invoice_id = await _invoice(realdb, approval_config=_chain(_level(manager), level))
+        resp = await _recall(realdb, "admin", invoice_id)
+        assert resp.status_code == 200, (level, resp.text)
+
+
+async def test_the_owner_recalling_is_given_no_seat(realdb):
+    """No seat passes to the owner (decisions §873): an owner who recalls is
+    judged as any recaller, and could not sign what they reopened."""
+    from tests.test_approval_handover import _owned_by
+
+    owner = realdb.info(TENANT).users["cfo"]
+    async with _owned_by(realdb, owner):
+        await _refused_for(realdb, "cfo", _specific(_GONE), "departed")
+        await _refused_for(realdb, "cfo", _specific(owner, _GONE), "recaller")
+
+
+async def test_a_recall_with_nobody_gone_is_unchanged(realdb):
+    """Everyone named can still approve here: the recall goes through as it
+    did, also for a recaller who is the only one named (decisions §374, §606)."""
+    users = realdb.info(TENANT).users
+    manager, cfo = users["ap_manager"], users["cfo"]
+    for config in (
+        _specific(manager, cfo),
+        _specific(manager),
+        _chain(_level(manager, cfo, mode="all")),
+        {**_SEGREGATED, "approver_strategy": "manual"},
+        # Names left over from another strategy restrict nobody.
+        {**_SEGREGATED, "approver_strategy": "auto", "approver_ids": [_GONE]},
+    ):
+        invoice_id = await _invoice(realdb, approval_config=config)
+        assert (await _verdict(realdb, "ap_manager", invoice_id))["recall_approval"] is None
+        resp = await _recall(realdb, "ap_manager", invoice_id)
+        assert resp.status_code == 200, (config, resp.text)
+        assert (await _row(realdb, invoice_id)).status == InvoiceStatus.ready_for_review
+        assert len(await _audit(realdb, invoice_id, RECALL)) == 1
+
+
+async def test_a_recall_waits_for_an_approver_who_is_leaving(realdb):
+    """The leave has the account's row and counts no seat on an approved
+    invoice. The recall waits for it and finds the approver gone, instead of
+    counting on them and landing after they went."""
+    import asyncio
+
+    from sqlalchemy import delete
+
+    from app.models.membership import Membership
+    from app.models.user import User
+    from tests.test_approval_handover import _someone_waits_for_a_lock
+    from tests.test_erasure_open_records import _drop, _person
+
+    person = await _person(realdb)
+    uid = person["user_id"]
+    try:
+        invoice_id = await _invoice(realdb, approval_config=_specific(uid))
+        async with realdb.control_sessionmaker()() as leaving:
+            await leaving.execute(select(User.id).where(User.id == uid).with_for_update())
+            recalling = asyncio.create_task(_recall(realdb, "admin", invoice_id))
+            await _someone_waits_for_a_lock(realdb, control=True)
+            await leaving.execute(delete(Membership).where(Membership.user_id == uid))
+            await leaving.commit()
+        resp = await recalling
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["params"] == {"reason": "departed"}
+        assert (await _row(realdb, invoice_id)).status == InvoiceStatus.approved
+    finally:
+        await _drop(realdb, uid)
+
+
+async def test_an_approver_s_delegate_can_still_approve(realdb, monkeypatch):
+    """Out of office, a named approver who may no longer approve is still stood
+    in for: the approve door follows the delegation, so the recall does."""
+    from app.services import approval_chain
+
+    users = realdb.info(TENANT).users
+    clerk, cfo = users["ap_clerk"], users["cfo"]
+
+    async def _delegates(ids, _org):
+        return {str(clerk): str(cfo)} if str(clerk) in {str(i) for i in ids} else {}
+
+    monkeypatch.setattr(approval_chain, "active_delegates", _delegates)
+    for config in (_specific(clerk), _chain(_level(clerk, mode="all"))):
+        await _refused_for(realdb, "cfo", config, "recaller")
+        invoice_id = await _invoice(realdb, approval_config=config)
+        assert (await _recall(realdb, "admin", invoice_id)).status_code == 200
+        assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200

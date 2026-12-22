@@ -2573,6 +2573,7 @@ async def _recall_refusal_for(invoice, inst):
         patch.object(review, "get_workflow_instance", AsyncMock(return_value=inst)),
         patch.object(review, "_peppol_transmitted", AsyncMock(return_value=False)),
         patch.object(review, "_intercompany_recall_refusal", AsyncMock(return_value=None)),
+        patch.object(review, "_recall_approver_refusal", AsyncMock(return_value=None)),
         patch("app.services.erp_export_gate.live_claims", AsyncMock(return_value={})),
     ):
         return await review.recall_refusal(None, invoice, actor=SimpleNamespace())

@@ -835,6 +835,14 @@ class AppLocalizationsJa extends AppLocalizations {
       'この請求書はグループ会社間のミラー請求書です。金額は相手先エンティティの元の請求書からコピーされています。このミラー請求書を削除し、元の請求書を訂正してから再度振り替えてください。';
 
   @override
+  String get codedRefusalRecallNoApproverRecaller =>
+      'この請求書は、あなたの承認なしでは再び承認できません。承認を取り消した人は、その請求書を再び承認できません。請求書を承認できる別の人に取り消しを依頼してください。';
+
+  @override
+  String get codedRefusalRecallNoApproverDeparted =>
+      'この請求書には、このワークスペースで承認できなくなった人の承認が必要なため、再び承認できる人がいません。そのうちの1人に承認権限を戻すか、請求書を削除して登録し直してください。';
+
+  @override
   String get codedRefusalErpVoidInProgress =>
       'この請求書は現在会計システムで無効化処理中です。数分待ってから、もう一度確認してください。';
 

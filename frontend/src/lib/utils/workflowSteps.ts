@@ -34,3 +34,27 @@ export function renumberSteps(steps: WorkflowStep[]): WorkflowStep[] {
 		};
 	});
 }
+
+/** The keys that name people anywhere in a step: the server's `_NAMING_KEYS`
+ *  (`services/workflow_approvers.py`). */
+const NAMING_KEYS = new Set(['approver_id', 'approver_ids', 'escalation_to_user_ids']);
+
+/** Every user id `node` names as an approver, at any depth: the step's own
+ *  list, a chain level's, a level's escalation, a parallel branch's. */
+export function approversNamed(node: unknown, naming = false): string[] {
+	if (typeof node === 'string') return naming ? [node] : [];
+	if (Array.isArray(node)) return node.flatMap((item) => approversNamed(item, naming));
+	if (node === null || typeof node !== 'object') return [];
+	return Object.entries(node).flatMap(([key, value]) =>
+		approversNamed(value, NAMING_KEYS.has(key))
+	);
+}
+
+/** The step to open when the server says the steps name someone who is not an
+ *  active member: the first naming an id outside `activeIds`, else the first
+ *  approval step, else the first step. */
+export function stepToMend(steps: WorkflowStep[], activeIds: ReadonlySet<string>): number {
+	const names = steps.findIndex((s) => approversNamed(s).some((id) => !activeIds.has(id)));
+	if (names !== -1) return names;
+	return Math.max(0, steps.findIndex((s) => s.type === 'approval'));
+}

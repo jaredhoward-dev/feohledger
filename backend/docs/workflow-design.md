@@ -610,7 +610,17 @@ and the remittance key on it). When they turn out to be wrong, `POST /api/invoic
    on each side), §573; no live payment or virtual card,
    `erp_export_gate.live_claims` (409 `invoice_recall_claimed`,
    `params.claim`). A payment run holds its invoices through those payment
-   rows, so a staged, approved, exported or executed run refuses.
+   rows, so a staged, approved, exported or executed run refuses. Last,
+   somebody must be able to approve it again: 409
+   `invoice_recall_no_approver` when someone its frozen steps name can no
+   longer approve in the workspace and, without them, the `specific` step or a
+   chain level cannot clear (`services/workflow_approvers.
+   nobody_left_to_approve`, §873). `params.reason` is `recaller` when it would
+   clear had someone else recalled it, `departed` when it would not whoever
+   asks. Seats are never moved to the workspace's owner here, and with nobody
+   gone nothing changes: a chain only segregation strands is still recalled
+   and opens an `approval_chain_conflict` (§606). The door locks the accounts
+   the steps name before the invoice, so none of them leaves in between.
 2. Add the recaller to `Invoice.segregation_actor_ids`
    (`approval_chain.add_implicated_actor`): they may not approve the
    corrected invoice, unless the step opted out of segregation.
@@ -863,6 +873,17 @@ scope**, never org-wide:
   The peer-deactivation `UPDATE` used to carry no `entity_id` predicate, so
   activating subsidiary A's definition silently deactivated subsidiary B's *and*
   the shared org-wide fallback, defeating the per-entity resolution above.
+- **Activating** is refused with 409 `workflow_approver_not_member`
+  (`params.count`) when the steps it puts in force name anyone who is not an
+  active member of the workspace, however long they have (decisions §873):
+  nothing holds or hands over a switched-off workflow when someone leaves, and
+  an import is not checked when it is stored. The arms of an experiment running
+  on the workflow count too, and `params.experiment` then names it. Checked
+  only when the row goes from off to on: renaming, editing or switching off a
+  workflow that names someone gone still works. No door makes a stored
+  workflow the default, and create, from-template and import store it off, so
+  this PATCH and `POST /api/experiments/{id}/start` are the only two doors that
+  put stored steps in force.
 - **Deactivating** is refused with **409** when it would leave the scope with no
   active definition at all. An entity-scoped definition may still be deactivated
   while an active shared definition remains (falling back to it is the documented

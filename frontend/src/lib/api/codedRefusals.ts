@@ -670,6 +670,14 @@ const BUILDERS: Record<string, Builder> = {
 	invoice_recall_mirror_unsigned: fixed('refusal.recallMirrorUnsigned'),
 	invoice_recall_mirror_progressed: fixed('refusal.recallMirrorProgressed'),
 	invoice_recall_is_mirror: fixed('refusal.recallIsMirror'),
+	// Someone its frozen steps name can no longer approve here, and nobody else
+	// could approve it again (decisions §873). `params.reason` says whether
+	// another person's recall would do.
+	invoice_recall_no_approver: (p, t) => {
+		const reason = str(p, 'reason');
+		if (reason === 'recaller') return t('refusal.recallNoApproverRecaller');
+		return reason === 'departed' ? t('refusal.recallNoApproverDeparted') : null;
+	},
 	// Partner Admin (decisions §574, §679): an admin of a workspace without
 	// partner access, on any `/api/partner` route; the link-code mint
 	// (`POST /api/organization/partner-link-code`) while the platform has no
@@ -1106,11 +1114,17 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	discount_offer_decline_window_closed: fixed('refusal.discountOfferDeclineWindowClosed'),
 	// `services/workflow_approvers.py` — saving or restoring workflow steps, or
-	// an experiment's, that newly name someone who has left (decisions §868).
-	workflow_approver_not_member: (p, t) =>
-		typeof p.count === 'number'
+	// an experiment's, that newly name someone who has left (decisions §868);
+	// switching a workflow on or starting an experiment whose steps name one
+	// (§873). `params.experiment` names an experiment running on the workflow
+	// when it is its arms, not the workflow's own steps, that name them.
+	workflow_approver_not_member: (p, t) => {
+		if (typeof p.count !== 'number') return null;
+		const name = str(p, 'experiment');
+		return name === null
 			? t('refusal.workflowApproverNotMember', { n: p.count })
-			: null,
+			: t('refusal.workflowExperimentApproverNotMember', { n: p.count, name });
+	},
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {
 		const status = str(p, 'status');

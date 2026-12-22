@@ -986,6 +986,147 @@ async def test_no_door_that_writes_steps_newly_names_someone_who_is_gone(realdb)
         assert (await c.patch(experiment, json={"name": "f"})).status_code == 200
 
 
+async def _off(realdb, *people, active: bool = False) -> uuid.UUID:
+    """A workflow stored with these approvers, switched off unless told."""
+    async with realdb.sessionmaker("a")() as s:
+        definition = WorkflowDefinition(
+            name=f"off-{uuid.uuid4().hex[:6]}",
+            steps_config={"steps": [_step(*people)]},
+            is_active=active,
+            organization_id=realdb.info("a").org_id,
+            entity_id=await _entity(s),
+        )
+        s.add(definition)
+        await s.commit()
+        return definition.id
+
+
+async def _is_active(realdb, workflow_id) -> bool:
+    async with realdb.sessionmaker("a")() as s:
+        return (await s.get(WorkflowDefinition, workflow_id)).is_active
+
+
+def _not_a_member(resp, **params):
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert (detail["code"], detail["params"]) == ("workflow_approver_not_member", params)
+
+
+@pytest.mark.asyncio
+async def test_switching_a_workflow_on_asks_whether_its_approvers_are_here(realdb):
+    """Every approver its steps name, not only the ones a change adds; and
+    only when it goes from off to on (decisions §873)."""
+    member, gone = realdb.info("a").users["ap_manager"], uuid.uuid4()
+    peer = await _off(realdb, member, active=True)
+    stale = await _off(realdb, member, gone)
+    async with realdb.client(key="a", role="admin") as c:
+        url = f"/api/workflows/{stale}"
+        _not_a_member(await c.patch(url, json={"is_active": True}), count=1)
+        # New steps sent with it are the ones put in force.
+        both = {"is_active": True, "steps": [_step(gone)]}
+        _not_a_member(await c.patch(url, json=both), count=1)
+        assert not await _is_active(realdb, stale)
+        assert await _is_active(realdb, peer)  # nothing was switched off for it
+        # Off, everything else about it can still be changed.
+        assert (await c.patch(url, json={"name": "renamed"})).status_code == 200
+        assert (await c.patch(url, json={"is_active": False})).status_code == 200
+        mended = await c.patch(url, json={"is_active": True, "steps": [_step(member)]})
+        assert mended.status_code == 200, mended.text
+        assert await _is_active(realdb, stale)
+        assert not await _is_active(realdb, peer)
+
+
+@pytest.mark.asyncio
+async def test_an_active_workflow_naming_someone_gone_can_be_edited_and_switched_off(realdb):
+    member, gone = realdb.info("a").users["ap_manager"], uuid.uuid4()
+    stale = await _off(realdb, gone, active=True)
+    other = await _off(realdb, member)
+    async with realdb.client(key="a", role="admin") as c:
+        url = f"/api/workflows/{stale}"
+        for body in (
+            {"name": "renamed", "description": "still on"},
+            {"is_active": True},
+            {"is_active": True, "steps": [_step(gone, member)]},
+        ):
+            resp = await c.patch(url, json=body)
+            assert resp.status_code == 200, (body, resp.text)
+        # Switching the other on takes this one off, whoever it names.
+        assert (await c.patch(f"/api/workflows/{other}", json={"is_active": True})).is_success
+        assert not await _is_active(realdb, stale)
+
+
+@pytest.mark.asyncio
+async def test_an_import_is_stored_off_and_asked_when_switched_on(realdb):
+    member, gone = realdb.info("a").users["ap_manager"], uuid.uuid4()
+    definition = {"schema_version": 1, "name": "i", "steps_config": {"steps": [_step(gone)]}}
+    async with realdb.client(key="a", role="admin") as c:
+        made = await c.post("/api/workflows/import", json={"definition": definition})
+        assert made.status_code == 201, made.text
+        assert made.json()["is_active"] is False
+        url = f"/api/workflows/{made.json()['id']}"
+        _not_a_member(await c.patch(url, json={"is_active": True}), count=1)
+        assert (await c.patch(url, json={"steps": [_step(member)]})).status_code == 200
+        assert (await c.patch(url, json={"is_active": True})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_starting_an_experiment_asks_whether_both_arms_approvers_are_here(realdb):
+    member, gone = realdb.info("a").users["ap_manager"], uuid.uuid4()
+    here, stale = {"steps": [_step(member)]}, {"steps": [_step(gone)]}
+    live = await _off(realdb, member, active=True)
+    bad = await _experiment(realdb, live, here, stale, status="draft")
+    good = await _experiment(realdb, live, here, here, status="draft")
+    running = await _experiment(realdb, live, stale, here, status="running")
+    async with realdb.client(key="a", role="admin") as c:
+        _not_a_member(await c.post(f"/api/experiments/{bad}/start"), count=1)
+        async with realdb.sessionmaker("a")() as s:
+            assert (await s.get(WorkflowExperiment, bad)).status == "draft"
+        assert (await c.post(f"/api/experiments/{good}/start")).status_code == 200
+        # A repeat on one already running changes nothing, so asks nothing.
+        assert (await c.post(f"/api/experiments/{running}/start")).status_code == 200
+        assert (await c.post(f"/api/experiments/{running}/stop")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_switching_on_asks_about_an_experiment_running_on_the_workflow(realdb):
+    """Its new invoices would freeze an arm in place of the workflow's steps."""
+    member, gone = realdb.info("a").users["ap_manager"], uuid.uuid4()
+    here, stale = {"steps": [_step(member)]}, {"steps": [_step(gone)]}
+    off = await _off(realdb, member)
+    await _experiment(realdb, off, stale, here, status="draft")  # governs nothing
+    running = await _experiment(realdb, off, here, stale, status="running")
+    async with realdb.sessionmaker("a")() as s:
+        name = (await s.get(WorkflowExperiment, running)).name
+    async with realdb.client(key="a", role="admin") as c:
+        url = f"/api/workflows/{off}"
+        _not_a_member(await c.patch(url, json={"is_active": True}), count=1, experiment=name)
+        assert not await _is_active(realdb, off)
+        assert (await c.post(f"/api/experiments/{running}/stop")).status_code == 200
+        assert (await c.patch(url, json={"is_active": True})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_switching_on_waits_for_an_approver_who_is_leaving(realdb, pat):
+    uid = pat["user_id"]
+    off = await _off(realdb, uid)
+    async with realdb.client(key="a", role="admin") as c:
+        async with realdb.control_sessionmaker()() as leaving:
+            await leaving.execute(select(User.id).where(User.id == uid).with_for_update())
+            switching = asyncio.create_task(
+                c.patch(f"/api/workflows/{off}", json={"is_active": True})
+            )
+            await _someone_waits_for_a_lock(realdb, control=True)
+            await leaving.execute(
+                delete(Membership).where(
+                    Membership.user_id == uid,
+                    Membership.organization_id == realdb.info("a").org_id,
+                )
+            )
+            await leaving.commit()
+        _not_a_member(await switching, count=1)
+    assert not await _is_active(realdb, off)
+
+
 @pytest.mark.asyncio
 async def test_an_edit_naming_someone_who_is_leaving_waits_for_them(realdb, pat):
     """The leave has the account's row. The edit waits for it, then finds them

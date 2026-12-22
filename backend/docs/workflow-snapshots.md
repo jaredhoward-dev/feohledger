@@ -30,6 +30,8 @@ the workspace or is erased, their id is replaced by the workspace owner's
 (`services/approval_handover`, decisions §868). No rule changes (levels,
 amounts, counts and segregation stand), and without it the invoice would wait
 for an account that can never act. Nothing else may write it.
+A recall does not: it is refused instead when the snapshot's approvers could no
+longer approve the invoice (`invoice_recall_no_approver`, decisions §873).
 
 **The definition is read `FOR SHARE`** (`workflow_engine._definition_to_freeze`),
 so the steps an invoice freezes are the ones in force when it commits: an edit

@@ -1,9 +1,11 @@
 <script lang="ts">
 	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
+	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { guardUnsavedChanges } from '#lib/stores/unsavedChanges.svelte.ts';
-	import { renumberSteps } from '#lib/utils/workflowSteps.ts';
+	import { renumberSteps, stepToMend } from '#lib/utils/workflowSteps.ts';
+	import { revealElement } from '#lib/utils/revealElement.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { workflowStore } from '#lib/stores/workflows.svelte.ts';
 	import { adminStore } from '#lib/stores/admin.svelte.ts';
@@ -22,6 +24,7 @@
 	import WorkflowCanvas from '#lib/components/workflow-builder/WorkflowCanvas.svelte';
 	import StepPalette from '#lib/components/workflow-builder/StepPalette.svelte';
 	import ConditionBuilder from '#lib/components/workflow-builder/ConditionBuilder.svelte';
+	import ApproversNotActive from '#lib/components/workflow-builder/ApproversNotActive.svelte';
 	import ParallelBranchEditor from '#lib/components/workflow-builder/ParallelBranchEditor.svelte';
 	import CustomStepConfig from '#lib/components/workflow-builder/CustomStepConfig.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
@@ -279,6 +282,18 @@
 		}
 	}
 
+	let configPanel = $state<HTMLElement | null>(null);
+
+	/** Open the step that names someone who is not an active member. */
+	async function showStepToMend() {
+		selectedIndex = stepToMend(
+			steps,
+			new Set(adminStore.users.filter((u) => u.is_active).map((u) => u.id))
+		);
+		await tick();
+		if (configPanel) revealElement(configPanel);
+	}
+
 	async function toggleActive() {
 		if (!workflow) return;
 		try {
@@ -293,7 +308,20 @@
 				'success'
 			);
 		} catch (e: unknown) {
-			toast(e instanceof Error ? e.message : m('workflows.builder.toast.updateFailed'), 'error');
+			// Its steps name someone who is not an active member: the refusal takes
+			// the reader to that step. When an experiment running on it does
+			// (`params.experiment`), the sentence says to stop that instead.
+			const mendable =
+				e instanceof ApiError &&
+				e.code === 'workflow_approver_not_member' &&
+				typeof e.params.experiment !== 'string';
+			toast(
+				e instanceof Error ? e.message : m('workflows.builder.toast.updateFailed'),
+				'error',
+				mendable
+					? { action: { label: m('workflows.builder.toast.showStep'), onclick: showStepToMend } }
+					: undefined
+			);
 		}
 	}
 </script>
@@ -389,7 +417,7 @@
 			</div>
 
 			<!-- Right: step config panel -->
-			<div class="config-panel">
+			<div class="config-panel" bind:this={configPanel}>
 				{#if selectedStep}
 					<div class="config-header">
 						<h3>{selectedStep.name}</h3>
@@ -506,7 +534,7 @@
 
 							{#if cfg.approver_strategy === 'specific'}
 								{@const ids = cfg.approver_ids ?? []}
-								{@const selectedUsers = ids.map((uid: string) => adminStore.users.find(u => u.id === uid)).filter(Boolean)}
+								{@const selectedUsers = ids.map((uid: string) => adminStore.users.find(u => u.id === uid)).filter((u) => u?.is_active)}
 								{@const availableUsers = adminStore.users.filter(u => u.is_active && !ids.includes(u.id))}
 								{@const query = approverSearch.toLowerCase().trim()}
 								{@const filteredUsers = query
@@ -518,6 +546,12 @@
 								<div class="field">
 									<label for="approver-search-input">{m('workflows.builder.approval.approvers')}</label>
 
+									<ApproversNotActive
+										{ids}
+										users={adminStore.users}
+										onremove={(gone) =>
+											updateStepConfig(selectedIndex, 'approver_ids', ids.filter((uid: string) => uid !== gone))}
+									/>
 									{#if selectedUsers.length > 0}
 										<div class="approver-chips">
 											{#each selectedUsers as user}

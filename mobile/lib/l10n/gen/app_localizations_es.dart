@@ -888,6 +888,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esta factura es una factura espejo entre empresas del grupo: sus importes se copiaron de la factura de origen de la otra entidad. Elimine esta factura espejo y corrija la factura original; después vuelva a enrutarla.';
 
   @override
+  String get codedRefusalRecallNoApproverRecaller =>
+      'Esta factura no se puede volver a aprobar sin su aprobación, y quien retira una aprobación no puede volver a aprobarla. Pida a otra persona que pueda aprobar facturas que la retire.';
+
+  @override
+  String get codedRefusalRecallNoApproverDeparted =>
+      'Esta factura necesita la aprobación de personas que ya no pueden aprobar en este espacio de trabajo, así que nadie podría volver a aprobarla. Devuelva a una de ellas el permiso de aprobación, o elimine la factura e introdúzcala de nuevo.';
+
+  @override
   String get codedRefusalErpVoidInProgress =>
       'Esta factura se está anulando en el sistema contable ahora mismo. Espere unos minutos y vuelva a comprobarlo.';
 

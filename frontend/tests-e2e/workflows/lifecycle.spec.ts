@@ -211,4 +211,57 @@ test.describe('workflow lifecycle', () => {
 			await deleteWorkflowById(page, newId);
 		}
 	});
+
+	test('switching on a workflow that names someone gone opens the step to mend', async ({
+		page
+	}) => {
+		// An import is stored switched off and unchecked, so it can name an
+		// account that is not a member here (decisions §873).
+		const resp = await page.request.post(`${API_BASE}/api/workflows/import`, {
+			headers: await authedTenantHeaders(page),
+			data: {
+				definition: {
+					schema_version: 1,
+					name: `${MARKER}Names Someone Gone ${Date.now()}`,
+					steps_config: {
+						steps: [
+							{ number: 1, type: 'extraction', name: 'Read', enabled: true, config: {} },
+							{
+								number: 2,
+								type: 'approval',
+								name: 'Sign-off',
+								enabled: true,
+								config: {
+									approver_strategy: 'specific',
+									approver_ids: ['00000000-0000-4000-8000-000000000873']
+								}
+							}
+						]
+					}
+				}
+			}
+		});
+		expect(resp.status()).toBe(201);
+		const { id } = (await resp.json()) as { id: string };
+
+		await page.goto(`/workflows/${id}`);
+		const toggle = page.locator('button.btn-toggle');
+		await expect(toggle).toHaveText('Inactive');
+		await toggle.click();
+		await expect(page.getByText('These steps name 1 approver who is not an active member')).toBeVisible();
+		await expect(toggle).toHaveText('Inactive');
+
+		await page.getByRole('button', { name: 'Show the step' }).click();
+		const panel = page.locator('.config-panel');
+		await expect(panel).toBeFocused();
+		await expect(panel.getByRole('heading', { name: 'Sign-off' })).toBeVisible();
+
+		// The one left behind is shown, and can be taken off.
+		const left = panel.getByTestId('approvers-not-active');
+		await expect(left).toContainText('Not in the member list');
+		await left.getByRole('button', { name: 'Remove approver Not in the member list' }).click();
+		await expect(left).toBeHidden();
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByText('Workflow saved')).toBeVisible();
+	});
 });
