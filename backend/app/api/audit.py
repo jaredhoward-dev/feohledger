@@ -84,7 +84,7 @@ async def _actor_names(
     names, emails = await member_name_maps(control_db, organization_id, actor_ids)
     if tenant_db is not None:
         gone = {uid for uid in actor_ids if str(uid) not in emails}
-        former = await former_member_addresses(tenant_db, organization_id, gone)
+        former = await former_member_addresses(tenant_db, control_db, organization_id, gone)
         emails.update({str(uid): email for uid, email in former.items()})
     return names, emails
 

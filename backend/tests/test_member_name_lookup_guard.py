@@ -123,6 +123,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/services/member_names.py": {
         "member_names": (2, RESOLVER, "the one tenant-facing name lookup"),
+        "_erased_with_a_membership": (1, MEMBERS, "ids only: which of its members are erased"),
     },
     "app/services/membership_invitations.py": {
         "accept": (1, LOCK, "the accepting account's row lock"),

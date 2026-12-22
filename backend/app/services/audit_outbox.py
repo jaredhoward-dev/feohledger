@@ -12,6 +12,16 @@ client, which is worse than a late row. So:
   the CALLER's control-plane session, so the change and the record that it
   still owes this row commit together (or neither does), and logs the
   alertable ``audit_outbox_enqueued`` ERROR (ids and the error class only).
+* :func:`enqueue` + :func:`deliver_now` are for a change that cannot be undone
+  or refused once made, and must not be announced before it is: the deletion
+  of an account (decisions §875). ``enqueue`` puts the row in the caller's
+  transaction and writes nothing anywhere else, so a change that rolls back
+  leaves no row in another workspace's (append-only) trail claiming it
+  happened, and a process that dies right after the commit has already
+  recorded what it owes. ``deliver_now`` writes it straight after the commit,
+  best effort; what it cannot write, the sweep does. Use
+  ``write_or_enqueue`` only where a trail row that slightly precedes its
+  change is acceptable.
 * :func:`drain_once` (the ``audit-outbox`` sweep, ``run_drain_loop``) writes
   each pending row, oldest first per workspace, marks it delivered, and backs a
   failed one off (:func:`backoff_seconds`). The row carries ``recorded_at``
@@ -23,13 +33,16 @@ advisory lock on it and inserts only when the trail holds no row of that action
 with it. A write whose tenant commit landed but whose answer was lost (so it
 was enqueued), or a delivery whose stamp failed, is therefore never written
 twice — the ``subscription_audits`` pattern (``services/billing/dunning_sweep``).
+``enqueue`` takes the id from its caller, so an event that can happen once
+(``row_id_for``) is one row even when two requests race to record it.
 
 **Synchronous in every audit mode**, like ``record_auth_audit_or_raise``: in
 ``lambda`` mode an SQS hand-off is not "the row exists", and the
 already-written check could not see a row still on its way.
 
 **PII.** ``details`` holds what the audit row holds (addresses of the people
-it is about, as ``user.deleted`` does). Nothing here logs it; errors are
+it is about, as ``user.deleted`` does; an erased account's row holds its id
+and no address, §875). Nothing here logs it; errors are
 recorded and logged by exception class only, never their text.
 """
 
@@ -41,6 +54,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
@@ -181,6 +195,71 @@ async def write_or_enqueue(
     return False
 
 
+#: Namespace of the ids :func:`row_id_for` derives. Never change it: the id is
+#: what a trail is searched for before a row is written again.
+_ROW_ID_NAMESPACE = uuid.UUID("5b0f0c5e-6f0b-4b58-9d0c-2f1f6f3f8a75")
+
+
+def row_id_for(action: str, organization_id: uuid.UUID, entity_id: uuid.UUID) -> uuid.UUID:
+    """The id of the one row ``organization_id`` is owed for an event that
+    happens to ``entity_id`` once, the same however often it is asked for."""
+    return uuid.uuid5(_ROW_ID_NAMESPACE, f"{action}:{organization_id}:{entity_id}")
+
+
+async def enqueue(
+    db: AsyncSession,
+    *,
+    row_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
+    action: str,
+    entity_type: str,
+    entity_id: uuid.UUID | None,
+    details: dict,
+) -> uuid.UUID:
+    """Owe ``organization_id``'s trail this row, in ``db`` (the caller's
+    control-plane transaction): it exists exactly when the change commits.
+    Writes to no trail. An id already queued is left as it is. Returns
+    ``row_id``, for :func:`deliver_now` after the commit."""
+    await db.execute(
+        pg_insert(AuditOutbox)
+        .values(
+            id=row_id,
+            organization_id=organization_id,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            actor_id=actor_id,
+            details=details,
+        )
+        .on_conflict_do_nothing(index_elements=[AuditOutbox.id])
+    )
+    return row_id
+
+
+async def deliver_now(row_ids: list[uuid.UUID]) -> None:
+    """Write rows :func:`enqueue` queued, once their change has COMMITTED.
+    Never raises: the change is done, and what is not written here stays
+    queued for the sweep, with the alertable ``audit_outbox_enqueued``
+    ERROR. A row the sweep reached first is skipped."""
+    from app.database import control_session_factory
+
+    if not row_ids:
+        return
+    try:
+        async with control_session_factory() as control_db:
+            for row_id in row_ids:
+                try:
+                    await _deliver(control_db, row_id, now=_now(), late=False)
+                except Exception as exc:  # noqa: BLE001 — still queued
+                    kind = exc.__class__.__name__
+                    logger.error("%s: outbox_id=%s err=%s", ALERT_ENQUEUED, row_id, kind)
+                    await control_db.rollback()
+                    await _record_failure(control_db, row_id, kind, now=_now())
+    except Exception as exc:  # noqa: BLE001 — the control plane went; the rows are committed
+        logger.error("%s: rows=%d err=%s", ALERT_ENQUEUED, len(row_ids), exc.__class__.__name__)
+
+
 @dataclass
 class DrainResult:
     delivered: int = 0
@@ -190,9 +269,12 @@ class DrainResult:
     pruned: int = 0
 
 
-async def _deliver(control_db: AsyncSession, row_id: uuid.UUID, *, now: datetime) -> None:
+async def _deliver(
+    control_db: AsyncSession, row_id: uuid.UUID, *, now: datetime, late: bool = True
+) -> None:
     """Write one pending row and stamp it delivered. Raises on failure, with
-    the row untouched (the caller records the attempt)."""
+    the row untouched (the caller records the attempt). ``late`` adds
+    ``recorded_at``; the first write, straight after the change, needs none."""
     found = (
         await control_db.execute(
             select(AuditOutbox, Organization.db_name)
@@ -213,7 +295,10 @@ async def _deliver(control_db: AsyncSession, row_id: uuid.UUID, *, now: datetime
         entity_type=row.entity_type,
         entity_id=row.entity_id,
         # When it happened; the tenant row's own timestamp is the delivery.
-        details={**row.details, "recorded_at": row.created_at.isoformat()},
+        details={
+            **row.details,
+            **({"recorded_at": row.created_at.isoformat()} if late else {}),
+        },
     )
     await control_db.rollback()  # no control lock held across the tenant round trip
     await _write_tenant_row(**payload)

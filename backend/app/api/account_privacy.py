@@ -74,22 +74,20 @@ from app.schemas.privacy import (
     AccountErasureResponse,
     AccountExportRequest,
 )
+from app.services import audit_outbox
 from app.services.admin_lockout import (
     LastAdminLockout,
     org_has_active_admin_outside,
     removes_active_admin,
 )
 from app.services.approval_handover import could_hand_over
-from app.services.audit_dispatch import (
-    dispatch_audit,
-    dispatch_auth_audit,
-    record_auth_audit_or_raise,
-)
+from app.services.audit_dispatch import dispatch_audit, record_auth_audit_or_raise
 from app.services.erasure_deferral_notices import (
     answer_term,
     notify_erasure_deferred,
     standing_own_deferral_in,
 )
+from app.services.member_names import ACCOUNT_ERASED_ACTION
 from app.services.memberships import active_memberships
 from app.services.privacy_erasure import (
     AccountStillInWorkspaces,
@@ -576,6 +574,26 @@ async def erase_my_account(
         .all()
     )
 
+    # Each such workspace is owed one row in its own trail, saying only that
+    # the account behind its former member was erased at their request: ids
+    # and that flag, nothing the erasure removed. Queued in the erasure's own
+    # control-plane transaction and written after it commits, so it survives
+    # a crash in between and never announces an erasure that rolled back
+    # (decisions §875).
+    owed_rows = [
+        await audit_outbox.enqueue(
+            control_db,
+            row_id=audit_outbox.row_id_for(ACCOUNT_ERASED_ACTION, other_org_id, user_id),
+            organization_id=other_org_id,
+            actor_id=user_id,
+            action=ACCOUNT_ERASED_ACTION,
+            entity_type="auth",
+            entity_id=user_id,
+            details={"requested_by_subject": True},
+        )
+        for other_org_id in ended_elsewhere
+    ]
+
     request_row = DataSubjectRequest(
         id=uuid.uuid4(),
         organization_id=org_id,
@@ -650,16 +668,9 @@ async def erase_my_account(
             logger.warning(
                 "Deferred erasure not closed (org=%s): %s", other_org_id, type(exc).__name__
             )
-    for other_org_id in ended_elsewhere:
-        # Best effort, after the fact: each such workspace learns only that
-        # the account behind its former member was erased at their request.
-        await dispatch_auth_audit(
-            organization_id=other_org_id,
-            actor_id=user_id,
-            action="auth.account.erased",
-            entity_id=user_id,
-            details={"requested_by_subject": True},
-        )
+    # Written into each trail now; one that cannot be reached is owed the row
+    # and the `audit-outbox` sweep delivers it.
+    await audit_outbox.deliver_now(owed_rows)
 
     return AccountErasureResponse(
         status=STATUS_COMPLETED,
