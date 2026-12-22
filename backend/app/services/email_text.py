@@ -125,11 +125,12 @@ def name_for_email(
     if isinstance(value, EmailName) and value and len(value) <= max_length:
         return value
     text = unicodedata.normalize("NFKC", str(value or ""))
-    text = _printable(text).translate(_DOT_LOOKALIKES)
+    # Brackets first: removed last, they would join what the filters below read
+    # as two words.
+    text = _MARKUP.sub("", _printable(text)).translate(_DOT_LOOKALIKES)
     text = _SCHEME_URL.sub(" ", text)
     text = _WWW.sub(" ", text)
     text = _DOMAIN.sub(lambda m: m.group(0).replace(".", "[.]"), text)
-    text = _MARKUP.sub("", text)
     return EmailName(_one_bounded_line(text, max_length) or fallback)
 
 

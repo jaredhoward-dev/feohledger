@@ -30,6 +30,9 @@ def test_name_for_email_strips_lines_markup_and_links():
     assert name_for_email("Smith & Co.") == "Smith & Co."
     assert name_for_email("‮evil​") == "evil"
     assert name_for_email("   ", fallback="there") == "there"
+    # A bracket inside a word must not hide a link that its removal then joins.
+    for hidden in ("evil.<test", "evil<.test", "w<ww.evil.test", "https:/>/evil.test"):
+        _clean(name_for_email(hidden))
     long = name_for_email("x" * 200)
     assert len(long) == MAX_NAME_LENGTH and long.endswith("…")
     assert address_for_email("pat@example.test\r\n<b>") == "pat@example.testb"
