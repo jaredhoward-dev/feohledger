@@ -574,9 +574,20 @@ names how many on its own `privacy.erasure` audit row
 held each one. A closed request gets no audit row of its own: the erasure's
 row is the event. The person's own deletion does the same in each workspace
 that had ended them and kept a deferral, on that workspace's database, after
-its own commit and best effort (a row left reading `deferred` there is closed
-by nothing else, and is the cost of not failing an erasure that has already
-happened). No migration: `status` is a free string column and `completed_at`
+its own commit and best effort: only the request the person made themselves,
+since one that workspace's own admin made asks for that workspace's records,
+which an erasure run elsewhere does not reach (it stays open, and the admin's
+retry carries it out). **A close that fails is retried until it lands**
+(decisions §869): the `erasure-deferral-close` sweep
+(`services/erasure_deferral_sweep`, hourly, on by default) finds each
+workspace's `deferred` erasures that the person asked for themselves and whose
+account has `users.erased_at` set, and closes them with `completed_at` = that
+moment, not the sweep's. An account that was not erased (a member deactivated
+or removed, or erased from one workspace only) has no `erased_at`, so its
+deferral is never closed this way. Unlike a close made with the erasure, one
+the sweep makes has no erasure row beside it in that workspace, so it writes
+its own `privacy.erasure.deferral_closed` audit row on the request (no actor;
+the subject's id and the date only). No migration: `status` is a free string column and `completed_at`
 already existed (decisions §766). The admin page reads a superseded row as
 "Carried out later"; for the newest deferred row of a person it lists the
 held kinds with their counts, how each is cleared (the table above), and a
