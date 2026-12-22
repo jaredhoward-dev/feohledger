@@ -106,7 +106,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -238,6 +238,24 @@ def _preference(entity_id: uuid.UUID | None):
     )
 
 
+def with_parent_codes(accounts: list[GLAccountPayload]) -> list[GLAccountPayload]:
+    """``accounts`` (a whole pull) with each parent that is in it named by its
+    ERP code, where the adapter gave only its id.
+
+    A streamed page cannot name a parent that sits on another page (Merge.dev,
+    decisions §871), so a new sub-account would be stored with no parent where
+    a one-shot pull stores one. The pull's own payloads are not modified, and a
+    code the adapter did give is kept.
+    """
+    code_of_id = {a.erp_account_id: a.code for a in accounts if a.erp_account_id and a.code}
+    return [
+        replace(a, parent_code=code_of_id[a.parent_erp_account_id])
+        if a.parent_code is None and a.parent_erp_account_id in code_of_id
+        else a
+        for a in accounts
+    ]
+
+
 async def sync_chart_from_erp(
     db: AsyncSession,
     *,
@@ -252,6 +270,7 @@ async def sync_chart_from_erp(
     — and new rows land in ``entity_id``'s chart (shared when None); the repair
     passes (rules 0, 3, 4) cover the whole organization. See the module
     docstring."""
+    accounts = with_parent_codes(accounts)
     result = ChartSyncResult(realm=realm)
     # What every link this pull makes is stamped with (never NULL, §496).
     stamp = link_stamp(realm)
