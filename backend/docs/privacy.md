@@ -459,7 +459,7 @@ Every kind is linked:
 | `open_exceptions` | open or escalated payment-blocking exceptions their own action raised | someone else resolves or dismisses the exception |
 | `open_approvals` | invoices assigned to them, and invoices awaiting approval whose approval step names them. One row per invoice. Until decisions §835 it also counted open approval steps; a deferred erasure stored before then reads as invoices | the invoice is reassigned, decided, or sent back and re-routed |
 | `open_approval_steps` | invoices with an approval step not yet completed that is, or was before an escalation, assigned to them. One row per invoice, however many of its steps are theirs. Until decisions §852 it counted steps; a deferred erasure stored before then reads as steps | the step's invoice is reassigned or decided |
-| `workflow_approver` | active workflow definitions that name them as an approver | an admin takes them out of the workflow's approvers |
+| `workflow_approver` | workflow definitions that name them as an approver, in their active steps or in a draft or running experiment on them | an admin takes them out of the workflow's approvers, and concludes or deletes the experiment |
 | `open_payment_runs` | payment runs they created that are not finished (every status except `completed` and `cancelled`) | the run completes or is cancelled; a `partial` or `failed` run is retried by someone else until it completes |
 | `open_expenses` | their submitted expense reports (and reports with a line they keyed). Until decisions §835 it also counted pending pre-approval requests; a deferred erasure stored before then reads as expense reports | the report is approved or rejected |
 | `open_expense_preapprovals` | their pending expense pre-approval requests | the request is approved or rejected |
@@ -515,8 +515,8 @@ legal advice.**
 
 **Approvals someone else put on them go to the owner instead** (decisions
 §868, `services/approval_handover`). An invoice assigned to the person, a
-named approver seat on one, and an active workflow naming them are not their
-doing and they cannot clear them. When those (`open_approvals`,
+named approver seat on one, and a workflow naming them (its active steps, or a
+draft or running experiment on it) are not their doing and they cannot clear them. When those (`open_approvals`,
 `workflow_approver`) are **all** that holds, the workspace's erasure, the
 person's own account deletion and their leave move every one to the
 workspace's owner and proceed:
@@ -527,8 +527,11 @@ workspace's owner and proceed:
   by segregation of duties (entered or changed it, received or inspected the
   goods, already signed a level); not already named on that approval or that
   workflow, since one person would then hold two of its seats; and, for a
-  seat, allowed to approve the amount (a CFO where the CFO limit applies). A
-  workspace with no owner refuses.
+  seat, allowed to approve the amount (a CFO's seat under a CFO limit goes
+  only to a CFO). A workspace with no owner refuses.
+- **An owner cannot erase someone into their own seat.** When the owner is who
+  asks for the workspace's erasure, a seat or a workflow refuses as above; an
+  assignment still moves. Another admin may ask, or an admin reassigns it.
 - **An approval step comes with its assignment only.** Assigning an invoice
   under review writes the person on the invoice and on its open step
   (`review.assign_reviewer`), so the two move together. A step with no such
@@ -538,8 +541,9 @@ workspace's owner and proceed:
   and its chain, so an approval needs as many people as before. Signatures and
   escalations already recorded are not touched. A workflow's steps are kept as
   a version first.
-- **On the trail:** `invoice.approval_handed_over` per invoice and
-  `workflow.approver_handed_over` per workflow, with both account ids and
+- **On the trail:** `invoice.approval_handed_over` per invoice,
+  `workflow.approver_handed_over` per workflow and
+  `workflow_experiment.approver_handed_over` per experiment, with both account ids and
   `reason` (`left_workspace` or `erasure`), written with the leave or the
   erasure. The owner gets the usual assignment notification for each invoice
   that awaits them now.

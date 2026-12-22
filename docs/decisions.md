@@ -47816,7 +47816,12 @@ invoice and forgot it kept the person in the workspace.
    beside it); `workflow_instances.steps_config_snapshot`; the chain in
    `state_data.approval_levels` (approvers and escalation targets, never the
    recorded `approvals` and `escalations`); active
-   `workflow_definitions.steps_config` (its steps kept as a version first).
+   `workflow_definitions.steps_config` (its steps kept as a version first);
+   and both arms of a draft or running `workflow_experiments` row, whose steps
+   new invoices freeze in place of the workflow's. The scan counts an
+   experiment as the workflow it is on (`workflow_approver`), so the count is
+   still the length of the `/workflows?held_by=` list. A concluded one assigns
+   nothing more and is left as the record of what ran.
    The mover asks the §754 scan what to move and, in the same transaction,
    asks it again afterwards: unless it finds nothing at all, the move is
    undone and refused.
@@ -47831,13 +47836,23 @@ invoice and forgot it kept the person in the workspace.
    `review.segregated_from_approving` (uploader and implicated actors, receipt
    and inspection recorders, whoever signed a level of the running chain), the
    rule every assigning door reads, `require_segregation: false` included; not
-   already named anywhere on that approval or workflow; and for a seat, not
-   refused by the maximum-amount or CFO gate on that invoice. A workflow with
-   a CFO limit does not pass from a CFO to an owner who is not one. No owner:
-   refused.
+   already named anywhere on that approval, workflow or experiment arm; and
+   for a seat, not refused by the maximum-amount or CFO gate on that invoice.
+   A seat, workflow or arm with a CFO limit does not pass from a CFO to an
+   owner who is not one, whatever the invoice's amount is now: it is 0 until
+   the document is read. No owner: refused.
 5. **Never fewer people.** One id replaces another, seat for seat. The owner
    already on the approval is refused even where the level would still need
    two people, because one person would hold two of its seats.
+   **Nor may an owner seat themselves.** An erasure the owner asks for is
+   refused when a seat, a workflow or an experiment would move: erasing a
+   member would otherwise let them approve an invoice every other door refuses
+   them (`approval_not_named_approver`). An assignment restricts nobody and
+   still moves. The owner may ask another admin to do it: two people, and the
+   trail names the admin as actor and the owner as the new approver. Whoever
+   becomes the owner later gains nothing, because a seat stays with the person
+   it was given to. A leave and a person's own deletion are the leaver's own
+   act and unaffected.
 6. **An open approval step goes with its assignment, and only with it.**
    `review.assign_reviewer` writes one assignment twice, on the invoice and on
    its open step, so an assigned invoice under review nearly always shows
@@ -47853,6 +47868,27 @@ invoice and forgot it kept the person in the workspace.
    an approver, which the second scan reports as `open_invoices`: refused. One
    that waited finds the seat is the owner's (403
    `approval_not_named_approver`).
+   *A new invoice* reads the workflow it freezes `FOR SHARE`
+   (`workflow_engine._definition_to_freeze`). It used to read it plainly, wait
+   on its insert's foreign key, and land with the old steps. `FOR KEY SHARE`
+   would stop a handover but not an edit, whose `UPDATE` does not conflict
+   with it. One that arrives second freezes the owner; one that arrived first
+   makes the handover's second scan refuse, and asking again moves both.
+   *The owner* is held in place: the caller has the workspace's control-plane
+   row from before the first tenant lock until after the tenant commit (its
+   own through `guard_owner`, the others `FOR SHARE`, all at once by id), and
+   every transfer, claim and removal of an owner takes that row. It is the
+   caller's own transaction, so it cannot wait on itself, and control before
+   tenant everywhere, because a cycle across two databases is a deadlock
+   neither server sees. The owner's roles are not held: losing one later is
+   what it is for any approver.
+   *Nobody is written back.* Creating, editing or restoring a workflow, and
+   creating or editing an experiment, refuse an approver the change ADDS who
+   is not an active member (409 `workflow_approver_not_member`,
+   `services/workflow_approvers`); one already stored passes, so stale steps
+   can still be edited. These doors lock the row they compare with, as does
+   the adaptive threshold's apply, and hold the named accounts `FOR SHARE`
+   first, so a person leaving at that moment is waited for and found gone.
 8. **Several workspaces.** An account deletion is held by every workspace with
    a membership row, so it proceeds only when each can hand over; all are
    prepared before any is committed, and otherwise every one is listed and
@@ -47862,8 +47898,10 @@ invoice and forgot it kept the person in the workspace.
    owner who can act on it, nothing of the person is erased, and asking again
    finds only what is left.
 9. **Record and notice.** `invoice.approval_handed_over` per invoice
-   (`from_user_id`, `to_user_id`, `reason`, `assignment`, `approver_seat`) and
-   `workflow.approver_handed_over` per workflow; the actor is whoever asked.
+   (`from_user_id`, `to_user_id`, `reason`, `assignment`, `approver_seat`),
+   `workflow.approver_handed_over` per workflow and
+   `workflow_experiment.approver_handed_over` per experiment; the actor is
+   whoever asked.
    The owner gets the existing `invoice_assigned` notification for each
    invoice that awaits them now; a later level is announced at its turn.
    An owner's out-of-office is not followed: the seat is the owner's, their
@@ -47880,6 +47918,14 @@ invoice and forgot it kept the person in the workspace.
 - *The money gates for a plain assignment.* Assigning does not restrict who
   approves, and §680 leaves them out for figures that can still change.
 - *The admin's delete.* An admin can reassign, and is told what to.
+- *Refusing every erasure an owner asks for.* A plain assignment gives them
+  nothing they lack.
+- *A kind of its own for experiments.* It would need a list, a link and a
+  sentence in four places for what is, to whoever clears it, the same
+  workflow.
+- *Counting the invoice that arrived first and moving it too.* The handover
+  would take an invoice's lock while holding its workflow's, the reverse of a
+  submission.
 
 **Where it is pinned.** `backend/tests/test_approval_handover.py`: a leave end
 to end with each kind of record, both audit actions, the notifications, the
@@ -47890,7 +47936,12 @@ workflow, no owner, a clerk owner and a non-CFO owner, each refused with every
 row unchanged; a leave whose trail row cannot be written; an approval landing
 before and after the handover's lock; the workspace's erasure of a sole and a
 shared member; an account two workspaces hold, refused while one has no owner;
-an erasure that fails after the other workspace committed, run again.
+an erasure that fails after the other workspace committed, run again; an owner
+refused a seat, a workflow and an experiment by their own erasure, and given an
+assignment; both orders of a new invoice and a handover; an experiment held,
+listed and moved, and an arm that already names the owner; a CFO's seat on an
+invoice for 0; ownership held while each handover is written; every door that
+writes steps, and an edit that waits for a leaver.
 
 Docs: `backend/docs/privacy.md` § Deferred while open records still name the
 person, `docs/user-management.md`, `backend/docs/workflow-snapshots.md`,
