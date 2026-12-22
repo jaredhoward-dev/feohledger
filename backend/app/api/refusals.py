@@ -851,7 +851,7 @@ def erasure_extension_at_limit_detail(latest: date) -> dict:
     )
 
 
-def erasure_extension_refusal(term: AnswerTerm, today: date) -> dict | None:
+def erasure_extension_refusal(term: "AnswerTerm", today: date) -> dict | None:
     """The coded refusal of an extension recorded ``today``, whatever its date,
     or None when one can be recorded. The route raises it and the history ships
     it beside the row, so the two cannot disagree."""
