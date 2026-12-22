@@ -2155,7 +2155,7 @@ export const messages = {
 	'admin.privacy.copyId': "Copier l’identifiant",
 	'admin.privacy.status.superseded': "Effectuée plus tard",
 	'admin.privacy.deferred.lead': "Rien n’a été effacé. Si cette personne a encore accès, désactivez-la dans Utilisateurs, ce qui y met fin aussitôt. Réglez ce qui est listé ici, puis réessayez :",
-	'admin.privacy.deferred.removed': "Cette personne n’est plus membre de cet espace de travail : les dossiers ouverts ne retiennent donc plus cette demande. Retirer quelqu’un n’efface pas ce que l’espace de travail conserve à son sujet, comme les notifications qui lui ont été envoyées, son nom sur les messages de chat et ses documents. Réessayez pour l’effacer et répondre à cette demande.",
+	'admin.privacy.deferred.removed': "Cette personne n’est plus membre de cet espace de travail : les dossiers ouverts ne retiennent donc plus cette demande. Retirer quelqu’un n’efface pas ce que l’espace de travail conserve à son sujet, comme les notifications qui lui ont été envoyées et son nom sur les messages de chat. Réessayez pour l’effacer et répondre à cette demande.",
 	'admin.privacy.deferred.answerDue': 'Une réponse à cette demande est due au plus tard le {date}, un mois après sa réception.',
 	'admin.privacy.deferred.answerDueExtended': "Une réponse à cette demande est due au plus tard le {date}. Le délai de réponse a été prolongé le {when}.",
 	'admin.privacy.deferred.answerOverdue': "La réponse à cette demande est en retard. Elle était due au plus tard le {date}, un mois après la réception de la demande.",

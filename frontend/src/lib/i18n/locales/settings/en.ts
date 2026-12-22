@@ -2172,7 +2172,7 @@ export const enSettings = {
 	'admin.privacy.copyId': "Copy id",
 	'admin.privacy.status.superseded': "Carried out later",
 	'admin.privacy.deferred.lead': "Nothing has been erased. If this person still has access, deactivate them under Users, which ends it at once. Settle what is listed here, then try again:",
-	'admin.privacy.deferred.removed': "This person is no longer a member of this workspace, so open records no longer hold this request. Removing someone does not erase what the workspace keeps about them, such as notifications sent to them, their name on chat messages and their documents. Try again to erase it and answer this request.",
+	'admin.privacy.deferred.removed': "This person is no longer a member of this workspace, so open records no longer hold this request. Removing someone does not erase what the workspace keeps about them, such as notifications sent to them and their name on chat messages. Try again to erase it and answer this request.",
 	'admin.privacy.deferred.answerDue': 'An answer to this request is due by {date}, one month after it was received.',
 	'admin.privacy.deferred.answerDueExtended': "An answer to this request is due by {date}. The time to answer was extended on {when}.",
 	'admin.privacy.deferred.answerOverdue': "The answer to this request is overdue. It was due by {date}, one month after the request was received.",

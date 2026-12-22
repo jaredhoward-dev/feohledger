@@ -701,8 +701,8 @@ retry.
 (decisions §876). `DELETE /api/admin/users/{id}`, its override and the bulk
 delete (and a leave or an IdP's removal) end the membership, or delete the
 account when only this workspace uses it. They erase nothing else: the person's
-notifications, the name on their chat messages, their documents and their
-assistant-meter rows stay, and the audit export goes on showing the address the
+notifications, the name on their chat messages and their assistant-meter rows
+stay, and the audit export goes on showing the address the
 removal row recorded. So a `deferred` erasure stays open, whoever asked for it,
 with its due date unchanged. `GET /api/privacy/requests` marks it
 `subject_removed: true`, worked out on each read from the workspace's

@@ -2155,7 +2155,7 @@ export const messages = {
 	'admin.privacy.copyId': "ID kopieren",
 	'admin.privacy.status.superseded': "Später ausgeführt",
 	'admin.privacy.deferred.lead': "Es wurde nichts gelöscht. Hat die Person noch Zugriff, deaktivieren Sie sie unter Benutzer; das beendet ihn sofort. Erledigen Sie die folgenden Punkte und versuchen Sie es dann erneut:",
-	'admin.privacy.deferred.removed': "Diese Person ist kein Mitglied dieses Workspace mehr; offene Vorgänge halten diesen Antrag daher nicht mehr auf. Das Entfernen einer Person löscht nicht, was der Workspace über sie speichert, etwa an sie gesendete Benachrichtigungen, ihren Namen an Chatnachrichten und ihre Dokumente. Versuchen Sie es erneut, um dies zu löschen und den Antrag zu erledigen.",
+	'admin.privacy.deferred.removed': "Diese Person ist kein Mitglied dieses Workspace mehr; offene Vorgänge halten diesen Antrag daher nicht mehr auf. Das Entfernen einer Person löscht nicht, was der Workspace über sie speichert, etwa an sie gesendete Benachrichtigungen und ihren Namen an Chatnachrichten. Versuchen Sie es erneut, um dies zu löschen und den Antrag zu erledigen.",
 	'admin.privacy.deferred.answerDue': 'Eine Antwort auf diesen Antrag ist bis {date} fällig, einen Monat nach Eingang.',
 	'admin.privacy.deferred.answerDueExtended': "Eine Antwort auf diesen Antrag ist bis {date} fällig. Die Antwortfrist wurde am {when} verlängert.",
 	'admin.privacy.deferred.answerOverdue': "Die Antwort auf diesen Antrag ist überfällig. Sie war bis {date} fällig, einen Monat nach Eingang des Antrags.",

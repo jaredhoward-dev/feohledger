@@ -2145,7 +2145,7 @@ export const messages = {
 	'admin.privacy.copyId': "IDをコピー",
 	'admin.privacy.status.superseded': "後日実施済み",
 	'admin.privacy.deferred.lead': "まだ何も消去されていません。この方にまだアクセス権がある場合は、「ユーザー」で無効化するとすぐに終了します。以下を完了してから、もう一度お試しください：",
-	'admin.privacy.deferred.removed': "この方はすでにこのワークスペースのメンバーではないため、未完了の記録がこのリクエストを保留することはなくなりました。メンバーを削除しても、本人宛ての通知、チャットメッセージ上の名前、本人の書類など、ワークスペースが保持する情報は消去されません。もう一度お試しいただくと、これらを消去してリクエストを完了できます。",
+	'admin.privacy.deferred.removed': "この方はすでにこのワークスペースのメンバーではないため、未完了の記録がこのリクエストを保留することはなくなりました。メンバーを削除しても、本人宛ての通知やチャットメッセージ上の名前など、ワークスペースが保持する情報は消去されません。もう一度お試しいただくと、これらを消去してリクエストを完了できます。",
 	'admin.privacy.deferred.answerDue': 'このリクエストへの回答期限は {date}（受領から 1 か月後）です。',
 	'admin.privacy.deferred.answerDueExtended': "このリクエストへの回答期限は {date} です（{when} に延長を記録）。",
 	'admin.privacy.deferred.answerOverdue': "このリクエストへの回答は期限を過ぎています。期限は {date}（受領から 1 か月後）でした。",

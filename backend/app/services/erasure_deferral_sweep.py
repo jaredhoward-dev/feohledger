@@ -19,7 +19,7 @@ erasure and by nothing else (§829). A workspace that erases one membership
 leaves it NULL, and so does a deactivation, a removal and a person leaving:
 their deferrals are not touched. An account row an admin deleted outright has
 no ``erased_at`` to read either, and that is right: a delete takes the account
-and leaves this workspace's notifications, chat names, documents and meter rows
+and leaves this workspace's notifications, chat names and assistant-meter rows
 of the person, so their request has not been carried out. The history says so
 (``subject_removed``) and the admin's retry erases what is left and closes it
 (decisions §876).

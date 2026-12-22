@@ -2155,7 +2155,7 @@ export const messages = {
 	'admin.privacy.copyId': "Copiar id.",
 	'admin.privacy.status.superseded': "Realizada después",
 	'admin.privacy.deferred.lead': "No se ha borrado nada. Si esta persona aún tiene acceso, desactívela en Usuarios, lo que lo termina de inmediato. Resuelva lo que se indica aquí y vuelva a intentarlo:",
-	'admin.privacy.deferred.removed': "Esta persona ya no es miembro de este espacio de trabajo, así que los registros abiertos ya no retienen esta solicitud. Quitar a alguien no borra lo que el espacio de trabajo conserva sobre esa persona, como las notificaciones que se le enviaron, su nombre en los mensajes de chat y sus documentos. Vuelva a intentarlo para borrarlo y atender esta solicitud.",
+	'admin.privacy.deferred.removed': "Esta persona ya no es miembro de este espacio de trabajo, así que los registros abiertos ya no retienen esta solicitud. Quitar a alguien no borra lo que el espacio de trabajo conserva sobre esa persona, como las notificaciones que se le enviaron y su nombre en los mensajes de chat. Vuelva a intentarlo para borrarlo y atender esta solicitud.",
 	'admin.privacy.deferred.answerDue': 'La respuesta a esta solicitud vence el {date}, un mes después de recibirla.',
 	'admin.privacy.deferred.answerDueExtended': "La respuesta a esta solicitud vence el {date}. El plazo de respuesta se amplió el {when}.",
 	'admin.privacy.deferred.answerOverdue': "La respuesta a esta solicitud está atrasada. Vencía el {date}, un mes después de recibirla.",
