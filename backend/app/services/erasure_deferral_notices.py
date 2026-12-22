@@ -81,21 +81,6 @@ class AnswerTerm:
     #: The latest date an extension may set, three months after receipt.
     ceiling: date
 
-    def extension_refusal(self, today: date) -> dict | None:
-        """The coded refusal of an extension recorded ``today``, whatever its
-        date, or None when one can be recorded. The route raises it and the
-        history ships it beside the row, so the two cannot disagree."""
-        from app.api.refusals import (
-            erasure_extension_at_limit_detail,
-            erasure_extension_too_late_detail,
-        )
-
-        if today > self.tell_by:
-            return erasure_extension_too_late_detail(self.tell_by)
-        if self.due >= self.ceiling:
-            return erasure_extension_at_limit_detail(self.ceiling)
-        return None
-
     def overdue(self, today: date) -> bool:
         """Whether the last day to answer has passed. That day still counts."""
         return today > self.due

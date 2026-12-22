@@ -19,11 +19,15 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
 
 from app.config import settings
 from app.services.credential_crypto import CredentialCryptoError
+
+if TYPE_CHECKING:
+    from app.services.erasure_deferral_notices import AnswerTerm
 
 
 def coded_refusal(code: str, message: str, **params: object) -> dict:
@@ -845,6 +849,17 @@ def erasure_extension_at_limit_detail(latest: date) -> dict:
         f"{latest.isoformat()}, three months after the request was received.",
         latest=latest.isoformat(),
     )
+
+
+def erasure_extension_refusal(term: AnswerTerm, today: date) -> dict | None:
+    """The coded refusal of an extension recorded ``today``, whatever its date,
+    or None when one can be recorded. The route raises it and the history ships
+    it beside the row, so the two cannot disagree."""
+    if today > term.tell_by:
+        return erasure_extension_too_late_detail(term.tell_by)
+    if term.due >= term.ceiling:
+        return erasure_extension_at_limit_detail(term.ceiling)
+    return None
 
 
 def erasure_extension_date_out_of_range_detail(*, after: date, latest: date) -> dict:

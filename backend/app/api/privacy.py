@@ -63,6 +63,7 @@ from app.api.refusals import (
     coded_refusal,
     erasure_extension_date_out_of_range_detail,
     erasure_extension_not_deferred_detail,
+    erasure_extension_refusal,
     erasure_open_records_detail,
     erasure_override_blocked_detail,
 )
@@ -836,7 +837,7 @@ async def extend_deferred_erasure(
     # another extension, is judged on what is true now.
     now = datetime.now(UTC)
     term = answer_term(row)
-    if refusal := term.extension_refusal(now.date()):
+    if refusal := erasure_extension_refusal(term, now.date()):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     if not term.due < body.due <= term.ceiling:
         raise HTTPException(

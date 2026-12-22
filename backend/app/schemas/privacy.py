@@ -280,7 +280,10 @@ class DataSubjectRequestSummary(BaseModel):
 
     @classmethod
     def from_row(cls, row, *, account_erased: bool = False) -> DataSubjectRequestSummary:
-        from app.api.refusals import erasure_extension_not_deferred_detail
+        from app.api.refusals import (
+            erasure_extension_not_deferred_detail,
+            erasure_extension_refusal,
+        )
         from app.services.erasure_deferral_notices import answer_term, carried_out_elsewhere
 
         term = answer_term(row)
@@ -289,7 +292,9 @@ class DataSubjectRequestSummary(BaseModel):
         refusal = None
         if term:
             refusal = (
-                erasure_extension_not_deferred_detail() if done else term.extension_refusal(today)
+                erasure_extension_not_deferred_detail()
+                if done
+                else erasure_extension_refusal(term, today)
             )
         return cls(
             id=str(row.id),

@@ -21,6 +21,7 @@ import pytest
 from sqlalchemy import select, update
 
 from app.api import account_privacy
+from app.api.refusals import erasure_extension_refusal
 from app.models.data_subject_request import (
     STATUS_DEFERRED,
     STATUS_SUPERSEDED,
@@ -70,12 +71,18 @@ def test_the_ceiling_is_three_calendar_months_after_receipt(received, latest):
 
 def test_an_extension_can_be_recorded_through_the_last_day_of_the_first_month():
     term = AnswerTerm(due=date(2026, 2, 28), tell_by=date(2026, 2, 28), ceiling=date(2026, 4, 30))
-    assert term.extension_refusal(date(2026, 2, 28)) is None
-    assert term.extension_refusal(date(2026, 3, 1))["code"] == "erasure_extension_too_late"
+    assert erasure_extension_refusal(term, date(2026, 2, 28)) is None
+    assert erasure_extension_refusal(term, date(2026, 3, 1))["code"] == "erasure_extension_too_late"
     at_ceiling = AnswerTerm(due=term.ceiling, tell_by=term.tell_by, ceiling=term.ceiling)
-    assert at_ceiling.extension_refusal(date(2026, 2, 1))["code"] == "erasure_extension_at_limit"
+    assert (
+        erasure_extension_refusal(at_ceiling, date(2026, 2, 1))["code"]
+        == "erasure_extension_at_limit"
+    )
     # Late says so, at the ceiling or not: the month is what cannot be undone.
-    assert at_ceiling.extension_refusal(date(2026, 3, 1))["code"] == "erasure_extension_too_late"
+    assert (
+        erasure_extension_refusal(at_ceiling, date(2026, 3, 1))["code"]
+        == "erasure_extension_too_late"
+    )
 
 
 def test_an_answer_is_overdue_from_the_day_after_the_date_in_force():
