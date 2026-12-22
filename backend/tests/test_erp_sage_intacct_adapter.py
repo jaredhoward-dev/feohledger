@@ -100,7 +100,8 @@ class FakeIntacct:
                 return httpx.Response(503, json={})
             page = pages[idx] if idx < len(pages) else []
             nxt = body["start"] + body["size"] if idx + 1 < len(pages) else None
-            return httpx.Response(200, json={"ia::result": page, "ia::meta": {"next": nxt}})
+            meta = {"totalCount": sum(len(p) for p in pages), "next": nxt}
+            return httpx.Response(200, json={"ia::result": page, "ia::meta": meta})
         if path.endswith("/objects/accounts-payable/bill") and request.method == "POST":
             status = self.create_statuses.pop(0) if self.create_statuses else self.create_status
             if status in (200, 201) and self.bill is None:

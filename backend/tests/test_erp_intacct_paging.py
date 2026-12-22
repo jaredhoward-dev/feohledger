@@ -171,6 +171,33 @@ def test_within_the_bound_the_one_shot_listing_is_the_only_page(fake, collection
     assert listing.rows == asyncio.run(one_shot())
 
 
+# -- the one-shot walk by ``start`` proves it read everything ---------------------
+
+
+@pytest.mark.parametrize(
+    ("after", "why"),
+    [
+        ([2, 3, 4, 5], "a row already read was deleted, so vendor 3 is never read"),
+        ([1, 2, 3, 4], "a row not yet read was deleted"),
+        ([1, 2, 3, 4, 5, 6], "a row was created"),
+        ([0, 1, 2, 3, 4], "a row already read comes twice, with the count unchanged"),
+    ],
+)
+def test_a_one_shot_listing_that_changed_under_the_walk_is_refused(fake, monkeypatch, after, why):
+    _change_after_first_page(fake, monkeypatch, [1, 2, 3, 4, 5], after)
+    with pytest.raises(ErpListingIncomplete) as caught:
+        asyncio.run(_adapter().list_vendors())
+    assert caught.value.gap is ListingGap.fetch_failed, why
+
+
+def test_an_equal_delete_and_create_is_the_one_change_a_one_shot_listing_misses(fake, monkeypatch):
+    """The documented limit (decisions §870): vendor 1 goes and vendor 6 comes
+    between two requests, so the count holds and vendor 3 is left out."""
+    _change_after_first_page(fake, monkeypatch, [1, 2, 3, 4, 5], [2, 3, 4, 5, 6])
+    vendors = asyncio.run(_adapter().list_vendors())
+    assert [v.erp_vendor_id for v in vendors] == ["V-1", "V-2", "V-4", "V-5", "V-6"]
+
+
 # -- the collection changing under the walk -------------------------------------
 
 
@@ -367,6 +394,47 @@ def test_a_later_page_that_does_not_follow_on_is_fetch_failed(canned, page):
     with pytest.raises(ErpListingIncomplete) as caught:
         asyncio.run(_adapter().list_vendor_page("2:2"))
     assert caught.value.gap is ListingGap.fetch_failed
+
+
+_LISTINGS = ["list_vendors", "list_gl_accounts", "list_pos_report"]
+
+
+@pytest.mark.parametrize("name", _UNUSABLE)
+@pytest.mark.parametrize("listing", _LISTINGS)
+def test_a_one_shot_listing_never_reads_an_unusable_later_page_as_its_end(canned, name, listing):
+    """`{}` used to end the walk, and a row that is not an object was dropped."""
+    first = _page([1, 2], total=4, more=True)
+    canned.answers = [first, _UNUSABLE[name]]
+    with pytest.raises(ErpListingIncomplete) as caught:
+        asyncio.run(getattr(_adapter(), listing)())
+    assert caught.value.gap is ListingGap.fetch_failed
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        pytest.param(_page([3], total=4), id="fewer rows than counted"),
+        pytest.param(_page([3, 4, 5], total=4), id="more rows than counted"),
+        pytest.param(_page([2, 3], total=4), id="a key twice"),
+        pytest.param(_page([3, 4], total=5), id="another count"),
+        pytest.param(_page([3, 4], total=4, next=3), id="next that does not move on"),
+    ],
+)
+@pytest.mark.parametrize("listing", _LISTINGS)
+def test_a_one_shot_listing_whose_rows_do_not_add_up_is_fetch_failed(canned, last, listing):
+    canned.answers = [_page([1, 2], total=4, more=True), last]
+    with pytest.raises(ErpListingIncomplete) as caught:
+        asyncio.run(getattr(_adapter(), listing)())
+    assert caught.value.gap is ListingGap.fetch_failed
+
+
+def test_rows_with_no_key_count_and_still_reach_the_chart_sync(canned):
+    last = _page([3, 4], total=4)
+    for row in last["ia::result"]:
+        del row["key"]
+    canned.answers = [_page([1, 2], total=4, more=True), last]
+    accounts = asyncio.run(_adapter().list_gl_accounts())
+    assert [a.erp_account_id for a in accounts] == ["key:1", "key:2", "", ""]
 
 
 def test_a_refused_token_is_fetch_failed(monkeypatch):
