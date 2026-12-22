@@ -18,7 +18,7 @@ A server-side catcher that turns one back into text reads it through
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from fastapi import HTTPException
 
@@ -804,6 +804,41 @@ ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE = (
     "Only an erasure that is waiting on open records can be overridden, and this one "
     "is not (it was answered, or it is not an erasure of a member)."
 )
+
+
+#: `POST /api/privacy/requests/{id}/extension` (decisions §867): the request
+#: named is not an erasure of a member that is still deferred.
+ERASURE_EXTENSION_NOT_DEFERRED = "erasure_extension_not_deferred"
+ERASURE_EXTENSION_NOT_DEFERRED_MESSAGE = (
+    "Only an erasure that is waiting on open records can have its answer date "
+    "extended, and this one is not (it was answered, or it is not an erasure of a member)."
+)
+#: The first month is over: the person had to be told of an extension by
+#: `params.tell_by` (`YYYY-MM-DD`).
+ERASURE_EXTENSION_TOO_LATE = "erasure_extension_too_late"
+#: The new date is not after `params.after` or is past `params.latest`.
+ERASURE_EXTENSION_DATE_OUT_OF_RANGE = "erasure_extension_date_out_of_range"
+
+
+def erasure_extension_too_late_detail(tell_by: date) -> dict:
+    """The 409 detail of an extension asked for after the first month."""
+    return coded_refusal(
+        ERASURE_EXTENSION_TOO_LATE,
+        "The time to answer this request can no longer be extended: the person had to "
+        f"be told of an extension within one month of the request, by {tell_by.isoformat()}.",
+        tell_by=tell_by.isoformat(),
+    )
+
+
+def erasure_extension_date_out_of_range_detail(*, after: date, latest: date) -> dict:
+    """The 422 detail of an extension to a date outside the allowed window."""
+    return coded_refusal(
+        ERASURE_EXTENSION_DATE_OUT_OF_RANGE,
+        f"Choose a date after {after.isoformat()}, when the answer is due now, and no "
+        f"later than {latest.isoformat()}, three months after the request was received.",
+        after=after.isoformat(),
+        latest=latest.isoformat(),
+    )
 
 
 def erasure_override_blocked_detail(blockers: dict[str, int]) -> dict:
