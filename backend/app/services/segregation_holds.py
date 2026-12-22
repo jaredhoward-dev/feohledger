@@ -794,20 +794,37 @@ async def open_records(
         return {}
     factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
     async with factory() as session:
-        await _receiving(session, tally)
-        await _in_flight(session, tally)
-        await _workflow_definitions(session, tally)
-        await _exceptions(session, tally)
-        await _payment_runs(session, tally)
-        await _expense_reports(session, tally)
-        await _expense_preapprovals(session, tally)
-        await _requisitions(session, tally)
-        await _vendor_changes(session, tally)
-        await _vendor_reviews(session, tally)
-        await _portal_logins(session, tally)
-        await _recurring_templates(session, tally)
-        await _intake_requests(session, tally)
+        await _every_pass(session, tally)
     return tally.result()
+
+
+async def _every_pass(session: AsyncSession, tally: _Tally) -> None:
+    await _receiving(session, tally)
+    await _in_flight(session, tally)
+    await _workflow_definitions(session, tally)
+    await _exceptions(session, tally)
+    await _payment_runs(session, tally)
+    await _expense_reports(session, tally)
+    await _expense_preapprovals(session, tally)
+    await _requisitions(session, tally)
+    await _vendor_changes(session, tally)
+    await _vendor_reviews(session, tally)
+    await _portal_logins(session, tally)
+    await _recurring_templates(session, tally)
+    await _intake_requests(session, tally)
+
+
+async def open_records_seen_by(
+    session: AsyncSession, user_id: uuid.UUID
+) -> tuple[dict[str, int], dict[str, set[uuid.UUID]]]:
+    """:func:`open_records` for one person as ``session`` sees it, its own
+    uncommitted writes included, with the rows counted: ``({kind: count},
+    {kind: ids})``. For ``services/approval_handover``, which asks again after
+    it has moved the person's seats and before it commits. The passes expunge
+    the session, so flush it first and give it one no caller holds rows of."""
+    tally = _Tally([user_id])
+    await _every_pass(session, tally)
+    return tally.result()[user_id], tally.records[user_id]
 
 
 async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
@@ -852,6 +869,23 @@ async def open_record_ids(db_name: str, user_id: uuid.UUID, kind: str) -> set[uu
     async with factory() as session:
         await count_pass(session, tally)
     return tally.records[user_id].get(kind, set())
+
+
+#: The kinds put on a person by someone else, which they cannot clear: an
+#: invoice assigned to them or a named seat on one, and an active workflow that
+#: names them. When these are all that holds a leave or an erasure, they go to
+#: the workspace's owner instead (``services/approval_handover``, decisions
+#: §868). An open approval step may come with them, but only as the mirror
+#: ``review.assign_reviewer`` writes of an assignment; one that is not still
+#: refuses, which the handover settles by asking again once it has moved them.
+HANDOVER_KINDS: frozenset[str] = frozenset({KIND_OPEN_APPROVALS, KIND_WORKFLOW_APPROVER})
+
+
+def may_be_handed_over(holds: Mapping[str, int]) -> bool:
+    """Whether ``holds`` is only work someone else put on the person. Necessary,
+    not sufficient: the owner must also be able to take every record."""
+    kinds = set(holds)
+    return bool(kinds & HANDOVER_KINDS) and kinds <= HANDOVER_KINDS | {KIND_OPEN_APPROVAL_STEPS}
 
 
 #: The kinds an admin's override of a deferred erasure never proceeds past

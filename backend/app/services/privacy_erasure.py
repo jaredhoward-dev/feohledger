@@ -623,13 +623,76 @@ async def record_deferred_erasure_in(db_name: str, **record) -> uuid.UUID | None
 
 async def refuse_while_open_records_hold(
     control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
-) -> None:
-    """Raise ``segregation_holds.HeldByOpenRecords`` while any does."""
-    from app.services.segregation_holds import HeldByOpenRecords
+) -> dict[str, int]:
+    """Raise ``segregation_holds.HeldByOpenRecords`` while any does, except
+    work someone else put on the person, which is returned for
+    :func:`hand_over_or_refuse` to move once every other refusal has been
+    asked (decisions §868)."""
+    from app.services.segregation_holds import HeldByOpenRecords, may_be_handed_over
 
     holds = await open_records_holding(control_db, organization_id, subject_id)
-    if holds:
+    if holds and not may_be_handed_over(holds):
         raise HeldByOpenRecords(holds)
+    return holds
+
+
+#: ``reason`` on a handover's audit rows.
+HANDOVER_REASON_ERASURE = "erasure"
+
+
+async def hand_over_or_refuse(
+    tenant_db: AsyncSession | None,
+    *,
+    organization_id: uuid.UUID,
+    subject_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
+    holds: dict[str, int],
+    elsewhere: list[tuple[uuid.UUID, str, str, str, dict[str, int]]] | None = None,
+) -> None:
+    """Hand what waits on the person to each workspace's owner
+    (``services/approval_handover``, decisions §868), or raise
+    ``HeldByOpenRecords`` having moved nothing anywhere.
+
+    ``holds`` is this workspace's, moved in ``tenant_db``'s own transaction,
+    so it lands with the erasure. ``elsewhere`` is the other workspaces that
+    hold the person's own account deletion
+    (:func:`open_records_holding_elsewhere`): each is moved on a session of
+    its own, none is committed until all of them and this one can be, and they
+    are committed here, before the erasure's first irreversible step, rather
+    than keep another workspace's invoices locked through it. If a commit
+    fails, or the erasure after it does, what has moved stays with an owner
+    who can act on it, nothing of the person is erased, and asking again finds
+    only what is left."""
+    from app.services.approval_handover import CannotHandOver, Handover, prepare, prepare_in
+    from app.services.segregation_holds import HeldByOpenRecords, may_be_handed_over
+
+    elsewhere = elsewhere or []
+    if not holds and not elsewhere:
+        return
+    refused = HeldByOpenRecords(holds, elsewhere=elsewhere)
+    if any(not may_be_handed_over(there[4]) for there in elsewhere) or (
+        holds and tenant_db is None
+    ):
+        raise refused
+    others: list[Handover] = []
+    try:
+        for other_id, _name, _slug, db_name, _holds in elsewhere:
+            others.append(await prepare_in(db_name, organization_id=other_id, person_id=subject_id))
+        # Last, so a refusal anywhere leaves the caller's session untouched.
+        here = (
+            await prepare(tenant_db, organization_id=organization_id, person_id=subject_id)
+            if holds
+            else None
+        )
+        for handover in [*others, *([here] if here else [])]:
+            await handover.record(actor_id=actor_id, reason=HANDOVER_REASON_ERASURE)
+        for handover in others:
+            await handover.session.commit()
+    except CannotHandOver:
+        raise refused from None
+    finally:
+        for handover in others:
+            await handover.session.close()
 
 
 class OverrideBlocked(Exception):
@@ -1133,8 +1196,10 @@ async def erase_user(
     (``LastAdminLockout``), nor anyone open records still rest on
     (``segregation_holds.HeldByOpenRecords``, decisions §754): the erasure is
     deferred until those records are settled, and the workspace deactivates
-    the member meanwhile. Someone already erased, or no longer a member, is
-    never held: nothing about their id changes.
+    the member meanwhile. When all that holds them is work someone else put on
+    them, it goes to the workspace's owner and the erasure proceeds (§868).
+    Someone already erased, or no longer a member, is never held: nothing
+    about their id changes.
     """
     now = now or datetime.now(UTC)
     result = ErasureResult()
@@ -1221,6 +1286,7 @@ async def erase_user(
     from app.services.member_names import is_erased_member
 
     tombstoned = is_erased_member(user)
+    to_hand_over: dict[str, int] = {}
     if override_open_records and not tombstoned:
         # An admin's audited override of a deferral (decisions §859): the
         # route has already refused every kind that may not be proceeded
@@ -1236,9 +1302,18 @@ async def erase_user(
         # would retire the id the segregation-of-duties sets hold (adding the
         # address again makes a new one, free to approve its own invoice), and
         # either branch would strand what is assigned to the person. Before
-        # any leg has changed or deleted anything.
-        await refuse_while_open_records_hold(control_db, organization_id, subject_id)
+        # any leg has changed or deleted anything. Work someone else put on
+        # them goes to the owner instead (§868), below, once nothing else can
+        # refuse.
+        to_hand_over = await refuse_while_open_records_hold(control_db, organization_id, subject_id)
     if shared and not account_request and not tombstoned:
+        await hand_over_or_refuse(
+            tenant_db,
+            organization_id=organization_id,
+            subject_id=subject_id,
+            actor_id=actor_id,
+            holds=to_hand_over,
+        )
         return await _erase_membership(
             user=user,
             membership=membership,
@@ -1251,6 +1326,7 @@ async def erase_user(
         )
 
     # From here on the ACCOUNT is erased.
+    held_elsewhere: list[tuple[uuid.UUID, str, str, str, dict[str, int]]] = []
     if account_request:
         # The person's own request. Each workspace is the controller of its
         # own records of them, so the account goes only once they are an
@@ -1271,18 +1347,23 @@ async def erase_user(
         if elsewhere:
             raise AccountStillInWorkspaces()
         # Nor while another workspace's open records rest on the id, whatever
-        # the state of the membership there (decisions §754).
+        # the state of the membership there (decisions §754), unless every one
+        # of them can hand them to its owner (§868).
         held_elsewhere = await open_records_holding_elsewhere(
             control_db, organization_id, subject_id
         )
-        if held_elsewhere:
-            from app.services.segregation_holds import HeldByOpenRecords
-
-            raise HeldByOpenRecords({}, elsewhere=held_elsewhere)
     # The backstop that keeps a workspace from ever being left without its
     # owner's account: this workspace's owner was refused above, and an owner
     # is an active member, so nothing should reach this line owning one.
     await refuse_if_owns_any(control_db, user.id)
+    await hand_over_or_refuse(
+        tenant_db,
+        organization_id=organization_id,
+        subject_id=subject_id,
+        actor_id=actor_id,
+        holds=to_hand_over,
+        elsewhere=held_elsewhere,
+    )
 
     # An out-of-office another member of this workspace set naming this person
     # is cleared and audited (`auth.delegation.cleared`, after the commit),
