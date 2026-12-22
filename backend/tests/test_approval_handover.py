@@ -13,7 +13,6 @@ moves. Every refusal here checks that second half.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import uuid
 from contextlib import asynccontextmanager
 from decimal import Decimal
@@ -738,9 +737,10 @@ async def test_a_leave_that_cannot_be_recorded_hands_over_nothing(
 # ---------------------------------------------------------------------------
 
 
-async def _someone_waits_for_a_lock(realdb, on=None) -> None:
-    """In a's database, or the one the session ``on`` is in."""
-    async with contextlib.nullcontext(on) if on else realdb.sessionmaker("a")() as watch:
+async def _someone_waits_for_a_lock(realdb, *, control: bool = False) -> None:
+    """In a's database, or the control plane's."""
+    sessions = realdb.control_sessionmaker() if control else realdb.sessionmaker("a")
+    async with sessions() as watch:
         async with asyncio.timeout(20):
             while not (
                 await watch.execute(
@@ -750,8 +750,7 @@ async def _someone_waits_for_a_lock(realdb, on=None) -> None:
                     )
                 )
             ).scalar_one():
-                if on is None:
-                    await watch.rollback()
+                await watch.rollback()
                 await asyncio.sleep(0.02)
 
 
@@ -999,7 +998,7 @@ async def test_an_edit_naming_someone_who_is_leaving_waits_for_them(realdb, pat)
             editing = asyncio.create_task(
                 c.patch(f"/api/workflows/{live}", json={"steps": [_step(uid)]})
             )
-            await _someone_waits_for_a_lock(realdb, leaving)
+            await _someone_waits_for_a_lock(realdb, control=True)
             await leaving.execute(
                 delete(Membership).where(
                     Membership.user_id == uid, Membership.organization_id == a.org_id
