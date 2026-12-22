@@ -6,6 +6,7 @@ import {
 	askedByPerson,
 	extensionOffered,
 	extensionReady,
+	extensionToldKey,
 	extensionWindow,
 	openDeferrals,
 	DSAR_COUNTED_SECTIONS,
@@ -191,6 +192,22 @@ describe('extending the time to answer a deferred erasure (decisions §867)', ()
 		expect(extensionOffered(undefined)).toBe(false);
 	});
 
+	it('says the person was emailed only when the server says so (decisions §874)', () => {
+		const own = { subject_id: 'p', requested_by: 'p', extended_at: '2027-01-05T00:00:00Z' };
+		const sent = '2027-01-05T00:00:01Z';
+		expect(extensionToldKey({ ...own, extension_emailed_at: sent })).toBe(
+			'admin.privacy.deferred.emailed'
+		);
+		// Failed, or an older server that says nothing.
+		expect(extensionToldKey({ ...own, extension_emailed_at: null })).toBe(
+			'admin.privacy.deferred.tellBy'
+		);
+		expect(extensionToldKey(own)).toBe('admin.privacy.deferred.tellBy');
+		expect(extensionToldKey({ ...own, extended_at: null })).toBeNull();
+		// The workspace's own request emails nobody and asks for nothing.
+		expect(extensionToldKey({ ...own, requested_by: 'admin' })).toBeNull();
+	});
+
 	it('says when to tell the person, in all six locales', async () => {
 		const params = { date: 'D1', when: 'D2', reason: 'R', from: 'F', to: 'T', tellBy: 'B', id: 'I' };
 		for (const loc of SUPPORTED_LOCALES) {
@@ -207,7 +224,9 @@ describe('extending the time to answer a deferred erasure (decisions §867)', ()
 				['admin.privacy.extension.bodyWorkspace', ['D1']],
 				['admin.privacy.extension.range', ['F', 'T', 'B']],
 				['admin.privacy.toast.extendedWorkspace', ['D1']],
-				['admin.privacy.toast.extended', ['D1']]
+				['admin.privacy.toast.extended', ['D1']],
+				['admin.privacy.toast.extendedNotEmailed', ['D1', 'B']],
+				['admin.privacy.deferred.emailed', ['D1']]
 			] as const) {
 				const out = interpolate(dict[key], params, loc);
 				for (const value of named) expect(out, `${loc} ${key}`).toContain(value);

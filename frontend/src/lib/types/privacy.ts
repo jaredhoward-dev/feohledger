@@ -255,6 +255,10 @@ export interface DataSubjectRequestSummary {
 	extended_due?: string | null;
 	extended_at?: string | null;
 	extension_reason?: string | null;
+	/** When the mail service accepted the email telling the person of the
+	 * extension in force (decisions §874); null when it is not known to be
+	 * sent, and always on a workspace's own request, which emails nobody. */
+	extension_emailed_at?: string | null;
 }
 
 /** Whether the person asked for this themselves. A workspace's own erasure of
@@ -279,6 +283,22 @@ export function answerDueKey(
 	return row.extended_at
 		? 'admin.privacy.deferred.answerDueExtended'
 		: 'admin.privacy.deferred.answerDue';
+}
+
+/** What to say about telling the person of an extension: that they were
+ *  emailed, that the admin still has to, or nothing (`null`) when none is
+ *  recorded or the request is the workspace's own. Emailed is the server's
+ *  word alone: without it, the admin is asked to tell them. */
+export function extensionToldKey(
+	row: Pick<
+		DataSubjectRequestSummary,
+		'requested_by' | 'subject_id' | 'extended_at' | 'extension_emailed_at'
+	>
+): 'admin.privacy.deferred.emailed' | 'admin.privacy.deferred.tellBy' | null {
+	if (!row.extended_at || !askedByPerson(row)) return null;
+	return row.extension_emailed_at
+		? 'admin.privacy.deferred.emailed'
+		: 'admin.privacy.deferred.tellBy';
 }
 
 /** Whether Extend is rendered at all, disabled with the server's reason or
