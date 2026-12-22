@@ -169,6 +169,20 @@ _EN: dict[str, str] = {
         "lists what holds it, with a link to each kind, and lets an "
         "administrator override the deferral."
     ),
+    # To the person whose own erasure request's answer was extended (decisions
+    # §874). ``rights`` is the profile card's text, word for word
+    # (``tests/test_erasure_extension_email.py``).
+    "erasure_extended.subject": "{workspace} needs more time to answer your deletion request",
+    "erasure_extended.body": (
+        "On {received} you asked for your account to be deleted. {workspace} has "
+        "extended the time to answer your request. An answer is now due by {due}."
+    ),
+    "erasure_extended.reason": "The reason it gave: “{reason}”",
+    "erasure_extended.rights": (
+        "Each workspace is the controller of its own records of you, so ask that "
+        "workspace for the formal notice. You also have the right to complain to a data "
+        "protection supervisory authority."
+    ),
     "notif.open_run.label": "Open payment run",
     "notif.open_run.text": "Open the payment run: {url}",
     # Supplier-chat direct portal-link email (AP posted; supplier replies).
@@ -307,6 +321,18 @@ _DE: dict[str, str] = {
         "ist bis {due} fällig. Datenschutz zeigt, was sie aufhält, mit einem "
         "Link zu jeder Art, und ein Administrator kann die Zurückstellung "
         "aufheben."
+    ),
+    "erasure_extended.subject": "{workspace} braucht mehr Zeit für Ihren Löschantrag",
+    "erasure_extended.body": (
+        "Sie haben am {received} die Löschung Ihres Kontos beantragt. {workspace} hat "
+        "die Frist für die Antwort auf Ihren Antrag verlängert. Eine Antwort ist nun "
+        "bis zum {due} fällig."
+    ),
+    "erasure_extended.reason": "Der angegebene Grund: „{reason}“",
+    "erasure_extended.rights": (
+        "Jeder Workspace ist für seine eigenen Daten über Sie verantwortlich. Bitten "
+        "Sie daher diesen Workspace um die förmliche Mitteilung. Sie haben außerdem das "
+        "Recht, sich bei einer Datenschutz-Aufsichtsbehörde zu beschweren."
     ),
     "notif.open_run.label": "Zahlungslauf öffnen",
     "notif.open_run.text": "Zahlungslauf öffnen: {url}",
@@ -458,6 +484,21 @@ _FR: dict[str, str] = {
         "lien vers chaque type, et permet à un administrateur de lever le "
         "report."
     ),
+    "erasure_extended.subject": (
+        "{workspace} a besoin de plus de temps pour répondre à votre demande de suppression"
+    ),
+    "erasure_extended.body": (
+        "Le {received}, vous avez demandé la suppression de votre compte. {workspace} a "
+        "prolongé le délai de réponse à votre demande. Une réponse est désormais due au "
+        "plus tard le {due}."
+    ),
+    "erasure_extended.reason": "Le motif donné : « {reason} »",
+    "erasure_extended.rights": (
+        "Chaque espace de travail est responsable du traitement de ses propres données "
+        "vous concernant : demandez-lui la notification formelle. Vous avez aussi le "
+        "droit d’introduire une réclamation auprès d’une autorité de contrôle de la "
+        "protection des données."
+    ),
     "notif.open_run.label": "Ouvrir le lot de paiements",
     "notif.open_run.text": "Ouvrir le lot de paiements : {url}",
     "chat.portal_link.subject": "{org} : nouveau message sur la facture {ref}",
@@ -606,6 +647,20 @@ _ES: dict[str, str] = {
         "{due}. Privacidad muestra qué la retiene, con un enlace a cada tipo, y "
         "permite a un administrador anular el aplazamiento."
     ),
+    "erasure_extended.subject": (
+        "{workspace} necesita más tiempo para responder a su solicitud de eliminación"
+    ),
+    "erasure_extended.body": (
+        "El {received} usted pidió la eliminación de su cuenta. {workspace} ha ampliado "
+        "el plazo para responder a su solicitud. La respuesta vence ahora el {due}."
+    ),
+    "erasure_extended.reason": "El motivo que indicó: «{reason}»",
+    "erasure_extended.rights": (
+        "Cada espacio de trabajo es responsable del tratamiento de sus propios "
+        "registros sobre usted, así que pídale a ese espacio de trabajo la notificación "
+        "formal. También tiene derecho a reclamar ante una autoridad de control de "
+        "protección de datos."
+    ),
     "notif.open_run.label": "Abrir lote de pago",
     "notif.open_run.text": "Abrir el lote de pago: {url}",
     "chat.portal_link.subject": "{org}: nuevo mensaje en la factura {ref}",
@@ -751,6 +806,19 @@ _PT_BR: dict[str, str] = {
         "Privacidade mostra o que a retém, com um link para cada tipo, e "
         "permite que um administrador anule o adiamento."
     ),
+    "erasure_extended.subject": (
+        "{workspace} precisa de mais tempo para responder à sua solicitação de exclusão"
+    ),
+    "erasure_extended.body": (
+        "Em {received}, você pediu a exclusão da sua conta. {workspace} prorrogou o "
+        "prazo para responder à sua solicitação. A resposta agora vence em {due}."
+    ),
+    "erasure_extended.reason": "O motivo informado: “{reason}”",
+    "erasure_extended.rights": (
+        "Cada espaço de trabalho é o controlador dos próprios registros sobre você; "
+        "peça a ele a notificação formal. Você também tem o direito de reclamar a uma "
+        "autoridade de proteção de dados."
+    ),
     "notif.open_run.label": "Abrir lote de pagamentos",
     "notif.open_run.text": "Abrir o lote de pagamentos: {url}",
     "chat.portal_link.subject": "{org}: nova mensagem na fatura {ref}",
@@ -889,6 +957,18 @@ _JA: dict[str, str] = {
         "だその人物を参照しているため、消去は保留されています。回答期限は {due}"
         " です。プライバシー画面で保留の理由と各種類へのリンクを確認でき、管理者は保"
         "留を解除できます。"
+    ),
+    "erasure_extended.subject": "{workspace}：アカウント削除リクエストの回答期限が延長されました",
+    "erasure_extended.body": (
+        "あなたは {received} にアカウントの削除をリクエストしました。"
+        "{workspace} は、このリクエストへの回答期限を延長しました。"
+        "新しい回答期限は {due} です。"
+    ),
+    "erasure_extended.reason": "示された理由：「{reason}」",
+    "erasure_extended.rights": (
+        "各ワークスペースは、あなたに関する自らの記録について、データ保護法上の管理者（責"
+        "任者）です。正式な通知はそのワークスペースに求めてください。また、データ保護の監"
+        "督機関に苦情を申し立てる権利があります。"
     ),
     "notif.open_run.label": "支払いバッチを開く",
     "notif.open_run.text": "支払いバッチを開く: {url}",

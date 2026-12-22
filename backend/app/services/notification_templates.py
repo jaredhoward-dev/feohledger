@@ -536,6 +536,54 @@ def render_erasure_deferred(
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
 
 
+def render_erasure_extended(
+    *, org, base_url: str | None, received: date, due: date, reason: str, locale: str | None
+) -> tuple[str, str, str, object]:
+    """The (subject, plaintext, html, brand) of the email telling a person that
+    a workspace extended the time to answer the erasure they asked for
+    (decisions §874): which workspace, the new date, the reason its admin gave,
+    and their right to complain, in the words of their profile card.
+
+    The workspace's name and the reason are free text an admin typed, sent from
+    our address to someone who may be outside the workspace by now: both are
+    filtered (``services/email_text``) and escaped, and the name comes with the
+    workspace's address.
+    """
+    from app.schemas.privacy import EXTENSION_REASON_MAX
+    from app.services.branding import get_brand_context
+    from app.services.email_adapters.email_catalogue import translate
+    from app.services.email_adapters.layout import email_note
+    from app.services.email_text import (
+        free_text_for_email,
+        org_name_for_email,
+        workspace_label_for_email,
+    )
+
+    name = org_name_for_email(org, fallback=org.slug)
+    label = workspace_label_for_email(name, base_url)
+    subject = translate("erasure_extended.subject", locale, workspace=name)
+    body = translate(
+        "erasure_extended.body",
+        locale,
+        workspace=label,
+        received=long_date(received, locale),
+        due=long_date(due, locale),
+    )
+    # Defanging lengthens the text, and the person is owed all of it.
+    why = translate(
+        "erasure_extended.reason",
+        locale,
+        reason=free_text_for_email(reason, max_length=EXTENSION_REASON_MAX * 4),
+    )
+    rights = translate("erasure_extended.rights", locale)
+    return (
+        subject,
+        f"{body}\n\n{why}\n\n{rights}",
+        _html(body) + _html(why) + email_note(rights),
+        get_brand_context(org.settings),
+    )
+
+
 def _shorten(name: str, limit: int = 100) -> str:
     """``name`` cut to ``limit`` characters with an ellipsis when longer."""
     return name if len(name) <= limit else name[: limit - 1].rstrip() + "…"

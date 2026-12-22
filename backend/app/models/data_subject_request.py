@@ -102,13 +102,19 @@ class DataSubjectRequest(Base, EntityMixin, TimestampMixin):
     # decisions §867): the date the answer is now due, why, and who recorded
     # it when. NULL while the one-month default stands; the latest extension
     # when there were several. `extension_reason` is written for the person
-    # (their profile card shows it), so it stays on this row and is never
-    # copied to the audit trail or a notification. The due date is read
-    # through `erasure_deferral_notices.answer_term`, never from here alone.
+    # (their profile card shows it, and the email about the extension quotes
+    # it), so it stays on this row and is never copied to the audit trail or
+    # an admin's notification. The due date is read through
+    # `erasure_deferral_notices.answer_term`, never from here alone.
     extended_due: Mapped[date | None] = mapped_column(Date)
     extension_reason: Mapped[str | None] = mapped_column(String(500))
     extended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     extended_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # When the mail service accepted the email telling the person of the
+    # extension in force (decisions §874). NULL: not known to be sent, so the
+    # admin tells them; always NULL on a workspace's own request, which emails
+    # nobody. Cleared by a further extension, which is told anew.
+    extension_emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Denormalised count of redacted PII fields, for the list view.
     fields_redacted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

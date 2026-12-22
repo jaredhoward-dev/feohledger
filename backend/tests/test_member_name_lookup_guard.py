@@ -174,6 +174,13 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             "addresses of the partner's own staff, to withdraw the partner's invitations of them",
         ),
     },
+    "app/services/erasure_deferral_notices.py": {
+        "email_erasure_extended": (
+            1,
+            NOTICE,
+            "the person an extension of their own erasure request is emailed to (§874)",
+        ),
+    },
     "app/services/erasure_deferral_sweep.py": {
         "_erased_at": (1, PRIVACY, "when each account was erased; no name or address is read"),
     },

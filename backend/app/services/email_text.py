@@ -22,6 +22,9 @@ no builder can print a name that skipped the filter (decisions §809). A
 reader outside the workspace also gets its address beside its name
 (:func:`workspace_label_for_email`).
 
+:func:`free_text_for_email` is the filter for a sentence someone typed that
+such an email quotes: the words stay, the links stop being links.
+
 :func:`name_on_one_line` is the lighter filter for a name shown as plain text
 on one of the app's own screens before the reader is inside the workspace
 (the list a sign-in on the wrong page answers with): one line, no control or
@@ -128,6 +131,31 @@ def name_for_email(
     text = _DOMAIN.sub(lambda m: m.group(0).replace(".", "[.]"), text)
     text = _MARKUP.sub("", text)
     return EmailName(_one_bounded_line(text, max_length) or fallback)
+
+
+# A dot look-alike between Latin labels (`evil。com`). Elsewhere it is the full
+# stop that ends a Japanese sentence, and stays one.
+_LATIN_LOOKALIKE_DOMAIN = re.compile(
+    r"(?i)([a-z0-9\u00c0-\u024f-])[\u3002\uff0e\uff61\u2024\ufe52\u0701\u0702]"
+    r"(?=(?:xn--[a-z0-9-]{1,59}|[a-z]{2,24})\b)"
+)
+
+
+def free_text_for_email(value: object, *, max_length: int) -> str:
+    """A sentence or two someone typed, quoted in mail the platform sends in
+    their stead (the reason for an extension, decisions §874): one bounded
+    line, no control or format characters, no markup brackets, and no link a
+    mail client could make clickable.
+
+    Unlike :func:`name_for_email` it drops no words: the reader is owed the
+    text, so an address in it stays readable, only defanged
+    (``https[://]pay[.]example``). A caller still escapes it for HTML."""
+    text = _printable(str(value or ""))
+    text = _LATIN_LOOKALIKE_DOMAIN.sub(r"\1.", text)
+    text = _DOMAIN.sub(lambda m: m.group(0).replace(".", "[.]"), text)
+    text = text.replace("://", "[://]")
+    text = _MARKUP.sub("", text)
+    return _one_bounded_line(text, max_length)
 
 
 def name_on_one_line(
