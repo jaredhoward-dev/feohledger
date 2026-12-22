@@ -105,3 +105,31 @@ describe('adminStore role writes ask for a second factor (decisions §678)', () 
 		]);
 	});
 });
+
+describe('adminStore.fetchAllUsers (decisions §873)', () => {
+	const member = (n: number) => ({ id: `u${n}`, full_name: `Member ${n}`, is_active: true });
+	const many = Array.from({ length: 130 }, (_, n) => member(n));
+	const pageOf = (url: string) => {
+		const q = new URLSearchParams(url.split('?')[1]);
+		const size = Number(q.get('page_size'));
+		const from = (Number(q.get('page')) - 1) * size;
+		return { items: many.slice(from, from + size), total: many.length };
+	};
+
+	it('holds every member, past the first page', async () => {
+		const store = await freshStore();
+		get.mockImplementation(async (url: string) => pageOf(url));
+		await store.fetchAllUsers();
+		expect(store.users).toHaveLength(130);
+		expect(store.users.at(-1)?.id).toBe('u129');
+	});
+
+	it('shows no part of the list while a page is outstanding or has failed', async () => {
+		const store = await freshStore();
+		get.mockImplementationOnce(async (url: string) => pageOf(url));
+		get.mockRejectedValueOnce(new Error('down'));
+		await expect(store.fetchAllUsers()).rejects.toThrow('down');
+		expect(store.users).toEqual([]);
+		expect(store.errored).toBe(true);
+	});
+});

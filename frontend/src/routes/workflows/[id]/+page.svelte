@@ -81,7 +81,7 @@
 	 * typing this URL got the drag-and-drop builder in full, with an editable
 	 * canvas, a step palette and a Save that 403s — the worst version of the
 	 * dead end, since the work is lost rather than merely refused. This route
-	 * also fires `adminStore.fetchUsers()` for the approver picker, which is
+	 * also fires `adminStore.fetchAllUsers()` for the approver picker, which is
 	 * admin-only (`GET /api/admin/users`), so a non-admin's picker was silently
 	 * empty on top of it.
 	 */
@@ -98,7 +98,7 @@
 		// Fire-and-forget: the store loaders re-throw so an awaiting caller keeps
 		// its own handling, but nothing awaits here — the store's `errored` flag is
 		// what the UI renders. Swallow so a failed load isn't an unhandled rejection.
-		adminStore.fetchUsers().catch(() => {});
+		adminStore.fetchAllUsers().catch(() => {});
 		loadErpMethod();
 		// The approval-step money thresholds (`auto_approve_below`,
 		// `require_cfo_above`, `max_invoice_amount`) and the matrix's per-level

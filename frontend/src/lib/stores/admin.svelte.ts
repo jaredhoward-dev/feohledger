@@ -5,6 +5,9 @@ import { withSensitiveStepUp } from '#lib/stores/sensitiveStepUp.svelte.ts';
 import { appendUnique } from '#lib/utils/pagination.ts';
 import { createRequestSequencer } from '#lib/utils/requestSequence.ts';
 
+/** The most `GET /api/admin/users` serves at once (`MAX_PAGE_SIZE`). */
+const ALL_USERS_PAGE_SIZE = 100;
+
 interface AdminUserListResponse {
 	items: AdminUser[];
 	total: number;
@@ -96,6 +99,38 @@ function createAdminStore() {
 			total = res.total;
 			page = nextPage;
 			if (opts.pageSize) pageSize = opts.pageSize;
+			errored = false;
+		} catch (err) {
+			if (usersSequence.isCurrentRequest(token)) errored = true;
+			throw err;
+		} finally {
+			if (usersSequence.isCurrentRequest(token)) loading = false;
+		}
+	}
+
+	/**
+	 * Every member, for a page that judges whether someone is one: with only
+	 * the first page loaded, an active member further down reads as gone
+	 * (decisions §873). `users` is replaced once, when the whole list is in,
+	 * so nothing is judged against part of it; a page that fails leaves it as
+	 * it was and sets `errored`.
+	 */
+	async function fetchAllUsers() {
+		const token = usersSequence.start();
+		loading = true;
+		try {
+			let all: AdminUser[] = [];
+			for (let next = 1; ; next++) {
+				const res = await api.get<AdminUserListResponse>(
+					`/api/admin/users?page=${next}&page_size=${ALL_USERS_PAGE_SIZE}`
+				);
+				if (!usersSequence.canCommit(token)) return;
+				all = appendUnique(all, res.items);
+				if (res.items.length < ALL_USERS_PAGE_SIZE) break;
+			}
+			users = all;
+			total = all.length;
+			page = 1;
 			errored = false;
 		} catch (err) {
 			if (usersSequence.isCurrentRequest(token)) errored = true;
@@ -392,6 +427,7 @@ function createAdminStore() {
 		get reviewersLoaded() { return reviewersLoaded; },
 		get reviewersErrored() { return reviewersErrored; },
 		fetchUsers,
+		fetchAllUsers,
 		loadMoreUsers,
 		fetchAssignableReviewers,
 		fetchRoles,
