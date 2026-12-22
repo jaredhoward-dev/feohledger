@@ -48239,7 +48239,7 @@ Docs: `backend/docs/workflow-design.md`, `backend/docs/adaptive-workflows.md`,
 `backend/docs/api-surface.md`, `backend/docs/api-reference.md`,
 `frontend/docs/routes-api-map.md`.
 
-**Not verified.** The browser test has not been run locally. The five
+**Not verified.** The five
 translations have had no native reader. One person named on two levels of a
 chain, whose co-approver left, is not caught: each level alone looks clearable,
 though one person signs only one (`approval_level_reuse`).
@@ -48271,7 +48271,7 @@ though one person signs only one (`approval_level_reuse`).
 
 Docs: `backend/docs/privacy.md` § Deferred while open records still name the person and § `GET /api/privacy/requests`; `backend/docs/notifications.md`; `backend/docs/api-surface.md`; `backend/docs/database.md`.
 
-**Not verified.** The Playwright cases were written, not run. No email went through SES or SMTP. A bounce is not detected. No native speaker or counsel has read the wording.
+**Not verified.** No email went through SES or SMTP. A bounce is not detected. No native speaker or counsel has read the wording.
 
 ## 875. The row another workspace is owed when a former member deletes their account is queued with the deletion and written after it commits (#614; completes §733, §763; uses the §703 outbox)
 
@@ -48322,4 +48322,4 @@ Docs: `backend/docs/privacy.md`, `backend/docs/background-sweeps.md`, `backend/d
 
 Docs: `backend/docs/privacy.md` § A former member, § Deferred while open records still name the person and § `GET /api/privacy/requests`; `docs/user-management.md`.
 
-**Not verified.** The Playwright case was written, not run. The five translations have had no native reader. Leaving and an IdP's removal read the same rule but have no test of their own here.
+**Not verified.** The five translations have had no native reader. Leaving and an IdP's removal read the same rule but have no test of their own here.
