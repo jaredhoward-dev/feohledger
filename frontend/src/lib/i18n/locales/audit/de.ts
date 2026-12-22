@@ -436,6 +436,7 @@ export const messages = {
 	'audit.action.workflow.version_restored': "Workflow-Version wiederhergestellt",
 	'audit.action.workflow.version_snapshot': "Workflow-Version gesichert",
 	'audit.action.workflow_experiment.concluded': "Workflow-Experiment abgeschlossen",
+	'audit.action.workflow_experiment.approver_handed_over': "Genehmiger im Workflow-Experiment durch den Inhaber ersetzt",
 	'audit.action.workflow_experiment.created': "Workflow-Experiment erstellt",
 	'audit.action.workflow_experiment.deleted': "Workflow-Experiment gelöscht",
 	'audit.action.workflow_experiment.started': "Workflow-Experiment gestartet",

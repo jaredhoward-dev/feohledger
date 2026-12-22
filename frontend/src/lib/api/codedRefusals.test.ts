@@ -675,6 +675,16 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('experiment_not_startable', {}, enT)).toBeNull();
 	});
 
+	it('counts the approvers a workflow edit names who are not members (decisions §868)', () => {
+		expect(codedRefusalText('workflow_approver_not_member', { count: 1 }, enT)).toBe(
+			'These steps name 1 approver who is not an active member of this workspace. Choose active members instead.'
+		);
+		expect(codedRefusalText('workflow_approver_not_member', { count: 2 }, enT)).toContain(
+			'2 approvers who are not active members'
+		);
+		expect(codedRefusalText('workflow_approver_not_member', {}, enT)).toBeNull();
+	});
+
 	it("names an expense report's status by its label, and refuses without one", () => {
 		expect(codedRefusalText('expense_report_not_draft', { status: 'submitted' }, enT)).toContain(
 			EN_ALL['expenses.reports.status.submitted']

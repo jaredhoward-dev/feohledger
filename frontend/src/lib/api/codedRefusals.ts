@@ -1105,6 +1105,12 @@ const BUILDERS: Record<string, Builder> = {
 				});
 	},
 	discount_offer_decline_window_closed: fixed('refusal.discountOfferDeclineWindowClosed'),
+	// `services/workflow_approvers.py` — saving or restoring workflow steps, or
+	// an experiment's, that newly name someone who has left (decisions §868).
+	workflow_approver_not_member: (p, t) =>
+		typeof p.count === 'number'
+			? t('refusal.workflowApproverNotMember', { n: p.count })
+			: null,
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {
 		const status = str(p, 'status');

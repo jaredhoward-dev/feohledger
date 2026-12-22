@@ -439,6 +439,7 @@ export const enAudit = {
 	'audit.action.workflow.version_restored': "Workflow version restored",
 	'audit.action.workflow.version_snapshot': "Workflow version saved",
 	'audit.action.workflow_experiment.concluded': "Workflow experiment concluded",
+	'audit.action.workflow_experiment.approver_handed_over': "Workflow experiment approver replaced by the owner",
 	'audit.action.workflow_experiment.created': "Workflow experiment created",
 	'audit.action.workflow_experiment.deleted': "Workflow experiment deleted",
 	'audit.action.workflow_experiment.started': "Workflow experiment started",
