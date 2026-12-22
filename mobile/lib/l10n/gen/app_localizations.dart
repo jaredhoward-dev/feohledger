@@ -1413,6 +1413,18 @@ abstract class AppLocalizations {
   /// **'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.'**
   String get codedRefusalRecallIsMirror;
 
+  /// Coded refusal `invoice_recall_no_approver` with reason `recaller`: it could not be approved again without the reader, so someone else must recall it.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice can\'t be approved again without your approval, and whoever recalls an approval can\'t approve the invoice again. Ask someone else who can approve invoices to recall it.'**
+  String get codedRefusalRecallNoApproverRecaller;
+
+  /// Coded refusal `invoice_recall_no_approver` with reason `departed`: the approvers the invoice needs can no longer approve in this workspace.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice needs the approval of people who can no longer approve in this workspace, so nobody could approve it again. Give one of them approval access again, or delete the invoice and enter it again.'**
+  String get codedRefusalRecallNoApproverDeparted;
+
   /// Coded refusal `erp_void_in_progress`: resolving or dismissing the duplicate / fraud flag a void of the invoice's accounting system bill was started from, while that void is calling the accounting system.
   ///
   /// In en, this message translates to:

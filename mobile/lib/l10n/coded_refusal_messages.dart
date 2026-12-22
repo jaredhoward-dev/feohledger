@@ -277,6 +277,7 @@ const codedRefusalCodes = <String>{
   'invoice_recall_mirror_unsigned',
   'invoice_recall_mirror_progressed',
   'invoice_recall_is_mirror',
+  'invoice_recall_no_approver',
   'erp_void_in_progress',
   // A card / payment lock whose ids moved under the request
   // (`services/card_locks.PAYMENT_LOCK_CONTENDED`).
@@ -434,6 +435,14 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       return l.codedRefusalRecallMirrorProgressed;
     case 'invoice_recall_is_mirror':
       return l.codedRefusalRecallIsMirror;
+    // An approver its frozen steps name is gone and nobody else could approve
+    // it again (backend decisions §873).
+    case 'invoice_recall_no_approver':
+      return switch (_str(params, 'reason')) {
+        'recaller' => l.codedRefusalRecallNoApproverRecaller,
+        'departed' => l.codedRefusalRecallNoApproverDeparted,
+        _ => null,
+      };
     // `services/erp_bill_void.clear_refusal`: resolving or dismissing the
     // duplicate / fraud flag a void of the invoice's ERP bill was started
     // from, while that void is calling the ERP (backend decisions §545).

@@ -883,6 +883,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.';
 
   @override
+  String get codedRefusalRecallNoApproverRecaller =>
+      'This invoice can\'t be approved again without your approval, and whoever recalls an approval can\'t approve the invoice again. Ask someone else who can approve invoices to recall it.';
+
+  @override
+  String get codedRefusalRecallNoApproverDeparted =>
+      'This invoice needs the approval of people who can no longer approve in this workspace, so nobody could approve it again. Give one of them approval access again, or delete the invoice and enter it again.';
+
+  @override
   String get codedRefusalErpVoidInProgress =>
       'This bill is being voided in the accounting system right now. Wait a few minutes, then check again.';
 

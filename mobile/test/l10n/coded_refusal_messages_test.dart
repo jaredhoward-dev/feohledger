@@ -94,6 +94,25 @@ void main() {
       localizeCodedRefusal(de, refusal('invoice_recall_is_mirror')),
       de.codedRefusalRecallIsMirror,
     );
+    // An approver it names is gone (backend decisions §873).
+    expect(
+      localizeCodedRefusal(
+        de,
+        refusal('invoice_recall_no_approver', {'reason': 'recaller'}),
+      ),
+      de.codedRefusalRecallNoApproverRecaller,
+    );
+    expect(
+      localizeCodedRefusal(
+        de,
+        refusal('invoice_recall_no_approver', {'reason': 'departed'}),
+      ),
+      de.codedRefusalRecallNoApproverDeparted,
+    );
+    expect(
+      localizeCodedRefusal(en, refusal('invoice_recall_no_approver')),
+      isNull,
+    );
     // A claim this build does not know keeps the caller's generic failure.
     expect(localizeCodedRefusal(en, refusal('invoice_recall_claimed')), isNull);
     expect(

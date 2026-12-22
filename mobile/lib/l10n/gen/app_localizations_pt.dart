@@ -888,6 +888,14 @@ class AppLocalizationsPt extends AppLocalizations {
       'Esta fatura é uma fatura espelho entre empresas do grupo: seus valores foram copiados da fatura de origem da outra entidade. Elimine esta fatura espelho e corrija a fatura original; depois encaminhe-a novamente.';
 
   @override
+  String get codedRefusalRecallNoApproverRecaller =>
+      'Esta fatura não pode voltar a ser aprovada sem a sua aprovação, e quem revoga uma aprovação não pode voltar a aprová-la. Peça a outra pessoa que possa aprovar faturas que a revogue.';
+
+  @override
+  String get codedRefusalRecallNoApproverDeparted =>
+      'Esta fatura precisa da aprovação de pessoas que já não podem aprovar neste espaço de trabalho, pelo que ninguém poderia voltar a aprová-la. Devolva a uma delas o acesso de aprovação, ou elimine a fatura e introduza-a novamente.';
+
+  @override
   String get codedRefusalErpVoidInProgress =>
       'Esta conta está a ser anulada no sistema contábil neste momento. Aguarde alguns minutos e verifique novamente.';
 
@@ -6877,6 +6885,14 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get codedRefusalRecallIsMirror =>
       'Esta fatura é uma fatura espelho entre empresas do grupo: seus valores foram copiados da fatura de origem da outra entidade. Exclua esta fatura espelho e corrija a fatura original; depois roteie-a novamente.';
+
+  @override
+  String get codedRefusalRecallNoApproverRecaller =>
+      'Esta fatura não pode ser aprovada de novo sem a sua aprovação, e quem revoga uma aprovação não pode aprovar a fatura de novo. Peça a outra pessoa que possa aprovar faturas para revogá-la.';
+
+  @override
+  String get codedRefusalRecallNoApproverDeparted =>
+      'Esta fatura precisa da aprovação de pessoas que não podem mais aprovar neste espaço de trabalho, então ninguém poderia aprová-la de novo. Devolva a uma delas o acesso de aprovação, ou exclua a fatura e insira-a novamente.';
 
   @override
   String get codedRefusalErpVoidInProgress =>
