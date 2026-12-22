@@ -202,6 +202,7 @@ async def test_an_override_for_a_deleted_member_records_no_override(realdb, pat,
     r = await _override(realdb, deferred.id)
 
     assert r.status_code == 200, r.text
+    assert r.json()["override_recorded"] is False
     assert await _deferrals(realdb, uid) == []
     assert await _audit(realdb, "privacy.erasure.override", entity_id=deferred.id) == []
 

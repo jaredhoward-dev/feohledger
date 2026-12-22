@@ -158,6 +158,9 @@ export interface ErasureResponse {
 	/** Deleted invoices' folders not emptied in this pass (decisions §592): may
 	 *  hold the subject's document, so `> 0` also means re-run. */
 	orphaned_objects_failed?: number;
+	/** An override was recorded with it. False from the override route when
+	 *  nothing was left to proceed past (decisions §876). */
+	override_recorded?: boolean;
 	/** Always 0 from an admin's erasure since #614 Phase 5: passkeys belong to
 	 *  the account, which only its owner erases. Kept for the wire shape;
 	 *  nothing renders it. */

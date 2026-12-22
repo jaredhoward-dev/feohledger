@@ -74,6 +74,7 @@ async def test_the_override_erases_closes_the_deferral_audits_and_keeps_the_mone
     r = await _override(realdb, deferred.id)
 
     assert r.status_code == 200, r.text
+    assert r.json()["override_recorded"] is True
     assert r.json()["status"] == "completed"
     # Nothing waits any more: the deferral was answered by this erasure.
     assert await _deferrals(realdb, pat["user_id"]) == []
@@ -325,6 +326,7 @@ async def test_overriding_for_an_account_already_erased_completes_and_records_no
     r = await _override(realdb, deferred.id)
 
     assert r.status_code == 200, r.text
+    assert r.json()["override_recorded"] is False
     assert await _deferrals(realdb, pat["user_id"]) == []
     assert await _audit(realdb, "privacy.erasure.override", entity_id=deferred.id) == []
     (erasure,) = await _audit(
@@ -357,6 +359,7 @@ async def test_an_account_erased_while_the_override_runs_records_no_override(
     r = await _override(realdb, deferred.id)
 
     assert r.status_code == 200, r.text
+    assert r.json()["override_recorded"] is False
     assert await _audit(realdb, "privacy.erasure.override", entity_id=deferred.id) == []
 
 

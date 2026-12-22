@@ -980,7 +980,7 @@ async def override_deferred_erasure(
             status_code=status.HTTP_409_CONFLICT,
             detail=erasure_override_blocked_detail(blockers),
         )
-    return await _erase_and_record(
+    erased = await _erase_and_record(
         subject_type=SUBJECT_USER,
         subject_id=subject_id,
         # The override's reason is the new request's note, so the history
@@ -998,6 +998,7 @@ async def override_deferred_erasure(
             "step_up": step_up_proof,
         },
     )
+    return erased.model_copy(update={"override_recorded": True})
 
 
 @router.get("/requests", response_model=DataSubjectRequestList)

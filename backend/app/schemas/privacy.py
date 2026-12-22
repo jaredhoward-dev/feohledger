@@ -203,6 +203,10 @@ class ErasureResponse(BaseModel):
     passkeys_deleted: int = 0
     # The subject's sessions in this workspace that the erasure ended.
     sessions_revoked: int = 0
+    # An override was recorded with this erasure. False from the override route
+    # when nothing was left to proceed past (decisions §876), so the page does
+    # not claim a trail row that was not written.
+    override_recorded: bool = False
 
 
 class AccountExportRequest(BaseModel):

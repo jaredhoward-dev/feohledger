@@ -47,7 +47,7 @@
 		subjectTypeLabelKey,
 		type SubjectType
 	} from '#lib/types/privacy.ts';
-	import type { DataSubjectRequestSummary, DSARResponse } from '#lib/types/privacy.ts';
+	import type { DataSubjectRequestSummary, DSARResponse, ErasureResponse } from '#lib/types/privacy.ts';
 
 	// RBAC: the backend gates every /api/privacy endpoint to admin only (the
 	// privacy-officer privilege) and 403s the rest.
@@ -236,6 +236,32 @@
 		}
 	}
 
+	/** Say what an erasure did, from the response's typed counts. */
+	function toastErased(res: ErasureResponse) {
+		// Summarised from the response's typed counts — never a server sentence.
+		if (res.already_erased) {
+			toast(m('admin.privacy.toast.alreadyErased'), 'info');
+		} else if (res.override_recorded) {
+			toast(m('admin.privacy.toast.overridden'), 'success');
+		} else {
+			toast(
+				m('admin.privacy.toast.erased', {
+					fields: res.fields_redacted,
+					documents: res.documents_deleted ?? 0
+				}),
+				'success'
+			);
+		}
+		// A storage object that could not be deleted leaves the erasure
+		// incomplete; say so rather than let the success toast stand alone.
+		// A deleted invoice's folder not emptied may hold the subject's
+		// document too (decisions §592).
+		const notDeleted = (res.documents_failed ?? 0) + (res.orphaned_objects_failed ?? 0);
+		if (notDeleted > 0) {
+			toast(m('admin.privacy.toast.erasureIncomplete', { failed: notDeleted }), 'error');
+		}
+	}
+
 	async function handleErasureConfirm() {
 		if (!erasureAcknowledged) return;
 		if (!erasureArmed) {
@@ -251,26 +277,7 @@
 				note: erasureNote.trim() || undefined
 			});
 			erasing = false;
-			// Summarised from the response's typed counts — never a server sentence.
-			if (res.already_erased) {
-				toast(m('admin.privacy.toast.alreadyErased'), 'info');
-			} else {
-				toast(
-					m('admin.privacy.toast.erased', {
-						fields: res.fields_redacted,
-						documents: res.documents_deleted ?? 0
-					}),
-					'success'
-				);
-			}
-			// A storage object that could not be deleted leaves the erasure
-			// incomplete; say so rather than let the success toast stand alone.
-			// A deleted invoice's folder not emptied may hold the subject's
-			// document too (decisions §592).
-			const notDeleted = (res.documents_failed ?? 0) + (res.orphaned_objects_failed ?? 0);
-			if (notDeleted > 0) {
-				toast(m('admin.privacy.toast.erasureIncomplete', { failed: notDeleted }), 'error');
-			}
+			toastErased(res);
 			identifier = '';
 			formBeforeRetry = null;
 			await loadRequests();
@@ -322,13 +329,13 @@
 		if (!r || !overrideReasonOk) return;
 		overrideSubmitting = true;
 		try {
-			await overrideDeferredErasure(r.id, {
+			const res = await overrideDeferredErasure(r.id, {
 				reason: overrideReason.trim(),
 				...(stepUp ? { step_up: stepUp } : {})
 			});
 			overrideStepUpOpen = false;
 			overriding = null;
-			toast(m('admin.privacy.toast.overridden'), 'success');
+			toastErased(res);
 			await loadRequests();
 		} catch (e) {
 			const code = refusalCode(e);
