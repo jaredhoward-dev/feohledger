@@ -218,7 +218,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "_rehome_shared_accounts": (2, MEMBERS, "accounts homed in the closing workspace"),
     },
     "app/services/workspace_owner.py": {
-        "_new_homes": (1, LOCK, "which workspace row to lock; no name is read"),
+        "_new_homes": (2, LOCK, "which workspace row to lock; no name is read"),
         "active_owner_account": (1, MEMBERS, "the workspace's owner by its membership id"),
         "notify_admin_recovered": (1, NOTICE, "the owner who acted, named to this workspace"),
         "set_owner_by_operator": (1, MEMBERS, "the named address's membership in the workspace"),

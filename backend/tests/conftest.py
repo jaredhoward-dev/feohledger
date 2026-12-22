@@ -1025,8 +1025,8 @@ async def _ensure_test_tenants() -> dict:
             tenants[key] = TenantInfo(slug=slug, db_name=db_name, org_id=org_id, users=users)
 
         # Control-plane reset — the counterpart of the tenant reset below.
-        # `Organization.settings` (branding, SSO, payments, …) and the partner
-        # self-FK `parent_org_id` are shared mutable state on a row that
+        # `Organization.settings` (branding, SSO, payments, …), the partner
+        # self-FK `parent_org_id` and the workspace's owner are shared mutable state on a row that
         # persists for the life of the database, so a test that writes them and
         # doesn't restore leaves every LATER run wrong, not just the rest of
         # this one. (That is a real failure we hit: `test_portal_branding`
@@ -1044,7 +1044,7 @@ async def _ensure_test_tenants() -> dict:
             await s.execute(
                 update(Organization)
                 .where(Organization.id.in_(org_ids))
-                .values(settings={}, parent_org_id=None)
+                .values(settings={}, parent_org_id=None, owner_membership_id=None)
             )
             # The sealed ERP / payment / card secrets are the other half of
             # those settings blocks (`services/provider_credentials`) — reset
