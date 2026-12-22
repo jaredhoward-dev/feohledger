@@ -288,7 +288,9 @@ async def leave_workspace(
     handover = None
     if holds:
         try:
-            handover = await prepare_in(db_name, organization_id=org_id, person_id=user_id)
+            handover = await prepare_in(
+                db_name, organization_id=org_id, person_id=user_id, requested_by=user_id
+            )
         except CannotHandOver:
             await db.rollback()
             raise HTTPException(

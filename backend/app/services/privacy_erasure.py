@@ -642,6 +642,7 @@ HANDOVER_REASON_ERASURE = "erasure"
 
 async def hand_over_or_refuse(
     tenant_db: AsyncSession | None,
+    control_db: AsyncSession,
     *,
     organization_id: uuid.UUID,
     subject_id: uuid.UUID,
@@ -662,8 +663,17 @@ async def hand_over_or_refuse(
     than keep another workspace's invoices locked through it. If a commit
     fails, or the erasure after it does, what has moved stays with an owner
     who can act on it, nothing of the person is erased, and asking again finds
-    only what is left."""
-    from app.services.approval_handover import CannotHandOver, Handover, prepare, prepare_in
+    only what is left.
+
+    ``control_db`` already holds this workspace's row (``guard_owner``); the
+    others' are taken here, before anything is locked in a tenant."""
+    from app.services.approval_handover import (
+        CannotHandOver,
+        Handover,
+        hold_ownership,
+        prepare,
+        prepare_in,
+    )
     from app.services.segregation_holds import HeldByOpenRecords, may_be_handed_over
 
     elsewhere = elsewhere or []
@@ -674,13 +684,27 @@ async def hand_over_or_refuse(
         holds and tenant_db is None
     ):
         raise refused
+    if elsewhere:
+        await hold_ownership(control_db, [there[0] for there in elsewhere])
     others: list[Handover] = []
     try:
         for other_id, _name, _slug, db_name, _holds in elsewhere:
-            others.append(await prepare_in(db_name, organization_id=other_id, person_id=subject_id))
+            others.append(
+                await prepare_in(
+                    db_name,
+                    organization_id=other_id,
+                    person_id=subject_id,
+                    requested_by=actor_id,
+                )
+            )
         # Last, so a refusal anywhere leaves the caller's session untouched.
         here = (
-            await prepare(tenant_db, organization_id=organization_id, person_id=subject_id)
+            await prepare(
+                tenant_db,
+                organization_id=organization_id,
+                person_id=subject_id,
+                requested_by=actor_id,
+            )
             if holds
             else None
         )
@@ -1354,6 +1378,7 @@ async def erase_user(
     if shared and not account_request and not tombstoned:
         await hand_over_or_refuse(
             tenant_db,
+            control_db,
             organization_id=organization_id,
             subject_id=subject_id,
             actor_id=actor_id,
@@ -1403,6 +1428,7 @@ async def erase_user(
     await refuse_if_owns_any(control_db, user.id)
     await hand_over_or_refuse(
         tenant_db,
+        control_db,
         organization_id=organization_id,
         subject_id=subject_id,
         actor_id=actor_id,

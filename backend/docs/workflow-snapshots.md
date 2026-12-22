@@ -31,6 +31,11 @@ the workspace or is erased, their id is replaced by the workspace owner's
 amounts, counts and segregation stand), and without it the invoice would wait
 for an account that can never act. Nothing else may write it.
 
+**The definition is read `FOR SHARE`** (`workflow_engine._definition_to_freeze`),
+so the steps an invoice freezes are the ones in force when it commits: an edit
+or a handover under way is waited for, and one that comes later waits for the
+invoice. Whoever writes a definition's steps back locks its row first.
+
 ### When there is no snapshot to read — fail CLOSED
 
 Not every invoice has a `WorkflowInstance`. `email_intake` and `peppol_receive`

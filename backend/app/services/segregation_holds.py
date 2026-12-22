@@ -118,7 +118,7 @@ KIND_OPEN_APPROVALS = "open_approvals"
 #: (``docs/decisions.md`` §852). A deferred erasure stored before then counted
 #: steps, not invoices.
 KIND_OPEN_APPROVAL_STEPS = "open_approval_steps"
-#: Active approval workflows that name them.
+#: Approval workflows that name them, themselves or in an experiment on them.
 KIND_WORKFLOW_APPROVER = "workflow_approver"
 #: Payment runs they created that are not finished.
 KIND_OPEN_PAYMENT_RUNS = "open_payment_runs"
@@ -470,9 +470,11 @@ async def _in_flight(session: AsyncSession, tally: _Tally) -> None:
 
 
 async def _workflow_definitions(session: AsyncSession, tally: _Tally) -> None:
-    """Active workflow definitions that name the person: their own pass, so a
-    list can show exactly the definitions counted (``docs/decisions.md``
-    §820)."""
+    """Workflow definitions that name the person, in their own active steps or
+    in a draft or running experiment on them, whose arm new invoices freeze in
+    their place (§868): their own pass, so a list can show exactly the
+    definitions counted (``docs/decisions.md`` §820). An experiment counts as
+    the definition it is on, once however many name the person."""
     for person in tally.ids.values():
         # The id can sit at step.config.approver_ids or inside
         # step.config.approval_chain[].approver_ids; a text match covers both,
@@ -480,7 +482,10 @@ async def _workflow_definitions(session: AsyncSession, tally: _Tally) -> None:
         definitions = await session.execute(
             text(
                 "SELECT id FROM workflow_definitions "
-                "WHERE is_active = true AND steps_config::text LIKE :pattern"
+                "WHERE is_active = true AND steps_config::text LIKE :pattern "
+                "UNION SELECT workflow_definition_id FROM workflow_experiments "
+                "WHERE status IN ('draft', 'running') "
+                "AND (config_a::text LIKE :pattern OR config_b::text LIKE :pattern)"
             ),
             {"pattern": f"%{person}%"},
         )

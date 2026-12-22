@@ -436,6 +436,7 @@ export const messages = {
 	'audit.action.workflow.version_restored': "ワークフローのバージョンを復元",
 	'audit.action.workflow.version_snapshot': "ワークフローのバージョンを保存",
 	'audit.action.workflow_experiment.concluded': "ワークフロー実験を終了",
+	'audit.action.workflow_experiment.approver_handed_over': "ワークフロー実験の承認者をオーナーに変更",
 	'audit.action.workflow_experiment.created': "ワークフロー実験を作成",
 	'audit.action.workflow_experiment.deleted': "ワークフロー実験を削除",
 	'audit.action.workflow_experiment.started': "ワークフロー実験を開始",

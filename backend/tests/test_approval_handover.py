@@ -15,9 +15,11 @@ from __future__ import annotations
 import asyncio
 import uuid
 from contextlib import asynccontextmanager
+from decimal import Decimal
 
 import pytest
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
+from sqlalchemy.exc import DBAPIError
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.membership import Membership
@@ -31,8 +33,10 @@ from app.models.workflow import (
     WorkflowStep,
     WorkflowVersion,
 )
-from app.services import segregation_holds
+from app.models.workflow_experiment import WorkflowExperiment
+from app.services import approval_handover, segregation_holds
 from app.services.approval_handover import (
+    EXPERIMENT_HANDED_OVER_ACTION,
     INVOICE_HANDED_OVER_ACTION,
     WORKFLOW_HANDED_OVER_ACTION,
     CannotHandOver,
@@ -148,13 +152,13 @@ async def _invoice(
 ) -> uuid.UUID:
     """An invoice someone else entered, awaiting review unless told otherwise."""
     columns.setdefault("uploaded_by_id", SOMEONE)
+    columns.setdefault("amount", AMOUNT)
     columns.setdefault("status", InvoiceStatus.ready_for_review)
     org_id = realdb.info(key).org_id
     async with realdb.sessionmaker(key)() as s:
         invoice = Invoice(
             invoice_number=f"INV-{uuid.uuid4().hex[:8]}",
             vendor_name="Harbour Freight Lines",
-            amount=AMOUNT,
             currency="USD",
             organization_id=org_id,
             entity_id=await _entity(s),
@@ -203,6 +207,28 @@ async def _workflow(realdb, steps_config: dict, *, key="a") -> uuid.UUID:
         return definition.id
 
 
+async def _experiment(realdb, definition_id, config_a, config_b, *, status) -> uuid.UUID:
+    async with realdb.sessionmaker("a")() as s:
+        experiment = WorkflowExperiment(
+            organization_id=realdb.info("a").org_id,
+            name=f"x-{uuid.uuid4().hex[:6]}",
+            workflow_definition_id=definition_id,
+            config_a=config_a,
+            config_b=config_b,
+            status=status,
+            assignments={},
+        )
+        s.add(experiment)
+        await s.commit()
+        return experiment.id
+
+
+async def _arms(realdb, experiment_id) -> tuple[dict, dict]:
+    async with realdb.sessionmaker("a")() as s:
+        experiment = await s.get(WorkflowExperiment, experiment_id)
+        return experiment.config_a, experiment.config_b
+
+
 async def _read(realdb, invoice_id, *, key="a") -> tuple:
     """``(assignee, snapshot, state_data, [step assignees])``."""
     async with realdb.sessionmaker(key)() as s:
@@ -242,7 +268,11 @@ async def _trail(realdb, uid, *, key="a") -> list[AuditLog]:
                 await s.execute(
                     select(AuditLog).where(
                         AuditLog.action.in_(
-                            (INVOICE_HANDED_OVER_ACTION, WORKFLOW_HANDED_OVER_ACTION)
+                            (
+                                INVOICE_HANDED_OVER_ACTION,
+                                WORKFLOW_HANDED_OVER_ACTION,
+                                EXPERIMENT_HANDED_OVER_ACTION,
+                            )
                         )
                     )
                 )
@@ -606,6 +636,78 @@ async def test_a_seat_over_the_cfo_limit_needs_an_owner_who_is_a_cfo(realdb, pat
 
 
 @pytest.mark.asyncio
+async def test_a_cfo_seat_stays_with_a_cfo_whatever_the_amount_is_now(realdb, session_redis):
+    """An invoice not yet read is for 0: under the limit today, over it once
+    its amount arrives."""
+    users = realdb.info("a").users
+    person = await _person(realdb, also_in_b=True, role="cfo")
+    uid = person["user_id"]
+    try:
+        unread = await _invoice(
+            realdb, snapshot=_specific(uid, require_cfo_above="1000"), amount=Decimal("0")
+        )
+        token = await _sign_in(realdb, "a", person)
+        async with _owned_by(realdb, users["admin"]):
+            await _refused_and_untouched(realdb, person, token, {"open_approvals": 1}, [unread])
+        async with _owned_by(realdb, users["cfo"]):
+            assert (await _leave(realdb, token)).status_code == 204
+    finally:
+        await _drop(realdb, uid)
+
+
+# ---------------------------------------------------------------------------
+# Experiments
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_arms_of_a_live_experiment_are_held_listed_and_handed_over(
+    realdb, pat, session_redis
+):
+    uid, a = pat["user_id"], realdb.info("a")
+    owner, other = a.users["cfo"], a.users["ap_manager"]
+    plain, tested = await _workflow(realdb, _specific(other)), await _workflow(realdb, _specific())
+    running = await _experiment(
+        realdb, plain, _specific(other), _specific(uid, other), status="running"
+    )
+    draft = await _experiment(realdb, tested, _specific(uid), _specific(uid), status="draft")
+    done = await _experiment(realdb, tested, _specific(uid), _specific(uid), status="concluded")
+    # The two workflows they are on, which is what the list shows.
+    assert await _holds(realdb, uid) == {"workflow_approver": 2}
+    async with realdb.client(key="a", role="admin") as c:
+        listed = (await c.get("/api/workflows", params={"held_by": str(uid)})).json()
+    assert {row["id"] for row in listed["items"]} == {str(plain), str(tested)}
+
+    token = await _sign_in(realdb, "a", pat)
+    async with _owned_by(realdb, owner):
+        assert (await _leave(realdb, token)).status_code == 204
+    assert await _arms(realdb, running) == (_specific(other), _specific(owner, other))
+    assert await _arms(realdb, draft) == (_specific(owner), _specific(owner))
+    # It assigns no more invoices: a record of what ran, left as it was.
+    assert await _arms(realdb, done) == (_specific(uid), _specific(uid))
+    assert await _holds(realdb, uid) == {}
+    trail = await _trail(realdb, uid)
+    assert {(r.action, r.entity_type, r.entity_id) for r in trail} == {
+        (EXPERIMENT_HANDED_OVER_ACTION, "workflow_experiment", running),
+        (EXPERIMENT_HANDED_OVER_ACTION, "workflow_experiment", draft),
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_arm_that_already_names_the_owner_is_not_collapsed(realdb, pat, session_redis):
+    uid, owner = pat["user_id"], realdb.info("a").users["cfo"]
+    live = await _workflow(realdb, _specific(uid))
+    arms = _specific(), _chain((uid,), (owner,))
+    experiment = await _experiment(realdb, live, *arms, status="running")
+    token = await _sign_in(realdb, "a", pat)
+    async with _owned_by(realdb, owner):
+        await _refused_and_untouched(realdb, pat, token, {"workflow_approver": 1}, [])
+    assert await _arms(realdb, experiment) == arms
+    async with realdb.sessionmaker("a")() as s:
+        assert (await s.get(WorkflowDefinition, live)).steps_config == _specific(uid)
+
+
+@pytest.mark.asyncio
 async def test_a_leave_that_cannot_be_recorded_hands_over_nothing(
     realdb, pat, session_redis, monkeypatch
 ):
@@ -635,8 +737,10 @@ async def test_a_leave_that_cannot_be_recorded_hands_over_nothing(
 # ---------------------------------------------------------------------------
 
 
-async def _someone_waits_for_a_lock(realdb) -> None:
-    async with realdb.sessionmaker("a")() as watch:
+async def _someone_waits_for_a_lock(realdb, *, control: bool = False) -> None:
+    """In a's database, or the control plane's."""
+    sessions = realdb.control_sessionmaker() if control else realdb.sessionmaker("a")
+    async with sessions() as watch:
         async with asyncio.timeout(20):
             while not (
                 await watch.execute(
@@ -658,7 +762,7 @@ async def test_an_approval_that_lands_first_makes_the_person_an_approver_not_a_s
         async with realdb.sessionmaker("a")() as approving:
             await approving.execute(select(Invoice.id).where(Invoice.id == seat).with_for_update())
             handing = asyncio.create_task(
-                prepare_in(a.db_name, organization_id=a.org_id, person_id=uid)
+                prepare_in(a.db_name, organization_id=a.org_id, person_id=uid, requested_by=uid)
             )
             await _someone_waits_for_a_lock(realdb)
             await approving.execute(
@@ -681,7 +785,9 @@ async def test_an_approval_that_waits_for_the_handover_no_longer_has_a_seat(
     seat = await _invoice(realdb, snapshot=_specific(uid))
     token = await _sign_in(realdb, "a", pat)
     async with _owned_by(realdb, a.users["cfo"]):
-        handover = await prepare_in(a.db_name, organization_id=a.org_id, person_id=uid)
+        handover = await prepare_in(
+            a.db_name, organization_id=a.org_id, person_id=uid, requested_by=uid
+        )
 
         async def _approve():
             async with _client_with(realdb, "a", token) as c:
@@ -698,9 +804,265 @@ async def test_an_approval_that_waits_for_the_handover_no_longer_has_a_seat(
     assert resp.json()["detail"]["code"] == "approval_not_named_approver"
 
 
+async def _submit(session, invoice_id) -> None:
+    """What every ingress does once the invoice row exists."""
+    from app.services.workflow_engine import create_workflow_instance
+
+    await create_workflow_instance(session, await session.get(Invoice, invoice_id))
+
+
+@pytest.mark.asyncio
+async def test_an_invoice_that_waited_for_the_handover_freezes_the_owner(realdb, pat):
+    uid, a = pat["user_id"], realdb.info("a")
+    await _workflow(realdb, _specific(uid))
+    arriving = await _invoice(realdb)
+
+    async def _create():
+        async with realdb.sessionmaker("a")() as s:
+            await _submit(s, arriving)
+            await s.commit()
+
+    async with _owned_by(realdb, a.users["cfo"]):
+        handover = await prepare_in(
+            a.db_name, organization_id=a.org_id, person_id=uid, requested_by=uid
+        )
+        try:
+            creating = asyncio.create_task(_create())
+            await _someone_waits_for_a_lock(realdb)
+            await handover.session.commit()
+        finally:
+            await handover.session.close()
+        await creating
+    assert (await _read(realdb, arriving))[1] == _specific(a.users["cfo"])
+    assert await _holds(realdb, uid) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_handover_that_waited_for_an_invoice_sees_its_seat(realdb, pat):
+    """The invoice froze the person's seat first. The handover, which had not
+    counted it, refuses rather than leave it; asked again it moves both."""
+    uid, a = pat["user_id"], realdb.info("a")
+    live = await _workflow(realdb, _specific(uid))
+    arriving = await _invoice(realdb)
+    ask = {"organization_id": a.org_id, "person_id": uid, "requested_by": uid}
+    async with _owned_by(realdb, a.users["cfo"]):
+        async with realdb.sessionmaker("a")() as creating:
+            await _submit(creating, arriving)
+            handing = asyncio.create_task(prepare_in(a.db_name, **ask))
+            await _someone_waits_for_a_lock(realdb)
+            await creating.commit()
+        with pytest.raises(CannotHandOver):
+            await handing
+        async with realdb.sessionmaker("a")() as s:
+            assert (await s.get(WorkflowDefinition, live)).steps_config == _specific(uid)
+        again = await prepare_in(a.db_name, **ask)
+        await again.session.commit()
+        await again.session.close()
+    assert (await _read(realdb, arriving))[1] == _specific(a.users["cfo"])
+    assert await _holds(realdb, uid) == {}
+
+
+async def _ownership_is_held(realdb, key: str) -> bool:
+    """Whether a transfer of ``key`` (it takes the row ``FOR UPDATE``) waits."""
+    async with realdb.control_sessionmaker()() as s:
+        try:
+            await s.execute(
+                select(Organization.id)
+                .where(Organization.id == realdb.info(key).org_id)
+                .with_for_update(nowait=True)
+            )
+        except DBAPIError:
+            return True
+        return False
+
+
+@pytest.mark.asyncio
+async def test_no_transfer_lands_between_reading_the_owner_and_the_commit(
+    realdb, pat, session_redis, monkeypatch
+):
+    """Asked while each handover is written, in the workspace it is for: the
+    leave's own, and another workspace's on the person's own deletion."""
+    uid, a, b = pat["user_id"], realdb.info("a"), realdb.info("b")
+    held: list[tuple[str, bool]] = []
+    record = approval_handover.Handover.record
+
+    async def _asking(self, **kwargs):
+        key = "a" if self.organization_id == a.org_id else "b"
+        held.append((key, await _ownership_is_held(realdb, key)))
+        await record(self, **kwargs)
+
+    monkeypatch.setattr(approval_handover.Handover, "record", _asking)
+    leaver = await _person(realdb, also_in_b=True)
+    try:
+        await _invoice(realdb, assigned_to_id=leaver["user_id"])
+        async with _owned_by(realdb, a.users["cfo"]):
+            token = await _sign_in(realdb, "a", leaver)
+            assert (await _leave(realdb, token)).status_code == 204
+        assert held == [("a", True)]
+    finally:
+        await _drop(realdb, leaver["user_id"])
+
+    held.clear()
+    await _ended_in_b(realdb, uid)
+    await _invoice(realdb, key="b", assigned_to_id=uid)
+    token = await _sign_in(realdb, "a", pat)
+    async with _owned_by(realdb, b.users["cfo"], key="b"):
+        done = await _own_erase(realdb, token)
+    assert done.status_code == 200, done.text
+    assert held == [("b", True)]
+    assert not await _ownership_is_held(realdb, "b")
+
+
+# ---------------------------------------------------------------------------
+# Writing someone back
+# ---------------------------------------------------------------------------
+
+
+def _step(*people) -> dict:
+    return _specific(*people)["steps"][0] | {"name": "Approval"}
+
+
+@pytest.mark.asyncio
+async def test_no_door_that_writes_steps_newly_names_someone_who_is_gone(realdb):
+    a = realdb.info("a")
+    member, owner, gone = a.users["ap_manager"], a.users["cfo"], uuid.uuid4()
+    elsewhere = realdb.info("b").users["ap_manager"]
+
+    def refused(resp, count=1):
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "workflow_approver_not_member"
+        assert resp.json()["detail"]["params"] == {"count": count}
+
+    async with realdb.client(key="a", role="admin") as c:
+        made = await c.post("/api/workflows", json={"name": "w", "steps": [_step(member)]})
+        assert made.status_code == 201, made.text
+        url = f"/api/workflows/{made.json()['id']}"
+        refused(
+            await c.post("/api/workflows", json={"name": "x", "steps": [_step(gone, elsewhere)]}),
+            count=2,
+        )
+        refused(await c.patch(url, json={"steps": [_step(member, gone)]}))
+        chain = _step() | {
+            "config": {
+                "approver_strategy": "chain",
+                "approval_chain": [{"approver_ids": [], "escalation_to_user_ids": [str(gone)]}],
+            }
+        }
+        refused(await c.patch(url, json={"steps": [chain]}))
+
+        # Steps kept from before the person went: a version to restore, and
+        # the ones in force.
+        async with realdb.sessionmaker("a")() as s:
+            old = WorkflowVersion(
+                organization_id=a.org_id,
+                definition_id=uuid.UUID(made.json()["id"]),
+                version_number=50,
+                steps_config={"steps": [_step(gone)]},
+            )
+            s.add(old)
+            await s.commit()
+        refused(await c.post(f"{url}/restore/{old.id}"))
+        async with realdb.sessionmaker("a")() as s:
+            await s.execute(
+                update(WorkflowDefinition)
+                .where(WorkflowDefinition.id == uuid.UUID(made.json()["id"]))
+                .values(steps_config={"steps": [_step(gone)]})
+            )
+            await s.commit()
+        assert (await c.patch(url, json={"name": "renamed"})).status_code == 200
+        kept = await c.patch(url, json={"steps": [_step(gone, member)]})
+        assert kept.status_code == 200, kept.text
+        refused(await c.patch(url, json={"steps": [_step(gone, elsewhere)]}))
+        mended = await c.patch(url, json={"steps": [_step(owner)]})
+        assert mended.status_code == 200, mended.text
+
+        arms = {"config_a": {"steps": [_step(member)]}, "config_b": {"steps": [_step(gone)]}}
+        body = {"name": "e", "workflow_definition_id": made.json()["id"]}
+        refused(await c.post("/api/experiments", json=body | arms))
+        ran = await c.post("/api/experiments", json=body | arms | {"config_b": arms["config_a"]})
+        assert ran.status_code == 201, ran.text
+        experiment = f"/api/experiments/{ran.json()['id']}"
+        refused(await c.patch(experiment, json={"config_b": arms["config_b"]}))
+        assert (await c.patch(experiment, json={"name": "f"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_an_edit_naming_someone_who_is_leaving_waits_for_them(realdb, pat):
+    """The leave has the account's row. The edit waits for it, then finds them
+    gone, instead of finding them here and landing after they went."""
+    uid, a = pat["user_id"], realdb.info("a")
+    live = await _workflow(realdb, _specific())
+    async with realdb.client(key="a", role="admin") as c:
+        async with realdb.control_sessionmaker()() as leaving:
+            await leaving.execute(select(User.id).where(User.id == uid).with_for_update())
+            editing = asyncio.create_task(
+                c.patch(f"/api/workflows/{live}", json={"steps": [_step(uid)]})
+            )
+            await _someone_waits_for_a_lock(realdb, control=True)
+            await leaving.execute(
+                delete(Membership).where(
+                    Membership.user_id == uid, Membership.organization_id == a.org_id
+                )
+            )
+            await leaving.commit()
+        resp = await editing
+    assert resp.status_code == 409, resp.text
+    async with realdb.sessionmaker("a")() as s:
+        assert (await s.get(WorkflowDefinition, live)).steps_config == _specific()
+
+
 # ---------------------------------------------------------------------------
 # Erasing
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_owner_may_not_erase_someone_into_their_own_seat(realdb, sole):
+    """It would let them approve an invoice every other door refuses them
+    (`approval_not_named_approver`). A second admin may ask: two people."""
+    uid, owner = sole["user_id"], realdb.info("a").users["admin"]
+    seat = await _invoice(realdb, snapshot=_specific(uid))
+    async with _owned_by(realdb, owner):
+        resp = await _admin_erase(realdb, sole["email"])
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["params"] == {"holds": {"open_approvals": 1}}
+        assert (await _read(realdb, seat))[1] == _specific(uid)
+        async with realdb.client(key="a", role="admin") as c:
+            approved = await c.post(f"/api/invoices/{seat}/approve", json={})
+        assert approved.json()["detail"]["code"] == "approval_not_named_approver"
+
+        # Nor the workflow, nor an experiment on one, that would seat them on
+        # every invoice to come.
+        async with realdb.sessionmaker("a")() as s:
+            await s.execute(
+                update(WorkflowInstance)
+                .where(WorkflowInstance.invoice_id == seat)
+                .values(steps_config_snapshot=_specific())
+            )
+            await s.commit()
+        live = await _workflow(realdb, _specific(uid))
+        assert (await _admin_erase(realdb, sole["email"])).status_code == 409
+        async with realdb.sessionmaker("a")() as s:
+            await s.execute(
+                update(WorkflowDefinition)
+                .where(WorkflowDefinition.id == live)
+                .values(steps_config=_specific())
+            )
+            await s.commit()
+        experiment = await _experiment(realdb, live, _specific(), _specific(uid), status="draft")
+        assert (await _admin_erase(realdb, sole["email"])).status_code == 409
+        assert await _arms(realdb, experiment) == (_specific(), _specific(uid))
+        assert await _trail(realdb, uid) == []
+
+
+@pytest.mark.asyncio
+async def test_an_assignment_still_moves_to_the_owner_who_asked(realdb, sole):
+    uid, owner = sole["user_id"], realdb.info("a").users["admin"]
+    assigned = await _invoice(realdb, assigned_to_id=uid, step={"assigned_to": uid})
+    async with _owned_by(realdb, owner):
+        resp = await _admin_erase(realdb, sole["email"])
+    assert resp.status_code == 200, resp.text
+    assert (await _read(realdb, assigned))[0] == owner
 
 
 @pytest.mark.parametrize("shared", [False, True])

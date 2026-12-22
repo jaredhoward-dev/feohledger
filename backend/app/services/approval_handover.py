@@ -29,6 +29,18 @@ delegation needs the membership that is ending, and every reader of the seat
 (the approve door, the queue, the escalation sweep, a re-routed chain) reads
 the id there. Only the id is replaced, and the audit row names both.
 
+**Nobody hands a seat to themselves.** When the owner is who asked for the
+erasure (``requested_by``), a seat or a workflow is refused: it would be a way
+to approve what no other door lets them. An assignment restricts nobody and
+still moves.
+
+**The owner stays the owner.** Who that is, is read once, so the caller holds
+each workspace's row (``workspace_owner.lock_ownership``, or
+:func:`hold_ownership` for other workspaces) in its control-plane transaction
+from BEFORE :func:`prepare` until after the tenant commit. Before, because the
+records are locked in another database, where a wait the other way round would
+be a deadlock neither server can see.
+
 The caller owns the commit, so the handover lands with what it is part of.
 """
 
@@ -50,6 +62,7 @@ logger = logging.getLogger(__name__)
 
 INVOICE_HANDED_OVER_ACTION = "invoice.approval_handed_over"
 WORKFLOW_HANDED_OVER_ACTION = "workflow.approver_handed_over"
+EXPERIMENT_HANDED_OVER_ACTION = "workflow_experiment.approver_handed_over"
 
 #: What a chain's state records of the past: never rewritten.
 _CHAIN_HISTORY = ("approvals", "escalations")
@@ -85,6 +98,7 @@ class Handover:
     org_settings: dict
     invoices: dict[uuid.UUID, _Moved] = field(default_factory=dict)
     workflows: list[uuid.UUID] = field(default_factory=list)
+    experiments: list[uuid.UUID] = field(default_factory=list)
 
     async def record(self, *, actor_id: uuid.UUID | None, reason: str) -> None:
         """One audit row per record handed over, and the owner's notifications.
@@ -99,17 +113,21 @@ class Handover:
             "to_user_id": str(self.owner_id),
             "reason": reason,
         }
-        for workflow_id in self.workflows:
-            await dispatch_audit(
-                self.session,
-                correlation_id=uuid.uuid4(),
-                organization_id=self.organization_id,
-                actor_id=actor_id,
-                action=WORKFLOW_HANDED_OVER_ACTION,
-                entity_type="workflow_definition",
-                entity_id=workflow_id,
-                details=who,
-            )
+        for action, entity_type, ids in (
+            (WORKFLOW_HANDED_OVER_ACTION, "workflow_definition", self.workflows),
+            (EXPERIMENT_HANDED_OVER_ACTION, "workflow_experiment", self.experiments),
+        ):
+            for entity_id in ids:
+                await dispatch_audit(
+                    self.session,
+                    correlation_id=uuid.uuid4(),
+                    organization_id=self.organization_id,
+                    actor_id=actor_id,
+                    action=action,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    details=who,
+                )
         rows = (
             (await self.session.execute(select(Invoice).where(Invoice.id.in_(self.invoices))))
             .scalars()
@@ -224,8 +242,38 @@ async def _owner_and_settings(
         return owner, dict(org.settings or {}), person_is_cfo
 
 
+async def hold_ownership(control: AsyncSession, organization_ids: Collection[uuid.UUID]) -> None:
+    """Keep each workspace's owner until ``control`` commits: ``FOR SHARE``,
+    which every transfer, claim and removal of an owner waits for (they take
+    the row ``FOR UPDATE`` or ``FOR NO KEY UPDATE``) and other handovers do
+    not. All of them at once, by id, before any tenant row is locked."""
+    from app.models.organization import Organization
+
+    await control.execute(
+        select(Organization.id)
+        .where(Organization.id.in_(organization_ids))
+        .order_by(Organization.id)
+        .with_for_update(read=True)
+    )
+
+
+def _refuse_cfo_seat(config: Mapping, owner: _Owner, *, person_is_cfo: bool) -> None:
+    """A CFO's seat on an approval with a CFO limit stays with a CFO, whatever
+    the amount is now: an invoice's is 0 until it is read."""
+    if (
+        config.get("require_cfo_above") is not None
+        and person_is_cfo
+        and "cfo" not in owner.role_names
+    ):
+        raise CannotHandOver("this approval may need the person's CFO signature")
+
+
 async def prepare(
-    session: AsyncSession, *, organization_id: uuid.UUID, person_id: uuid.UUID
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    person_id: uuid.UUID,
+    requested_by: uuid.UUID | None,
 ) -> Handover:
     """Move everything waiting on ``person_id`` in this workspace to its owner,
     in ``session``'s open transaction, uncommitted. Raises
@@ -244,7 +292,13 @@ async def prepare(
         held, records = await holds_.open_records_seen_by(work, person_id)
         if not holds_.may_be_handed_over(held):
             raise CannotHandOver("something else holds the person")
-        await _move_invoices(work, handover, owner, records.get(holds_.KIND_OPEN_APPROVALS, set()))
+        await _move_invoices(
+            work,
+            handover,
+            owner,
+            records.get(holds_.KIND_OPEN_APPROVALS, set()),
+            person_is_cfo=person_is_cfo,
+        )
         await _move_workflows(
             work,
             handover,
@@ -252,6 +306,12 @@ async def prepare(
             records.get(holds_.KIND_WORKFLOW_APPROVER, set()),
             person_is_cfo=person_is_cfo,
         )
+        if requested_by == owner.id and (
+            handover.workflows
+            or handover.experiments
+            or any(moved.seat for moved in handover.invoices.values())
+        ):
+            raise CannotHandOver("the owner may not hand a seat to themselves")
         await work.flush()
         left, _ = await holds_.open_records_seen_by(work, person_id)
         if left:
@@ -261,7 +321,12 @@ async def prepare(
 
 
 async def _move_invoices(
-    work: AsyncSession, handover: Handover, owner: _Owner, invoice_ids: Collection[uuid.UUID]
+    work: AsyncSession,
+    handover: Handover,
+    owner: _Owner,
+    invoice_ids: Collection[uuid.UUID],
+    *,
+    person_is_cfo: bool,
 ) -> None:
     from app.models.invoice import Invoice
     from app.models.workflow import WorkflowInstance, WorkflowStep
@@ -331,6 +396,7 @@ async def _move_invoices(
                 if new in named or new in approver_ids(invoice, instance):
                     raise CannotHandOver("the owner is already on this approval")
                 config = await resolve_approval_config(work, invoice, instance)
+                _refuse_cfo_seat(config, owner, person_is_cfo=person_is_cfo)
                 try:
                     await _enforce_approval_thresholds(
                         work,
@@ -360,11 +426,27 @@ async def _move_workflows(
     *,
     person_is_cfo: bool,
 ) -> None:
-    from app.api.workflow_definitions import _snapshot_version
     from app.models.workflow import WorkflowDefinition
+    from app.models.workflow_experiment import WorkflowExperiment
     from app.services.workflow_engine import get_step_config
+    from app.services.workflow_versions import snapshot_version
 
     old, new = str(handover.person_id), str(owner.id)
+
+    def moved(steps_config: dict) -> dict | None:
+        """``steps_config`` naming the owner, or None if it names nobody going."""
+        named = holds_._mentions(steps_config, {old, new})
+        if old not in named:
+            return None
+        if new in named:
+            raise CannotHandOver("the owner is already on this workflow")
+        _refuse_cfo_seat(
+            get_step_config(steps_config, "approval") or {}, owner, person_is_cfo=person_is_cfo
+        )
+        return _replaced(steps_config, old, new)
+
+    # The definition, then the experiments on it: the order a new invoice
+    # takes them in (`workflow_engine.create_workflow_instance`).
     definitions = (
         (
             await work.execute(
@@ -379,28 +461,44 @@ async def _move_workflows(
         .all()
     )
     for definition in definitions:
-        named = holds_._mentions(definition.steps_config, {old, new})
-        if old not in named:
-            continue  # taken off it while the lock was awaited
-        if new in named:
-            raise CannotHandOver("the owner is already on this workflow")
-        config = get_step_config(definition.steps_config, "approval") or {}
-        if (
-            config.get("require_cfo_above") is not None
-            and person_is_cfo
-            and "cfo" not in owner.role_names
-        ):
-            raise CannotHandOver("the workflow may need this person's CFO signature")
+        # Counted for an experiment on it, or changed while its lock was awaited.
+        steps_config = moved(definition.steps_config) if definition.is_active else None
+        if steps_config is None:
+            continue
         # The steps as they were, as every edit of a workflow keeps them.
-        await _snapshot_version(
+        await snapshot_version(
             work,
             defn=definition,
             org_id=handover.organization_id,
             actor_id=None,
             note="Auto-saved before an approver was handed over",
         )
-        definition.steps_config = _replaced(definition.steps_config, old, new)
+        definition.steps_config = steps_config
         handover.workflows.append(definition.id)
+
+    experiments = (
+        (
+            await work.execute(
+                select(WorkflowExperiment)
+                .where(
+                    WorkflowExperiment.workflow_definition_id.in_(workflow_ids),
+                    WorkflowExperiment.status.in_(("draft", "running")),
+                )
+                .order_by(WorkflowExperiment.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for experiment in experiments:
+        arms = moved(experiment.config_a), moved(experiment.config_b)
+        if arms == (None, None):
+            continue
+        experiment.config_a = arms[0] or experiment.config_a
+        experiment.config_b = arms[1] or experiment.config_b
+        handover.experiments.append(experiment.id)
 
 
 async def could_hand_over(
@@ -410,14 +508,19 @@ async def could_hand_over(
     person_id: uuid.UUID,
     holds: Mapping[str, int],
 ) -> bool:
-    """Whether :func:`prepare` would succeed now, asked by trying it on a
-    session that is then rolled back. For a route that says what holds the
-    person before it asks them for a password."""
+    """Whether :func:`prepare` would succeed now for the person asking about
+    themselves, found by trying it on a session that is then rolled back. For
+    a route that says what holds them before it asks them for a password."""
     if not holds_.may_be_handed_over(holds):
         return False
     async with _session(db_name) as session:
         try:
-            await prepare(session, organization_id=organization_id, person_id=person_id)
+            await prepare(
+                session,
+                organization_id=organization_id,
+                person_id=person_id,
+                requested_by=person_id,
+            )
         except CannotHandOver:
             return False
         finally:
@@ -431,12 +534,23 @@ def _session(db_name: str) -> AsyncSession:
     return async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)()
 
 
-async def prepare_in(db_name: str, *, organization_id: uuid.UUID, person_id: uuid.UUID) -> Handover:
+async def prepare_in(
+    db_name: str,
+    *,
+    organization_id: uuid.UUID,
+    person_id: uuid.UUID,
+    requested_by: uuid.UUID | None,
+) -> Handover:
     """:func:`prepare` on a session of its own, which the caller commits and
     closes (``handover.session``)."""
     session = _session(db_name)
     try:
-        return await prepare(session, organization_id=organization_id, person_id=person_id)
+        return await prepare(
+            session,
+            organization_id=organization_id,
+            person_id=person_id,
+            requested_by=requested_by,
+        )
     except BaseException:
         await session.close()
         raise
