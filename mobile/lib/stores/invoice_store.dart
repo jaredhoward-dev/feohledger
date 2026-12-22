@@ -16,8 +16,16 @@ import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 class InvoiceSearchFilters {
   final String? vendor;
   final String? poNumber;
-  final double? amountMin;
-  final double? amountMax;
+  /// The amount bounds exactly as typed: plain decimal text
+  /// (`isMoneyInputText`), sent verbatim as `amount_min` / `amount_max`.
+  /// Never a `double`, which cannot hold a large fils bound: 9999999999999.999
+  /// round-trips as …998 and the invoice at the bound drops out (§855).
+  final String? amountMin;
+  final String? amountMax;
+
+  /// ISO 4217 code the amount range is in; null is every currency. Sent as
+  /// `currency`, which narrows the list to that currency (decisions §855).
+  final String? currency;
   final DateTime? dueDateFrom;
   final DateTime? dueDateTo;
 
@@ -26,6 +34,7 @@ class InvoiceSearchFilters {
     this.poNumber,
     this.amountMin,
     this.amountMax,
+    this.currency,
     this.dueDateFrom,
     this.dueDateTo,
   });
@@ -37,6 +46,7 @@ class InvoiceSearchFilters {
       (poNumber == null || poNumber!.isEmpty) &&
       amountMin == null &&
       amountMax == null &&
+      currency == null &&
       dueDateFrom == null &&
       dueDateTo == null;
 
@@ -45,6 +55,7 @@ class InvoiceSearchFilters {
     poNumber != null && poNumber!.isNotEmpty,
     amountMin != null,
     amountMax != null,
+    currency != null,
     dueDateFrom != null,
     dueDateTo != null,
   ].where((e) => e).length;
@@ -335,6 +346,7 @@ class InvoiceStore extends ChangeNotifier
       poNumber: f.poNumber,
       amountMin: f.amountMin,
       amountMax: f.amountMax,
+      currency: f.currency,
       dueDateFrom: f.dueDateFrom,
       dueDateTo: f.dueDateTo,
       overdue: _overdueOnly,
@@ -368,7 +380,8 @@ class InvoiceStore extends ChangeNotifier
     final cacheKey =
         'invoices_${view}_${_searchQuery ?? ''}'
         '_${f.vendor ?? ''}_${f.poNumber ?? ''}_${f.amountMin ?? ''}'
-        '_${f.amountMax ?? ''}_${f.dueDateFrom?.toIso8601String() ?? ''}'
+        '_${f.amountMax ?? ''}_${f.currency ?? ''}'
+        '_${f.dueDateFrom?.toIso8601String() ?? ''}'
         '_${f.dueDateTo?.toIso8601String() ?? ''}';
 
     try {

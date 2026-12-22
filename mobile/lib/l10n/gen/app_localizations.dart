@@ -1002,6 +1002,18 @@ abstract class AppLocalizations {
   /// **'Enter a valid amount (e.g. 1000)'**
   String get advSearchInvalidAmount;
 
+  /// No description provided for @advSearchCurrency.
+  ///
+  /// In en, this message translates to:
+  /// **'Currency'**
+  String get advSearchCurrency;
+
+  /// No description provided for @advSearchInvalidCurrency.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a three-letter currency code, such as USD or KWD'**
+  String get advSearchInvalidCurrency;
+
   /// No description provided for @advSearchMinMaxError.
   ///
   /// In en, this message translates to:
@@ -1175,6 +1187,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This invoice was changed after you loaded it. Reload it and review the current version before approving.'**
   String get codedRefusalInvoiceStaleApproval;
+
+  /// Coded refusal (lib/l10n/coded_refusal_messages.dart) `invoice_currency_has_payments`: re-coding the currency of an invoice that has a payment row (backend decisions §849).
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice has a payment on record, so its currency cannot be changed: the payment states what was paid in the invoice\'s current currency.'**
+  String get codedRefusalInvoiceCurrencyHasPayments;
+
+  /// Coded refusal `invoice_amounts_have_payments`: changing the amounts or line items of an invoice that has a payment row (backend decisions §857).
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice has a payment on record, so its amounts and line items cannot be changed: the payment states what was paid for it. Correct it with a credit memo or a new invoice.'**
+  String get codedRefusalInvoiceAmountsHavePayments;
+
+  /// Coded refusal `invoice_payee_has_payments`: changing the vendor, remittance address or payment method of an invoice that has a payment row (backend decisions §857).
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice has a payment on record, so its vendor, remittance address and payment method cannot be changed: the payment states who was paid. A different payee needs a new invoice.'**
+  String get codedRefusalInvoicePayeeHasPayments;
 
   /// Coded refusal `approval_level_reuse`: the approver already signed an earlier chain level.
   ///
@@ -1382,6 +1412,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.'**
   String get codedRefusalRecallIsMirror;
+
+  /// Coded refusal `invoice_recall_no_approver` with reason `recaller`: it could not be approved again without the reader, so someone else must recall it.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice can\'t be approved again without your approval, and whoever recalls an approval can\'t approve the invoice again. Ask someone else who can approve invoices to recall it.'**
+  String get codedRefusalRecallNoApproverRecaller;
+
+  /// Coded refusal `invoice_recall_no_approver` with reason `departed`: the approvers the invoice needs can no longer approve in this workspace.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice needs the approval of people who can no longer approve in this workspace, so nobody could approve it again. Give one of them approval access again, or delete the invoice and enter it again.'**
+  String get codedRefusalRecallNoApproverDeparted;
 
   /// Coded refusal `erp_void_in_progress`: resolving or dismissing the duplicate / fraud flag a void of the invoice's accounting system bill was started from, while that void is calling the accounting system.
   ///
@@ -1820,6 +1862,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Frozen after approval'**
   String get invoiceEditLockedHelper;
+
+  /// Edit sheet notice on an invoice with a payment row that is not approval-locked (backend decisions §863): the vendor and amount fields are read-only; GL account and description stay editable.
+  ///
+  /// In en, this message translates to:
+  /// **'A payment is on record for this invoice, so the vendor and amount are frozen. GL account and description can still be changed.'**
+  String get invoiceEditPaidNotice;
+
+  /// Helper text under a field frozen because the invoice has a payment on record (backend decisions §863).
+  ///
+  /// In en, this message translates to:
+  /// **'Frozen: a payment is on record'**
+  String get invoiceEditPaidHelper;
 
   /// No description provided for @invoiceEditDueDateHint.
   ///

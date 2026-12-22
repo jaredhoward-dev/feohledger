@@ -1,7 +1,9 @@
 // Types for the GDPR/CCPA privacy surface (`/admin/privacy`). Mirrors
 // `backend/app/schemas/privacy.py` + `backend/app/models/data_subject_request.py`.
 import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
+import type { ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
+import { overrideReasonReady } from '#lib/utils/overrideReason.ts';
 import { openRecordCounts, type OpenRecordKind } from '#lib/utils/accountPrivacy.ts';
 
 export const SUBJECT_TYPES = ['user', 'vendor_user', 'vendor_contact'] as const;
@@ -156,6 +158,9 @@ export interface ErasureResponse {
 	/** Deleted invoices' folders not emptied in this pass (decisions §592): may
 	 *  hold the subject's document, so `> 0` also means re-run. */
 	orphaned_objects_failed?: number;
+	/** An override was recorded with it. False from the override route when
+	 *  nothing was left to proceed past (decisions §876). */
+	override_recorded?: boolean;
 	/** Always 0 from an admin's erasure since #614 Phase 5: passkeys belong to
 	 *  the account, which only its owner erases. Kept for the wire shape;
 	 *  nothing renders it. */
@@ -178,6 +183,7 @@ export type DataSubjectRequestStatus = 'completed' | 'failed' | 'noop' | 'deferr
 export const DEFERRED_NEXT_KEYS: Readonly<Record<string, MessageKey>> = {
 	open_invoices: 'admin.privacy.deferred.next.openInvoices',
 	open_receiving: 'admin.privacy.deferred.next.openReceiving',
+	open_quality_inspections: 'admin.privacy.deferred.next.openQualityInspections',
 	open_exceptions: 'admin.privacy.deferred.next.openExceptions',
 	open_approvals: 'admin.privacy.deferred.next.openApprovals',
 	open_approval_steps: 'admin.privacy.deferred.next.openApprovalSteps',
@@ -194,11 +200,12 @@ export const DEFERRED_NEXT_KEYS: Readonly<Record<string, MessageKey>> = {
 };
 
 /** The kinds holding a deferred request, with counts, from its stored
- *  `record_counts.held_by`; empty for any other row. */
+ *  `record_counts.held_by`; empty for any other row, and for a person no
+ *  longer a member, whom nothing holds any more (decisions §876). */
 export function deferredHolds(
-	row: Pick<DataSubjectRequestSummary, 'status' | 'record_counts'>
+	row: Pick<DataSubjectRequestSummary, 'status' | 'record_counts' | 'subject_removed'>
 ): { kind: OpenRecordKind; count: number }[] {
-	return row.status === 'deferred' ? openRecordCounts(row.record_counts?.held_by) : [];
+	return row.status === 'deferred' && !row.subject_removed ? openRecordCounts(row.record_counts?.held_by) : [];
 }
 
 /**
@@ -232,6 +239,115 @@ export interface DataSubjectRequestSummary {
 	note: string | null;
 	created_at: string | null;
 	completed_at: string | null;
+	/** A deferred erasure only: the date (YYYY-MM-DD) an answer to the person
+	 * is due, one calendar month after it was received or the date an admin
+	 * extended it to (decisions §866, §867). */
+	answer_due?: string | null;
+	/** A deferred erasure only: the day by which the person must have been
+	 * told of an extension, one month after receipt. */
+	extension_tell_by?: string | null;
+	/** A deferred erasure only: the last day to answer has passed, by the
+	 * server's UTC date. */
+	answer_overdue?: boolean;
+	/** A deferred erasure only: the person is no longer a member here, so no
+	 * open record holds the request, and what the workspace keeps of them is
+	 * still to be erased (decisions §876). */
+	subject_removed?: boolean;
+	/** Why an extension recorded now would be refused, as the coded refusal the
+	 * endpoint answers with; null when one can be recorded. */
+	extension_refusal?: ActionRefusal;
+	/** The latest date an extension recorded now may set; null when none can
+	 * be (the first month is over, or it is at the limit). */
+	extendable_until?: string | null;
+	/** The extension in force, if one was recorded. */
+	extended_due?: string | null;
+	extended_at?: string | null;
+	extension_reason?: string | null;
+	/** When the mail service accepted the email telling the person of the
+	 * extension in force (decisions §874); null when it is not known to be
+	 * sent, and always on a workspace's own request, which emails nobody. */
+	extension_emailed_at?: string | null;
+}
+
+/** Whether the person asked for this themselves. A workspace's own erasure of
+ *  the same person is another request, with a due date of its own, and only
+ *  the person's own request is shown to them (decisions §867). */
+export function askedByPerson(
+	row: Pick<DataSubjectRequestSummary, 'requested_by' | 'subject_id'>
+): boolean {
+	return row.subject_id !== null && row.requested_by === row.subject_id;
+}
+
+/** The sentence stating when the answer is, or was, due. Overdue is the
+ *  server's word, never this client's clock. */
+export function answerDueKey(
+	row: Pick<DataSubjectRequestSummary, 'answer_overdue' | 'extended_at'>
+): MessageKey {
+	if (row.answer_overdue) {
+		return row.extended_at
+			? 'admin.privacy.deferred.answerOverdueExtended'
+			: 'admin.privacy.deferred.answerOverdue';
+	}
+	return row.extended_at
+		? 'admin.privacy.deferred.answerDueExtended'
+		: 'admin.privacy.deferred.answerDue';
+}
+
+/** What to say about telling the person of an extension: that they were
+ *  emailed, that the admin still has to, or nothing (`null`) when none is
+ *  recorded or the request is the workspace's own. Emailed is the server's
+ *  word alone: without it, the admin is asked to tell them. */
+export function extensionToldKey(
+	row: Pick<
+		DataSubjectRequestSummary,
+		'requested_by' | 'subject_id' | 'extended_at' | 'extension_emailed_at'
+	>
+): 'admin.privacy.deferred.emailed' | 'admin.privacy.deferred.tellBy' | null {
+	if (!row.extended_at || !askedByPerson(row)) return null;
+	return row.extension_emailed_at
+		? 'admin.privacy.deferred.emailed'
+		: 'admin.privacy.deferred.tellBy';
+}
+
+/** Whether Extend is rendered at all, disabled with the server's reason or
+ *  not. Hidden while no verdict has arrived, and for a request already carried
+ *  out elsewhere, which has no answer left to put off. */
+export function extensionOffered(refusal: ActionRefusal | undefined): boolean {
+	return refusal !== undefined && refusal?.code !== 'erasure_extension_not_deferred';
+}
+
+/** The dates an extension of a deferred erasure may set, inclusive, and the
+ *  day by which the person must be told of it. All `YYYY-MM-DD`. */
+export interface ExtensionWindow {
+	from: string;
+	to: string;
+	tellBy: string;
+}
+
+/** The day after a `YYYY-MM-DD` date, or null for anything else. */
+function dayAfter(day: string): string | null {
+	const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00Z`) : NaN;
+	return Number.isNaN(at) ? null : new Date(at + 86_400_000).toISOString().slice(0, 10);
+}
+
+/** What an extension of this request may set, or null when the server takes
+ *  none: it decides that (`extendable_until`), never this client's clock. */
+export function extensionWindow(
+	row: Pick<
+		DataSubjectRequestSummary,
+		'status' | 'answer_due' | 'extension_tell_by' | 'extendable_until'
+	>
+): ExtensionWindow | null {
+	if (row.status !== 'deferred') return null;
+	if (!row.answer_due || !row.extension_tell_by || !row.extendable_until) return null;
+	const from = dayAfter(row.answer_due);
+	if (from === null || from > row.extendable_until) return null;
+	return { from, to: row.extendable_until, tellBy: row.extension_tell_by };
+}
+
+/** Whether the server would take this reason and date. */
+export function extensionReady(reason: string, due: string, window: ExtensionWindow): boolean {
+	return overrideReasonReady(reason) && due >= window.from && due <= window.to;
 }
 
 export interface DataSubjectRequestList {

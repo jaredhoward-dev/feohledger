@@ -154,10 +154,14 @@ def _quoted_list(raw: str) -> set[str] | None:
 
 
 def _condition(clause: str) -> tuple[str, Any] | None:
-    """``("active", {bools})``, ``("docnumber", value)`` or
-    ``("in", (field, {values}))``, or None."""
+    """``("active", {bools})``, ``("docnumber", value)``,
+    ``("in", (field, {values}))`` or ``("like", (field, pattern))``, or None."""
     for field in _IN_FIELDS:
         rest = _after(clause, field)
+        if rest is not None and rest[:1] in ("L", "l"):
+            pattern = _after(rest, "LIKE")
+            literal = _quoted(pattern) if pattern is not None else None
+            return ("like", (field, literal)) if literal else None
         if rest is None or rest[:1] not in ("I", "i"):
             continue
         listed = _after(rest, "IN")
@@ -185,6 +189,25 @@ def _condition(clause: str) -> tuple[str, Any] | None:
     value = _after(rest, "=") if rest is not None else None
     literal = _quoted(value) if value is not None else None
     return ("docnumber", literal) if literal is not None else None
+
+
+def _like(pattern: str, value: str) -> bool:
+    """Intuit's ``LIKE``: ``%`` is the only wildcard, and the comparison
+    ignores case, as QuickBooks' name matching does (decisions §860)."""
+    parts = pattern.casefold().split("%")
+    text = value.casefold()
+    if len(parts) == 1:
+        return text == parts[0]
+    head, *middle, tail = parts
+    if not text.startswith(head) or len(text) < len(head) + len(tail):
+        return False
+    pos, end = len(head), len(text) - len(tail)
+    for part in middle:  # leftmost match is enough when % is the only wildcard
+        found = text.find(part, pos, end)
+        if found < 0:
+            return False
+        pos = found + len(part)
+    return text.endswith(tail)
 
 
 def _page_term(clause: str) -> tuple[str, int] | None:
@@ -290,6 +313,9 @@ def run_query(entities: dict[str, list[dict]], statement: str) -> dict:
         elif condition[0] == "in":
             field, values = condition[1]
             rows = [r for r in rows if str(r.get(field)) in values]
+        elif condition[0] == "like":
+            field, pattern = condition[1]
+            rows = [r for r in rows if _like(pattern, str(r.get(field) or ""))]
         else:
             rows = [r for r in rows if r.get("DocNumber") == condition[1]]
     # A transaction (a Bill) has no Active flag; only list entities filter on it.

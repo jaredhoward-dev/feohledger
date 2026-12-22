@@ -675,7 +675,7 @@ Step types: `extraction` → `approval` → `erp_export` → `done`
 
 `workflow_engine.py` functions: `validate_transition()`, `transition_invoice()`, `get_invoice_for_update()` (SELECT...FOR UPDATE), `create_workflow_instance()`, `advance_workflow()`, `is_step_enabled()`.
 
-**Snapshot pattern**: `WorkflowInstance.steps_config_snapshot` freezes the active definition at invoice creation. All runtime logic reads the snapshot, not the live definition.
+**Snapshot pattern**: `WorkflowInstance.steps_config_snapshot` freezes the active definition at invoice creation. All runtime logic reads the snapshot, not the live definition. Only `services/approval_handover` rewrites it, and only an approver's id (decisions §868).
 
 **`WorkflowInstance.state_data` carries ERP push state**: `erp_payment_writes_pending` (the reserved payment write, keyed by payment id; cleared only by the outcome naming its token, else finished by `resume_pending_writes`, decisions §584; a write made while the ERP credential is suspended leaves a `deferred` record with no attempt counted, §703) and `erp_last_refusal_code` (the coded refusal of the last push that landed at `failed`; `reset_erp_push_budget` drops it as each push starts, §587). Write them only through their owners in `erp_payment_writeback` / `erp`.
 
@@ -683,7 +683,7 @@ Step types: `extraction` → `approval` → `erp_export` → `done`
 
 ## Key background services
 
-Twenty-one long-lived asyncio tasks start in `app/main.py`'s lifespan, each behind
+Twenty-seven long-lived asyncio tasks start in `app/main.py`'s lifespan, each behind
 its own `FEOH_*_ENABLED` gate. **What each one does, plus the shared loop runner,
 health registry and locking rules: `backend/docs/background-sweeps.md`.**
 

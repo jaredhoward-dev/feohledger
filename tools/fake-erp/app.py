@@ -18,10 +18,12 @@ cryptography for the NetSuite OAuth 2.0 client-assertion signature check
 
 from __future__ import annotations
 
+import base64
 import calendar
 import copy
 import itertools
 import json
+import operator
 import os
 import re
 import time
@@ -635,18 +637,34 @@ def _require_merge_auth(request: Request) -> None:
         raise ProviderError(401, MERGE_401)
 
 
-def _merge_paginate(items: list[dict], cursor: str | None, marker: str) -> dict:
-    """Cursor pagination: page 1 = first 2 results + next cursor; page 2 = the rest."""
+#: Rows `GET /accounts`, `/contacts` and `/purchase-orders` serve a page, whatever
+#: `page_size` asks: Merge's 100 scaled down to the fixtures, so every listing
+#: the adapter reads here spans several pages.
+MERGE_LIST_PAGE_ROWS = 2
+
+
+def _merge_cursor(start: int) -> str:
+    """An opaque cursor, as Merge's is: the adapter may only send it back."""
+    return base64.urlsafe_b64encode(f"p={start}".encode()).decode()
+
+
+def _merge_cursor_start(cursor: str | None) -> int:
+    """Where a cursor this fake issued starts. Any other is a 400 (what Merge
+    answers is undocumented), never an empty page that would end a walk."""
     if cursor is None:
-        page = items[:2]
-        next_cursor = marker if len(items) > 2 else None
-    elif cursor == marker:
-        page = items[2:]
-        next_cursor = None
-    else:
-        page = []
-        next_cursor = None
-    return {"next": next_cursor, "previous": None, "results": copy.deepcopy(page)}
+        return 0
+    try:
+        key, _, start = base64.urlsafe_b64decode(cursor.encode()).decode().partition("=")
+        if key == "p" and start.isdigit():
+            return int(start)
+    except ValueError:
+        pass
+    raise ProviderError(400, {"detail": "Invalid cursor"})
+
+
+def _merge_paginate(items: list[dict], cursor: str | None) -> dict:
+    """One page of `MERGE_LIST_PAGE_ROWS` rows and the next page's cursor."""
+    return _merge_page(items, MERGE_LIST_PAGE_ROWS, cursor)
 
 
 @merge.get("/account-details")
@@ -832,11 +850,11 @@ def _merge_page(rows: list[dict], page_size: int | None, cursor: str | None) -> 
     if page_size is None:
         return {"next": None, "previous": None, "results": _merge_jsonable(rows)}
     size = max(1, min(page_size, 100))
-    start = int(cursor) if cursor and cursor.isdigit() else 0
+    start = _merge_cursor_start(cursor)
     page = rows[start : start + size]
     more = start + size < len(rows)
     return {
-        "next": str(start + size) if more else None,
+        "next": _merge_cursor(start + size) if more else None,
         "previous": None,
         "results": _merge_jsonable(page),
     }
@@ -955,13 +973,13 @@ async def merge_get_contact(request: Request, contact_id: str) -> dict:
 @merge.get("/purchase-orders")
 async def merge_list_pos(request: Request, cursor: str | None = None) -> dict:
     _require_merge_auth(request)
-    return _merge_paginate(MERGE_PO_FIXTURES, cursor, "po-cursor-page-2")
+    return _merge_paginate(MERGE_PO_FIXTURES, cursor)
 
 
 @merge.get("/accounts")
 async def merge_list_accounts(request: Request, cursor: str | None = None) -> dict:
     _require_merge_auth(request)
-    return _merge_paginate(MERGE_ACCOUNT_FIXTURES, cursor, "account-cursor-page-2")
+    return _merge_paginate(MERGE_ACCOUNT_FIXTURES, cursor)
 
 
 @merge.get("/contacts")
@@ -982,7 +1000,7 @@ async def merge_list_contacts(
         want = is_supplier.strip().lower() == "true"
         contacts = [c for c in contacts if c["is_supplier"] is want]
     expanded = set((expand or "").split(","))
-    body = _merge_paginate(contacts, cursor, "contact-cursor-page-2")
+    body = _merge_paginate(contacts, cursor)
     for rec in body["results"]:
         for rel in ("addresses", "phone_numbers"):
             if rel not in expanded:
@@ -1334,6 +1352,24 @@ netsuite_query = APIRouter(prefix="/netsuite/services/rest/query/v1")
 _SUITEQL_ACCOUNT_Q = re.compile(r"^\s*SELECT\b.*\bFROM\s+account\b", re.IGNORECASE | re.DOTALL)
 
 
+_NETSUITE_PAGE_MAX = 1000
+#: The id filter the streamed chart and vendor listings page by
+#: (``WHERE id > <last id read> ORDER BY id``, decisions §860).
+_SUITEQL_KEYSET = re.compile(
+    r"\bWHERE\s+id\s*>\s*(-?\d+)\s+ORDER\s+BY\s+id\b", re.IGNORECASE
+)
+
+
+def _netsuite_keyset(query: str, table: list[dict]) -> list[dict]:
+    """``table`` past the id a keyset query names, in id order; the table as
+    it is for any other query (the fake ignores other WHERE clauses)."""
+    match = _SUITEQL_KEYSET.search(query)
+    if match is None:
+        return table
+    after = int(match.group(1))
+    return sorted((r for r in table if int(r["id"]) > after), key=lambda r: int(r["id"]))
+
+
 @netsuite_query.post("/suiteql")
 async def netsuite_suiteql(request: Request, limit: int = 1000, offset: int = 0) -> dict:
     """Only the ``SELECT … FROM account`` query the adapter's chart sync sends.
@@ -1344,10 +1380,16 @@ async def netsuite_suiteql(request: Request, limit: int = 1000, offset: int = 0)
     body = await request.json()
     # The vendor and purchase-order tables are resolved by
     # `_netsuite_suiteql_table` (the NetSuite block at the end of this file).
-    table = _netsuite_suiteql_table(str(body.get("q", "")))
+    query = str(body.get("q", ""))
+    table = _netsuite_suiteql_table(query)
     if table is None:
         raise _netsuite_error(400, "INVALID_SEARCH", "Unsupported query.")
-    rows = table[offset : offset + max(limit, 0)]
+    # Oracle's "Collection Paging": 1000 results a page at most, and the
+    # offset divisible by the limit (decisions §860).
+    if not 1 <= limit <= _NETSUITE_PAGE_MAX or offset < 0 or offset % limit:
+        raise _netsuite_error(400, "INVALID_PARAMETER", "Invalid limit or offset.")
+    table = _netsuite_keyset(query, table)
+    rows = table[offset : offset + limit]
     return {
         "links": [],
         "count": len(rows),
@@ -1448,7 +1490,7 @@ async def d365_list_vendors(request: Request, environment: str, company_id: str)
     if "paymentTerm" in request.query_params.get("$expand", ""):
         for row in rows:
             row["paymentTerm"] = copy.deepcopy(D365_PAYMENT_TERMS.get(row.get("paymentTermsId")))
-    return {"value": rows}
+    return _d365_page(request, rows)
 
 
 # The pre-create lookup's `$filter`: `vendorId eq <guid> and vendorInvoiceNumber
@@ -1683,6 +1725,13 @@ _INTACCT_FIELDS: dict[str, set[str]] = {
     },
 }
 
+#: The query service's documented `size` limit; a larger one is refused.
+INTACCT_MAX_QUERY_SIZE = 4000
+#: The fake's own page cap, Intacct's 4,000 scaled down to the fixtures: a page
+#: holds at most this many rows whatever `size` asks for, so every chart,
+#: vendor and PO listing read here spans several pages (decisions §870).
+INTACCT_SERVER_MAX_PAGE_SIZE = 2
+
 _INTACCT_CREATE_STATES = {"draft", "posted", "submitted"}
 
 
@@ -1758,11 +1807,39 @@ def _intacct_rows(obj: str) -> list[dict]:
     raise _intacct_error(400, "invalidObject", "Unknown object.")
 
 
+def _intacct_sort_key(field: str, value: Any) -> Any:
+    """`key` compares as the record number it is; any other field as text.
+    That Intacct itself compares `key` as a number is assumed, not documented."""
+    if field == "key":
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            raise _intacct_error(400, "invalidRequest", "key must be a number.") from None
+    return str(value)
+
+
+_INTACCT_FILTERS = {
+    "$eq": operator.eq,
+    "$ne": operator.ne,
+    "$gt": operator.gt,
+    "$gte": operator.ge,
+    "$lt": operator.lt,
+    "$lte": operator.le,
+}
+
+
 def _intacct_matches(row: dict, filters: list[dict]) -> bool:
+    """Every condition must hold. An operator the fake does not model is a 400,
+    never ignored: an ignored filter would answer rows the client excluded."""
     for flt in filters:
-        for field, value in (flt.get("$eq") or {}).items():
-            if str(row.get(field)) != str(value):
-                return False
+        for name, condition in flt.items():
+            compare = _INTACCT_FILTERS.get(name)
+            if compare is None:
+                raise _intacct_error(400, "invalidRequest", f"Unsupported operator {name}")
+            for field, value in condition.items():
+                held = _intacct_sort_key(field, row.get(field))
+                if not compare(held, _intacct_sort_key(field, value)):
+                    return False
     return True
 
 
@@ -1795,9 +1872,17 @@ async def intacct_query(request: Request) -> dict:
     rows = [r for r in rows if _intacct_matches(r, filters)]
     for order in reversed(body.get("orderBy") or []):
         for field, direction in order.items():
-            rows = sorted(rows, key=lambda r: str(r.get(field)), reverse=direction == "desc")
-    start = int(body.get("start") or 1)
-    size = int(body.get("size") or 100)
+            rows = sorted(
+                rows,
+                key=lambda r: _intacct_sort_key(field, r.get(field)),
+                reverse=direction == "desc",
+            )
+    start, size = body.get("start", 1), body.get("size", 100)
+    if type(start) is not int or start < 1:
+        raise _intacct_error(400, "invalidRequest", "start must be 1 or more.")
+    if type(size) is not int or not 1 <= size <= INTACCT_MAX_QUERY_SIZE:
+        raise _intacct_error(400, "invalidRequest", "size must be from 1 to 4000.")
+    size = min(size, INTACCT_SERVER_MAX_PAGE_SIZE)
     page = [_intacct_select(r, fields) for r in rows[start - 1 : start - 1 + size]]
     nxt = start + size if start - 1 + size < len(rows) else None
     return {
@@ -4365,23 +4450,49 @@ def _d365_maybe_lose_read(company_id: str, record: dict) -> None:
     raise _d365_error(503, "ServiceUnavailable", "The service is temporarily unavailable.")
 
 
+def _d365_round(amount: Decimal, step: Decimal) -> Decimal:
+    """`amount` to the nearest multiple of `step` (half up), as BC rounds an
+    amount to a currency's Amount Rounding Precision (0.05, 1 and 5 included)."""
+    from decimal import ROUND_HALF_UP
+
+    return (amount / step).to_integral_value(ROUND_HALF_UP) * step
+
+
+def _d365_amount_step(currency_code: object) -> Decimal:
+    """The Amount Rounding Precision BC rounds an amount in `currency_code` to:
+    its row on the Currencies list, else (not listed, as the LCY)
+    `D365_LCY_ROUNDING_PRECISION`."""
+    code = str(currency_code or "").upper()
+    listed = next((c for c in D365_CURRENCIES if c["code"] == code), None)
+    if listed:
+        return Decimal(str(listed["amountRoundingPrecision"]))
+    return D365_LCY_ROUNDING_PRECISION
+
+
+def _d365_line_amount(line: dict, step: Decimal) -> Decimal:
+    """A purchase line's `netAmount` as BC books it: quantity x
+    unitCost rounded to the currency's precision (decisions §854)."""
+    quantity = Decimal(str(line.get("quantity", 1)))
+    return _d365_round(quantity * Decimal(str(line.get("unitCost", 0))), step)
+
+
 def _d365_invoice_totals(raw_body: bytes, company_id: str) -> dict:
     """`totalAmountExcludingTax` / `totalTaxAmount` / `totalAmountIncludingTax`
-    as BC computes them: the lines' quantity x unitCost, plus the company's VAT.
-    Summed in Decimal (the body is parsed without a float hop), rounded to the
-    cent, and rendered as JSON numbers."""
+    as BC computes them: each line's quantity x unitCost rounded to the invoice
+    currency's `amountRoundingPrecision` on the Currencies list
+    (`D365_LCY_ROUNDING_PRECISION` for one not listed, as the LCY), summed in
+    Decimal (the body is parsed without a float hop), plus the company's VAT,
+    and rendered as JSON numbers."""
     import json
 
     body = json.loads(raw_body, parse_float=Decimal)
+    step = _d365_amount_step(body.get("currencyCode"))
     net = sum(
-        (
-            Decimal(str(line.get("quantity", 1))) * Decimal(str(line.get("unitCost", 0)))
-            for line in body.get("purchaseInvoiceLines") or []
-        ),
+        (_d365_line_amount(line, step) for line in body.get("purchaseInvoiceLines") or []),
         Decimal(0),
-    ).quantize(Decimal("0.01"))
+    )
     rate = D365_VAT_COMPANIES.get(company_id, Decimal(0))
-    tax = (net * rate / Decimal(100)).quantize(Decimal("0.01"))
+    tax = _d365_round(net * rate / Decimal(100), step)
     return {
         "totalAmountExcludingTax": float(net),
         "totalTaxAmount": float(tax),
@@ -4389,11 +4500,21 @@ def _d365_invoice_totals(raw_body: bytes, company_id: str) -> dict:
     }
 
 
+# The fake's own server page cap, BC online's 20,000 scaled down to the
+# fixtures: a page holds at most this many rows whatever `odata.maxpagesize`
+# asks for (BC takes the smaller of the two), so every Business Central listing
+# an e2e or adapter test reads here spans several pages and follows
+# `@odata.nextLink` (decisions §865).
+D365_SERVER_MAX_PAGE_SIZE = 2
+
+
 def _d365_page(request: Request, rows: list[dict]) -> dict:
-    """Server-driven paging: honours `Prefer: odata.maxpagesize` and `$skiptoken`
-    (an offset here), returning `@odata.nextLink` while rows remain."""
+    """Server-driven paging: honours `Prefer: odata.maxpagesize` (capped at
+    `D365_SERVER_MAX_PAGE_SIZE`) and `$skiptoken` (an offset here), returning
+    an absolute `@odata.nextLink` while rows remain."""
     match = re.search(r"odata\.maxpagesize=(\d+)", request.headers.get("prefer", ""))
-    size = int(match.group(1)) if match else 20000
+    asked = int(match.group(1)) if match else D365_SERVER_MAX_PAGE_SIZE
+    size = max(1, min(asked, D365_SERVER_MAX_PAGE_SIZE))
     skip = int(request.query_params.get("$skiptoken", "0") or 0)
     page = rows[skip : skip + size]
     body: dict = {"value": copy.deepcopy(page)}
@@ -4453,26 +4574,83 @@ async def d365_company_information(request: Request, environment: str, company_i
     return {"id": f"ci-{company_id}", "displayName": "Fake BC Company", "currencyCode": D365_LOCAL_CURRENCY}
 
 
+# The fake company's Currencies list, as API v2.0's `currency` entity states
+# it. USD, the LCY, is not on it (BC keeps the local currency's precision on
+# the General Ledger Setup); KWD keeps the fils, as an admin sets it.
+D365_CURRENCIES: list[dict] = [
+    {"id": "cur-eur", "code": "EUR", "displayName": "Euro", "symbol": "€",
+     "amountDecimalPlaces": "2:2", "amountRoundingPrecision": 0.01},
+    {"id": "cur-kwd", "code": "KWD", "displayName": "Kuwaiti dinar", "symbol": "KD",
+     "amountDecimalPlaces": "3:3", "amountRoundingPrecision": 0.001},
+]
+
+# The LCY's Amount Rounding Precision (BC keeps it on the General Ledger
+# Setup, which API v2.0 does not expose). A test sets it to model a company
+# whose local currency keeps the fils.
+D365_LCY_ROUNDING_PRECISION = Decimal("0.01")
+
+_D365_CURRENCY_FILTER = re.compile(r"code\s+eq\s+'([A-Za-z]{3})'", re.IGNORECASE)
+
+
+@d365_sync.get("/{environment}/api/v2.0/companies({company_id})/currencies")
+async def d365_list_currencies(request: Request, environment: str, company_id: str) -> dict:
+    """The company's Currencies list, optionally filtered `code eq '<ISO>'`
+    (the shape the adapter sends to read a currency's Amount Rounding
+    Precision before a fractional bill, decisions §851)."""
+    _require_d365_auth(request)
+    filter_expr = request.query_params.get("$filter", "").strip()
+    rows = copy.deepcopy(D365_CURRENCIES)
+    if filter_expr:
+        match = _D365_CURRENCY_FILTER.fullmatch(filter_expr)
+        if not match:
+            raise _d365_error(400, "BadRequest", "Could not find a property named in the filter.")
+        rows = [r for r in rows if r["code"] == match.group(1).upper()]
+    return {"value": rows}
+
+
 @d365_sync.get(
     "/{environment}/api/v2.0/companies({company_id})/purchaseInvoices({doc_id})/purchaseInvoiceLines"
 )
 async def d365_list_purchase_invoice_lines(
     request: Request, environment: str, company_id: str, doc_id: str
-) -> dict:
+) -> Response:
     """A purchaseInvoice's lines, as the adapter reads them to tell whether a
-    draft it recorded is still exactly what it sent. Each carries an id and a
-    sequence beside the fields it was created with, as BC's do."""
+    draft it recorded is still exactly what it sent and, before posting a
+    draft of its own, that each line is booked at what it sent. Each carries
+    an id and a sequence beside the fields it was created with, as BC's do,
+    and its `netAmount` / `netAmountIncludingTax` rounded to the currency's
+    precision."""
     _require_d365_auth(request)
     record = STATE["d365_invoices"].get(doc_id)
     if record is None:
         raise _d365_error(404, "BadRequest_NotFound", f"No purchaseInvoice with id {doc_id}.")
     lines = record.get("purchaseInvoiceLines") or []
-    return {
-        "value": [
-            {"id": f"{doc_id}-line-{i}", "documentId": doc_id, "sequence": 10000 * (i + 1), **line}
-            for i, line in enumerate(copy.deepcopy(lines))
-        ]
-    }
+    step = _d365_amount_step(record.get("currencyCode"))
+    rate = D365_VAT_COMPANIES.get(company_id, Decimal(0))
+    rows = []
+    for i, line in enumerate(copy.deepcopy(lines)):
+        # Each line's own amounts, rounded as the totals are: the rounding a
+        # draft's total hides when two lines' roundings cancel (decisions §854).
+        amount = _d365_line_amount(line, step)
+        tax = _d365_round(amount * rate / Decimal(100), step)
+        rows.append(
+            {
+                "id": f"{doc_id}-line-{i}",
+                "documentId": doc_id,
+                "sequence": 10000 * (i + 1),
+                **line,
+                # Like BC's own example, `amountExcludingTax` /
+                # `amountIncludingTax` read 0 on a draft; the `net*` fields
+                # carry the line (decisions §854).
+                "amountExcludingTax": 0,
+                "amountIncludingTax": 0,
+                "netAmount": amount,
+                "netAmountIncludingTax": amount + tax,
+            }
+        )
+    # Decimal amounts written as exact number literals (no float hop), as
+    # the adapter parses them.
+    return Response(content=_netsuite_json({"value": rows}), media_type="application/json")
 
 
 @d365_sync.get("/{environment}/api/v2.0/companies({company_id})/purchaseOrders")

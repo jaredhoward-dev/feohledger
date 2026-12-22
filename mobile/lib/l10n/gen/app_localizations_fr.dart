@@ -560,6 +560,13 @@ class AppLocalizationsFr extends AppLocalizations {
       'Saisissez un montant valide (par ex. 1000)';
 
   @override
+  String get advSearchCurrency => 'Devise';
+
+  @override
+  String get advSearchInvalidCurrency =>
+      'Saisissez un code de devise à trois lettres, par ex. USD ou KWD';
+
+  @override
   String get advSearchMinMaxError =>
       'Le minimum ne doit pas dépasser le maximum';
 
@@ -719,6 +726,18 @@ class AppLocalizationsFr extends AppLocalizations {
       'Cette facture a été modifiée après son chargement. Rechargez-la et vérifiez la version actuelle avant de l’approuver.';
 
   @override
+  String get codedRefusalInvoiceCurrencyHasPayments =>
+      'Un paiement est enregistré pour cette facture, sa devise ne peut donc pas être modifiée : le paiement indique ce qui a été payé dans la devise actuelle de la facture.';
+
+  @override
+  String get codedRefusalInvoiceAmountsHavePayments =>
+      'Un paiement est enregistré pour cette facture, ses montants et ses lignes ne peuvent donc pas être modifiés : le paiement indique ce qui a été payé pour elle. Corrigez-la par un avoir ou une nouvelle facture.';
+
+  @override
+  String get codedRefusalInvoicePayeeHasPayments =>
+      'Un paiement est enregistré pour cette facture, son fournisseur, son adresse de règlement et son mode de paiement ne peuvent donc pas être modifiés : le paiement indique qui a été payé. Un autre bénéficiaire nécessite une nouvelle facture.';
+
+  @override
   String get codedRefusalApprovalLevelReuse =>
       'Vous avez déjà approuvé un niveau précédent de cette chaîne ; un autre approbateur est requis.';
 
@@ -871,6 +890,14 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'Cette facture est une facture miroir intragroupe : ses montants sont copiés de la facture d\'origine de l\'autre entité. Supprimez cette facture miroir et corrigez la facture d\'origine, puis acheminez-la à nouveau.';
+
+  @override
+  String get codedRefusalRecallNoApproverRecaller =>
+      'Cette facture ne peut pas être approuvée de nouveau sans votre approbation, et quiconque retire une approbation ne peut plus approuver la facture. Demandez à une autre personne pouvant approuver des factures de la retirer.';
+
+  @override
+  String get codedRefusalRecallNoApproverDeparted =>
+      'Cette facture nécessite l’approbation de personnes qui ne peuvent plus approuver dans cet espace de travail ; personne ne pourrait donc l’approuver de nouveau. Rendez à l’une d’elles le droit d’approuver, ou supprimez la facture et saisissez-la à nouveau.';
 
   @override
   String get codedRefusalErpVoidInProgress =>
@@ -1179,6 +1206,13 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get invoiceEditLockedHelper => 'Figé après approbation';
+
+  @override
+  String get invoiceEditPaidNotice =>
+      'Un paiement est enregistré pour cette facture : le fournisseur et le montant sont figés. Le compte général et la description restent modifiables.';
+
+  @override
+  String get invoiceEditPaidHelper => 'Figé : un paiement est enregistré';
 
   @override
   String invoiceEditDueDateHint(String value) {

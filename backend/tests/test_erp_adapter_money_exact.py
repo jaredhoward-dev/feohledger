@@ -416,10 +416,16 @@ def _bc_adapter() -> BusinessCentralAdapter:
 
 def _bc_draft(doc_id: str, total: Decimal, status: str = "Draft") -> MagicMock:
     """A fresh read of a purchaseInvoice: BC's own total, on the wire exactly.
-    ``status="Open"`` is the read after ``Microsoft.NAV.post``."""
+    ``status="Open"`` is the read after ``Microsoft.NAV.post``. No tax, so its
+    excluding total (the one line's amount, decisions §854) is the same."""
     resp = _mock_response(200, {})
     resp.content = dumps_exact_json(
-        {"id": doc_id, "status": status, "totalAmountIncludingTax": total}
+        {
+            "id": doc_id,
+            "status": status,
+            "totalAmountIncludingTax": total,
+            "totalAmountExcludingTax": total,
+        }
     ).encode()
     return resp
 

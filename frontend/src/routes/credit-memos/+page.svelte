@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import { api } from '#lib/api.ts';
 	import { appendUnique } from '#lib/utils/pagination.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
@@ -28,7 +29,7 @@
 	import { errorMessage } from '#lib/utils/apiError.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import { formatDate } from '#lib/utils/time.ts';
-	import { DEFAULT_CURRENCY, moneyInputStep } from '#lib/utils/money.ts';
+	import { DEFAULT_CURRENCY } from '#lib/utils/money.ts';
 	import { normalizeCurrencyCode } from '#lib/utils/currencyCode.ts';
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
@@ -487,12 +488,11 @@
 			: null
 	);
 	// The currency the amount field is in: the linked invoice's on a linked
-	// create, else the form's own. Its step and its eligible-invoice filter
-	// both take their decimal places from it (decisions §838).
+	// create, else the form's own. `MoneyInput` (step and min) and the eligible-invoice
+	// filter both take their decimal places from it (decisions §838).
 	const amountCurrency = $derived(
 		linkedInvoice && formMode === 'create' ? linkedCurrency : formCurrency
 	);
-	const amountStep = $derived(moneyInputStep(amountCurrency));
 
 	async function handleCreate() {
 		if (!formMemoNumber.trim() || !formVendorId || formAmount === '' || formAmount == null) return;
@@ -821,7 +821,7 @@
 		/>
 		<label>
 			<span>{m('creditMemos.createModal.amount')} <em class="required">*</em></span>
-			<input type="number" min={amountStep} step={amountStep} bind:value={formAmount} required />
+			<MoneyInput minStep currency={amountCurrency} bind:value={formAmount} required />
 		</label>
 		{#if formMode === 'create'}
 			<!-- Optional: empty means "don't apply yet". Disabled until a vendor is

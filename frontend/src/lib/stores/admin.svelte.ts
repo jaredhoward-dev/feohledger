@@ -5,6 +5,9 @@ import { withSensitiveStepUp } from '#lib/stores/sensitiveStepUp.svelte.ts';
 import { appendUnique } from '#lib/utils/pagination.ts';
 import { createRequestSequencer } from '#lib/utils/requestSequence.ts';
 
+/** The most `GET /api/admin/users` serves at once (`MAX_PAGE_SIZE`). */
+const ALL_USERS_PAGE_SIZE = 100;
+
 interface AdminUserListResponse {
 	items: AdminUser[];
 	total: number;
@@ -65,6 +68,8 @@ function createAdminStore() {
 	// re-thrown so an awaiting caller keeps its own handling. Mirrors
 	// `stores/invoices.svelte.ts`.
 	let errored = $state(false);
+	// Is `users` every member (`fetchAllUsers`), not a page or a search result?
+	let allUsersLoaded = $state(false);
 	// The same, for the independent roles request.
 	let rolesErrored = $state(false);
 	// Whether a roles load has settled (either way) — until then the Roles tab
@@ -93,9 +98,44 @@ function createAdminStore() {
 			// Superseded by a newer search/page fetch, or by a local edit.
 			if (!usersSequence.canCommit(token)) return;
 			users = opts.append ? appendUnique(users, res.items) : res.items;
+			allUsersLoaded = false;
 			total = res.total;
 			page = nextPage;
 			if (opts.pageSize) pageSize = opts.pageSize;
+			errored = false;
+		} catch (err) {
+			if (usersSequence.isCurrentRequest(token)) errored = true;
+			throw err;
+		} finally {
+			if (usersSequence.isCurrentRequest(token)) loading = false;
+		}
+	}
+
+	/**
+	 * Every member, for a page that judges whether someone is one: with only
+	 * the first page loaded, an active member further down reads as gone
+	 * (decisions §873). `users` is replaced once, when the whole list is in,
+	 * and until then it may still be the page or search another screen left:
+	 * judge nothing before `allUsersLoaded`. A page that fails leaves both as
+	 * they were and sets `errored`.
+	 */
+	async function fetchAllUsers() {
+		const token = usersSequence.start();
+		loading = true;
+		try {
+			let all: AdminUser[] = [];
+			for (let next = 1; ; next++) {
+				const res = await api.get<AdminUserListResponse>(
+					`/api/admin/users?page=${next}&page_size=${ALL_USERS_PAGE_SIZE}`
+				);
+				if (!usersSequence.canCommit(token)) return;
+				all = appendUnique(all, res.items);
+				if (res.items.length < ALL_USERS_PAGE_SIZE) break;
+			}
+			users = all;
+			allUsersLoaded = true;
+			total = all.length;
+			page = 1;
 			errored = false;
 		} catch (err) {
 			if (usersSequence.isCurrentRequest(token)) errored = true;
@@ -284,6 +324,23 @@ function createAdminStore() {
 
 	async function deleteUser(id: string): Promise<void> {
 		await api.delete(`/api/admin/users/${id}`);
+		dropDeleted(id);
+	}
+
+	/** An admin's delete past the open records that refused `deleteUser`
+	 *  (decisions §864): a reason, and the second factor the app-wide
+	 *  prompt collects (operation `user_delete_override`). */
+	async function deleteUserOverride(id: string, reason: string): Promise<void> {
+		await withSensitiveStepUp('user_delete_override', (stepUp) =>
+			api.post(`/api/admin/users/${encodeURIComponent(id)}/delete-override`, {
+				reason,
+				...(stepUp ? { step_up: stepUp } : {})
+			})
+		);
+		dropDeleted(id);
+	}
+
+	function dropDeleted(id: string) {
 		usersSequence.supersedeInFlight();
 		users = users.filter((u) => u.id !== id);
 		total = Math.max(0, total - 1);
@@ -367,6 +424,7 @@ function createAdminStore() {
 		get errored() { return errored; },
 		get rolesErrored() { return rolesErrored; },
 		get rolesLoaded() { return rolesLoaded; },
+		get allUsersLoaded() { return allUsersLoaded; },
 		get total() { return total; },
 		get page() { return page; },
 		get pageSize() { return pageSize; },
@@ -375,6 +433,7 @@ function createAdminStore() {
 		get reviewersLoaded() { return reviewersLoaded; },
 		get reviewersErrored() { return reviewersErrored; },
 		fetchUsers,
+		fetchAllUsers,
 		loadMoreUsers,
 		fetchAssignableReviewers,
 		fetchRoles,
@@ -385,6 +444,7 @@ function createAdminStore() {
 		revokeUserSessions,
 		confirmIndependent,
 		deleteUser,
+		deleteUserOverride,
 		bulkDeleteUsers,
 		createRole,
 		updateRole,

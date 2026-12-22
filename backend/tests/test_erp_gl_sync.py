@@ -239,6 +239,259 @@ def test_bc_list_gl_accounts_raises_on_any_failed_page_never_returns_part(monkey
         client.get.assert_not_awaited()
 
 
+# ---------- Business Central streamed listings (decisions §865) ----------
+#
+# `list_gl_account_page` / `list_vendor_page` read one server-driven page per
+# call: `Prefer: odata.maxpagesize`, then BC's own `@odata.nextLink` as the
+# cursor. The walks run against tools/fake-erp in process, which caps its
+# pages (`D365_SERVER_MAX_PAGE_SIZE`) so every listing spans several pages.
+
+_FAKE_BC_API = "http://fake-erp.test/d365"
+
+
+@pytest.fixture
+def fake_bc(monkeypatch):
+    """A fresh fake-erp as the BC adapter's only transport; each GET is
+    recorded as ``(path, query, prefer header)``."""
+    import httpx
+
+    from app.config import settings
+    from app.services.erp_adapters import dynamics_365_bc as bc
+    from tests.fake_erp_module import load_fake_erp
+
+    module = load_fake_erp()
+    module.STATE = module._fresh_state()
+    monkeypatch.setattr(settings, "erp_d365_api_base", _FAKE_BC_API)
+    monkeypatch.setattr(settings, "erp_d365_token_url", f"{_FAKE_BC_API}/oauth2/token")
+    transport = httpx.ASGITransport(app=module.app)
+    real_client = httpx.AsyncClient
+    gets: list[tuple[str, str, str]] = []
+
+    async def record(request):
+        if request.method == "GET":
+            gets.append(
+                (request.url.path, request.url.query.decode(), request.headers.get("prefer", ""))
+            )
+
+    def client(*args, **kwargs):
+        kwargs.setdefault("transport", transport)
+        kwargs.setdefault("event_hooks", {"request": [record]})
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(bc.httpx, "AsyncClient", client)
+    module.gets = gets
+    return module
+
+
+def _fake_bc_adapter():
+    from app.services.erp_adapters.dynamics_365_bc import BusinessCentralAdapter
+
+    return BusinessCentralAdapter(
+        {"client_id": "c", "client_secret": "s", "environment": "sandbox", "company_id": "fake-co"}
+    )
+
+
+def _walk(fetch_page, collection: str):
+    """`read_listing_pages` over ``fetch_page``; returns (rows, partial pages)."""
+    from app.services.erp_adapters.base import read_listing_pages
+
+    partial: list[list] = []
+
+    async def on_partial(rows):
+        partial.append(list(rows))
+
+    rows = _run(
+        read_listing_pages(
+            fetch_page,
+            provider="Business Central",
+            collection=collection,
+            on_partial_page=on_partial,
+        )
+    )
+    return rows, partial
+
+
+def test_bc_chart_walk_follows_next_link_over_several_pages(fake_bc):
+    """The chart (five rows, two a page at the fake) walks three pages to
+    exactly what the one-shot listing returns, asking BC for 1,000 a page and
+    handing only the pages before the last to the partial-page hook."""
+    adapter = _fake_bc_adapter()
+    whole = _run(adapter.list_gl_accounts())
+    fake_bc.gets.clear()
+
+    rows, partial = _walk(adapter.list_gl_account_page, "accounts")
+
+    assert [(a.code, a.erp_account_id, a.active) for a in rows] == [
+        (a.code, a.erp_account_id, a.active) for a in whole
+    ]
+    assert [(p, q) for p, q, _ in fake_bc.gets] == [
+        ("/d365/sandbox/api/v2.0/companies(fake-co)/accounts", ""),
+        ("/d365/sandbox/api/v2.0/companies(fake-co)/accounts", "%24skiptoken=2"),
+        ("/d365/sandbox/api/v2.0/companies(fake-co)/accounts", "%24skiptoken=4"),
+    ]
+    assert {prefer for _, _, prefer in fake_bc.gets} == {"odata.maxpagesize=1000"}
+    assert len(partial) == 2
+
+
+def test_bc_vendor_walk_keeps_the_expand_on_every_page(fake_bc, monkeypatch):
+    """Three vendors walk two pages; the nextLink carries `$expand=paymentTerm`
+    on, so the second page's vendors still get their payment-term code."""
+    first = fake_bc.D365_VENDOR_FIXTURES[0]
+    extra = [
+        {**first, "id": f"5d115c9c-44e3-ea11-bb43-000d3a2fec{n:02d}", "number": f"V00{n:02d}"}
+        for n in (2, 3)
+    ]
+    monkeypatch.setattr(fake_bc, "D365_VENDOR_FIXTURES", [first, *extra])
+    adapter = _fake_bc_adapter()
+
+    rows, partial = _walk(adapter.list_vendor_page, "vendors")
+
+    assert [v.code for v in rows] == ["V0001", "V0002", "V0003"]
+    assert {v.payment_terms for v in rows} == {"30 DAYS"}
+    assert len(fake_bc.gets) == 2
+    assert all("paymentTerm" in q for _, q, _ in fake_bc.gets)
+    assert [v.code for v in partial[0]] == ["V0001", "V0002"]
+    assert [v.code for v in _run(adapter.list_vendors())] == ["V0001", "V0002", "V0003"]
+
+
+@pytest.mark.parametrize(
+    "next_link",
+    [
+        "https://attacker.example/d365/sandbox/api/v2.0/companies(co)/accounts?$skiptoken=1",
+        "http://fake-erp:12113/d365/sandbox/api/v2.0/companies(co)/accounts",  # another port
+        "https://fake-erp:12112/d365/sandbox/api/v2.0/companies(co)/accounts",  # another scheme
+        "http://user:pw@fake-erp:12112/d365/next",  # credentials in the link
+        "//attacker.example/next",  # scheme-relative: resolves off the host
+    ],
+)
+def test_bc_next_link_off_the_api_origin_is_never_followed(monkeypatch, next_link):
+    """The bearer token for the customer's whole BC tenant rides on every
+    request, so a nextLink naming any other origin fails the page before a
+    request is sent to it, in the streamed page and the one-shot listing alike."""
+    from app.services.erp_adapters.base import ErpListingIncomplete, ListingGap
+
+    body = {
+        "value": [{"id": "g-1", "number": "6100", "displayName": "A"}],
+        "@odata.nextLink": next_link,
+    }
+    adapter = _bc_adapter(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        client = cm.return_value.__aenter__.return_value
+        client.post = AsyncMock(return_value=_mock_response(200, {"access_token": "tok"}))
+        client.get = AsyncMock(return_value=_mock_response(200, body))
+        with pytest.raises(ErpListingIncomplete) as exc:
+            _run(adapter.list_gl_account_page(None))
+        assert exc.value.gap is ListingGap.fetch_failed
+        with pytest.raises(ErpListingIncomplete) as exc:
+            _run(adapter.list_gl_accounts())
+        assert exc.value.gap is ListingGap.fetch_failed
+        # One request each: the first page; the foreign link never.
+        assert client.get.await_count == 2
+        assert all(c.args[0].startswith(_BC_API) for c in client.get.await_args_list)
+
+
+def test_bc_cursor_off_the_api_origin_is_refused_before_any_request(monkeypatch):
+    from app.services.erp_adapters.base import ErpListingIncomplete, ListingGap
+
+    adapter = _bc_adapter(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        client = cm.return_value.__aenter__.return_value
+        client.post = AsyncMock(return_value=_mock_response(200, {"access_token": "tok"}))
+        client.get = AsyncMock()
+        for cursor in ("https://attacker.example/next", "not a url", "ftp://fake-erp:12112/x"):
+            with pytest.raises(ErpListingIncomplete) as exc:
+                _run(adapter.list_vendor_page(cursor))
+            assert exc.value.gap is ListingGap.fetch_failed
+        client.get.assert_not_awaited()
+        client.post.assert_not_awaited()  # no token minted for it either
+
+
+def test_bc_relative_next_link_resolves_on_the_api_origin(monkeypatch):
+    """OData allows a relative nextLink; it is resolved against the page read
+    and followed, since it stays on the configured origin."""
+    pages = [
+        {
+            "value": [{"id": "g-1", "number": "6100", "displayName": "A"}],
+            "@odata.nextLink": "accounts?$skiptoken=1",
+        },
+        {"value": [{"id": "g-2", "number": "6200", "displayName": "B"}]},
+    ]
+    adapter = _bc_adapter(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        client = cm.return_value.__aenter__.return_value
+        client.post = AsyncMock(return_value=_mock_response(200, {"access_token": "tok"}))
+        client.get = AsyncMock(side_effect=[_mock_response(200, b) for b in pages])
+        first = _run(adapter.list_gl_account_page(None))
+        assert first.next_cursor == (
+            f"{_BC_API}/sandbox/api/v2.0/companies(co)/accounts?$skiptoken=1"
+        )
+        last = _run(adapter.list_gl_account_page(first.next_cursor))
+    assert [a.code for a in first.rows + last.rows] == ["6100", "6200"]
+    assert last.next_cursor is None
+    assert client.get.await_args_list[1].args[0] == first.next_cursor
+    assert client.get.await_args_list[0].kwargs["headers"]["Prefer"] == "odata.maxpagesize=1000"
+
+
+def test_bc_empty_page_ends_the_walk_only_when_bc_says_so(monkeypatch):
+    """An empty page with no nextLink is an empty collection. One WITH a
+    nextLink cannot carry the walk on, and a body with no `value` list is not a
+    page at all: both fail rather than read as an empty chart, which the sync
+    would take as every link gone (decisions §284)."""
+    from app.services.erp_adapters.base import ErpListingIncomplete, ListingGap
+
+    adapter = _bc_adapter(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        client = cm.return_value.__aenter__.return_value
+        client.post = AsyncMock(return_value=_mock_response(200, {"access_token": "tok"}))
+
+        client.get = AsyncMock(return_value=_mock_response(200, {"value": []}))
+        page = _run(adapter.list_gl_account_page(None))
+        assert page.rows == [] and page.next_cursor is None
+
+        for body in (
+            {"value": [], "@odata.nextLink": f"{_BC_API}/next"},
+            {"error": {"code": "x"}},
+            {"value": None},
+            {"value": [{"id": "g-1"}], "@odata.nextLink": 5},
+        ):
+            client.get = AsyncMock(return_value=_mock_response(200, body))
+            with pytest.raises(ErpListingIncomplete) as exc:
+                _run(adapter.list_vendor_page(None))
+            assert exc.value.gap is ListingGap.fetch_failed, body
+
+
+def test_bc_next_link_that_loops_fails_the_walk(monkeypatch):
+    """A nextLink naming the page just read fails that page; one that cycles
+    back to an earlier page is caught by the walk's repeated-cursor guard.
+    Neither reads forever, and neither hands back the rows as the whole chart."""
+    from app.services.erp_adapters.base import ErpListingIncomplete, ListingGap
+
+    first_url = f"{_BC_API}/sandbox/api/v2.0/companies(co)/accounts"
+    row = {"id": "g-1", "number": "6100", "displayName": "A"}
+    adapter = _bc_adapter(monkeypatch)
+    with patch("httpx.AsyncClient") as cm:
+        client = cm.return_value.__aenter__.return_value
+        client.post = AsyncMock(return_value=_mock_response(200, {"access_token": "tok"}))
+
+        client.get = AsyncMock(
+            return_value=_mock_response(200, {"value": [row], "@odata.nextLink": first_url})
+        )
+        with pytest.raises(ErpListingIncomplete) as exc:
+            _run(adapter.list_gl_account_page(None))
+        assert exc.value.gap is ListingGap.fetch_failed
+
+        a, b = f"{_BC_API}/p/a", f"{_BC_API}/p/b"
+        client.get = AsyncMock(
+            side_effect=[
+                _mock_response(200, {"value": [row], "@odata.nextLink": link}) for link in (a, b, a)
+            ]
+        )
+        with pytest.raises(ErpListingIncomplete) as exc:
+            _walk(adapter.list_gl_account_page, "accounts")
+        assert exc.value.gap is ListingGap.fetch_failed
+        assert client.get.await_count == 3
+
+
 # ---------- NetSuite (SuiteQL) --------------------------------------------
 
 
@@ -592,10 +845,14 @@ def test_merge_dev_list_gl_accounts_past_the_sync_bound_raises():
     from app.services.erp_adapters.merge_dev import MergeDevAdapter
 
     adapter = MergeDevAdapter({"api_key": "k", "account_token": "tok"})
-    page = {"results": [{"id": "m-a", "name": "A", "account_number": "1"}], "next": "more"}
+    row = {"id": "m-a", "name": "A", "account_number": "1"}
+    pages = [
+        _mock_response(200, {"results": [row], "next": f"more-{n}"})
+        for n in range(SYNC_LISTING_MAX_ROWS // 100 + 1)
+    ]
     with patch("httpx.AsyncClient") as cm:
         client = cm.return_value.__aenter__.return_value
-        client.get = AsyncMock(return_value=_mock_response(200, page))
+        client.get = AsyncMock(side_effect=pages)
         with pytest.raises(ErpListingIncomplete) as exc:
             _run(adapter.list_gl_accounts())
     assert exc.value.gap is ListingGap.truncated

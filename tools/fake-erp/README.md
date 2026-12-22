@@ -65,7 +65,11 @@ surfaces:
   the deleted-record answer Merge's docs leave open; top-level `status`, `payments`,
   `applied_payments`, `applied_credit_notes`, `applied_vendor_credits`,
   `remote_was_deleted`, `modified_at`), `GET /purchase-orders` + `GET /accounts`
-  + `GET /contacts` (all cursor-paginated 2 + rest via `next` / `?cursor=`),
+  + `GET /contacts` (`MERGE_LIST_PAGE_ROWS`, 2, rows a page whatever
+  `page_size` asks: Merge's 100 scaled down, so every listing the adapter reads
+  spans several pages; `next` is an opaque `?cursor=`, null on the last page, and
+  a cursor the fake never issued is a 400, since Merge documents no answer for
+  one — decisions §871),
   `GET /accounts/{id}`, `GET /contacts/{id}`, `GET /account-details`
   (test_connection, `status: COMPLETE`), `GET /sync-status` (Merge's
   `SyncStatus` rows; `Invoice` always fresh as of now, since the fake's listing
@@ -90,7 +94,13 @@ surfaces:
   flips a `Draft` to `Open` and moves its etag (400 for anything already posted);
   `GET …/purchaseInvoices({id})`; `DELETE …/purchaseInvoices({id})` (`If-Match`
   must be the current etag or `*`, else 412; drafts only);
-  `GET …/vendors?$top=1` (test_connection). OData base is `/d365`, i.e.
+  `GET …/vendors?$top=1` (test_connection);
+  `GET …/currencies` (optionally `$filter=code eq '<ISO>'`): EUR at an
+  `amountRoundingPrecision` of 0.01 and KWD at 0.001; USD, the fake LCY, is
+  not listed. A purchaseInvoice's totals round each line to a multiple of the
+  listed precision, or of `D365_LCY_ROUNDING_PRECISION` (0.01) for an unlisted
+  currency, as BC does (decisions §851).
+  OData base is `/d365`, i.e.
   `/d365/{environment}/api/v2.0/companies({company_id})/<resource>`.
 
 ## Fixed fixtures (e2e asserts these literals — do not change)
@@ -252,9 +262,14 @@ Backs `erp_adapters/sage_intacct.py` (`FEOH_ERP_INTACCT_API_BASE`).
   `20`, `69`),
   `purchasing/document::Purchase Order` (`PO-INTACCT-401` 1250.00 pending,
   `PO-INTACCT-402` 980.50 closed, as `totalInTxnCurrency` / `txnCurrency`) and
-  the created bills; `$eq` filters, `orderBy`, `start` / `size` paging with
-  `ia::meta.next`. A field the object does not have (e.g. `txnTotal`) is a
-  400, as Intacct answers.
+  the created bills; `$eq` / `$ne` / `$gt` / `$gte` / `$lt` / `$lte` filters
+  (any other operator is a 400, never ignored), `orderBy`, and `start` / `size`
+  paging with `ia::meta.totalCount` / `next`. A `size` outside 1–4000 (Sage's
+  documented maximum) or a `start` below 1 is a 400, and a page holds at most
+  `INTACCT_SERVER_MAX_PAGE_SIZE` rows (2, the 4,000 scaled down so every
+  listing spans several pages; decisions §870). `key` compares and sorts as a
+  number, which is our assumption about Intacct, not documented. A field the
+  object does not have (e.g. `txnTotal`) is a 400, as Intacct answers.
 - `POST /objects/accounts-payable/bill` → 201 key `5001`, `5002`, …. Like
   Intacct, a bill created without `state` is a **`draft`**; `createdDate` and
   `dueDate` are required (400); an unknown or inactive vendor / GL account, or a
@@ -503,8 +518,11 @@ non-empty `Bb-Api-Subscription-Key`, as the real gateway does.
   both). `GET …/purchaseOrders` (lines with `$expand=purchaseOrderLines`) —
   `PO-FAKE-BC-401` 1500.25, blank `currencyCode`, blank date `0001-01-01`;
   `PO-FAKE-BC-402` 820.00 EUR, status `Draft` (synced as `unissued`, decisions
-  §394). Every collection honours
-  `Prefer: odata.maxpagesize` and returns `@odata.nextLink` (`$skiptoken`).
+  §394). Every listed collection (`accounts`, `vendors`, `purchaseOrders`)
+  honours `Prefer: odata.maxpagesize`, capped at `D365_SERVER_MAX_PAGE_SIZE`
+  (2, BC online's 20,000 scaled down so every listing spans several pages), and
+  returns an absolute `@odata.nextLink` (`$skiptoken`) while rows remain
+  (decisions §865).
   `DELETE …/purchaseInvoices({id})` needs `If-Match` and deletes only a `Draft`.
   A purchaseInvoice `Account` line must carry a posting account's `accountId`.
   `GET …/companyInformation` answers one object whose `currencyCode` (`USD` for
@@ -518,6 +536,11 @@ non-empty `Bb-Api-Subscription-Key`, as the real gateway does.
   and inactive `27`) and `SELECT … FROM transaction … type = 'PurchOrd'`
   (`PO-FAKE-NS-501` 2100.50 USD open, vendor `25`; `PO-FAKE-NS-502` 640.00 GBP
   closed, vendor `26` — each row's `vendorid` is the `t.entity` id).
+  SuiteQL pages as Oracle's "Collection Paging" says: `limit` 1–1000 and an
+  `offset` divisible by it (anything else a 400 `INVALID_PARAMETER`), with
+  `hasMore` / `totalResults` / `count`. A `… WHERE id > <n> ORDER BY id` query
+  (the streamed chart and vendor syncs' id paging, decisions §860) answers
+  only the rows past that id, in id order; every other WHERE clause is ignored.
   `DELETE /vendorBill/{id}` → 204 for a `pendingApproval` bill only
   (`/__set-status` with `"pendingApproval"`).
 

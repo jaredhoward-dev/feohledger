@@ -305,11 +305,21 @@ def _grace_days(value: object) -> int:
 
 
 async def refresh_billing_drift_terms(
-    db: AsyncSession, invoice: Invoice, warnings: list[dict], cfg: dict
+    db: AsyncSession,
+    invoice: Invoice,
+    warnings: list[dict],
+    cfg: dict,
+    *,
+    judged: set[str] | None = None,
 ) -> None:
     """Append this module's findings to ``warnings``. ``cfg`` is the merged
     ``fraud_rules``. Best-effort: a failure is logged (PII-free) and skipped,
-    because an advisory check must never break saving an invoice."""
+    because an advisory check must never break saving an invoice.
+
+    ``judged`` receives the code of each rule that actually ran over the
+    invoice: switched on, a payable currency to compare in, and every read
+    succeeded (no lines counts as judged and empty). Only a judged code's
+    absence may withdraw a queue row (decisions §856)."""
     try:
         late_on = bool(cfg.get("late_fee_on_time_enabled"))
         contract_on = bool(cfg.get("charge_not_in_contract_enabled")) and bool(
@@ -340,6 +350,11 @@ async def refresh_billing_drift_terms(
             if lines and contract_on:
                 found += await _contract_findings(db, invoice, lines, currency)
         warnings.extend(found)
+        if judged is not None:
+            if late_on:
+                judged.add("late_fee_on_time_payment")
+            if contract_on:
+                judged.add("charge_not_in_contract")
     except Exception as exc:  # noqa: BLE001 — best-effort; never break the save path
         # The class name only: an exception's message can quote row data.
         logger.warning(

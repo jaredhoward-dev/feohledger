@@ -98,6 +98,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import time
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -109,6 +110,7 @@ import httpx
 from app.config import settings
 from app.services.erp_adapters.base import (
     NOT_CONNECTED,
+    SYNC_LISTING_MAX_ROWS,
     VENDOR_NOT_LINKED,
     ErpAdapter,
     ErpInvoiceStatus,
@@ -118,6 +120,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     PoListing,
     PoPayload,
     PoSkipReason,
@@ -159,10 +162,36 @@ BILL_LEFT_UNPOSTED = "bill_left_unposted"
 EXISTING_INVOICE_NOT_OPEN = "existing_invoice_not_open"
 
 #: Query page size, and the page cap of a lookup made while posting a bill.
-#: The sync listings (chart, vendors, POs) read up to ``SYNC_LISTING_MAX_ROWS``
-#: and raise past it.
+#: The one-shot listings (chart, vendors, POs) read up to
+#: ``SYNC_LISTING_MAX_ROWS`` and raise past it; the streamed chart and vendor
+#: listings serve them up to that bound and page by key past it
+#: (``_LISTING_PAGE_SIZE``).
 _PAGE_SIZE = 100
 _MAX_PAGES = 10
+
+#: Rows one page of the STREAMED chart and vendor listings asks for
+#: (``list_vendor_page`` / ``list_gl_account_page``, decisions §870). Sage's
+#: OpenAPI page for ``POST /services/core/query``
+#: (https://developer.sage.com/intacct/apis/intacct/1/intacct-openapi/groups/common-resources/tags/common_resources_query/paths/post-services-query.md,
+#: checked 2026-12-22) gives ``size`` as "4000 maximum", ``start`` as the first
+#: record to include, a ``$gt`` filter taking a string or a number, and in
+#: ``ia::meta`` the integers ``totalCount`` ("Total number of members in the
+#: result set"), ``start``, ``pageSize`` and the nullable ``next`` /
+#: ``previous``. 1,000, as NetSuite's (§860), keeps each request short.
+#:
+#: That page promises nothing about pages staying consistent with each other,
+#: so these listings never page by ``start``: a row deleted between two requests
+#: would shift the next page and skip a live row, which the syncs read as
+#: absent (§284). Each page is the next rows past the last key read.
+#: UNVERIFIED (not stated there, and not tried on a live company): that Intacct
+#: compares and orders ``key``, a digit string, as a number.
+#: :meth:`SageIntacctAdapter._keyset_page` refuses a walk where it does not, and
+#: a collection the one-shot listing can read whole never depends on it.
+_LISTING_PAGE_SIZE = 1000
+
+#: A streamed listing's cursor: the last key read, and how many rows Intacct
+#: said lie past it.
+_KEYSET_CURSOR = re.compile(r"([0-9]{1,20}):([0-9]{1,20})")
 
 #: Every paged query is ordered: Intacct evaluates each page independently, so
 #: without a stable order page boundaries shift and rows are skipped or repeated.
@@ -189,6 +218,9 @@ _PO_FIELDS = [
     "totalInTxnCurrency",
     "txnCurrency",
 ]
+
+_VENDOR_FIELDS = ["key", "id", "name", "status", "state"]
+_ACCOUNT_FIELDS = ["key", "id", "name", "accountType", "normalBalance", "status"]
 
 
 def clear_token_cache() -> None:
@@ -232,6 +264,37 @@ def _decimal_or_none(raw: object) -> Decimal | None:
         return Decimal(str(raw))
     except (InvalidOperation, ValueError):
         return None
+
+
+def _whole_number(raw: object) -> int | None:
+    """A record key or an ``ia::meta`` count as an int; None for anything that
+    is not a plain non-negative whole number (or its digits as text)."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 0 else None
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]{1,20}", raw):
+        return int(raw)
+    return None
+
+
+def _listing_body(resp: httpx.Response) -> tuple[list[dict], object, int] | None:
+    """A listing page's rows, its raw ``next`` and its ``totalCount``; None for
+    a body that is not one: unparseable, no ``ia::result`` list of objects, or
+    no ``ia::meta`` with a whole-number ``totalCount``. Read as an empty page,
+    such a body would end a walk early, and the syncs read a missing row as
+    gone from the ERP."""
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    rows, meta = data.get("ia::result"), data.get("ia::meta")
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        return None
+    total = _whole_number(meta.get("totalCount")) if isinstance(meta, dict) else None
+    return None if total is None else (rows, meta.get("next"), total)
 
 
 def _date_or_none(raw: object) -> date | None:
@@ -331,11 +394,53 @@ def _account_usable(raw: dict) -> bool:
     return raw.get("status") in (None, "", "active")
 
 
+def _vendor_payloads(rows: list[dict]) -> list[VendorPayload]:
+    """The vendors among ``rows``; one with no vendor ID (what a bill posts
+    against) is left out."""
+    return [
+        VendorPayload(
+            erp_vendor_id=str(raw["id"]),
+            name=str(raw.get("name") or raw["id"]),
+            code=str(raw["id"]),
+            active=_vendor_usable(raw),
+        )
+        for raw in rows
+        if raw.get("id")
+    ]
+
+
+def _account_payloads(rows: list[dict]) -> list[GLAccountPayload]:
+    """The accounts among ``rows``; one with no account number is left out.
+
+    ``erp_account_id`` is the record key, not the number (module docstring): an
+    account without one is reported ``missing_erp_id`` by the sync rather than
+    keyed by a number a renumbering moves.
+    """
+    return [
+        GLAccountPayload(
+            code=str(raw["id"]),
+            name=str(raw.get("name") or raw["id"]),
+            account_type=_gl_account_type(raw),
+            erp_account_id=gl_link_id(raw["key"]) if raw.get("key") else "",
+            active=_account_usable(raw),
+        )
+        for raw in rows
+        if raw.get("id")
+    ]
+
+
 @register_adapter("sage_intacct")
 class SageIntacctAdapter(ErpAdapter):
     """Direct integration with the Sage Intacct REST API."""
 
     erp_type = "sage_intacct"
+    #: Intacct's Bill lines reference types ``txnAmount`` as
+    #: ``decimal-precision-2``
+    #: (https://developer.sage.com/intacct/docs/openapi/ap/accounts-payable.bill-line/tag/Bill-lines),
+    #: and its XML API rounds an amount past 2 places
+    #: (https://developer.intacct.com/api/accounts-payable/ap-payments), so a
+    #: fils amount is refused rather than rounded (decisions §844).
+    bill_amount_places = 2
     provider_side_disconnect = (
         "remove FeohLedger's client ID under Company > Setup > Company > Security > "
         "Authorized Client Applications in Sage Intacct"
@@ -462,8 +567,20 @@ class SageIntacctAdapter(ErpAdapter):
         instead: any failing page — a transport error or an unreadable body
         included — or more rows than ``max_pages`` reach, raises
         :class:`ErpListingIncomplete` rather than returning part of it.
+
+        That walk pages by ``start``, so a row deleted between two requests
+        shifts the next page past a live row. It is therefore whole only when
+        ``totalCount`` never falls from one page to the next, as many rows as
+        the last one says were read, and no ``key`` came twice; anything else
+        is ``fetch_failed``. A row created mid-walk has the highest key and is
+        read at the end, or shifts a row into a repeat. A row with no key
+        counts but cannot be checked for one (the chart sync reports such an
+        account ``missing_erp_id``). One change still passes: a deletion
+        between two requests that at least as many creations hide (decisions
+        §870).
         """
         rows: list[dict] = []
+        total: int | None = None
         start = 1
         for page in range(max_pages):
             body: dict = {
@@ -477,7 +594,7 @@ class SageIntacctAdapter(ErpAdapter):
                 body["filters"] = filters
             try:
                 resp = await self._send(client, "POST", "services/core/query", body)
-            except (httpx.HTTPError, IntacctTokenError):
+            except (httpx.HTTPError, IntacctTokenError, json.JSONDecodeError):
                 # A token Intacct refused or could not mint is a failed page
                 # too: a sync listing is then incomplete, never an uncoded error.
                 if complete is not None:
@@ -489,14 +606,23 @@ class SageIntacctAdapter(ErpAdapter):
                 if complete is not None:
                     raise ErpListingIncomplete(PROVIDER, complete, ListingGap.fetch_failed)
                 return None if page == 0 else rows
-            try:
-                data = resp.json() or {}
-            except ValueError:
-                if complete is not None:
-                    raise ErpListingIncomplete(
-                        PROVIDER, complete, ListingGap.fetch_failed
-                    ) from None
-                raise
+            if complete is not None:
+                read = _listing_body(resp)
+                if read is None or read[2] < (total or 0):
+                    raise ErpListingIncomplete(PROVIDER, complete, ListingGap.fetch_failed)
+                page_rows, nxt, total = read
+                rows.extend(page_rows)
+                if nxt is None:
+                    keys = [str(r["key"]) for r in rows if r.get("key")]
+                    if len(rows) != total or len(set(keys)) != len(keys):
+                        raise ErpListingIncomplete(PROVIDER, complete, ListingGap.fetch_failed)
+                    return rows
+                position = _whole_number(nxt)
+                if position is None or position <= start:
+                    raise ErpListingIncomplete(PROVIDER, complete, ListingGap.fetch_failed)
+                start = position
+                continue
+            data = resp.json() or {}
             rows.extend(r for r in data.get("ia::result") or [] if isinstance(r, dict))
             nxt = (data.get("ia::meta") or {}).get("next")
             if not nxt:
@@ -506,6 +632,89 @@ class SageIntacctAdapter(ErpAdapter):
             if complete is not None:
                 raise ErpListingIncomplete(PROVIDER, complete, ListingGap.truncated)
         return rows
+
+    async def _keyset_page(
+        self, obj: str, fields: list[str], cursor: str | None, *, collection: str
+    ) -> tuple[list[dict], str | None] | None:
+        """One page (``_LISTING_PAGE_SIZE`` rows) of a streamed listing: the
+        rows of ``obj`` past the key ``cursor`` names, in key order, and the
+        cursor for the next page, None once Intacct reports no ``next``.
+
+        Returns None in place of a first page when there is more to read but
+        ``totalCount`` is within ``SYNC_LISTING_MAX_ROWS``: the caller serves
+        the one-shot listing, which synced such a collection before §870 and
+        does not depend on how Intacct compares keys. Only a collection past
+        the bound, which could not sync before, is walked by key.
+
+        Keys are digit strings, and Sage does not say whether the query service
+        compares them as numbers or as text ("100" sorts before "99" as text).
+        Were its ``$gt`` and ``orderBy`` to disagree, a page would silently
+        leave live rows out. So every page of a longer walk must hold keys
+        that rise as numbers from the cursor, and Intacct's ``totalCount`` past
+        the cursor must not be lower than the rows the page before left
+        unread. A left-out row breaks one or the other. Deleting a row already
+        read changes neither; deleting one not yet read lowers the count, which
+        cannot be told apart from a left-out row, so that walk fails too and a
+        re-run reads it.
+
+        Raises :class:`ErpListingIncomplete` ``fetch_failed``, never an empty
+        last page, for either of those, a cursor this adapter never issued
+        (refused before any request), a failed read, or a body that cannot
+        carry the walk on. A collection that fits on one page needs no order,
+        so its keys are not judged: the sync reports an account without one.
+        """
+
+        def incomplete() -> ErpListingIncomplete:
+            return ErpListingIncomplete(PROVIDER, collection, ListingGap.fetch_failed)
+
+        after = unread = 0
+        body: dict[str, Any] = {
+            "object": obj,
+            "fields": fields,
+            "orderBy": _ORDER_BY,
+            "start": 1,
+            "size": _LISTING_PAGE_SIZE,
+        }
+        if cursor is not None:
+            match = _KEYSET_CURSOR.fullmatch(cursor)
+            if match is None:
+                raise incomplete()
+            after, unread = int(match[1]), int(match[2])
+            body["filters"] = [{"$gt": {"key": str(after)}}]
+        try:
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await self._send(client, "POST", "services/core/query", body)
+        except (httpx.HTTPError, IntacctTokenError, json.JSONDecodeError):
+            # A token answer that is not JSON is a failed page as well.
+            raise incomplete() from None
+        if resp.status_code != 200:
+            raise incomplete()
+        page = _listing_body(resp)
+        if page is None:
+            raise incomplete()
+        rows, nxt, total = page
+        more = nxt is not None
+        if total < unread:
+            raise incomplete()
+        if cursor is None and more and total <= SYNC_LISTING_MAX_ROWS:
+            return None
+        # `next` is the position of the first row not on this page, so it has
+        # to agree with the count, and so does a page with no `next`; a page
+        # that says there is more and holds nothing leaves the walk nowhere to go.
+        if more:
+            if not rows or total <= len(rows) or _whole_number(nxt) != len(rows) + 1:
+                raise incomplete()
+        elif total != len(rows):
+            raise incomplete()
+        if cursor is None and not more:
+            return rows, None
+        last = after
+        for row in rows:
+            key = _whole_number(row.get("key"))
+            if key is None or key <= last:
+                raise incomplete()
+            last = key
+        return rows, f"{last}:{total - len(rows)}" if more else None
 
     async def _find_bill_key(
         self, client: httpx.AsyncClient, correlation_id: str
@@ -597,6 +806,8 @@ class SageIntacctAdapter(ErpAdapter):
         lines = bill_lines(payload)
         if isinstance(lines, str):
             return erp_preflight_refusal(PROVIDER, lines)
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         # The key of a bill this attempt knows exists in Intacct — created now,
         # or found under our reference — once there is one. A token refused
@@ -863,24 +1074,11 @@ class SageIntacctAdapter(ErpAdapter):
             rows = await self._query(
                 client,
                 VENDOR_OBJECT,
-                ["key", "id", "name", "status", "state"],
+                _VENDOR_FIELDS,
                 max_pages=sync_listing_pages(_PAGE_SIZE),
                 complete="vendors",
             )
-        vendors = []
-        for raw in rows or []:
-            vendor_id = raw.get("id")
-            if not vendor_id:
-                continue
-            vendors.append(
-                VendorPayload(
-                    erp_vendor_id=str(vendor_id),
-                    name=str(raw.get("name") or vendor_id),
-                    code=str(vendor_id),
-                    active=_vendor_usable(raw),
-                )
-            )
-        return vendors
+        return _vendor_payloads(rows or [])
 
     async def list_gl_accounts(self) -> list[GLAccountPayload]:
         """The whole chart, inactive accounts ``active=False``, or
@@ -889,30 +1087,37 @@ class SageIntacctAdapter(ErpAdapter):
             rows = await self._query(
                 client,
                 GL_ACCOUNT_OBJECT,
-                ["key", "id", "name", "accountType", "normalBalance", "status"],
+                _ACCOUNT_FIELDS,
                 max_pages=sync_listing_pages(_PAGE_SIZE),
                 complete="accounts",
             )
-        accounts = []
-        for raw in rows or []:
-            account_id = raw.get("id")
-            if not account_id:
-                continue
-            key = raw.get("key")
-            accounts.append(
-                GLAccountPayload(
-                    code=str(account_id),
-                    name=str(raw.get("name") or account_id),
-                    account_type=_gl_account_type(raw),
-                    # The record key, not the number (module docstring): an
-                    # account without one is reported ``missing_erp_id`` by
-                    # the sync rather than keyed by a number a renumbering
-                    # moves.
-                    erp_account_id=gl_link_id(key) if key else "",
-                    active=_account_usable(raw),
-                )
-            )
-        return accounts
+        return _account_payloads(rows or [])
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page (1,000 vendors) of :meth:`list_vendors`, mapped the same
+        way, for the streamed vendor sync (decisions §610, §870). Up to
+        ``SYNC_LISTING_MAX_ROWS`` vendors that listing itself is served, as one
+        final page; past it the walk is by record key (:meth:`_keyset_page`),
+        so no listing length stops it."""
+        page = await self._keyset_page(VENDOR_OBJECT, _VENDOR_FIELDS, cursor, collection="vendors")
+        if page is None:
+            return ListingPage(rows=await self.list_vendors())
+        rows, next_cursor = page
+        return ListingPage(rows=_vendor_payloads(rows), next_cursor=next_cursor)
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One page (1,000 accounts) of :meth:`list_gl_accounts`, for the
+        streamed chart sync (decisions §615, §870); served whole up to the
+        bound, as :meth:`list_vendor_page` is. An account's payload needs
+        nothing from another row (Intacct reports no parent account here), so a
+        page maps on its own."""
+        page = await self._keyset_page(
+            GL_ACCOUNT_OBJECT, _ACCOUNT_FIELDS, cursor, collection="accounts"
+        )
+        if page is None:
+            return ListingPage(rows=await self.list_gl_accounts())
+        rows, next_cursor = page
+        return ListingPage(rows=_account_payloads(rows), next_cursor=next_cursor)
 
     async def list_pos(self) -> list[PoPayload]:
         return (await self.list_pos_report()).pos

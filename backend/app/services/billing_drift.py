@@ -494,6 +494,7 @@ async def billing_drift_warnings(
     *,
     new_charge_enabled: bool,
     fee_increase_enabled: bool,
+    judged: set[str] | None = None,
 ) -> list[dict]:
     """The ``new_charge_line`` / ``fee_increase`` warnings for one invoice.
 
@@ -502,7 +503,12 @@ async def billing_drift_warnings(
     charges to one subsidiary are not another's baseline), newest first,
     capped at ``BILLING_DRIFT_HISTORY_LIMIT``. Rejected, unapproved and later
     invoices are never history. Best-effort: a failure logs (PII-free) and
-    returns no warnings."""
+    returns no warnings.
+
+    ``judged`` receives the code of each switched-on rule once the reads have
+    succeeded (no lines counts as judged and empty). A switched-off rule, a
+    vendor-less invoice or a failed read adds nothing, so an empty answer
+    there withdraws no queue row (decisions §856)."""
     if not (new_charge_enabled or fee_increase_enabled) or not invoice.vendor_id:
         return []
     try:
@@ -512,6 +518,11 @@ async def billing_drift_warnings(
         # transaction (the invoice save it is part of).
         async with db.begin_nested():
             draft, history = await _lines_and_history(db, invoice)
+        if judged is not None:
+            if new_charge_enabled:
+                judged.add("new_charge_line")
+            if fee_increase_enabled:
+                judged.add("fee_increase")
         if not draft:
             return []
 

@@ -103,9 +103,17 @@ transaction.
 | `payment_run_awaiting_cfo` | a payment run is created above the org's CFO approval threshold (`requires_cfo_approval`), by `POST /api/payments/runs` or the cash-flow copilot's draft-run enact — `services/payment_run_notices.notify_run_awaiting_cfo`, called after the run's own commit, decisions §674 | every active `cfo` except the run's creator (who may not sign off their own run). Names the run's short id, its total with currency code and its payment count; no payee or bank detail. `entity_type="payment_run"`, `entity_id` the run (opens `/payments?tab=runs&run=<id>`: the run's dialog over the Runs tab, where its row reads "Needs CFO"); the email ends with an "Open payment run" button (and an "Open the payment run: <url>" plaintext line, `notif.open_run.*`, in the recipient's email locale) to the same address (`utils/tenant_urls.payment_run_url`) |
 | `payment_run_cfo_approved` | a CFO signs off such a run (`POST /api/payments/runs/{id}/approve`) — `payment_run_notices.notify_run_cfo_approved`, after the sign-off's commit | the run's creator (`initiated_by`), who can now have it executed. Same facts and link as above |
 | `partner_linked` | a partner links this workspace as one of its clients: attached with this workspace's link code (`POST /api/partner/children`) or provisioned under the partner (`POST /api/partner/children/provision`) — `partner_link_notices.notify_partner_linked`, after the link's commit, decisions §679 | this workspace's admins. Names the partner and this workspace (each shortened to 100 characters), says what the partner can and cannot do and how to undo it; opens Settings → Join a partner, which shows "Managed by <partner>". Email in the recipient's locale (six) |
+| `erasure_deferred` | a person's own account deletion (`POST /api/auth/account/erasure`) is deferred by this workspace's open records — `erasure_deferral_notices.notify_erasure_deferred`, after the deferral's commit, on this workspace's own database, once per request (made again while it waits, it updates the standing deferral and sends nothing), decisions §866 | this workspace's admins, except the person themselves. The received date, how many open records hold it and of how many kinds, and the date an answer is due (received + one calendar month); counts in the locale's plural form, dates in its long form; counts and dates only. `entity_type` `privacy_request`, `entity_id` the deferred request; opens `/admin/privacy`, where the deferral's kinds, links and override are. Email in the recipient's locale (six) |
 
 `ap_manager` recipients are resolved against the control plane via
 `notification_dispatch.resolve_role_user_ids(org_id, "ap_manager")`.
+
+**Not an event:** the email telling a person that a workspace extended the time
+to answer their own erasure request (decisions §874). It is owed to them, so no
+preference gates it, it has no in-app row (they may no longer be able to sign
+in), and the request records whether it was sent. It is in the account's locale
+like the others. See [privacy.md](privacy.md) § Deferred while open records
+still name the person.
 
 For `invoice_paid` and `invoice_rejected`, the same chokepoint **also** emails
 the invoice's **vendor portal users** — see § Vendor recipients below.
@@ -454,7 +462,8 @@ Shape:
   "erp_bill_flagged":         { "email": true, "in_app": true },
   "payment_run_awaiting_cfo": { "email": true, "in_app": true },
   "payment_run_cfo_approved": { "email": true, "in_app": true },
-  "partner_linked":           { "email": true, "in_app": true }
+  "partner_linked":           { "email": true, "in_app": true },
+  "erasure_deferred":         { "email": true, "in_app": true }
 }
 ```
 

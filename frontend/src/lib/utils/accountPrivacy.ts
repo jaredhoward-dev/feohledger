@@ -18,6 +18,7 @@ import { entryUrl, type LinkHostCheck } from '#lib/utils/workspaces.ts';
 export const OPEN_RECORD_KINDS = [
 	'open_invoices',
 	'open_receiving',
+	'open_quality_inspections',
 	'open_exceptions',
 	'open_approvals',
 	'open_approval_steps',
@@ -69,9 +70,55 @@ export function openRecordCounts(raw: unknown): { kind: OpenRecordKind; count: n
 	return out;
 }
 
+/** What one workspace whose open records hold the account owes the person
+ *  (decisions §867), from the same refusal's `params.deferrals`. */
+export type ErasureDeferral = { name: string; slug: string } & (
+	| { state: 'due'; answerDue: string }
+	| { state: 'extended'; answerDue: string; reason: string }
+	/** Recorded there, but the server could not read the date back. */
+	| { state: 'recorded' }
+	/** Not recorded there, so nothing is due from it yet. */
+	| { state: 'failed' }
+);
+
+/**
+ * `params.deferrals`, one per workspace. A date is stated only when the
+ * server sent one; none is ever worked out here. Absent (another blocker
+ * stands, or an older server) is an empty list: nothing was recorded that the
+ * page can speak for.
+ */
+export function erasureDeferrals(params: Record<string, unknown>): ErasureDeferral[] {
+	const raw = params.deferrals;
+	if (!Array.isArray(raw)) return [];
+	const out: ErasureDeferral[] = [];
+	const seen = new Set<string>();
+	for (const item of raw.slice(0, MAX_BLOCKERS)) {
+		if (!item || typeof item !== 'object') continue;
+		const row = item as Record<string, unknown>;
+		if (typeof row.name !== 'string' || !row.name.trim() || typeof row.slug !== 'string') continue;
+		if (typeof row.recorded !== 'boolean' || seen.has(row.slug)) continue;
+		seen.add(row.slug);
+		const who = { name: clipName(row.name), slug: row.slug };
+		const due = row.answer_due;
+		const reason = row.extension_reason;
+		if (!row.recorded) out.push({ ...who, state: 'failed' });
+		else if (typeof due !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(due))
+			out.push({ ...who, state: 'recorded' });
+		else if (row.extended === true && typeof reason === 'string' && reason.trim())
+			out.push({ ...who, state: 'extended', answerDue: due, reason: reason.trim() });
+		else out.push({ ...who, state: 'due', answerDue: due });
+	}
+	return out;
+}
+
 const KINDS: readonly string[] = ['workspace_member', 'workspace_owner', 'last_admin', ...OPEN_RECORD_KINDS];
 const MAX_BLOCKERS = 50;
 const MAX_NAME_LENGTH = 80;
+
+function clipName(name: string): string {
+	const label = name.trim();
+	return label.length > MAX_NAME_LENGTH ? `${label.slice(0, MAX_NAME_LENGTH - 1)}…` : label;
+}
 
 export function erasureBlockers(
 	params: Record<string, unknown>,
@@ -95,10 +142,9 @@ export function erasureBlockers(
 			count = row.count;
 		}
 		seen.add(kind + slug);
-		const label = name.trim();
 		out.push({
 			kind: kind as ErasureBlockerKind,
-			name: label.length > MAX_NAME_LENGTH ? `${label.slice(0, MAX_NAME_LENGTH - 1)}…` : label,
+			name: clipName(name),
 			slug,
 			sign_in_url: kind === 'workspace_member' ? entryUrl(row.sign_in_url, linkHost) : null,
 			count

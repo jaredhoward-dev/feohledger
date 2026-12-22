@@ -43,6 +43,12 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
   /// The server's financial-lock verdict for this invoice — see
   /// [Invoice.financiallyLocked].
   late final bool _locked = widget.invoice.financiallyLocked;
+
+  /// The payment freeze on an invoice the approval lock does not cover (one
+  /// back in review after a paid-then-voided approval was recalled): the
+  /// vendor and amount are frozen, GL coding and description stay open — see
+  /// [Invoice.hasPayment] (backend decisions §857, §863).
+  late final bool _paid = !_locked && widget.invoice.hasPayment;
   late final TextEditingController _vendor;
   late final TextEditingController _invoiceNumber;
   late final TextEditingController _amount;
@@ -151,7 +157,10 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
     // used to lose the description too, because the rejected request took the
     // legitimate half down with it. The fields are also rendered read-only, so
     // this is a belt-and-braces guard rather than the only stop.
-    return _locked ? stripFinancialFields(changes) : changes;
+    if (_locked) return stripFinancialFields(changes);
+    // Likewise the payment freeze (backend decisions §863): the frozen vendor
+    // and amount never ride along with a GL or description edit.
+    return _paid ? stripPaidFields(changes) : changes;
   }
 
   void _save() {
@@ -206,10 +215,19 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                if (_locked) _lockedNotice(),
+                if (_locked)
+                  _notice(
+                    _lockedNoticeText(l),
+                    const ValueKey('invoice-edit-locked-notice'),
+                  )
+                else if (_paid)
+                  _notice(
+                    l.invoiceEditPaidNotice,
+                    const ValueKey('invoice-edit-paid-notice'),
+                  ),
                 _field(_vendor, l.invoiceEditVendor,
                     textInputAction: TextInputAction.next,
-                    locked: _locked),
+                    locked: _locked || _paid),
                 _field(_invoiceNumber, l.invoiceEditInvoiceNumber,
                     locked: _locked),
                 _field(
@@ -226,7 +244,7 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
                     ),
                   ],
                   validator: _validateAmount,
-                  locked: _locked,
+                  locked: _locked || _paid,
                 ),
                 _field(_poNumber, l.invoiceEditPoNumber, locked: _locked),
                 _field(_glAccount, l.invoiceEditGlAccount),
@@ -287,8 +305,9 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
     return l.invoiceEditLockedNotice;
   }
 
-  Widget _lockedNotice() {
-    final l = AppLocalizations.of(context);
+  /// Why some fields below can't be edited: the approval lock, or the
+  /// payment freeze.
+  Widget _notice(String text, Key key) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -311,8 +330,8 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                _lockedNoticeText(l),
-                key: const ValueKey('invoice-edit-locked-notice'),
+                text,
+                key: key,
                 style: TextStyle(color: scheme.onSecondaryContainer),
               ),
             ),
@@ -350,7 +369,9 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
         decoration: InputDecoration(
           labelText: label,
           border: const OutlineInputBorder(),
-          helperText: locked ? l.invoiceEditLockedHelper : null,
+          helperText: locked
+              ? (_locked ? l.invoiceEditLockedHelper : l.invoiceEditPaidHelper)
+              : null,
           suffixIcon: locked
               ? const ExcludeSemantics(child: Icon(Icons.lock_outline, size: 18))
               : null,

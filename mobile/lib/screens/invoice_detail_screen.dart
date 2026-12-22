@@ -283,11 +283,13 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         // for a reason the user has to act on (a GL code outside the invoice's
         // chart, a field frozen by approval), and retrying changes nothing.
         // A GL-chart refusal is stated in the reader's language from its code
-        // (`gl_chart_refusal_messages.dart`); anything else is the server's
-        // own sentence.
+        // (`gl_chart_refusal_messages.dart`), as is a coded one this build
+        // knows (the paid-invoice freezes, backend decisions §863); anything
+        // else is the server's own sentence.
         final store = InvoiceStore.instance;
         final reason =
             localizeGlChartRefusal(l, store.updateErrorDetail) ??
+            localizeCodedRefusal(l, store.updateErrorDetail) ??
             store.actionError ??
             '';
         _showSnack(l.invoiceDetailUpdateFailed(reason));

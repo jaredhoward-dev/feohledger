@@ -137,6 +137,13 @@ from app.services.invoice_warnings import (
 )
 from app.services.memberships import bound_members, members_query
 from app.services.open_ap_due import overdue_invoice_ids
+from app.services.paid_invoice_freeze import (
+    invoice_has_payment,
+    payee_of,
+    refuse_money_edit_with_payments,
+    refuse_payee_change_with_payments,
+    refuse_recode_with_payments,
+)
 from app.services.payment_runs import blocking_exception_types
 from app.services.report_export import csv_safe_cell
 from app.services.storage import (
@@ -171,6 +178,7 @@ from app.tenant import (
     get_write_entity_id,
 )
 from app.utils.body_limits import read_upload_or_413
+from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import resolve_day_first_preference, utc_today
 from app.utils.http import content_disposition_attachment, detail_text
 from app.utils.minor_units import excess_places
@@ -270,6 +278,7 @@ def _invoice_list_filters(
     description: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    currency: str | None = None,
     due_date_from: date | None = None,
     due_date_to: date | None = None,
     search: str | None = None,
@@ -312,6 +321,14 @@ def _invoice_list_filters(
     the approval gates and so cannot be a column predicate. An empty list
     matches nothing.
 
+    ``currency`` narrows to the invoices in that ISO 4217 code, matched as
+    the summary groups it (trimmed, uppercased), so an amount range read with
+    it is in one currency's money and steps at that currency's places. It
+    filters on its own too: a currency with no amount is "this currency's
+    invoices". An amount range without it compares face values across every
+    currency, as it always has. A malformed code is a 422, never "no filter"
+    (``docs/decisions.md`` §855).
+
     Every parameter defaults to "not filtered", so a caller names only the
     legs it applies.
     """
@@ -340,6 +357,14 @@ def _invoice_list_filters(
         query = query.where(Invoice.amount >= snap_lower_bound(amount_min, Invoice.amount))
     if amount_max is not None:
         query = query.where(Invoice.amount <= snap_upper_bound(amount_max, Invoice.amount))
+    if currency is not None and currency.strip():
+        code = iso_currency_or_none(currency)
+        if code is None:
+            raise HTTPException(
+                status_code=422,
+                detail="currency must be a three-letter ISO 4217 code, such as USD or KWD",
+            )
+        query = query.where(func.upper(func.trim(Invoice.currency)) == code)
     if due_date_from:
         query = query.where(Invoice.due_date >= due_date_from)
     if due_date_to:
@@ -385,23 +410,37 @@ async def _awaiting_ids(
 
 
 async def _held_by_ids(
-    held_by: uuid.UUID | None, waiting_on: uuid.UUID | None, user: User, org: Organization
+    held_by: uuid.UUID | None,
+    waiting_on: uuid.UUID | None,
+    user: User,
+    org: Organization,
+    steps_on: uuid.UUID | None = None,
 ) -> set[uuid.UUID] | None:
     """``?held_by=<user id>``: the open invoices that hold that person's
     delete or erasure (``api/held_by``, decisions §819).
     ``?waiting_on=<user id>``: the invoices waiting on them, assigned or by a
     named approver seat, which hold it as ``open_approvals`` (decisions §835).
-    Two kinds of one refusal, each resolved by the pass that counted it; both
-    asked, an invoice must be in both. ``None`` when neither was asked."""
-    from app.services.segregation_holds import KIND_OPEN_APPROVALS, KIND_OPEN_INVOICES
+    ``?steps_on=<user id>``: the invoices with an approval step not yet
+    completed that is (or was, before an escalation) theirs, which hold it as
+    ``open_approval_steps`` (decisions §852).
+    Kinds of one refusal, each resolved by the pass that counted it; several
+    asked, an invoice must be in each. ``None`` when none was asked."""
+    from app.services.segregation_holds import (
+        KIND_OPEN_APPROVAL_STEPS,
+        KIND_OPEN_APPROVALS,
+        KIND_OPEN_INVOICES,
+    )
 
-    held = await held_by_ids(held_by, KIND_OPEN_INVOICES, user, org)
-    waiting = await held_by_ids(waiting_on, KIND_OPEN_APPROVALS, user, org)
-    if held is None:
-        return waiting
-    if waiting is None:
-        return held
-    return held & waiting
+    result: set[uuid.UUID] | None = None
+    for person, kind in (
+        (held_by, KIND_OPEN_INVOICES),
+        (waiting_on, KIND_OPEN_APPROVALS),
+        (steps_on, KIND_OPEN_APPROVAL_STEPS),
+    ):
+        found = await held_by_ids(person, kind, user, org)
+        if found is not None:
+            result = found if result is None else result & found
+    return result
 
 
 def _narrowed(only_ids: list[uuid.UUID] | None, held: set[uuid.UUID] | None):
@@ -427,6 +466,7 @@ async def list_invoices(
     description: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    currency: str | None = None,
     due_date_from: date | None = None,
     due_date_to: date | None = None,
     search: str | None = None,
@@ -436,6 +476,7 @@ async def list_invoices(
     awaiting_my_decision: bool = False,
     held_by: uuid.UUID | None = None,
     waiting_on: uuid.UUID | None = None,
+    steps_on: uuid.UUID | None = None,
     include: str | None = None,
     sort: SortParams = Depends(sort_params),
     db: AsyncSession = Depends(get_tenant_db),
@@ -450,7 +491,7 @@ async def list_invoices(
     actions from one request instead of one verdict read per row. Opt-in: the
     plain list never runs the approval gates."""
     # The refusal counted the whole workspace (decisions §819).
-    entity_id = held_by_entity_scope(held_by or waiting_on, entity_id)
+    entity_id = held_by_entity_scope(held_by or waiting_on or steps_on, entity_id)
     includes = {part.strip() for part in (include or "").split(",") if part.strip()}
     unknown = includes - _LIST_INCLUDES
     if unknown:
@@ -463,7 +504,7 @@ async def list_invoices(
     queue = await _awaiting(awaiting_my_decision, db, user, org, entity_id)
     only_ids = _narrowed(
         queue.ids if queue is not None else None,
-        await _held_by_ids(held_by, waiting_on, user, org),
+        await _held_by_ids(held_by, waiting_on, user, org, steps_on),
     )
     # Scope to the selected entity (None = consolidated, all entities).
     query = apply_entity_scope(select(Invoice), Invoice, entity_id)
@@ -476,6 +517,7 @@ async def list_invoices(
         description=description,
         amount_min=amount_min,
         amount_max=amount_max,
+        currency=currency,
         due_date_from=due_date_from,
         due_date_to=due_date_to,
         search=search,
@@ -552,6 +594,7 @@ async def invoice_counts(
     description: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    currency: str | None = None,
     due_date_from: date | None = None,
     due_date_to: date | None = None,
     search: str | None = None,
@@ -561,6 +604,7 @@ async def invoice_counts(
     awaiting_my_decision: bool = False,
     held_by: uuid.UUID | None = None,
     waiting_on: uuid.UUID | None = None,
+    steps_on: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
@@ -589,10 +633,10 @@ async def invoice_counts(
     both "how many invoices await my decision" and "what are they worth".
     """
     # The refusal counted the whole workspace (decisions §819).
-    entity_id = held_by_entity_scope(held_by or waiting_on, entity_id)
+    entity_id = held_by_entity_scope(held_by or waiting_on or steps_on, entity_id)
     only_ids = _narrowed(
         await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id),
-        await _held_by_ids(held_by, waiting_on, user, org),
+        await _held_by_ids(held_by, waiting_on, user, org, steps_on),
     )
     # The dashboard's grouping key (`dashboard_metrics.overdue_and_due_soon`):
     # one code per currency however it was typed, blank as unknown.
@@ -612,6 +656,7 @@ async def invoice_counts(
         description=description,
         amount_min=amount_min,
         amount_max=amount_max,
+        currency=currency,
         due_date_from=due_date_from,
         due_date_to=due_date_to,
         search=search,
@@ -623,10 +668,10 @@ async def invoice_counts(
     result = await db.execute(counts_q)
     counts: dict[str, int] = {}
     by_currency: dict[str | None, list] = {}
-    for db_status, currency, count, amount in result.all():
+    for db_status, group_ccy, count, amount in result.all():
         key = db_status.value if hasattr(db_status, "value") else str(db_status)
         counts[key] = counts.get(key, 0) + count
-        fold = by_currency.setdefault(currency, [Decimal("0"), 0])
+        fold = by_currency.setdefault(group_ccy, [Decimal("0"), 0])
         fold[0] += Decimal(str(amount))
         fold[1] += count
     totals = [
@@ -663,6 +708,7 @@ async def list_invoice_ids(
     description: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    currency: str | None = None,
     due_date_from: date | None = None,
     due_date_to: date | None = None,
     search: str | None = None,
@@ -673,6 +719,7 @@ async def list_invoice_ids(
     awaiting_my_decision: bool = False,
     held_by: uuid.UUID | None = None,
     waiting_on: uuid.UUID | None = None,
+    steps_on: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
@@ -691,10 +738,10 @@ async def list_invoice_ids(
     system-managed statuses a row's checkbox is already disabled for.
     """
     # The refusal counted the whole workspace (decisions §819).
-    entity_id = held_by_entity_scope(held_by or waiting_on, entity_id)
+    entity_id = held_by_entity_scope(held_by or waiting_on or steps_on, entity_id)
     only_ids = _narrowed(
         await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id),
-        await _held_by_ids(held_by, waiting_on, user, org),
+        await _held_by_ids(held_by, waiting_on, user, org, steps_on),
     )
     query = apply_entity_scope(select(Invoice.id, Invoice.updated_at), Invoice, entity_id)
     query = _invoice_list_filters(
@@ -706,6 +753,7 @@ async def list_invoice_ids(
         description=description,
         amount_min=amount_min,
         amount_max=amount_max,
+        currency=currency,
         due_date_from=due_date_from,
         due_date_to=due_date_to,
         search=search,
@@ -899,7 +947,11 @@ async def get_invoice(
     invoice = result.scalar_one_or_none()
     if not invoice:
         raise HTTPException(status_code=404, detail="Invoice not found")
-    return InvoiceResponse.from_db(invoice)
+    # The payment freeze (decisions §857), stated so an edit screen greys the
+    # frozen fields instead of learning it from the save's 409 (§863).
+    response = InvoiceResponse.from_db(invoice)
+    response.has_payment = await invoice_has_payment(db, invoice.id)
+    return response
 
 
 @router.get("/{invoice_id}/priors")
@@ -1522,6 +1574,9 @@ async def save_invoice_line_items(
             ((f"{i}.{name}", getattr(item, name)) for name in _LINE_MONEY),
             invoice.currency,
         )
+    # An invoice with a payment row keeps its lines' figures; descriptions,
+    # item codes and line GL coding stay editable (decisions §857).
+    await refuse_money_edit_with_payments(db, invoice, lines=body)
 
     # Snapshot the outgoing lines. The audit row reports counts + exact Decimal
     # totals + GL codes (never a float; never the free-form line text), but the
@@ -2098,6 +2153,8 @@ async def update_invoice(
     # so a legacy row already holding `""` stays editable for everything else.
     if "currency" in update_data:
         update_data["currency"] = invoice_currency(update_data["currency"])
+    await refuse_recode_with_payments(db, invoice, update_data)
+    await refuse_money_edit_with_payments(db, invoice, header=update_data)
     await refuse_places_beyond_currency(db, invoice, update_data)
     # Map frontend field name to DB column
     if "vendor" in update_data:
@@ -2122,6 +2179,7 @@ async def update_invoice(
             update_data.get("invoice_date", invoice.invoice_date),
             update_data.get("due_date", invoice.due_date),
         )
+    payee_before = payee_of(invoice)
     before = {field: getattr(invoice, field, None) for field in update_data}
     for field, value in update_data.items():
         setattr(invoice, field, value)
@@ -2154,6 +2212,10 @@ async def update_invoice(
     # A credit memo already applied here was checked against this invoice's
     # vendor, currency and balance when it was applied, and can never be undone.
     # Re-saving any of those must not quietly break that pairing (decisions §214).
+    # An invoice with a payment row keeps its payee, judged on the link the
+    # re-save above resolved (decisions §857).
+    await refuse_payee_change_with_payments(db, invoice, payee_before)
+
     if update_data.keys() & {"vendor_name", "currency", "amount"}:
         await refuse_edit_stranding_applied_credits(
             db, invoice, currency_edited="currency" in update_data

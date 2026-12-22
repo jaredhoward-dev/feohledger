@@ -479,6 +479,111 @@ def render_partner_linked(
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
 
 
+#: Locales whose CLDR "one" category covers 0 as well as 1 (French and
+#: Brazilian Portuguese); every other catalogue locale is "one" for 1 only.
+_ONE_INCLUDES_ZERO = frozenset({"fr", "pt-BR"})
+
+
+def plural_key(base: str, count: int, locale: str | None) -> str:
+    """``base.one`` or ``base.other`` for ``count`` in ``locale``: the two
+    plural categories the email catalogue's locales need (Japanese has one
+    form, so its ``.one`` and ``.other`` read the same)."""
+    from app.services.email_adapters.email_catalogue import normalize_locale
+
+    loc = normalize_locale(locale)
+    one = count in (0, 1) if loc in _ONE_INCLUDES_ZERO else count == 1
+    return f"{base}.{'one' if one else 'other'}"
+
+
+def long_date(day: date, locale: str | None) -> str:
+    """``day`` written out in ``locale`` ("January 31, 2026", "31. Januar
+    2026", "2026年1月31日"), from the catalogue's month names and pattern."""
+    from app.services.email_adapters.email_catalogue import translate
+
+    return translate(
+        "notif.date",
+        locale,
+        day=day.day,
+        month=translate(f"notif.month.{day.month}", locale),
+        year=day.year,
+    )
+
+
+def render_erasure_deferred(
+    *, received: date, due: date, count: int, kinds: int, locale: str | None = None
+) -> RenderedNotification:
+    """Tell a workspace's admins that a person's own erasure request is
+    deferred by open records here, and when an answer is due (decisions §866).
+
+    Counts and dates only: no name or address of the person, who is shown
+    on the Privacy page by id as every request is. Counts take the locale's
+    plural form and dates its long form.
+    """
+    from app.services.email_adapters.email_catalogue import translate
+
+    params = {
+        "received": long_date(received, locale),
+        "due": long_date(due, locale),
+        "records": translate(
+            plural_key("notif.erasure_deferred.records", count, locale), locale, count=count
+        ),
+        "kinds": translate(
+            plural_key("notif.erasure_deferred.kinds", kinds, locale), locale, count=kinds
+        ),
+    }
+    title = translate("notif.erasure_deferred.title", locale, **params)
+    body = translate("notif.erasure_deferred.body", locale, **params)
+    return RenderedNotification(title=title, body_text=body, body_html=_html(body))
+
+
+def render_erasure_extended(
+    *, org, base_url: str | None, received: date, due: date, reason: str, locale: str | None
+) -> tuple[str, str, str, object]:
+    """The (subject, plaintext, html, brand) of the email telling a person that
+    a workspace extended the time to answer the erasure they asked for
+    (decisions §874): which workspace, the new date, the reason its admin gave,
+    and their right to complain, in the words of their profile card.
+
+    The workspace's name and the reason are free text an admin typed, sent from
+    our address to someone who may be outside the workspace by now: both are
+    filtered (``services/email_text``) and escaped, and the name comes with the
+    workspace's address.
+    """
+    from app.schemas.privacy import EXTENSION_REASON_MAX
+    from app.services.branding import get_brand_context
+    from app.services.email_adapters.email_catalogue import translate
+    from app.services.email_adapters.layout import email_note
+    from app.services.email_text import (
+        free_text_for_email,
+        org_name_for_email,
+        workspace_label_for_email,
+    )
+
+    name = org_name_for_email(org, fallback=org.slug)
+    label = workspace_label_for_email(name, base_url)
+    subject = translate("erasure_extended.subject", locale, workspace=name)
+    body = translate(
+        "erasure_extended.body",
+        locale,
+        workspace=label,
+        received=long_date(received, locale),
+        due=long_date(due, locale),
+    )
+    # Defanging lengthens the text, and the person is owed all of it.
+    why = translate(
+        "erasure_extended.reason",
+        locale,
+        reason=free_text_for_email(reason, max_length=EXTENSION_REASON_MAX * 4),
+    )
+    rights = translate("erasure_extended.rights", locale)
+    return (
+        subject,
+        f"{body}\n\n{why}\n\n{rights}",
+        _html(body) + _html(why) + email_note(rights),
+        get_brand_context(org.settings),
+    )
+
+
 def _shorten(name: str, limit: int = 100) -> str:
     """``name`` cut to ``limit`` characters with an ellipsis when longer."""
     return name if len(name) <= limit else name[: limit - 1].rstrip() + "…"

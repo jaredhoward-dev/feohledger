@@ -759,7 +759,9 @@ def test_changed_bills_past_the_row_cap_is_truncated_not_partial():
     from app.services.erp_adapters.base import ErpListingIncomplete, ListingGap
 
     async def get(url, params=None, headers=None):
-        return _page([{"id": "b", "type": "ACCOUNTS_PAYABLE"}], next_cursor="more")
+        # A new cursor every page: one that repeats is a failed read (§871).
+        sent = (params or {}).get("cursor", "")
+        return _page([{"id": "b", "type": "ACCOUNTS_PAYABLE"}], next_cursor=f"{sent}+")
 
     with patch("httpx.AsyncClient") as cm:
         cm.return_value.__aenter__.return_value.get = get

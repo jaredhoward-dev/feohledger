@@ -90,9 +90,15 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "resend_child_owner_invitation": (1, NOTICE, "the invitee a re-sent invitation goes to"),
         "resend_partner_invitation": (1, NOTICE, "the invitee a re-sent invitation goes to"),
     },
+    "app/api/privacy.py": {
+        "_account_erased_at": (1, PRIVACY, "whether the account is erased; no name is read"),
+        "list_requests": (1, PRIVACY, "which waiting subjects are erased; no name is read"),
+        "override_deferred_erasure": (1, LOCK, "the account row lock before the request's"),
+    },
     "app/api/scim.py": {
         "_account_is_shared": (1, LOCK, "the account row lock before SCIM counts memberships"),
         "_emails_for": (2, MEMBERS, "group members of the SCIM token's workspace"),
+        "_refuse_if_last_admin": (1, LOCK, "the account row lock before SCIM ends a membership"),
         "list_users": (1, MEMBERS, "the SCIM count of the token's workspace"),
     },
     "app/services/admin_independence.py": {
@@ -119,6 +125,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/services/member_names.py": {
         "member_names": (2, RESOLVER, "the one tenant-facing name lookup"),
+        "_erased_with_a_membership": (1, MEMBERS, "ids only: which of its members are erased"),
     },
     "app/services/membership_invitations.py": {
         "accept": (1, LOCK, "the accepting account's row lock"),
@@ -170,6 +177,16 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             "addresses of the partner's own staff, to withdraw the partner's invitations of them",
         ),
     },
+    "app/services/erasure_deferral_notices.py": {
+        "email_erasure_extended": (
+            1,
+            NOTICE,
+            "the person an extension of their own erasure request is emailed to (§874)",
+        ),
+    },
+    "app/services/erasure_deferral_sweep.py": {
+        "_erased_at": (1, PRIVACY, "when each account was erased; no name or address is read"),
+    },
     "app/services/privacy_erasure.py": {
         "erase_user": (3, PRIVACY, "the subject, as a member of the asking workspace, locked"),
     },
@@ -189,10 +206,19 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "_usable_account": (1, LOCK, "the account row lock before a new workspace's membership"),
         "resend_link_target": (1, MEMBERS, "the admin of the named workspace, by membership"),
     },
+    "app/services/workflow_approvers.py": {
+        "naming_approvers": (
+            2,
+            LOCK,
+            "holds the accounts new workflow steps name, and which are active members; "
+            "no name or address is read",
+        ),
+    },
     "app/services/workspace_closure.py": {
         "_rehome_shared_accounts": (2, MEMBERS, "accounts homed in the closing workspace"),
     },
     "app/services/workspace_owner.py": {
+        "_new_homes": (2, LOCK, "which workspace row to lock; no name is read"),
         "active_owner_account": (1, MEMBERS, "the workspace's owner by its membership id"),
         "notify_admin_recovered": (1, NOTICE, "the owner who acted, named to this workspace"),
         "set_owner_by_operator": (1, MEMBERS, "the named address's membership in the workspace"),

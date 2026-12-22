@@ -41,11 +41,12 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from app.config import settings
+from app.services.erp_adapters.amount_precision import LINE_AMOUNT_PRECISION, finer_than
 from app.services.erp_adapters.base import (
     BILL_VOID_DRAFT_ONLY,
     POSTED_TOTAL_MISMATCH,
@@ -59,6 +60,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     PoLinePayload,
     PoListing,
     PoPayload,
@@ -89,6 +91,23 @@ from app.utils.json_money import dumps_exact_json, loads_exact_json
 #: could already be far past a bound.
 _PAGE_SIZE = 100
 
+#: Rows a page of the STREAMED chart and vendor syncs asks for
+#: (``list_gl_account_page`` / ``list_vendor_page``, decisions §865). BC pages
+#: server-side: a response holds at most 20,000 entities online (the service's
+#: Max Page Size, not changeable there), a client lowers that per request with
+#: ``Prefer: odata.maxpagesize=<n>``, and the next page is the response's
+#: ``@odata.nextLink``. Microsoft advises server-driven paging over ``$top`` /
+#: ``$skip``, so no ``$top`` is sent. Source: "Server-Driven Paging in OData
+#: Web Services", https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/webservices/server-driven-paging-in-odata-web-services
+#: (checked 2026-12-20). 1,000 a page, as NetSuite's (§860), keeps each request
+#: short while ``SYNC_STREAM_MAX_PAGES`` still reaches a million rows.
+_LISTING_PAGE_SIZE = 1000
+
+#: The chart and vendor collections, one-shot and streamed alike.
+#: ``$expand=paymentTerm`` brings each vendor's payment term in the same page.
+_VENDOR_PATH = "vendors?$expand=paymentTerm"
+_ACCOUNT_PATH = "accounts"
+
 #: BC renders an empty date field as this literal rather than null.
 _BC_BLANK_DATE = "0001-01-01"
 
@@ -114,7 +133,6 @@ _DEFAULT_BASE_URL = f"https://{_BC_API_HOST}/v2.0"
 EXISTING_INVOICE_NOT_OPEN = "existing_invoice_not_open"
 #: A line's gross has more decimal places than the invoice currency carries, so
 #: it cannot be sent at the currency's scale without rounding money.
-LINE_AMOUNT_PRECISION = "line_amount_precision"
 #: The invoice number is longer than BC's ``Vendor Invoice No.`` (35).
 DOC_NUMBER_TOO_LONG = "doc_number_too_long"
 #: BC refused the create or the post, and a read-back says why: the vendor is
@@ -191,6 +209,14 @@ class BusinessCentralAdapter(ErpAdapter):
     """
 
     erp_type = "dynamics_365_bc"
+    #: The currency's own places: BC rounds a purchase line to each currency's
+    #: own Amount Rounding Precision, set per currency on its Currencies list
+    #: (https://learn.microsoft.com/en-us/dynamics365/business-central/finance-set-up-currencies),
+    #: and ``_bc_invoice_lines`` refuses a line finer than the currency's ISO
+    #: exponent (decisions §844). The company's own precision for the bill's
+    #: currency, which may be coarser, is read per push and checked before the
+    #: draft is created (``_bc_rounding_refusal``, decisions §851).
+    bill_amount_places = None
     #: ``void_invoice`` deletes a purchaseInvoice only while it is a draft; a
     #: posted one is reversed by a corrective credit memo in BC (decisions §542).
     bill_void_scope = BILL_VOID_DRAFT_ONLY
@@ -374,6 +400,10 @@ class BusinessCentralAdapter(ErpAdapter):
         lines = _bc_invoice_lines(payload)
         if isinstance(lines, str):
             return erp_preflight_refusal(_PROVIDER, lines)
+        # The company's Amount Rounding Precision per currency, read at most
+        # once per push (decisions §851). An adapter is built per dispatch, so
+        # this never outlives the push.
+        self._push_precision: dict[str, Decimal | ErpPostResult] = {}
         if not settings.erp_d365_api_base:
             try:
                 self._admin_base_url()
@@ -450,6 +480,15 @@ class BusinessCentralAdapter(ErpAdapter):
                 own[found_id] = payload.own_orphan_document_fingerprint
             return _mark_own(result, own)
 
+        # Before step 1: every amount the push sends must be a multiple of the
+        # Amount Rounding Precision the company keeps for this currency, or BC
+        # would round the line itself (decisions §851). The lookup just found
+        # no bill under this vendor and number, so a refusal here leaves
+        # nothing in BC.
+        checked = await self._bc_rounding_refusal(headers, payload, lines)
+        if isinstance(checked, ErpPostResult):
+            return checked
+        lines = checked
         # Step 1: create the purchase invoice (a draft) at the gross amounts.
         created = await self._create_draft(payload, lines.gross, headers, own)
         if isinstance(created, ErpPostResult):
@@ -792,7 +831,13 @@ class BusinessCentralAdapter(ErpAdapter):
                         return await _delete_and_refuse(client, url, headers, etag, doc_id, reason)
                     if not await _delete_draft(client, url, headers, etag):
                         return _draft_not_deleted(doc_id, POSTED_TOTAL_MISMATCH)
-                    return await self._reprice_to_net(payload, lines, headers, own)
+                    repriced = await self._reprice_to_net(payload, lines, headers, own)
+                    # The gross draft is gone too (confirmed): named beside
+                    # whatever the net attempt deleted, so a retry that
+                    # removed an earlier attempt's gross draft lets
+                    # `services/erp` drop its orphan (decisions §854).
+                    repriced.deleted_document_ids = (doc_id, *repriced.deleted_document_ids)
+                    return repriced
                 return await _delete_and_refuse(
                     client, url, headers, etag, doc_id, POSTED_TOTAL_MISMATCH
                 )
@@ -803,6 +848,17 @@ class BusinessCentralAdapter(ErpAdapter):
                 )
                 if refused is not None:
                     return refused
+            else:
+                # Ours (made by this push, or an earlier attempt's draft
+                # recognised above): each line must be booked at exactly what
+                # we sent, or BC rounded one and the right total hides two
+                # lines' coding moved in opposite directions (decisions §854).
+                sent = lines.gross if may_reprice else lines.net
+                checked = await _line_amounts_refusal(
+                    client, url, headers, record, sent or [], doc_id, known_etag
+                )
+                if checked is not None:
+                    return checked
 
             post_resp = await client.post(
                 await self._api_url(f"purchaseInvoices({doc_id})/Microsoft.NAV.post"),
@@ -897,6 +953,94 @@ class BusinessCentralAdapter(ErpAdapter):
             refusal_provider=_PROVIDER,
         )
 
+    async def _bc_rounding_refusal(
+        self, headers: dict, payload: InvoicePayload, lines: _BcLines
+    ) -> _BcLines | ErpPostResult:
+        """``lines`` checked against the company's Amount Rounding Precision for
+        the bill's currency (decisions §851), or the result that stops the push.
+
+        BC rounds a purchase line's amount to the precision the company set for
+        the currency (``currencies.amountRoundingPrecision``), which an admin
+        may have left at 0.01 for a three-decimal currency. ``_bc_invoice_lines``
+        already refuses past the ISO exponent; this refuses what is on the ISO
+        grid but not on BC's.
+
+        * No amount finer than the cent → no read. Only a three-decimal
+          currency gets here (the ISO check refuses a fils amount in any
+          other), and that is the case a cent-level precision misstates. A
+          precision coarser than the cent (1, 5, 10) is not read: a draft BC
+          rounds is refused by the draft's total check (``_verify_and_post``:
+          ``posted_total_mismatch``, the draft deleted), so the read would
+          change only the code and when it is said.
+        * The currency is not on BC's Currencies list (the company's local
+          currency normally is not) → no further check: ``_bc_invoice_lines``'
+          ISO check stands, as under §844, and the draft's total check is the
+          backstop.
+        * A gross line or the approved amount off the stated grid → refused
+          ``line_amount_precision``, ``not_posted`` (called only before the
+          create, after a lookup that found no bill).
+        * A net line off the grid → the net set is dropped with that reason,
+          so a VAT company that taxes on top refuses it as it refuses a net
+          finer than the currency (``_verify_and_post``).
+        * The read failed → that failure, retryable as its status says; no
+          draft exists yet.
+        """
+        gross = [payload.amount, *(line["unitCost"] for line in lines.gross)]
+        net = [line["unitCost"] for line in lines.net or []]
+        if not any(finer_than(amount, 2) for amount in [*gross, *net]):
+            return lines
+        precision = await self._rounding_precision(headers, payload.currency)
+        if precision is None:
+            return lines
+        if isinstance(precision, ErpPostResult):
+            return precision
+        if not all(_on_grid(amount, precision) for amount in gross):
+            return erp_preflight_refusal(_PROVIDER, LINE_AMOUNT_PRECISION)
+        if not all(_on_grid(amount, precision) for amount in net):
+            return _BcLines(gross=lines.gross, net=None, net_refusal=LINE_AMOUNT_PRECISION)
+        return lines
+
+    async def _rounding_precision(
+        self, headers: dict, currency: str | None
+    ) -> Decimal | ErpPostResult | None:
+        """The Amount Rounding Precision the company keeps for ``currency``.
+
+        ``GET companies({id})/currencies?$filter=code eq '<code>'``: API v2.0's
+        currency entity states ``amountRoundingPrecision`` (decimal, "the size
+        of the interval to be used when rounding amounts for this currency"),
+        https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_currency
+        (checked 2026-12-17).
+
+        None when the currency is not on the company's Currencies list: the
+        company's local currency normally is not, and its precision lives on
+        the General Ledger Setup, whose API v2.0 entity does not expose it
+        (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_generalledgersetup).
+        The caller then adds no refusal: refusing at the cent there refused
+        every fils bill of a company whose local currency keeps the fils.
+        The cent (0.01) when a row answers but states no usable precision
+        (several rows, or a value missing, zero, negative or not a number):
+        BC says the currency is set up, and we cannot read how. A failed read
+        is the failed result, never a precision. Cached per push in
+        ``_push_precision``.
+        """
+        code = iso_currency_or_none(currency) or ""
+        cache = getattr(self, "_push_precision", None)
+        if cache is None:
+            cache = self._push_precision = {}
+        if code in cache:
+            return cache[code]
+        precision: Decimal | ErpPostResult | None = None
+        if code:
+            async with httpx.AsyncClient(timeout=15) as client:
+                resp = await client.get(
+                    await self._api_url("currencies"),
+                    params={"$filter": f"code eq '{code}'"},
+                    headers=headers,
+                )
+            precision = _read_rounding_precision(resp)
+        cache[code] = precision
+        return precision
+
     async def _local_currency(self, client, headers: dict) -> str | ErpPostResult:
         """The company's local currency code (BC's LCY), upper-cased, from
         ``GET companies({id})/companyInformation``; "" when BC states none.
@@ -937,6 +1081,19 @@ class BusinessCentralAdapter(ErpAdapter):
         reprice. A failed create is retryable: nothing is left in BC, and the
         retry starts again from the lookup.
         """
+        # The net lines on the company's rounding grid (decisions §851): the
+        # draft before this one is deleted, so a refusal leaves nothing in BC.
+        net = [line["unitCost"] for line in lines.net or []]
+        if any(finer_than(amount, 2) for amount in net):
+            precision = await self._rounding_precision(headers, payload.currency)
+            if isinstance(precision, ErpPostResult):
+                return precision
+            if precision is not None and not all(_on_grid(a, precision) for a in net):
+                # The gross draft is deleted (confirmed) and no net one made:
+                # nothing of ours stands (decisions §854).
+                refused = erp_refusal(_PROVIDER, LINE_AMOUNT_PRECISION)
+                refused.not_posted = True
+                return refused
         created = await self._create_draft(payload, lines.net or [], headers, own)
         if isinstance(created, ErpPostResult):
             return created
@@ -999,46 +1156,108 @@ class BusinessCentralAdapter(ErpAdapter):
             resp = await client.delete(url, headers={**headers, "If-Match": etag})
         return resp.status_code in (200, 204)
 
+    async def _listing_headers(self, page_size: int) -> dict:
+        token = await self._get_token()
+        return {
+            "Authorization": f"Bearer {token}",
+            "Prefer": f"odata.maxpagesize={page_size}",
+        }
+
+    async def _read_page(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        headers: dict,
+        *,
+        origin: tuple | None,
+        collection: str,
+    ) -> tuple[list[dict], str | None]:
+        """One API v2.0 page at ``url``: its rows and the absolute URL of the
+        next page (``@odata.nextLink``), None when BC sent none.
+
+        Raises :class:`ErpListingIncomplete` ``fetch_failed`` — never an empty
+        last page — for a network error, a non-200, an unparseable body, a
+        body with no ``value`` list, a ``nextLink`` that is not a string, one
+        that leaves the configured API origin (the bearer token for the
+        customer's whole BC tenant rides on every request, so a link to
+        another host is a credential leak and a server-side request we did not
+        choose), one that names the page just read (a loop), or a page with a
+        ``nextLink`` and no row (it cannot carry the walk on; decisions §865).
+        Bodies are parsed with ``loads_exact_json`` so money is never a float.
+        """
+        fail = ErpListingIncomplete(_PROVIDER, collection, ListingGap.fetch_failed)
+        try:
+            resp = await client.get(url, headers=headers)
+        except httpx.HTTPError:
+            raise fail from None
+        if resp.status_code != 200:
+            raise fail
+        try:
+            body = loads_exact_json(resp.content)
+        except ValueError:
+            raise fail from None
+        if not isinstance(body, dict) or not isinstance(body.get("value"), list):
+            raise fail
+        rows = [r for r in body["value"] if isinstance(r, dict)]
+        raw_next = body.get("@odata.nextLink")
+        if raw_next is None:
+            return rows, None
+        if not isinstance(raw_next, str) or not raw_next.strip():
+            raise fail
+        # OData lets a nextLink be relative; resolve it against the page read.
+        next_url = urljoin(url, raw_next.strip())
+        if origin is None or _bc_origin(next_url) != origin or next_url == url or not rows:
+            raise fail
+        return rows, next_url
+
     async def _list_collection(self, path: str, collection: str) -> list[dict]:
         """Every row of an API v2.0 collection, following ``@odata.nextLink``.
 
-        Read whole or not at all: a non-200, a network error, an unparseable
-        page, or more than ``SYNC_LISTING_MAX_ROWS`` rows raises
+        Read whole or not at all: any page :meth:`_read_page` refuses, or more
+        than ``SYNC_LISTING_MAX_ROWS`` rows, raises
         :class:`ErpListingIncomplete` naming ``collection``; the rows read so
         far are never returned. The chart and vendor syncs read absence as
         evidence (§284), and the PO sync reads the listing's ``skipped``
-        report, which a partial read would silently shorten (§323). Bodies are
-        parsed with ``loads_exact_json`` so money is never a float.
+        report, which a partial read would silently shorten (§323).
         """
-        token = await self._get_token()
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Prefer": f"odata.maxpagesize={_PAGE_SIZE}",
-        }
+        headers = await self._listing_headers(_PAGE_SIZE)
         rows: list[dict] = []
-        url = await self._api_url(path)
+        url: str | None = await self._api_url(path)
+        origin = _bc_origin(url)
         async with httpx.AsyncClient(timeout=30) as client:
             for _ in range(sync_listing_pages(_PAGE_SIZE)):
-                try:
-                    resp = await client.get(url, headers=headers)
-                except httpx.HTTPError:
-                    raise ErpListingIncomplete(
-                        _PROVIDER, collection, ListingGap.fetch_failed
-                    ) from None
-                if resp.status_code != 200:
-                    raise ErpListingIncomplete(_PROVIDER, collection, ListingGap.fetch_failed)
-                try:
-                    body = loads_exact_json(resp.content)
-                except ValueError:
-                    raise ErpListingIncomplete(
-                        _PROVIDER, collection, ListingGap.fetch_failed
-                    ) from None
-                rows.extend(r for r in body.get("value") or [] if isinstance(r, dict))
-                next_link = body.get("@odata.nextLink")
-                if not next_link:
+                page, url = await self._read_page(
+                    client, url, headers, origin=origin, collection=collection
+                )
+                rows.extend(page)
+                if url is None:
                     return rows
-                url = next_link
         raise ErpListingIncomplete(_PROVIDER, collection, ListingGap.truncated)
+
+    async def _collection_page(
+        self, path: str, cursor: str | None, *, collection: str
+    ) -> tuple[list[dict], str | None]:
+        """One page (``_LISTING_PAGE_SIZE`` rows) of a streamed listing: the
+        page at ``cursor`` (None: the first page of ``path``) and the cursor
+        for the next, which is BC's own ``@odata.nextLink``, None at the end.
+
+        A cursor is only ever a URL this adapter took from a page it read, but
+        it comes back through the caller, so it is held to the configured API
+        origin again before any request (and before a token is minted):
+        anything else is ``fetch_failed``. The walk's bound and its repeated-
+        cursor guard are :func:`read_listing_pages`'.
+        """
+        first = await self._api_url(path)
+        origin = _bc_origin(first)
+        if cursor is None:
+            url = first
+        elif origin is not None and _bc_origin(cursor) == origin:
+            url = cursor
+        else:
+            raise ErpListingIncomplete(_PROVIDER, collection, ListingGap.fetch_failed)
+        headers = await self._listing_headers(_LISTING_PAGE_SIZE)
+        async with httpx.AsyncClient(timeout=30) as client:
+            return await self._read_page(client, url, headers, origin=origin, collection=collection)
 
     async def list_vendors(self) -> list[VendorPayload]:
         """Every vendor via BC's ``vendors`` entity, or :class:`ErpListingIncomplete`.
@@ -1047,7 +1266,7 @@ class BusinessCentralAdapter(ErpAdapter):
         page, so its code is read without one request per vendor.
         """
         out: list[VendorPayload] = []
-        for raw in await self._list_collection("vendors?$expand=paymentTerm", "vendors"):
+        for raw in await self._list_collection(_VENDOR_PATH, "vendors"):
             vendor = _d365_vendor_to_payload(raw)
             if vendor is not None:
                 out.append(vendor)
@@ -1062,11 +1281,29 @@ class BusinessCentralAdapter(ErpAdapter):
         refuses a line on one); blocked accounts are emitted ``active=False``.
         """
         out: list[GLAccountPayload] = []
-        for raw in await self._list_collection("accounts", "accounts"):
+        for raw in await self._list_collection(_ACCOUNT_PATH, "accounts"):
             acct = _bc_account_to_payload(raw)
             if acct is not None:
                 out.append(acct)
         return out
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page (1,000 vendors) of :meth:`list_vendors`, mapped the same
+        way, for the streamed vendor sync (decisions §610, §865). Paged by
+        BC's ``@odata.nextLink`` (:meth:`_collection_page`)."""
+        raws, next_cursor = await self._collection_page(_VENDOR_PATH, cursor, collection="vendors")
+        rows = [v for raw in raws if (v := _d365_vendor_to_payload(raw)) is not None]
+        return ListingPage(rows=rows, next_cursor=next_cursor)
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One page (1,000 accounts) of :meth:`list_gl_accounts`, for the
+        streamed chart sync (decisions §615, §865). An account's payload needs
+        nothing from another row, so a page maps on its own."""
+        raws, next_cursor = await self._collection_page(
+            _ACCOUNT_PATH, cursor, collection="accounts"
+        )
+        rows = [a for raw in raws if (a := _bc_account_to_payload(raw)) is not None]
+        return ListingPage(rows=rows, next_cursor=next_cursor)
 
     async def list_pos(self) -> list[PoPayload]:
         return (await self.list_pos_report()).pos
@@ -1108,6 +1345,23 @@ class BusinessCentralAdapter(ErpAdapter):
             return resp.status_code == 200
         except Exception:
             return False
+
+
+def _bc_origin(url: str) -> tuple[str, str, int] | None:
+    """``(scheme, host, port)`` of ``url``, the default port filled in; None
+    for a URL with credentials in it or one that does not parse. Two URLs are
+    on the same API origin only when these are equal (and not None)."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.username is not None or parts.password is not None or not parts.hostname:
+        return None
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https"):
+        return None
+    return scheme, parts.hostname.lower(), port or (443 if scheme == "https" else 80)
 
 
 def _bc_posted(
@@ -1289,6 +1543,45 @@ def _bc_invoice_lines(payload: InvoicePayload) -> _BcLines | str:
     return _BcLines(gross=gross, net=net)
 
 
+#: The precision assumed when BC lists the bill's currency but states no
+#: usable precision for it (decisions §851): the cent, as for every ERP whose
+#: reference is silent.
+_CENT = Decimal("0.01")
+
+
+def _on_grid(amount: Decimal | None, precision: Decimal) -> bool:
+    """Whether ``amount`` is an exact multiple of ``precision``."""
+    return amount is None or amount % precision == 0
+
+
+def _read_rounding_precision(resp) -> Decimal | ErpPostResult | None:
+    """``amountRoundingPrecision`` from a ``currencies`` filter response.
+
+    A non-200 is the HTTP failure; a 200 whose body is not a collection is a
+    retryable failure (an unread answer is not "no precision"). No row is None
+    (the currency is not on the list); one row with a positive, finite
+    precision gives it; anything else gives the cent.
+    """
+    if resp.status_code != 200:
+        return erp_http_failure(_PROVIDER, resp.status_code)
+    try:
+        body = loads_exact_json(resp.content)
+    except ValueError:
+        body = None
+    rows = body.get("value") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        return ErpPostResult(success=False, message=erp_failure_message(_PROVIDER, 200))
+    rows = [row for row in rows if isinstance(row, dict)]
+    if not rows:
+        return None
+    if len(rows) != 1:
+        return _CENT
+    precision = _bc_decimal(rows[0].get("amountRoundingPrecision"))
+    if precision is None or not precision.is_finite() or precision <= 0:
+        return _CENT
+    return precision
+
+
 def _bc_taxed_on_top(record: dict, payload: InvoicePayload) -> bool:
     """Whether BC added tax on top of a draft we sent at the approved gross.
 
@@ -1457,6 +1750,91 @@ async def _own_draft_shape(
     return None
 
 
+def _sent_line_amount(line: dict) -> Decimal:
+    """What a line we send books: quantity x unit cost, exactly."""
+    return line["quantity"] * line["unitCost"]
+
+
+async def _line_amounts_refusal(
+    client,
+    url: str,
+    headers: dict,
+    record: dict,
+    sent: list[dict],
+    doc_id: str,
+    known_etag: object = None,
+) -> ErpPostResult | None:
+    """None when draft ``record`` (ours, at the approved total) books every
+    line at exactly the amount we sent; else the result to return instead.
+
+    BC rounds each purchase line to the Amount Rounding Precision of the
+    invoice currency, which for the company's local currency (not on the
+    Currencies list API v2.0 exposes) or a precision coarser than the cent is
+    never read first (decisions §851). The draft's total check sees the sum
+    only, so two lines rounded in opposite directions (1.004 + 1.006 booked as
+    1.00 + 1.01) reach the approved total with each line's coding off. So,
+    before the post (decisions §854):
+
+    * One line, and the draft states ``totalAmountExcludingTax``
+      (``totalAmountIncludingTax`` when its prices include tax): that total is
+      the line, compared with what we sent, with no extra call.
+    * Otherwise ``GET …/purchaseInvoiceLines``: each row's ``netAmount``
+      (``netAmountIncludingTax`` when prices include tax) paired with its line
+      by the fields ``_bc_line`` sends, as a multiset, and compared exactly in
+      Decimal. ``netAmount`` and not ``amountExcludingTax``: Microsoft's own
+      GET example shows ``amountExcludingTax: 0`` on a line whose
+      ``netAmount`` is its quantity x unit cost
+      (https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/api/dynamics_purchaseinvoiceline_get,
+      checked 2026-12-19). A row missing the amount, or a line set that no
+      longer pairs, is a difference: fail closed.
+
+    A difference deletes the draft (ours, at its real etag) and refuses
+    ``line_amount_precision``; once the DELETE is confirmed nothing of ours
+    stands, so the refusal is ``not_posted``. A draft the DELETE did not
+    remove is reported as still in BC. A failed lines read is retryable as
+    its status says, naming the draft, which stays for the retry to recognise
+    as ours and check again.
+    """
+    inclusive = record.get("pricesIncludeTax") is True
+    total_field = "totalAmountIncludingTax" if inclusive else "totalAmountExcludingTax"
+    line_field = "netAmountIncludingTax" if inclusive else "netAmount"
+    booked_total = _bc_decimal(record.get(total_field)) if len(sent) == 1 else None
+    if booked_total is not None:
+        differs = booked_total != _sent_line_amount(sent[0])
+    else:
+        resp = await client.get(f"{url}/purchaseInvoiceLines", headers=headers)
+        if resp.status_code != 200:
+            return erp_http_failure(_PROVIDER, resp.status_code, erp_document_id=doc_id)
+        try:
+            body = loads_exact_json(resp.content)
+        except ValueError:
+            body = None
+        rows = body.get("value") if isinstance(body, dict) else None
+        if not isinstance(rows, list):
+            return ErpPostResult(
+                success=False,
+                erp_document_id=doc_id,
+                message=erp_failure_message(_PROVIDER, 200),
+                retryable=True,
+            )
+        booked = Counter(
+            (_bc_line_key(row), _bc_decimal(row.get(line_field))) if isinstance(row, dict) else None
+            for row in rows
+        )
+        expected = Counter((_bc_line_key(line), _sent_line_amount(line)) for line in sent)
+        differs = booked != expected
+    if not differs:
+        return None
+    return await _delete_and_refuse(
+        client,
+        url,
+        headers,
+        record.get("@odata.etag") or known_etag,
+        doc_id,
+        LINE_AMOUNT_PRECISION,
+    )
+
+
 async def _read_invoice(client, url: str, headers: dict) -> dict | ErpPostResult:
     """GET one purchaseInvoice, parsed exactly, or the failed result."""
     resp = await client.get(url, headers=headers)
@@ -1510,9 +1888,20 @@ async def _delete_and_refuse(
     create / lookup response's). The message says whether the draft is gone,
     so the accountant knows when one is still sitting in BC. ``coded`` is a
     refusal already built (with its params) to return when the draft is gone.
+
+    Only a draft of ours reaches here (made by this push, or recognised as an
+    earlier attempt's, §397), and only unposted: BC refuses to DELETE a posted
+    invoice, and the If-Match etag refuses one a BC user changed. So a
+    confirmed DELETE leaves nothing of ours in BC, and the refusal says so
+    (``not_posted``, decisions §854); one not confirmed names the draft.
     """
     if await _delete_draft(client, url, headers, etag):
-        return coded if coded is not None else erp_refusal(_PROVIDER, reason)
+        result = coded if coded is not None else erp_refusal(_PROVIDER, reason)
+        result.not_posted = True
+        # Named, so a retry that removed an earlier attempt's draft lets
+        # `services/erp` drop the orphan it recorded (decisions §854).
+        result.deleted_document_ids = (doc_id,)
+        return result
     return _draft_not_deleted(doc_id, reason, coded.refusal_params if coded else None)
 
 

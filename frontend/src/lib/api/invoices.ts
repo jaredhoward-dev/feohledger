@@ -38,6 +38,15 @@ export type InvoiceActionVerdicts = {
 	 *  on, and at a failed ERP push after approval — decisions §370). The
 	 *  modal edits and sends the financial fields only while this is `null`. */
 	edit_financials: ActionRefusal;
+	/** The payment freeze on the money (decisions §857, §863) —
+	 *  `paid_invoice_freeze.paid_edit_verdicts`: `invoice_amounts_have_payments`
+	 *  when a payment row exists in any status, else `null`. Freezes the header
+	 *  amounts, tax rate, currency and line figures; read with
+	 *  `utils/invoicePaidFreeze.ts`. */
+	edit_amounts: ActionRefusal;
+	/** The same freeze on the payee (vendor, remittance address, payment
+	 *  method): `invoice_payee_has_payments`, else `null`. */
+	edit_payee: ActionRefusal;
 	/** `POST /recall-approval` ("Recall approval") — `services/review.recall_refusal`:
 	 *  `invoice.approve`, an approved invoice or one whose ERP push failed after
 	 *  approval, no bill the ERP may hold, no live payment or virtual card

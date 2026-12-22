@@ -2,6 +2,7 @@
 	import type { ParallelStepConfig, ParallelBranchConfig } from '#lib/types/workflow.ts';
 	import type { AdminUser } from '#lib/types/admin.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
+	import ApproversNotActive from './ApproversNotActive.svelte';
 
 	type Props = {
 		config: ParallelStepConfig;
@@ -65,6 +66,11 @@
 				>×</button>
 			</div>
 			<span class="field-label">{m('workflows.builder.parallel.approvers')}</span>
+			<ApproversNotActive
+				ids={branch.approver_ids}
+				{users}
+				onremove={(id) => toggleApprover(idx, id)}
+			/>
 			<div class="user-chips">
 				{#each activeUsers as u (u.id)}
 					<button

@@ -342,12 +342,14 @@ def test_invoice_body_is_balanced_distributions_with_exact_money():
     assert "12-3456789" not in text and "Secret Lane" not in text
 
 
-def test_tiny_amount_is_never_exponent_notation():
+def test_an_exponent_form_amount_is_never_exponent_notation():
+    """A Decimal held in exponent form goes as a plain literal. (An amount finer
+    than the cent, such as 0.00001, is refused before any call, decisions §844.)"""
     fake = FakeSky()
-    _post(fake, amount=Decimal("0.00001"))
+    _post(fake, amount=Decimal("1E+3"))
     _, text = _create_json(fake)
-    assert text.count('"amount":0.00001') == 3
-    assert "1e-05" not in text.lower()
+    assert text.count('"amount":1000') == 3
+    assert "e+" not in text.lower()
 
 
 def test_per_line_debits_and_a_negative_line_flips_side():

@@ -13,7 +13,7 @@
 >      (`POST /threshold-recommendation/apply`) raises the org-wide
 >      `auto_approve_below` dollar threshold **through the existing audited
 >      workflow-definition PATCH path** — it reuses
->      `workflow_definitions._snapshot_version` + the `workflow.version_snapshot`
+>      `workflow_versions.snapshot_version` + the `workflow.version_snapshot`
 >      audit dispatch, so a `WorkflowVersion` snapshot + audit row land exactly as
 >      a manual `PATCH /api/workflows/{id}` edit would. Never a raw `steps_config`
 >      mutation.
@@ -434,7 +434,7 @@ workflow definition's **approval** step (`steps_config.steps[].config`) — but
 mutation. Concretely it reuses the same two helpers the manual
 `PATCH /api/workflows/{id}` uses when `steps` change:
 
-- `workflow_definitions._snapshot_version(...)` writes a `WorkflowVersion` row
+- `workflow_versions.snapshot_version(...)` writes a `WorkflowVersion` row
   snapshotting the **prior** `steps_config` (so the change is reversible /
   diffable in the no-code builder exactly like a manual edit);
 - a `workflow.version_snapshot` audit row (`reason: adaptive_threshold_raise`)
@@ -498,6 +498,11 @@ shaping in `api/workflow_experiments.py`.
 | `status` | `draft` → `running` → `concluded` (stop returns a running experiment to `draft`). |
 | `started_at` / `ended_at` | Lifecycle timestamps. |
 | `assignments` | `{invoice_id: "A"|"B"}` — the recorded, stable assignment per in-flight invoice, so the split is auditable and reproducible. |
+
+**Starting asks whether the arms' approvers are still here.** `POST
+/api/experiments/{id}/start` answers 409 `workflow_approver_not_member` when
+either arm names someone who is not an active member of the workspace
+(`docs/decisions.md` §873): from then on new invoices freeze those steps.
 
 **Once `assignments` is non-empty, the arms are frozen and the row is not
 disposable.** `PATCH` refuses `config_a` / `config_b` / `split_a_pct` (409) and

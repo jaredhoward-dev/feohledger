@@ -76,6 +76,7 @@ import httpx
 from app.config import settings
 from app.models.gl_account import GL_CODE_MAX_LENGTH
 from app.services import erp_oauth
+from app.services.erp_adapters.amount_precision import writeback_precision_refusal
 from app.services.erp_adapters.base import (
     BILL_NOT_IN_ERP,
     BILL_PAYMENT_VOIDED,
@@ -504,6 +505,12 @@ def _tid_for_log(raw: str | None) -> str:
 @register_adapter("quickbooks_online")
 class QuickBooksOnlineAdapter(OAuthErpAdapter):
     erp_type = "quickbooks_online"
+    #: Fail closed at 2 (decisions §844): Intuit's Bill reference
+    #: (https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/bill)
+    #: types ``Line.Amount`` and ``TotalAmt`` as Decimal without stating how
+    #: many places a company keeps for a three-decimal currency, so a fils
+    #: amount is refused rather than left to QuickBooks to round.
+    bill_amount_places = 2
     oauth_provider = QBO_OAUTH
     #: Bills' payment status flows back (webhooks + CDC, ``bill_report`` /
     #: ``changed_bills``) and our payments are written back as BillPayments
@@ -688,6 +695,13 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
             }
         )
         actives: list[dict] = []
+        if key is _vendor_name_key:
+            # The vendor sync compares names case- and space-insensitively, so
+            # an active "ACME  co" holds the name an inactive "Acme Co (deleted)"
+            # was freed from; an exact ``IN`` would not find it (decisions §860).
+            for value in wanted:
+                actives.extend(await self._vendors_named_like(value))
+            return _undeleted_all(rows, key, active_elsewhere=actives)
         for i in range(0, len(wanted), _NAME_LOOKUP_BATCH):
             names = ", ".join(_quote(v) for v in wanted[i : i + _NAME_LOOKUP_BATCH])
             found = await self._query_listing(
@@ -695,6 +709,35 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
             )
             actives.extend(r for r in found if isinstance(r, dict))
         return _undeleted_all(rows, key, active_elsewhere=actives)
+
+    async def _vendors_named_like(self, name: str) -> list[dict]:
+        """The active vendors whose ``DisplayName`` is ``name`` once case and
+        runs of blanks are ignored (:func:`_vendor_name_key`).
+
+        Intuit's query language has no ``OR`` and no ``LOWER``, so the look-up
+        is one ``LIKE`` per name with ``%`` between its words — Intuit
+        documents ``%`` as ``LIKE``'s only wildcard and DisplayName as unique
+        across vendors, customers and employees (error 6240, "Duplicate Name
+        Exists Error", developer.intuit.com › QuickBooks Online › Develop ›
+        Troubleshooting › Handling common errors; "Data queries" for ``LIKE``).
+        That the pattern matches without regard to case is our reading, which
+        fake-erp models and a sandbox has not yet confirmed (docs/followups.md).
+        Rows the pattern catches that are not
+        the same name ("Acme Big Co" for "Acme Co") are dropped here. A full
+        page of matches cannot be proved complete, so it fails the page.
+        """
+        words = name.split()
+        if not words:
+            return []
+        statement = (
+            f"select * from Vendor where DisplayName LIKE {_quote('%'.join(words))}"
+            f" MAXRESULTS {_PAGE_SIZE}"
+        )
+        found = await self._query_listing("Vendor", statement)
+        if len(found) >= _PAGE_SIZE:
+            raise ErpListingIncomplete(PROVIDER, "Vendor", ListingGap.fetch_failed)
+        want = _vendor_name_key({"DisplayName": name})
+        return [r for r in found if isinstance(r, dict) and _vendor_name_key(r) == want]
 
     # -- post --------------------------------------------------------------
 
@@ -780,6 +823,8 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
         lines = self._bill_lines(payload)
         if isinstance(lines, str):
             return _nothing_posted(erp_refusal(PROVIDER, lines))
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         try:
             currency_refusal, foreign = await self._currency_check(payload.currency or "")
@@ -1259,6 +1304,14 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
                 )
             if existing is not None:
                 return erp_refusal(PROVIDER, BILL_PAYMENT_VOIDED)
+            # After the lookup for our own payment, never before: a write left
+            # unconfirmed before this check existed may stand in the ERP, and
+            # the resume must find it, not drop its record (decisions §848).
+            # Before anything is created, a fils payment is refused rather than
+            # booked rounded to the cent.
+            refused = writeback_precision_refusal(self, payload.amount, payload.currency, PROVIDER)
+            if refused is not None:
+                return refused
             # Fail closed: QuickBooks states every bill's currency (the home
             # one included), so a bill or a payment without one is not known
             # to be in the same currency, and the figure is not posted.
@@ -1459,6 +1512,16 @@ class QuickBooksOnlineAdapter(OAuthErpAdapter):
                     message="Discount credit already in QuickBooks Online (found by PrivateNote)",
                     bill_balance_after=_dec(bill.get("Balance")),
                 )
+            # After the lookup for our own credit, and only when a new one would
+            # be created: a credit an earlier attempt created (``credit_id``) is
+            # applied as it stands; a fils discount is never booked rounded to
+            # the cent (decisions §848).
+            if not payload.credit_id:
+                refused = writeback_precision_refusal(
+                    self, payload.amount, payload.currency, PROVIDER
+                )
+                if refused is not None:
+                    return refused
             bill_currency = iso_currency_or_none((bill.get("CurrencyRef") or {}).get("value"))
             if bill_currency is None or bill_currency != iso_currency_or_none(payload.currency):
                 return _nothing_posted(erp_refusal(PROVIDER, CURRENCY_MISMATCH))

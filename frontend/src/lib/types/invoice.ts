@@ -301,6 +301,8 @@ export interface AdvancedSearchFilters {
 	description: string;
 	amount_min: string;
 	amount_max: string;
+	/** ISO 4217 code the amount range is in; '' is every currency (decisions §855). */
+	currency: string;
 	due_date_from: string;
 	due_date_to: string;
 	statuses: InvoiceStatus[];
@@ -313,10 +315,34 @@ export const EMPTY_ADVANCED_FILTERS: AdvancedSearchFilters = {
 	description: '',
 	amount_min: '',
 	amount_max: '',
+	currency: '',
 	due_date_from: '',
 	due_date_to: '',
 	statuses: [],
 };
+
+/**
+ * The query an advanced search adds to an invoice-list request (the list, the
+ * `/counts` chips and the "select all N matching" ids share it).
+ *
+ * The amount bounds are sent as the decimal text typed, verbatim: `2.250`
+ * stays `2.250` and `9999999999999.999` keeps its fils, which a number would
+ * not. A bound is set when it is not blank, so a `0` bound is sent
+ * (decisions §855).
+ */
+export function advancedSearchParams(af: AdvancedSearchFilters): Record<string, string> {
+	const params: Record<string, string> = {};
+	if (af.vendor) params.vendor = af.vendor;
+	if (af.invoice_number) params.invoice_number = af.invoice_number;
+	if (af.po_number) params.po_number = af.po_number;
+	if (af.description) params.description = af.description;
+	if (af.amount_min.trim() !== '') params.amount_min = af.amount_min.trim();
+	if (af.amount_max.trim() !== '') params.amount_max = af.amount_max.trim();
+	if (af.currency) params.currency = af.currency;
+	if (af.due_date_from) params.due_date_from = af.due_date_from;
+	if (af.due_date_to) params.due_date_to = af.due_date_to;
+	return params;
+}
 
 export interface InvoiceWarning {
 	type: string;
@@ -510,6 +536,14 @@ export interface Invoice {
 	 * instead, which follows the status the modal moves the invoice to.
 	 */
 	financially_locked: boolean;
+	/**
+	 * Whether a payment row exists for the invoice, in any status — the fact
+	 * that freezes its money and payee (decisions §857). Stated by
+	 * `GET /api/invoices/{id}` only; `null` on list rows and write responses
+	 * ("not asked"). The invoice modal reads the same fact as the
+	 * `edit_amounts` / `edit_payee` verdicts (decisions §863).
+	 */
+	has_payment?: boolean | null;
 }
 
 /**

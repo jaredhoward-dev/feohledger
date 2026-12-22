@@ -22,7 +22,7 @@ at once) and the erasure goes through when the records are settled.
 **Every set is read through the function that owns it**, never by restating
 its columns, so a member added to a set is covered here the day it is added:
 ``approval_chain.implicated_actors`` / ``approver_ids`` /
-``receipt_recorders_by_invoice`` / ``inspection_recorders_by_invoice`` for an
+``recorded_receipts_by_invoice`` / ``recorded_inspections_by_invoice`` for an
 invoice, ``exception_lifecycle.segregation_refusal`` for a flag,
 ``payment_controls.run_segregation_violated`` for a payment run, and so on
 (:data:`CONSULTED`). ``tests/test_segregation_holds_guard.py`` fails when a
@@ -99,19 +99,26 @@ AWAITING_APPROVAL_STATUSES: frozenset[InvoiceStatus] = LIVE_INVOICE_STATUSES - f
 # the reader's language; never an id, a number or another person.
 #: Unpaid invoices the person entered, changed, approved or cleared a hold on.
 KIND_OPEN_INVOICES = "open_invoices"
-#: Unpaid invoices whose delivery or quality inspection they recorded, and
-#: deliveries or inspections they recorded on an order not yet invoiced.
+#: Goods receipts they recorded that an open invoice is billed against (one
+#: they did not otherwise shape), or on an order not yet invoiced. The name
+#: predates the split (``docs/decisions.md`` §843): it once counted quality
+#: inspections too, and once counted invoices rather than receipts, and a
+#: deferred erasure stored under it still reads as goods receipts.
 KIND_OPEN_RECEIVING = "open_receiving"
+#: Quality inspections they recorded on the same goods.
+KIND_OPEN_QUALITY_INSPECTIONS = "open_quality_inspections"
 #: Open payment holds their own action raised.
 KIND_OPEN_EXCEPTIONS = "open_exceptions"
 #: Invoices waiting on them: assigned to them, or a named approver seat on an
 #: invoice awaiting approval. The name predates the split
 #: (``docs/decisions.md`` §835): it once counted open approval steps too.
 KIND_OPEN_APPROVALS = "open_approvals"
-#: Approval steps not yet completed that are, or were before an escalation,
-#: assigned to them.
+#: Invoices with an approval step not yet completed that is, or was before an
+#: escalation, assigned to them: one per invoice, however many steps it holds
+#: (``docs/decisions.md`` §852). A deferred erasure stored before then counted
+#: steps, not invoices.
 KIND_OPEN_APPROVAL_STEPS = "open_approval_steps"
-#: Active approval workflows that name them.
+#: Approval workflows that name them, themselves or in an experiment on them.
 KIND_WORKFLOW_APPROVER = "workflow_approver"
 #: Payment runs they created that are not finished.
 KIND_OPEN_PAYMENT_RUNS = "open_payment_runs"
@@ -144,6 +151,7 @@ KIND_OPEN_INTAKE_REQUESTS = "open_intake_requests"
 KINDS: tuple[str, ...] = (
     KIND_OPEN_INVOICES,
     KIND_OPEN_RECEIVING,
+    KIND_OPEN_QUALITY_INSPECTIONS,
     KIND_OPEN_EXCEPTIONS,
     KIND_OPEN_APPROVALS,
     KIND_OPEN_APPROVAL_STEPS,
@@ -165,8 +173,8 @@ KINDS: tuple[str, ...] = (
 CONSULTED: tuple[str, ...] = (
     "services.approval_chain:implicated_actors",
     "services.approval_chain:approver_ids",
-    "services.approval_chain:receipt_recorders_by_invoice",
-    "services.approval_chain:inspection_recorders_by_invoice",
+    "services.approval_chain:recorded_receipts_by_invoice",
+    "services.approval_chain:recorded_inspections_by_invoice",
     "services.approval_chain:_invoice_po_ids",
     "services.exception_lifecycle:segregation_refusal",
     "services.exception_lifecycle:segregation_applies",
@@ -237,11 +245,18 @@ class _Tally:
         }
 
     def add(self, user_id: object, kind: str, *, record: uuid.UUID | None = None) -> None:
+        """Count one row. A row named by ``record`` is counted once however
+        many times a pass reaches it (a receipt on an order two open invoices
+        bill), so a kind's count is always the length of its list."""
         person = self.ids.get(str(user_id))
-        if person is not None:
-            self.counts[person][kind] += 1
-            if record is not None:
-                self.records[person].setdefault(kind, set()).add(record)
+        if person is None:
+            return
+        if record is not None:
+            seen = self.records[person].setdefault(kind, set())
+            if record in seen:
+                return
+            seen.add(record)
+        self.counts[person][kind] += 1
 
     def result(self) -> dict[uuid.UUID, dict[str, int]]:
         return {
@@ -264,8 +279,8 @@ async def _invoices(session: AsyncSession, tally: _Tally) -> set[uuid.UUID]:
         approver_ids,
         chain_state_of,
         implicated_actors,
-        inspection_recorders_by_invoice,
-        receipt_recorders_by_invoice,
+        recorded_inspections_by_invoice,
+        recorded_receipts_by_invoice,
     )
     from app.services.exception_lifecycle import CLEARING_ACTIONS, RESOLUTION_STATUSES
     from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
@@ -298,8 +313,8 @@ async def _invoices(session: AsyncSession, tally: _Tally) -> set[uuid.UUID]:
                 )
             ).scalars()
         }
-        receivers = await receipt_recorders_by_invoice(session, invoices)
-        inspectors = await inspection_recorders_by_invoice(session, invoices)
+        receipts = await recorded_receipts_by_invoice(session, invoices)
+        inspections = await recorded_inspections_by_invoice(session, invoices)
         # A hold someone cleared stays cleared only while its decider is
         # independent of the invoice (`exception_lifecycle.clearance_stands`
         # re-asks with `decided_by_user_id`), so the decider's id is part of
@@ -324,8 +339,18 @@ async def _invoices(session: AsyncSession, tally: _Tally) -> set[uuid.UUID]:
             )
             for person in wanted & shaped:
                 tally.add(person, KIND_OPEN_INVOICES, record=inv.id)
-            for person in (wanted & (receivers[inv.id] | inspectors[inv.id])) - shaped:
-                tally.add(person, KIND_OPEN_RECEIVING)
+            # The goods behind an invoice the person did not otherwise shape:
+            # one count per receipt or inspection, not per invoice, so the
+            # list is the records (decisions §843). Shaped, the invoice count
+            # already holds them and settling it frees both.
+            for person, recorded in receipts[inv.id].items():
+                if person in wanted and person not in shaped:
+                    for gr_id in recorded:
+                        tally.add(person, KIND_OPEN_RECEIVING, record=gr_id)
+            for person, recorded in inspections[inv.id].items():
+                if person in wanted and person not in shaped:
+                    for qi_id in recorded:
+                        tally.add(person, KIND_OPEN_QUALITY_INSPECTIONS, record=qi_id)
 
             waiting: set[str] = set()
             if inv.assigned_to_id is not None and str(inv.assigned_to_id) in wanted:
@@ -378,7 +403,7 @@ async def _goods_not_yet_invoiced(
 
     receipts = (
         await session.execute(
-            select(GoodsReceipt.po_id, GoodsReceipt.recorded_by_user_id).where(
+            select(GoodsReceipt.id, GoodsReceipt.po_id, GoodsReceipt.recorded_by_user_id).where(
                 GoodsReceipt.source == GR_SOURCE_MANUAL,
                 GoodsReceipt.recorded_by_user_id.in_(people),
                 live_receipt,
@@ -390,6 +415,7 @@ async def _goods_not_yet_invoiced(
     inspections = (
         await session.execute(
             select(
+                QualityInspection.id,
                 func.coalesce(QualityInspection.po_id, GoodsReceipt.po_id),
                 QualityInspection.recorded_by_user_id,
             )
@@ -404,34 +430,51 @@ async def _goods_not_yet_invoiced(
             )
         )
     ).all()
-    for po_id, recorder in (*receipts, *inspections):
+    for gr_id, po_id, recorder in receipts:
         if po_id not in billed_pos:
-            tally.add(recorder, KIND_OPEN_RECEIVING)
+            tally.add(recorder, KIND_OPEN_RECEIVING, record=gr_id)
+    for qi_id, po_id, recorder in inspections:
+        if po_id not in billed_pos:
+            tally.add(recorder, KIND_OPEN_QUALITY_INSPECTIONS, record=qi_id)
+
+
+async def _receiving(session: AsyncSession, tally: _Tally) -> None:
+    """The invoice pass, then the goods not yet invoiced: everything counted
+    as :data:`KIND_OPEN_RECEIVING` and :data:`KIND_OPEN_QUALITY_INSPECTIONS`
+    (``docs/decisions.md`` §843). The invoice pass counts its own kinds as
+    well; the tally keeps them apart."""
+    billed_pos = await _invoices(session, tally)
+    await _goods_not_yet_invoiced(session, tally, billed_pos)
 
 
 async def _in_flight(session: AsyncSession, tally: _Tally) -> None:
     """Work that would be stranded: approval steps not yet completed that are
-    (or were, before an escalation) assigned to the person. Invoice
+    (or were, before an escalation) assigned to the person, counted once per
+    invoice the steps sit on, so ``GET /api/invoices?steps_on=`` can list
+    exactly the invoices counted (``docs/decisions.md`` §852). Invoice
     assignments and seats are counted in the invoice pass, active workflow
     definitions in :func:`_workflow_definitions`. A kind of its own
-    (``docs/decisions.md`` §835), stated by count: steps have no list."""
+    (``docs/decisions.md`` §835)."""
     for person in tally.ids.values():
-        steps = await session.execute(
+        invoices = await session.execute(
             text(
-                "SELECT COUNT(*) FROM workflow_steps "
-                "WHERE (assigned_to = :uid OR original_assigned_to = :uid) "
-                "AND completed_at IS NULL"
+                "SELECT DISTINCT wi.invoice_id FROM workflow_steps ws "
+                "JOIN workflow_instances wi ON wi.id = ws.instance_id "
+                "WHERE (ws.assigned_to = :uid OR ws.original_assigned_to = :uid) "
+                "AND ws.completed_at IS NULL"
             ),
             {"uid": person},
         )
-        for _ in range(int(steps.scalar() or 0)):
-            tally.add(person, KIND_OPEN_APPROVAL_STEPS)
+        for (invoice_id,) in invoices.all():
+            tally.add(person, KIND_OPEN_APPROVAL_STEPS, record=invoice_id)
 
 
 async def _workflow_definitions(session: AsyncSession, tally: _Tally) -> None:
-    """Active workflow definitions that name the person: their own pass, so a
-    list can show exactly the definitions counted (``docs/decisions.md``
-    §820)."""
+    """Workflow definitions that name the person, in their own active steps or
+    in a draft or running experiment on them, whose arm new invoices freeze in
+    their place (§868): their own pass, so a list can show exactly the
+    definitions counted (``docs/decisions.md`` §820). An experiment counts as
+    the definition it is on, once however many name the person."""
     for person in tally.ids.values():
         # The id can sit at step.config.approver_ids or inside
         # step.config.approval_chain[].approver_ids; a text match covers both,
@@ -439,7 +482,10 @@ async def _workflow_definitions(session: AsyncSession, tally: _Tally) -> None:
         definitions = await session.execute(
             text(
                 "SELECT id FROM workflow_definitions "
-                "WHERE is_active = true AND steps_config::text LIKE :pattern"
+                "WHERE is_active = true AND steps_config::text LIKE :pattern "
+                "UNION SELECT workflow_definition_id FROM workflow_experiments "
+                "WHERE status IN ('draft', 'running') "
+                "AND (config_a::text LIKE :pattern OR config_b::text LIKE :pattern)"
             ),
             {"pattern": f"%{person}%"},
         )
@@ -726,19 +772,19 @@ async def _portal_logins(session: AsyncSession, tally: _Tally) -> None:
     (``requester_provisioned_by_user_id``). Ended in one act by anyone else:
     deactivate the login, or reset its password, which re-stamps it.
 
-    A kind of its own (``docs/decisions.md`` §835), stated by count: portal
-    logins are managed per vendor and have no workspace-wide list."""
+    A kind of its own (``docs/decisions.md`` §835), one count per login,
+    listed across every vendor by ``GET /api/vendors/portal-users`` (§847)."""
     from app.models.vendor_user import VendorUser
 
-    for provisioner in (
+    for login_id, provisioner in (
         await session.execute(
-            select(VendorUser.provisioned_by_user_id).where(
+            select(VendorUser.id, VendorUser.provisioned_by_user_id).where(
                 VendorUser.is_active.is_(True),
                 VendorUser.provisioned_by_user_id.in_(list(tally.ids.values())),
             )
         )
-    ).scalars():
-        tally.add(provisioner, KIND_OPEN_PORTAL_LOGINS)
+    ).all():
+        tally.add(provisioner, KIND_OPEN_PORTAL_LOGINS, record=login_id)
 
 
 async def open_records(
@@ -753,21 +799,37 @@ async def open_records(
         return {}
     factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
     async with factory() as session:
-        billed_pos = await _invoices(session, tally)
-        await _goods_not_yet_invoiced(session, tally, billed_pos)
-        await _in_flight(session, tally)
-        await _workflow_definitions(session, tally)
-        await _exceptions(session, tally)
-        await _payment_runs(session, tally)
-        await _expense_reports(session, tally)
-        await _expense_preapprovals(session, tally)
-        await _requisitions(session, tally)
-        await _vendor_changes(session, tally)
-        await _vendor_reviews(session, tally)
-        await _portal_logins(session, tally)
-        await _recurring_templates(session, tally)
-        await _intake_requests(session, tally)
+        await _every_pass(session, tally)
     return tally.result()
+
+
+async def _every_pass(session: AsyncSession, tally: _Tally) -> None:
+    await _receiving(session, tally)
+    await _in_flight(session, tally)
+    await _workflow_definitions(session, tally)
+    await _exceptions(session, tally)
+    await _payment_runs(session, tally)
+    await _expense_reports(session, tally)
+    await _expense_preapprovals(session, tally)
+    await _requisitions(session, tally)
+    await _vendor_changes(session, tally)
+    await _vendor_reviews(session, tally)
+    await _portal_logins(session, tally)
+    await _recurring_templates(session, tally)
+    await _intake_requests(session, tally)
+
+
+async def open_records_seen_by(
+    session: AsyncSession, user_id: uuid.UUID
+) -> tuple[dict[str, int], dict[str, set[uuid.UUID]]]:
+    """:func:`open_records` for one person as ``session`` sees it, its own
+    uncommitted writes included, with the rows counted: ``({kind: count},
+    {kind: ids})``. For ``services/approval_handover``, which asks again after
+    it has moved the person's seats and before it commits. The passes expunge
+    the session, so flush it first and give it one no caller holds rows of."""
+    tally = _Tally([user_id])
+    await _every_pass(session, tally)
+    return tally.result()[user_id], tally.records[user_id]
 
 
 async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
@@ -777,12 +839,15 @@ async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
 
 #: The kinds a list page can show for one person, and the pass that counts
 #: each: :func:`open_record_ids` runs only that pass (``docs/decisions.md``
-#: §819, §820, §827, §835). A kind not here is stated by count, not listed:
-#: approval steps, receiving and portal logins have no list of their own. The
-#: invoice pass counts two kinds, each with its own rows.
+#: §819, §820, §827, §835, §843, §847, §852). Every kind is listed. The
+#: invoice pass counts two kinds, each with its own rows, and the receiving
+#: pass (the invoice pass and the goods not yet invoiced) two more.
 LISTABLE_KINDS = {
     KIND_OPEN_INVOICES: _invoices,
     KIND_OPEN_APPROVALS: _invoices,
+    KIND_OPEN_APPROVAL_STEPS: _in_flight,
+    KIND_OPEN_RECEIVING: _receiving,
+    KIND_OPEN_QUALITY_INSPECTIONS: _receiving,
     KIND_OPEN_EXCEPTIONS: _exceptions,
     KIND_WORKFLOW_APPROVER: _workflow_definitions,
     KIND_OPEN_PAYMENT_RUNS: _payment_runs,
@@ -791,6 +856,7 @@ LISTABLE_KINDS = {
     KIND_OPEN_REQUISITIONS: _requisitions,
     KIND_OPEN_VENDOR_CHANGES: _vendor_changes,
     KIND_OPEN_VENDOR_REVIEWS: _vendor_reviews,
+    KIND_OPEN_PORTAL_LOGINS: _portal_logins,
     KIND_RECURRING_TEMPLATES: _recurring_templates,
     KIND_OPEN_INTAKE_REQUESTS: _intake_requests,
 }
@@ -808,6 +874,99 @@ async def open_record_ids(db_name: str, user_id: uuid.UUID, kind: str) -> set[uu
     async with factory() as session:
         await count_pass(session, tally)
     return tally.records[user_id].get(kind, set())
+
+
+#: The kinds put on a person by someone else, which they cannot clear: an
+#: invoice assigned to them or a named seat on one, and an active workflow that
+#: names them. When these are all that holds a leave or an erasure, they go to
+#: the workspace's owner instead (``services/approval_handover``, decisions
+#: §868). An open approval step may come with them, but only as the mirror
+#: ``review.assign_reviewer`` writes of an assignment; one that is not still
+#: refuses, which the handover settles by asking again once it has moved them.
+HANDOVER_KINDS: frozenset[str] = frozenset({KIND_OPEN_APPROVALS, KIND_WORKFLOW_APPROVER})
+
+
+def may_be_handed_over(holds: Mapping[str, int]) -> bool:
+    """Whether ``holds`` is only work someone else put on the person. Necessary,
+    not sufficient: the owner must also be able to take every record."""
+    kinds = set(holds)
+    return bool(kinds & HANDOVER_KINDS) and kinds <= HANDOVER_KINDS | {KIND_OPEN_APPROVAL_STEPS}
+
+
+#: The kinds an admin's override of a deferred erasure never proceeds past
+#: (``docs/decisions.md`` §859). Each is work that waits on the person and
+#: that an admin can move today (reassign the invoice, take the person off
+#: the workflow): erasing them past it would leave an invoice or every future
+#: one routed to an account that can never act again. Every other kind is a
+#: record that only rests on the person's id, which the erasure keeps on the
+#: row as it does on a settled one.
+OVERRIDE_REFUSED_KINDS: frozenset[str] = frozenset(
+    {KIND_OPEN_APPROVALS, KIND_OPEN_APPROVAL_STEPS, KIND_WORKFLOW_APPROVER}
+)
+#: The one payment-run kind refused by what the run's payments say: a run the
+#: person created that can still move money is never overridden
+#: (:func:`run_can_still_move_money`). Reported under its own name so a client
+#: can say why.
+KIND_LIVE_PAYMENT_RUNS = "live_payment_runs"
+
+
+def run_can_still_move_money(stored_status: str | None, payments) -> bool:
+    """Whether a run can still move money, read from its ACTIVE payments
+    through the same rollup every run gate reads (``payment_runs.
+    derive_run_status``), never the stored column, which no webhook or
+    reconciler rewrites (``docs/decisions.md`` §859).
+
+    It has stopped only when the derived status is ``partial`` or ``failed``
+    (the statuses ``/retry-failed`` accepts) AND no active payment is still
+    undecided: none in flight, none held for compliance (a release would pay
+    it), none not yet attempted. Everything else, a claim state (``draft``,
+    ``executing``, ``exported``) or ``submitted`` included, can still move
+    money."""
+    from app.services.payment_controls import RETRYABLE_RUN_STATUSES
+    from app.services.payment_runs import (
+        active_run_payments,
+        derive_run_status,
+        rollup_payment_statuses,
+    )
+
+    rollup = rollup_payment_statuses(p.status for p in active_run_payments(payments))
+    if derive_run_status(stored_status, rollup) not in RETRYABLE_RUN_STATUSES:
+        return True
+    return bool(rollup.in_flight or rollup.held or rollup.pending)
+
+
+async def override_blockers(
+    db_name: str, user_id: uuid.UUID, holds: Mapping[str, int]
+) -> dict[str, int]:
+    """What in ``holds`` an override may not proceed past, as ``{kind:
+    count}`` (empty when it may proceed): the :data:`OVERRIDE_REFUSED_KINDS`
+    held, and the person's runs that can still move money
+    (:func:`run_can_still_move_money`), read through the same pass that
+    counted them (``docs/decisions.md`` §859)."""
+    from app.models.payment import Payment, PaymentRun
+
+    blockers = {kind: count for kind, count in holds.items() if kind in OVERRIDE_REFUSED_KINDS}
+    if holds.get(KIND_OPEN_PAYMENT_RUNS):
+        run_ids = await open_record_ids(db_name, user_id, KIND_OPEN_PAYMENT_RUNS)
+        factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
+        async with factory() as session:
+            runs = (
+                await session.execute(
+                    select(PaymentRun.id, PaymentRun.status).where(PaymentRun.id.in_(run_ids))
+                )
+            ).all()
+            payments = (
+                (await session.execute(select(Payment).where(Payment.payment_run_id.in_(run_ids))))
+                .scalars()
+                .all()
+            )
+        by_run: dict[uuid.UUID, list] = {run_id: [] for run_id, _ in runs}
+        for payment in payments:
+            by_run[payment.payment_run_id].append(payment)
+        live = sum(1 for run_id, stored in runs if run_can_still_move_money(stored, by_run[run_id]))
+        if live:
+            blockers[KIND_LIVE_PAYMENT_RUNS] = live
+    return blockers
 
 
 class HeldByOpenRecords(Exception):

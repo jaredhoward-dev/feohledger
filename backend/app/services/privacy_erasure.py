@@ -122,7 +122,12 @@ from app.models.vendor_change_request import VendorChangeRequest
 from app.models.vendor_user import VendorUser
 from app.models.webauthn_credential import WebAuthnCredential
 from app.services import invoice_objects
-from app.services.memberships import membership_count_any_state, membership_in, remove_membership
+from app.services.memberships import (
+    home_after_leaving,
+    membership_count_any_state,
+    membership_in,
+    remove_membership,
+)
 from app.services.privacy_documents import (
     DELETE,
     KIND_CHAT_ATTACHMENT,
@@ -134,6 +139,7 @@ from app.services.privacy_documents import (
 from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
+from app.services.workspace_locks import hold_workspaces
 from app.utils.emails import email_matches
 
 # Redaction tombstones. Distinct, recognisable, and PII-free. The id suffix
@@ -606,29 +612,157 @@ async def open_records_holding_elsewhere(
     return held
 
 
-async def record_deferred_erasure_in(db_name: str, **record) -> None:
+async def record_deferred_erasure_in(db_name: str, **record) -> uuid.UUID | None:
     """:func:`record_deferred_erasure` in the workspace whose database is
     ``db_name``, on a session of its own, committed. For a workspace other
-    than the one the request is made in."""
+    than the one the request is made in. Returns what it does."""
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.database import get_tenant_engine
 
     factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
     async with factory() as session:
-        await record_deferred_erasure(session, **record)
+        request_id = await record_deferred_erasure(session, **record)
         await session.commit()
+    return request_id
 
 
 async def refuse_while_open_records_hold(
     control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
-) -> None:
-    """Raise ``segregation_holds.HeldByOpenRecords`` while any does."""
-    from app.services.segregation_holds import HeldByOpenRecords
+) -> dict[str, int]:
+    """Raise ``segregation_holds.HeldByOpenRecords`` while any does, except
+    work someone else put on the person, which is returned for
+    :func:`hand_over_or_refuse` to move once every other refusal has been
+    asked (decisions §868)."""
+    from app.services.segregation_holds import HeldByOpenRecords, may_be_handed_over
 
     holds = await open_records_holding(control_db, organization_id, subject_id)
-    if holds:
+    if holds and not may_be_handed_over(holds):
         raise HeldByOpenRecords(holds)
+    return holds
+
+
+#: ``reason`` on a handover's audit rows.
+HANDOVER_REASON_ERASURE = "erasure"
+
+
+async def hand_over_or_refuse(
+    tenant_db: AsyncSession | None,
+    control_db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    subject_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
+    holds: dict[str, int],
+    elsewhere: list[tuple[uuid.UUID, str, str, str, dict[str, int]]] | None = None,
+    held: frozenset[uuid.UUID],
+) -> None:
+    """Hand what waits on the person to each workspace's owner
+    (``services/approval_handover``, decisions §868), or raise
+    ``HeldByOpenRecords`` having moved nothing anywhere.
+
+    ``holds`` is this workspace's, moved in ``tenant_db``'s own transaction,
+    so it lands with the erasure. ``elsewhere`` is the other workspaces that
+    hold the person's own account deletion
+    (:func:`open_records_holding_elsewhere`): each is moved on a session of
+    its own, none is committed until all of them and this one can be, and they
+    are committed here, before the erasure's first irreversible step, rather
+    than keep another workspace's invoices locked through it. If a commit
+    fails, or the erasure after it does, what has moved stays with an owner
+    who can act on it, nothing of the person is erased, and asking again finds
+    only what is left.
+
+    ``held`` is the workspace rows ``control_db`` holds
+    (``workspace_locks.hold_workspaces``, decisions §872), which keep each
+    owner in place until it commits. One that is not among them is refused,
+    not locked now: a later lock is out of order."""
+    from app.services.approval_handover import (
+        CannotHandOver,
+        Handover,
+        prepare,
+        prepare_in,
+    )
+    from app.services.segregation_holds import HeldByOpenRecords, may_be_handed_over
+
+    elsewhere = elsewhere or []
+    if not holds and not elsewhere:
+        return
+    refused = HeldByOpenRecords(holds, elsewhere=elsewhere)
+    if any(not may_be_handed_over(there[4]) for there in elsewhere) or (
+        holds and tenant_db is None
+    ):
+        raise refused
+    if not held.issuperset({organization_id, *(there[0] for there in elsewhere)}):
+        raise refused
+    others: list[Handover] = []
+    try:
+        for other_id, _name, _slug, db_name, _holds in elsewhere:
+            others.append(
+                await prepare_in(
+                    db_name,
+                    organization_id=other_id,
+                    person_id=subject_id,
+                    requested_by=actor_id,
+                )
+            )
+        # Last, so a refusal anywhere leaves the caller's session untouched.
+        here = (
+            await prepare(
+                tenant_db,
+                organization_id=organization_id,
+                person_id=subject_id,
+                requested_by=actor_id,
+            )
+            if holds
+            else None
+        )
+        for handover in [*others, *([here] if here else [])]:
+            await handover.record(actor_id=actor_id, reason=HANDOVER_REASON_ERASURE)
+        for handover in others:
+            await handover.session.commit()
+    except CannotHandOver:
+        raise refused from None
+    finally:
+        for handover in others:
+            await handover.session.close()
+
+
+class OverrideBlocked(Exception):
+    """An override of a deferred erasure met a kind it may not proceed past
+    (``segregation_holds.override_blockers``, decisions §859). ``blockers``
+    is ``{kind: count}``."""
+
+    def __init__(self, blockers: dict[str, int]) -> None:
+        self.blockers = dict(blockers)
+        super().__init__("open records an override may not proceed past")
+
+
+async def override_blockers_holding(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
+) -> tuple[dict[str, int], dict[str, int]]:
+    """``(holds, blockers)`` for an override of ``subject_id``'s deferred
+    erasure in this workspace: everything still resting on the id, and the
+    part of it an override may not proceed past."""
+    from app.models.organization import Organization
+    from app.services.segregation_holds import open_records_for, override_blockers
+
+    db_name = (
+        await control_db.execute(
+            select(Organization.db_name).where(Organization.id == organization_id)
+        )
+    ).scalar_one()
+    holds = await open_records_for(db_name, subject_id)
+    return holds, await override_blockers(db_name, subject_id, holds)
+
+
+async def refuse_override_blockers(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
+) -> None:
+    """Raise :class:`OverrideBlocked` while a kind an override may not
+    proceed past holds the person."""
+    _holds, blockers = await override_blockers_holding(control_db, organization_id, subject_id)
+    if blockers:
+        raise OverrideBlocked(blockers)
 
 
 async def settle_deferred_erasures(
@@ -649,6 +783,45 @@ async def settle_deferred_erasures(
     count on the erasure's own audit row; a closed request gets no row of
     its own, since the erasure's row is the event.
     """
+    return len(
+        await _close_deferred(
+            tenant_db, organization_id=organization_id, subject_id=subject_id, now=now
+        )
+    )
+
+
+async def settle_own_deferred_erasures(
+    tenant_db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    subject_id: uuid.UUID,
+    now: datetime,
+) -> list[uuid.UUID]:
+    """Close the ``deferred`` requests the person made THEMSELVES in this
+    workspace, because their account was erased from another one. Returns the
+    ids it closed; the caller commits.
+
+    A deferral this workspace's own admin asked for is left standing: it asks
+    for this workspace's records of the person, and an erasure run elsewhere
+    reaches none of them (decisions §733, §869). The admin's retry carries it
+    out, for an erased account too."""
+    return await _close_deferred(
+        tenant_db,
+        organization_id=organization_id,
+        subject_id=subject_id,
+        now=now,
+        requested_by=subject_id,
+    )
+
+
+async def _close_deferred(
+    tenant_db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    subject_id: uuid.UUID,
+    now: datetime,
+    requested_by: uuid.UUID | None = None,
+) -> list[uuid.UUID]:
     from sqlalchemy import update
 
     from app.models.data_subject_request import (
@@ -658,34 +831,40 @@ async def settle_deferred_erasures(
         DataSubjectRequest,
     )
 
+    stmt = update(DataSubjectRequest).where(
+        DataSubjectRequest.organization_id == organization_id,
+        DataSubjectRequest.request_type == REQUEST_ERASURE,
+        DataSubjectRequest.subject_type == SUBJECT_USER,
+        DataSubjectRequest.subject_id == subject_id,
+        DataSubjectRequest.status == STATUS_DEFERRED,
+    )
+    if requested_by is not None:
+        stmt = stmt.where(DataSubjectRequest.requested_by == requested_by)
     result = await tenant_db.execute(
-        update(DataSubjectRequest)
-        .where(
-            DataSubjectRequest.organization_id == organization_id,
-            DataSubjectRequest.request_type == REQUEST_ERASURE,
-            DataSubjectRequest.subject_type == SUBJECT_USER,
-            DataSubjectRequest.subject_id == subject_id,
-            DataSubjectRequest.status == STATUS_DEFERRED,
-        )
-        .values(status=STATUS_SUPERSEDED, completed_at=now)
+        # An extension's reason was written for the person (decisions §867):
+        # once they are erased nothing needs it. The dates stay.
+        stmt.values(status=STATUS_SUPERSEDED, completed_at=now, extension_reason=None)
+        .returning(DataSubjectRequest.id)
         .execution_options(synchronize_session=False)
     )
-    return result.rowcount or 0
+    return list(result.scalars().all())
 
 
 async def settle_deferred_erasures_in(db_name: str, **settle) -> int:
-    """:func:`settle_deferred_erasures` in the workspace whose database is
+    """:func:`settle_own_deferred_erasures` in the workspace whose database is
     ``db_name``, on a session of its own, committed. For a workspace other
-    than the one the erasure ran in (the person's own account deletion)."""
+    than the one the erasure ran in (the person's own account deletion).
+    Returns how many it closed. One that raises is closed later by
+    ``services/erasure_deferral_sweep`` (decisions §869)."""
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.database import get_tenant_engine
 
     factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
     async with factory() as session:
-        closed = await settle_deferred_erasures(session, **settle)
+        closed = await settle_own_deferred_erasures(session, **settle)
         await session.commit()
-        return closed
+        return len(closed)
 
 
 #: The ``reason`` a deferred erasure's audit row carries: the refusal code of
@@ -703,13 +882,23 @@ async def record_deferred_erasure(
     holds: dict[str, int],
     note: str | None,
     requested_by_subject: bool = False,
-) -> None:
+) -> uuid.UUID | None:
     """Record an erasure that was asked for and is waiting on open records: a
     ``deferred`` row in the request history and a ``privacy.erasure.deferred``
-    audit row, both PII-free (the subject's id and counts per kind). Asked
-    again by the same person with the same things holding it, nothing more is
-    written. The caller commits. Shared by the workspace's erasure and the person's own
-    request, so the two leave the same record."""
+    audit row, both PII-free (the subject's id and counts per kind). The caller
+    commits. Shared by the workspace's erasure and the person's own request, so
+    the two leave the same record.
+
+    **One standing deferral per requester and subject** (decisions §866).
+    Asked again by the same requester while their request still waits, it is
+    the same request: with the same things holding it nothing more is written;
+    with different counts the standing row's ``held_by`` is updated in place
+    and a ``privacy.erasure.deferred`` audit row (``updated: true``) records
+    the new counts. Its ``created_at`` is never moved, because the month an
+    answer is due in runs from the first receipt (GDPR Art. 12(3)).
+
+    Returns the new request's id when one was created, or None when the request
+    already stood (so the caller announces a deferral once)."""
     from app.models.data_subject_request import (
         REQUEST_ERASURE,
         STATUS_DEFERRED,
@@ -718,26 +907,52 @@ async def record_deferred_erasure(
     from app.services.audit_dispatch import dispatch_audit
 
     counts = {"held_by": dict(holds)}
-    latest = (
+    # The requester's standing deferral of this person: the earliest, if rows
+    # written before §866 left several. Locked, so two concurrent re-requests
+    # update it one after the other.
+    standing = (
         await tenant_db.execute(
             select(DataSubjectRequest)
             .where(
                 DataSubjectRequest.organization_id == organization_id,
                 DataSubjectRequest.request_type == REQUEST_ERASURE,
                 DataSubjectRequest.subject_id == subject_id,
+                DataSubjectRequest.requested_by == requested_by,
+                DataSubjectRequest.status == STATUS_DEFERRED,
             )
-            .order_by(DataSubjectRequest.created_at.desc())
+            .order_by(DataSubjectRequest.created_at.asc())
             .limit(1)
+            .with_for_update()
         )
     ).scalar_one_or_none()
-    if (
-        latest is not None
-        and latest.status == STATUS_DEFERRED
-        and latest.record_counts == counts
-        and latest.requested_by == requested_by
-    ):
-        # Asked again with nothing changed: the standing row already says it.
-        return
+    details: dict = {
+        "subject_type": SUBJECT_USER,
+        "subject_id": str(subject_id),
+        "status": STATUS_DEFERRED,
+        "reason": DEFERRED_BY_OPEN_RECORDS,
+        "held_by": dict(holds),
+    }
+    if requested_by_subject:
+        details["requested_by_subject"] = True
+    if standing is not None:
+        if standing.record_counts == counts:
+            # Asked again with nothing changed: the standing row already says it.
+            return None
+        # Asked again and what holds it changed: the same request, its counts
+        # brought up to date, its receipt date kept.
+        standing.record_counts = counts
+        details["updated"] = True
+        await dispatch_audit(
+            tenant_db,
+            correlation_id=uuid.uuid4(),
+            organization_id=organization_id,
+            actor_id=requested_by,
+            action="privacy.erasure.deferred",
+            entity_type="data_subject_request",
+            entity_id=standing.id,
+            details=details,
+        )
+        return None
     request_row = DataSubjectRequest(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -752,15 +967,6 @@ async def record_deferred_erasure(
         note=note,
     )
     tenant_db.add(request_row)
-    details: dict = {
-        "subject_type": SUBJECT_USER,
-        "subject_id": str(subject_id),
-        "status": STATUS_DEFERRED,
-        "reason": DEFERRED_BY_OPEN_RECORDS,
-        "held_by": dict(holds),
-    }
-    if requested_by_subject:
-        details["requested_by_subject"] = True
     await dispatch_audit(
         tenant_db,
         correlation_id=uuid.uuid4(),
@@ -771,6 +977,7 @@ async def record_deferred_erasure(
         entity_id=request_row.id,
         details=details,
     )
+    return request_row.id
 
 
 class AccountStillInWorkspaces(Exception):
@@ -928,6 +1135,7 @@ async def _erase_membership(
     result: ErasureResult,
     now: datetime,
     actor_id: uuid.UUID | None,
+    new_home: uuid.UUID | None,
 ) -> ErasureResult:
     """A WORKSPACE's erasure of a person whose account other workspaces also
     use (decisions §732): this workspace's membership and this
@@ -1025,7 +1233,7 @@ async def _erase_membership(
         control_db, partner_id=organization_id, user_ids=[subject_id], actor_id=actor_id
     )
 
-    await remove_membership(control_db, user, membership)
+    await remove_membership(control_db, user, membership, new_home=new_home)
     await _revoke_workspace_sessions(subject_id, organization_id, result)
 
     result.fields_redacted = 6 + dropped
@@ -1042,6 +1250,7 @@ async def erase_user(
     now: datetime | None = None,
     actor_id: uuid.UUID | None = None,
     account_request: bool = False,
+    override_open_records: bool = False,
 ) -> ErasureResult:
     """Erase an employee from ``organization_id``.
 
@@ -1065,8 +1274,10 @@ async def erase_user(
     (``LastAdminLockout``), nor anyone open records still rest on
     (``segregation_holds.HeldByOpenRecords``, decisions §754): the erasure is
     deferred until those records are settled, and the workspace deactivates
-    the member meanwhile. Someone already erased, or no longer a member, is
-    never held: nothing about their id changes.
+    the member meanwhile. When all that holds them is work someone else put on
+    them, it goes to the workspace's owner and the erasure proceeds (§868).
+    Someone already erased, or no longer a member, is never held: nothing
+    about their id changes.
     """
     now = now or datetime.now(UTC)
     result = ErasureResult()
@@ -1112,6 +1323,48 @@ async def erase_user(
         )
     shared = await membership_count_any_state(control_db, subject_id) > 1
 
+    # An account already erased has nothing of its own left to protect,
+    # whatever memberships other workspaces had ended: a workspace asking
+    # again takes the account branch below, whose legs reach that
+    # workspace's records and whose answer is the idempotent no-op.
+    #
+    # Erased means `users.erased_at` is set (`member_names.is_erased_member`,
+    # decisions §829), which only this erasure writes; never the address,
+    # which a write path could otherwise be talked into accepting.
+    from app.services.member_names import is_erased_member
+
+    tombstoned = is_erased_member(user)
+    membership_only = shared and not account_request and not tombstoned
+
+    # Every workspace row this erasure will need, at once and before anything
+    # is locked in a tenant (`services/workspace_locks`, decisions §872).
+    new_home: uuid.UUID | None = None
+    if membership_only:
+        new_home = await home_after_leaving(control_db, user, membership)
+        held = await hold_workspaces(
+            control_db,
+            organization_id,
+            leaving=[subject_id],
+            also=[new_home] if new_home else [],
+        )
+    else:
+        # The person's own request may hand approvals over in any workspace
+        # that still has a row for them. All of those, not only the ones that
+        # hold something now: that can change until the lock, and the rows
+        # cannot, because adding one takes the account lock above.
+        others = (
+            select(Membership.organization_id).where(
+                Membership.user_id == subject_id, Membership.organization_id != organization_id
+            )
+            if account_request
+            else None
+        )
+        held = await hold_workspaces(
+            control_db,
+            organization_id,
+            also=[] if others is None else (await control_db.execute(others)).scalars().all(),
+        )
+
     # Not the owner of THIS workspace: ownership is transferred first
     # (decisions §703, Owner model). Nor, by anyone else's act, the claimant
     # or a co-signer of its open backed ownership claim (decisions §709):
@@ -1128,6 +1381,7 @@ async def erase_user(
         actor_user_id=actor_id,
         ends_membership=True,
         drops_admin=True,
+        workspaces_held=True,
     )
     # Nor its last active admin: a workspace with none cannot recover on its
     # own (decisions §293). An account already tombstoned is not active, so a
@@ -1142,27 +1396,36 @@ async def erase_user(
         new_role_names=[],
     )
 
-    # An account already erased has nothing of its own left to protect,
-    # whatever memberships other workspaces had ended: a workspace asking
-    # again takes the account branch below, whose legs reach that
-    # workspace's records and whose answer is the idempotent no-op.
-    #
-    # Erased means `users.erased_at` is set (`member_names.is_erased_member`,
-    # decisions §829), which only this erasure writes; never the address,
-    # which a write path could otherwise be talked into accepting.
-    from app.services.member_names import is_erased_member
-
-    tombstoned = is_erased_member(user)
-    if not tombstoned:
+    to_hand_over: dict[str, int] = {}
+    if override_open_records and not tombstoned:
+        # An admin's audited override of a deferral (decisions §859): the
+        # route has already refused every kind that may not be proceeded
+        # past (`segregation_holds.override_blockers`) and recorded what was
+        # outstanding. The records keep the person's id, as settled ones do.
+        # Asked again here, under the account lock, so a kind that appeared
+        # since the route's read is refused too.
+        await refuse_override_blockers(control_db, organization_id, subject_id)
+    elif not tombstoned:
         # Not while open records still rest on this account id (decisions
         # §754). Asked identically whether the account or only the membership
         # would go, so the answer says nothing of which: the account branch
         # would retire the id the segregation-of-duties sets hold (adding the
         # address again makes a new one, free to approve its own invoice), and
         # either branch would strand what is assigned to the person. Before
-        # any leg has changed or deleted anything.
-        await refuse_while_open_records_hold(control_db, organization_id, subject_id)
-    if shared and not account_request and not tombstoned:
+        # any leg has changed or deleted anything. Work someone else put on
+        # them goes to the owner instead (§868), below, once nothing else can
+        # refuse.
+        to_hand_over = await refuse_while_open_records_hold(control_db, organization_id, subject_id)
+    if membership_only:
+        await hand_over_or_refuse(
+            tenant_db,
+            control_db,
+            organization_id=organization_id,
+            subject_id=subject_id,
+            actor_id=actor_id,
+            holds=to_hand_over,
+            held=held,
+        )
         return await _erase_membership(
             user=user,
             membership=membership,
@@ -1172,9 +1435,11 @@ async def erase_user(
             result=result,
             now=now,
             actor_id=actor_id,
+            new_home=new_home,
         )
 
     # From here on the ACCOUNT is erased.
+    held_elsewhere: list[tuple[uuid.UUID, str, str, str, dict[str, int]]] = []
     if account_request:
         # The person's own request. Each workspace is the controller of its
         # own records of them, so the account goes only once they are an
@@ -1195,18 +1460,25 @@ async def erase_user(
         if elsewhere:
             raise AccountStillInWorkspaces()
         # Nor while another workspace's open records rest on the id, whatever
-        # the state of the membership there (decisions §754).
+        # the state of the membership there (decisions §754), unless every one
+        # of them can hand them to its owner (§868).
         held_elsewhere = await open_records_holding_elsewhere(
             control_db, organization_id, subject_id
         )
-        if held_elsewhere:
-            from app.services.segregation_holds import HeldByOpenRecords
-
-            raise HeldByOpenRecords({}, elsewhere=held_elsewhere)
     # The backstop that keeps a workspace from ever being left without its
     # owner's account: this workspace's owner was refused above, and an owner
     # is an active member, so nothing should reach this line owning one.
     await refuse_if_owns_any(control_db, user.id)
+    await hand_over_or_refuse(
+        tenant_db,
+        control_db,
+        organization_id=organization_id,
+        subject_id=subject_id,
+        actor_id=actor_id,
+        holds=to_hand_over,
+        elsewhere=held_elsewhere,
+        held=held,
+    )
 
     # An out-of-office another member of this workspace set naming this person
     # is cleared and audited (`auth.delegation.cleared`, after the commit),
@@ -1634,8 +1906,12 @@ async def erase_subject(
     tenant_db: AsyncSession,
     now: datetime | None = None,
     actor_id: uuid.UUID | None = None,
+    override_open_records: bool = False,
 ) -> ErasureResult:
     """Dispatch erasure to the per-subject-type redactor.
+
+    ``override_open_records`` is an admin's override of a deferral (decisions
+    §859); it reaches only the ``user`` leg, the only one open records hold.
 
     ``actor_id`` is the admin asking; the ``user`` leg's guards read it (an
     owner or a claim party is protected from everyone but themselves).
@@ -1653,6 +1929,7 @@ async def erase_subject(
             tenant_db=tenant_db,
             now=now,
             actor_id=actor_id,
+            override_open_records=override_open_records,
         )
     if subject_type == SUBJECT_VENDOR_USER:
         return await erase_vendor_user(

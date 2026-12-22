@@ -736,7 +736,9 @@ async def test_releasing_a_still_unreadable_hold_re_runs_the_gate_and_stays_held
                     await s.execute(select(Payment.id).where(Payment.invoice_id == invoice_id))
                 ).scalar_one()
 
-            released = await admin_client.post(f"/api/payments/{payment_id}/compliance/release")
+            # Not the run's creator (the admin): decisions §862.
+            async with realdb.client(key=TENANT, role="ap_manager") as mgr_client:
+                released = await mgr_client.post(f"/api/payments/{payment_id}/compliance/release")
 
     assert released.status_code == 200, released.text
     assert released.json()["status"] == "pending_compliance"
@@ -786,8 +788,9 @@ async def test_releasing_once_the_adapter_reports_clear_lets_the_payment_through
             ),
             patch("app.services.payment_erp_sync.dispatch_payment_sync", AsyncMock()),
         ):
-            async with realdb.client(key=TENANT, role="admin") as admin_client:
-                released = await admin_client.post(f"/api/payments/{payment_id}/compliance/release")
+            # Not the run's creator (the admin): decisions §862.
+            async with realdb.client(key=TENANT, role="ap_manager") as mgr_client:
+                released = await mgr_client.post(f"/api/payments/{payment_id}/compliance/release")
 
     assert released.status_code == 200, released.text
     assert released.json()["status"] != "pending_compliance"

@@ -94,6 +94,25 @@ void main() {
       localizeCodedRefusal(de, refusal('invoice_recall_is_mirror')),
       de.codedRefusalRecallIsMirror,
     );
+    // An approver it names is gone (backend decisions §873).
+    expect(
+      localizeCodedRefusal(
+        de,
+        refusal('invoice_recall_no_approver', {'reason': 'recaller'}),
+      ),
+      de.codedRefusalRecallNoApproverRecaller,
+    );
+    expect(
+      localizeCodedRefusal(
+        de,
+        refusal('invoice_recall_no_approver', {'reason': 'departed'}),
+      ),
+      de.codedRefusalRecallNoApproverDeparted,
+    );
+    expect(
+      localizeCodedRefusal(en, refusal('invoice_recall_no_approver')),
+      isNull,
+    );
     // A claim this build does not know keeps the caller's generic failure.
     expect(localizeCodedRefusal(en, refusal('invoice_recall_claimed')), isNull);
     expect(
@@ -783,6 +802,28 @@ void main() {
       'erp_void_bill_settled': (l) => l.codedRefusalErpVoidBillSettled,
       'erp_void_draft_only': (l) => l.codedRefusalErpVoidDraftOnly,
       'erp_void_bill_changed': (l) => l.codedRefusalErpVoidBillChanged,
+    };
+    for (final entry in cases.entries) {
+      expect(codedRefusalCodes, contains(entry.key));
+      for (final l in [en, de]) {
+        expect(
+          localizeCodedRefusal(l, refusal(entry.key)),
+          entry.value(l),
+          reason: entry.key,
+        );
+      }
+      expect(entry.value(de), isNot(entry.value(en)), reason: entry.key);
+    }
+  });
+
+  test('the paid-invoice freezes are stated (§849, §857, §863)', () {
+    final cases = <String, String Function(dynamic)>{
+      'invoice_currency_has_payments': (l) =>
+          l.codedRefusalInvoiceCurrencyHasPayments,
+      'invoice_amounts_have_payments': (l) =>
+          l.codedRefusalInvoiceAmountsHavePayments,
+      'invoice_payee_has_payments': (l) =>
+          l.codedRefusalInvoicePayeeHasPayments,
     };
     for (final entry in cases.entries) {
       expect(codedRefusalCodes, contains(entry.key));

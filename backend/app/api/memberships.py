@@ -25,6 +25,9 @@ through:
   workspace or the account, not leaving it): ``409 membership_leave_only_workspace``;
 * refused when the person is that workspace's last active admin, the same
   guard as every admin removal: ``409`` with the last-admin sentence;
+* refused while open records here still rest on the account id
+  (``409 membership_leave_open_records``, §754), except approvals someone else
+  put on the person, which go to the workspace's owner with the leave (§868);
 * otherwise the membership is deleted (the account is re-homed if this was its
   home), this workspace's sessions end, a partner invitation that brought them
   in no longer lets the partner bring them back, and the workspace's trail
@@ -55,14 +58,17 @@ from app.services.admin_lockout import (
     guard_against_last_admin_lockout,
     role_names_for,
 )
+from app.services.approval_handover import CannotHandOver, could_hand_over, prepare_in
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.memberships import (
     active_memberships,
+    home_after_leaving,
     membership_count_any_state,
     remove_membership,
 )
 from app.services.rate_limit import check_rate_limit
 from app.services.session_management import revoke_membership_sessions
+from app.services.workspace_locks import hold_workspaces
 from app.tenant import get_tenant
 
 router = APIRouter(prefix="/auth/memberships", tags=["auth"])
@@ -184,16 +190,21 @@ class LeaveRequest(BaseModel):
 
 
 async def _refuse_while_open_records_hold(
-    db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID
-) -> None:
+    db: AsyncSession, org_id: uuid.UUID, db_name: str, user_id: uuid.UUID
+) -> dict[str, int]:
     """409 ``membership_leave_open_records`` (``params.holds``, counts per
     kind) while this workspace's open records rest on the account id
-    (``services/segregation_holds``)."""
+    (``services/segregation_holds``), unless they are only approvals someone
+    else put on the person and the workspace's owner can take every one
+    (``services/approval_handover``, decisions §868)."""
     from app.services.privacy_erasure import open_records_holding
 
     holds = await open_records_holding(db, org_id, user_id)
-    if holds:
+    if holds and not await could_hand_over(
+        db_name, organization_id=org_id, person_id=user_id, holds=holds
+    ):
         raise HTTPException(status_code=409, detail=membership_leave_open_records_detail(holds))
+    return holds
 
 
 @router.post("/leave", status_code=204)
@@ -216,9 +227,10 @@ async def leave_workspace(
     # Nor while open records here still rest on their account id (decisions
     # §754): leaving deletes the membership row, after which nothing ties
     # this workspace to the account when it is later deleted or erased
-    # somewhere else, and approvals waiting on the person would be stranded.
+    # somewhere else, and approvals waiting on the person would be stranded
+    # (unless the owner can take them, §868).
     # Told before a password is asked for, and asked again under the lock.
-    await _refuse_while_open_records_hold(db, org.id, user.id)
+    await _refuse_while_open_records_hold(db, org.id, org.db_name, user.id)
     # Before any lock: a passkey proof commits this session (its counter).
     proofs = await require_account_step_up(
         user,
@@ -228,9 +240,14 @@ async def leave_workspace(
         host=host,
     )
     user_id, org_id, email = user.id, org.id, user.email
+    db_name = org.db_name
     membership = user.membership
     await db.execute(select(User.id).where(User.id == user_id).with_for_update())
-    await _refuse_while_open_records_hold(db, org_id, user_id)
+    # Every workspace row this leave will need, at once and before anything is
+    # locked in the tenant (`services/workspace_locks`, decisions §872).
+    new_home = await home_after_leaving(db, user, membership)
+    await hold_workspaces(db, org_id, leaving=[user_id], also=[new_home] if new_home else [])
+    holds = await _refuse_while_open_records_hold(db, org_id, db_name, user_id)
     try:
         await workspace_owner.guard_owner(
             db,
@@ -239,6 +256,7 @@ async def leave_workspace(
             actor_user_id=user_id,
             ends_membership=True,
             drops_admin=False,
+            workspaces_held=True,
         )
     except workspace_owner.WorkspaceOwnerProtected:
         raise HTTPException(
@@ -269,19 +287,40 @@ async def leave_workspace(
             status_code=409,
             detail=coded_refusal(MEMBERSHIP_LEAVE_LAST_ADMIN, LAST_ADMIN_MESSAGE),
         ) from None
+    # Every other refusal has been asked: what waits on them moves to the
+    # owner, uncommitted, and lands with the leave's own trail row below. The
+    # tenant commits first, as on an erasure: should the control plane then
+    # fail, the person is still a member, the owner can act on what moved, and
+    # leaving again finds nothing left to hand over.
+    handover = None
+    if holds:
+        try:
+            handover = await prepare_in(
+                db_name, organization_id=org_id, person_id=user_id, requested_by=user_id
+            )
+        except CannotHandOver:
+            await db.rollback()
+            raise HTTPException(
+                status_code=409, detail=membership_leave_open_records_detail(holds)
+            ) from None
     try:
+        if handover is not None:
+            await handover.record(actor_id=user_id, reason="left_workspace")
         await partner_staff.mark_ended_by_workspace(db, organization_id=org_id, user_ids=[user_id])
         ended = await partner_staff.offboard_partner_staff(
             db, partner_id=org_id, user_ids=[user_id], actor_id=user_id
         )
-        await remove_membership(db, user, membership)
+        await remove_membership(db, user, membership, new_home=new_home)
         await record_auth_audit_or_raise(
             organization_id=org_id,
             actor_id=user_id,
             action="user.left_workspace",
             entity_id=user_id,
             details={"email": email, "role_names": sorted(roles), "step_up": proofs},
+            tenant_db=handover.session if handover is not None else None,
         )
+        if handover is not None:
+            await handover.session.commit()
     except Exception:
         await db.rollback()
         raise HTTPException(
@@ -292,6 +331,9 @@ async def leave_workspace(
                 "not happen. Try again.",
             ),
         ) from None
+    finally:
+        if handover is not None:
+            await handover.session.close()
     await db.commit()
     await partner_staff.revoke_ended_sessions(ended)
     await revoke_membership_sessions(user_id, org_id)

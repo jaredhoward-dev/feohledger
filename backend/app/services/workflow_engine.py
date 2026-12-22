@@ -780,8 +780,38 @@ async def get_or_create_workflow_definition(
     return defn
 
 
+async def _definition_to_freeze(
+    db: AsyncSession, organization_id: uuid.UUID, entity_id: uuid.UUID | None
+) -> WorkflowDefinition:
+    """The definition a new invoice freezes, read under ``FOR SHARE`` so what
+    is frozen is still what it says when the invoice commits (``docs/
+    decisions.md`` §868).
+
+    Without it the steps were read first and the instance's insert then waited
+    on the row (its foreign key takes ``FOR KEY SHARE``) while someone's seats
+    were handed over, and landed with the old steps, naming an account that is
+    gone. ``FOR KEY SHARE`` here would not do: an edit's ``UPDATE`` leaves the
+    key alone and does not conflict with it. Creates share the lock with each
+    other; an edit waits for the ones in flight. An invoice's own row is
+    always taken before this one, here and in ``services/approval_handover``."""
+    for _ in range(3):
+        defn = await get_or_create_workflow_definition(db, organization_id, entity_id)
+        current = (
+            await db.execute(
+                select(WorkflowDefinition)
+                .where(WorkflowDefinition.id == defn.id, WorkflowDefinition.is_active.is_(True))
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if current is not None:
+            return current
+        # Switched off while its lock was awaited: another one governs now.
+    return defn
+
+
 async def create_workflow_instance(db: AsyncSession, invoice: Invoice) -> WorkflowInstance:
-    defn = await get_or_create_workflow_definition(db, invoice.organization_id, invoice.entity_id)
+    defn = await _definition_to_freeze(db, invoice.organization_id, invoice.entity_id)
     # A/B testing: if a running experiment targets this definition, the invoice
     # is deterministically assigned to a variant and that variant's config is
     # frozen onto the snapshot (respecting the per-invoice snapshot invariant).

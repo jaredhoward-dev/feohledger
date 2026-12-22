@@ -1,8 +1,16 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
+	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { guardUnsavedChanges } from '#lib/stores/unsavedChanges.svelte.ts';
-	import { renumberSteps } from '#lib/utils/workflowSteps.ts';
+	import {
+		approversNamedUnseen,
+		renumberSteps,
+		stepToMend,
+		withoutApprover
+	} from '#lib/utils/workflowSteps.ts';
+	import { revealElement } from '#lib/utils/revealElement.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { workflowStore } from '#lib/stores/workflows.svelte.ts';
 	import { adminStore } from '#lib/stores/admin.svelte.ts';
@@ -12,7 +20,7 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
-	import { moneyInputStep, type MoneyAmount } from '#lib/utils/money.ts';
+	import { type MoneyAmount } from '#lib/utils/money.ts';
 	import { isMoneyInput } from '#lib/utils/moneyInput.ts';
 	import { formatPercent } from '#lib/utils/percent.ts';
 	import ApprovalMatrixEditor from '#lib/components/modals/ApprovalMatrixEditor.svelte';
@@ -21,6 +29,7 @@
 	import WorkflowCanvas from '#lib/components/workflow-builder/WorkflowCanvas.svelte';
 	import StepPalette from '#lib/components/workflow-builder/StepPalette.svelte';
 	import ConditionBuilder from '#lib/components/workflow-builder/ConditionBuilder.svelte';
+	import ApproversNotActive from '#lib/components/workflow-builder/ApproversNotActive.svelte';
 	import ParallelBranchEditor from '#lib/components/workflow-builder/ParallelBranchEditor.svelte';
 	import CustomStepConfig from '#lib/components/workflow-builder/CustomStepConfig.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
@@ -77,7 +86,7 @@
 	 * typing this URL got the drag-and-drop builder in full, with an editable
 	 * canvas, a step palette and a Save that 403s — the worst version of the
 	 * dead end, since the work is lost rather than merely refused. This route
-	 * also fires `adminStore.fetchUsers()` for the approver picker, which is
+	 * also fires `adminStore.fetchAllUsers()` for the approver picker, which is
 	 * admin-only (`GET /api/admin/users`), so a non-admin's picker was silently
 	 * empty on top of it.
 	 */
@@ -94,7 +103,7 @@
 		// Fire-and-forget: the store loaders re-throw so an awaiting caller keeps
 		// its own handling, but nothing awaits here — the store's `errored` flag is
 		// what the UI renders. Swallow so a failed load isn't an unhandled rejection.
-		adminStore.fetchUsers().catch(() => {});
+		adminStore.fetchAllUsers().catch(() => {});
 		loadErpMethod();
 		// The approval-step money thresholds (`auto_approve_below`,
 		// `require_cfo_above`, `max_invoice_amount`) and the matrix's per-level
@@ -278,6 +287,23 @@
 		}
 	}
 
+	// The approver pickers judge who is still a member, so they get the whole
+	// list or nothing: `adminStore.users` can be the page or search the Users
+	// tab left behind (decisions §873).
+	const members = $derived(adminStore.allUsersLoaded ? adminStore.users : []);
+
+	let configPanel = $state<HTMLElement | null>(null);
+
+	/** Open the step that names someone who is not an active member. */
+	async function showStepToMend() {
+		selectedIndex = stepToMend(
+			steps,
+			new Set(members.filter((u) => u.is_active).map((u) => u.id))
+		);
+		await tick();
+		if (configPanel) revealElement(configPanel);
+	}
+
 	async function toggleActive() {
 		if (!workflow) return;
 		try {
@@ -292,7 +318,20 @@
 				'success'
 			);
 		} catch (e: unknown) {
-			toast(e instanceof Error ? e.message : m('workflows.builder.toast.updateFailed'), 'error');
+			// Its steps name someone who is not an active member: the refusal takes
+			// the reader to that step. When an experiment running on it does
+			// (`params.experiment`), the sentence says to stop that instead.
+			const mendable =
+				e instanceof ApiError &&
+				e.code === 'workflow_approver_not_member' &&
+				typeof e.params.experiment !== 'string';
+			toast(
+				e instanceof Error ? e.message : m('workflows.builder.toast.updateFailed'),
+				'error',
+				mendable
+					? { action: { label: m('workflows.builder.toast.showStep'), onclick: showStepToMend } }
+					: undefined
+			);
 		}
 	}
 </script>
@@ -388,7 +427,7 @@
 			</div>
 
 			<!-- Right: step config panel -->
-			<div class="config-panel">
+			<div class="config-panel" bind:this={configPanel}>
 				{#if selectedStep}
 					<div class="config-header">
 						<h3>{selectedStep.name}</h3>
@@ -423,6 +462,23 @@
 						</div>
 
 						<hr />
+
+						{#if adminStore.errored && !adminStore.allUsersLoaded}
+							<LoadError
+								message={m('workflows.builder.membersUnavailable')}
+								onretry={() => adminStore.fetchAllUsers().catch(() => {})}
+								retrying={adminStore.loading}
+								testId="workflow-members-error"
+							/>
+						{/if}
+
+						<!-- Names this step's own editor below has no control for. -->
+						<ApproversNotActive
+							ids={approversNamedUnseen(selectedStep.type, selectedStep.config)}
+							users={members}
+							onremove={(gone) =>
+								replaceStepConfig(selectedIndex, withoutApprover(selectedStep.config, gone))}
+						/>
 
 						<!-- Extraction config -->
 						{#if selectedStep.type === 'extraction'}
@@ -505,8 +561,8 @@
 
 							{#if cfg.approver_strategy === 'specific'}
 								{@const ids = cfg.approver_ids ?? []}
-								{@const selectedUsers = ids.map((uid: string) => adminStore.users.find(u => u.id === uid)).filter(Boolean)}
-								{@const availableUsers = adminStore.users.filter(u => u.is_active && !ids.includes(u.id))}
+								{@const selectedUsers = ids.map((uid: string) => members.find(u => u.id === uid)).filter((u) => u?.is_active)}
+								{@const availableUsers = members.filter(u => u.is_active && !ids.includes(u.id))}
 								{@const query = approverSearch.toLowerCase().trim()}
 								{@const filteredUsers = query
 									? availableUsers.filter(u =>
@@ -517,6 +573,12 @@
 								<div class="field">
 									<label for="approver-search-input">{m('workflows.builder.approval.approvers')}</label>
 
+									<ApproversNotActive
+										{ids}
+										users={members}
+										onremove={(gone) =>
+											updateStepConfig(selectedIndex, 'approver_ids', ids.filter((uid: string) => uid !== gone))}
+									/>
 									{#if selectedUsers.length > 0}
 										<div class="approver-chips">
 											{#each selectedUsers as user}
@@ -595,7 +657,7 @@
 									</p>
 									<ApprovalMatrixEditor
 										chain={cfg.approval_chain ?? []}
-										users={adminStore.users}
+										users={members}
 										onchange={(next: ApprovalLevelConfig[]) =>
 											updateStepConfig(selectedIndex, 'approval_chain', next)}
 									/>
@@ -610,10 +672,9 @@
 
 							<div class="field">
 								<label for="auto-approve-below">{m('workflows.builder.approval.autoApproveBelow', { currency: orgCurrency.label })}</label>
-								<input
+								<MoneyInput
 									id="auto-approve-below"
-									type="number"
-									step={moneyInputStep(orgCurrency.currency)}
+									currency={orgCurrency.currency}
 									min="0"
 									placeholder={m('workflows.builder.approval.noLimit')}
 									value={cfg.auto_approve_below ?? ''}
@@ -627,10 +688,9 @@
 									<label for="require-cfo-above">{m('workflows.builder.approval.requireCfoAbove', { currency: orgCurrency.label })}</label>
 									<HelpTip term="cfo-gate" />
 								</div>
-								<input
+								<MoneyInput
 									id="require-cfo-above"
-									type="number"
-									step={moneyInputStep(orgCurrency.currency)}
+									currency={orgCurrency.currency}
 									min="0"
 									placeholder={m('workflows.builder.approval.noLimit')}
 									value={cfg.require_cfo_above ?? ''}
@@ -641,10 +701,9 @@
 
 							<div class="field">
 								<label for="max-invoice-amount">{m('workflows.builder.approval.maxInvoiceAmount', { currency: orgCurrency.label })}</label>
-								<input
+								<MoneyInput
 									id="max-invoice-amount"
-									type="number"
-									step={moneyInputStep(orgCurrency.currency)}
+									currency={orgCurrency.currency}
 									min="0"
 									placeholder={m('workflows.builder.approval.noLimit')}
 									value={cfg.max_invoice_amount ?? ''}
@@ -798,7 +857,7 @@
 						{#if selectedStep.type === 'parallel'}
 							<ParallelBranchEditor
 								config={selectedStep.config as ParallelStepConfig}
-								users={adminStore.users}
+								users={members}
 								onchange={(next) => replaceStepConfig(selectedIndex, next)}
 							/>
 						{/if}
@@ -1044,6 +1103,7 @@
 	.field input[type='text'],
 	.field input[type='url'],
 	.field input[type='number'],
+	.field :global(input:where(.money-input)[type='number']),
 	.field select {
 		/* base look (border/colour/font/chevron) from the global select recipe */
 		width: 100%;
@@ -1054,6 +1114,7 @@
 	}
 
 	.field input:focus,
+	.field :global(input:where(.money-input):focus),
 	.field select:focus {
 		border-color: var(--accent);
 		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);

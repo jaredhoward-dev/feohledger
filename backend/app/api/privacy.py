@@ -57,34 +57,55 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_roles
 from app.api.permissions import PERM_VENDOR_BANK_CHANGE_APPROVE
-from app.api.refusals import coded_refusal, erasure_open_records_detail
+from app.api.refusals import (
+    ERASURE_OVERRIDE_NOT_DEFERRED,
+    ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE,
+    coded_refusal,
+    erasure_extension_date_out_of_range_detail,
+    erasure_extension_not_deferred_detail,
+    erasure_extension_refusal,
+    erasure_open_records_detail,
+    erasure_override_blocked_detail,
+)
 from app.database import get_control_db
 from app.models.data_subject_request import (
     REQUEST_DSAR_EXPORT,
     REQUEST_ERASURE,
     STATUS_COMPLETED,
+    STATUS_DEFERRED,
     STATUS_NOOP,
     SUBJECT_TYPES,
     SUBJECT_USER,
     SUBJECT_VENDOR_CONTACT,
     DataSubjectRequest,
 )
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
-from app.schemas.auth import STEP_UP_OPERATION_DSAR_UNMASKED
+from app.schemas.auth import STEP_UP_OPERATION_DSAR_UNMASKED, STEP_UP_OPERATION_ERASURE_OVERRIDE
 from app.schemas.privacy import (
     DataSubjectRequestList,
     DataSubjectRequestSummary,
     DSARRequest,
     DSARResponse,
+    ErasureExtensionRequest,
+    ErasureOverrideRequest,
     ErasureRequest,
     ErasureResponse,
 )
 from app.services import partner_staff
 from app.services.admin_lockout import LAST_ADMIN_MESSAGE, LastAdminLockout
 from app.services.audit_dispatch import dispatch_audit
+from app.services.erasure_deferral_notices import (
+    answer_term,
+    asked_by_the_person,
+    carried_out_elsewhere,
+    email_erasure_extended,
+)
 from app.services.privacy_erasure import (
+    OverrideBlocked,
     erase_subject,
+    override_blockers_holding,
     record_deferred_erasure,
     settle_deferred_erasures,
 )
@@ -522,15 +543,59 @@ async def erasure(
             control_db=control_db,
             tenant_db=db,
         )
+    except SubjectNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Subject not found"
+        ) from exc
+    return await _erase_and_record(
+        subject_type=body.subject_type,
+        subject_id=subject_id,
+        note=body.note,
+        org=org,
+        db=db,
+        control_db=control_db,
+        user=user,
+        now=now,
+    )
+
+
+async def _erase_and_record(
+    *,
+    subject_type: str,
+    subject_id: uuid.UUID,
+    note: str | None,
+    org: Organization,
+    db: AsyncSession,
+    control_db: AsyncSession,
+    user: User,
+    now: datetime,
+    override: dict | None = None,
+) -> ErasureResponse:
+    """Run the erasure and write its request row and audit rows: the body of
+    ``POST /privacy/erasure``, shared with an admin's override of a deferral
+    (``override``: the deferred request, the reason, what was outstanding and
+    the proof, decisions §859), which proceeds past open records an override
+    may pass and writes a ``privacy.erasure.override`` row beside the
+    erasure's own."""
+    try:
         result = await erase_subject(
-            subject_type=body.subject_type,
+            subject_type=subject_type,
             subject_id=subject_id,
             organization_id=org.id,
             control_db=control_db,
             tenant_db=db,
             now=now,
             actor_id=user.id,
+            override_open_records=override is not None,
         )
+    except OverrideBlocked as exc:
+        # Something an override may not pass appeared since the route's own
+        # read; nothing was changed.
+        await control_db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=erasure_override_blocked_detail(exc.blockers),
+        ) from None
     except SubjectNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Subject not found"
@@ -556,7 +621,7 @@ async def erasure(
             subject_id=subject_id,
             requested_by=admin_id,
             holds=exc.holds,
-            note=body.note,
+            note=note,
         )
         await db.commit()
         raise HTTPException(
@@ -564,20 +629,26 @@ async def erasure(
             detail=erasure_open_records_detail(exc.holds),
         ) from None
 
+    if override and await _account_erased_at(control_db, subject_id) not in (None, now):
+        # The account was erased before this ran (the person's own deletion
+        # from another workspace landed since the route's read): nothing was
+        # proceeded past, so this is a plain completion.
+        override, note = None, None
+
     req_status = STATUS_NOOP if result.already_erased else STATUS_COMPLETED
 
     request_row = DataSubjectRequest(
         id=uuid.uuid4(),
         organization_id=org.id,
         request_type=REQUEST_ERASURE,
-        subject_type=body.subject_type,
+        subject_type=subject_type,
         subject_id=subject_id,
         status=req_status,
         requested_by=user.id,
         completed_at=now,
         record_counts=result.record_counts,
         fields_redacted=result.fields_redacted,
-        note=body.note,
+        note=note,
     )
     db.add(request_row)
     # An earlier request for this person that was waiting on open records is
@@ -585,7 +656,7 @@ async def erasure(
     # history does not go on showing it as waiting (decisions §765).
     deferred_closed = (
         await settle_deferred_erasures(db, organization_id=org.id, subject_id=subject_id, now=now)
-        if body.subject_type == SUBJECT_USER
+        if subject_type == SUBJECT_USER
         else 0
     )
 
@@ -603,7 +674,7 @@ async def erasure(
         entity_type="data_subject_request",
         entity_id=request_row.id,
         details={
-            "subject_type": body.subject_type,
+            "subject_type": subject_type,
             "subject_id": str(subject_id),
             "status": req_status,
             "fields_redacted": result.fields_redacted,
@@ -615,8 +686,30 @@ async def erasure(
             # which a workspace's trail is not told (decisions §732).
             "sessions_revoked": result.sessions_revoked,
             **({"deferred_requests_closed": deferred_closed} if deferred_closed else {}),
+            **({"override_of": override["request_id"]} if override else {}),
         },
     )
+    if override:
+        # The override's own row (decisions §859): which deferral it answered,
+        # why, what was still open when it proceeded (counts only) and which
+        # proof authorized it. The records counted keep the person's id.
+        await dispatch_audit(
+            db,
+            correlation_id=correlation_id,
+            organization_id=org.id,
+            actor_id=user.id,
+            action="privacy.erasure.override",
+            entity_type="data_subject_request",
+            entity_id=uuid.UUID(override["request_id"]),
+            details={
+                "subject_type": subject_type,
+                "subject_id": str(subject_id),
+                "erasure_request_id": str(request_row.id),
+                "reason": override["reason"],
+                "held_by": override["held_by"],
+                "step_up": override["step_up"],
+            },
+        )
     # A pending bank / tax-ID change the erasure closed gets the SAME audit
     # action an AP rejection writes (`api/vendors.reject_change_request`), on
     # the vendor's own trail, so a reader of that request's history sees it
@@ -657,7 +750,7 @@ async def erasure(
 
     return ErasureResponse(
         request_id=str(request_row.id),
-        subject_type=body.subject_type,
+        subject_type=subject_type,
         subject_id=str(subject_id),
         status=req_status,
         already_erased=result.already_erased,
@@ -671,6 +764,249 @@ async def erasure(
         # Always 0 (see `ErasureResponse.passkeys_deleted`).
         passkeys_deleted=0,
         sessions_revoked=result.sessions_revoked,
+        override_recorded=override is not None,
+    )
+
+
+async def _account_erased_at(control_db: AsyncSession, subject_id: uuid.UUID) -> datetime | None:
+    """When the account was erased, or None while it stands. A deferral can
+    outlive its account: the person deletes it from another workspace, whose
+    close of this row is best effort."""
+    return (
+        await control_db.execute(select(User.erased_at).where(User.id == subject_id))
+    ).scalar_one_or_none()
+
+
+async def _members_among(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_ids: set[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Which of these ids still hold a membership here, active or ended. One
+    that does not was deleted, removed or left: nothing holds its erasure any
+    more, and nothing of it has been carried out (decisions §876)."""
+    if not subject_ids:
+        return set()
+    return set(
+        (
+            await control_db.execute(
+                select(Membership.user_id).where(
+                    Membership.organization_id == organization_id,
+                    Membership.user_id.in_(subject_ids),
+                )
+            )
+        ).scalars()
+    )
+
+
+async def _lock_deferred_erasure(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    request_id: uuid.UUID,
+    *,
+    otherwise: dict,
+    lock: bool = True,
+) -> DataSubjectRequest:
+    """The deferred erasure of a member an admin acts on, locked until the
+    caller commits (``lock=False`` only reads it). 404 for a request this
+    workspace does not hold; 409 with ``otherwise`` for one that is not (or no
+    longer) a deferred erasure."""
+    stmt = select(DataSubjectRequest).where(
+        DataSubjectRequest.id == request_id,
+        DataSubjectRequest.organization_id == organization_id,
+    )
+    if lock:
+        # Fresh: the caller may have read it unlocked first.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
+    if (
+        row.request_type != REQUEST_ERASURE
+        or row.subject_type != SUBJECT_USER
+        or row.status != STATUS_DEFERRED
+    ):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=otherwise)
+    return row
+
+
+@router.post("/requests/{request_id}/extension", response_model=DataSubjectRequestSummary)
+async def extend_deferred_erasure(
+    request_id: uuid.UUID,
+    body: ErasureExtensionRequest,
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_tenant_db),
+    control_db: AsyncSession = Depends(get_control_db),
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+):
+    """Record that the workspace takes longer to answer a deferred erasure
+    (GDPR Art. 12(3), decisions §867).
+
+    Admin only, as the erasure and its override. No second factor, unlike the
+    override: this erases and discloses nothing, is bounded by the law's own
+    ceiling, and an admin without a factor must not miss the month for it.
+
+    ``due`` is after the date the answer is due now and at most three calendar
+    months after receipt (422 ``erasure_extension_date_out_of_range``). Refused
+    (409 ``erasure_extension_too_late``) once the first month is over: the
+    person has to be told of an extension, and why, within that month, so a
+    later one is not an extension the workspace can rely on. Refused too
+    (409 ``erasure_extension_at_limit``) once it is at the ceiling.
+
+    When the request is the person's own, they are emailed the new date and the
+    reason once the extension has committed (decisions §874). The send is
+    awaited, so the answer says whether the mail service took it
+    (``extension_emailed_at``); one that fails leaves the extension standing
+    and the field null, and the workspace tells them itself. A workspace's own
+    request emails nobody.
+
+    The audit row carries the dates and never the reason, which is written for
+    the person and may address them; the reason stays on the request.
+    """
+    not_deferred = erasure_extension_not_deferred_detail()
+    row = await _lock_deferred_erasure(db, org.id, request_id, otherwise=not_deferred)
+    erased = await _account_erased_at(control_db, row.subject_id) is not None
+    if carried_out_elsewhere(row, account_erased=erased):
+        # The person's own request, carried out from another workspace, this
+        # row not closed yet: there is no answer left to put off. This
+        # workspace's own request still has its records to erase (§869).
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=not_deferred)
+    # Read after the lock, so a request that waited past midnight, or behind
+    # another extension, is judged on what is true now.
+    now = datetime.now(UTC)
+    term = answer_term(row)
+    if refusal := erasure_extension_refusal(term, now.date()):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
+    if not term.due < body.due <= term.ceiling:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=erasure_extension_date_out_of_range_detail(after=term.due, latest=term.ceiling),
+        )
+    row.extended_due = body.due
+    row.extension_reason = body.reason
+    row.extended_at = now
+    row.extended_by = user.id
+    # The email is about the extension in force: this one is not told yet.
+    row.extension_emailed_at = None
+    theirs = asked_by_the_person(row)
+    members = await _members_among(control_db, org.id, {row.subject_id})
+    summary = DataSubjectRequestSummary.from_row(
+        row, account_erased=erased, member=row.subject_id in members
+    )
+    await dispatch_audit(
+        db,
+        correlation_id=uuid.uuid4(),
+        organization_id=org.id,
+        actor_id=user.id,
+        action="privacy.erasure.extended",
+        entity_type="data_subject_request",
+        entity_id=row.id,
+        details={
+            "subject_type": row.subject_type,
+            "subject_id": str(row.subject_id),
+            "previous_due": term.due.isoformat(),
+            "due": body.due.isoformat(),
+            "tell_by": term.tell_by.isoformat(),
+        },
+    )
+    await db.commit()
+    if theirs:
+        # Nothing is pending here; ending the read gives its connection back
+        # before the wait on the mail service.
+        await control_db.commit()
+        summary.extension_emailed_at = await email_erasure_extended(
+            organization_id=org.id, db_name=org.db_name, request_id=request_id, extended_at=now
+        )
+    return summary
+
+
+@router.post("/requests/{request_id}/override", response_model=ErasureResponse)
+async def override_deferred_erasure(
+    request_id: uuid.UUID,
+    body: ErasureOverrideRequest,
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_tenant_db),
+    control_db: AsyncSession = Depends(get_control_db),
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    host: Annotated[str | None, Header()] = None,
+):
+    """Proceed with an erasure deferred by open records (decisions §859).
+
+    Admin only, the same role as the erasure, and behind a second-factor
+    step-up (``erasure_override``): it does what the deferral held back. It
+    names the ``deferred`` request it answers and carries a reason. Refused
+    (409 ``erasure_override_blocked``, ``params.blockers``) while work still
+    waits on the person (an invoice assigned to them or awaiting their
+    seat, an approval step, an active workflow naming them) or a payment run
+    they created can still move money; a ``partial`` or ``failed`` run does
+    not refuse it. Every other open record keeps the person's id, as a
+    settled one does under the erasure, so each segregation set still holds
+    the id. The erasure then runs as ``POST /privacy/erasure`` does, closes
+    the deferral, and writes a ``privacy.erasure.override`` audit row with
+    the reason, the counts that were outstanding and the proof.
+
+    When the account is already erased (from another workspace, this row not
+    closed yet), or the person is no longer a member (deleted, removed or
+    left, decisions §876), there is nothing to proceed past: the erasure
+    completes as a plain one, closes the deferral, and no override is recorded.
+    """
+    not_deferred = coded_refusal(
+        ERASURE_OVERRIDE_NOT_DEFERRED, ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE
+    )
+    deferred = await _lock_deferred_erasure(
+        db, org.id, request_id, otherwise=not_deferred, lock=False
+    )
+    subject_id = deferred.subject_id
+    # The account before the request row, the order every erasure takes them in
+    # (decisions §872). The other way round, this and an erasure of the same
+    # person could each hold what the other waits for, in two databases, which
+    # neither would see. A second override waits here, then finds the deferral
+    # closed (`superseded`) and is refused: one deferral, one erasure.
+    # Before the step-up, so a double submit is told that, not that the code it
+    # shares with the first was wrong.
+    await control_db.execute(select(User.id).where(User.id == subject_id).with_for_update())
+    await _lock_deferred_erasure(db, org.id, request_id, otherwise=not_deferred)
+    step_up_proof = await require_sensitive_step_up(
+        user,
+        body.step_up,
+        db=control_db,
+        operation=STEP_UP_OPERATION_ERASURE_OVERRIDE,
+        host=host,
+    )
+    if await _account_erased_at(control_db, subject_id) is not None or not await _members_among(
+        control_db, org.id, {subject_id}
+    ):
+        return await _erase_and_record(
+            subject_type=SUBJECT_USER,
+            subject_id=subject_id,
+            note=None,
+            org=org,
+            db=db,
+            control_db=control_db,
+            user=user,
+            now=datetime.now(UTC),
+        )
+    holds, blockers = await override_blockers_holding(control_db, org.id, subject_id)
+    if blockers:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=erasure_override_blocked_detail(blockers),
+        )
+    return await _erase_and_record(
+        subject_type=SUBJECT_USER,
+        subject_id=subject_id,
+        # The override's reason is the new request's note, so the history
+        # shows why the workspace proceeded.
+        note=body.reason,
+        org=org,
+        db=db,
+        control_db=control_db,
+        user=user,
+        now=datetime.now(UTC),
+        override={
+            "request_id": str(request_id),
+            "reason": body.reason,
+            "held_by": holds,
+            "step_up": step_up_proof,
+        },
     )
 
 
@@ -678,6 +1014,7 @@ async def erasure(
 async def list_requests(
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
+    control_db: AsyncSession = Depends(get_control_db),
     user: User = Depends(require_roles(ROLE_ADMIN)),
 ):
     """The privacy officer's request history for this tenant (PII-free)."""
@@ -692,7 +1029,27 @@ async def list_requests(
         .scalars()
         .all()
     )
+    # An extension of a person's own request whose account is gone is refused,
+    # so it is not offered either (`carried_out_elsewhere`).
+    waiting = {r.subject_id for r in rows if r.status == STATUS_DEFERRED and r.subject_id}
+    erased = (
+        set(
+            (
+                await control_db.execute(
+                    select(User.id).where(User.id.in_(waiting), User.erased_at.is_not(None))
+                )
+            ).scalars()
+        )
+        if waiting
+        else set()
+    )
+    members = await _members_among(control_db, org.id, waiting)
     return DataSubjectRequestList(
         total=len(rows),
-        requests=[DataSubjectRequestSummary.from_row(r) for r in rows],
+        requests=[
+            DataSubjectRequestSummary.from_row(
+                r, account_erased=r.subject_id in erased, member=r.subject_id in members
+            )
+            for r in rows
+        ],
     )

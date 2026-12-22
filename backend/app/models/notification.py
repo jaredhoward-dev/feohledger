@@ -72,6 +72,11 @@ EVENT_PAYMENT_RUN_CFO_APPROVED = "payment_run_cfo_approved"
 # expected is noticed (decisions §679). entity_type "organization", entity_id
 # NULL.
 EVENT_PARTNER_LINKED = "partner_linked"
+# A person's own erasure request is deferred by this workspace's open records
+# — emitted by services.erasure_deferral_notices to this workspace's admins,
+# with the date an answer is due (decisions §866). entity_type
+# "privacy_request", entity_id the deferred request.
+EVENT_ERASURE_DEFERRED = "erasure_deferred"
 
 NOTIFICATION_EVENT_TYPES = (
     EVENT_INVOICE_ASSIGNED,
@@ -88,6 +93,7 @@ NOTIFICATION_EVENT_TYPES = (
     EVENT_PAYMENT_RUN_AWAITING_CFO,
     EVENT_PAYMENT_RUN_CFO_APPROVED,
     EVENT_PARTNER_LINKED,
+    EVENT_ERASURE_DEFERRED,
 )
 
 

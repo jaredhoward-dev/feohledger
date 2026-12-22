@@ -9,11 +9,15 @@
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import StepUpPrompt from '#lib/components/ui/StepUpPrompt.svelte';
+	import ErasureExtensionModal from '#lib/components/admin/ErasureExtensionModal.svelte';
+	import OverrideReasonModal from '#lib/components/admin/OverrideReasonModal.svelte';
 	import LinkedMessage from '#lib/components/ui/LinkedMessage.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import {
 		submitDsar,
 		submitErasure,
+		overrideDeferredErasure,
+		extendDeferredErasure,
 		listPrivacyRequests,
 		downloadDsarBundle
 	} from '#lib/api/privacy.ts';
@@ -24,6 +28,8 @@
 	import { PERM_VENDOR_BANK_CHANGE_APPROVE } from '#lib/types/admin.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
+	import { isAllowed, refusalText } from '#lib/api/actionVerdicts.ts';
+	import { overrideReasonReady } from '#lib/utils/overrideReason.ts';
 	import { openRecordLinks, openRecordParts } from '#lib/api/codedRefusals.ts';
 	import {
 		SUBJECT_TYPES,
@@ -32,11 +38,16 @@
 		DEFERRED_NEXT_KEYS,
 		deferredHolds,
 		openDeferrals,
+		extensionWindow,
+		extensionOffered,
+		askedByPerson,
+		answerDueKey,
+		extensionToldKey,
 		dsarCountLines,
 		subjectTypeLabelKey,
 		type SubjectType
 	} from '#lib/types/privacy.ts';
-	import type { DataSubjectRequestSummary, DSARResponse } from '#lib/types/privacy.ts';
+	import type { DataSubjectRequestSummary, DSARResponse, ErasureResponse } from '#lib/types/privacy.ts';
 
 	// RBAC: the backend gates every /api/privacy endpoint to admin only (the
 	// privacy-officer privilege) and 403s the rest.
@@ -225,6 +236,32 @@
 		}
 	}
 
+	/** Say what an erasure did, from the response's typed counts. */
+	function toastErased(res: ErasureResponse) {
+		// Summarised from the response's typed counts — never a server sentence.
+		if (res.already_erased) {
+			toast(m('admin.privacy.toast.alreadyErased'), 'info');
+		} else if (res.override_recorded) {
+			toast(m('admin.privacy.toast.overridden'), 'success');
+		} else {
+			toast(
+				m('admin.privacy.toast.erased', {
+					fields: res.fields_redacted,
+					documents: res.documents_deleted ?? 0
+				}),
+				'success'
+			);
+		}
+		// A storage object that could not be deleted leaves the erasure
+		// incomplete; say so rather than let the success toast stand alone.
+		// A deleted invoice's folder not emptied may hold the subject's
+		// document too (decisions §592).
+		const notDeleted = (res.documents_failed ?? 0) + (res.orphaned_objects_failed ?? 0);
+		if (notDeleted > 0) {
+			toast(m('admin.privacy.toast.erasureIncomplete', { failed: notDeleted }), 'error');
+		}
+	}
+
 	async function handleErasureConfirm() {
 		if (!erasureAcknowledged) return;
 		if (!erasureArmed) {
@@ -240,26 +277,7 @@
 				note: erasureNote.trim() || undefined
 			});
 			erasing = false;
-			// Summarised from the response's typed counts — never a server sentence.
-			if (res.already_erased) {
-				toast(m('admin.privacy.toast.alreadyErased'), 'info');
-			} else {
-				toast(
-					m('admin.privacy.toast.erased', {
-						fields: res.fields_redacted,
-						documents: res.documents_deleted ?? 0
-					}),
-					'success'
-				);
-			}
-			// A storage object that could not be deleted leaves the erasure
-			// incomplete; say so rather than let the success toast stand alone.
-			// A deleted invoice's folder not emptied may hold the subject's
-			// document too (decisions §592).
-			const notDeleted = (res.documents_failed ?? 0) + (res.orphaned_objects_failed ?? 0);
-			if (notDeleted > 0) {
-				toast(m('admin.privacy.toast.erasureIncomplete', { failed: notDeleted }), 'error');
-			}
+			toastErased(res);
 			identifier = '';
 			formBeforeRetry = null;
 			await loadRequests();
@@ -286,6 +304,121 @@
 		const holds = deferredHolds(r);
 		const what = openRecordParts(r.record_counts?.held_by, m);
 		return holds.map((h, i) => ({ what: what[i], next: m(DEFERRED_NEXT_KEYS[h.kind]) }));
+	}
+
+	// ── Override a deferral (decisions §859) ───────────────
+	// The admin proceeds despite the open records, with a reason and a second
+	// factor. The server refuses work still waiting on the person and a run
+	// that can still move money (`erasure_override_blocked`); the other open
+	// records keep the person's id, as settled ones do.
+	let overriding = $state<DataSubjectRequestSummary | null>(null);
+	let overrideReason = $state('');
+	let overrideSubmitting = $state(false);
+	let overrideStepUpOpen = $state(false);
+	let overrideStepUpError = $state<string | null>(null);
+	const overrideReasonOk = $derived(overrideReasonReady(overrideReason));
+
+	function openOverride(r: DataSubjectRequestSummary) {
+		overriding = r;
+		overrideReason = '';
+		overrideStepUpError = null;
+	}
+
+	async function handleOverride(stepUp?: StepUpProof) {
+		const r = overriding;
+		if (!r || !overrideReasonOk) return;
+		overrideSubmitting = true;
+		try {
+			const res = await overrideDeferredErasure(r.id, {
+				reason: overrideReason.trim(),
+				...(stepUp ? { step_up: stepUp } : {})
+			});
+			overrideStepUpOpen = false;
+			overriding = null;
+			toastErased(res);
+			await loadRequests();
+		} catch (e) {
+			const code = refusalCode(e);
+			if (code === 'sensitive_step_up_required') {
+				overrideStepUpError = null;
+				overrideStepUpOpen = true;
+			} else if (code === 'sensitive_step_up_failed' && overrideStepUpOpen) {
+				overrideStepUpError = authErrorMessage(e, m, 'stepUpPrompt.failed');
+			} else {
+				overrideStepUpOpen = false;
+				toast(privacyError(e, m('admin.privacy.error.erase')), 'error');
+			}
+		} finally {
+			overrideSubmitting = false;
+		}
+	}
+
+	// ── Extend the time to answer (decisions §867) ───────────────
+	// Per request, not per person: the workspace's own erasure and the
+	// person's are two requests with a due date each. The server says whether
+	// one can still be extended (`extension_refusal`, `extendable_until`).
+	let extending = $state<DataSubjectRequestSummary | null>(null);
+	let extensionReason = $state('');
+	let extensionDue = $state('');
+	let extensionSubmitting = $state(false);
+
+	/** Which request, for a control's accessible name: the subject's id is on
+	 *  both, so it also says who asked and when. */
+	function requestName(r: DataSubjectRequestSummary): string {
+		return m(
+			askedByPerson(r)
+				? 'admin.privacy.deferred.nameOwn'
+				: 'admin.privacy.deferred.nameWorkspace',
+			{ id: r.subject_id ?? '', date: formatDate(r.created_at) }
+		);
+	}
+
+	function openExtension(r: DataSubjectRequestSummary) {
+		extending = r;
+		extensionReason = '';
+		extensionDue = '';
+	}
+
+	async function handleExtend() {
+		const r = extending;
+		if (!r) return;
+		extensionSubmitting = true;
+		try {
+			const saved = await extendDeferredErasure(r.id, {
+				reason: extensionReason.trim(),
+				due: extensionDue
+			});
+			extending = null;
+			const date = formatDate(saved.answer_due);
+			// The extension stands either way; the email to the person may not
+			// have gone out, and then the admin has to tell them (§874).
+			if (!askedByPerson(saved)) {
+				toast(m('admin.privacy.toast.extendedWorkspace', { date }), 'success');
+			} else if (saved.extension_emailed_at) {
+				toast(m('admin.privacy.toast.extended', { date }), 'success');
+			} else {
+				const tellBy = formatDate(saved.extension_tell_by);
+				toast(m('admin.privacy.toast.extendedNotEmailed', { date, tellBy }), 'error');
+			}
+			await loadRequests();
+		} catch (e) {
+			toast(privacyError(e, m('admin.privacy.error.extend')), 'error');
+			const code = refusalCode(e);
+			if (code?.startsWith('erasure_extension_')) {
+				// The request moved on (answered, extended by someone else, or
+				// the month ended): show it as it is now. A date someone else's
+				// extension overtook can be chosen again with the reason kept,
+				// while there is a date left to choose.
+				if (code !== 'erasure_extension_date_out_of_range') extending = null;
+				await loadRequests();
+				if (extending && !error) {
+					const now = requests.find((row) => row.id === r.id);
+					extending = now && extensionWindow(now) ? now : null;
+				}
+			}
+		} finally {
+			extensionSubmitting = false;
+		}
 	}
 
 	/** Ask again: the same confirm-then-act erasure, addressed by account id. */
@@ -448,10 +581,62 @@
 							{:else if r.status === 'superseded'}
 								<Badge tone="muted">{m('admin.privacy.status.superseded')}</Badge>
 							{:else if r.status === 'deferred'}
-								<Badge tone="warning">{m('admin.privacy.status.deferred')}</Badge>
+								<Badge tone="warning">
+									{r.subject_removed
+										? m('admin.privacy.status.removed')
+										: m('admin.privacy.status.deferred')}
+								</Badge>
+								{#if r.answer_due}
+									{@const toldKey = extensionToldKey(r)}
+									<!-- On every waiting request, the older ones included: each
+									     has a due date of its own. -->
+									<div class="deferred" data-testid="erasure-answer">
+										<p data-testid="erasure-asked-by">
+											<strong>
+												{askedByPerson(r)
+													? m('admin.privacy.deferred.askedOwn')
+													: m('admin.privacy.deferred.askedWorkspace')}
+											</strong>
+										</p>
+										<p data-testid="erasure-deferred-due">
+											{m(answerDueKey(r), {
+												date: formatDate(r.answer_due),
+												when: formatDate(r.extended_at)
+											})}
+										</p>
+										{#if r.extension_reason}
+											<p>{m('admin.privacy.deferred.extensionReason', { reason: r.extension_reason })}</p>
+										{/if}
+										{#if toldKey}
+											<p data-testid="erasure-told">
+												{m(toldKey, {
+													date: formatDate(r.extension_emailed_at ?? r.extension_tell_by)
+												})}
+											</p>
+										{/if}
+										{#if extensionOffered(r.extension_refusal)}
+											<RowAction
+												disabled={!isAllowed(r.extension_refusal)}
+												reason={r.extension_refusal ? refusalText(r.extension_refusal, m) : undefined}
+												ariaLabel={m('common.rowActionAria', {
+													action: m('admin.privacy.extension.action'),
+													name: requestName(r)
+												})}
+												onclick={() => openExtension(r)}
+											>
+												{m('admin.privacy.extension.action')}
+											</RowAction>
+										{/if}
+									</div>
+								{/if}
 								{#if openDeferred.has(r.id)}
 									{@const lines = deferredLines(r)}
 									<div class="deferred" data-testid="erasure-deferred">
+										<!-- Deleted, removed or left (decisions §876): nothing holds
+										     the request, and nothing of it is done. -->
+										{#if r.subject_removed}
+											<p data-testid="erasure-subject-removed">{m('admin.privacy.deferred.removed')}</p>
+										{/if}
 										<!-- A row with no counts this build can state (an older
 										     record, a kind it predates) gets the retry alone. -->
 										{#if lines.length > 0}
@@ -475,6 +660,18 @@
 										>
 											{m('common.tryAgain')}
 										</RowAction>
+										{#if !r.subject_removed}
+											<RowAction
+												variant="danger"
+												ariaLabel={m('common.rowActionAria', {
+													action: m('admin.privacy.override.action'),
+													name: r.subject_id ?? ''
+												})}
+												onclick={() => openOverride(r)}
+											>
+												{m('admin.privacy.override.action')}
+											</RowAction>
+										{/if}
 									</div>
 								{/if}
 							{:else}
@@ -597,6 +794,47 @@
 	}}
 />
 
+<!-- Extend the time to answer a deferred erasure (decisions §867) -->
+<ErasureExtensionModal
+	open={extending !== null}
+	window={extending ? extensionWindow(extending) : null}
+	ownRequest={extending !== null && askedByPerson(extending)}
+	subjectName={extending ? requestName(extending) : ''}
+	busy={extensionSubmitting}
+	bind:reason={extensionReason}
+	bind:due={extensionDue}
+	onconfirm={handleExtend}
+	onclose={() => (extending = null)}
+/>
+
+<!-- Override a deferred erasure (decisions §859) -->
+<OverrideReasonModal
+	open={overriding !== null && !overrideStepUpOpen}
+	title={m('admin.privacy.override.title')}
+	body={m('admin.privacy.override.body')}
+	reasonLabel={m('admin.privacy.override.reason')}
+	confirmLabel={m('admin.privacy.override.confirm')}
+	subjectName={overriding?.subject_id ?? ''}
+	busy={overrideSubmitting}
+	bind:reason={overrideReason}
+	reasonTestId="erasure-override-reason"
+	onconfirm={() => handleOverride()}
+	onclose={() => (overriding = null)}
+/>
+
+<StepUpPrompt
+	open={overrideStepUpOpen}
+	operation="erasure_override"
+	hint={m('admin.privacy.override.stepUpHint')}
+	busy={overrideSubmitting}
+	error={overrideStepUpError}
+	onproof={(proof) => handleOverride(proof)}
+	oncancel={() => {
+		overrideStepUpOpen = false;
+		overrideStepUpError = null;
+	}}
+/>
+
 <!-- Erasure confirm-then-act (irreversible) -->
 <Modal
 	open={erasing}
@@ -609,6 +847,10 @@
 		<strong>{m('admin.privacy.erase.warningLead')}</strong>
 		{m('admin.privacy.erase.warningBody')}
 	</div>
+	{#if subjectType === 'user'}
+		<!-- Work other people put on them (decisions §868). -->
+		<p class="modal-hint" data-testid="erase-handover">{m('admin.privacy.erase.handover')}</p>
+	{/if}
 	<dl class="erase-meta">
 		<div>
 			<dt>{m('admin.privacy.field.subjectType')}</dt>

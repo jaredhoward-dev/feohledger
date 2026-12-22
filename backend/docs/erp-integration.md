@@ -1414,6 +1414,58 @@ POST /subscriptions
   salesInvoice field), so the idempotency key is BC's own duplicate key: the
   vendor (`vendorId`) and the Vendor Invoice No. (`vendorInvoiceNumber`) — see
   [Business Central: chart, POs and void](#business-central-chart-pos-and-void)
+- **Amounts are held to the company's own rounding precision** (decisions
+  §851). BC rounds a purchase line to the Amount Rounding Precision the
+  company set for the currency, which may be coarser than the ISO exponent (a
+  KWD left at 0.01). Before creating the draft, a push with any amount finer
+  than the cent (only a three-decimal currency gets that far) reads
+  `GET companies({id})/currencies?$filter=code eq '<ISO>'`
+  (API v2.0 `currency.amountRoundingPrecision`,
+  <https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_currency>),
+  once per push, and refuses `line_amount_precision` (`not_posted`) when the
+  approved amount or a gross line is not a multiple of it; a net line off it
+  drops the net reprice with the same code. A listed row with no usable value
+  (or several rows) is held to the cent. A failed read fails the push
+  retryably, with no draft made.
+  A currency BC does not list gets no further check beyond the ISO exponent.
+  That is usually the company's local currency, whose precision lives on the
+  General Ledger Setup, which API v2.0 does not expose. Neither does a bill on
+  the cent, where only a precision coarser than the cent (1, 5) could round
+  it. In both cases a rounded draft no longer totals the approved amount, so
+  the draft's total check refuses it `posted_total_mismatch` and deletes the
+  draft.
+- **Each line of our own draft is checked before it is posted** (decisions
+  §854). The total check sees the sum only, so two lines BC rounded in
+  opposite directions (1.004 + 1.006 booked as 1.00 + 1.01) would reach the
+  approved total with each line's coding off. A draft this push made, or an
+  earlier attempt's draft recognised as ours on a retry, is compared with the
+  line set it was sent with (gross, or net after a reprice) after the total
+  check passes and before `Microsoft.NAV.post`: one line against the draft's
+  `totalAmountExcludingTax` (`totalAmountIncludingTax` when `pricesIncludeTax`)
+  with no extra call; several lines, or one with no such total stated, by
+  `GET purchaseInvoices({id})/purchaseInvoiceLines`, each row's `netAmount`
+  (`netAmountIncludingTax` when prices include tax) paired with its line and
+  compared in exact Decimal. `netAmount`, not `amountExcludingTax`: Microsoft's
+  own GET example shows `amountExcludingTax: 0` on a line whose `netAmount`
+  is quantity x unit cost
+  (<https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/api/dynamics_purchaseinvoiceline_get>).
+  Any difference, or a row with no amount, deletes the draft and refuses
+  `line_amount_precision`, `not_posted` once the If-Match DELETE is confirmed
+  (a failed DELETE says the draft is still in BC). A failed lines read is
+  retryable, names the draft and keeps it for the retry to recognise and
+  check again. A draft the lookup found and cannot prove ours (§391) is
+  checked on its total and currency only: its lines may be a person's.
+  Whatever the code (`posted_total_mismatch`, `pay_to_vendor_differs`, a
+  coded post refusal, `line_amount_precision`), a refusal that deleted our
+  draft with a confirmed If-Match DELETE is `not_posted`: BC refuses to delete
+  a posted invoice or one changed since our read, so nothing of ours stands.
+  The refusal names every draft of ours the attempt confirmed deleted
+  (`deleted_document_ids`, never `erp_document_id`): a repriced push names the
+  gross draft beside the net one, and a reprice refused before its net draft
+  is made is `not_posted` too. When one of them is the earlier attempt's
+  draft the push recorded as its own orphan, `_call_erp` drops the orphan
+  keys and the unknown outcome, so `possibly_posted` is false and the
+  approval can be recalled to fix the figures.
 
 ---
 
@@ -1874,7 +1926,9 @@ vendor whose number happened to equal it.
 with one SuiteQL query (`POST …/services/rest/query/v1/suiteql`,
 `Prefer: transient`, `SELECT id, acctnumber, fullname, accttype, isinactive FROM
 account`), paged by `offset` / `hasMore` up to `SYNC_LISTING_MAX_ROWS`
-(10,000); a failed page or a longer chart raises `ErpListingIncomplete` (§ GL
+(10,000) in the one-shot `list_gl_accounts`, and by id with no row bound in the
+streamed `list_gl_account_page` the chart sync walks (decisions §860); a failed
+page, or a longer chart in the one-shot read, raises `ErpListingIncomplete` (§ GL
 accounts and vendors are linked by the ERP's unique key → Only a whole listing
 is evidence). Inactive accounts are emitted with `active=False`, and a code
 longer than the code column (`GL_CODE_MAX_LENGTH`, 100 since migration 0114) is
@@ -2250,6 +2304,60 @@ again. Tests: `tests/test_erp_export_blocking_exceptions.py` (each door ×
 blank / whitespace / malformed, a normalisable code still books, `_call_erp`,
 the payload).
 
+### An amount finer than the ERP stores refuses the push
+
+Every adapter states `bill_amount_places` (`ErpAdapter`): the most decimal
+places its bill API stores on a line amount and a total, from the vendor's own
+API reference, or `None` when that reference shows it keeps the currency's own
+places (decisions §837, §844). Each `post_invoice` calls
+`amount_precision_refusal` (`erp_adapters/amount_precision.py`) before its
+first network call: if the header amount, subtotal, tax, discount, shipping,
+any line's total or tax, or any allocated bill line's gross, tax or net is
+finer than those places, the push is refused `line_amount_precision`
+(`not_posted`), never rounded. A line's unit price is not checked; the line
+amount it yields is.
+
+| Adapter | Places | Basis (cited beside the attribute) |
+|---|---|---|
+| Business Central | the currency's, then the company's | `_bc_invoice_lines` refuses a line past the ISO exponent; before the draft, a bill with an amount finer than the cent is held to the company's own Amount Rounding Precision for a currency BC lists; an unlisted one (usually the local currency) and a coarser precision are caught by the draft's total check and, before the post, by a check of each line of our own draft (§ 1 below, decisions §851, §854) |
+| NetSuite | 2 | currency precision is 0 or 2 only |
+| Sage Intacct | 2 | `txnAmount` is `decimal-precision-2`; the XML API rounds past 2 |
+| QuickBooks Online, Xero, Sage Accounting, Sage Accounting (ZA), SYSPRO, Merge.dev, Blackbaud FE NXT | 2 | reference silent on a third place: fail closed |
+| mock | the currency's | books what it is sent |
+
+The limit is the currency's own places narrowed by the adapter's (`min`), so
+the refusal meets two cases: a three-decimal currency (KWD, BHD, OMR, JOD,
+TND, ...) with a non-zero third place, where 115.000 KWD posts and 115.005 KWD
+is refused everywhere but Business Central; and a zero-decimal currency
+entered with cents, which §823 admits, where 115.50 JPY is refused by every
+adapter rather than rounded to 116 inside the ERP. Widening an adapter to 3 needs its vendor's reference to
+say so, cited beside the attribute; `tests/test_erp_amount_precision.py` pins
+each value.
+
+**The write-backs run the same check (decisions §848).** Every adapter method
+that sends money after the bill, `post_payment` (QuickBooks Online, Xero,
+NetSuite) and `post_discount_credit` (QuickBooks Online, Xero), calls
+`writeback_precision_refusal` on its amount, on the same places, **after its
+lookup for our own earlier write and before anything is created**. The order
+matters: the write-back is idempotent on the payment id, and a write left
+unconfirmed (perhaps before this check existed, booked by the ERP at the cent)
+is resumed by asking the adapter again. That resume must find our payment and
+answer "already in the ERP"; a refusal there would drop the write's record
+while the ERP holds the payment, and a later pass could pay the bill twice. A
+fresh fils payment (115.005 KWD) or a JPY amount with cents is refused
+`line_amount_precision` (`not_posted`): the write-back records
+`payment.erp_post_failed` (or `payment.erp_discount_credit_failed`, with the
+bill's open balance flagged for the bookkeeper) and an `erp_reconciliation`
+exception and drops its reservation, so the sweep has nothing to resend. A
+discount credit of ours already in the ERP (found by its marker, or recorded
+as `credit_id`) is applied as it stands, not refused. Business Central, Sage,
+SYSPRO, Merge.dev and Blackbaud take no write-back.
+`test_every_registered_adapter_write_back_is_pinned_here` fails on any
+registered adapter that overrides a write-back without being listed, and
+`test_each_write_back_checks_after_its_own_lookup_and_before_any_create` holds
+each listed one to that order; each adapter's own test module drives both the
+resumed and the fresh case against its fake ERP.
+
 ## GL accounts and vendors are linked by the ERP's unique key
 
 A bill posts on `gl_accounts.erp_account_id` (§ above), so which ERP account a
@@ -2348,6 +2456,50 @@ out; its chart (`Accounts`) is unpaged in Xero and keeps the default single
 page. A page that cannot be read, or a cursor the adapter never issued, raises
 `ErpListingIncomplete` `fetch_failed` — never an empty last page. A QuickBooks listing that
 fits on one page makes no look-up at all: that page already holds every record.
+QuickBooks' vendor look-up ignores case and runs of blanks, as the vendor sync
+compares names (decisions §860): one `DisplayName LIKE 'Acme%Co'` per name
+(Intuit's query language has no `OR`), keeping only the active vendors whose
+name is the same once case and blanks are ignored, so an active "ACME  co" on
+another page keeps an inactive "Acme Co (deleted)" suffixed. A look-up that
+answers a full page of matches fails the page. The chart look-up stays the exact
+`FullyQualifiedName IN (…)`: account codes compare exactly.
+
+**NetSuite pages both listings by id** (decisions §860). `list_vendor_page` /
+`list_gl_account_page` read 1,000 rows a call through SuiteQL (Oracle's
+"Collection Paging": 1,000 a page at most), the first page `… ORDER BY id`, each
+later one `… WHERE id > <last id read> ORDER BY id`, always at `offset=0`; the
+cursor is that last id, and a page with `hasMore: false` ends the walk. Not
+`offset` paging: SuiteQL stops at 100,000 results that way, and a row deleted
+between two requests would shift the next page and skip a live row, which the
+syncs would read as absent. A page with `hasMore` and no row, a row whose id is
+not past the cursor, a cursor that is not an integer, a non-200 or an
+unparseable body raises `fetch_failed` before or instead of a page. The one-shot
+`list_vendors` / `list_gl_accounts` (and the PO listing) keep their bounded
+`offset` walk. fake-erp answers the id filter and refuses a `limit` over 1,000
+or an `offset` not divisible by it, as NetSuite does.
+
+**Business Central pages both listings by `@odata.nextLink`** (decisions
+§865). `list_vendor_page` / `list_gl_account_page` read one server-driven page
+a call, asking for `Prefer: odata.maxpagesize=1000`; the cursor is BC's own
+`@odata.nextLink` (resolved against the page read, since OData allows a
+relative link), and a page without one ends the walk. Microsoft's
+"Server-Driven Paging in OData Web Services" page sets the figures: at most
+20,000 entities a page online, lowered per request with
+`odata.maxpagesize`, and server-driven paging rather than `$top` / `$skip`
+(<https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/webservices/server-driven-paging-in-odata-web-services>).
+**A nextLink is followed only on the configured API origin** (scheme, host and
+port of the URL the listing started from; no credentials in the link): the
+bearer token for the customer's whole BC tenant rides on every request, so a
+link to any other host fails the page as `fetch_failed` before a request goes
+to it. A cursor handed back to the page method is held to the same origin
+before a token is minted. A page whose nextLink names itself, a page with a
+nextLink and no row, a body with no `value` list, a non-200 or an unparseable
+body is `fetch_failed` too, never an empty last page; a link that cycles back
+to an earlier page is the walk's repeated-cursor refusal. The one-shot
+`list_vendors` / `list_gl_accounts` and the PO listing read through the same
+page reader, so they hold links to the same origin. fake-erp caps its BC pages
+at two rows (`D365_SERVER_MAX_PAGE_SIZE`, BC's 20,000 scaled down), so every
+BC listing an e2e or adapter test reads there spans several pages.
 
 **The chart sync walks the same way** (decisions §615). `POST
 /api/gl-accounts/sync-erp` reads `adapter.list_gl_account_page` through the
@@ -2363,9 +2515,9 @@ or 4, link by code, create or candidate refresh runs on a page: each counts or
 reads absence across the whole chart. An id two rows hold, or one listed with
 two codes on the page, waits for the whole run. The browser's
 `erp_listing_incomplete` sentence says what a partial walk updated when
-`params.pages_applied` is set. Still open: adapters other than QuickBooks and
-Xero do not override the page methods, and a walk resumes only by re-running
-it (`docs/followups.md`).
+`params.pages_applied` is set. Still open: adapters other than QuickBooks,
+Xero, NetSuite, Business Central, Sage Intacct and Merge.dev do not override the
+page methods, and a walk resumes only by re-running it (`docs/followups.md`).
 
 **A sync with no realm never touches another company's rows.** `mock`, and an
 OAuth ERP with no consent, have no realm for links (the mock's BILLS do —
@@ -2485,7 +2637,9 @@ Expenses" after the account turned out to be top-level. Without
 `reports_parent`, an absent parent leaves ours alone. Merge.dev's
 `parent_account` is the parent's Merge id (a uuid), so it is passed as
 `parent_erp_account_id` and resolved to the parent's code within the pull — never
-stored as a code. Merge does not set `reports_parent`: a null `parent_account`
+stored as a code. A streamed page cannot name a parent on another page, so the
+sync fills those in from the whole walk (`gl_account_sync.with_parent_codes`,
+decisions §871). Merge does not set `reports_parent`: a null `parent_account`
 can mean "not reported" on the ERP behind it.
 
 A code longer than `GL_CODE_MAX_LENGTH` is refused by the sync
@@ -2658,8 +2812,9 @@ still linked in that company. Detail: [vendor-management.md](vendor-management.m
 
 **Merge.dev suppliers are Contacts.** Merge's Accounting API has no `/vendors`
 path and no Vendor model; the adapter lists `GET /contacts`
-with `expand=addresses,phone_numbers`, following `next` cursors, and any failed
-page raises `ErpListingIncomplete` (the sync answers 502 and changes nothing).
+with `expand=addresses,phone_numbers`, following `next` cursors
+(§ Merge.dev: idempotency, refusals, region and webhook → Listings), and any
+failed page raises `ErpListingIncomplete` (the sync answers 502).
 It maps `name`, `email_address`, `tax_number`, the first `phone_numbers[].number`
 and the first address's `street_1` / `street_2` / `city` / `state` / `zip_code` /
 `country`. A Contact carries **no payment term**, so `payment_terms` is always
@@ -3660,6 +3815,29 @@ write-error guides (read 2026-11-13). Reasoning: `docs/decisions.md` §399.
 - **Connection test.** `GET /account-details` must answer 200 **and** a linked
   account `status` other than `INCOMPLETE` / `RELINK_NEEDED`: Merge answers 200
   for a link that can no longer write.
+- **Listings** (decisions §871). `list_vendor_page` / `list_gl_account_page`
+  read one 100-row page a call (Merge's `page_size` maximum) for the streamed
+  chart and vendor syncs; the cursor is Merge's opaque `next`, and a null `next`
+  ends the walk. So a company past `SYNC_LISTING_MAX_ROWS` syncs, up to
+  `SYNC_STREAM_MAX_PAGES` pages (100,000 records). The cursor is only ever a
+  query parameter on the configured regional base, never a URL to follow. The
+  one-shot listings (chart, vendors, POs, and the invoice and payment change
+  feed) keep their bound and read through the same page reader, which raises
+  `ErpListingIncomplete` `fetch_failed`, never an empty last page, for a non-200,
+  a network error, an unparseable body, a body with no `results` list, a row
+  that is not an object, a `next` that is not a printable string of at most
+  2,048 characters or is the cursor just sent, and an empty page that names a
+  next one. A page of customers only has no vendor and still carries the walk on.
+  Merge allows 100 requests a minute per linked account on Launch, 400 on
+  Professional and 600 on Enterprise; a walk that runs over is answered 429 and
+  fails as above, with the pages already applied kept. Merge does not document
+  the row order, a cursor's lifetime or a `Retry-After`. It leaves records
+  deleted in the ERP out unless `include_deleted_data` is asked, which the chart
+  and vendor listings do not. Sources, read 2026-12-22:
+  [Pagination](https://docs.merge.dev/basics/pagination/),
+  [Rate limits](https://docs.merge.dev/basics/rate-limits/),
+  [OpenAPI](https://docs.merge.dev/openapi/accounting.json),
+  [Deleted data](https://help.merge.dev/en/articles/5392795-deleted-data-detection).
 - **Region.** A linked account lives on one Merge stack and its token is
   refused by the others. `settings.erp.region` (`US`, the default and what a
   block without it means, `EU` or `APAC`) picks `api.merge.dev`,
@@ -3815,7 +3993,7 @@ documented answer; a refused mint, a refusal or an outage is `failed`.
 | `post_invoice` | refuse without `vendor_erp_id` (`vendor_not_linked`), either date (`missing_dates`) or a linked GL account (`account_not_linked`) → `services/core/query` on `accounts-payable/bill` filtered `referenceNumber = correlation_id` → `POST objects/accounts-payable/bill` with `state: "posted"` → `GET` the bill back. Success only when it reads posted at exactly `payload.amount`; a draft / submitted / analyzing bill → `bill_left_unposted` (left in Intacct); a reversed / declined one → `existing_invoice_not_open`; another total → `posted_total_mismatch` (a bill just created is removed; a found one is left in Intacct). A retry that finds our bill applies the same read-back |
 | `get_invoice_status` | `GET objects/accounts-payable/bill/{key}`, `state` only — never `totalTxnAmountDue = 0` (decisions §303); `analyzing` → draft, `noValue` → `settled_no_payment` |
 | `void_invoice` | deletes a draft / posted-unpaid bill; when a reversal-enabled company refuses the delete of a `posted` bill, reverses it (`POST workflows/accounts-payable/bill/reverse`, dated after its posting date). A bill that is paid, partially paid, selected for payment or reversed returns `False` (Intacct needs its payment voided first — an accountant's call) |
-| `list_vendors` / `list_gl_accounts` / `list_pos` | `services/core/query` on `accounts-payable/vendor`, `general-ledger/account`, `purchasing/document::<po_document_type>`, 100 rows a page, every query `orderBy: [{"key": "asc"}]`; vendors, accounts and POs up to `SYNC_LISTING_MAX_ROWS` (else `ErpListingIncomplete`, a transport error, an unreadable page or a refused token included); vendors and accounts carry `active=False` for an `inactive` account or an `inactive` / `activeNonPosting` / approval-pending (`state` `s` / `r`) vendor; a PO's total is `totalInTxnCurrency` and its currency the top-level `txnCurrency` (one with no total is skipped `unpriceable`, never synced at 0), and its vendor is linked by `vendor.id` (the vendor ID `list_vendors` stamps) before `vendor.name`. PO `state` closed / converted → closed, canceled / declined → cancelled, draft / submitted / partially approved / analyzing → unissued (decisions §394), else open |
+| `list_vendors` / `list_gl_accounts` / `list_pos` | `services/core/query` on `accounts-payable/vendor`, `general-ledger/account`, `purchasing/document::<po_document_type>`, 100 rows a page, every query `orderBy: [{"key": "asc"}]`; vendors, accounts and POs up to `SYNC_LISTING_MAX_ROWS` (else `ErpListingIncomplete`, a transport error, an unreadable page or a refused token included); past that bound the syncs page by record key instead (below); vendors and accounts carry `active=False` for an `inactive` account or an `inactive` / `activeNonPosting` / approval-pending (`state` `s` / `r`) vendor; a PO's total is `totalInTxnCurrency` and its currency the top-level `txnCurrency` (one with no total is skipped `unpriceable`, never synced at 0), and its vendor is linked by `vendor.id` (the vendor ID `list_vendors` stamps) before `vendor.name`. PO `state` closed / converted → closed, canceled / declined → cancelled, draft / submitted / partially approved / analyzing → unissued (decisions §394), else open |
 | `test_connection` | token + a one-row vendor query |
 
 Request rules worth knowing:
@@ -3848,6 +4026,35 @@ Request rules worth knowing:
   statement, so balance-sheet credit accounts (liability or equity) stay
   unclassified rather than guessed.
 
+- **Past 10,000 rows, the chart and vendor syncs page by record key** (decisions
+  §870). When the first page's `totalCount` is within `SYNC_LISTING_MAX_ROWS`,
+  `list_vendor_page` / `list_gl_account_page` serve the one-shot listing as one
+  final page, as before §870, so a company that already synced does not depend
+  on the unconfirmed comparison below. Past it they read 1,000 rows a call: the first
+  page ordered by `key`, each later one with `{"$gt": {"key": "<last key read>"}}`
+  added, always at `start: 1`. Not `start` paging: a row deleted between two
+  requests would shift the next page and skip a live row, which the syncs would
+  read as absent. The [query service reference](https://developer.sage.com/intacct/apis/intacct/1/intacct-openapi/groups/common-resources/tags/common_resources_query/paths/post-services-query.md)
+  gives `size` as 4,000 at most and lists `$gt`, but not whether `key` (a digit
+  string) compares as a number or as text, so a walk
+  by key proves it each time. Its keys must rise as numbers past the cursor, and
+  `totalCount` past the cursor must not be lower than the rows the page before
+  left unread; a row the filter left out breaks one or the other. The cursor is
+  `<last key>:<rows unread>`, checked before any request. `fetch_failed`, never
+  an empty last page: either of those checks, a non-200, a body without an
+  `ia::result` list or a whole-number `totalCount`, a row with no key, or a
+  `next` that disagrees with the count. A vendor or account deleted before the
+  walk reaches it also lowers the count, so that sync answers 502 and the next
+  one reads it.
+- **The one-shot listings and the PO listing prove they read everything**
+  (decisions §870). They keep their bounded `start` walk, where a row deleted
+  between two requests shifts the next page past a live one. So every page must
+  carry an `ia::result` list of objects and a whole-number `totalCount` that
+  never falls, and the walk must end with as many rows as the last count and no
+  `key` twice, else `fetch_failed`. A row deleted mid-walk therefore answers
+  502, and the next sync is whole; one created mid-walk is read. A deletion that
+  at least as many creations hide between two requests still passes. A row with no `key` counts
+  but cannot be checked for a repeat.
 - **The entity is the realm.** An entity holds vendors and accounts the top
   level and its siblings do not, so a link (and a pushed bill's
   `state_data.erp_realm`) made under one `location_id` counts only under that
@@ -3857,7 +4064,8 @@ Request rules worth knowing:
   and bills of a connection that already had a location with its location at
   migration time: nothing recorded an earlier one.
 
-Tests: `backend/tests/test_erp_sage_intacct_adapter.py`. fake-erp surface:
+Tests: `backend/tests/test_erp_sage_intacct_adapter.py`,
+`backend/tests/test_erp_intacct_paging.py`. fake-erp surface:
 `/intacct/ia/api/v1` (`FEOH_ERP_INTACCT_API_BASE`).
 
 ## SYSPRO direct adapter (`syspro`)
@@ -4455,9 +4663,10 @@ made while posting a bill stop at 10 pages.
   `company_subscription_inactive`, `bill_refused`, plus the shared line codes
   `line_amount_missing` / `amount_mismatch` / `tax_not_itemised` from
   `bill_lines`.
-- **Amounts go on the cent, or not at all (decisions §837).** The inclusive
+- **Amounts go on the cent, or not at all (decisions §837, §844).** The inclusive
   VAT split and the VAT tolerance are stated in cents, and nothing establishes
-  that Sage stores a third decimal place. An invoice whose amount, tax or any
+  that Sage stores a third decimal place (`bill_amount_places = 2`, the shared
+  check of [An amount finer than the ERP stores refuses the push](#an-amount-finer-than-the-erp-stores-refuses-the-push)). An invoice whose amount, tax or any
   line is finer than the cent is refused `line_amount_precision` before any
   call (`not_posted`), never rounded here or by Sage. Every currency but the
   three-decimal ones (KWD, BHD, OMR, …) is stored on the cent already, so
@@ -4835,8 +5044,10 @@ There is no cancel or corrective-credit-memo action on the purchase side, so a
 posted invoice is reversed in BC by an accountant (corrective credit memo) and
 `void_invoice` returns `False` for it.
 
-**Paging.** Every list sync sends `Prefer: odata.maxpagesize=100` (BC's own
-server page is 20,000 rows) and follows `@odata.nextLink`. Bodies are parsed
+**Paging.** The one-shot listings send `Prefer: odata.maxpagesize=100` and
+the streamed chart and vendor pages `=1000` (BC's own server page is 20,000
+rows); both follow `@odata.nextLink`, and only on the configured API origin
+(decisions §865, § Business Central pages both listings by `@odata.nextLink`). Bodies are parsed
 with `utils/json_money.loads_exact_json`, so a total is a `Decimal` from the
 wire, never a float. The chart and vendor listings read up to
 `SYNC_LISTING_MAX_ROWS` and raise on any failure (a token failure as itself; a

@@ -8,7 +8,11 @@ expense reports and pending pre-approval requests §835 gave a kind each
 (``/expenses?tab=reports``, ``/expenses?tab=preapprovals``), with the
 sanctions reviews it left alone in ``open_vendor_reviews``
 (``/vendors/screening``) and the invoices waiting on the person it left alone
-in ``open_approvals`` (``/invoices?waiting_on=``).
+in ``open_approvals`` (``/invoices?waiting_on=``); and the goods receipts
+and quality inspections §843 split ``open_receiving`` into
+(``/goods-receipts``, ``/goods-receipts?tab=inspections``); and the invoices
+an open approval step of the person's sits on, which §852 made a list of
+(``/invoices?steps_on=``).
 
 Per kind, the list (and its summary, where the page has one) shows exactly the
 records the refusal counted: ``segregation_holds.open_record_ids`` runs the
@@ -35,13 +39,16 @@ from app.models.expense import (
     ExpenseReportStatus,
     PreapprovalStatus,
 )
-from app.models.invoice import InvoiceStatus
+from app.models.invoice import Invoice, InvoiceStatus
 from app.models.procurement import (
+    GoodsReceipt,
     IntakeRequest,
     IntakeStatus,
+    PurchaseOrder,
     PurchaseRequisition,
     RequisitionStatus,
 )
+from app.models.quality_inspection import QualityInspection
 from app.models.vendor import Vendor
 from app.models.vendor_change_request import VendorChangeRequest
 from app.models.workflow import WorkflowDefinition
@@ -50,6 +57,7 @@ from tests.test_erasure_open_records import (  # noqa: F401
     _entity,
     _holds,
     _invoice,
+    _open_steps,
     pat,
 )
 
@@ -242,6 +250,116 @@ async def _flagged_vendor_row(realdb, key, uid, is_open):
         return row.id
 
 
+async def _portal_login_row(realdb, key, uid, is_open):
+    """A supplier-portal login ``uid`` provisioned, on a vendor of its own:
+    working while open, deactivated once closed."""
+    from app.models.vendor_user import VendorUser
+
+    org_id = realdb.info(key).org_id
+    async with realdb.sessionmaker(key)() as s:
+        vendor = Vendor(name=f"Portal {uuid.uuid4().hex[:6]}", organization_id=org_id)
+        s.add(vendor)
+        await s.flush()
+        row = VendorUser(
+            vendor_id=vendor.id,
+            organization_id=org_id,
+            email=f"ap-{uuid.uuid4().hex[:8]}@supplier.test",
+            full_name="Supplier Clerk",
+            is_active=is_open,
+            provisioned_by_user_id=uid,
+        )
+        s.add(row)
+        await s.commit()
+        return row.id
+
+
+async def _order(s, key, realdb, *, billed: bool) -> PurchaseOrder:
+    """An open order; ``billed`` puts an approved invoice someone else
+    uploaded against it, so its goods are counted with that invoice."""
+    org_id = realdb.info(key).org_id
+    entity_id = await _entity(s)
+    po = PurchaseOrder(
+        po_number=f"PO-HELD-{uuid.uuid4().hex[:6]}",
+        total=Decimal("500.00"),
+        currency="USD",
+        status="open",
+        organization_id=org_id,
+        entity_id=entity_id,
+    )
+    s.add(po)
+    await s.flush()
+    if billed:
+        s.add(
+            Invoice(
+                invoice_number=f"INV-{uuid.uuid4().hex[:8]}",
+                vendor_name="Harbour Freight Lines",
+                amount=Decimal("500.00"),
+                currency="USD",
+                status=InvoiceStatus.approved,
+                po_number=po.po_number,
+                uploaded_by_id=uuid.uuid4(),
+                organization_id=org_id,
+                entity_id=entity_id,
+            )
+        )
+    return po
+
+
+async def _receipt_on(realdb, key, uid, is_open, *, billed: bool) -> uuid.UUID:
+    """A delivery ``uid`` counted in: live while open, then cancelled."""
+    async with realdb.sessionmaker(key)() as s:
+        po = await _order(s, key, realdb, billed=billed)
+        row = GoodsReceipt(
+            gr_number=f"GR-{uuid.uuid4().hex[:6]}",
+            po_id=po.id,
+            status="received" if is_open else "cancelled",
+            source="manual",
+            recorded_by_user_id=uid,
+            organization_id=realdb.info(key).org_id,
+            entity_id=po.entity_id,
+        )
+        s.add(row)
+        await s.commit()
+        return row.id
+
+
+async def _billed_receipt_row(realdb, key, uid, is_open):
+    return await _receipt_on(realdb, key, uid, is_open, billed=True)
+
+
+async def _unbilled_receipt_row(realdb, key, uid, is_open):
+    return await _receipt_on(realdb, key, uid, is_open, billed=False)
+
+
+async def _inspection_on(realdb, key, uid, is_open, *, billed: bool) -> uuid.UUID:
+    """An inspection ``uid`` typed in on an order's goods; once closed, the
+    order is closed and nothing more can be billed against it."""
+    async with realdb.sessionmaker(key)() as s:
+        po = await _order(s, key, realdb, billed=billed and is_open)
+        if not is_open:
+            po.status = "closed"
+        row = QualityInspection(
+            inspection_number=f"QI-{uuid.uuid4().hex[:6]}",
+            po_id=po.id,
+            result="pass",
+            source="manual",
+            recorded_by_user_id=uid,
+            organization_id=realdb.info(key).org_id,
+            entity_id=po.entity_id,
+        )
+        s.add(row)
+        await s.commit()
+        return row.id
+
+
+async def _billed_inspection_row(realdb, key, uid, is_open):
+    return await _inspection_on(realdb, key, uid, is_open, billed=True)
+
+
+async def _unbilled_inspection_row(realdb, key, uid, is_open):
+    return await _inspection_on(realdb, key, uid, is_open, billed=False)
+
+
 @pytest.mark.parametrize(
     ("kind", "makers", "routes"),
     [
@@ -271,6 +389,17 @@ async def _flagged_vendor_row(realdb, key, uid, is_open):
             "open_vendor_reviews",
             (_flagged_vendor_row,),
             ("/api/vendors", "/api/vendors/counts"),
+        ),
+        ("open_portal_logins", (_portal_login_row,), ("/api/vendors/portal-users",)),
+        (
+            "open_receiving",
+            (_billed_receipt_row, _unbilled_receipt_row),
+            ("/api/goods-receipts",),
+        ),
+        (
+            "open_quality_inspections",
+            (_billed_inspection_row, _unbilled_inspection_row),
+            ("/api/inspections",),
         ),
     ],
 )
@@ -431,6 +560,57 @@ async def test_the_invoices_waiting_on_a_person_list_under_waiting_on(realdb, pa
             assert answer.status_code == 403, (route, answer.text)
 
 
+async def test_the_invoices_a_persons_open_steps_sit_on_list_under_steps_on(realdb, pat):
+    """``held_by`` and ``waiting_on`` already name two kinds on ``/invoices``,
+    so ``open_approval_steps`` takes a third parameter (decisions §852). The
+    list, its select-all set and its counts are exactly the invoices that
+    kind counted, whatever entity is selected; asked with ``waiting_on``, an
+    invoice must be in both sets; only ``user.manage`` is answered."""
+    uid = pat["user_id"]
+    two_steps = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    await _open_steps(realdb, two_steps, uid, uid)
+    also_assigned = await _invoice(realdb, uploaded_by_id=uuid.uuid4(), assigned_to_id=uid)
+    await _open_steps(realdb, also_assigned, uid)
+    # Assigned with no step of theirs: `open_approvals` only.
+    await _invoice(realdb, uploaded_by_id=uuid.uuid4(), assigned_to_id=uid)
+    # Someone else's step.
+    await _open_steps(realdb, await _invoice(realdb, uploaded_by_id=uuid.uuid4()), uuid.uuid4())
+    stepped = {two_steps, also_assigned}
+
+    assert await _holds(realdb, uid) == {"open_approvals": 2, "open_approval_steps": 2}
+
+    async with realdb.sessionmaker("a")() as s:
+        sibling = Entity(
+            name=f"Sibling {uuid.uuid4().hex[:4]}",
+            slug=f"sib-{uuid.uuid4().hex[:6]}",
+            organization_id=realdb.info("a").org_id,
+        )
+        s.add(sibling)
+        await s.commit()
+        sibling_id = sibling.id
+
+    params = {"steps_on": str(uid), "page_size": 100}
+    async with realdb.client(key="a", role="admin") as c:
+        for headers in ({}, {"X-Entity-ID": str(sibling_id)}):
+            listed = await c.get("/api/invoices", params=params, headers=headers)
+            assert listed.status_code == 200, listed.text
+            assert {uuid.UUID(i["id"]) for i in listed.json()["items"]} == stepped
+            assert listed.json()["total"] == 2
+            counts = await c.get("/api/invoices/counts", params=params, headers=headers)
+            assert counts.status_code == 200, counts.text
+            assert counts.json()["total"] == 2
+            ids = await c.get("/api/invoices/ids", params=params, headers=headers)
+            assert ids.status_code == 200, ids.text
+            assert {uuid.UUID(i) for i in ids.json()["ids"]} == stepped
+        narrowed = await c.get("/api/invoices", params={**params, "waiting_on": str(uid)})
+        assert narrowed.status_code == 200, narrowed.text
+        assert {uuid.UUID(i["id"]) for i in narrowed.json()["items"]} == {also_assigned}
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for route in ("/api/invoices", "/api/invoices/counts", "/api/invoices/ids"):
+            answer = await c.get(route, params={"steps_on": str(uid)})
+            assert answer.status_code == 403, (route, answer.text)
+
+
 async def test_an_empty_held_by_workflow_list_creates_no_default(realdb, pat):
     """``GET /api/workflows`` makes the default definition for an org with
     none. A ``held_by`` view that matches nothing is a read, not that case."""
@@ -445,3 +625,98 @@ async def test_an_empty_held_by_workflow_list_creates_no_default(realdb, pat):
     async with realdb.sessionmaker("a")() as s:
         after = (await s.execute(select(func.count()).select_from(WorkflowDefinition))).scalar_one()
     assert after == before
+
+
+async def test_a_receipt_two_open_invoices_bill_is_one_record(realdb, pat):
+    """The receiving count is one per receipt, not per invoice (§843): a
+    delivery on an order two open invoices bill is counted, and listed, once.
+    A receipt on an invoice the person uploaded is held by the invoice count,
+    which settling frees both, and is not listed again under receiving."""
+    uid = pat["user_id"]
+    org_id = realdb.info("a").org_id
+    async with realdb.sessionmaker("a")() as s:
+        po = await _order(s, "a", realdb, billed=True)
+        s.add(
+            Invoice(
+                invoice_number=f"INV-{uuid.uuid4().hex[:8]}",
+                vendor_name="Harbour Freight Lines",
+                amount=Decimal("250.00"),
+                currency="USD",
+                status=InvoiceStatus.ready_for_review,
+                po_number=po.po_number,
+                uploaded_by_id=uuid.uuid4(),
+                organization_id=org_id,
+                entity_id=po.entity_id,
+            )
+        )
+        twice = GoodsReceipt(
+            gr_number=f"GR-{uuid.uuid4().hex[:6]}",
+            po_id=po.id,
+            status="received",
+            source="manual",
+            recorded_by_user_id=uid,
+            organization_id=org_id,
+            entity_id=po.entity_id,
+        )
+        own = await _order(s, "a", realdb, billed=False)
+        s.add(
+            Invoice(
+                invoice_number=f"INV-{uuid.uuid4().hex[:8]}",
+                vendor_name="Harbour Freight Lines",
+                amount=Decimal("500.00"),
+                currency="USD",
+                status=InvoiceStatus.ready_for_review,
+                po_number=own.po_number,
+                uploaded_by_id=uid,
+                organization_id=org_id,
+                entity_id=own.entity_id,
+            )
+        )
+        s.add_all(
+            [
+                twice,
+                GoodsReceipt(
+                    gr_number=f"GR-{uuid.uuid4().hex[:6]}",
+                    po_id=own.id,
+                    status="received",
+                    source="manual",
+                    recorded_by_user_id=uid,
+                    organization_id=org_id,
+                    entity_id=own.entity_id,
+                ),
+            ]
+        )
+        await s.commit()
+        twice_id = twice.id
+
+    assert await _holds(realdb, uid) == {"open_invoices": 1, "open_receiving": 1}
+    db_name = realdb.info("a").db_name
+    assert await segregation_holds.open_record_ids(db_name, uid, "open_receiving") == {twice_id}
+
+
+async def test_the_workspace_portal_login_list_spans_vendors_and_filters(realdb, pat):
+    """``GET /api/vendors/portal-users`` (decisions §847) lists every vendor's
+    logins with the vendor's name, ``active`` narrows to working or
+    deactivated ones, and the per-vendor list's roles read it: a clerk is
+    refused, as on the per-vendor list."""
+    uid = pat["user_id"]
+    working = {await _portal_login_row(realdb, "a", uid, True) for _ in range(2)}
+    ended = await _portal_login_row(realdb, "a", uuid.uuid4(), False)
+    await _portal_login_row(realdb, "b", uid, True)
+
+    async with realdb.client(key="a", role="cfo") as c:
+        everyone = await c.get("/api/vendors/portal-users", params={"page_size": 100})
+        assert everyone.status_code == 200, everyone.text
+        listed = {uuid.UUID(i["id"]): i for i in everyone.json()["items"]}
+        assert working | {ended} <= set(listed)
+        assert all(i["vendor_name"].startswith("Portal ") for i in listed.values())
+
+        on = await c.get("/api/vendors/portal-users", params={"active": "true", "page_size": 100})
+        assert ended not in {uuid.UUID(i["id"]) for i in on.json()["items"]}
+        off = await c.get("/api/vendors/portal-users", params={"active": "false", "page_size": 100})
+        off_ids = {uuid.UUID(i["id"]) for i in off.json()["items"]}
+        assert ended in off_ids and not (working & off_ids)
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        refused = await c.get("/api/vendors/portal-users")
+        assert refused.status_code == 403, refused.text

@@ -5,12 +5,13 @@ names the root cause, the evidence, blast radius, and a recommended fix
 approach — this is a staging area for real problems, not a place to let them
 go stale. See root `CLAUDE.md` guard rail 6 (no dangling deferred findings).
 
-**Four entries are open**: what the open-records hold does not reach when an
+**Three entries are open**: what the open-records hold does not reach when an
 address is re-added after its account is gone (found 2026-12-10 and narrowed
 the same day by decisions §754, directly below), the Spanish payment-runs Status cell that overflows with two
-badges (found 2026-12-08), an out-of-office delegation that cannot stand in on an `all`-mode level (found
-2026-11-24),
-and the `payments/` local-e2e flake near the bottom. (This line said "three"
+badges (found 2026-12-08),
+and the `payments/` local-e2e flake near the bottom. An out-of-office
+delegation that could not stand in on an `all`-mode level, found 2026-11-24,
+was struck on 2026-12-19 (decisions §858) and sits struck in place. (This line said "three"
 and named the legal-contents smooth-scroll race, struck on 2026-11-28, in
 place of the Spanish cell, which was open and uncounted.) The `all`-mode
 approval-chain segregation deadlock was struck on 2026-11-28 (decisions §606)
@@ -158,7 +159,11 @@ re-activate that row, so the account id and its history survive. For an
 erased account that needs the address kept as a salted hash on the tombstone
 for the match, which is a privacy decision to record in `docs/decisions.md`
 first. It closes all three cases, and it would let the open-records hold
-(§754) shrink to the stranded-approval part. **Trigger:** before the first
+(§754) shrink to the stranded-approval part. Since §859 an admin can override
+a deferred erasure past the records that only rest on the id; each override
+reopens this gap for those records, knowingly and on the audit trail
+(`privacy.erasure.override`), which is one more reason to keep the id.
+**Trigger:** before the first
 customer with more than one approver relies on segregation of duties with
 recurring invoices or void-and-reissue in regular use, or the next change to
 `api/admin._delete_member`.
@@ -679,7 +684,22 @@ picks one). Silently dropping them from the `all` requirement is the one option
 to rule out — it weakens a two-signature control to one. Trigger: the next
 change to approval-chain configuration or the workflow builder's chain step.
 
-## An out-of-office delegation cannot stand in on an `all`-mode chain level
+## ~~An out-of-office delegation cannot stand in on an `all`-mode chain level~~ — FIXED 2026-12-19
+
+**Fixed 2026-12-19 (decisions §858, the operator's decision), and extended to
+`any` levels on 2026-12-20.** A delegate's approval now fills the delegator's
+seat on a chain level, and a level counts seats filled, not signers:
+`approval_chain.delegated_seat` names the seat at the moment of approval (the
+delegation in force then, in the invoice's workspace), and
+`advance_approval_chain` records it as `on_behalf_of` beside the signer's own
+`user_id`; the `invoice.approval_step` / `invoice.approved` audit row carries
+the same `on_behalf_of`. The delegate is still judged as themselves
+(segregation, receiving and inspecting, limits). One person, one signature per
+level: a delegate holding their own seat fills only that one, a delegate
+already on the level fills nothing more, and a delegator whose authority signed
+another level, or whom segregation refuses on the invoice, has no seat a
+delegate can fill; a stand-in left with no seat is refused
+(`approval_not_named_approver`). The diagnosis below is kept as found.
 
 **Root cause.** A delegate's approval is recorded under the delegate's own id
 (`advance_approval_chain(instance, actor_id)` appends `{"user_id": actor}`),

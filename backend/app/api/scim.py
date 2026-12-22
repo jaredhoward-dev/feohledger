@@ -390,6 +390,10 @@ async def _refuse_if_last_admin(
     user_id, org_id = user.id, org.id  # read before a rollback expires them
     idp_independent = org.scim_token_minter_independent is True
     was_active = _member_active(user)
+    # The account row first, as every removal takes it (a PUT or PATCH already
+    # has): the guard below then locks every workspace this reaches, and an
+    # invitation accepted meanwhile cannot add one (decisions §872).
+    await db.execute(select(User.id).where(User.id == user_id).with_for_update())
     # Nothing an IdP does removes the workspace's owner (decisions §703,
     # Owner model), nor a party to a backed ownership claim (§709): the same
     # 400 mutability, audited the same way.

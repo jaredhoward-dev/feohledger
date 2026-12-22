@@ -302,6 +302,15 @@ class InvoiceResponse(BaseModel):
     # status list; the mobile edit sheet reads it. No default: every response
     # states it, and a client treats its absence as locked.
     financially_locked: bool
+    # Whether a payment row exists for the invoice, in any status (a voided
+    # one included): the fact that freezes its money, line figures, currency
+    # and payee (`services/paid_invoice_freeze.invoice_has_payment`,
+    # decisions §849, §857). Read by `GET /api/invoices/{id}` only, where the
+    # mobile edit sheet greys those fields from it (§863); `null` everywhere
+    # else (lists and write responses), meaning "not asked", so a list pays no
+    # query per row. The web modal reads the same fact as `GET /review-actions`'
+    # `edit_amounts` / `edit_payee` verdicts.
+    has_payment: bool | None = None
 
     model_config = {"from_attributes": True}
 

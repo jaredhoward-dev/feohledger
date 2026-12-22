@@ -52,6 +52,7 @@ import type { MessageKey } from '#lib/i18n/messages.ts';
 import { getActiveFormatLocale } from '#lib/i18n/formatLocale.ts';
 import { formatMoney } from '#lib/utils/money.ts';
 import { formatPercent } from '#lib/utils/percent.ts';
+import { formatDate } from '#lib/utils/time.ts';
 import { invoiceStatusLabelKey } from '#lib/types/invoice.ts';
 import { cardStatusLabelKey, paymentStatusLabelKey } from '#lib/types/payment.ts';
 import { exceptionTypeFallback, exceptionTypeLabelKey } from '#lib/types/exception.ts';
@@ -408,6 +409,7 @@ const fixed =
 const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
 	open_invoices: 'refusal.openRecords.openInvoices',
 	open_receiving: 'refusal.openRecords.openReceiving',
+	open_quality_inspections: 'refusal.openRecords.openQualityInspections',
 	open_exceptions: 'refusal.openRecords.openExceptions',
 	open_approvals: 'refusal.openRecords.openApprovals',
 	open_approval_steps: 'refusal.openRecords.openApprovalSteps',
@@ -429,9 +431,10 @@ export function openRecordParts(holds: unknown, t: Translate): string[] {
 }
 
 /** The kinds a list page can show for one person, and its label: the
- *  refusal's "show these" link (decisions §819, §820, §827, §835). The page's filter is
- *  resolved by the same server pass that counted the kind, so the list is
- *  exactly the records counted. A kind not here is stated, not linked. */
+ *  refusal's "show these" link (decisions §819, §820, §827, §835, §843, §847,
+ *  §852). The page's filter is resolved by the same server pass that counted
+ *  the kind, so the list is exactly the records counted. A kind not here is
+ *  stated, not linked. */
 const OPEN_RECORD_LISTS: Partial<
 	Record<
 		OpenRecordKind,
@@ -446,12 +449,26 @@ const OPEN_RECORD_LISTS: Partial<
 	>
 > = {
 	open_invoices: { path: '/invoices', label: 'refusal.openRecords.showInvoices' },
+	// Receipts and inspections are a tab each of /goods-receipts (decisions §843).
+	open_receiving: { path: '/goods-receipts', label: 'refusal.openRecords.showGoodsReceipts' },
+	open_quality_inspections: {
+		path: '/goods-receipts',
+		query: { tab: 'inspections' },
+		label: 'refusal.openRecords.showQualityInspections'
+	},
 	// The same page as `open_invoices`, whose `held_by` it cannot share: the
 	// invoices waiting on the person are a different set (decisions §835).
 	open_approvals: {
 		path: '/invoices',
 		param: 'waiting_on',
 		label: 'refusal.openRecords.showApprovals'
+	},
+	// The invoices an open approval step of the person's sits on: a third
+	// set on the same page, with a parameter of its own (decisions §852).
+	open_approval_steps: {
+		path: '/invoices',
+		param: 'steps_on',
+		label: 'refusal.openRecords.showApprovalSteps'
 	},
 	// Open AND escalated hold; the queue's default chip is Open alone.
 	open_exceptions: {
@@ -487,6 +504,11 @@ const OPEN_RECORD_LISTS: Partial<
 	open_vendor_reviews: {
 		path: '/vendors/screening',
 		label: 'refusal.openRecords.showVendorReviews'
+	},
+	// Working logins the person provisioned, across every vendor (§847).
+	open_portal_logins: {
+		path: '/vendors/portal-logins',
+		label: 'refusal.openRecords.showPortalLogins'
 	},
 	recurring_templates: { path: '/recurring', label: 'refusal.openRecords.showRecurringTemplates' },
 	open_intake_requests: { path: '/intake', label: 'refusal.openRecords.showIntakeRequests' }
@@ -525,6 +547,20 @@ const slugNamed =
 	(params, t) => {
 		const slug = str(params, 'slug');
 		return slug === null ? null : t(key, { slug });
+	};
+
+/** A refusal that names calendar dates (`YYYY-MM-DD` params of these names). */
+const datesNamed =
+	(key: MessageKey, ...names: string[]): Builder =>
+	(params, t) => {
+		const dates: Record<string, string> = {};
+		for (const name of names) {
+			const day = str(params, name);
+			const shown = day === null ? '' : formatDate(day, '');
+			if (!shown) return null;
+			dates[name] = shown;
+		}
+		return t(key, dates);
 	};
 
 const BUILDERS: Record<string, Builder> = {
@@ -634,6 +670,14 @@ const BUILDERS: Record<string, Builder> = {
 	invoice_recall_mirror_unsigned: fixed('refusal.recallMirrorUnsigned'),
 	invoice_recall_mirror_progressed: fixed('refusal.recallMirrorProgressed'),
 	invoice_recall_is_mirror: fixed('refusal.recallIsMirror'),
+	// Someone its frozen steps name can no longer approve here, and nobody else
+	// could approve it again (decisions §873). `params.reason` says whether
+	// another person's recall would do.
+	invoice_recall_no_approver: (p, t) => {
+		const reason = str(p, 'reason');
+		if (reason === 'recaller') return t('refusal.recallNoApproverRecaller');
+		return reason === 'departed' ? t('refusal.recallNoApproverDeparted') : null;
+	},
 	// Partner Admin (decisions §574, §679): an admin of a workspace without
 	// partner access, on any `/api/partner` route; the link-code mint
 	// (`POST /api/organization/partner-link-code`) while the platform has no
@@ -766,12 +810,13 @@ const BUILDERS: Record<string, Builder> = {
 		return null;
 	},
 	// `services/payment_controls.py` — the run dialog's `actions` verdict
-	// Maker-checker names the step it refuses in `params.step` for the two
+	// Maker-checker names the step it refuses in `params.step` for the ones
 	// that are not approve / execute (`payment_controls._segregation_for`).
 	payment_run_segregation: (p, t) => {
 		const step = str(p, 'step');
 		if (step === 'nacha_export') return t('refusal.paymentRunSegregationExport');
 		if (step === 'record_outside') return t('refusal.paymentRunSegregationRecord');
+		if (step === 'compliance_release') return t('refusal.paymentRunSegregationRelease');
 		return t('refusal.paymentRunSegregation');
 	},
 	payment_run_awaiting_cfo: fixed('refusal.paymentRunAwaitingCfo'),
@@ -1068,6 +1113,18 @@ const BUILDERS: Record<string, Builder> = {
 				});
 	},
 	discount_offer_decline_window_closed: fixed('refusal.discountOfferDeclineWindowClosed'),
+	// `services/workflow_approvers.py` — saving or restoring workflow steps, or
+	// an experiment's, that newly name someone who has left (decisions §868);
+	// switching a workflow on or starting an experiment whose steps name one
+	// (§873). `params.experiment` names an experiment running on the workflow
+	// when it is its arms, not the workflow's own steps, that name them.
+	workflow_approver_not_member: (p, t) => {
+		if (typeof p.count !== 'number') return null;
+		const name = str(p, 'experiment');
+		return name === null
+			? t('refusal.workflowApproverNotMember', { n: p.count })
+			: t('refusal.workflowExperimentApproverNotMember', { n: p.count, name });
+	},
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {
 		const status = str(p, 'status');
@@ -1294,6 +1351,19 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/privacy.py::ERASURE_LAST_ADMIN` — an admin's erasure of the
 	// workspace's last active admin.
 	erasure_last_admin: fixed('refusal.erasureLastAdmin'),
+	erasure_override_blocked: fixed('refusal.erasureOverrideBlocked'),
+	erasure_override_not_deferred: fixed('refusal.erasureOverrideNotDeferred'),
+	// `api/privacy.py` — an extension of the time to answer a deferred erasure
+	// (decisions §867).
+	erasure_extension_not_deferred: fixed('refusal.erasureExtensionNotDeferred'),
+	erasure_extension_too_late: datesNamed('refusal.erasureExtensionTooLate', 'tell_by'),
+	erasure_extension_at_limit: datesNamed('refusal.erasureExtensionAtLimit', 'latest'),
+	erasure_extension_date_out_of_range: datesNamed(
+		'refusal.erasureExtensionDateOutOfRange',
+		'after',
+		'latest'
+	),
+	user_delete_override_blocked: fixed('refusal.userDeleteOverrideBlocked'),
 	// `api/refusals.py::ERASURE_OPEN_RECORDS` / `USER_DELETE_OPEN_RECORDS` — an
 	// erasure or a delete of someone open records still name (decisions §754).
 	// `params.holds` is `{kind: count}`; the sentence lists what it can state
@@ -1753,6 +1823,10 @@ const BUILDERS: Record<string, Builder> = {
 	// An invoice create / edit's currency (`api/refusals.invoice_currency`,
 	// decisions §460): the edit form can now change it (§697).
 	invoice_currency_required: fixed('refusal.invoiceCurrencyRequired'),
+	// Re-coding an invoice that has a payment row (decisions §849).
+	invoice_currency_has_payments: fixed('refusal.invoiceCurrencyHasPayments'),
+	invoice_amounts_have_payments: fixed('refusal.invoiceAmountsHavePayments'),
+	invoice_payee_has_payments: fixed('refusal.invoicePayeeHasPayments'),
 	invoice_currency_invalid: (p, t) => {
 		const value = str(p, 'value');
 		return value === null ? null : t('refusal.invoiceCurrencyInvalid', { value });

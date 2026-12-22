@@ -944,7 +944,7 @@ async def _onboarded_flagged_vendor(realdb, uid) -> None:
 
 KINDS = [
     (_receipt, "open_receiving"),
-    (_inspection, "open_receiving"),
+    (_inspection, "open_quality_inspections"),
     (_raised_flag, "open_exceptions"),
     (_cleared_hold, "open_invoices"),
     (_approved_by, "open_invoices"),
@@ -1364,12 +1364,13 @@ async def test_goods_received_before_their_invoice_arrives_hold_the_recorder(rea
         number, po_id = po.po_number, po.id
     # The live receipt and the inspection on the open order; not the cancelled
     # receipt, and not the one on an order that is closed.
-    assert await _holds(realdb, uid) == {"open_receiving": 2}
+    held = {"open_receiving": 1, "open_quality_inspections": 1}
+    assert await _holds(realdb, uid) == held
     assert (await _admin_erase(realdb, pat["email"])).status_code == 409
 
-    # The invoice arrives: the order is now counted once, with its invoice.
+    # The invoice arrives: the same two records, now reached through it.
     invoice_id = await _billed_against(realdb, number)
-    assert await _holds(realdb, uid) == {"open_receiving": 1}
+    assert await _holds(realdb, uid) == held
     # Paid, and the order closed: nothing more can be billed against it.
     await _set_status(realdb, invoice_id, InvoiceStatus.paid)
     async with realdb.sessionmaker("a")() as s:
@@ -1405,12 +1406,8 @@ async def test_a_payment_run_holds_its_creator_until_it_is_finished(realdb, pat,
     assert await _holds(realdb, uid) == {}
 
 
-async def test_an_open_approval_step_holds_as_a_kind_of_its_own(realdb, pat):
-    """A step assigned to the person and not yet completed would be stranded.
-    It is counted apart from the invoices waiting on them (decisions §835):
-    steps have no list, invoices do. Completing the step ends the hold."""
-    uid = pat["user_id"]
-    invoice_id = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+async def _open_steps(realdb, invoice_id, *assignees, original=None) -> list[uuid.UUID]:
+    """An approval workflow on ``invoice_id`` with one open step per assignee."""
     async with realdb.sessionmaker("a")() as s:
         definition = WorkflowDefinition(
             name=f"step-{uuid.uuid4().hex[:6]}",
@@ -1427,23 +1424,63 @@ async def test_an_open_approval_step_holds_as_a_kind_of_its_own(realdb, pat):
         )
         s.add(instance)
         await s.flush()
-        step = WorkflowStep(
-            instance_id=instance.id, step_number=1, step_type="approval", assigned_to=uid
-        )
-        s.add(step)
+        steps = [
+            WorkflowStep(
+                instance_id=instance.id,
+                step_number=n,
+                step_type="approval",
+                assigned_to=assignee,
+                original_assigned_to=original,
+            )
+            for n, assignee in enumerate(assignees, start=1)
+        ]
+        s.add_all(steps)
         await s.commit()
-        step_id = step.id
+        return [step.id for step in steps]
+
+
+async def test_an_open_approval_step_holds_as_a_kind_of_its_own(realdb, pat):
+    """A step assigned to the person and not yet completed would be stranded.
+    It is counted apart from the invoices waiting on them (decisions §835),
+    once per invoice the steps sit on (§852): two open steps on one invoice
+    are one record, so the count is the length of the ``steps_on`` list.
+    Completing the steps ends the hold."""
+    uid = pat["user_id"]
+    invoice_id = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    step_ids = await _open_steps(realdb, invoice_id, uid, uid)
     assert await _holds(realdb, uid) == {"open_approval_steps": 1}
+    db_name = realdb.info("a").db_name
+    assert await segregation_holds.open_record_ids(db_name, uid, "open_approval_steps") == {
+        invoice_id
+    }
     await _assigned(realdb, uid)
     assert await _holds(realdb, uid) == {"open_approvals": 1, "open_approval_steps": 1}
     async with realdb.sessionmaker("a")() as s:
         await s.execute(
             update(WorkflowStep)
-            .where(WorkflowStep.id == step_id)
+            .where(WorkflowStep.id.in_(step_ids))
             .values(completed_at=datetime.now(UTC))
         )
         await s.commit()
     assert await _holds(realdb, uid) == {"open_approvals": 1}
+
+
+async def test_an_escalated_step_holds_its_original_assignee_per_invoice(realdb, pat):
+    """A step escalated away from the person still holds them (its
+    ``original_assigned_to``); steps on two invoices are two records (§852)."""
+    uid = pat["user_id"]
+    first = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    second = await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    await _open_steps(realdb, first, uuid.uuid4(), original=uid)
+    await _open_steps(realdb, second, uid)
+    # Someone else's step holds nobody here.
+    await _open_steps(realdb, await _invoice(realdb, uploaded_by_id=uuid.uuid4()), uuid.uuid4())
+    assert await _holds(realdb, uid) == {"open_approval_steps": 2}
+    db_name = realdb.info("a").db_name
+    assert await segregation_holds.open_record_ids(db_name, uid, "open_approval_steps") == {
+        first,
+        second,
+    }
 
 
 async def test_a_working_portal_login_holds_whoever_provisioned_it(realdb, pat):
@@ -1584,6 +1621,13 @@ async def test_a_workspace_whose_open_records_name_you_cannot_be_left(realdb, se
             assert resp.status_code == 409, resp.text
             assert resp.json()["detail"]["code"] == "membership_leave_open_records"
             assert resp.json()["detail"]["params"] == {"holds": {"open_invoices": 1}}
+            # No self-override: the person is implicated in those records, so
+            # the refusal points them to an admin, who can remove them with a
+            # recorded reason (decisions §864).
+            assert (
+                "remove you from the workspace with a recorded reason"
+                in (resp.json()["detail"]["message"])
+            )
         async with realdb.control_sessionmaker()() as s:
             still = (
                 await s.execute(

@@ -210,6 +210,13 @@ class Settings(BaseSettings):
     # would never complete, leaving a workspace whose owner left needing support.
     owner_claim_sweep_enabled: bool = True
     owner_claim_sweep_interval_seconds: int = Field(default=900, ge=60)
+    # Answered erasure deferrals (`services/erasure_deferral_sweep`, decisions
+    # §869): closes the deferred request a person's own account deletion left
+    # in another workspace whose database could not be written then. ON by
+    # default, like the outbox drain: it touches only our own databases, and
+    # off, that workspace shows a request due that was already carried out.
+    erasure_deferral_sweep_enabled: bool = True
+    erasure_deferral_sweep_interval_seconds: int = Field(default=3600, ge=60)
     # The DNS TXT lookup behind a domain-backed ownership claim (decisions
     # §709, `services/dns_resolver_adapters`): "mock" (default — no network,
     # answers from FEOH_DNS_MOCK_RECORDS_FILE, local-first) | "dnspython"

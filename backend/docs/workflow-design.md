@@ -435,11 +435,11 @@ no-op.
 on this invoice, with no escalation able to substitute them (no
 `escalation_hours` / targets, or every target refused, already seated or a
 signer of another level), can never clear. So can an `any` level (decisions
-§612) whose `required` count exceeds the people who could still supply it —
-those who already approved, every named approver and every named approver's
-active delegate that segregation does not refuse and that has not signed
-another level of the chain (the approval gates refuse both), and any eligible
-escalation target (`any`-mode escalation adds them to the pool) — when at
+§612) whose `required` count exceeds the seats that could still be filled —
+those already filled, every named approver's seat whose holder segregation
+does not refuse and whose authority has not signed another level of the chain
+(the approval gates refuse both), and any eligible escalation target
+(`any`-mode escalation adds them to the pool) — when at
 least one named approver is refused; a level that is short
 with nobody refused is a configuration gap, not reported here. The seat is kept — dropping it would
 weaken a two-signature control to one — and instead
@@ -537,7 +537,7 @@ Users can designate a delegate who receives their approval assignments while the
 - `memberships.delegate_until` — datetime after which delegation expires.
 - Ending either membership ends the delegation: the delegator's goes with their membership, and one naming a member who is removed or deactivated is cleared and audited (`auth.delegation.cleared`, reason `delegate_membership_ended`).
 - `assign_reviewer()` checks delegation and reassigns to the delegate when active — on every assignment path (manual `POST /api/invoices/{id}/assign` and smart routing's apply both pass `control_db`). It follows the delegation only when the delegate passes `services/delegation.is_eligible_delegate` today (active, same org, holds `invoice.approve`) and `review.delegate_refusal` finds no approval gate that would refuse them on this invoice (segregation, money gates, named approvers); otherwise the original reviewer keeps it and the audit row has no `delegated_from` (decisions §511).
-- `parallel_mode: "all"` levels: a delegate's approval is recorded under the delegate's id and never fills the delegator's slot, so delegation does not help there (`docs/known-issues.md`).
+- Chain levels, `all` and `any` alike: the active delegate's approval fills the delegator's seat (decisions §858). `approval_chain.delegated_seat` picks the seat at the moment of approval and `advance_approval_chain` records it as `{"user_id": <delegate>, "on_behalf_of": <delegator>}`; the `invoice.approval_step` / `invoice.approved` audit row carries `on_behalf_of` too. A level counts **seats filled**, not signers (`approval_chain.filled_seats`: the delegator a delegate signed for, else the signer): `all` needs every named seat filled, `any` needs `required` of them, so a person and their delegate are one signature between them. `filled_seats` is also what escalation keeps and what the awaited seats leave out; `approval_chain.signed_seats` (signers plus the delegators they signed for) is the cross-level rule's reading, so a delegator whose seat was filled on one level cannot sign another, nor can a delegate who signed there. Because a delegate fills only a seat its holder could fill, delegation never changes the segregation-conflict report, and that report looks up no delegation. One person, one signature per level: a delegate who holds their own seat on the level fills only that one; a delegate who already signed the level fills nothing more (standing in for two people fills one seat); a delegator who is refused on the invoice (implicated, a receipt or inspection recorder — `escalation_ineligible`) or whose authority signed another level has no seat to fill. A stand-in left with no seat is refused (403 `approval_not_named_approver`), not recorded as a signature that fills nothing. An unrestricted level (empty `approver_ids`) has no seats to stand in for: it counts its signers.
 - `WorkflowStep.original_assigned_to` records the intended user so the audit trail shows both the original assignee and the delegate.
 - The delegate acts as themselves: their own roles and approval limits, and their own segregation-of-duties set — routing confers no privilege, and a delegate must already hold `invoice.approve` (decisions §511). Full rules: `docs/authentication.md` § Delegation / Out-of-Office.
 - Set by each user on **Profile → Out of office** (`/profile?section=delegation`).
@@ -610,7 +610,17 @@ and the remittance key on it). When they turn out to be wrong, `POST /api/invoic
    on each side), §573; no live payment or virtual card,
    `erp_export_gate.live_claims` (409 `invoice_recall_claimed`,
    `params.claim`). A payment run holds its invoices through those payment
-   rows, so a staged, approved, exported or executed run refuses.
+   rows, so a staged, approved, exported or executed run refuses. Last,
+   somebody must be able to approve it again: 409
+   `invoice_recall_no_approver` when someone its frozen steps name can no
+   longer approve in the workspace and, without them, the `specific` step or a
+   chain level cannot clear (`services/workflow_approvers.
+   nobody_left_to_approve`, §873). `params.reason` is `recaller` when it would
+   clear had someone else recalled it, `departed` when it would not whoever
+   asks. Seats are never moved to the workspace's owner here, and with nobody
+   gone nothing changes: a chain only segregation strands is still recalled
+   and opens an `approval_chain_conflict` (§606). The door locks the accounts
+   the steps name before the invoice, so none of them leaves in between.
 2. Add the recaller to `Invoice.segregation_actor_ids`
    (`approval_chain.add_implicated_actor`): they may not approve the
    corrected invoice, unless the step opted out of segregation.
@@ -863,6 +873,17 @@ scope**, never org-wide:
   The peer-deactivation `UPDATE` used to carry no `entity_id` predicate, so
   activating subsidiary A's definition silently deactivated subsidiary B's *and*
   the shared org-wide fallback, defeating the per-entity resolution above.
+- **Activating** is refused with 409 `workflow_approver_not_member`
+  (`params.count`) when the steps it puts in force name anyone who is not an
+  active member of the workspace, however long they have (decisions §873):
+  nothing holds or hands over a switched-off workflow when someone leaves, and
+  an import is not checked when it is stored. The arms of an experiment running
+  on the workflow count too, and `params.experiment` then names it. Checked
+  only when the row goes from off to on: renaming, editing or switching off a
+  workflow that names someone gone still works. No door makes a stored
+  workflow the default, and create, from-template and import store it off, so
+  this PATCH and `POST /api/experiments/{id}/start` are the only two doors that
+  put stored steps in force.
 - **Deactivating** is refused with **409** when it would leave the scope with no
   active definition at all. An entity-scoped definition may still be deactivated
   while an active shared definition remains (falling back to it is the documented
@@ -1061,6 +1082,7 @@ Each entry records:
 | `invoice.extraction_failed`    | AI extraction failed            |
 | `invoice.manual_entry_started` | A failed read taken over by hand (`failed → new`, §697) |
 | `invoice.assigned_for_review`  | Reviewer assigned               |
+| `invoice.approval_handed_over` | Assignment or approver seat moved to the workspace's owner when its holder left or was erased (§868) |
 | `invoice.approved`             | Reviewer approved               |
 | `invoice.rejected`             | Reviewer rejected               |
 | `invoice.resubmitted`         | Re-entered review after edits   |

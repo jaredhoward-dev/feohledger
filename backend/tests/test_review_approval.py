@@ -54,6 +54,10 @@ def _make_invoice(*, amount, uploaded_by_id=None, vendor_id=None):
         currency="USD",
         vendor_name="Vendor",
         vendor_id=vendor_id,
+        # The payee a payment row would freeze (decisions §857); the payee
+        # check compares these before and after the corrections.
+        remit_to_address=None,
+        payment_method=None,
         uploaded_by_id=uploaded_by_id,
         file_key=None,
         approval_date=None,
@@ -74,10 +78,14 @@ def _tenant_db(*, locked_instance=None):
     ``.all()`` with a truthy ``MagicMock`` instead, which reads as "credits are
     applied here" and trips the guard on tests that are not about it.
     ``scalar_one()`` returns ``locked_instance`` for the chain path's
-    re-fetch of the workflow instance under a row lock.
+    re-fetch of the workflow instance under a row lock. ``.first()`` is
+    ``None``: the invoice has no payment row, so the paid-invoice refusals
+    (decisions §857) let the corrections through, as they would for an
+    invoice nobody has paid.
     """
     result = MagicMock()
     result.all = MagicMock(return_value=[])
+    result.first = MagicMock(return_value=None)
     result.scalar_one = MagicMock(return_value=locked_instance)
     db = AsyncMock()
     db.execute = AsyncMock(return_value=result)

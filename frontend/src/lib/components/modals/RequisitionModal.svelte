@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
 	import BudgetPicker from '#lib/components/ui/BudgetPicker.svelte';
 	import FieldWarning from '#lib/components/ui/FieldWarning.svelte';
@@ -23,7 +24,6 @@
 		scaleMoney,
 		sumMoney,
 		sumMoneyExact,
-		moneyInputStep,
 		type MoneyString
 	} from '#lib/utils/money.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
@@ -540,9 +540,8 @@
 								</td>
 								<td class="right">
 									{#if editable}
-										<input
-											type="number"
-											step={moneyInputStep(currency)}
+										<MoneyInput
+											currency={currency}
 											min="0"
 											class="num"
 											aria-label={m('requisitions.modal.line.unitPriceAria', { n: i + 1 })}
@@ -668,6 +667,7 @@
 		display: none;
 	}
 	.form-grid input,
+	.form-grid :global(input:where(.money-input)),
 	.form-grid textarea {
 		padding: 7px 9px;
 		border-radius: 5px;
@@ -678,6 +678,7 @@
 		font-size: 0.88rem;
 	}
 	.form-grid input:disabled,
+	.form-grid :global(input:where(.money-input):disabled),
 	.form-grid textarea:disabled {
 		opacity: 0.7;
 		cursor: not-allowed;
@@ -728,13 +729,15 @@
 		text-align: right;
 	}
 	.lines-table input,
+	.lines-table :global(input:where(.money-input)),
 	.lines-table select {
 		/* base look (border/radius/colour/font/chevron) from the global recipe */
 		width: 100%;
 		padding: 5px 30px 5px 6px;
 		font-size: 0.82rem;
 	}
-	.lines-table input.num {
+	.lines-table input.num,
+	.lines-table :global(input:where(.money-input).num) {
 		text-align: right;
 		max-width: 90px;
 	}

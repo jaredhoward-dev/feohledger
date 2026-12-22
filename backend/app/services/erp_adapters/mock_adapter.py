@@ -244,6 +244,8 @@ _POSTED_BY_CORRELATION: dict[str, FoundBill] = {}
 @register_adapter("mock")
 class MockAdapter(ErpAdapter):
     erp_type = "mock"
+    #: The mock books whatever it is sent, exactly.
+    bill_amount_places = None
     supports_bill_lookup = True
 
     async def find_posted_bill(self, payload: InvoicePayload) -> FoundBill | None:

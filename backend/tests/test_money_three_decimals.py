@@ -8,7 +8,7 @@ The migration's realdb half is `test_migration_0183_money_three_decimals.py`.
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 from pydantic import ValidationError
@@ -225,9 +225,36 @@ def _flush_hook(session):
 
 
 def _session():
+    """A session with no database: it records the statements the hook would
+    send (the stored-children re-round, decisions §849) instead of running
+    them. A parent lookup would fail here, so these tests hold every parent."""
     from sqlalchemy.orm import Session
 
-    return Session()
+    class _Recording(Session):
+        def __init__(self):
+            super().__init__()
+            self.sent = []
+
+        def execute(self, statement, *args, **kwargs):
+            self.sent.append(statement)
+
+    return _Recording()
+
+
+def _re_rounds(session):
+    """``(table, rounded columns, compiled SQL)`` per UPDATE the hook sent."""
+    import re
+
+    from sqlalchemy.dialects import postgresql
+
+    out = []
+    for stmt in session.sent:
+        if getattr(stmt, "is_update", False):
+            sql = str(stmt.compile(dialect=postgresql.dialect()))
+            set_clause = sql.split(" SET ", 1)[1].split(" WHERE ", 1)[0]
+            cols = sorted(re.findall(r"(\w+)=round\(", set_clause))
+            out.append((stmt.table.name, cols, sql))
+    return out
 
 
 def test_a_line_built_with_the_foreign_key_only_rounds_on_its_loaded_invoice():
@@ -257,13 +284,14 @@ def test_a_line_whose_invoice_is_pending_in_the_same_flush_rounds_on_it():
     assert line.total == Decimal("2.35")
 
 
-def test_a_line_whose_invoice_is_not_in_memory_keeps_three_places():
+def test_a_row_outside_any_session_keeps_three_places():
+    """With no session there is nothing to ask for the parent's code, so the
+    figure is never put on a guessed grid. In a flush the parent is looked up
+    (`test_*_not_in_the_session_*` below, against Postgres)."""
     import uuid
 
-    s = _session()
     line = InvoiceLineItem(invoice_id=uuid.uuid4(), total=Decimal("2.345"))
-    s.add(line)
-    _flush_hook(s)
+    round_money_on(line)
     assert line.total == Decimal("2.345")
 
 
@@ -315,6 +343,26 @@ def test_a_currency_change_re_rounds_the_figures_it_governs():
     assert inv.reporting_amount == Decimal("4016.123")
     assert line.total == Decimal("9.88")
     assert other.total == Decimal("9.876")
+    # The lines and payments the session does not hold are re-rounded in the
+    # database, sparing the rows the session holds (decisions §849).
+    # A payment is a record of what was sent and is never re-graded.
+    sent = {table: (cols, sql) for table, cols, sql in _re_rounds(s)}
+    assert set(sent) == {"invoice_line_items"}
+    assert {"total", "unit_price"} <= set(sent["invoice_line_items"][0])
+    assert "NOT IN" in sent["invoice_line_items"][1]
+
+
+def test_a_currency_change_on_a_pending_or_code_less_parent_sends_nothing():
+    """A parent not yet in the database has no stored children, and a code
+    going to NULL is no grid: neither re-rounds anything in the database."""
+    import uuid
+
+    s = _session()
+    s.add(Invoice(id=uuid.uuid4(), amount=Decimal("1"), currency="USD"))
+    gone = _persistent(s, Invoice(id=uuid.uuid4(), amount=Decimal("1"), currency="USD"))
+    gone.currency = None
+    _flush_hook(s)
+    assert _re_rounds(s) == []
 
 
 def test_an_untouched_row_is_not_re_rounded():
@@ -366,17 +414,13 @@ def test_a_settlement_with_no_reported_currency_rounds_on_the_leg_the_verifier_u
             source_currency="KWD",
         ),
     )
-    lost = Payment(invoice_id=uuid.uuid4(), amount=Decimal("1"))
-    s.add(lost)
     p.settled_amount, p.settled_currency = Decimal("1.234"), None
     q.settled_amount, q.settled_currency = Decimal("12.345"), None
     r.settled_amount, r.settled_currency = Decimal("3.789"), None
-    lost.settled_amount = Decimal("1.234")
     _flush_hook(s)
     assert p.settled_amount == Decimal("1.234")
     assert q.settled_amount == Decimal("12.35")
     assert r.settled_amount == Decimal("3.789")
-    assert lost.settled_amount == Decimal("1.234")
     assert r.source_amount == Decimal("3.789")
 
 
@@ -574,3 +618,343 @@ async def test_a_patch_that_codes_a_null_invoice_refuses_a_figure_off_the_new_gr
     async with mk() as s:
         done = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
     assert (done.currency, done.amount) == ("USD", Decimal("1234.57"))
+
+
+# --- parents not in the session, and the rows with no code (decisions §846) ---
+
+
+async def _default_entity_id(s):
+    from sqlalchemy import select
+
+    from app.models.entity import Entity
+
+    return (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+
+
+async def _seed_invoices(mk, org_id, *codes):
+    """One approved invoice per code, committed; returns their ids in order."""
+    import uuid
+
+    from app.models.invoice import InvoiceStatus
+
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        rows = [
+            Invoice(
+                organization_id=org_id,
+                entity_id=ent,
+                invoice_number=f"GRID-{uuid.uuid4().hex[:8]}",
+                vendor_name="Grid Vendor",
+                amount=Decimal("100"),
+                currency=code,
+                status=InvoiceStatus.approved,
+            )
+            for code in codes
+        ]
+        s.add_all(rows)
+        await s.commit()
+        return [r.id for r in rows], ent
+
+
+async def _stored(mk, column, pk_column, pk):
+    from sqlalchemy import select
+
+    async with mk() as s:
+        return (await s.execute(select(column).where(pk_column == pk))).scalar_one()
+
+
+@pytest.mark.asyncio
+async def test_a_line_item_whose_invoice_is_not_in_the_session_rounds_on_it(realdb):
+    """Built with only `invoice_id=` in a session that never loaded the
+    invoice: the hook looks the invoice's code up inside the flush."""
+    mk = realdb.sessionmaker("a")
+    (usd, kwd), _ent = await _seed_invoices(mk, realdb.info("a").org_id, "USD", "KWD")
+    async with mk() as s:
+        a = InvoiceLineItem(invoice_id=usd, total=Decimal("9.87654"))
+        b = InvoiceLineItem(invoice_id=kwd, total=Decimal("9.87654"))
+        s.add_all([a, b])
+        await s.commit()
+    assert await _stored(mk, InvoiceLineItem.total, InvoiceLineItem.id, a.id) == Decimal("9.88")
+    assert await _stored(mk, InvoiceLineItem.total, InvoiceLineItem.id, b.id) == Decimal("9.877")
+
+
+@pytest.mark.asyncio
+async def test_a_payment_whose_invoice_is_not_in_the_session_rounds_on_it(realdb):
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    (usd, kwd), ent = await _seed_invoices(mk, org_id, "USD", "KWD")
+    async with mk() as s:
+        a = Payment(invoice_id=usd, entity_id=ent, amount=Decimal("12.34567"), status="pending")
+        b = Payment(invoice_id=kwd, entity_id=ent, amount=Decimal("12.34567"), status="pending")
+        s.add_all([a, b])
+        await s.commit()
+    assert await _stored(mk, Payment.amount, Payment.id, a.id) == Decimal("12.35")
+    assert await _stored(mk, Payment.amount, Payment.id, b.id) == Decimal("12.346")
+
+
+@pytest.mark.asyncio
+async def test_a_card_rebate_rounds_on_its_cards_currency(realdb):
+    """A rebate has no code: it is in its card's currency, read from the
+    session's card or looked up when the card is not in the session."""
+    import uuid
+
+    from app.models.virtual_card import CardRebate, VirtualCard
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    (usd, kwd, kwd2), ent = await _seed_invoices(mk, org_id, "USD", "KWD", "KWD")
+
+    def card(inv, code):
+        return VirtualCard(
+            invoice_id=inv,
+            organization_id=org_id,
+            entity_id=ent,
+            card_provider="mock",
+            provider_card_id=f"card_{uuid.uuid4().hex[:10]}",
+            amount_limit=Decimal("100"),
+            currency=code,
+            status="charged",
+        )
+
+    def rebate(card_id):
+        return CardRebate(
+            virtual_card_id=card_id,
+            amount=Decimal("1.23456"),
+            rate=Decimal("0.0100"),
+            status="pending",
+            organization_id=org_id,
+        )
+
+    async with mk() as s:
+        usd_card, kwd_card = card(usd, "USD"), card(kwd, "KWD")
+        s.add_all([usd_card, kwd_card])
+        await s.commit()
+    async with mk() as s:  # neither card in this session
+        r_usd, r_kwd = rebate(usd_card.id), rebate(kwd_card.id)
+        s.add_all([r_usd, r_kwd])
+        await s.commit()
+    async with mk() as s:  # the card held by this session (no relationship
+        # orders the INSERTs, so the card is flushed first, as production does)
+        held_card = card(kwd2, "KWD")
+        s.add(held_card)
+        await s.flush()
+        r_held = rebate(held_card.id)
+        s.add(r_held)
+        await s.commit()
+    assert await _stored(mk, CardRebate.amount, CardRebate.id, r_usd.id) == Decimal("1.23")
+    assert await _stored(mk, CardRebate.amount, CardRebate.id, r_kwd.id) == Decimal("1.235")
+    assert await _stored(mk, CardRebate.amount, CardRebate.id, r_held.id) == Decimal("1.235")
+
+
+@pytest.mark.asyncio
+async def test_a_payment_run_total_rounds_on_its_payments_currency(realdb):
+    """`payment_runs` has no code: its total is on the one currency its
+    payments' invoices share. Run creation flushes the run before its payments
+    exist, so the flush that adds the first payment rounds the total; a later
+    write of the total looks its legs up in the database."""
+    from app.models.payment import PaymentRun
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    (usd, kwd), ent = await _seed_invoices(mk, org_id, "USD", "KWD")
+    run_ids = {}
+    for code, inv in (("USD", usd), ("KWD", kwd)):
+        async with mk() as s:
+            run = PaymentRun(
+                organization_id=org_id,
+                entity_id=ent,
+                status="draft",
+                total_amount=Decimal("10.23456"),
+            )
+            s.add(run)
+            await s.flush()
+            s.add(
+                Payment(
+                    invoice_id=inv,
+                    entity_id=ent,
+                    payment_run_id=run.id,
+                    amount=Decimal("10.23456"),
+                    status="pending",
+                )
+            )
+            await s.commit()
+            run_ids[code] = run.id
+    assert await _stored(mk, PaymentRun.total_amount, PaymentRun.id, run_ids["USD"]) == Decimal(
+        "10.23"
+    )
+    assert await _stored(mk, PaymentRun.total_amount, PaymentRun.id, run_ids["KWD"]) == Decimal(
+        "10.235"
+    )
+    # A later write, with none of the run's payments in the session.
+    async with mk() as s:
+        from sqlalchemy import select
+
+        run = (
+            await s.execute(select(PaymentRun).where(PaymentRun.id == run_ids["KWD"]))
+        ).scalar_one()
+        run.total_amount = Decimal("7.65432")
+        await s.commit()
+    assert await _stored(mk, PaymentRun.total_amount, PaymentRun.id, run_ids["KWD"]) == Decimal(
+        "7.654"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_payment_run_with_no_known_currency_keeps_three_places(realdb):
+    """No legs, or legs that disagree (a legacy run predating the
+    single-currency guard): no grid, so the total is never rounded to a
+    guessed one."""
+    from app.models.payment import PaymentRun
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    (usd, kwd), ent = await _seed_invoices(mk, org_id, "USD", "KWD")
+    async with mk() as s:
+        empty = PaymentRun(organization_id=org_id, entity_id=ent, total_amount=Decimal("1.2345"))
+        mixed = PaymentRun(organization_id=org_id, entity_id=ent, total_amount=Decimal("1.2345"))
+        s.add_all([empty, mixed])
+        await s.flush()
+        s.add_all(
+            [
+                Payment(
+                    invoice_id=inv,
+                    entity_id=ent,
+                    payment_run_id=mixed.id,
+                    amount=Decimal("1"),
+                    status="pending",
+                )
+                for inv in (usd, kwd)
+            ]
+        )
+        await s.commit()
+    # Postgres rounds the fourth place into the column's three.
+    assert await _stored(mk, PaymentRun.total_amount, PaymentRun.id, empty.id) == Decimal("1.235")
+    assert await _stored(mk, PaymentRun.total_amount, PaymentRun.id, mixed.id) == Decimal("1.235")
+
+
+@pytest.mark.asyncio
+async def test_a_currency_set_later_re_rounds_the_lines_the_session_never_loaded(realdb):
+    """An intake invoice with no code gets a line at 12.345 (no grid yet, so it
+    keeps three places). A later session loads only the invoice and sets USD:
+    the stored line is put on the cent grid in that flush, not left for the ERP
+    to refuse (decisions §849). A payment row is a record of what was sent and
+    keeps its figure. A
+    line the session holds and edits is written by the flush, once; another
+    invoice's line is untouched; and a KWD code keeps the fils."""
+    from sqlalchemy import select
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    (blank, other, dinar), ent = await _seed_invoices(mk, org_id, None, None, None)
+    async with mk() as s:
+        unloaded = InvoiceLineItem(invoice_id=blank, total=Decimal("12.345"))
+        edited = InvoiceLineItem(invoice_id=blank, total=Decimal("1.111"))
+        bystander = InvoiceLineItem(invoice_id=other, total=Decimal("12.345"))
+        fils = InvoiceLineItem(invoice_id=dinar, total=Decimal("12.3456"))
+        pay = Payment(invoice_id=blank, entity_id=ent, amount=Decimal("7.005"), status="pending")
+        s.add_all([unloaded, edited, bystander, fils, pay])
+        await s.commit()
+    assert await _stored(mk, InvoiceLineItem.total, InvoiceLineItem.id, unloaded.id) == Decimal(
+        "12.345"
+    )
+    assert await _stored(mk, Payment.amount, Payment.id, pay.id) == Decimal("7.005")
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == blank))).scalar_one()
+        held = (
+            await s.execute(select(InvoiceLineItem).where(InvoiceLineItem.id == edited.id))
+        ).scalar_one()
+        held.total = Decimal("2.225")
+        inv.currency = "USD"
+        dinar_inv = (await s.execute(select(Invoice).where(Invoice.id == dinar))).scalar_one()
+        dinar_inv.currency = "KWD"
+        await s.commit()
+    line = InvoiceLineItem.total
+    assert await _stored(mk, line, InvoiceLineItem.id, unloaded.id) == Decimal("12.35")
+    assert await _stored(mk, line, InvoiceLineItem.id, edited.id) == Decimal("2.23")
+    assert await _stored(mk, Payment.amount, Payment.id, pay.id) == Decimal("7.005")
+    assert await _stored(mk, line, InvoiceLineItem.id, bystander.id) == Decimal("12.345")
+    assert await _stored(mk, line, InvoiceLineItem.id, fils.id) == Decimal("12.346")
+
+
+@pytest.mark.asyncio
+async def test_a_negative_stored_line_rounds_away_from_zero_like_the_hook(realdb):
+    """Postgres ``round(numeric, n)`` and the hook's ``ROUND_HALF_UP`` agree on
+    both signs: a credit line at -2.345 becomes -2.35 either way."""
+    from sqlalchemy import select
+
+    mk = realdb.sessionmaker("a")
+    (blank,), _ent = await _seed_invoices(mk, realdb.info("a").org_id, None)
+    async with mk() as s:
+        credit = InvoiceLineItem(invoice_id=blank, total=Decimal("-2.345"))
+        s.add(credit)
+        await s.commit()
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == blank))).scalar_one()
+        inv.currency = "EUR"
+        await s.commit()
+    assert Decimal("-2.345").quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) == Decimal("-2.35")
+    assert await _stored(mk, InvoiceLineItem.total, InvoiceLineItem.id, credit.id) == Decimal(
+        "-2.35"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_held_line_with_its_money_expired_is_rounded_in_the_database(realdb):
+    """A line the session holds with its foreign key loaded but its money
+    expired cannot be rounded in memory, so the UPDATE must not skip it."""
+    from sqlalchemy import select
+
+    mk = realdb.sessionmaker("a")
+    (blank,), _ent = await _seed_invoices(mk, realdb.info("a").org_id, None)
+    async with mk() as s:
+        line = InvoiceLineItem(invoice_id=blank, total=Decimal("4.445"))
+        s.add(line)
+        await s.commit()
+    async with mk() as s:
+        held = (
+            await s.execute(select(InvoiceLineItem).where(InvoiceLineItem.id == line.id))
+        ).scalar_one()
+        s.expire(held, ["total", "unit_price"])
+        assert "invoice_id" in held.__dict__
+        inv = (await s.execute(select(Invoice).where(Invoice.id == blank))).scalar_one()
+        inv.currency = "USD"
+        await s.commit()
+    assert await _stored(mk, InvoiceLineItem.total, InvoiceLineItem.id, line.id) == Decimal("4.45")
+
+
+@pytest.mark.asyncio
+async def test_a_voided_payment_keeps_its_amount_and_its_invoice_cannot_be_re_coded(realdb):
+    """A completed KWD payment voided (row kept) and its invoice recalled: a
+    currency PATCH is a coded 409, and no writer that re-codes the invoice
+    anyway restates what left the bank (decisions §849)."""
+    from sqlalchemy import select, update
+
+    from app.models.invoice import InvoiceStatus
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    (kwd,), ent = await _seed_invoices(mk, org_id, "KWD")
+    async with mk() as s:
+        pay = Payment(invoice_id=kwd, entity_id=ent, amount=Decimal("113.275"), status="voided")
+        s.add(pay)
+        await s.execute(
+            update(Invoice)
+            .where(Invoice.id == kwd)
+            .values(status=InvoiceStatus.ready_for_review, amount=Decimal("113.28"))
+        )
+        await s.commit()
+    async with realdb.client(key="a", role="admin") as c:
+        refused = await c.patch(f"/api/invoices/{kwd}", json={"currency": "USD"})
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "invoice_currency_has_payments"
+    async with mk() as s:
+        assert (
+            await s.execute(select(Invoice.currency).where(Invoice.id == kwd))
+        ).scalar_one() == "KWD"
+        # Any other writer that re-codes it: the payment is still not re-graded.
+        inv = (await s.execute(select(Invoice).where(Invoice.id == kwd))).scalar_one()
+        held = (await s.execute(select(Payment).where(Payment.id == pay.id))).scalar_one()
+        inv.currency = "USD"
+        await s.commit()
+        assert held.amount == Decimal("113.275")
+    assert await _stored(mk, Payment.amount, Payment.id, pay.id) == Decimal("113.275")

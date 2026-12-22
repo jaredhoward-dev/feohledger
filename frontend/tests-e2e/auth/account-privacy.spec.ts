@@ -149,6 +149,25 @@ test.describe('/profile — Your data', () => {
 							{ kind: 'open_approvals', count: 1, name: 'Acme Corp', slug: 'acme' },
 							// A kind this build does not know is left out, not half-stated.
 							{ kind: 'open_something_else', count: 7, name: 'Acme Corp', slug: 'acme' }
+						],
+						deferrals: [
+							{
+								name: 'Acme Corp',
+								slug: 'acme',
+								recorded: true,
+								answer_due: '2027-01-12',
+								extended: false,
+								extension_reason: null
+							},
+							{
+								name: 'Globex',
+								slug: 'globex',
+								recorded: true,
+								answer_due: '2027-03-12',
+								extended: true,
+								extension_reason: 'The carrier disputes this invoice.'
+							},
+							{ name: 'Initech', slug: 'initech', recorded: false, answer_due: null }
 						]
 					})
 				);
@@ -162,7 +181,19 @@ test.describe('/profile — Your data', () => {
 			'Acme Corp: 2 unpaid invoices you entered, changed or approved.'
 		);
 		await expect(blocked).toContainText('Acme Corp: 1 invoice is waiting on you.');
-		await expect(blocked.getByRole('listitem')).toHaveCount(2);
+		await expect(blocked.getByRole('list').first().getByRole('listitem')).toHaveCount(2);
+		// When each workspace's answer is due, only as the server dated it (§867).
+		const answers = card.getByTestId('account-erase-deferrals').getByRole('listitem');
+		await expect(answers).toHaveCount(3);
+		await expect(answers.nth(0)).toContainText('Acme Corp: your request was received');
+		await expect(answers.nth(0)).toContainText('Jan 12, 2027');
+		await expect(answers.nth(1)).toContainText('extended the time to answer to Mar 12, 2027');
+		await expect(answers.nth(1)).toContainText('The carrier disputes this invoice.');
+		await expect(answers.nth(2)).toContainText('Initech: your request could not be recorded');
+		await expect(answers.nth(2)).not.toContainText('2027');
+		await expect(card.getByTestId('account-erase-rights')).toContainText(
+			'right to complain to a data protection supervisory authority'
+		);
 		await expect(card.getByTestId('account-erase-way-out')).toContainText(
 			'an admin of the workspace can deactivate you, which ends your access at once'
 		);
@@ -171,6 +202,33 @@ test.describe('/profile — Your data', () => {
 		// Stated before any password is asked for.
 		await expect(page.getByRole('dialog')).toHaveCount(0);
 		expect(posted).toEqual([{ confirm: true }]);
+	});
+
+	test('with something else in the way too, says no workspace was sent the request', async ({
+		page
+	}) => {
+		await page.route(
+			(url) => url.pathname === '/api/auth/account/erasure',
+			(route) =>
+				json(
+					route,
+					409,
+					refusal('account_erasure_blocked', {
+						blockers: [
+							{ kind: 'open_invoices', count: 2, name: 'Acme Corp', slug: 'acme' },
+							{ kind: 'last_admin', name: 'Initech', slug: 'initech' }
+						],
+						deferrals: []
+					})
+				)
+		);
+		const card = await openCard(page);
+		await card.getByTestId('account-erase-open').click();
+		await expect(card.getByTestId('account-erase-not-sent')).toContainText(
+			'your request was not sent to any workspace'
+		);
+		await expect(card.getByTestId('account-erase-deferrals')).toHaveCount(0);
+		await expect(card.getByTestId('account-erase-rights')).toHaveCount(0);
 	});
 
 	test('a blocker in a workspace still joined links to that workspace’s sign-in page', async ({

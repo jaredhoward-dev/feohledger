@@ -18,12 +18,16 @@ A server-side catcher that turns one back into text reads it through
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
 
 from app.config import settings
 from app.services.credential_crypto import CredentialCryptoError
+
+if TYPE_CHECKING:
+    from app.services.erasure_deferral_notices import AnswerTerm
 
 
 def coded_refusal(code: str, message: str, **params: object) -> dict:
@@ -366,6 +370,22 @@ INVOICE_CURRENCY_REQUIRED = "invoice_currency_required"
 #: The same field holding something that is not a three-letter ISO 4217 code.
 #: Params: ``value``.
 INVOICE_CURRENCY_INVALID = "invoice_currency_invalid"
+#: ``PATCH /api/invoices/{id}`` changing the currency of an invoice that has a
+#: payment row in any status (a void one included). A payment's amount records
+#: what was sent in the invoice's currency; re-coding the invoice would restate
+#: it, and a run's total and label with it (decisions §849).
+INVOICE_CURRENCY_HAS_PAYMENTS = "invoice_currency_has_payments"
+#: ``PATCH /api/invoices/{id}``, ``PUT /{id}/line-items`` or an approval's
+#: corrections changing the amounts or lines of an invoice that has a payment
+#: row in any status (a void one included). The payment records what was sent
+#: for those figures; a correction is a credit memo or a new invoice
+#: (decisions §857).
+INVOICE_AMOUNTS_HAVE_PAYMENTS = "invoice_amounts_have_payments"
+#: The same doors moving the payee (the linked vendor, the remittance address
+#: or the payment method) of an invoice with a payment row in any status. The
+#: payment records who was paid; a different payee is a new invoice
+#: (decisions §857).
+INVOICE_PAYEE_HAS_PAYMENTS = "invoice_payee_has_payments"
 
 
 def invoice_currency(raw: str | None, *, creating: bool = False) -> str:
@@ -757,9 +777,10 @@ USER_DELETE_OPEN_RECORDS_MESSAGE = (
 MEMBERSHIP_LEAVE_OPEN_RECORDS = "membership_leave_open_records"
 MEMBERSHIP_LEAVE_OPEN_RECORDS_MESSAGE = (
     "You can't leave this workspace yet: open records here still name you (unpaid "
-    "invoices, approvals, payment runs or reviews waiting for a second person). An "
-    "admin can deactivate you now, which ends your access; leave once those records "
-    "are settled."
+    "invoices, approvals, payment runs or reviews waiting for a second person), and you "
+    "can't set aside a hold on your own records. Ask an admin: they can deactivate you "
+    "now, which ends your access, or remove you from the workspace with a recorded "
+    "reason. Otherwise leave once those records are settled."
 )
 
 
@@ -767,6 +788,115 @@ def membership_leave_open_records_detail(holds: dict[str, int]) -> dict:
     """The 409 detail of a leave refused by open records."""
     return coded_refusal(
         MEMBERSHIP_LEAVE_OPEN_RECORDS, MEMBERSHIP_LEAVE_OPEN_RECORDS_MESSAGE, holds=dict(holds)
+    )
+
+
+#: `POST /api/privacy/requests/{id}/override`: an admin's override of a
+#: deferred erasure met records it may not proceed past (decisions §859):
+#: work waiting on the person, or a payment run of theirs that can still move
+#: money. `params.blockers` is `{kind: count}`.
+ERASURE_OVERRIDE_BLOCKED = "erasure_override_blocked"
+ERASURE_OVERRIDE_BLOCKED_MESSAGE = (
+    "This erasure can't be overridden yet: work still waits on this person (an invoice "
+    "assigned to them, an approval step, a workflow that names them) or a payment run "
+    "they created can still move money. Reassign that work and finish or cancel the run, "
+    "then override again."
+)
+#: The request named is not an erasure of a member that is still deferred.
+ERASURE_OVERRIDE_NOT_DEFERRED = "erasure_override_not_deferred"
+ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE = (
+    "Only an erasure that is waiting on open records can be overridden, and this one "
+    "is not (it was answered, or it is not an erasure of a member)."
+)
+
+
+#: `POST /api/privacy/requests/{id}/extension` (decisions §867): the request
+#: named is not an erasure of a member that is still deferred.
+ERASURE_EXTENSION_NOT_DEFERRED = "erasure_extension_not_deferred"
+ERASURE_EXTENSION_NOT_DEFERRED_MESSAGE = (
+    "Only an erasure that is waiting on open records can have its answer date "
+    "extended, and this one is not (it was answered, or it is not an erasure of a member)."
+)
+#: The first month is over: the person had to be told of an extension by
+#: `params.tell_by` (`YYYY-MM-DD`).
+ERASURE_EXTENSION_TOO_LATE = "erasure_extension_too_late"
+#: It was already extended to the latest date there is, `params.latest`.
+ERASURE_EXTENSION_AT_LIMIT = "erasure_extension_at_limit"
+#: The new date is not after `params.after` or is past `params.latest`.
+ERASURE_EXTENSION_DATE_OUT_OF_RANGE = "erasure_extension_date_out_of_range"
+
+
+def erasure_extension_not_deferred_detail() -> dict:
+    """The 409 detail of an extension of a request that is not waiting."""
+    return coded_refusal(ERASURE_EXTENSION_NOT_DEFERRED, ERASURE_EXTENSION_NOT_DEFERRED_MESSAGE)
+
+
+def erasure_extension_too_late_detail(tell_by: date) -> dict:
+    """The 409 detail of an extension asked for after the first month."""
+    return coded_refusal(
+        ERASURE_EXTENSION_TOO_LATE,
+        "The time to answer this request can no longer be extended: the person had to "
+        f"be told of an extension within one month of the request, by {tell_by.isoformat()}.",
+        tell_by=tell_by.isoformat(),
+    )
+
+
+def erasure_extension_at_limit_detail(latest: date) -> dict:
+    """The 409 detail of a further extension of one already at the ceiling."""
+    return coded_refusal(
+        ERASURE_EXTENSION_AT_LIMIT,
+        "The time to answer this request is already extended to the latest date allowed, "
+        f"{latest.isoformat()}, three months after the request was received.",
+        latest=latest.isoformat(),
+    )
+
+
+def erasure_extension_refusal(term: "AnswerTerm", today: date) -> dict | None:
+    """The coded refusal of an extension recorded ``today``, whatever its date,
+    or None when one can be recorded. The route raises it and the history ships
+    it beside the row, so the two cannot disagree."""
+    if today > term.tell_by:
+        return erasure_extension_too_late_detail(term.tell_by)
+    if term.due >= term.ceiling:
+        return erasure_extension_at_limit_detail(term.ceiling)
+    return None
+
+
+def erasure_extension_date_out_of_range_detail(*, after: date, latest: date) -> dict:
+    """The 422 detail of an extension to a date outside the allowed window."""
+    return coded_refusal(
+        ERASURE_EXTENSION_DATE_OUT_OF_RANGE,
+        f"Choose a date after {after.isoformat()}, when the answer is due now, and no "
+        f"later than {latest.isoformat()}, three months after the request was received.",
+        after=after.isoformat(),
+        latest=latest.isoformat(),
+    )
+
+
+def erasure_override_blocked_detail(blockers: dict[str, int]) -> dict:
+    """The 409 detail of an override refused by records it may not pass."""
+    return coded_refusal(
+        ERASURE_OVERRIDE_BLOCKED, ERASURE_OVERRIDE_BLOCKED_MESSAGE, blockers=dict(blockers)
+    )
+
+
+#: `POST /api/admin/users/{id}/delete-override`: an admin's delete past open
+#: records met records it may not proceed past, the same rule as the erasure
+#: override (`segregation_holds.override_blockers`, decisions §864).
+#: `params.blockers` is `{kind: count}`.
+USER_DELETE_OVERRIDE_BLOCKED = "user_delete_override_blocked"
+USER_DELETE_OVERRIDE_BLOCKED_MESSAGE = (
+    "This person can't be deleted past their open records yet: work still waits on them "
+    "(an invoice assigned to them, an approval step, a workflow that names them) or a "
+    "payment run they created can still move money. Reassign that work and finish or "
+    "cancel the run, then try again."
+)
+
+
+def user_delete_override_blocked_detail(blockers: dict[str, int]) -> dict:
+    """The 409 detail of a delete override refused by records it may not pass."""
+    return coded_refusal(
+        USER_DELETE_OVERRIDE_BLOCKED, USER_DELETE_OVERRIDE_BLOCKED_MESSAGE, blockers=dict(blockers)
     )
 
 

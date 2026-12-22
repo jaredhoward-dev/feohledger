@@ -4,8 +4,10 @@
 // erasure confirmation are the two destructive/sensitive operations here —
 // see `backend/docs/privacy.md`.
 import { api } from '#lib/api.ts';
+import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 import type {
 	DataSubjectRequestList,
+	DataSubjectRequestSummary,
 	DSARRequest,
 	DSARResponse,
 	ErasureRequest,
@@ -45,6 +47,32 @@ export async function downloadDsarBundle(path: string, filename: string): Promis
  *  (`status: "noop"`). */
 export function submitErasure(body: ErasureRequest): Promise<ErasureResponse> {
 	return api.post<ErasureResponse>('/api/privacy/erasure', body);
+}
+
+/** An admin's override of an erasure deferred by open records (decisions
+ *  §859): the deferred request it answers, a reason, and a second-factor
+ *  proof (`step_up`, operation `erasure_override`). */
+export function overrideDeferredErasure(
+	requestId: string,
+	body: { reason: string; step_up?: StepUpProof }
+): Promise<ErasureResponse> {
+	return api.post<ErasureResponse>(
+		`/api/privacy/requests/${encodeURIComponent(requestId)}/override`,
+		body
+	);
+}
+
+/** Record an extension of the time to answer a deferred erasure (decisions
+ *  §867): the new date (`YYYY-MM-DD`) and a reason the person can see. It
+ *  tells the person nothing by itself. */
+export function extendDeferredErasure(
+	requestId: string,
+	body: { reason: string; due: string }
+): Promise<DataSubjectRequestSummary> {
+	return api.post<DataSubjectRequestSummary>(
+		`/api/privacy/requests/${encodeURIComponent(requestId)}/extension`,
+		body
+	);
 }
 
 /** The privacy officer's request history for this tenant — PII-free. */

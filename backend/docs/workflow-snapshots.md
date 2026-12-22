@@ -25,6 +25,19 @@ WorkflowInstance (per invoice, frozen)
   └── steps_config_snapshot: { steps: [...] } ← frozen at upload time
 ```
 
+**One write reaches a snapshot after creation**: when a named approver leaves
+the workspace or is erased, their id is replaced by the workspace owner's
+(`services/approval_handover`, decisions §868). No rule changes (levels,
+amounts, counts and segregation stand), and without it the invoice would wait
+for an account that can never act. Nothing else may write it.
+A recall does not: it is refused instead when the snapshot's approvers could no
+longer approve the invoice (`invoice_recall_no_approver`, decisions §873).
+
+**The definition is read `FOR SHARE`** (`workflow_engine._definition_to_freeze`),
+so the steps an invoice freezes are the ones in force when it commits: an edit
+or a handover under way is waited for, and one that comes later waits for the
+invoice. Whoever writes a definition's steps back locks its row first.
+
 ### When there is no snapshot to read — fail CLOSED
 
 Not every invoice has a `WorkflowInstance`. `email_intake` and `peppol_receive`

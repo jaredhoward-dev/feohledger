@@ -295,6 +295,8 @@
   "advSearchDueTo": "Due to",
   "advSearchAny": "Any",
   "advSearchInvalidAmount": "Enter a valid amount (e.g. 1000)",
+  "advSearchCurrency": "Currency",
+  "advSearchInvalidCurrency": "Enter a three-letter currency code, such as USD or KWD",
   "advSearchMinMaxError": "Min must not exceed max",
   "advSearchClearField": "Clear {label}",
   "@advSearchClearField": {
@@ -433,6 +435,18 @@
   "codedRefusalInvoiceStaleApproval": "This invoice was changed after you loaded it. Reload it and review the current version before approving.",
   "@codedRefusalInvoiceStaleApproval": {
     "description": "Coded refusal (lib/l10n/coded_refusal_messages.dart) `invoice_stale_approval`: the invoice changed after the approver loaded it, so nothing was approved."
+  },
+  "codedRefusalInvoiceCurrencyHasPayments": "This invoice has a payment on record, so its currency cannot be changed: the payment states what was paid in the invoice's current currency.",
+  "@codedRefusalInvoiceCurrencyHasPayments": {
+    "description": "Coded refusal (lib/l10n/coded_refusal_messages.dart) `invoice_currency_has_payments`: re-coding the currency of an invoice that has a payment row (backend decisions \u00a7849)."
+  },
+  "codedRefusalInvoiceAmountsHavePayments": "This invoice has a payment on record, so its amounts and line items cannot be changed: the payment states what was paid for it. Correct it with a credit memo or a new invoice.",
+  "@codedRefusalInvoiceAmountsHavePayments": {
+    "description": "Coded refusal `invoice_amounts_have_payments`: changing the amounts or line items of an invoice that has a payment row (backend decisions \u00a7857)."
+  },
+  "codedRefusalInvoicePayeeHasPayments": "This invoice has a payment on record, so its vendor, remittance address and payment method cannot be changed: the payment states who was paid. A different payee needs a new invoice.",
+  "@codedRefusalInvoicePayeeHasPayments": {
+    "description": "Coded refusal `invoice_payee_has_payments`: changing the vendor, remittance address or payment method of an invoice that has a payment row (backend decisions \u00a7857)."
   },
   "codedRefusalApprovalLevelReuse": "You already approved an earlier level of this chain; a different approver is required.",
   "@codedRefusalApprovalLevelReuse": {
@@ -601,6 +615,14 @@
   "codedRefusalRecallIsMirror": "This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.",
   "@codedRefusalRecallIsMirror": {
     "description": "Coded refusal `invoice_recall_is_mirror`: the invoice is itself an inter-company mirror."
+  },
+  "codedRefusalRecallNoApproverRecaller": "This invoice can't be approved again without your approval, and whoever recalls an approval can't approve the invoice again. Ask someone else who can approve invoices to recall it.",
+  "@codedRefusalRecallNoApproverRecaller": {
+    "description": "Coded refusal `invoice_recall_no_approver` with reason `recaller`: it could not be approved again without the reader, so someone else must recall it."
+  },
+  "codedRefusalRecallNoApproverDeparted": "This invoice needs the approval of people who can no longer approve in this workspace, so nobody could approve it again. Give one of them approval access again, or delete the invoice and enter it again.",
+  "@codedRefusalRecallNoApproverDeparted": {
+    "description": "Coded refusal `invoice_recall_no_approver` with reason `departed`: the approvers the invoice needs can no longer approve in this workspace."
   },
   "codedRefusalErpVoidInProgress": "This bill is being voided in the accounting system right now. Wait a few minutes, then check again.",
   "@codedRefusalErpVoidInProgress": {
@@ -848,6 +870,14 @@
     "description": "Edit sheet notice on a financially locked invoice when the server says this user may recall its approval (review-actions recall_approval allowed)."
   },
   "invoiceEditLockedHelper": "Frozen after approval",
+  "invoiceEditPaidNotice": "A payment is on record for this invoice, so the vendor and amount are frozen. GL account and description can still be changed.",
+  "@invoiceEditPaidNotice": {
+    "description": "Edit sheet notice on an invoice with a payment row that is not approval-locked (backend decisions \u00a7863): the vendor and amount fields are read-only; GL account and description stay editable."
+  },
+  "invoiceEditPaidHelper": "Frozen: a payment is on record",
+  "@invoiceEditPaidHelper": {
+    "description": "Helper text under a field frozen because the invoice has a payment on record (backend decisions \u00a7863)."
+  },
   "invoiceEditDueDateHint": "Due date, currently {value}. Double tap to change.",
   "@invoiceEditDueDateHint": {
     "placeholders": {

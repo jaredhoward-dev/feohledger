@@ -9,15 +9,16 @@ view. The request-tracking responses are strict and PII-free.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.models.data_subject_request import (
     REQUEST_TYPES,
     SUBJECT_TYPES,
 )
 from app.schemas.auth import MFAStepUpRequest
+from app.utils.dates import utc_today
 
 # Surfaced for the OpenAPI docs + validation error messages.
 SUBJECT_TYPE_VALUES = list(SUBJECT_TYPES)
@@ -112,6 +113,69 @@ class ErasureRequest(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+def _trimmed_reason(value: str) -> str:
+    """A recorded reason, judged and kept trimmed: spaces pad past
+    ``min_length`` and say nothing."""
+    trimmed = value.strip()
+    if len(trimmed) < 10:
+        raise ValueError("reason must be at least 10 characters, not counting spaces")
+    return trimmed
+
+
+class ErasureOverrideRequest(BaseModel):
+    """An admin's override of a deferred erasure
+    (``POST /api/privacy/requests/{request_id}/override``, decisions §859).
+    ``reason`` is why the workspace proceeds while records are still open; it
+    is kept on the ``privacy.erasure.override`` audit row and as the note of
+    the completed request in the history, so it names no one."""
+
+    reason: str = Field(..., min_length=10, max_length=500)
+    step_up: MFAStepUpRequest | None = Field(
+        default=None,
+        description=(
+            "A current authenticator `code`, or a passkey `assertion` minted by "
+            "/api/auth/mfa/step-up/passkey for operation `erasure_override`."
+        ),
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_says_something(cls, value: str) -> str:
+        return _trimmed_reason(value)
+
+
+#: Characters of an extension's reason, which is also emailed to the person.
+EXTENSION_REASON_MAX = 500
+
+
+class ErasureExtensionRequest(BaseModel):
+    """An extension of the time to answer a deferred erasure
+    (``POST /api/privacy/requests/{request_id}/extension``, decisions §867)."""
+
+    reason: str = Field(
+        ...,
+        min_length=10,
+        max_length=EXTENSION_REASON_MAX,
+        description=(
+            "Why more time is needed, written for the person: when the request is "
+            "their own, it is emailed to them and their profile card shows it. "
+            "Names no one. Kept on the request, not in the audit trail."
+        ),
+    )
+    due: date = Field(
+        ...,
+        description=(
+            "The new date the answer is due: after the current one, and at most "
+            "three calendar months after the request was received."
+        ),
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_says_something(cls, value: str) -> str:
+        return _trimmed_reason(value)
+
+
 class ErasureResponse(BaseModel):
     request_id: str
     subject_type: str
@@ -139,6 +203,10 @@ class ErasureResponse(BaseModel):
     passkeys_deleted: int = 0
     # The subject's sessions in this workspace that the erasure ended.
     sessions_revoked: int = 0
+    # An override was recorded with this erasure. False from the override route
+    # when nothing was left to proceed past (decisions §876), so the page does
+    # not claim a trail row that was not written.
+    override_recorded: bool = False
 
 
 class AccountExportRequest(BaseModel):
@@ -198,9 +266,58 @@ class DataSubjectRequestSummary(BaseModel):
     note: str | None
     created_at: datetime | None
     completed_at: datetime | None
+    # A deferred erasure only: the date an answer to the person is due, one
+    # calendar month after it was received, or the date an admin extended it
+    # to (decisions §866, §867, ``erasure_deferral_notices.answer_term``).
+    # None on every other row.
+    answer_due: date | None = None
+    # A deferred erasure only: one month after receipt, the day by which the
+    # person must have been told of an extension.
+    extension_tell_by: date | None = None
+    # A deferred erasure only: the last day to answer (``answer_due``, on the
+    # UTC date) has passed.
+    answer_overdue: bool = False
+    # A deferred erasure only: the person is no longer a member here (an admin
+    # deleted them, they were removed or left, or their account was erased and
+    # this workspace's own request was not). No open record holds the erasure
+    # any more, but it has NOT been carried out: what the workspace holds of
+    # them is still there until it is asked for again (decisions §876).
+    subject_removed: bool = False
+    # Why an extension recorded now would be refused whatever its date, as the
+    # coded refusal ``POST /requests/{id}/extension`` answers with; None when
+    # one can be recorded, and on every row that is not a deferred erasure.
+    extension_refusal: dict | None = None
+    # The latest date an extension recorded now may set; None when none can be.
+    extendable_until: date | None = None
+    # The extension in force, if one was recorded (kept once answered).
+    extended_due: date | None = None
+    extended_at: datetime | None = None
+    extension_reason: str | None = None
+    # When the email telling the person of the extension in force was accepted
+    # for sending (decisions §874). None: not known to be sent, so the admin
+    # tells them; always None on a workspace's own request, which emails nobody.
+    extension_emailed_at: datetime | None = None
 
     @classmethod
-    def from_row(cls, row) -> DataSubjectRequestSummary:
+    def from_row(
+        cls, row, *, account_erased: bool = False, member: bool = True
+    ) -> DataSubjectRequestSummary:
+        from app.api.refusals import (
+            erasure_extension_not_deferred_detail,
+            erasure_extension_refusal,
+        )
+        from app.services.erasure_deferral_notices import answer_term, carried_out_elsewhere
+
+        term = answer_term(row)
+        today = utc_today()
+        done = carried_out_elsewhere(row, account_erased=account_erased)
+        refusal = None
+        if term:
+            refusal = (
+                erasure_extension_not_deferred_detail()
+                if done
+                else erasure_extension_refusal(term, today)
+            )
         return cls(
             id=str(row.id),
             request_type=row.request_type,
@@ -213,6 +330,16 @@ class DataSubjectRequestSummary(BaseModel):
             note=row.note,
             created_at=row.created_at,
             completed_at=row.completed_at,
+            answer_due=term.due if term else None,
+            extension_tell_by=term.tell_by if term else None,
+            answer_overdue=bool(term and not done and term.overdue(today)),
+            subject_removed=bool(term and not done and (account_erased or not member)),
+            extension_refusal=refusal,
+            extendable_until=term.ceiling if term and refusal is None else None,
+            extended_due=row.extended_due,
+            extended_at=row.extended_at,
+            extension_reason=row.extension_reason,
+            extension_emailed_at=row.extension_emailed_at,
         )
 
 

@@ -224,6 +224,9 @@ describe('codedRefusalText', () => {
 		['credit_memo_entity_mismatch', 'refusal.creditMemoEntityMismatch'],
 		['credit_memo_currency_mismatch', 'refusal.creditMemoCurrencyMismatch'],
 		['discount_offer_invoice_currency_unknown', 'refusal.discountOfferInvoiceCurrencyUnknown'],
+		['invoice_currency_has_payments', 'refusal.invoiceCurrencyHasPayments'],
+		['invoice_amounts_have_payments', 'refusal.invoiceAmountsHavePayments'],
+		['invoice_payee_has_payments', 'refusal.invoicePayeeHasPayments'],
 		['discount_offer_invoice_currency_mismatch', 'refusal.discountOfferInvoiceCurrencyMismatch'],
 		['discount_offer_vendor_currency_required', 'refusal.discountOfferVendorCurrencyRequired'],
 		['discount_bulk_no_open_invoices', 'refusal.discountBulkNoOpenInvoices'],
@@ -672,6 +675,29 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('experiment_not_startable', {}, enT)).toBeNull();
 	});
 
+	it('counts the approvers a workflow edit names who are not members (decisions §868)', () => {
+		expect(codedRefusalText('workflow_approver_not_member', { count: 1 }, enT)).toBe(
+			'These steps name 1 approver who is not an active member of this workspace. Choose active members instead.'
+		);
+		expect(codedRefusalText('workflow_approver_not_member', { count: 2 }, enT)).toContain(
+			'2 approvers who are not active members'
+		);
+		expect(codedRefusalText('workflow_approver_not_member', {}, enT)).toBeNull();
+	});
+
+	it('names the running experiment when its arms name them (decisions §873)', () => {
+		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+			const t = translator(catalogue as typeof en, loc);
+			const text = codedRefusalText(
+				'workflow_approver_not_member',
+				{ count: 2, experiment: 'Faster sign-off' },
+				t
+			);
+			expect(text, loc).toContain('Faster sign-off');
+			expect(text, loc).toContain('2');
+		}
+	});
+
 	it("names an expense report's status by its label, and refuses without one", () => {
 		expect(codedRefusalText('expense_report_not_draft', { status: 'submitted' }, enT)).toContain(
 			EN_ALL['expenses.reports.status.submitted']
@@ -1003,7 +1029,8 @@ describe('the no-rail pilot refusals (issue #517)', () => {
 		[undefined, 'refusal.paymentRunSegregation'],
 		['a_newer_step', 'refusal.paymentRunSegregation'],
 		['nacha_export', 'refusal.paymentRunSegregationExport'],
-		['record_outside', 'refusal.paymentRunSegregationRecord']
+		['record_outside', 'refusal.paymentRunSegregationRecord'],
+		['compliance_release', 'refusal.paymentRunSegregationRelease']
 	] as [string | undefined, RefusalTestKey][])(
 		'maker-checker on the %s step names that step (%s)',
 		(step, key) => {
@@ -1350,6 +1377,13 @@ describe('recalling an approval (decisions §374)', () => {
 			] as const) {
 				expect(codedRefusalText(code, { mirror_status: 'approved' }, t)).toBe(cat[key]);
 			}
+			for (const [reason, key] of [
+				['recaller', 'refusal.recallNoApproverRecaller'],
+				['departed', 'refusal.recallNoApproverDeparted']
+			] as const) {
+				expect(codedRefusalText('invoice_recall_no_approver', { reason }, t)).toBe(cat[key]);
+			}
+			expect(codedRefusalText('invoice_recall_no_approver', {}, t)).toBeNull();
 			expect(codedRefusalText('invoice_recall_claimed', { claim: 'virtual_card' }, t)).toBe(
 				cat['refusal.cardBlocksRecall']
 			);
@@ -2167,6 +2201,53 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
+	it('states an override of a deferred erasure or a delete that is refused, in every locale (decisions §859, §864)', () => {
+		for (const code of [
+			'erasure_override_blocked',
+			'erasure_override_not_deferred',
+			'user_delete_override_blocked'
+		]) {
+			expect(backendSource('api/refusals.py')).toContain(`= "${code}"`);
+			for (const [locale, messages] of LOCALES) {
+				const out = localizeApiDetail(
+					{ code, message: 'server English', params: { blockers: { open_approvals: 1 } } },
+					translator(messages as Record<string, string>, locale)
+				);
+				expect(out, `${locale} ${code}`).toBeTruthy();
+				expect(out, `${locale} ${code}`).not.toBe('server English');
+				expect(out, `${locale} ${code}`).not.toContain('refusal.');
+			}
+		}
+	});
+
+	it('states a refused extension of an erasure’s answer date, with its dates, in every locale (decisions §867)', () => {
+		const cases = [
+			['erasure_extension_not_deferred', {}, 0],
+			['erasure_extension_too_late', { tell_by: '2027-01-12' }, 1],
+			['erasure_extension_at_limit', { latest: '2027-03-12' }, 1],
+			['erasure_extension_date_out_of_range', { after: '2027-01-12', latest: '2027-03-12' }, 2]
+		] as const;
+		for (const [code, params, dates] of cases) {
+			expect(backendSource('api/refusals.py')).toContain(`= "${code}"`);
+			for (const [locale, messages] of LOCALES) {
+				const t = translator(messages as Record<string, string>, locale);
+				const out = localizeApiDetail({ code, message: 'server English', params }, t);
+				expect(out, `${locale} ${code}`).toBeTruthy();
+				expect(out, `${locale} ${code}`).not.toBe('server English');
+				expect(out, `${locale} ${code}`).not.toMatch(/refusal\.|[{}]|2027-0/);
+				expect(out?.match(/2027/g) ?? [], `${locale} ${code}`).toHaveLength(dates);
+			}
+		}
+		// A date it cannot read is not half-stated: the server's sentence shows.
+		const [, en] = LOCALES[0];
+		expect(
+			localizeApiDetail(
+				{ code: 'erasure_extension_too_late', message: 'server English', params: {} },
+				translator(en as Record<string, string>, 'en')
+			)
+		).toBeNull();
+	});
+
 	it('lists what holds an erasure or a delete, and always says the way out', () => {
 		expect(backendSource('api/refusals.py')).toContain(
 			'ERASURE_OPEN_RECORDS = "erasure_open_records"'
@@ -2208,6 +2289,11 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			);
 			expect(left, locale).toBeTruthy();
 			expect(left, locale).not.toBe('server English');
+			if (locale === 'en') {
+				// The person cannot set aside their own hold; an admin can remove
+				// them with a reason (decisions §864).
+				expect(left).toContain('remove you from the workspace with a recorded reason');
+			}
 		}
 		for (const code of ['erasure_open_records', 'user_delete_open_records']) {
 			for (const [locale, messages] of LOCALES) {
@@ -2229,7 +2315,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
-	it('links the kinds a list can show to that list, filtered to the person (decisions §819, §820, §827, §835)', () => {
+	it('links the kinds a list can show to that list, filtered to the person (decisions §819, §820, §827, §835, §843, §847, §852)', () => {
 		const uid = '7d4c2e1a-0000-4000-8000-000000000001';
 		const every = Object.fromEntries(OPEN_RECORD_KINDS.map((kind, i) => [kind, i + 1]));
 		for (const [locale, messages] of LOCALES) {
@@ -2237,8 +2323,11 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			const links = openRecordLinks(every, uid, t);
 			expect(links.map((l) => l.kind), locale).toEqual([
 				'open_invoices',
+				'open_receiving',
+				'open_quality_inspections',
 				'open_exceptions',
 				'open_approvals',
+				'open_approval_steps',
 				'workflow_approver',
 				'open_payment_runs',
 				'open_expenses',
@@ -2246,13 +2335,17 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				'open_requisitions',
 				'open_vendor_changes',
 				'open_vendor_reviews',
+				'open_portal_logins',
 				'recurring_templates',
 				'open_intake_requests'
 			]);
 			expect(links.map((l) => l.href)).toEqual([
 				`/invoices?held_by=${uid}`,
+				`/goods-receipts?held_by=${uid}`,
+				`/goods-receipts?tab=inspections&held_by=${uid}`,
 				`/exceptions?status=all&held_by=${uid}`,
 				`/invoices?waiting_on=${uid}`,
+				`/invoices?steps_on=${uid}`,
 				`/workflows?held_by=${uid}`,
 				`/payments?tab=runs&held_by=${uid}`,
 				`/expenses?tab=reports&held_by=${uid}`,
@@ -2260,6 +2353,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				`/requisitions?held_by=${uid}`,
 				`/vendors/change-requests?held_by=${uid}`,
 				`/vendors/screening?held_by=${uid}`,
+				`/vendors/portal-logins?held_by=${uid}`,
 				`/recurring?held_by=${uid}`,
 				`/intake?held_by=${uid}`
 			]);
@@ -2270,7 +2364,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 		const t = translator(LOCALES[0][1] as Record<string, string>, LOCALES[0][0]);
 		// No count of a linkable kind, or no person to filter on: no link.
-		expect(openRecordLinks({ open_receiving: 2 }, uid, t)).toEqual([]);
+		expect(openRecordLinks({ open_approval_steps: 0 }, uid, t)).toEqual([]);
 		expect(openRecordLinks({ open_invoices: 0 }, uid, t)).toEqual([]);
 		expect(openRecordLinks(every, '', t)).toEqual([]);
 	});

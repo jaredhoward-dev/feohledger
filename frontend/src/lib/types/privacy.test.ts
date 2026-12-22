@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
 	DEFERRED_NEXT_KEYS,
 	deferredHolds,
+	answerDueKey,
+	askedByPerson,
+	extensionOffered,
+	extensionReady,
+	extensionToldKey,
+	extensionWindow,
 	openDeferrals,
 	DSAR_COUNTED_SECTIONS,
 	DSAR_COUNT_LABEL_KEYS,
@@ -117,6 +123,119 @@ describe('the erasure summary', () => {
 	});
 });
 
+describe('extending the time to answer a deferred erasure (decisions §867)', () => {
+	const row = {
+		status: 'deferred' as const,
+		answer_due: '2027-01-31',
+		extension_tell_by: '2027-01-31',
+		extendable_until: '2027-03-31'
+	};
+
+	it('offers the day after the date in force through the server limit', () => {
+		expect(extensionWindow(row)).toEqual({
+			from: '2027-02-01',
+			to: '2027-03-31',
+			tellBy: '2027-01-31'
+		});
+		// Extended once already: later than that, and still told by the first month's end.
+		expect(extensionWindow({ ...row, answer_due: '2027-02-28' })).toEqual({
+			from: '2027-03-01',
+			to: '2027-03-31',
+			tellBy: '2027-01-31'
+		});
+	});
+
+	it('offers nothing when the server takes no extension', () => {
+		expect(extensionWindow({ ...row, extendable_until: null })).toBeNull();
+		expect(extensionWindow({ ...row, answer_due: '2027-03-31' })).toBeNull();
+		expect(extensionWindow({ ...row, status: 'superseded' })).toBeNull();
+		// An older server sends none of these.
+		expect(extensionWindow({ status: 'deferred', answer_due: '2027-01-31' })).toBeNull();
+	});
+
+	it('is ready with a real reason and a date inside the window', () => {
+		const window = extensionWindow(row)!;
+		const reason = 'A dispute is still open.';
+		expect(extensionReady(reason, '2027-02-01', window)).toBe(true);
+		expect(extensionReady(reason, '2027-03-31', window)).toBe(true);
+		for (const due of ['', '2027-01-31', '2027-04-01']) {
+			expect(extensionReady(reason, due, window), due).toBe(false);
+		}
+		expect(extensionReady('   too short   ', '2027-02-01', window)).toBe(false);
+	});
+
+	it('tells the person’s own request from the workspace’s', () => {
+		expect(askedByPerson({ subject_id: 'p', requested_by: 'p' })).toBe(true);
+		expect(askedByPerson({ subject_id: 'p', requested_by: 'admin' })).toBe(false);
+		expect(askedByPerson({ subject_id: 'p', requested_by: null })).toBe(false);
+		expect(askedByPerson({ subject_id: null, requested_by: null })).toBe(false);
+	});
+
+	it('states a due or an overdue answer on the server’s word alone', () => {
+		const long = '2020-01-01T00:00:00Z';
+		expect(answerDueKey({})).toBe('admin.privacy.deferred.answerDue');
+		expect(answerDueKey({ answer_overdue: false, extended_at: long })).toBe(
+			'admin.privacy.deferred.answerDueExtended'
+		);
+		expect(answerDueKey({ answer_overdue: true })).toBe('admin.privacy.deferred.answerOverdue');
+		expect(answerDueKey({ answer_overdue: true, extended_at: long })).toBe(
+			'admin.privacy.deferred.answerOverdueExtended'
+		);
+	});
+
+	it('renders Extend unless no verdict came or the request is already carried out', () => {
+		const because = (code: string) => ({ code, message: '' });
+		expect(extensionOffered(null)).toBe(true);
+		expect(extensionOffered(because('erasure_extension_too_late'))).toBe(true);
+		expect(extensionOffered(because('erasure_extension_at_limit'))).toBe(true);
+		expect(extensionOffered(because('erasure_extension_not_deferred'))).toBe(false);
+		expect(extensionOffered(undefined)).toBe(false);
+	});
+
+	it('says the person was emailed only when the server says so (decisions §874)', () => {
+		const own = { subject_id: 'p', requested_by: 'p', extended_at: '2027-01-05T00:00:00Z' };
+		const sent = '2027-01-05T00:00:01Z';
+		expect(extensionToldKey({ ...own, extension_emailed_at: sent })).toBe(
+			'admin.privacy.deferred.emailed'
+		);
+		// Failed, or an older server that says nothing.
+		expect(extensionToldKey({ ...own, extension_emailed_at: null })).toBe(
+			'admin.privacy.deferred.tellBy'
+		);
+		expect(extensionToldKey(own)).toBe('admin.privacy.deferred.tellBy');
+		expect(extensionToldKey({ ...own, extended_at: null })).toBeNull();
+		// The workspace's own request emails nobody and asks for nothing.
+		expect(extensionToldKey({ ...own, requested_by: 'admin' })).toBeNull();
+	});
+
+	it('says when to tell the person, in all six locales', async () => {
+		const params = { date: 'D1', when: 'D2', reason: 'R', from: 'F', to: 'T', tellBy: 'B', id: 'I' };
+		for (const loc of SUPPORTED_LOCALES) {
+			const dict = await loadAllMessages(loc);
+			for (const [key, named] of [
+				['admin.privacy.deferred.answerDueExtended', ['D1', 'D2']],
+				['admin.privacy.deferred.extensionReason', ['R']],
+				['admin.privacy.deferred.answerOverdue', ['D1']],
+				['admin.privacy.deferred.answerOverdueExtended', ['D1', 'D2']],
+				['admin.privacy.deferred.nameOwn', ['I', 'D1']],
+				['admin.privacy.deferred.nameWorkspace', ['I', 'D1']],
+				['admin.privacy.deferred.tellBy', ['D1']],
+				['admin.privacy.extension.bodyOwn', ['D1']],
+				['admin.privacy.extension.bodyWorkspace', ['D1']],
+				['admin.privacy.extension.range', ['F', 'T', 'B']],
+				['admin.privacy.toast.extendedWorkspace', ['D1']],
+				['admin.privacy.toast.extended', ['D1']],
+				['admin.privacy.toast.extendedNotEmailed', ['D1', 'B']],
+				['admin.privacy.deferred.emailed', ['D1']]
+			] as const) {
+				const out = interpolate(dict[key], params, loc);
+				for (const value of named) expect(out, `${loc} ${key}`).toContain(value);
+				expect(out, `${loc} ${key}`).not.toMatch(/[{}]/);
+			}
+		}
+	});
+});
+
 describe('a deferred erasure', () => {
 	it('says how each kind of open record is cleared, in all six locales', async () => {
 		for (const kind of OPEN_RECORD_KINDS) expect(DEFERRED_NEXT_KEYS[kind], kind).toBeTruthy();
@@ -129,9 +248,9 @@ describe('a deferred erasure', () => {
 		}
 	});
 
-	it('says a failed payment run is a hold no admin action clears today', () => {
-		expect(EN_ALL[DEFERRED_NEXT_KEYS.open_payment_runs]).toMatch(/cannot be cancelled today/);
-		expect(EN_ALL[DEFERRED_NEXT_KEYS.open_payment_runs]).toMatch(/no admin action clears this/);
+	it('says a failed payment run cannot be cancelled and that an override passes it (decisions §859)', () => {
+		expect(EN_ALL[DEFERRED_NEXT_KEYS.open_payment_runs]).toMatch(/cannot be cancelled/);
+		expect(EN_ALL[DEFERRED_NEXT_KEYS.open_payment_runs]).toMatch(/override this erasure/);
 	});
 
 	it('reads the held kinds and counts from the stored record, in the server order', () => {
@@ -149,6 +268,12 @@ describe('a deferred erasure', () => {
 		expect(deferredHolds({ status: 'completed', record_counts: { held_by: { open_invoices: 1 } } })).toEqual([]);
 		expect(deferredHolds({ status: 'superseded', record_counts: { held_by: { open_invoices: 1 } } })).toEqual([]);
 		expect(deferredHolds({ status: 'deferred', record_counts: null })).toEqual([]);
+	});
+
+	it('holds nothing for someone no longer a member (decisions §876)', () => {
+		const row = { status: 'deferred' as const, record_counts: { held_by: { open_invoices: 1 } } };
+		expect(deferredHolds({ ...row, subject_removed: true })).toEqual([]);
+		expect(deferredHolds({ ...row, subject_removed: false })).toHaveLength(1);
 	});
 
 	it('explains only the newest deferral of each person, and none that was carried out', () => {

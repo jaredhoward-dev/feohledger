@@ -123,7 +123,7 @@ So every lifecycle event writes an `audit_log` row through
 | Action | Written when | Actor |
 |---|---|---|
 | `exception.raised` | `services/exception_service.create_exception` opens a row | usually `NULL` — a detector, not a person |
-| `exception.resolved` | a human or an agent resolves it, or a PO-match refresh no longer finds its finding | the deciding user; `NULL` (`via: po_match_refresh`) for the refresh |
+| `exception.resolved` | a human or an agent resolves it, or a refresh no longer finds its finding (a PO-match row, or an open advisory `billing_drift` / `price_variance` row, decisions §856) | the deciding user; `NULL` for a refresh (`via: po_match_refresh` / `finding_refresh`) |
 | `exception.escalated` | a human or an agent escalates it | the deciding user |
 | `exception.dismissed` | a human dismisses it | the deciding user |
 | `exception.superseded` | a save moved the facts of an open detector row; the finding was raised again on the invoice as it stands and this row retired (`via: finding_refresh`, `superseded_by`, decisions §705) | `NULL`: nobody decided it |
@@ -189,6 +189,18 @@ the row — **and enforces segregation of duties**. Every decider goes through i
 - `api/portal.py` — a supplier re-uploading a rejected invoice clears the
   `review_rejected` exception it supersedes, with `actor_id=None` (the actor is
   a tenant-scoped `VendorUser`, who holds no control-plane identity).
+- `services/invoice_warnings._withdraw_unsupported_rows` — resolves the
+  invoice's OPEN `billing_drift` / `price_variance` rows as `"Invoice checks"`,
+  `actor_id=None`, `via: "finding_refresh"`, only when the row's check ran
+  over the invoice and found nothing (decisions §856; for billing drift, every
+  code the row states must belong to a rule that ran). A switched-off rule, a
+  gate that stops the check and a failed read never judged the invoice and
+  withdraw nothing. Neither type is payment-blocking, so this is no sign-off;
+  the type is re-checked against `PAYMENT_BLOCKING_EXCEPTION_TYPES` at run
+  time. An `escalated` row, a row being decided and a closed row are left
+  alone. It runs in a savepoint, so a status change never commits without its
+  audit row. No fingerprint is kept, so a finding that comes back raises a new
+  row.
 - `services/invoice_warnings._close_cleared_po_exceptions` — a refresh that no
   longer reports an open `po_mismatch` / `quality_hold` finding resolves the row
   as `"PO match"`, `actor_id=None`, `via: "po_match_refresh"` (the rest of a

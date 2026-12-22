@@ -54,6 +54,7 @@ from app.schemas.workflow import (
     RejectRequest,
     WorkflowInstanceResponse,
 )
+from app.services import paid_invoice_freeze
 from app.services import review as review_svc
 from app.services.erp_send import schedule_auto_send, start_erp_send
 from app.services.extraction_dispatch import dispatch_extraction
@@ -65,6 +66,7 @@ from app.services.invoice_warnings import (
 )
 from app.services.memberships import load_member
 from app.services.storage import upload_invoice_file, upload_refusal_detail
+from app.services.workflow_approvers import naming_approvers
 from app.services.workflow_engine import (
     advance_workflow,
     create_workflow_instance,
@@ -627,14 +629,16 @@ async def review_actions(
     """Would each of the invoice modal's workflow actions accept the CALLER
     on this invoice right now? ``{"approve", "reject", "complete",
     "send_to_erp", "retry_erp", "resubmit", "manage_file", "edit_financials",
-    "recall_approval", "void_erp"}``
+    "edit_amounts", "edit_payee", "recall_approval", "void_erp"}``
     — each ``null`` or the coded ``{code, message, params}`` refusal its
     endpoint would answer with: ``review.review_refusals`` runs `/approve` and
     `/reject`'s gates, :func:`workflow_action_refusals` runs `/complete`,
     `/send-to-erp` and `/retry-erp`'s, :func:`resubmit_refusal` `/resubmit`'s,
     ``invoice_entry.manage_file_refusal`` the `/file` routes',
     ``invoice_entry.edit_financials_refusal`` what `PATCH` (on a financial
-    field) and `PUT /line-items` would answer (decisions §370), and
+    field) and `PUT /line-items` would answer (decisions §370),
+    ``paid_invoice_freeze.paid_edit_verdicts`` what those doors answer a change
+    to the money or payee of an invoice with a payment row (§857, §863), and
     ``review.recall_refusal`` `/recall-approval`'s (decisions §374), and — on a
     failed push that may have left a bill only — ``erp_orphan_lookup_refusal``,
     what ``GET /erp-orphan-bill`` answers before it calls the ERP (§560), and —
@@ -684,7 +688,13 @@ async def review_actions(
         "resubmit": resubmit_refusal(user, invoice),
         "manage_file": manage_file_refusal(user, invoice),
         "edit_financials": edit_financials_refusal(user, invoice),
-        "recall_approval": await review_svc.recall_refusal(db, invoice, actor=user),
+        # The payment freeze (decisions §857, §863): `edit_amounts` (money,
+        # line figures, currency) and `edit_payee` (vendor, remittance address,
+        # payment method), each null or what the edit doors would answer.
+        **await paid_invoice_freeze.paid_edit_verdicts(db, invoice),
+        "recall_approval": await review_svc.recall_refusal(
+            db, invoice, actor=user, org_settings=org.settings
+        ),
         # `POST /void-erp` (decisions §595): the bill a push left in the ERP,
         # voided from the invoice itself. The adapter's scope is read from its
         # class; nothing is called.
@@ -793,7 +803,9 @@ async def recall_approval(
     PEPPOL; 409 ``invoice_recall_is_mirror`` / ``invoice_recall_mirror_unsigned``
     / ``invoice_recall_mirror_progressed`` while the invoice is paired
     inter-company (decisions §573); 409
-    ``invoice_recall_claimed`` while a live payment or virtual card holds it.
+    ``invoice_recall_claimed`` while a live payment or virtual card holds it;
+    409 ``invoice_recall_no_approver`` when someone its frozen steps name can no
+    longer approve here and nobody else could approve it again (decisions §873).
     The permission is the approve and reject doors' (`invoice.approve`), so
     whoever may sign an approval may take one back; the predicate re-reads it
     for the verdict. Writes an `invoice.approval_recalled` audit row; the
@@ -804,23 +816,33 @@ async def recall_approval(
     from app.api.refusals import ROLE_NOT_PERMITTED
 
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
-    invoice = await get_invoice_for_update(db, invoice_id)
-    refused = await review_svc.recall_refusal(db, invoice, actor=user)
-    if refused is not None:
-        code = (
-            status.HTTP_403_FORBIDDEN
-            if refused["code"] == ROLE_NOT_PERMITTED
-            else status.HTTP_409_CONFLICT
+    # Everyone the invoice's steps name stays until this commits: a leave counts
+    # no seat on an approved invoice, so one landing between the check and the
+    # commit would strand it. The accounts before the invoice, the order a
+    # leave takes them in.
+    steps = await review_svc.recall_approval_steps(db, invoice_id)
+    async with naming_approvers(org.id, steps):
+        invoice = await get_invoice_for_update(db, invoice_id)
+        refused = await review_svc.recall_refusal(
+            db, invoice, actor=user, org_settings=org.settings
         )
-        raise HTTPException(status_code=code, detail=refused)
+        if refused is not None:
+            code = (
+                status.HTTP_403_FORBIDDEN
+                if refused["code"] == ROLE_NOT_PERMITTED
+                else status.HTTP_409_CONFLICT
+            )
+            raise HTTPException(status_code=code, detail=refused)
 
-    await review_svc.recall_approval(
-        db, invoice, actor_id=user.id, reason=body.reason, org_settings=org.settings
-    )
-    # The reviewer reads findings for the version in front of them, as after a
-    # resubmit.
-    await refresh_warnings(db, invoice, org_settings=org.settings)
-    return InvoiceResponse.from_db(invoice)
+        await review_svc.recall_approval(
+            db, invoice, actor_id=user.id, reason=body.reason, org_settings=org.settings
+        )
+        # The reviewer reads findings for the version in front of them, as
+        # after a resubmit.
+        await refresh_warnings(db, invoice, org_settings=org.settings)
+        response = InvoiceResponse.from_db(invoice)
+        await db.commit()
+    return response
 
 
 @router.post("/{invoice_id}/resubmit", response_model=InvoiceResponse)

@@ -53,6 +53,7 @@ from app.schemas.workflow_experiments import (
 from app.services.adaptive_workflows import _decimal_days
 from app.services.audit_dispatch import dispatch_audit
 from app.services.touchless import touchless_classification_select
+from app.services.workflow_approvers import naming_approvers
 from app.services.workflow_experiments import (
     PRIMARY_METRICS,
     VARIANT_A,
@@ -249,16 +250,19 @@ async def _definition_names(db: AsyncSession, ids: set[uuid.UUID]) -> dict[uuid.
 
 
 async def _get_experiment(
-    db: AsyncSession, experiment_id: uuid.UUID, *, organization_id: uuid.UUID
+    db: AsyncSession,
+    experiment_id: uuid.UUID,
+    *,
+    organization_id: uuid.UUID,
+    for_update: bool = False,
 ) -> WorkflowExperiment:
-    exp = (
-        await db.execute(
-            select(WorkflowExperiment).where(
-                WorkflowExperiment.id == experiment_id,
-                WorkflowExperiment.organization_id == organization_id,
-            )
-        )
-    ).scalar_one_or_none()
+    query = select(WorkflowExperiment).where(
+        WorkflowExperiment.id == experiment_id,
+        WorkflowExperiment.organization_id == organization_id,
+    )
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    exp = (await db.execute(query)).scalar_one_or_none()
     if exp is None:
         raise HTTPException(status_code=404, detail="Experiment not found.")
     return exp
@@ -333,24 +337,26 @@ async def create_experiment(
         assignments={},
         entity_id=entity_id,
     )
-    db.add(exp)
-    await db.flush()
-    await dispatch_audit(
-        db,
-        correlation_id=uuid.uuid4(),
-        organization_id=user.workspace_id,
-        actor_id=user.id,
-        action="workflow_experiment.created",
-        entity_type="workflow_experiment",
-        entity_id=exp.id,
-        details={
-            "name": exp.name,
-            "workflow_definition_id": str(exp.workflow_definition_id),
-            "split_a_pct": exp.split_a_pct,
-            "primary_metric": exp.primary_metric,
-        },
-    )
-    await db.commit()
+    async with naming_approvers(user.workspace_id, body.config_a, body.config_b) as approvers:
+        approvers.refuse_added([body.config_a, body.config_b])
+        db.add(exp)
+        await db.flush()
+        await dispatch_audit(
+            db,
+            correlation_id=uuid.uuid4(),
+            organization_id=user.workspace_id,
+            actor_id=user.id,
+            action="workflow_experiment.created",
+            entity_type="workflow_experiment",
+            entity_id=exp.id,
+            details={
+                "name": exp.name,
+                "workflow_definition_id": str(exp.workflow_definition_id),
+                "split_a_pct": exp.split_a_pct,
+                "primary_metric": exp.primary_metric,
+            },
+        )
+        await db.commit()
     await db.refresh(exp)
     return _experiment_response(exp, user=user, definition_name=defn.name)
 
@@ -371,53 +377,57 @@ async def update_experiment(
     await ensure_in_entity_scope(
         db, WorkflowExperiment, experiment_id, entity_id, detail="Experiment not found."
     )
-    exp = await _get_experiment(db, experiment_id, organization_id=user.workspace_id)
-    if exp.status != "draft":
-        raise HTTPException(
-            status_code=409,
-            detail="Only draft experiments can be edited.",
+    async with naming_approvers(user.workspace_id, body.config_a, body.config_b) as approvers:
+        exp = await _get_experiment(
+            db, experiment_id, organization_id=user.workspace_id, for_update=True
         )
-    data = body.model_dump(exclude_unset=True)
-    # `draft` is not the same thing as "never ran": `stop` returns a running
-    # experiment to `draft` while KEEPING its recorded `assignments`, and those
-    # invoices are already carrying a variant config frozen onto their workflow
-    # snapshot. Rewriting the arms now would pool invoices that ran under the
-    # old config with invoices that ran under the new one and label the result
-    # "variant B" — a winner called on a config half the sample never saw. The
-    # per-invoice frozen snapshot (decisions §13) is exactly the invariant this
-    # protects, one level up.
-    if exp.assignments and (frozen := sorted(_MEASUREMENT_FIELDS & set(data))):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Cannot change {', '.join(frozen)} — this experiment has already "
-                f"assigned {len(exp.assignments)} invoice(s), which are running under "
-                "the current arms. Conclude it and start a new experiment instead."
-            ),
-        )
-    if "primary_metric" in data and data["primary_metric"] not in PRIMARY_METRICS:
-        raise HTTPException(
-            status_code=422,
-            detail=f"primary_metric must be one of {sorted(PRIMARY_METRICS)}.",
-        )
-    # Applied and named only when the value differs from the stored one — a
-    # field merely present in the body is not a change (#575).
-    changed = sorted(f for f, v in data.items() if getattr(exp, f) != v)
-    for field in changed:
-        setattr(exp, field, data[field])
-    await db.flush()
-    if changed:
-        await dispatch_audit(
-            db,
-            correlation_id=uuid.uuid4(),
-            organization_id=user.workspace_id,
-            actor_id=user.id,
-            action="workflow_experiment.updated",
-            entity_type="workflow_experiment",
-            entity_id=exp.id,
-            details={"fields": changed},
-        )
-    await db.commit()
+        if exp.status != "draft":
+            raise HTTPException(
+                status_code=409,
+                detail="Only draft experiments can be edited.",
+            )
+        data = body.model_dump(exclude_unset=True)
+        # `draft` is not the same thing as "never ran": `stop` returns a running
+        # experiment to `draft` while KEEPING its recorded `assignments`, and those
+        # invoices are already carrying a variant config frozen onto their workflow
+        # snapshot. Rewriting the arms now would pool invoices that ran under the
+        # old config with invoices that ran under the new one and label the result
+        # "variant B" — a winner called on a config half the sample never saw. The
+        # per-invoice frozen snapshot (decisions §13) is exactly the invariant this
+        # protects, one level up.
+        if exp.assignments and (frozen := sorted(_MEASUREMENT_FIELDS & set(data))):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Cannot change {', '.join(frozen)} — this experiment has already "
+                    f"assigned {len(exp.assignments)} invoice(s), which are running under "
+                    "the current arms. Conclude it and start a new experiment instead."
+                ),
+            )
+        if "primary_metric" in data and data["primary_metric"] not in PRIMARY_METRICS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"primary_metric must be one of {sorted(PRIMARY_METRICS)}.",
+            )
+        approvers.refuse_added([body.config_a, body.config_b], before=[exp.config_a, exp.config_b])
+        # Applied and named only when the value differs from the stored one — a
+        # field merely present in the body is not a change (#575).
+        changed = sorted(f for f, v in data.items() if getattr(exp, f) != v)
+        for field in changed:
+            setattr(exp, field, data[field])
+        await db.flush()
+        if changed:
+            await dispatch_audit(
+                db,
+                correlation_id=uuid.uuid4(),
+                organization_id=user.workspace_id,
+                actor_id=user.id,
+                action="workflow_experiment.updated",
+                entity_type="workflow_experiment",
+                entity_id=exp.id,
+                details={"fields": changed},
+            )
+        await db.commit()
     await db.refresh(exp)
     names = await _definition_names(db, {exp.workflow_definition_id})
     return _experiment_response(
@@ -440,30 +450,44 @@ async def start_experiment(
     await ensure_in_entity_scope(
         db, WorkflowExperiment, experiment_id, entity_id, detail="Experiment not found."
     )
-    exp = await _get_experiment(db, experiment_id, organization_id=user.workspace_id)
-    if exp.status == "running":
-        # Idempotent — already running.
-        names = await _definition_names(db, {exp.workflow_definition_id})
-        return _experiment_response(
-            exp, user=user, definition_name=names.get(exp.workflow_definition_id)
+    # Starting puts both arms in force: new invoices freeze one of them. A
+    # draft's arms can have waited here while an approver left (decisions §873).
+    arms = (
+        await db.execute(
+            select(WorkflowExperiment.config_a, WorkflowExperiment.config_b).where(
+                WorkflowExperiment.id == experiment_id,
+                WorkflowExperiment.organization_id == user.workspace_id,
+            )
         )
-    refusal = start_refusal(exp)
-    if refusal is not None:
-        raise refusal.http()
-    exp.status = "running"
-    exp.started_at = datetime.now(UTC)
-    await db.flush()
-    await dispatch_audit(
-        db,
-        correlation_id=uuid.uuid4(),
-        organization_id=user.workspace_id,
-        actor_id=user.id,
-        action="workflow_experiment.started",
-        entity_type="workflow_experiment",
-        entity_id=exp.id,
-        details={"workflow_definition_id": str(exp.workflow_definition_id)},
-    )
-    await db.commit()
+    ).one_or_none()
+    async with naming_approvers(user.workspace_id, *(arms or ())) as approvers:
+        exp = await _get_experiment(
+            db, experiment_id, organization_id=user.workspace_id, for_update=True
+        )
+        if exp.status == "running":
+            # Idempotent — already running.
+            names = await _definition_names(db, {exp.workflow_definition_id})
+            return _experiment_response(
+                exp, user=user, definition_name=names.get(exp.workflow_definition_id)
+            )
+        refusal = start_refusal(exp)
+        if refusal is not None:
+            raise refusal.http()
+        approvers.refuse_in_force([exp.config_a, exp.config_b])
+        exp.status = "running"
+        exp.started_at = datetime.now(UTC)
+        await db.flush()
+        await dispatch_audit(
+            db,
+            correlation_id=uuid.uuid4(),
+            organization_id=user.workspace_id,
+            actor_id=user.id,
+            action="workflow_experiment.started",
+            entity_type="workflow_experiment",
+            entity_id=exp.id,
+            details={"workflow_definition_id": str(exp.workflow_definition_id)},
+        )
+        await db.commit()
     await db.refresh(exp)
     names = await _definition_names(db, {exp.workflow_definition_id})
     return _experiment_response(

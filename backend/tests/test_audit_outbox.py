@@ -134,12 +134,13 @@ async def _trail_rows(db_name_or_key, realdb, org_id: uuid.UUID) -> list[AuditLo
 
 
 async def _outbox(realdb, org_id: uuid.UUID) -> list[AuditOutbox]:
+    # This action only: an account deletion in another file queues its own row
+    # for the workspace (decisions §875), kept a week once delivered.
+    mine = select(AuditOutbox).where(
+        AuditOutbox.organization_id == org_id, AuditOutbox.action == ACTION
+    )
     async with realdb.control_sessionmaker()() as s:
-        return list(
-            (await s.execute(select(AuditOutbox).where(AuditOutbox.organization_id == org_id)))
-            .scalars()
-            .all()
-        )
+        return list((await s.execute(mine)).scalars().all())
 
 
 def _failing_for(org_id: uuid.UUID, real):

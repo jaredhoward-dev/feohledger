@@ -44,6 +44,10 @@ export const NOTIFICATION_ROUTES: Record<string, Resolver> = {
 		n.entity_id
 			? `/payments?tab=runs&run=${encodeURIComponent(n.entity_id)}`
 			: '/payments?tab=runs',
+	// erasure_deferred — a person's own erasure waits on open records here
+	// (decisions §866); the Privacy page lists the deferral with what holds
+	// it and the override (§859).
+	privacy_request: () => '/admin/privacy',
 	// erp_connection_expiring / erp_call_quota — both about the org's ERP
 	// connection, which lives in the ERP section of the settings screen.
 	// partner_linked — a partner now manages this workspace (decisions §679);

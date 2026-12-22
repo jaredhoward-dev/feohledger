@@ -556,6 +556,13 @@ class AppLocalizationsDe extends AppLocalizations {
   String get advSearchInvalidAmount => 'Gültigen Betrag eingeben (z. B. 1000)';
 
   @override
+  String get advSearchCurrency => 'Währung';
+
+  @override
+  String get advSearchInvalidCurrency =>
+      'Dreibuchstabigen Währungscode eingeben, z. B. USD oder KWD';
+
+  @override
   String get advSearchMinMaxError =>
       'Minimum darf das Maximum nicht überschreiten';
 
@@ -715,6 +722,18 @@ class AppLocalizationsDe extends AppLocalizations {
       'Diese Rechnung wurde geändert, nachdem Sie sie geladen haben. Laden Sie sie neu und prüfen Sie die aktuelle Fassung, bevor Sie sie genehmigen.';
 
   @override
+  String get codedRefusalInvoiceCurrencyHasPayments =>
+      'Für diese Rechnung ist eine Zahlung erfasst, daher kann ihre Währung nicht geändert werden: Die Zahlung hält fest, was in der aktuellen Währung der Rechnung gezahlt wurde.';
+
+  @override
+  String get codedRefusalInvoiceAmountsHavePayments =>
+      'Für diese Rechnung ist eine Zahlung erfasst, daher können ihre Beträge und Positionen nicht geändert werden: Die Zahlung hält fest, was für sie gezahlt wurde. Korrigieren Sie sie mit einer Gutschrift oder einer neuen Rechnung.';
+
+  @override
+  String get codedRefusalInvoicePayeeHasPayments =>
+      'Für diese Rechnung ist eine Zahlung erfasst, daher können Lieferant, Zahlungsanschrift und Zahlungsart nicht geändert werden: Die Zahlung hält fest, wer bezahlt wurde. Ein anderer Zahlungsempfänger erfordert eine neue Rechnung.';
+
+  @override
   String get codedRefusalApprovalLevelReuse =>
       'Sie haben bereits eine frühere Stufe dieser Freigabekette freigegeben; eine andere Person muss freigeben.';
 
@@ -867,6 +886,14 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'Diese Rechnung ist eine konzerninterne Spiegelrechnung: Ihre Beträge stammen aus der Ursprungsrechnung der anderen Einheit. Löschen Sie diese Spiegelrechnung, korrigieren Sie die Ursprungsrechnung und leiten Sie sie erneut weiter.';
+
+  @override
+  String get codedRefusalRecallNoApproverRecaller =>
+      'Ohne Ihre Genehmigung kann diese Rechnung nicht erneut genehmigt werden, und wer eine Genehmigung zurücknimmt, kann die Rechnung nicht erneut genehmigen. Bitten Sie eine andere Person mit Genehmigungsrecht, sie zurückzunehmen.';
+
+  @override
+  String get codedRefusalRecallNoApproverDeparted =>
+      'Diese Rechnung braucht die Genehmigung von Personen, die in diesem Workspace nicht mehr genehmigen können. Niemand könnte sie also erneut genehmigen. Geben Sie einer dieser Personen das Genehmigungsrecht zurück, oder löschen Sie die Rechnung und erfassen Sie sie neu.';
 
   @override
   String get codedRefusalErpVoidInProgress =>
@@ -1170,6 +1197,13 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get invoiceEditLockedHelper => 'Nach der Genehmigung gesperrt';
+
+  @override
+  String get invoiceEditPaidNotice =>
+      'Für diese Rechnung ist eine Zahlung erfasst, daher sind Lieferant und Betrag gesperrt. Sachkonto und Beschreibung können weiterhin geändert werden.';
+
+  @override
+  String get invoiceEditPaidHelper => 'Gesperrt: Eine Zahlung ist erfasst';
 
   @override
   String invoiceEditDueDateHint(String value) {

@@ -557,6 +557,13 @@ class AppLocalizationsEs extends AppLocalizations {
       'Introduce un importe válido (p. ej. 1000)';
 
   @override
+  String get advSearchCurrency => 'Moneda';
+
+  @override
+  String get advSearchInvalidCurrency =>
+      'Introduce un código de moneda de tres letras, p. ej. USD o KWD';
+
+  @override
   String get advSearchMinMaxError => 'El mínimo no debe superar el máximo';
 
   @override
@@ -715,6 +722,18 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esta factura se modificó después de que la cargara. Vuelva a cargarla y revise la versión actual antes de aprobarla.';
 
   @override
+  String get codedRefusalInvoiceCurrencyHasPayments =>
+      'Esta factura tiene un pago registrado, por lo que su moneda no se puede cambiar: el pago indica lo que se pagó en la moneda actual de la factura.';
+
+  @override
+  String get codedRefusalInvoiceAmountsHavePayments =>
+      'Esta factura tiene un pago registrado, por lo que sus importes y líneas no se pueden cambiar: el pago indica lo que se pagó por ella. Corríjala con una nota de crédito o una nueva factura.';
+
+  @override
+  String get codedRefusalInvoicePayeeHasPayments =>
+      'Esta factura tiene un pago registrado, por lo que su proveedor, dirección de remesa y método de pago no se pueden cambiar: el pago indica a quién se pagó. Un beneficiario distinto requiere una nueva factura.';
+
+  @override
   String get codedRefusalApprovalLevelReuse =>
       'Ya aprobó un nivel anterior de esta cadena; se requiere un aprobador distinto.';
 
@@ -867,6 +886,14 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get codedRefusalRecallIsMirror =>
       'Esta factura es una factura espejo entre empresas del grupo: sus importes se copiaron de la factura de origen de la otra entidad. Elimine esta factura espejo y corrija la factura original; después vuelva a enrutarla.';
+
+  @override
+  String get codedRefusalRecallNoApproverRecaller =>
+      'Esta factura no se puede volver a aprobar sin su aprobación, y quien retira una aprobación no puede volver a aprobarla. Pida a otra persona que pueda aprobar facturas que la retire.';
+
+  @override
+  String get codedRefusalRecallNoApproverDeparted =>
+      'Esta factura necesita la aprobación de personas que ya no pueden aprobar en este espacio de trabajo, así que nadie podría volver a aprobarla. Devuelva a una de ellas el permiso de aprobación, o elimine la factura e introdúzcala de nuevo.';
 
   @override
   String get codedRefusalErpVoidInProgress =>
@@ -1175,6 +1202,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get invoiceEditLockedHelper => 'Bloqueado tras la aprobación';
+
+  @override
+  String get invoiceEditPaidNotice =>
+      'Esta factura tiene un pago registrado, por lo que el proveedor y el importe están bloqueados. La cuenta contable y la descripción se pueden seguir cambiando.';
+
+  @override
+  String get invoiceEditPaidHelper => 'Bloqueado: hay un pago registrado';
 
   @override
   String invoiceEditDueDateHint(String value) {

@@ -202,6 +202,7 @@ async def record_auth_audit_or_raise(
     entity_id: uuid.UUID | None = None,
     entity_type: str = "auth",
     details: dict | None = None,
+    tenant_db: AsyncSession | None = None,
 ) -> None:
     """Write a control-plane-originated audit row and **raise** if it fails.
 
@@ -215,7 +216,26 @@ async def record_auth_audit_or_raise(
     In ``lambda`` mode the ordinary path only enqueues it, so "the row exists"
     would mean "SQS accepted it", and a dead-lettered message would leave the
     change made with no row — exactly what writing first is meant to rule out.
+
+    ``tenant_db`` is a session on the workspace's database that already holds
+    part of the same change (the approvals a leave hands over): the row is
+    written there and lands with the caller's commit, not before it.
     """
+    if tenant_db is not None:
+        from app.services.audit import log_action
+
+        correlation_id = uuid.uuid4()
+        await log_action(
+            tenant_db,
+            correlation_id=correlation_id,
+            organization_id=organization_id,
+            actor_id=actor_id,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id or correlation_id,
+            details=details,
+        )
+        return
     await _write_auth_audit(
         organization_id=organization_id,
         actor_id=actor_id,

@@ -8,7 +8,7 @@
 		AdvancedSearchFilters,
 		InvoiceMatchingIdsResponse
 	} from '#lib/types/invoice.ts';
-	import { INVOICE_STATUSES, INVOICE_STATUS_LABEL_KEYS, BULK_STATUS_TARGET_LABEL_KEYS, EMPTY_ADVANCED_FILTERS, SYSTEM_MANAGED_STATUSES, IMMUTABLE_STATUSES, commonTransitions, ENTRY_BULK_STATUS_TARGETS, INVOICE_ENTRY_ROLES, INVOICE_IMPORT_ROLES, INVOICE_MANAGE_ROLES, selectableMatchingTotal } from '#lib/types/invoice.ts';
+	import { INVOICE_STATUSES, INVOICE_STATUS_LABEL_KEYS, BULK_STATUS_TARGET_LABEL_KEYS, EMPTY_ADVANCED_FILTERS, SYSTEM_MANAGED_STATUSES, IMMUTABLE_STATUSES, commonTransitions, ENTRY_BULK_STATUS_TARGETS, INVOICE_ENTRY_ROLES, INVOICE_IMPORT_ROLES, INVOICE_MANAGE_ROLES, selectableMatchingTotal, advancedSearchParams } from '#lib/types/invoice.ts';
 	import { invoiceStore } from '#lib/stores/invoices.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { adminStore } from '#lib/stores/admin.svelte.ts';
@@ -92,6 +92,7 @@
 			awaitingMine: params.get('awaiting_my_decision') === '1',
 			heldBy: params.get('held_by') ?? '',
 			waitingOn: params.get('waiting_on') ?? '',
+			stepsOn: params.get('steps_on') ?? '',
 			...sortStateFromUrl(params)
 		};
 	}
@@ -159,6 +160,10 @@
 	// to them, or a named approver seat), which hold the same removal as its
 	// `open_approvals` kind (decisions §835). Same rules as `held_by`.
 	let waitingOn = $state(initialUrlState.waitingOn);
+	// `?steps_on=<user id>`: the invoices an open approval step of that person
+	// sits on, which hold the same removal as its `open_approval_steps` kind
+	// (decisions §852). Same rules as `held_by`.
+	let stepsOn = $state(initialUrlState.stepsOn);
 
 	async function handleInvoiceCreated() {
 		await invoiceStore.fetch(buildParams()); // noqa: raw-fetch-in-component — store method, routes through api client
@@ -407,19 +412,12 @@
 		// dependency of whichever effect happens to be calling this.
 		const currentSearch = untrack(() => search);
 		if (currentSearch.trim()) params.search = currentSearch.trim();
-		const af = advancedFilters;
-		if (af.vendor) params.vendor = af.vendor;
-		if (af.invoice_number) params.invoice_number = af.invoice_number;
-		if (af.po_number) params.po_number = af.po_number;
-		if (af.description) params.description = af.description;
-		if (af.amount_min) params.amount_min = af.amount_min;
-		if (af.amount_max) params.amount_max = af.amount_max;
-		if (af.due_date_from) params.due_date_from = af.due_date_from;
-		if (af.due_date_to) params.due_date_to = af.due_date_to;
+		Object.assign(params, advancedSearchParams(advancedFilters));
 		if (assignedToId) params.assigned_to_id = assignedToId;
 		if (myApprovalsActive) params.awaiting_my_decision = 'true';
 		if (heldBy) params.held_by = heldBy;
 		if (waitingOn) params.waiting_on = waitingOn;
+		if (stepsOn) params.steps_on = stepsOn;
 		// Status is sourced solely from `activeStatuses` (the inline chips); the
 		// modal's Status section writes back into `activeStatuses` on apply, so
 		// the two never fight over `params.status`.
@@ -472,6 +470,7 @@
 			if (myApprovalsActive) params.set('awaiting_my_decision', '1');
 			if (heldBy) params.set('held_by', heldBy);
 			if (waitingOn) params.set('waiting_on', waitingOn);
+			if (stepsOn) params.set('steps_on', stepsOn);
 			if (sortField) {
 				params.set('sort', sortField);
 				params.set('order', sortOrder);
@@ -516,7 +515,8 @@
 			next.assignedToId !== assignedToId ||
 			next.awaitingMine !== myApprovalsActive ||
 			next.heldBy !== heldBy ||
-			next.waitingOn !== waitingOn;
+			next.waitingOn !== waitingOn ||
+			next.stepsOn !== stepsOn;
 		const searchChanged = next.search !== search;
 		const sortChanged = next.sortField !== sortField || next.sortOrder !== sortOrder;
 		if (sortChanged) {
@@ -530,6 +530,7 @@
 			myApprovalsActive = next.awaitingMine;
 			heldBy = next.heldBy;
 			waitingOn = next.waitingOn;
+			stepsOn = next.stepsOn;
 		} else if (sortChanged && !searchChanged) {
 			invoiceStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method, routes through api client
 		}
@@ -578,6 +579,7 @@
 		myApprovalsActive;
 		heldBy;
 		waitingOn;
+		stepsOn;
 		syncUrl();
 		// The "select all N matching" set was resolved against the FILTERS
 		// active at the time — once they change it no longer describes
@@ -857,6 +859,7 @@
 			advancedFilters.description,
 			advancedFilters.amount_min,
 			advancedFilters.amount_max,
+			advancedFilters.currency,
 			advancedFilters.due_date_from,
 			advancedFilters.due_date_to
 		].filter((v) => v !== '').length
@@ -905,7 +908,7 @@
 	// a tenant full of invoices, with the table and its "no matches" message
 	// replaced entirely.
 	let noActiveFilters = $derived(
-		!search.trim() && activeStatuses.length === 0 && !hasAdvancedFilters && !assignedToId && !myApprovalsActive && !heldBy && !waitingOn
+		!search.trim() && activeStatuses.length === 0 && !hasAdvancedFilters && !assignedToId && !myApprovalsActive && !heldBy && !waitingOn && !stepsOn
 	);
 	let showOnboarding = $derived(
 		invoiceStore.all.length === 0 &&
@@ -1372,6 +1375,13 @@
 					label={m('invoices.filter.waitingOn')}
 					onclear={() => (waitingOn = '')}
 					testId="waiting-on-filter"
+				/>
+			{/if}
+			{#if stepsOn}
+				<RemovableFilterChip
+					label={m('invoices.filter.stepsOn')}
+					onclear={() => (stepsOn = '')}
+					testId="steps-on-filter"
 				/>
 			{/if}
 			<select

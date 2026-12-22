@@ -100,7 +100,8 @@ class FakeIntacct:
                 return httpx.Response(503, json={})
             page = pages[idx] if idx < len(pages) else []
             nxt = body["start"] + body["size"] if idx + 1 < len(pages) else None
-            return httpx.Response(200, json={"ia::result": page, "ia::meta": {"next": nxt}})
+            meta = {"totalCount": sum(len(p) for p in pages), "next": nxt}
+            return httpx.Response(200, json={"ia::result": page, "ia::meta": meta})
         if path.endswith("/objects/accounts-payable/bill") and request.method == "POST":
             status = self.create_statuses.pop(0) if self.create_statuses else self.create_status
             if status in (200, 201) and self.bill is None:
@@ -258,11 +259,14 @@ def test_a_record_key_link_posts_by_key_and_a_legacy_number_link_by_id():
     assert [line["glAccount"] for line in body["lines"]] == [{"key": "62"}, {"id": "6100"}]
 
 
-def test_tiny_amount_is_never_exponent_notation():
+def test_an_exponent_form_amount_is_never_exponent_notation():
+    """A Decimal held in exponent form goes as a plain literal. (An amount finer
+    than the cent, such as 0.00001, is refused before any call, decisions §844.)"""
     fake = FakeIntacct()
-    _run(fake, lambda: SageIntacctAdapter(CONFIG).post_invoice(_payload(amount=Decimal("0.00001"))))
+    _run(fake, lambda: SageIntacctAdapter(CONFIG).post_invoice(_payload(amount=Decimal("1E+3"))))
     _, text = _create_json(fake)
-    assert '"txnAmount": "0.00001"' in text
+    assert '"txnAmount": "1000"' in text
+    assert "E+" not in text
 
 
 def test_hostile_strings_survive_json_encoding_intact():

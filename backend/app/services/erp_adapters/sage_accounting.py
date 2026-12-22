@@ -305,6 +305,11 @@ class SageAccountingAdapter(OAuthErpAdapter):
     """Direct integration with Sage Business Cloud Accounting API v3.1."""
 
     erp_type = "sage_accounting"
+    #: Fail closed at 2 (decisions §844): the purchase invoice reference
+    #: (https://developer.columbus.sage.com/docs/services/57c9493f00c9d3171caa8dcb/operations/postPurchaseInvoices)
+    #: types ``total_amount`` and the line amounts as doubles without stating
+    #: the places a three-decimal currency keeps.
+    bill_amount_places = 2
     oauth_provider = SAGE_ACCOUNTING_OAUTH
     #: The push's idempotency lookup is offered on its own
     #: (:meth:`find_posted_bill`, decisions §576). Its key is our correlation
@@ -533,6 +538,8 @@ class SageAccountingAdapter(OAuthErpAdapter):
         if allocation.inclusive_unsplit:
             # v3.1 needs every line's tax amount and never derives it.
             return _preflight_refused(TAX_NOT_ITEMISED)
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
 
         headers = await self._headers()
         async with self.oauth_client(timeout=30) as client:

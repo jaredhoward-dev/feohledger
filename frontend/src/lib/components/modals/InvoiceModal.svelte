@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { formatPercent, formatRatioPercent } from '#lib/utils/percent.ts';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import MenuButton from '#lib/components/ui/MenuButton.svelte';
 	import type { Invoice, AuditSummary } from '#lib/types/invoice.ts';
 	import {
@@ -11,7 +12,7 @@
 		inInvoiceEntryWindow,
 		extractionAllowed
 	} from '#lib/types/invoice.ts';
-	import { moneyInputStep, formatMoney, isNegativeAmount, isPositiveAmount, moneyInputText, type MoneyAmount } from '#lib/utils/money.ts';
+	import { formatMoney, isNegativeAmount, isPositiveAmount, moneyInputText, type MoneyAmount } from '#lib/utils/money.ts';
 	import { INVOICE_FILE_ACCEPT } from '#lib/utils/invoiceFiles.ts';
 	import { fieldConfidences, type FieldConfidence } from '#lib/utils/extractionConfidence.ts';
 	import { invoiceStore } from '#lib/stores/invoices.svelte.ts';
@@ -32,6 +33,7 @@
 	import Money from '#lib/components/ui/Money.svelte';
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
 	import { withEditedFigure } from '#lib/utils/invoiceLineTotal.ts';
+	import { invoiceFieldFreeze } from '#lib/utils/invoicePaidFreeze.ts';
 	import VendorNameInput from '#lib/components/ui/VendorNameInput.svelte';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import { DEFAULT_CURRENCY } from '#lib/utils/money.ts';
@@ -1066,6 +1068,15 @@
 				? m('invoices.modal.financialsLocked.recall')
 				: refusalText(financialsVerdict, m)
 	);
+	// The payment freeze (decisions §857, §863): an invoice with a payment row,
+	// in any status, keeps its money (header amounts, tax rate, currency, line
+	// figures) and its payee (vendor, payment method) — the server's
+	// `edit_amounts` / `edit_payee` verdicts, read beside the approval lock
+	// above. GL coding, notes and descriptions stay open, so a recalled,
+	// paid-then-voided invoice can still be re-coded. Fails closed like the
+	// lock: until the verdicts land those fields are disabled.
+	let fieldFreeze = $derived(invoiceFieldFreeze(verdicts, financiallyLocked));
+	let paidFrozenNote = $derived(fieldFreeze.paidNote ? m('invoices.modal.paidFrozen') : '');
 	// Whether ANY header field can be saved from here: the role and the
 	// clerk's entry window (`canWrite`), a status Save is still offered on, and
 	// no extraction about to overwrite the form. Otherwise every field is
@@ -1075,6 +1086,9 @@
 	let fieldsEditable = $derived(canWrite && !isDone && !extractionRunning);
 	// `PUT /{id}/line-items`: the same verdict — its door is the same check.
 	let canEditLines = $derived(fieldsEditable && !financiallyLocked);
+	// On a paid invoice the lines' descriptions and GL coding stay editable,
+	// their figures do not, and no line is added or removed (decisions §863).
+	let lineFiguresFrozen = $derived(fieldFreeze.amounts);
 	// Save's payload is shaped by that verdict (the money fields go only while
 	// `edit_financials` allows them), so Save waits for it: disabled and busy
 	// until it lands, and still disabled after a failed read — the LoadError
@@ -1108,7 +1122,7 @@
 			? ''
 			: vendorLinked
 				? m('invoices.modal.vendor.linked')
-				: !(fieldsEditable && !financiallyLocked)
+				: !(fieldsEditable && !fieldFreeze.payee)
 					? ''
 					: vendorExisting
 						? m('invoices.modal.vendor.existing')
@@ -1149,8 +1163,14 @@
 			// `null -> ""` edit row.
 			payload.invoice_number = invoice_number;
 			payload.po_number = po_number || null;
+		}
+		// A paid invoice's payee and money are disabled on screen and left out
+		// of the save (decisions §863), as the approval lock leaves them out.
+		if (!fieldFreeze.payee) {
 			payload.payment_method = payment_method || null;
 			payload.vendor = vendor;
+		}
+		if (!fieldFreeze.amounts) {
 			payload.amount = amount;
 			payload.tax_rate = tax_rate;
 			// Blank is NULL, never `0`: an unstated subtotal is not a zero one.
@@ -1956,7 +1976,10 @@
 		savingLines = true;
 		try {
 			const res = await api.put<LineItemsSaveResult>(`/api/invoices/${invoice.id}/line-items`, lineItems.map((li, idx) => ({
-				line_number: idx + 1,
+				// Figures frozen (a paid invoice, decisions §863): no line was added
+				// or removed, so each keeps its stored number, which the server
+				// compares the figures by; otherwise the lines are renumbered.
+				line_number: lineFiguresFrozen ? (li.line_number ?? idx + 1) : idx + 1,
 				item_code: li.item_code,
 				description: li.description,
 				quantity: li.quantity,
@@ -2554,6 +2577,8 @@
 				{/if}
 				{#if financialsLockedNote}
 					<p class="financials-locked" data-testid="financials-locked">{financialsLockedNote}</p>
+				{:else if paidFrozenNote && fieldsEditable}
+					<p class="financials-locked" data-testid="paid-frozen">{paidFrozenNote}</p>
 				{/if}
 				<!-- One switch for every header field: a fieldset disables all it
 				     holds, so a field added later cannot be left typeable on a form
@@ -2567,7 +2592,7 @@
 							bind:existing={vendorExisting}
 							invoiceId={invoice.id}
 							required
-							disabled={financiallyLocked}
+							disabled={fieldFreeze.payee}
 							describedby={vendorHint ? 'vendor-link-hint' : undefined}
 							testid="invoice-vendor"
 						/>
@@ -2585,7 +2610,7 @@
 					</label>
 					<label class:field-error={submitOffered && !isPositiveAmount(amount)}>
 						<span>{m('invoices.modal.field.amount')}{#if currency.trim()} <span class="field-unit" data-testid="invoice-amount-currency">({currency.trim().toUpperCase()})</span>{/if} <em class="required">*</em> {#if dot('amount', amount)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.amount)}" data-tip="{Math.round(fieldConfidence.amount * 100)}% — {confidenceLabel(fieldConfidence.amount)}"></span>{/if}</span>
-						<input type="number" step={moneyInputStep(currency)} bind:value={amount} required disabled={financiallyLocked} />
+						<MoneyInput currency={currency} bind:value={amount} required disabled={fieldFreeze.amounts} />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.currency')} <em class="required">*</em></span>
@@ -2594,7 +2619,7 @@
 							bind:touched={currencyTouched}
 							preferred={orgCurrency.currency ?? DEFAULT_CURRENCY}
 							allowBlank
-							disabled={financiallyLocked}
+							disabled={fieldFreeze.amounts}
 							testid="invoice-currency"
 						/>
 					</label>
@@ -2636,7 +2661,7 @@
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.paymentMethod')} {#if dot('payment_method', payment_method)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.payment_method)}" data-tip="{Math.round(fieldConfidence.payment_method * 100)}% — {confidenceLabel(fieldConfidence.payment_method)}"></span>{/if}</span>
-						<select bind:value={payment_method} disabled={financiallyLocked}>
+						<select bind:value={payment_method} disabled={fieldFreeze.payee}>
 							<option value="">—</option>
 							<option value="ach">{m('invoices.modal.method.ach')}</option>
 							<option value="wire">{m('invoices.modal.method.wire')}</option>
@@ -2647,23 +2672,23 @@
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.taxRate')} {#if dot('tax_rate', tax_rate)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.tax_rate)}" data-tip="{Math.round(fieldConfidence.tax_rate * 100)}% — {confidenceLabel(fieldConfidence.tax_rate)}"></span>{/if}</span>
-						<input type="number" step="0.01" min="0" max="100" bind:value={tax_rate} disabled={financiallyLocked} />
+						<input type="number" step="0.01" min="0" max="100" bind:value={tax_rate} disabled={fieldFreeze.amounts} />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.subtotal')}</span>
-						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={subtotal} disabled={financiallyLocked} data-testid="invoice-subtotal" />
+						<MoneyInput currency={currency} min="0" bind:value={subtotal} disabled={fieldFreeze.amounts} data-testid="invoice-subtotal" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.taxAmount')}</span>
-						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={tax_amount} disabled={financiallyLocked} data-testid="invoice-tax-amount" />
+						<MoneyInput currency={currency} min="0" bind:value={tax_amount} disabled={fieldFreeze.amounts} data-testid="invoice-tax-amount" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.shippingAmount')}</span>
-						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={shipping_amount} disabled={financiallyLocked} data-testid="invoice-shipping-amount" />
+						<MoneyInput currency={currency} min="0" bind:value={shipping_amount} disabled={fieldFreeze.amounts} data-testid="invoice-shipping-amount" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.discountAmount')}</span>
-						<input type="number" step={moneyInputStep(currency)} min="0" bind:value={discount_amount} disabled={financiallyLocked} data-testid="invoice-discount-amount" />
+						<MoneyInput currency={currency} min="0" bind:value={discount_amount} disabled={fieldFreeze.amounts} data-testid="invoice-discount-amount" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.vendorTaxId')} {#if dot('vendor_tax_id', vendor_tax_id)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.vendor_tax_id)}" data-tip="{Math.round(fieldConfidence.vendor_tax_id * 100)}% — {confidenceLabel(fieldConfidence.vendor_tax_id)}"></span>{/if}</span>
@@ -2780,7 +2805,7 @@
 				<div class="line-items-section">
 					<div class="line-items-header">
 						<span class="line-items-title">{m('invoices.modal.lineItems.title')}</span>
-						{#if canEditLines}
+						{#if canEditLines && !lineFiguresFrozen}
 							<button type="button" class="btn-secondary" onclick={addLineItem}>{m('invoices.modal.lineItems.addLine')}</button>
 						{/if}
 					</div>
@@ -2809,10 +2834,10 @@
 									<tr>
 										<td class="li-num">{idx + 1}</td>
 										<td><input type="text" class="li-input" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.descriptionAria', { n: idx + 1 })} value={li.description ?? ''} oninput={(e) => updateLineItem(idx, 'description', e.currentTarget.value)} /></td>
-										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.quantityAria', { n: idx + 1 })} value={li.quantity ?? ''} oninput={(e) => updateLineItem(idx, 'quantity', e.currentTarget.value ? parseFloat(e.currentTarget.value) : null)} /></td>
-										<td><input type="number" class="li-input right" step={moneyInputStep(currency)} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLineItem(idx, 'unit_price', e.currentTarget.value || null)} /></td>
-										<td><input type="number" class="li-input right" step={moneyInputStep(currency)} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.taxAria', { n: idx + 1 })} value={li.tax ?? ''} oninput={(e) => updateLineItem(idx, 'tax', e.currentTarget.value || null)} /></td>
-										<td><input type="number" class="li-input right" step={moneyInputStep(currency)} disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLineItem(idx, 'total', e.currentTarget.value || null)} /></td>
+										<td><input type="number" class="li-input right" step="0.01" disabled={!canEditLines || lineFiguresFrozen} aria-label={m('invoices.modal.lineItems.quantityAria', { n: idx + 1 })} value={li.quantity ?? ''} oninput={(e) => updateLineItem(idx, 'quantity', e.currentTarget.value ? parseFloat(e.currentTarget.value) : null)} /></td>
+										<td><MoneyInput class="li-input right" currency={currency} disabled={!canEditLines || lineFiguresFrozen} aria-label={m('invoices.modal.lineItems.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLineItem(idx, 'unit_price', e.currentTarget.value || null)} /></td>
+										<td><MoneyInput class="li-input right" currency={currency} disabled={!canEditLines || lineFiguresFrozen} aria-label={m('invoices.modal.lineItems.taxAria', { n: idx + 1 })} value={li.tax ?? ''} oninput={(e) => updateLineItem(idx, 'tax', e.currentTarget.value || null)} /></td>
+										<td><MoneyInput class="li-input right" currency={currency} disabled={!canEditLines || lineFiguresFrozen} aria-label={m('invoices.modal.lineItems.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLineItem(idx, 'total', e.currentTarget.value || null)} /></td>
 										<td>
 										{#if glAccounts.length > 0}
 											<select class="li-input li-gl" disabled={!canEditLines} aria-label={m('invoices.modal.lineItems.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} onchange={(e) => updateLineItem(idx, 'gl_account', e.currentTarget.value)}>
@@ -2834,7 +2859,7 @@
 										{/if}
 									</td>
 										<td>
-											{#if canEditLines}
+											{#if canEditLines && !lineFiguresFrozen}
 											<button type="button" class="li-delete" aria-label={m('invoices.modal.lineItems.removeAria', { n: idx + 1 })} onclick={() => removeLineItem(idx)}>&times;</button>
 											{/if}
 										</td>
@@ -4198,6 +4223,7 @@
 	   font/padding, + the select chevron + its 30px gutter) comes from the
 	   global `.modal input` / `.modal select` rules in app.css. */
 	input,
+	.invoice-form :global(input:where(.money-input)),
 	select {
 		min-width: 0;
 		width: 100%;
@@ -4205,6 +4231,7 @@
 	}
 
 	input:focus,
+	.invoice-form :global(input:where(.money-input):not(.li-input):focus),
 	select:focus {
 		outline: none;
 		border-color: var(--accent);
@@ -4318,7 +4345,8 @@
 		width: 28px;
 	}
 
-	.li-input {
+	.li-input,
+	.line-items-table :global(input:where(.money-input).li-input) {
 		width: 100%;
 		min-width: 0;
 		box-sizing: border-box;
@@ -4335,28 +4363,34 @@
 	   in a narrow modal pane meant amounts like "$7,000.00" got clipped to "70".
 	   Keep semantic type=number for keyboard + inputmode behaviour. */
 	.li-input[type='number']::-webkit-inner-spin-button,
-	.li-input[type='number']::-webkit-outer-spin-button {
+	.line-items-table :global(input:where(.money-input).li-input[type='number']::-webkit-inner-spin-button),
+	.li-input[type='number']::-webkit-outer-spin-button,
+	.line-items-table :global(input:where(.money-input).li-input[type='number']::-webkit-outer-spin-button) {
 		-webkit-appearance: none;
 		margin: 0;
 	}
-	.li-input[type='number'] {
+	.li-input[type='number'],
+	.line-items-table :global(input:where(.money-input).li-input[type='number']) {
 		-moz-appearance: textfield;
 		appearance: textfield;
 	}
 
-	.li-input:focus {
+	.li-input:focus,
+	.line-items-table :global(input:where(.money-input).li-input:focus) {
 		outline: none;
 		border-color: var(--accent);
 		background: var(--bg);
 		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent);
 	}
 
-	.li-input:hover:not(:focus) {
+	.li-input:hover:not(:focus),
+	.line-items-table :global(input:where(.money-input).li-input:hover:not(:focus)) {
 		border-color: var(--border);
 		background: var(--bg);
 	}
 
-	.li-input.right {
+	.li-input.right,
+	.line-items-table :global(input:where(.money-input).li-input.right) {
 		text-align: right;
 		font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
 	}
@@ -5058,6 +5092,7 @@
 	}
 
 	.field-error input,
+	.field-error :global(input:where(.money-input)),
 	.field-error select {
 		border-color: var(--danger);
 	}

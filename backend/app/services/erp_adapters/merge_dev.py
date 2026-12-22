@@ -85,6 +85,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     PoLinePayload,
     PoListing,
     PoPayload,
@@ -179,6 +180,34 @@ _UNUSABLE_LINK_STATUSES = frozenset({"INCOMPLETE", "RELINK_NEEDED"})
 #: Pages the pre-create lookup may read. One vendor rarely has more than one
 #: bill under a number; a lookup that does not finish is "couldn't ask".
 _LOOKUP_MAX_PAGES = 10
+
+#: Rows a page of every whole listing asks for, streamed or one-shot. Merge's
+#: list endpoints take ``page_size`` ("The maximum limit is 100", 30 when left
+#: out) and a ``cursor``, "the starting position in the data list", taken from
+#: the previous response's ``next``; a null ``next`` means no more pages, and
+#: every other query parameter must stay the same across the walk. Sources:
+#: https://docs.merge.dev/basics/pagination/ and
+#: https://docs.merge.dev/openapi/accounting.json (``Paginated*List``: ``next``
+#: is a string or null), read 2026-12-22 (decisions §871). At 100 a page
+#: ``base.SYNC_STREAM_MAX_PAGES`` reaches 100,000 records.
+#:
+#: Merge counts requests per linked account: 100 a minute on Launch, 400 on
+#: Professional, 600 on Enterprise (https://docs.merge.dev/basics/rate-limits/,
+#: read 2026-12-22). A walk that runs over is answered 429, which fails the
+#: page like any other non-200.
+#:
+#: Unverified, since neither page says: the order rows come in, how long a
+#: cursor stays valid, what a refused cursor answers, and whether a 429
+#: carries ``Retry-After``.
+_LISTING_PAGE_SIZE = 100
+
+#: The longest ``next`` cursor read back. Merge documents no length; this only
+#: keeps a broken answer from being echoed into a URL no server would take.
+_CURSOR_MAX_LENGTH = 2048
+
+#: The supplier listing's own query parameters, the same for the streamed and
+#: the one-shot read (and, as Merge asks, on every page of one).
+_CONTACT_PARAMS = {"expand": "addresses,phone_numbers"}
 
 #: Merge's ``InvoiceStatusEnum`` → ours, for the statuses whose meaning does
 #: not depend on what settled the bill (``PAID`` / ``PARTIALLY_PAID`` are
@@ -403,6 +432,18 @@ def _json_body(resp: httpx.Response) -> dict:
     return body if isinstance(body, dict) else {}
 
 
+def _usable_cursor(value: object) -> bool:
+    """Can ``value`` be sent as Merge's ``cursor``? A non-blank, printable
+    string of a sane length. It is opaque: only ever a query parameter on our
+    own regional base, never a URL to follow."""
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and value.isprintable()
+        and len(value) <= _CURSOR_MAX_LENGTH
+    )
+
+
 def _problem_types(body: dict) -> list[str]:
     """``errors[].problem_type`` of a Merge write response, upper-cased.
 
@@ -585,6 +626,11 @@ class MergeDevAdapter(ErpAdapter):
     """
 
     erp_type = "merge_dev"
+    #: Fail closed at 2 (decisions §844): Merge's Invoice model
+    #: (https://docs.merge.dev/merge-unified/accounting/common-models/invoices/retrieve)
+    #: types ``total_amount`` as a double and states no place count, and the
+    #: ERP behind Merge decides what it keeps.
+    bill_amount_places = 2
     # Every PO with no number used to be filed under this one row (§328).
     retired_po_numbers = ("UNKNOWN",)
     # Tenant deletion deletes the linked account (`revoke_stored_access`), but
@@ -790,6 +836,8 @@ class MergeDevAdapter(ErpAdapter):
         # fall back to the name or the code.
         if not payload.vendor_erp_id:
             return erp_preflight_refusal(PROVIDER, VENDOR_NOT_LINKED)
+        if (refusal := self.amount_precision_refusal(payload, PROVIDER)) is not None:
+            return refusal
         try:
             self._base()
         except MergeConfigError:
@@ -1147,7 +1195,6 @@ class MergeDevAdapter(ErpAdapter):
         common = {
             "modified_after": _merge_stamp(since),
             "include_deleted_data": "true",
-            "page_size": "100",
         }
         if until is not None:
             common["modified_before"] = _merge_stamp(until)
@@ -1217,9 +1264,7 @@ class MergeDevAdapter(ErpAdapter):
         items: list[PoPayload] = []
         skipped: list[SkippedPo] = []
         unnumbered = 0
-        records = await self._list_complete(
-            "purchase-orders", {"page_size": "100", "expand": "vendor,line_items"}
-        )
+        records = await self._list_complete("purchase-orders", {"expand": "vendor,line_items"})
         for raw in records:
             number = _merge_po_number(raw)
             if not number:
@@ -1242,42 +1287,87 @@ class MergeDevAdapter(ErpAdapter):
             logger.warning("Merge.dev PO sync skipped %d PO(s) with no number or id", unnumbered)
         return PoListing(pos=items, skipped=skipped)
 
+    def _collection_url(self, path: str) -> str:
+        """The collection's URL on the linked account's regional host; an
+        unknown region is an incomplete listing, before any client is opened."""
+        try:
+            return f"{self._base()}/{path}"
+        except MergeConfigError:
+            raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed) from None
+
+    async def _read_page(
+        self, client: httpx.AsyncClient, path: str, params: dict[str, str], cursor: str | None
+    ) -> tuple[list[dict], str | None]:
+        """One page of a Merge collection: its records and the cursor of the
+        next page, None when Merge says this is the last (``next`` null).
+
+        Raises :class:`ErpListingIncomplete` ``fetch_failed``, never an empty
+        last page, for anything that cannot carry the walk on: an unusable
+        region or cursor (nothing is sent), a network error, a non-200, an
+        unparseable body, a body with no ``results`` list (read as "no
+        records" it would end the walk, and an empty collection reads as every
+        link gone, decisions §284), a record that is not an object (dropped,
+        it would read as absent), a ``next`` that is not a usable cursor or is
+        the cursor just sent, and an empty page that names a next one
+        (decisions §871).
+        """
+        fail = ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed)
+        url = self._collection_url(path)
+        query = {**params, "page_size": str(_LISTING_PAGE_SIZE)}
+        if cursor is not None:
+            if not _usable_cursor(cursor):
+                raise fail
+            query["cursor"] = cursor
+        try:
+            resp = await client.get(url, params=query, headers=self._headers())
+        except httpx.HTTPError:
+            raise fail from None
+        if resp.status_code != 200:
+            raise fail
+        try:
+            # A PO's total is money: never through a float.
+            body = resp.json(parse_float=Decimal)
+        except ValueError:
+            raise fail from None
+        records = body.get("results") if isinstance(body, dict) else None
+        if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+            raise fail
+        next_cursor = body.get("next")
+        if next_cursor is None:
+            return records, None
+        if not _usable_cursor(next_cursor) or next_cursor == cursor or not records:
+            raise fail
+        return records, next_cursor
+
     async def _list_complete(self, path: str, params: dict[str, str]) -> list[dict]:
         """Every record of a Merge collection, following ``next`` cursors.
 
-        Any non-2xx, network error or unreadable body raises
+        Any page :meth:`_read_page` refuses raises
         :class:`ErpListingIncomplete`, as does a collection longer than
         ``SYNC_LISTING_MAX_ROWS``: the chart and vendor syncs read absence as
-        evidence (base), and the PO sync reads the listing's skips, so none of
-        them gets the pages read before a failure as if they were the whole
-        collection.
+        evidence (base), the PO sync reads the listing's skips, and the
+        read-back sweep moves its cursor past the window, so none of them gets
+        the pages read before a failure as if they were the whole collection.
         """
         records: list[dict] = []
-        params = dict(params)
-        try:
-            self._base()
-        except MergeConfigError:
-            raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed) from None
+        cursor: str | None = None
+        self._collection_url(path)
         async with httpx.AsyncClient(timeout=30) as client:
-            for _ in range(sync_listing_pages(100)):
-                try:
-                    resp = await client.get(
-                        f"{self._base()}/{path}", params=params, headers=self._headers()
-                    )
-                except httpx.HTTPError:
-                    raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed) from None
-                if resp.status_code != 200:
-                    raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed)
-                try:
-                    body = resp.json() if resp.content else {}
-                except ValueError:
-                    raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed) from None
-                records.extend(r for r in body.get("results") or [] if isinstance(r, dict))
-                cursor = body.get("next")
-                if not cursor:
+            for _ in range(sync_listing_pages(_LISTING_PAGE_SIZE)):
+                page, cursor = await self._read_page(client, path, params, cursor)
+                records.extend(page)
+                if cursor is None:
                     return records
-                params["cursor"] = cursor
         raise ErpListingIncomplete(PROVIDER, path, ListingGap.truncated)
+
+    async def _collection_page(
+        self, path: str, params: dict[str, str], cursor: str | None
+    ) -> tuple[list[dict], str | None]:
+        """:meth:`_read_page` on its own client, for the streamed listings. The
+        walk's bound and its repeated-cursor guard are ``read_listing_pages``'."""
+        self._collection_url(path)
+        async with httpx.AsyncClient(timeout=30) as client:
+            return await self._read_page(client, path, params, cursor)
 
     async def list_gl_accounts(self) -> list[GLAccountPayload]:
         """The whole chart via Merge's unified ``/accounts``, or
@@ -1292,16 +1382,19 @@ class MergeDevAdapter(ErpAdapter):
         the ERP behind Merge, so ``reports_parent`` stays False and the sync
         never clears a parent on Merge's silence.
         """
-        items: list[GLAccountPayload] = []
-        for raw in await self._list_complete("accounts", {"page_size": "100"}):
-            payload = _merge_account_to_payload(raw)
-            if payload is not None:
-                items.append(payload)
-        code_by_id = {p.erp_account_id: p.code for p in items}
-        for p in items:
-            if p.parent_erp_account_id:
-                p.parent_code = code_by_id.get(p.parent_erp_account_id)
-        return items
+        return _merge_accounts_to_payloads(await self._list_complete("accounts", {}))
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One page (100 accounts) of :meth:`list_gl_accounts`, for the streamed
+        chart sync (decisions §615, §871). The cursor is Merge's own ``next``.
+
+        A parent on this page is named by its code here. One on another page
+        keeps ``parent_code`` None beside its ``parent_erp_account_id``: a page
+        cannot know the code, and the sync names it from the whole walk
+        (``gl_account_sync.with_parent_codes``).
+        """
+        records, next_cursor = await self._collection_page("accounts", {}, cursor)
+        return ListingPage(rows=_merge_accounts_to_payloads(records), next_cursor=next_cursor)
 
     async def list_vendors(self) -> list[VendorPayload]:
         """Every supplier via Merge's unified ``/contacts``, or
@@ -1323,11 +1416,20 @@ class MergeDevAdapter(ErpAdapter):
         is only a customer is left out by :func:`_merge_contact_to_payload`
         (decisions §399).
         """
-        records = await self._list_complete(
-            "contacts",
-            {"page_size": "100", "expand": "addresses,phone_numbers"},
-        )
+        records = await self._list_complete("contacts", _CONTACT_PARAMS)
         return [v for v in map(_merge_contact_to_payload, records) if v is not None]
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page (100 contacts) of :meth:`list_vendors`, mapped the same way,
+        for the streamed vendor sync (decisions §610, §871). The cursor is
+        Merge's own ``next``.
+
+        A page of customers only has no vendor to return and still names the
+        next page: it is neither a failure nor the end of the walk.
+        """
+        records, next_cursor = await self._collection_page("contacts", _CONTACT_PARAMS, cursor)
+        rows = [v for v in map(_merge_contact_to_payload, records) if v is not None]
+        return ListingPage(rows=rows, next_cursor=next_cursor)
 
     async def test_connection(self) -> bool:
         """``/account-details`` answers 200 and the linked account can write.
@@ -1473,7 +1575,7 @@ def _merge_account_to_payload(raw: dict) -> GLAccountPayload | None:
     An ``INACTIVE`` account, or one Merge reports deleted in the ERP
     (``remote_was_deleted``), is emitted ``active=False``: its id is still the
     ERP's, so a row linked to it is not dead, but no bill line may post to it.
-    ``parent_code`` is resolved by ``list_gl_accounts`` within the pull.
+    ``parent_code`` is resolved by :func:`_merge_accounts_to_payloads`.
     """
     merge_id = raw.get("id")
     number = raw.get("account_number") or raw.get("number")
@@ -1497,6 +1599,17 @@ def _merge_account_to_payload(raw: dict) -> GLAccountPayload | None:
         active=(raw.get("status") or "").upper() != "INACTIVE"
         and raw.get("remote_was_deleted") is not True,
     )
+
+
+def _merge_accounts_to_payloads(records: list[dict]) -> list[GLAccountPayload]:
+    """The accounts in ``records`` (a whole chart or one page), each parent that
+    is among them named by its code."""
+    items = [p for p in map(_merge_account_to_payload, records) if p is not None]
+    code_by_id = {p.erp_account_id: p.code for p in items}
+    for p in items:
+        if p.parent_erp_account_id:
+            p.parent_code = code_by_id.get(p.parent_erp_account_id)
+    return items
 
 
 def _merge_contact_to_payload(raw: dict) -> VendorPayload | None:

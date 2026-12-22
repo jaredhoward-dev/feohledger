@@ -277,6 +277,12 @@ audit trail names them by):
 - the erasure applies the same per-workspace rules as a member's (below) to
   what is left, and answers `noop` when nothing is.
 
+An admin deleting someone whose account **only this workspace uses** deletes
+the account row itself, with its passkeys, roles and invitations (they go by
+foreign key). The tenant's records listed above and the assistant-meter rows
+stay exactly as they do for a shared person, and the same two routes reach them
+by the account id.
+
 #### Banking data in a DSAR bundle
 
 `bank_details` and `beneficial_owner_data` are **masked by default**. This was
@@ -438,32 +444,35 @@ An erasure of a `user` is **deferred** (`409 erasure_open_records`) while a
 record that is still open in this workspace rests on the person's account id
 (`services/segregation_holds`, decisions §754). `params.holds` is
 `{kind: count}`; no record and no other person is named. The admin page's
-deferred row links the `open_invoices`, `open_exceptions`,
+deferred row links the `open_invoices`, `open_receiving`,
+`open_quality_inspections`, `open_exceptions`,
 `workflow_approver`, `open_payment_runs`, `open_expenses`,
 `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`,
-`open_vendor_reviews`, `recurring_templates` and `open_intake_requests` kinds
-to their list pages with `held_by=<user id>`, and `open_approvals` to
-`/invoices?waiting_on=<user id>` (that page's `held_by` already means
+`open_vendor_reviews`, `open_portal_logins` (`/vendors/portal-logins`, every
+vendor's logins), `recurring_templates` and `open_intake_requests` kinds
+to their list pages with `held_by=<user id>`, `open_approvals` to
+`/invoices?waiting_on=<user id>` and `open_approval_steps` to
+`/invoices?steps_on=<user id>` (that page's `held_by` already means
 `open_invoices`): the records that count counted, in this workspace only
-(`user.manage` only; decisions §819, §820, §827, §835). Three are stated, not
-linked, because they have no workspace-wide list: `open_approval_steps`,
-`open_receiving` and `open_portal_logins`:
+(`user.manage` only; decisions §819, §820, §827, §835, §843, §847, §852).
+Every kind is linked:
 
 | `kind` | Counts | How it is cleared |
 |---|---|---|
 | `open_invoices` | invoices not yet paid that the person entered, changed or approved, or on which they cleared a payment hold | the invoice is paid or closed (`done`); a rejected or draft invoice nobody wants is deleted, or resubmitted and decided by someone else |
-| `open_receiving` | unpaid invoices whose goods receipt or quality inspection they recorded, and receipts or inspections they recorded on a purchase order that can still be billed (the invoice has not arrived yet) | the invoice is paid; the order is closed or cancelled; or the receipt is cancelled |
+| `open_receiving` | live goods receipts they recorded on a purchase order an unpaid invoice is billed against (one they did not otherwise shape: that invoice is `open_invoices`), or on an order that can still be billed (the invoice has not arrived yet). One row per receipt. Until decisions §843 it counted invoices, and inspections too; a deferred erasure stored before then reads as goods receipts | the invoice is paid; the order is closed or cancelled; or the receipt is cancelled |
+| `open_quality_inspections` | quality inspections they recorded on the same goods: on such an order, or on a live receipt on one. One row per inspection | the invoice is paid; the order is closed or cancelled; or the receipt the inspection was recorded on is cancelled |
 | `open_exceptions` | open or escalated payment-blocking exceptions their own action raised | someone else resolves or dismisses the exception |
 | `open_approvals` | invoices assigned to them, and invoices awaiting approval whose approval step names them. One row per invoice. Until decisions §835 it also counted open approval steps; a deferred erasure stored before then reads as invoices | the invoice is reassigned, decided, or sent back and re-routed |
-| `open_approval_steps` | approval steps not yet completed that are, or were before an escalation, assigned to them | the step's invoice is reassigned or decided |
-| `workflow_approver` | active workflow definitions that name them as an approver | an admin takes them out of the workflow's approvers |
+| `open_approval_steps` | invoices with an approval step not yet completed that is, or was before an escalation, assigned to them. One row per invoice, however many of its steps are theirs. Until decisions §852 it counted steps; a deferred erasure stored before then reads as steps | the step's invoice is reassigned or decided |
+| `workflow_approver` | workflow definitions that name them as an approver, in their active steps or in a draft or running experiment on them | an admin takes them out of the workflow's approvers, and concludes or deletes the experiment |
 | `open_payment_runs` | payment runs they created that are not finished (every status except `completed` and `cancelled`) | the run completes or is cancelled; a `partial` or `failed` run is retried by someone else until it completes |
 | `open_expenses` | their submitted expense reports (and reports with a line they keyed). Until decisions §835 it also counted pending pre-approval requests; a deferred erasure stored before then reads as expense reports | the report is approved or rejected |
 | `open_expense_preapprovals` | their pending expense pre-approval requests | the request is approved or rejected |
 | `open_requisitions` | purchase requisitions they requested or edited that can still be approved (draft, submitted, pending approval, rejected) | the requisition is approved, converted or cancelled |
 | `open_vendor_changes` | pending vendor bank or tax changes they staged (themselves, or through a portal login they provisioned) | the change is approved or rejected by someone else |
 | `open_vendor_reviews` | sanctions screens awaiting adjudication on a vendor they onboarded or whose bank details they put in place; blocked vendors whose match they adjudicated. One row per vendor, all in the screening review queue. Until decisions §827 and §835 it also counted bank changes and portal logins; a deferred erasure stored before then reads as sanctions reviews | the screen is adjudicated; the block is lifted by someone else or the adjudication revoked |
-| `open_portal_logins` | working supplier-portal logins they provisioned (invited, or reset the password of) | the portal login is deactivated or has its password reset by someone else |
+| `open_portal_logins` | working supplier-portal logins they provisioned (invited, or reset the password of). One row per login | the portal login is deactivated or has its password reset by someone else |
 | `recurring_templates` | recurring invoice templates they created or materially edited that can still generate an invoice (active or paused; each invoice a template generates is stamped with its author and material editors) | the template is ended, or deleted if it has generated nothing; someone else can set it up again under their own name. The audit trail names who created and edited each template (`recurring_template.created`, `recurring_template.updated`) |
 | `open_intake_requests` | intake requests they raised or edited that can still be converted to a requisition (open, in review, approved, rejected; the requisition takes its requester and editors from the intake) | the request is converted (the requisition then holds as `open_requisitions` until it is decided), cancelled (a rejected one after it is reopened) or deleted |
 
@@ -500,13 +509,61 @@ request is complex (Art. 12(3)), and it must tell the person within the first
 month that the erasure is waiting, why, and that they may complain to a
 supervisory authority or seek a judicial remedy (Art. 12(4)). The product
 states the reason in operational terms (what is open, how many, and that
-deactivation ends access); the notice in legal terms is the workspace's to
-give. The count per kind is what tells the admin what to finish, and it
-should be finished within that period. There is no automatic lapse and no
+deactivation ends access), and tells a person who asked themselves when the
+answer is due, whom to ask for the formal notice and that they may complain
+(below); the notice in legal terms is the workspace's to give. The count per kind is what tells the admin what to finish, and it
+should be finished within that period; when the person asked themselves, the
+admins are notified with the date it is due (below). There is no automatic lapse and no
 override: a record nobody settles holds the erasure until someone does, which
 `docs/followups.md` tracks as an open decision. **This is the controller's
 decision to defend, and the reasoning here is the platform's design note, not
 legal advice.**
+
+**Approvals someone else put on them go to the owner instead** (decisions
+§868, `services/approval_handover`). An invoice assigned to the person, a
+named approver seat on one, and a workflow naming them (its active steps, or a
+draft or running experiment on it) are not their doing and they cannot clear them. When those (`open_approvals`,
+`workflow_approver`) are **all** that holds, the workspace's erasure, the
+person's own account deletion and their leave move every one to the
+workspace's owner and proceed:
+
+- **All or nothing.** Any other kind beside them, or one record the owner
+  could not take, and the answer is the refusal above with nothing moved. The
+  owner must be an active member who can approve; not refused on that invoice
+  by segregation of duties (entered or changed it, received or inspected the
+  goods, already signed a level); not already named on that approval or that
+  workflow, since one person would then hold two of its seats; and, for a
+  seat, allowed to approve the amount (a CFO's seat under a CFO limit goes
+  only to a CFO). A workspace with no owner refuses.
+- **An owner cannot erase someone into their own seat.** When the owner is who
+  asks for the workspace's erasure, a seat or a workflow refuses as above; an
+  assignment still moves. Another admin may ask, or an admin reassigns it.
+- **An approval step comes with its assignment only.** Assigning an invoice
+  under review writes the person on the invoice and on its open step
+  (`review.assign_reviewer`), so the two move together. A step with no such
+  assignment behind it (one routed on to their delegate, or left from an
+  earlier assignment) still refuses as `open_approval_steps`.
+- **The seat is replaced, never dropped**, in the invoice's frozen snapshot
+  and its chain, so an approval needs as many people as before. Signatures and
+  escalations already recorded are not touched. A workflow's steps are kept as
+  a version first.
+- **On the trail:** `invoice.approval_handed_over` per invoice,
+  `workflow.approver_handed_over` per workflow and
+  `workflow_experiment.approver_handed_over` per experiment, with both account ids and
+  `reason` (`left_workspace` or `erasure`), written with the leave or the
+  erasure. The owner gets the usual assignment notification for each invoice
+  that awaits them now.
+- **An account several workspaces hold** goes only when every one can hand
+  over. Another workspace's records are committed on its own database just
+  before the erasure starts; if the erasure then fails, they stay with that
+  owner, nothing of the person is erased, and asking again completes it.
+- **Lock order.** The account row, then every workspace row the request will
+  need in one statement by id (`services/workspace_locks`, decisions §872),
+  then the tenant's records. Two people deleting their accounts at once, each
+  with approvals in the other's workspace, wait for each other in turn.
+
+An admin's delete, and the override below, do not hand over: an admin can
+reassign the work.
 
 **Meanwhile, the workspace deactivates the member** (Admin > Users). That
 ends the person's access and sessions at once and keeps the account id.
@@ -518,15 +575,125 @@ is not erased.
 `status = deferred`, `fields_redacted = 0` and
 `record_counts = {"held_by": {kind: count}}`, and a
 `privacy.erasure.deferred` audit row with the same counts and
-`reason: erasure_open_records`. Asked again by the same person with the same
-things holding it, nothing more is written. The person's own request leaves
+`reason: erasure_open_records`. **One standing deferral per requester**
+(decisions §866): asked again by the same requester while it waits, with the
+same things holding it nothing more is written; with other counts the standing
+row's `held_by` is updated in place and another `privacy.erasure.deferred`
+audit row (`updated: true`) records the new counts. Its `created_at` never
+moves, because the month an answer is due in runs from the first receipt. The
+workspace's erasure and the person's own are separate requests, a row each. The person's own request leaves
 the same two rows (`requested_by_subject: true`), in each workspace whose
 records hold the account, and only when open records are all that holds it:
 while another workspace is still joined the request could not run anyway and
-no workspace is told. The card tells the person the request was recorded for
-the workspace's admins. Neither row holds a name, an address or the identity
+no workspace is told. The card tells the person, per workspace, whether the
+request was recorded there (below). Neither row holds a name, an address or the identity
 of any record; the admin's own optional `note` is stored as typed, as on a
 completed erasure.
+
+**The workspace's admins are told when the person's own request is deferred**
+(decisions §866). Once the deferral has committed in a workspace, each of that
+workspace's admins gets an `erasure_deferred` notification, in-app and by
+email, each gated by their own preference in that workspace
+(`services/erasure_deferral_notices`, `backend/docs/notifications.md`): the
+date the request was received, how many open records hold it and of how many
+kinds, and the date an answer is due. It opens `/admin/privacy`, where the
+deferred row lists each kind with a link to its records and offers the
+override (§859). A workspace other than the one the person asked in is told
+on its own database, like its deferral. Told once per request: a request made
+again while it waits (same or updated counts) tells nobody again; an admin's
+own deferred erasure (they asked; they know) sends none; and the person is
+never a recipient (an admin deleting their own account is not told of their
+own deferral). Counts read in the locale's plural form and dates in its long
+form ("January 31, 2026"). Best-effort: a notice that fails is logged by exception class only and
+never fails the person's request. Counts and dates only, no name or address.
+
+**The date an answer is due** is the request's received date (its
+`created_at`, on its UTC date) plus one calendar month: the same day of the
+next month, or that month's last day when it has none (31 January is due 28
+or 29 February) (`erasure_deferral_notices.answer_due`). `GET
+/api/privacy/requests` returns it as `answer_due` on a deferred erasure, and
+the Privacy page shows it on the deferred row; every other row has `null`.
+The two further months Art. 12(3) allows for a complex request are the
+workspace's decision to take and tell the person; the product does not assume
+them, and shows a later date only once an admin has recorded an extension.
+
+**An admin can extend the time to answer** (decisions §867).
+`POST /api/privacy/requests/{request_id}/extension` takes `{reason, due}` on a
+`deferred` erasure and returns its history row. Admin only, like the erasure
+and the override; no second factor, because it erases and discloses nothing
+and an admin without one must not miss the month for it.
+
+- `due` is after the date in force and at most three calendar months after
+  receipt, by the same month-end rule counted from receipt itself (31 January
+  → 30 April): `422 erasure_extension_date_out_of_range` (`params.after`,
+  `params.latest`). It can be extended again, only to a later date; at the
+  ceiling it is `409 erasure_extension_at_limit` (`params.latest`).
+- `reason` is 10 to 500 characters, judged and kept trimmed.
+- **Only within the first month**: Art. 12(3) requires the person to be told of
+  an extension, and why, within one month of receipt. After that day (UTC) it
+  is `409 erasure_extension_too_late` (`params.tell_by`), for a first or a
+  further extension; the date in force stands. What is left is to answer: settle
+  the records, or override (below).
+- Any other request is `409 erasure_extension_not_deferred`, as is the person's
+  own deferral once their account is erased (`users.erased_at`). A deferral the
+  workspace asked for is not: its records are still to be erased (§869). Another
+  workspace's is a 404. The row is locked, so two extensions at once, or an
+  extension and an override, are judged one after the other.
+
+**The person is emailed** (decisions §874) when the request extended is the
+one they made: which workspace, the day they asked, the new date, the admin's
+reason, and their right to complain in the words of their profile card
+(`notification_templates.render_erasure_extended`, catalogue keys
+`erasure_extended.*`, six locales, the account's own `users.locale`).
+`erasure_deferral_notices.email_erasure_extended` sends it once the extension
+has committed, and the request waits for the mail service, at most 20 seconds,
+so the response already says how it went.
+
+- `extension_emailed_at` on the row (tenant migration
+  `0189_dsr_extension_emailed`) is when the mail service accepted the email.
+  `null` means it is not known to be sent: the adapter failed or timed out, the
+  process stopped in between, or there was no address. The extension stands
+  either way. The page then asks the admin to tell the person themselves, by
+  the last day of the first month. Accepted is not delivered: a later bounce is
+  not recorded.
+- A further extension clears it and emails again. An email overtaken by
+  another extension marks nothing.
+- A deactivated account is still emailed, since it cannot sign in to read its
+  card. An account erased meanwhile, or one with no usable address, is not.
+- A workspace's own request emails nobody, and the form says so.
+- The reason is free text sent from our address, so
+  `email_text.free_text_for_email` puts it on one line, removes markup
+  brackets and defangs links (`https[://]pay[.]example`) without dropping a
+  word, and the HTML part escapes it. No log line carries it or the address.
+
+The reason is also on the person's card, beside the new date. It is kept on the
+request row (`extension_reason`, beside `extended_due`, `extended_at`,
+`extended_by`; tenant migration `0188_dsr_extension`) and not on the
+`privacy.erasure.extended` audit row, which holds the previous and the new
+date, the day to tell the person by and the subject's id. A further extension
+replaces the reason on the row; the trail keeps every date.
+
+Every surface reads the date through `erasure_deferral_notices.answer_term`:
+the history (`answer_due`), the Privacy page, the admins' notice and the
+person's card. The notice carries the date as it stood when it was sent; a later
+extension does not send another. The page shows the date on every waiting
+request, since a workspace's own erasure and the person's are two requests with
+a date each, and says on each who asked. **Extend** is disabled beside the
+server's reason when none can be recorded, a late answer is said to be overdue,
+and the person's own extended request says when they were emailed, or else to
+tell them and by which day.
+
+**What the person is told.** The `409 account_erasure_blocked` of their own
+request carries `params.deferrals`, one per workspace whose open records hold
+the account: `{name, slug, recorded, answer_due, extended, extension_reason}`.
+It is built after each deferral has committed and read back from the person's
+own standing request, so the date runs from the first time they asked. A
+workspace where recording failed is `recorded: false` with no date, and does
+not stop the others from being asked; one whose request stands but could not be
+read back is `recorded: true` with no date. No date is ever worked out from
+today. The list is empty while anything else blocks the account. The card adds
+that each workspace is the controller to ask for the formal notice, and that
+the person may complain to a supervisory authority.
 
 **When the erasure is later carried out, the waiting rows are closed with
 it.** The request that completes (the admin's `POST /api/privacy/erasure`, or
@@ -538,19 +705,115 @@ names how many on its own `privacy.erasure` audit row
 held each one. A closed request gets no audit row of its own: the erasure's
 row is the event. The person's own deletion does the same in each workspace
 that had ended them and kept a deferral, on that workspace's database, after
-its own commit and best effort (a row left reading `deferred` there is closed
-by nothing else, and is the cost of not failing an erasure that has already
-happened). No migration: `status` is a free string column and `completed_at`
+its own commit and best effort: only the request the person made themselves,
+since one that workspace's own admin made asks for that workspace's records,
+which an erasure run elsewhere does not reach (it stays open, and the admin's
+retry carries it out). **A close that fails is retried until it lands**
+(decisions §869): the `erasure-deferral-close` sweep
+(`services/erasure_deferral_sweep`, hourly, on by default) finds each
+workspace's `deferred` erasures that the person asked for themselves and whose
+account has `users.erased_at` set, and closes them with `completed_at` = that
+moment, not the sweep's. An account that was not erased (a member deactivated
+or removed, or erased from one workspace only) has no `erased_at`, so its
+deferral is never closed this way ([below](#a-member-deleted-while-their-erasure-waits)). Unlike a close made with the erasure, one
+the sweep makes has no erasure row beside it in that workspace, so it writes
+its own `privacy.erasure.deferral_closed` audit row on the request (no actor;
+the subject's id and the date only). No migration: `status` is a free string column and `completed_at`
 already existed (decisions §766). The admin page reads a superseded row as
 "Carried out later"; for the newest deferred row of a person it lists the
 held kinds with their counts, how each is cleared (the table above), and a
 retry.
 
-**A hold no admin action clears today.** A payment run that failed or was
-only partly paid has no cancel route, so the erasure of the person who
-created it waits until someone else retries the run to completion. The page
-says so on that row. There is still no lapse and no override
-(`docs/followups.md`).
+<a id="a-member-deleted-while-their-erasure-waits"></a>
+**Deleting, removing or losing the member does not answer the request**
+(decisions §876). `DELETE /api/admin/users/{id}`, its override and the bulk
+delete (and a leave or an IdP's removal) end the membership, or delete the
+account when only this workspace uses it. They erase nothing else: the person's
+notifications, the name on their chat messages and their assistant-meter rows
+stay, and the audit export goes on showing the address the
+removal row recorded. So a `deferred` erasure stays open, whoever asked for it,
+with its due date unchanged. `GET /api/privacy/requests` marks it
+`subject_removed: true`, worked out on each read from the workspace's
+memberships and `users.erased_at`, so a row left by an earlier delete reads
+right too. Nothing holds it any more (a former member is never held): the page
+shows "Still to be erased", says what remains, and offers **Try again** alone.
+The retry erases what is left, answers `noop` when nothing is, and closes every
+waiting request of the person. Overriding one instead completes as a plain
+erasure and records no override. The `erasure-deferral-close` sweep leaves
+these rows: it would call them carried out while the data is still there.
+
+**An admin can override a deferral** (decisions §859).
+`POST /api/privacy/requests/{request_id}/override` names the `deferred`
+erasure it answers and carries a `reason` (10 to 500 characters, kept on the
+audit trail and as the `note` of the completed request in the history, so it
+names no one). The deferred row is locked for the length of the request: a
+second override of the same deferral waits, then finds it closed and is
+refused (`erasure_override_not_deferred`), so one deferral is answered by one
+erasure. Admin only, like the erasure, and behind a
+second-factor step-up (operation `erasure_override`, the same
+`require_sensitive_step_up` the workspace closure and the unmasked export
+use). It then runs the erasure exactly as `POST /api/privacy/erasure` does,
+closes the deferral (`superseded`), and writes a `privacy.erasure.override`
+audit row on the deferred request: the reason, `held_by` (the counts still
+open when it proceeded), the new erasure's request id and which proof
+authorized it. The erasure's own `privacy.erasure` row carries
+`override_of`.
+
+What happens to the open records: nothing. The erasure never clears an
+actor id from any record, settled or open; it tombstones the account (or
+ends the membership) and redacts personal text. So an open invoice the
+person entered keeps `uploaded_by_id`, a run keeps `initiated_by`, and every
+segregation set still names the erased id: nobody added later under the same
+address, with a new id, could have been refused by that set anyway, which is
+the gap §754 named, and which the override accepts knowingly for the records
+it proceeds past. The money trail is untouched.
+
+Two things refuse it (`409 erasure_override_blocked`,
+`params.blockers = {kind: count}`), checked before anything changes and again
+under the account lock:
+
+- **Work waiting on the person**: `open_approvals`, `open_approval_steps`,
+  `workflow_approver`. Erasing past them would leave an invoice, or every
+  future one, routed to an account that can never act again; an admin can
+  reassign each today.
+- **A payment run they created that can still move money**
+  (`live_payment_runs`), read from the run's active payments through the
+  same rollup every run gate reads (`payment_runs.derive_run_status`), never
+  the stored `status`, which no webhook or reconciler rewrites
+  (`segregation_holds.run_can_still_move_money`). A run has stopped only
+  when that derived status is `partial` or `failed` and none of its active
+  payments is still in flight, held for compliance or not yet attempted. So
+  a run of a completed, a failed and a held payment refuses it (releasing
+  the hold would pay it), and a run still stored `submitted` whose payments
+  all failed does not. A run that has stopped does not refuse it; its retry
+  still reads the creator's id. This is the hold no admin action cleared
+  before: a `partial` or `failed` run has no cancel route.
+
+**An account already erased has nothing to override** (decisions §867). A
+deferral can outlive the account when the person deleted it from another
+workspace and the close here failed. Overriding then skips the refusals above,
+runs the erasure as a plain completion, closes the deferral, and records no
+`privacy.erasure.override` row, no `override_of` and no note; the same when
+the account is erased while the override runs.
+
+A request that is not a deferred erasure of a member answers
+`409 erasure_override_not_deferred`. The admin page offers **Override** on the
+newest deferred row, with the reason field and the step-up.
+
+**The same override reaches the admin's delete** (decisions §864).
+`POST /api/admin/users/{user_id}/delete-override` lets an admin delete a
+member that `user_delete_open_records` refused, with a reason and a
+second-factor step-up (operation `user_delete_override`). Which holds it may
+pass is decided by the same function as the erasure override
+(`privacy_erasure.override_blockers_holding`), so the two cannot drift: work
+waiting on the person or a live run refuses it (`409
+user_delete_override_blocked`, `params.blockers`), and every other open
+record keeps the deleted id, as here. It writes `user.delete_override` with
+the reason, `held_by` and the proof. **The person's own leave has no
+override**: they are implicated in the records that hold them, so they cannot
+set aside a segregation hold on their own work. The `409
+membership_leave_open_records` tells them an admin can deactivate them, or
+remove them with a recorded reason.
 
 **Who is never held.** Someone already erased (asking again is the idempotent
 no-op; erased means `users.erased_at` is set, which only the erasure does,
@@ -562,7 +825,7 @@ compares their id).
 **The id is the account's, so two more doors are held.** Leaving a workspace
 (`POST /api/auth/memberships/leave`) is refused `409
 membership_leave_open_records` while that workspace's open records rest on
-the account id: leaving deletes the membership row, after which nothing would
+the account id (approvals alone go to the owner, above): leaving deletes the membership row, after which nothing would
 tie the workspace to the account. And the person's own account deletion reads
 the open records of **every** workspace the account has a membership row in,
 ended or switched off included, and lists each with that workspace's name, to
@@ -593,6 +856,19 @@ folded into `status`, so an operator sees it without reading the trail.
 
 The privacy officer's request history for the tenant — PII-free (subject UUID +
 type + status + counts only).
+A deferred erasure also carries `answer_due` (`YYYY-MM-DD`, one calendar
+month after receipt, or the date it was extended to, see above),
+`extension_tell_by` (one month after receipt), `extendable_until` (the
+latest date an extension recorded now may set, `null` when none can be) and
+`extension_refusal` (why none can be, the coded refusal the extension route
+answers with, else `null`); all four are `null` on every other row.
+`subject_removed` is `true` on a deferred erasure of someone who is no longer
+a member here, whose records are still to be erased (decisions §876).
+`answer_overdue` is `true` once the last day to answer has passed, by the UTC
+date, and `false` otherwise. `extended_due`, `extended_at` and
+`extension_reason` hold an extension that was recorded; the dates stay once the
+request is answered. `extension_emailed_at` is when the person was emailed about
+it, `null` when that is not known or the request is the workspace's own.
 
 ## What is redacted vs. preserved
 
@@ -653,13 +929,16 @@ What a workspace sees afterwards is the same too:
   recorded (`user.deleted` / `user.left_workspace`), so "who approved this"
   keeps an answer after someone leaves
   (`member_names.former_member_addresses`, decisions §763). It is
-  read from the workspace's own trail and never from the account: nothing
+  read from the workspace's own trail and never from the account, of which
+  only "erased or not" is asked: nothing else
   the person does elsewhere changes it. No name is shown (the removal row
   holds none). Once this workspace has a record of erasing the person (a
   completed erasure in its request history, by account id for a
   [former member](#a-former-member), or the `auth.account.erased` row it is
   sent when someone it still holds an ended membership for deletes their
-  own account), the address is no longer joined to their rows, whatever the
+  own account; until that row arrives, `users.erased_at` on such a
+  membership answers the same, decisions §875), the address is no longer
+  joined to their rows, whatever the
   order of the two; the removal row itself is an audit row and is kept as
   written. A workspace that removed someone outright holds nothing that
   tells it they later deleted their account elsewhere, so it keeps showing
@@ -733,14 +1012,16 @@ it.
 Because each workspace is the controller of its own records, the account is
 erased only once the person is an active member of **no other** workspace.
 Until then it answers `409 account_erasure_blocked`, to the person only and
-before any password is asked for, with `params.blockers`:
+before any password is asked for, with `params.blockers` (and
+`params.deferrals`, when open records are all that holds it:
+[what the person is told](#deferred-while-open-records-still-name-the-person)):
 
 | `kind` | Means | What the person does |
 |---|---|---|
 | `workspace_member` (`name`, `slug`, `is_owner`, `sign_in_url`) | still an active member of another workspace | signs in there and leaves it (`POST /api/auth/memberships/leave`); an owner transfers ownership or closes the workspace first |
 | `workspace_owner` (`name`, `slug`) | owns the workspace this session is in | transfers ownership, or closes the workspace |
 | `last_admin` (`name`, `slug`) | is its last active admin | makes someone else an admin, or closes the workspace |
-| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `open_approval_steps`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`, `open_vendor_reviews`, `open_portal_logins`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
+| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `open_approval_steps`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`, `open_vendor_reviews`, `open_portal_logins`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled. `open_approvals`, `open_approval_steps` and `workflow_approver` are listed only when something else holds too, or an owner cannot take them (decisions §868) |
 
 A membership another workspace has already **ended** does not block by
 itself (its open records that rest on the account id do, the last row): the
@@ -764,8 +1045,14 @@ that asked is over when it returns. Recorded in this workspace's request
 history and trail as `privacy.erasure` with `requested_by_subject: true` and
 the proofs, requester and subject being the same id; a workspace that had
 already ended the person's membership gets `auth.account.erased` in its own
-trail. Tenant commit first, then the control plane, as above. 10 per account
-per hour.
+trail. Tenant commit first, then the control plane, as above.
+That row is queued in the control-plane `audit_outbox` in the erasure's own
+transaction and written once that has committed (decisions §875): a workspace
+whose database is down, or a process that dies right after the commit, gets it
+from the `audit-outbox` sweep, exactly once, with `recorded_at`; an erasure
+that rolls back leaves no such row anywhere. The queued row holds the account
+id and `requested_by_subject`, no name or address, and is pruned a week after
+delivery. 10 per account per hour.
 
 **Leaving a workspace is not an erasure.** A leave ends the membership, its
 settings and that workspace's sessions, and nothing else
@@ -1041,13 +1328,22 @@ reached by asking again rather than answered with `noop`.
 `DataSubjectRequest` (tenant-scoped, `data_subject_requests`, migration
 `0054_data_subject_requests`) is the queryable request index — strictly PII-free
 (request type/status, resolved subject UUID + type, requesting admin, counts,
-timestamps). The migration is gated on the `invoices` table so it no-ops on the
+timestamps, and an extension's date and reason, decisions §867: the reason is
+free text an admin types, asked to name no one, like `note`; and when the person
+was emailed about it, §874). The migration is gated on the `invoices` table so it no-ops on the
 control plane and fans out to every tenant via
 `scripts/migrate_all_tenants.py`; it mirrors the model so fresh tenants built via
 `tenant_provisioning._create_tenant_tables` (`create_all`) match a migrated one.
 
 ## Tests
 
+`backend/tests/test_erasure_extension.py`: the date a person is told, from the
+first receipt, and none when recording failed; an extension's window, roles,
+first-month limit, races and audit row; every surface reading one date.
+`backend/tests/test_erasure_extension_email.py`: the email in every locale, its
+escaping and defanged links, sent after the commit, nothing sent for a
+workspace's own request or an unreachable account, a failure or a hang leaving
+the extension unmarked, and a second extension told anew.
 `backend/tests/test_erasure_open_records.py`: the deferral end to end with
 real figures (an uploader of a USD 48,500.00 invoice asks to delete their
 account, the admin asks to erase and to delete them, each is refused with the

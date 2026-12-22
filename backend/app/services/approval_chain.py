@@ -11,10 +11,11 @@ from __future__ import annotations
 import copy
 import logging
 import uuid
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import NoReturn
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -325,7 +326,21 @@ def _linked_po_ids(invoice: object) -> set[uuid.UUID]:
 async def receipt_recorders_by_invoice(
     db: AsyncSession, invoices: Sequence[Invoice]
 ) -> dict[uuid.UUID, frozenset[str]]:
-    """Who hand-recorded a live goods receipt each invoice is billed against.
+    """Who hand-recorded a live goods receipt each invoice is billed against:
+    the recorders of :func:`recorded_receipts_by_invoice`."""
+    return {
+        invoice_id: frozenset(by_recorder)
+        for invoice_id, by_recorder in (await recorded_receipts_by_invoice(db, invoices)).items()
+    }
+
+
+async def recorded_receipts_by_invoice(
+    db: AsyncSession, invoices: Sequence[Invoice]
+) -> dict[uuid.UUID, dict[str, frozenset[uuid.UUID]]]:
+    """Who hand-recorded a live goods receipt each invoice is billed against,
+    and which receipts: ``{invoice id: {recorder: receipt ids}}``. The receipt
+    ids are what ``segregation_holds`` lists for a refused removal
+    (decisions §843); the recorders are :func:`receipt_recorders_by_invoice`.
 
     Receiving and approving are different duties: whoever counted the delivery
     in must not also sign off the invoice billed against it (decisions §267).
@@ -371,13 +386,16 @@ async def receipt_recorders_by_invoice(
 
     po_ids = await _invoice_po_ids(db, invoices)
     every_po = set().union(*po_ids.values())
-    result: dict[uuid.UUID, frozenset[str]] = {inv.id: frozenset() for inv in invoices}
+    result: dict[uuid.UUID, dict[str, frozenset[uuid.UUID]]] = {inv.id: {} for inv in invoices}
     if not every_po:
         return result
     receipts = (
         await db.execute(
             select(
-                GoodsReceipt.po_id, GoodsReceipt.entity_id, GoodsReceipt.recorded_by_user_id
+                GoodsReceipt.id,
+                GoodsReceipt.po_id,
+                GoodsReceipt.entity_id,
+                GoodsReceipt.recorded_by_user_id,
             ).where(
                 GoodsReceipt.po_id.in_(every_po),
                 GoodsReceipt.source == GR_SOURCE_MANUAL,
@@ -388,11 +406,11 @@ async def receipt_recorders_by_invoice(
     ).all()
     for inv in invoices:
         entity_id = getattr(inv, "entity_id", None)
-        result[inv.id] = frozenset(
-            str(recorder)
-            for po_id, gr_entity, recorder in receipts
-            if po_id in po_ids[inv.id] and (entity_id is None or gr_entity == entity_id)
-        )
+        by_recorder: dict[str, set[uuid.UUID]] = {}
+        for gr_id, po_id, gr_entity, recorder in receipts:
+            if po_id in po_ids[inv.id] and (entity_id is None or gr_entity == entity_id):
+                by_recorder.setdefault(str(recorder), set()).add(gr_id)
+        result[inv.id] = {who: frozenset(ids) for who, ids in by_recorder.items()}
     return result
 
 
@@ -448,6 +466,17 @@ async def inspection_recorders_by_invoice(
     db: AsyncSession, invoices: Sequence[Invoice]
 ) -> dict[uuid.UUID, frozenset[str]]:
     """Who hand-recorded a quality inspection on the goods each invoice is
+    billed against: the recorders of :func:`recorded_inspections_by_invoice`."""
+    return {
+        invoice_id: frozenset(by_recorder)
+        for invoice_id, by_recorder in (await recorded_inspections_by_invoice(db, invoices)).items()
+    }
+
+
+async def recorded_inspections_by_invoice(
+    db: AsyncSession, invoices: Sequence[Invoice]
+) -> dict[uuid.UUID, dict[str, frozenset[uuid.UUID]]]:
+    """Who hand-recorded a quality inspection on the goods each invoice is
     billed against — the fourth leg's counterpart of
     :func:`receipt_recorders_by_invoice` (decisions §404).
 
@@ -473,7 +502,9 @@ async def inspection_recorders_by_invoice(
 
     Three queries for any number of invoices, so bulk approve resolves the
     batch up front. Kept out of :func:`implicated_actors` for the reason the
-    receipt set is.
+    receipt set is. Returned as ``{invoice id: {recorder: inspection ids}}``,
+    the ids being what ``segregation_holds`` lists for a refused removal
+    (decisions §843).
     """
     if not invoices:
         return {}
@@ -485,7 +516,7 @@ async def inspection_recorders_by_invoice(
 
     po_ids = await _invoice_po_ids(db, invoices)
     every_po = set().union(*po_ids.values())
-    result: dict[uuid.UUID, frozenset[str]] = {inv.id: frozenset() for inv in invoices}
+    result: dict[uuid.UUID, dict[str, frozenset[uuid.UUID]]] = {inv.id: {} for inv in invoices}
     if not every_po:
         return result
     receipt_po: dict[uuid.UUID, uuid.UUID] = dict(
@@ -506,6 +537,7 @@ async def inspection_recorders_by_invoice(
     rows = (
         await db.execute(
             select(
+                QualityInspection.id,
                 QualityInspection.po_id,
                 QualityInspection.gr_id,
                 QualityInspection.entity_id,
@@ -519,12 +551,13 @@ async def inspection_recorders_by_invoice(
     ).all()
     for inv in invoices:
         entity_id = getattr(inv, "entity_id", None)
-        result[inv.id] = frozenset(
-            str(recorder)
-            for qi_po, qi_gr, qi_entity, recorder in rows
-            if (receipt_po.get(qi_gr) if qi_gr is not None else qi_po) in po_ids[inv.id]
-            and (entity_id is None or qi_entity == entity_id)
-        )
+        by_recorder: dict[str, set[uuid.UUID]] = {}
+        for qi_id, qi_po, qi_gr, qi_entity, recorder in rows:
+            if (receipt_po.get(qi_gr) if qi_gr is not None else qi_po) in po_ids[inv.id] and (
+                entity_id is None or qi_entity == entity_id
+            ):
+                by_recorder.setdefault(str(recorder), set()).add(qi_id)
+        result[inv.id] = {who: frozenset(ids) for who, ids in by_recorder.items()}
     return result
 
 
@@ -643,7 +676,9 @@ def approver_ids(invoice: Invoice, instance: WorkflowInstance | None) -> frozens
     * Every approval recorded on its multi-level chain
       (``state_data.approval_levels.levels[].approvals[].user_id``), including a level
       signed while later levels are still open: a level approver is in the
-      approval chain of the invoice, and the chain records them by id.
+      approval chain of the invoice, and the chain records them by id. A
+      delegate's signature on an ``all`` level also names the delegator whose
+      seat it filled (``on_behalf_of``, decisions §858), who counts here too.
 
     Both are reset only where an approval stops being in force — a reject or a
     recall clears the chain, and the next approval overwrites the column — so
@@ -662,6 +697,10 @@ def approver_ids(invoice: Invoice, instance: WorkflowInstance | None) -> frozens
         for approval in approvals if isinstance(approvals, list) else ():
             if isinstance(approval, dict) and approval.get("user_id"):
                 ids.add(str(approval["user_id"]))
+            # A delegate's signature fills the delegator's seat, on either level mode
+            # (decisions §858): the delegator's authority approved too.
+            if isinstance(approval, dict) and approval.get("on_behalf_of"):
+                ids.add(str(approval["on_behalf_of"]))
     return frozenset(ids)
 
 
@@ -1202,6 +1241,11 @@ def discard_signed_chain(instance: WorkflowInstance | None) -> list[dict]:
                         "level": level.get("level"),
                         "name": level.get("name"),
                         "user_id": str(approval["user_id"]),
+                        **(
+                            {"on_behalf_of": str(approval["on_behalf_of"])}
+                            if approval.get("on_behalf_of")
+                            else {}
+                        ),
                         "at": approval.get("at"),
                     }
                 )
@@ -1545,37 +1589,6 @@ async def _resolve_authorized_approvers(
     return set(approver_ids) | set(delegates.values())
 
 
-async def chain_conflict_delegates(
-    levels: Sequence[dict],
-    ineligible: Collection[str],
-    *,
-    organization_id,
-    start: int = 0,
-    approvers: ApproverLookup | None = None,
-) -> dict[str, str]:
-    """The active delegates in workspace ``organization_id`` (the invoice's)
-    :func:`segregation_conflicts` needs for ``levels``:
-    those of the named approvers on every ``any``-mode level (from ``start``)
-    that holds an unsigned seat ``ineligible`` refuses — the only levels whose
-    report a delegate can change. Empty, with no lookup, when there is none.
-    (``all`` mode has no delegate substitution on the approval path — see
-    ``docs/known-issues.md`` — so its levels are not looked up.)"""
-    refused = {str(x) for x in ineligible}
-    wanted: list[str] = []
-    for level in levels[max(start, 0) :]:
-        if level.get("parallel_mode") == "all":
-            continue
-        approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
-        approved = {str(a.get("user_id")) for a in (level.get("approvals") or [])}
-        if any(uid in refused and uid not in approved for uid in approver_ids):
-            wanted.extend(uid for uid in approver_ids if uid not in wanted)
-    if not wanted:
-        return {}
-    if approvers is not None:
-        return await approvers.delegates(wanted, organization_id)
-    return await active_delegates(wanted, organization_id)
-
-
 async def check_level_approver(
     approver_ids: list[str],
     actor_id: uuid.UUID,
@@ -1634,7 +1647,6 @@ def segregation_conflicts(
     ineligible: Collection[str],
     *,
     start: int = 0,
-    delegates: Mapping[str, str] | None = None,
 ) -> list[dict]:
     """The chain levels (from ``start`` on) segregation of duties has made
     unclearable.
@@ -1646,17 +1658,18 @@ def segregation_conflicts(
 
     - ``all`` — every id in ``approver_ids`` must approve, so one such seat
       strands the level (decisions §606).
-    - ``any`` — ``required`` distinct approvals are needed, so the level is
-      stranded when the people who could still supply them number fewer than
-      ``required`` (decisions §612). Who could is read the way the approval
-      gates read it: those who already approved this level, plus every named
-      approver and every named approver's active delegate (``delegates``, from
-      :func:`chain_conflict_delegates`; :func:`check_level_approver` lets a
-      delegate sign) that ``ineligible`` does not refuse and that has not
-      approved another level of the chain (``advance_approval_chain`` refuses
-      them, ``approval_level_reuse``). A level whose named approvers are too
-      few with nobody refused is a configuration gap, not a segregation
-      conflict, and is not reported.
+    - ``any`` — ``required`` seats must be filled (:func:`filled_seats`), so
+      the level is stranded when the seats that could still be filled number
+      fewer than ``required`` (decisions §612). Those are the seats already
+      filled, plus every named approver's seat whose holder ``ineligible`` does
+      not refuse and whose authority has not signed another level of the chain
+      (``advance_approval_chain`` refuses them, ``approval_level_reuse``).
+      A delegate adds no seat: they fill only the seat of a delegator who
+      could fill it themselves (:func:`delegated_seat`, decisions §858), so
+      who is out of office never changes the report and nobody's delegation
+      is looked up. A level whose named approvers are too few with nobody
+      refused is a configuration gap, not a segregation conflict, and is not
+      reported.
 
     Either way an escalation can rescue it, so a level is reported only when
     no escalation could: no ``escalation_hours`` / ``escalation_to_user_ids``,
@@ -1677,15 +1690,12 @@ def segregation_conflicts(
         level = levels[idx]
         mode = level.get("parallel_mode")
         approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
-        approved = {str(a.get("user_id")) for a in (level.get("approvals") or [])}
+        approved = filled_seats(level)
         blocked = [uid for uid in approver_ids if uid not in approved and uid in refused]
         if not blocked:
             continue
         cross_level = {
-            str(a.get("user_id"))
-            for j, other in enumerate(levels)
-            if j != idx
-            for a in (other.get("approvals") or [])
+            uid for j, other in enumerate(levels) if j != idx for uid in signed_seats(other)
         }
         targets = (
             (level.get("escalation_to_user_ids") or []) if level.get("escalation_hours") else []
@@ -1699,15 +1709,13 @@ def segregation_conflicts(
             if substitutes:
                 continue
         else:
-            # `any`: who could still make up the count, escalation targets
-            # included — `apply_escalation` adds them to the pool.
-            # Named approvers and their active delegates, less anyone the
-            # approval gates would refuse: segregation, or a signature on
-            # another level of this chain.
-            signers = set(approver_ids)
-            signers.update(d for uid in approver_ids if (d := (delegates or {}).get(uid)))
+            # `any`: the seats that could still make up the count, escalation
+            # targets included — `apply_escalation` adds them to the pool.
+            # Named seats, less any whose holder the approval gates would
+            # refuse: segregation, or their authority on another level of
+            # this chain. A delegate fills only such a seat (§858).
             reachable = approved | {
-                uid for uid in signers if uid not in refused and uid not in cross_level
+                uid for uid in approver_ids if uid not in refused and uid not in cross_level
             }
             reachable.update(substitutes)
             if len(reachable) >= int(level.get("required", 1) or 1):
@@ -1722,20 +1730,163 @@ def segregation_conflicts(
     return conflicts
 
 
+def filled_seats(level: dict) -> set[str]:
+    """The seats a level's recorded approvals fill, one per approval: the
+    delegator a delegate signed for (``on_behalf_of``, decisions §858), else
+    the signer. What a level counts, in both modes (:func:`_level_satisfied`),
+    and what escalation keeps and the awaited seats leave out. A delegate's
+    signature fills their delegator's seat, never their own beside it."""
+    seats: set[str] = set()
+    for a in level.get("approvals") or []:
+        if not isinstance(a, dict):
+            continue
+        authority = a.get("on_behalf_of") or a.get("user_id")
+        if authority:
+            seats.add(str(authority))
+    return seats
+
+
+def signed_seats(level: dict) -> set[str]:
+    """Everyone a level's recorded approvals implicate: each signer, plus the
+    delegator a delegate signed for (``on_behalf_of``, decisions §858). Read
+    for the cross-level rule — one person's authority signs one level of a
+    chain, whether they sign or a delegate signs for them, and a delegate who
+    signed here has signed here — and wherever "who has acted on this chain"
+    is asked. Seat counting reads :func:`filled_seats`."""
+    seats: set[str] = set()
+    for a in level.get("approvals") or []:
+        if not isinstance(a, dict):
+            continue
+        if a.get("user_id"):
+            seats.add(str(a["user_id"]))
+        if a.get("on_behalf_of"):
+            seats.add(str(a["on_behalf_of"]))
+    return seats
+
+
 def _level_satisfied(level: dict) -> bool:
-    """`any` mode: distinct approver count >= required. `all` mode: every
-    listed approver has approved at least once."""
-    distinct = {a["user_id"] for a in level.get("approvals", [])}
+    """Counted in seats filled (:func:`filled_seats`): a seat is filled by its
+    holder, or by their active delegate on their behalf (decisions §858), and
+    a person and their delegate fill one seat between them. `any` mode:
+    filled seats >= required. `all` mode: every listed approver's seat is
+    filled."""
+    filled = filled_seats(level)
     if level.get("parallel_mode") == "all":
-        return all(uid in distinct for uid in level.get("approver_ids", []))
-    return len(distinct) >= level.get("required", 1)
+        return all(str(uid) in filled for uid in level.get("approver_ids", []))
+    return len(filled) >= level.get("required", 1)
+
+
+def _refuse_seatless_delegate() -> NoReturn:
+    """A stand-in with no seat left to fill (:func:`delegated_seat`)."""
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=coded_refusal(
+            APPROVAL_NOT_NAMED_APPROVER, "You are not an authorized approver for this step."
+        ),
+    )
+
+
+async def delegated_seat(
+    db: AsyncSession,
+    instance,
+    invoice,
+    actor_id: uuid.UUID,
+    approval_config: dict,
+    *,
+    receipt_recorder_ids: Collection[str] | None = None,
+    inspection_recorder_ids: Collection[str] | None = None,
+    approvers: ApproverLookup | None = None,
+) -> str | None:
+    """The named approver whose seat on the current chain level — ``all`` or
+    ``any`` — ``actor_id``'s approval fills as their out-of-office delegate
+    (decisions §858). ``None`` when the actor signs as themselves: the level
+    names nobody, or names the actor. An actor who is on a level only as a
+    stand-in and has no seat to fill is refused, 403
+    ``approval_not_named_approver``: a signature that fills nothing would still
+    make them an approver of the invoice (receiving and inspecting rules, the
+    cross-level rule) while clearing no seat, and on an ``any`` level it would
+    let a refused delegator's chosen stand-in, or a person and their own
+    delegate, count twice. Read at the moment of approval, so the
+    delegation must be in force now, in the invoice's workspace
+    (:func:`active_delegates`, ``delegation.is_eligible_delegate``).
+
+    One person, one signature per level:
+
+    * an actor who holds their own seat on the level fills that seat only,
+      never a delegator's beside it;
+    * an actor who has already signed the level fills nothing more, so one
+      delegate standing in for two people cannot clear both seats;
+    * a delegator whose authority already signed another level of the chain
+      (themselves or through a delegate) is not filled — the cross-level rule
+      ``advance_approval_chain`` applies to the actor applies to the seat;
+    * a delegator the approval path would refuse on this invoice
+      (:func:`escalation_ineligible`: implicated, or a receipt or inspection
+      recorder) is not filled: the delegator chose the delegate, so standing
+      in would let a refused person route their own seat to someone of their
+      choosing (decisions §606 keeps that seat for an escalation).
+
+    When the actor stands in for several unsigned seats, the first in the
+    level's configured order is filled. The delegate's OWN segregation and
+    limits are judged by the approval path as for any approver.
+
+    ``receipt_recorder_ids`` / ``inspection_recorder_ids`` are the invoice's
+    recorder sets when the caller already holds them; ``None`` looks them up,
+    and only when there is a seat to judge.
+    """
+    chain = get_chain_progress(instance) if instance is not None else {}
+    levels = chain.get("levels") or []
+    current = int(chain.get("current_level", 0) or 0)
+    if current >= len(levels):
+        return None
+    level = levels[current]
+    approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
+    actor_str = str(actor_id)
+    if not approver_ids or actor_str in approver_ids:
+        return None
+    if any(str(a.get("user_id")) == actor_str for a in level.get("approvals") or []):
+        _refuse_seatless_delegate()
+    filled = filled_seats(level)
+    cross_level = {
+        uid for j, other in enumerate(levels) if j != current for uid in signed_seats(other)
+    }
+    if approval_config.get("require_segregation", True) is not False:
+        if receipt_recorder_ids is None:
+            receipt_recorder_ids = await receipt_recorders(db, invoice)
+        if inspection_recorder_ids is None:
+            inspection_recorder_ids = await inspection_recorders(db, invoice)
+    refused = escalation_ineligible(
+        invoice, approval_config, receipt_recorder_ids or (), inspection_recorder_ids or ()
+    )
+    open_seats = [
+        uid
+        for uid in approver_ids
+        if uid not in filled and uid not in cross_level and uid not in refused
+    ]
+    if not open_seats:
+        _refuse_seatless_delegate()
+    org = getattr(invoice, "organization_id", None)
+    found = (
+        await approvers.delegates(open_seats, org)
+        if approvers is not None
+        else await active_delegates(open_seats, org)
+    )
+    for uid in open_seats:
+        if found.get(uid) == actor_str:
+            return uid
+    _refuse_seatless_delegate()
 
 
 def advance_approval_chain(
     instance: WorkflowInstance,
     actor_id: uuid.UUID,
+    *,
+    on_behalf_of: str | None = None,
 ) -> bool:
     """Record an approval and advance the chain.
+
+    ``on_behalf_of`` is the delegator whose seat this approval fills
+    (:func:`delegated_seat`, decisions §858); it is recorded beside the
+    signer's own id, never in place of it.
 
     Returns True if the chain is fully complete (all levels satisfied).
     Returns False if more approvals are needed.
@@ -1769,7 +1920,9 @@ def advance_approval_chain(
     for idx, lvl in enumerate(levels):
         if idx == current_idx:
             continue
-        if any(a.get("user_id") == actor_str for a in lvl.get("approvals", [])):
+        # `signed_seats`: a seat a delegate filled for this actor counts as
+        # their signature on that level (decisions §858).
+        if actor_str in signed_seats(lvl):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=coded_refusal(
@@ -1780,12 +1933,10 @@ def advance_approval_chain(
             )
 
     # Record this approval
-    current_level["approvals"].append(
-        {
-            "user_id": str(actor_id),
-            "at": now_iso,
-        }
-    )
+    approval = {"user_id": str(actor_id), "at": now_iso}
+    if on_behalf_of:
+        approval["on_behalf_of"] = str(on_behalf_of)
+    current_level["approvals"].append(approval)
 
     # Check if current level is satisfied
     if _level_satisfied(current_level):
@@ -1898,7 +2049,7 @@ def apply_escalation(
     refused = {str(uid) for uid in ineligible}
     for idx, other in enumerate(levels):
         if idx != current_idx:
-            refused.update(str(a.get("user_id")) for a in other.get("approvals", []))
+            refused.update(signed_seats(other))
     new_targets = [uid for uid in targets if uid not in existing and str(uid) not in refused]
     if not new_targets:
         # Already escalated to these users (idempotent), or every remaining
@@ -1911,8 +2062,10 @@ def apply_escalation(
         # An 'all' level needing {A, B} must not become {A, B, C} (harder to
         # clear if B is genuinely unavailable) — it becomes {A, C} once A has
         # already approved, so C alone can now clear the level.
-        approved_ids = {a["user_id"] for a in level.get("approvals", [])}
-        kept = [uid for uid in level.get("approver_ids", []) if uid in approved_ids]
+        # A seat a delegate filled is signed (decisions §858): kept, not
+        # substituted.
+        approved_ids = filled_seats(level)
+        kept = [uid for uid in level.get("approver_ids", []) if str(uid) in approved_ids]
         level["approver_ids"] = kept + [uid for uid in new_targets if uid not in kept]
     else:
         # Append, preserving the configured order. `list(set | set)` produced a

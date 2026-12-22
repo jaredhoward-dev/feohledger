@@ -15,6 +15,7 @@ from app.api.pagination import PaginationParams, pagination_params
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.workflow import WorkflowDefinition, WorkflowInstance, WorkflowVersion
+from app.models.workflow_experiment import WorkflowExperiment
 from app.schemas.workflow import (
     CreateFromTemplateRequest,
     CreateVersionRequest,
@@ -36,7 +37,9 @@ from app.schemas.workflow import (
 )
 from app.services.audit_dispatch import dispatch_audit
 from app.services.segregation_holds import KIND_WORKFLOW_APPROVER
+from app.services.workflow_approvers import naming_approvers
 from app.services.workflow_engine import DEFAULT_STEPS_CONFIG
+from app.services.workflow_versions import snapshot_version
 from app.tenant import (
     apply_entity_scope,
     ensure_in_entity_scope,
@@ -56,14 +59,17 @@ router = APIRouter(prefix="/workflows", tags=["workflows"])
 
 
 async def _get_workflow_or_404(
-    db: AsyncSession, workflow_id: uuid.UUID, org_id: uuid.UUID
+    db: AsyncSession, workflow_id: uuid.UUID, org_id: uuid.UUID, *, for_update: bool = False
 ) -> WorkflowDefinition:
-    result = await db.execute(
-        select(WorkflowDefinition).where(
-            WorkflowDefinition.id == workflow_id,
-            WorkflowDefinition.organization_id == org_id,
-        )
+    """``for_update`` for a door that writes the steps: what it compares and
+    keeps as a version is then what it overwrites (decisions §868)."""
+    query = select(WorkflowDefinition).where(
+        WorkflowDefinition.id == workflow_id,
+        WorkflowDefinition.organization_id == org_id,
     )
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    result = await db.execute(query)
     defn = result.scalar_one_or_none()
     if not defn:
         raise HTTPException(status_code=404, detail="Workflow not found")
@@ -104,40 +110,6 @@ async def _active_definition_count(
     if exclude_id is not None:
         query = query.where(WorkflowDefinition.id != exclude_id)
     return int((await db.execute(query)).scalar() or 0)
-
-
-async def _next_version_number(db: AsyncSession, definition_id: uuid.UUID) -> int:
-    current = (
-        await db.execute(
-            select(func.max(WorkflowVersion.version_number)).where(
-                WorkflowVersion.definition_id == definition_id
-            )
-        )
-    ).scalar()
-    return int(current or 0) + 1
-
-
-async def _snapshot_version(
-    db: AsyncSession,
-    *,
-    defn: WorkflowDefinition,
-    org_id: uuid.UUID,
-    actor_id: uuid.UUID | None,
-    note: str | None,
-) -> WorkflowVersion:
-    """Persist the definition's CURRENT steps_config as a new version row."""
-    version = WorkflowVersion(
-        organization_id=org_id,
-        definition_id=defn.id,
-        version_number=await _next_version_number(db, defn.id),
-        note=note,
-        steps_config=defn.steps_config,
-        created_by=actor_id,
-    )
-    db.add(version)
-    await db.flush()
-    await db.refresh(version)
-    return version
 
 
 def _diff_steps_config(before: dict, after: dict) -> WorkflowDiff:
@@ -342,6 +314,15 @@ async def create_workflow(
         organization_id=org_id,
         entity_id=write_entity_id,
     )
+    async with naming_approvers(org_id, steps_config) as approvers:
+        approvers.refuse_added(steps_config)
+        return await _add_workflow(db, defn, user=user, org_id=org_id)
+
+
+async def _add_workflow(
+    db: AsyncSession, defn: WorkflowDefinition, *, user: User, org_id: uuid.UUID
+) -> WorkflowDefinitionResponse:
+    """Store and commit the new workflow with its trail row."""
     db.add(defn)
     await db.flush()
     await db.refresh(defn)
@@ -363,11 +344,11 @@ async def create_workflow(
         entity_id=defn.id,
         details={
             "name": defn.name,
-            "step_count": len(body.steps),
+            "step_count": len(defn.steps_config["steps"]),
             # `get_write_entity_id` never returns NULL — it resolves the
             # tenant default, or 500s if the tenant has none — so there is no
             # unscoped case to encode here.
-            "entity_id": str(write_entity_id),
+            "entity_id": str(defn.entity_id),
         },
     )
     await db.commit()
@@ -454,7 +435,9 @@ async def import_workflow(
     """Create an inactive workflow from an exported definition.
 
     Validates the builder step config (Worker A's validator) before persisting
-    so a malformed import is rejected with a clear 422.
+    so a malformed import is rejected with a clear 422. Who it names is asked
+    when it is switched on (decisions §873), not here: an import often comes
+    from another workspace, for its approvers to be chosen in this one.
     """
     from app.services.workflow_builder import validate_builder_steps
 
@@ -541,16 +524,76 @@ async def update_workflow(
         detail="Workflow not found",
         include_shared=True,
     )
-    result = await db.execute(
-        select(WorkflowDefinition).where(
-            WorkflowDefinition.id == workflow_id,
-            WorkflowDefinition.organization_id == org_id,
-        )
+    # mode="json" — see the identical comment on the create-workflow path
+    # above; a step's config can carry Decimal money fields that must be
+    # written to the JSONB column as exact strings, not Decimal objects.
+    new_steps_config = (
+        {"steps": [s.model_dump(mode="json") for s in body.steps]}
+        if body.steps is not None
+        else None
     )
-    defn = result.scalar_one_or_none()
-    if not defn:
-        raise HTTPException(status_code=404, detail="Workflow not found")
+    # Switching it on puts its steps, and the arms of an experiment running on
+    # it, in force. What they name is read before the row is locked, because
+    # the accounts are locked first; steps another admin saves in between can
+    # then name someone not held here, who reads as gone: refused, and asking
+    # again answers.
+    stored = await _steps_put_in_force(db, workflow_id, org_id) if body.is_active else ()
+    async with naming_approvers(org_id, new_steps_config, *stored) as approvers:
+        defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
+        if body.is_active and not defn.is_active:
+            approvers.refuse_in_force(new_steps_config or defn.steps_config)
+            for name, *arms in await _running_arms(db, workflow_id):
+                approvers.refuse_in_force(arms, experiment=name)
+        elif new_steps_config is not None:
+            approvers.refuse_added(new_steps_config, before=defn.steps_config)
+        await _apply_update(db, defn, body, new_steps_config, user=user, org_id=org_id)
+        await db.commit()
+    await db.refresh(defn)
+    return WorkflowDefinitionResponse.from_db(defn)
 
+
+async def _running_arms(db: AsyncSession, workflow_id: uuid.UUID) -> list[tuple]:
+    """``(name, config_a, config_b)`` of each experiment running on the
+    workflow: what its new invoices freeze in place of its own steps."""
+    rows = await db.execute(
+        select(WorkflowExperiment.name, WorkflowExperiment.config_a, WorkflowExperiment.config_b)
+        .where(
+            WorkflowExperiment.workflow_definition_id == workflow_id,
+            WorkflowExperiment.status == "running",
+        )
+        .order_by(WorkflowExperiment.id)
+    )
+    return [tuple(row) for row in rows.all()]
+
+
+async def _steps_put_in_force(
+    db: AsyncSession, workflow_id: uuid.UUID, org_id: uuid.UUID
+) -> list[object]:
+    """Every step config that switching the workflow on would put in force
+    (decisions §873). Columns, not the row, so the later locked read is not
+    answered from the session's copy."""
+    own = (
+        await db.execute(
+            select(WorkflowDefinition.steps_config).where(
+                WorkflowDefinition.id == workflow_id,
+                WorkflowDefinition.organization_id == org_id,
+            )
+        )
+    ).scalar_one_or_none()
+    return [own, *(arms for _name, *arms in await _running_arms(db, workflow_id))]
+
+
+async def _apply_update(
+    db: AsyncSession,
+    defn: WorkflowDefinition,
+    body: WorkflowDefinitionUpdate,
+    new_steps_config: dict | None,
+    *,
+    user: User,
+    org_id: uuid.UUID,
+) -> None:
+    """Write a PATCH onto ``defn``, whose row the caller has locked."""
+    workflow_id = defn.id
     if body.name is not None:
         defn.name = body.name
     if body.description is not None:
@@ -602,16 +645,12 @@ async def update_workflow(
                     ),
                 )
         defn.is_active = body.is_active
-    if body.steps is not None:
-        # mode="json" — see the identical comment on the create-workflow path
-        # above; a step's config can carry Decimal money fields that must be
-        # written to the JSONB column as exact strings, not Decimal objects.
-        new_steps_config = {"steps": [s.model_dump(mode="json") for s in body.steps]}
+    if new_steps_config is not None:
         # Auto-versioning: snapshot the PRIOR steps_config into history before
         # overwriting it, but only when the steps actually change (so a no-op
         # PATCH or a name-only edit doesn't pile up empty versions).
         if new_steps_config != defn.steps_config:
-            await _snapshot_version(
+            await snapshot_version(
                 db,
                 defn=defn,
                 org_id=org_id,
@@ -629,10 +668,6 @@ async def update_workflow(
                 details={"reason": "auto_save_before_edit"},
             )
         defn.steps_config = new_steps_config
-
-    await db.flush()
-    await db.refresh(defn)
-    return WorkflowDefinitionResponse.from_db(defn)
 
 
 # ---------------------------------------------------------------------------
@@ -688,10 +723,8 @@ async def create_version(
         detail="Workflow not found",
         include_shared=True,
     )
-    defn = await _get_workflow_or_404(db, workflow_id, org_id)
-    version = await _snapshot_version(
-        db, defn=defn, org_id=org_id, actor_id=user.id, note=body.note
-    )
+    defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
+    version = await snapshot_version(db, defn=defn, org_id=org_id, actor_id=user.id, note=body.note)
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
@@ -719,7 +752,9 @@ async def restore_version(
     """Restore a definition's steps from a prior version.
 
     The current state is first snapshotted as a new version (so a restore is
-    itself undoable), then the chosen version's steps are applied.
+    itself undoable), then the chosen version's steps are applied. A version
+    naming someone the current steps do not, who is no longer an active
+    member, is refused (`workflow_approver_not_member`, decisions §868).
     """
     await ensure_in_entity_scope(
         db,
@@ -729,7 +764,7 @@ async def restore_version(
         detail="Workflow not found",
         include_shared=True,
     )
-    defn = await _get_workflow_or_404(db, workflow_id, org_id)
+    await _get_workflow_or_404(db, workflow_id, org_id)
     version = (
         await db.execute(
             select(WorkflowVersion).where(
@@ -741,27 +776,30 @@ async def restore_version(
     if not version:
         raise HTTPException(status_code=404, detail="Version not found")
 
-    # Snapshot current first so the restore is reversible.
-    await _snapshot_version(
-        db,
-        defn=defn,
-        org_id=org_id,
-        actor_id=user.id,
-        note=f"Auto-saved before restoring version {version.version_number}",
-    )
-    defn.steps_config = version.steps_config
+    async with naming_approvers(org_id, version.steps_config) as approvers:
+        defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
+        approvers.refuse_added(version.steps_config, before=defn.steps_config)
+        # Snapshot current first so the restore is reversible.
+        await snapshot_version(
+            db,
+            defn=defn,
+            org_id=org_id,
+            actor_id=user.id,
+            note=f"Auto-saved before restoring version {version.version_number}",
+        )
+        defn.steps_config = version.steps_config
 
-    await dispatch_audit(
-        db,
-        correlation_id=uuid.uuid4(),
-        organization_id=org_id,
-        actor_id=user.id,
-        action="workflow.version_restored",
-        entity_type="workflow_definition",
-        entity_id=defn.id,
-        details={"restored_version_number": version.version_number},
-    )
-    await db.commit()
+        await dispatch_audit(
+            db,
+            correlation_id=uuid.uuid4(),
+            organization_id=org_id,
+            actor_id=user.id,
+            action="workflow.version_restored",
+            entity_type="workflow_definition",
+            entity_id=defn.id,
+            details={"restored_version_number": version.version_number},
+        )
+        await db.commit()
     await db.refresh(defn)
     return WorkflowDefinitionResponse.from_db(defn)
 

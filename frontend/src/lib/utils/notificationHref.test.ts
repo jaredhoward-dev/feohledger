@@ -151,6 +151,12 @@ describe('notificationHref', () => {
 		).toBe('/organization?section=partner-link');
 	});
 
+	it('a deferred erasure opens the Privacy page, where its override is', () => {
+		expect(
+			notificationHref({ entity_type: 'privacy_request', event_type: 'erasure_deferred', entity_id: ID })
+		).toBe('/admin/privacy');
+	});
+
 	it('every event in the roster resolves somewhere when it carries an id', () => {
 		// The entity type each event is written with (backend/app/models/notification.py).
 		const ENTITY: Record<NotificationEventType, string> = {
@@ -167,7 +173,8 @@ describe('notificationHref', () => {
 			erp_bill_flagged: 'exception',
 			payment_run_awaiting_cfo: 'payment_run',
 			payment_run_cfo_approved: 'payment_run',
-			partner_linked: 'organization'
+			partner_linked: 'organization',
+			erasure_deferred: 'privacy_request'
 		};
 		expect(Object.keys(ENTITY).sort()).toEqual([...EVENT_ORDER].sort());
 		for (const event of EVENT_ORDER) {

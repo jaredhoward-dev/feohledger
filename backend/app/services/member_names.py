@@ -27,9 +27,10 @@ difference would tell an admin whether the erased person works elsewhere.
 (§763). The auditor export and the per-invoice trail answer "who
 approved this", and a workspace's own removal row (``user.deleted``,
 ``user.left_workspace``) already states the address the person had here.
-:func:`former_member_addresses` reads that row and nothing else: never the
-account, so the answer cannot change with anything the person does in
-another workspace, and never for someone this workspace has since erased.
+:func:`former_member_addresses` answers from that row and nothing else: never
+from the account (of which it asks only whether it was erased), so nothing
+else the person does in another workspace changes the answer, and never for
+someone this workspace has since erased.
 The name is not in that row (``services/user_audit``), so only the address
 comes back.
 
@@ -146,8 +147,31 @@ REMOVAL_ACTIONS = ("user.deleted", "user.left_workspace")
 ACCOUNT_ERASED_ACTION = "auth.account.erased"
 
 
+async def _erased_with_a_membership(
+    control_db: AsyncSession, organization_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Those of ``user_ids`` this workspace holds a membership for, active or
+    ended, on an account that has been erased."""
+    return set(
+        (
+            await control_db.execute(
+                select(Membership.user_id)
+                .join(User, User.id == Membership.user_id)
+                .where(
+                    Membership.organization_id == organization_id,
+                    Membership.user_id.in_(user_ids),
+                    User.erased_at.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
 async def former_member_addresses(
     tenant_db: AsyncSession,
+    control_db: AsyncSession,
     organization_id: uuid.UUID,
     user_ids: Iterable[uuid.UUID | None],
 ) -> dict[uuid.UUID, str]:
@@ -156,11 +180,15 @@ async def former_member_addresses(
     such row. An id this workspace has a record of erasing is left out,
     whenever that was: an erased person is named beside no record (§734).
     The record is a completed erasure in its request history, or the row it
-    was sent when the person deleted their own account. Order is not
-    weighed: someone erased here, added again and removed again stays
-    unnamed, which errs toward showing less.
+    was sent when the person deleted their own account. That row can arrive
+    late (its database was down, decisions §875), so a membership this
+    workspace still holds on an erased account (``users.erased_at``) counts
+    from the moment of the erasure: the same workspaces, told the same fact.
+    One that holds no membership is not told, and is answered from its own
+    rows alone (§763). Order is not weighed: someone erased here, added again
+    and removed again stays unnamed, which errs toward showing less.
 
-    Reads the workspace's database only. Meant for ids
+    Meant for ids
     :func:`member_names` did not answer for; a current member's address is
     the account's, not an old row's.
     """
@@ -214,4 +242,5 @@ async def former_member_addresses(
         .scalars()
         .all()
     )
+    erased |= await _erased_with_a_membership(control_db, organization_id, held)
     return {uid: email for uid, email in latest.items() if uid not in erased}

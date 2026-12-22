@@ -93,6 +93,33 @@ Map<String, dynamic> stripFinancialFields(Map<String, dynamic> changes) => {
     if (!kFinancialInvoiceFields.contains(entry.key)) entry.key: entry.value,
 };
 
+/// The invoice fields a payment row freezes ([Invoice.hasPayment]) — the
+/// money and the payee of `backend/app/services/paid_invoice_freeze.py`
+/// (`PAID_HEADER_MONEY`, the currency, `PAID_PAYEE`; backend decisions §849,
+/// §857). Wire names, as [kFinancialInvoiceFields]; the invoice number, PO
+/// number, GL coding, notes and description are not here and stay editable.
+const Set<String> kPaidInvoiceFields = {
+  'payment_method',
+  'amount',
+  'currency',
+  'subtotal',
+  'tax_amount',
+  'discount_amount',
+  'shipping_amount',
+  'tax_rate',
+  'vendor',
+  'vendor_name',
+  'remit_to_address',
+};
+
+/// Drop every field a payment row freezes from a PATCH diff, preserving the
+/// rest — [stripFinancialFields]' counterpart for a paid invoice (backend
+/// decisions §863), so a GL or description edit is not refused with them.
+Map<String, dynamic> stripPaidFields(Map<String, dynamic> changes) => {
+  for (final entry in changes.entries)
+    if (!kPaidInvoiceFields.contains(entry.key)) entry.key: entry.value,
+};
+
 /// Severity of an invoice warning / fraud flag, mirroring the backend
 /// `invoice_warnings` severities (`error` | `warning` | `info`).
 enum WarningSeverity {
@@ -313,6 +340,19 @@ class Invoice {
   /// built without saying) is locked.
   final bool financiallyLocked;
 
+  /// Whether a payment row exists for the invoice, in any status (a voided
+  /// one included): the server's `InvoiceResponse.has_payment`
+  /// (`services/paid_invoice_freeze.invoice_has_payment`). It freezes the
+  /// money and the payee ([kPaidInvoiceFields]) even on an invoice back in
+  /// review after its approval was recalled; the PATCH answers 409
+  /// `invoice_amounts_have_payments` / `invoice_payee_has_payments` /
+  /// `invoice_currency_has_payments` (backend decisions §849, §857). Stated
+  /// by `GET /api/invoices/{id}` only, which the detail screen reads before
+  /// it opens the edit sheet (§863). **Fails closed** like
+  /// [financiallyLocked]: a response without it (a list row) and an
+  /// [Invoice] built without saying are frozen.
+  final bool hasPayment;
+
   /// The row's version (`InvoiceResponse.updated_at`), kept as the server's
   /// exact string rather than parsed: it is a token echoed back as
   /// `expected_updated_at` so an approval binds the version this screen showed
@@ -372,6 +412,7 @@ class Invoice {
     this.erpDocumentId,
     this.erpDocumentUrl,
     this.financiallyLocked = true,
+    this.hasPayment = true,
     this.reviewActions,
     this.assignedToId,
     this.assignedTo,
@@ -413,6 +454,7 @@ class Invoice {
       erpDocumentId: json['erp_document_id'] as String?,
       erpDocumentUrl: json['erp_document_url'] as String?,
       financiallyLocked: json['financially_locked'] as bool? ?? true,
+      hasPayment: json['has_payment'] as bool? ?? true,
       reviewActions: json['review_actions'] is Map
           ? Map<String, dynamic>.from(json['review_actions'] as Map)
           : null,

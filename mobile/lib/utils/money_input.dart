@@ -44,6 +44,27 @@ bool isMoneyInputText(String text, String? currency) {
 }
 
 final _plainDecimal = RegExp(r'^\d+(?:\.(\d+))?$');
+
+/// Compares two plain non-negative decimals ([isMoneyInputText]'s shape, any
+/// number of places) exactly, as text: negative when [a] < [b], zero when
+/// equal, positive when [a] > [b]. A `double` cannot: 9999999999999.999 and
+/// 9999999999999.998 are one double (decisions §855).
+int compareMoneyInputText(String a, String b) {
+  List<String> split(String v) {
+    final parts = v.split('.');
+    var whole = parts[0].replaceFirst(RegExp(r'^0+'), '');
+    final frac = parts.length > 1 ? parts[1].replaceFirst(RegExp(r'0+$'), '') : '';
+    return [whole, frac];
+  }
+
+  final x = split(a);
+  final y = split(b);
+  if (x[0].length != y[0].length) return x[0].length.compareTo(y[0].length);
+  final whole = x[0].compareTo(y[0]);
+  if (whole != 0) return whole;
+  final width = x[1].length > y[1].length ? x[1].length : y[1].length;
+  return x[1].padRight(width, '0').compareTo(y[1].padRight(width, '0'));
+}
 final _typing = RegExp(r'^\d*(?:\.(\d*))?$');
 
 /// Holds an amount field to digits, one decimal point and the decimal places

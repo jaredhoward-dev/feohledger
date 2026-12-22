@@ -22,6 +22,9 @@ no builder can print a name that skipped the filter (decisions §809). A
 reader outside the workspace also gets its address beside its name
 (:func:`workspace_label_for_email`).
 
+:func:`free_text_for_email` is the filter for a sentence someone typed that
+such an email quotes: the words stay, the links stop being links.
+
 :func:`name_on_one_line` is the lighter filter for a name shown as plain text
 on one of the app's own screens before the reader is inside the workspace
 (the list a sign-in on the wrong page answers with): one line, no control or
@@ -93,15 +96,20 @@ def _host_of(base_url: str | None) -> str:
     return host if re.fullmatch(r"[a-z0-9.-]{1,253}", host) else ""
 
 
-_SCHEME_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S*")
+# No word boundary before a scheme or after a domain: kana and kanji are word
+# characters too, so a link with Japanese run straight on has none, and a mail
+# client links it all the same.
+_SCHEME_URL = re.compile(r"(?i)[a-z][a-z0-9+.-]{0,31}://\S*")
 _WWW = re.compile(r"(?i)\bwww\.\S*")
 # Characters that read as a domain's dot (UTS #46 label separators, and the
 # look-alikes NFKC does not already fold to "."): each becomes ".".
 _DOT_LOOKALIKES = str.maketrans(dict.fromkeys("\u3002\uff0e\uff61\u2024\ufe52\u0701\u0702", "."))
-# A bare domain (`example.com`, `pay.example.co.uk`, `bücher.example`,
-# `xn--bcher-kva.xn--p1ai`): its dots are defanged. Labels are letters and
-# digits of any script; the last is letters only, or a punycode label.
-_DOMAIN = re.compile(r"(?i)\b(?:[\w-]+\.)+(?:xn--[a-z0-9-]{1,59}|[^\W\d_]{2,24})\b")
+# A domain's dot (`example.com`, `pay.example.co.uk`, `bücher.example`,
+# `xn--bcher-kva.xn--p1ai`): between a letter, digit or hyphen of any script
+# and two letters or a punycode label. What follows those is not asked, so
+# `evil.com_` and `evil.comをご確認` are caught; defanging too much only prints a
+# bracketed dot.
+_DOMAIN_DOT = re.compile(r"(?i)(?<=[\w-])\.(?=xn--|[^\W\d_]{2})")
 _MARKUP = re.compile(r"[<>]")
 _SPACE = re.compile(r"\s+")
 
@@ -122,12 +130,44 @@ def name_for_email(
     if isinstance(value, EmailName) and value and len(value) <= max_length:
         return value
     text = unicodedata.normalize("NFKC", str(value or ""))
-    text = _printable(text).translate(_DOT_LOOKALIKES)
+    # Brackets first: removed last, they would join what the filters below read
+    # as two words.
+    text = _MARKUP.sub("", _printable(text)).translate(_DOT_LOOKALIKES)
     text = _SCHEME_URL.sub(" ", text)
     text = _WWW.sub(" ", text)
-    text = _DOMAIN.sub(lambda m: m.group(0).replace(".", "[.]"), text)
-    text = _MARKUP.sub("", text)
+    text = _DOMAIN_DOT.sub("[.]", text)
     return EmailName(_one_bounded_line(text, max_length) or fallback)
+
+
+# A dot look-alike between Latin labels (`evil。com`). Elsewhere it is the full
+# stop that ends a Japanese sentence, and stays one.
+_LATIN_LOOKALIKE_DOMAIN = re.compile(
+    r"(?i)([a-z0-9\u00c0-\u024f-])[\u3002\uff0e\uff61\u2024\ufe52\u0701\u0702]"
+    r"(?=xn--|[a-z]{2})"
+)
+
+
+_FULLWIDTH = re.compile(r"[\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]")
+
+
+def free_text_for_email(value: object, *, max_length: int) -> str:
+    """A sentence or two someone typed, quoted in mail the platform sends in
+    their stead (the reason for an extension, decisions §874): one bounded
+    line, no control or format characters, no markup brackets, and no link a
+    mail client could make clickable.
+
+    Unlike :func:`name_for_email` it drops no words: the reader is owed the
+    text, so an address in it stays readable, only defanged
+    (``https[://]pay[.]example``). A caller still escapes it for HTML."""
+    # Brackets first: removed last, they would join `evil.<com` into a domain.
+    text = _MARKUP.sub("", _printable(str(value or "")))
+    # Full-width Latin letters and digits read as the plain ones, and a link
+    # made of them can work: folded one by one, so no other character changes.
+    text = _FULLWIDTH.sub(lambda m: unicodedata.normalize("NFKC", m.group(0)), text)
+    text = _LATIN_LOOKALIKE_DOMAIN.sub(r"\1.", text)
+    text = _DOMAIN_DOT.sub("[.]", text)
+    text = text.replace("://", "[://]")
+    return _one_bounded_line(text, max_length)
 
 
 def name_on_one_line(
