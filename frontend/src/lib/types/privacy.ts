@@ -1,6 +1,7 @@
 // Types for the GDPR/CCPA privacy surface (`/admin/privacy`). Mirrors
 // `backend/app/schemas/privacy.py` + `backend/app/models/data_subject_request.py`.
 import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
+import type { ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
 import { overrideReasonReady } from '#lib/utils/overrideReason.ts';
 import { openRecordCounts, type OpenRecordKind } from '#lib/utils/accountPrivacy.ts';
@@ -241,6 +242,12 @@ export interface DataSubjectRequestSummary {
 	/** A deferred erasure only: the day by which the person must have been
 	 * told of an extension, one month after receipt. */
 	extension_tell_by?: string | null;
+	/** A deferred erasure only: the last day to answer has passed, by the
+	 * server's UTC date. */
+	answer_overdue?: boolean;
+	/** Why an extension recorded now would be refused, as the coded refusal the
+	 * endpoint answers with; null when one can be recorded. */
+	extension_refusal?: ActionRefusal;
 	/** The latest date an extension recorded now may set; null when none can
 	 * be (the first month is over, or it is at the limit). */
 	extendable_until?: string | null;
@@ -248,6 +255,37 @@ export interface DataSubjectRequestSummary {
 	extended_due?: string | null;
 	extended_at?: string | null;
 	extension_reason?: string | null;
+}
+
+/** Whether the person asked for this themselves. A workspace's own erasure of
+ *  the same person is another request, with a due date of its own, and only
+ *  the person's own request is shown to them (decisions §867). */
+export function askedByPerson(
+	row: Pick<DataSubjectRequestSummary, 'requested_by' | 'subject_id'>
+): boolean {
+	return row.subject_id !== null && row.requested_by === row.subject_id;
+}
+
+/** The sentence stating when the answer is, or was, due. Overdue is the
+ *  server's word, never this client's clock. */
+export function answerDueKey(
+	row: Pick<DataSubjectRequestSummary, 'answer_overdue' | 'extended_at'>
+): MessageKey {
+	if (row.answer_overdue) {
+		return row.extended_at
+			? 'admin.privacy.deferred.answerOverdueExtended'
+			: 'admin.privacy.deferred.answerOverdue';
+	}
+	return row.extended_at
+		? 'admin.privacy.deferred.answerDueExtended'
+		: 'admin.privacy.deferred.answerDue';
+}
+
+/** Whether Extend is rendered at all, disabled with the server's reason or
+ *  not. Hidden while no verdict has arrived, and for a request already carried
+ *  out elsewhere, which has no answer left to put off. */
+export function extensionOffered(refusal: ActionRefusal | undefined): boolean {
+	return refusal !== undefined && refusal?.code !== 'erasure_extension_not_deferred';
 }
 
 /** The dates an extension of a deferred erasure may set, inclusive, and the

@@ -243,7 +243,7 @@ export const messages = {
 	'profile.leave.owner': "Ihnen gehört dieser Workspace, daher können Sie ihn nicht verlassen. Übertragen Sie zuerst die Inhaberschaft an einen anderen Admin.",
 	'profile.leave.button': "Workspace verlassen…",
 	'profile.leave.dialogTitle': "Diesen Workspace verlassen?",
-	'profile.leave.dialogBody': "Sie verlieren sofort den Zugang zu diesem Workspace und werden auf allen Geräten abgemeldet. Ihr Konto und Ihre anderen Workspaces sind nicht betroffen. Rechnungen, die auf Ihre Genehmigung warten, gehen an den Inhaber über.",
+	'profile.leave.dialogBody': "Sie verlieren sofort den Zugang zu diesem Workspace und werden auf allen Geräten abgemeldet. Ihr Konto und Ihre anderen Workspaces sind nicht betroffen. Rechnungen, die auf Ihre Genehmigung warten, gehen an den Inhaber dieses Workspace über.",
 	'profile.leave.confirm': "Workspace verlassen",
 	'profile.leave.busy': "Wird verlassen…",
 	'profile.account.updated': 'Profil aktualisiert',

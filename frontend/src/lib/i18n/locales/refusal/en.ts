@@ -228,6 +228,7 @@ export const enRefusal = {
 	'refusal.erasureOverrideNotDeferred': "Only an erasure that is waiting on open records can be overridden, and this one is not.",
 	'refusal.erasureExtensionNotDeferred': "Only an erasure that is waiting on open records can have its answer date extended, and this one is not.",
 	'refusal.erasureExtensionTooLate': "The time to answer this request can no longer be extended. The person had to be told of an extension within one month of the request, by {tell_by}.",
+	'refusal.erasureExtensionAtLimit': "The time to answer this request is already extended to the latest date allowed, {latest}, three months after the request was received.",
 	'refusal.erasureExtensionDateOutOfRange': "Choose a date after {after}, when the answer is due now, and no later than {latest}, three months after the request was received.",
 	'refusal.signupEmailHasWorkspace': "This email address already has a FeohLedger workspace. Sign in at {url}.",
 	'refusal.signupEmailHasAccountContinue': "This email address already has a FeohLedger account. Sign in to it to create this workspace with the same account.",

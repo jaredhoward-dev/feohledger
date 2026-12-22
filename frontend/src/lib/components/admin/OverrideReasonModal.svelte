@@ -68,9 +68,13 @@
 			rows="3"
 			minlength={OVERRIDE_REASON_MIN}
 			maxlength="500"
+			aria-describedby="{reasonId}-hint"
 			required
 			disabled={busy}
 		></textarea>
+		<p class="override-hint" id="{reasonId}-hint">
+			{m('admin.privacy.override.reasonHint', { n: OVERRIDE_REASON_MIN })}
+		</p>
 		<div class="modal-footer">
 			<button type="button" class="btn-cancel" onclick={onclose} disabled={busy}>
 				{m('common.cancel')}
@@ -107,6 +111,11 @@
 	textarea {
 		width: 100%;
 		resize: vertical;
-		margin-bottom: 1rem;
+	}
+
+	.override-hint {
+		margin: 0.35rem 0 1rem;
+		color: var(--text-muted);
+		font-size: 0.8rem;
 	}
 </style>

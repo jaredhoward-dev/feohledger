@@ -71,6 +71,7 @@ export const messages = {
 	'workspaces.account.deferral.extended': "{name}: sua solicitação foi recebida. O espaço de trabalho prorrogou o prazo de resposta até {date}. O motivo informado: “{reason}”",
 	'workspaces.account.deferral.recorded': "{name}: sua solicitação foi registrada, mas não foi possível ler a data em que a resposta vence. Pergunte ao espaço de trabalho ou verifique novamente.",
 	'workspaces.account.deferral.failed': "{name}: não foi possível registrar sua solicitação ali. Tente novamente ou fale diretamente com o espaço de trabalho.",
+	'workspaces.account.deferral.notSent': "Algo além de registros em aberto também retém sua conta, por isso desta vez sua solicitação não foi enviada a nenhum espaço de trabalho. Resolva os outros itens e peça de novo.",
 	'workspaces.account.deferral.rights': "Cada espaço de trabalho é o controlador dos próprios registros sobre você; peça a ele a notificação formal. Você também tem o direito de reclamar a uma autoridade de proteção de dados.",
 	'workspaces.profile.nameManaged': "Seu nome é gerenciado pelo provedor de login da sua organização. Peça a um administrador para alterá-lo. Se você também pertence a outro espaço de trabalho, um administrador não pode alterá-lo e, sem uma senha própria, você também não pode por enquanto.",
 	'workspaces.profile.nameNeedsProof': "Para alterar seu nome, entre novamente com a sua própria senha e com o seu segundo fator, se tiver um.",

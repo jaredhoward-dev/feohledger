@@ -231,6 +231,7 @@ export const messages = {
 	'refusal.erasureOverrideNotDeferred': "Solo se puede forzar una supresión que espera a registros abiertos, y esta no lo hace.",
 	'refusal.erasureExtensionNotDeferred': "Solo se puede ampliar el plazo de respuesta de una supresión que espera a registros abiertos, y esta no lo hace.",
 	'refusal.erasureExtensionTooLate': "Ya no se puede ampliar el plazo de respuesta de esta solicitud. Había que informar a la persona de la ampliación en el plazo de un mes desde la solicitud, a más tardar el {tell_by}.",
+	'refusal.erasureExtensionAtLimit': "El plazo de respuesta de esta solicitud ya está ampliado hasta la última fecha permitida, el {latest}, tres meses después de recibir la solicitud.",
 	'refusal.erasureExtensionDateOutOfRange': "Elija una fecha posterior al {after}, cuando vence ahora la respuesta, y no posterior al {latest}, tres meses después de recibir la solicitud.",
 	'refusal.signupEmailHasWorkspace': "Esta dirección de correo ya tiene un espacio de trabajo de FeohLedger. Inicie sesión en {url}.",
 	'refusal.signupEmailHasAccountContinue': "Esta dirección de correo ya tiene una cuenta de FeohLedger. Inicie sesión con ella para crear este espacio de trabajo con la misma cuenta.",

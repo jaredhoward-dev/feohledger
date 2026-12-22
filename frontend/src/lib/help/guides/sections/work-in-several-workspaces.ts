@@ -88,6 +88,10 @@ const sections: GuideSection[] = [
 			{
 				type: 'p',
 				text: 'Open {ui:shell.profileAndSecurity} in that workspace and select {ui:profile.leave.button} under {ui:profile.leave.heading}. That ends your access and your sessions there only; your account and your other workspaces stay as they are. You cannot leave a workspace you own (hand ownership to another admin first), one where you are the last active admin, or the only workspace your account belongs to. An admin can also remove you on the workspace’s {ui:nav.users} tab; if it was the only workspace your account belonged to, the account is then deleted.'
+			},
+			{
+				type: 'p',
+				text: 'When you leave, invoices waiting for your approval and your approver seats in workflows go to the [[workspace-owner|owner]] of that workspace. If the owner cannot take them all, for example because they entered one of the invoices, you stay until an admin reassigns them. The same happens when an admin erases your data under {ui:nav.privacy}, and in each of your workspaces when you delete your account.'
 			}
 		]
 	},

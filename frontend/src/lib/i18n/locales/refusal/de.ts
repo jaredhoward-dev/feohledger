@@ -231,6 +231,7 @@ export const messages = {
 	'refusal.erasureOverrideNotDeferred': "Nur eine Löschung, die auf offene Datensätze wartet, kann übersteuert werden, und diese tut es nicht.",
 	'refusal.erasureExtensionNotDeferred': "Nur bei einer Löschung, die auf offene Datensätze wartet, kann die Antwortfrist verlängert werden, und diese tut es nicht.",
 	'refusal.erasureExtensionTooLate': "Die Antwortfrist für diesen Antrag kann nicht mehr verlängert werden. Die Person hätte innerhalb eines Monats nach dem Antrag, bis {tell_by}, über eine Verlängerung informiert werden müssen.",
+	'refusal.erasureExtensionAtLimit': "Die Antwortfrist für diesen Antrag ist bereits bis zum spätesten zulässigen Datum verlängert, dem {latest}, drei Monate nach Eingang des Antrags.",
 	'refusal.erasureExtensionDateOutOfRange': "Wählen Sie ein Datum nach dem {after}, an dem die Antwort jetzt fällig ist, und spätestens den {latest}, drei Monate nach Eingang des Antrags.",
 	'refusal.signupEmailHasWorkspace': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich unter {url} an.",
 	'refusal.signupEmailHasAccountContinue': "Für diese E-Mail-Adresse gibt es bereits ein FeohLedger-Konto. Melden Sie sich damit an, um diesen Arbeitsbereich mit demselben Konto anzulegen.",
