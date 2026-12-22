@@ -40,7 +40,7 @@ export const messages = {
 	'workspaces.account.erase.button': "Supprimer mon compte…",
 	'workspaces.account.erase.checking': "Vérification…",
 	'workspaces.account.erase.title': "Supprimer votre compte ?",
-	'workspaces.account.erase.dialogBody': "Votre compte est supprimé définitivement et vous êtes déconnecté partout. Cette action est irréversible. Les traces de votre travail restent dans les espaces de travail auxquels elles appartiennent.",
+	'workspaces.account.erase.dialogBody': "Votre compte est supprimé définitivement et vous êtes déconnecté partout. Cette action est irréversible. Les traces de votre travail restent dans les espaces de travail auxquels elles appartiennent. Les approbations qui vous attendent passent au propriétaire de chaque espace de travail.",
 	'workspaces.account.erase.confirm': "Supprimer mon compte",
 	'workspaces.account.erase.busy': "Suppression…",
 	'workspaces.account.erase.failed': "Impossible de supprimer votre compte. Réessayez.",

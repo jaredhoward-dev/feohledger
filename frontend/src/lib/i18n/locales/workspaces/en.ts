@@ -40,7 +40,7 @@ export const enWorkspaces = {
 	'workspaces.account.erase.button': "Delete my account…",
 	'workspaces.account.erase.checking': "Checking…",
 	'workspaces.account.erase.title': "Delete your account?",
-	'workspaces.account.erase.dialogBody': "This permanently deletes your account and signs you out everywhere. It cannot be undone. Records of the work you did stay in the workspaces they belong to.",
+	'workspaces.account.erase.dialogBody': "This permanently deletes your account and signs you out everywhere. It cannot be undone. Records of the work you did stay in the workspaces they belong to. Approvals waiting on you go to each workspace's owner.",
 	'workspaces.account.erase.confirm': "Delete my account",
 	'workspaces.account.erase.busy': "Deleting…",
 	'workspaces.account.erase.failed': "Your account could not be deleted. Try again.",

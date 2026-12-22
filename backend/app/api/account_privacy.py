@@ -79,6 +79,7 @@ from app.services.admin_lockout import (
     org_has_active_admin_outside,
     removes_active_admin,
 )
+from app.services.approval_handover import could_hand_over
 from app.services.audit_dispatch import (
     dispatch_audit,
     dispatch_auth_audit,
@@ -265,7 +266,9 @@ async def _erasure_blockers(db: AsyncSession, user: User, org: Organization) -> 
       payment run they created (``services/segregation_holds``, decisions
       §754). Counts per kind, never which records or who else is on them.
       The way out is the workspace's: an admin deactivates them now, and the
-      account can be deleted once those records are settled.
+      account can be deleted once those records are settled. Approvals someone
+      else put on them are handed to the workspace's owner instead of holding
+      them, when they are all that does (``services/approval_handover``).
 
     A membership another workspace has already ENDED does not block by
     itself: the person cannot leave it, and that workspace's records of them
@@ -309,17 +312,25 @@ async def _erasure_blockers(db: AsyncSession, user: User, org: Organization) -> 
                     "sign_in_url": workspace_sign_in_url(other, email=user.email),
                 }
             )
-    blockers.extend(
-        _open_record_blockers(
-            await open_records_holding(db, org.id, user.id), name=org.name, slug=org.slug
-        )
-    )
+    here = await open_records_holding(db, org.id, user.id)
     # The same in any other workspace the account has a membership row in,
     # ended or switched off included: the id is the account's, and that
     # workspace may be waiting on it. Told to the person only.
-    for _org_id, name, slug, _db_name, holds in await open_records_holding_elsewhere(
-        db, org.id, user.id
-    ):
+    elsewhere = await open_records_holding_elsewhere(db, org.id, user.id)
+    # Work someone else put on them goes to each workspace's owner when the
+    # account does (decisions §868), so it holds nothing: but only if every
+    # workspace can hand over all of it. Otherwise nothing moves anywhere and
+    # each is stated.
+    held = [(org.id, org.name, org.slug, org.db_name, here)] if here else []
+    held.extend(elsewhere)
+    for org_id, _name, _slug, db_name, holds in held:
+        if not await could_hand_over(
+            db_name, organization_id=org_id, person_id=user.id, holds=holds
+        ):
+            break
+    else:
+        return blockers
+    for _org_id, name, slug, _db_name, holds in held:
         blockers.extend(_open_record_blockers(holds, name=name, slug=slug))
     return blockers
 

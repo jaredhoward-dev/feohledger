@@ -314,6 +314,7 @@ _ACTION_PHRASES: dict[str, tuple[str, bool]] = {
     "invoice.assigned_for_review": ("assigned for review", _PASSIVE),
     "invoice.approval_step": ("approved at one level of its approval chain", _PASSIVE),
     "invoice.approval_escalated": ("escalated for approval", _PASSIVE),
+    "invoice.approval_handed_over": ("handed over to the workspace's owner", _PASSIVE),
     "invoice.approved": ("approved", _PASSIVE),
     "invoice.auto_approved": ("auto-approved", _PASSIVE),
     "invoice.rejected": ("rejected", _PASSIVE),

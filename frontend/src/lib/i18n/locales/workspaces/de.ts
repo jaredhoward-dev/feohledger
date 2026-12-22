@@ -40,7 +40,7 @@ export const messages = {
 	'workspaces.account.erase.button': "Mein Konto löschen…",
 	'workspaces.account.erase.checking': "Wird geprüft…",
 	'workspaces.account.erase.title': "Ihr Konto löschen?",
-	'workspaces.account.erase.dialogBody': "Damit wird Ihr Konto endgültig gelöscht und Sie werden überall abgemeldet. Das lässt sich nicht rückgängig machen. Unterlagen zu Ihrer Arbeit bleiben in den Workspaces, zu denen sie gehören.",
+	'workspaces.account.erase.dialogBody': "Damit wird Ihr Konto endgültig gelöscht und Sie werden überall abgemeldet. Das lässt sich nicht rückgängig machen. Unterlagen zu Ihrer Arbeit bleiben in den Workspaces, zu denen sie gehören. Genehmigungen, die auf Sie warten, gehen an den Inhaber des jeweiligen Workspace über.",
 	'workspaces.account.erase.confirm': "Mein Konto löschen",
 	'workspaces.account.erase.busy': "Wird gelöscht…",
 	'workspaces.account.erase.failed': "Ihr Konto konnte nicht gelöscht werden. Versuchen Sie es erneut.",

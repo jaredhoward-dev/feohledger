@@ -246,7 +246,7 @@ export const messages = {
 	'profile.leave.owner': "あなたはこのワークスペースのオーナーのため、退出できません。先に別の管理者へオーナー権限を移譲してください。",
 	'profile.leave.button': "ワークスペースから退出…",
 	'profile.leave.dialogTitle': "このワークスペースから退出しますか？",
-	'profile.leave.dialogBody': "このワークスペースへのアクセスはすぐに失われ、すべてのデバイスでサインアウトされます。アカウントと他のワークスペースには影響しません。",
+	'profile.leave.dialogBody': "このワークスペースへのアクセスはすぐに失われ、すべてのデバイスでサインアウトされます。アカウントと他のワークスペースには影響しません。あなたの承認を待っている請求書は、オーナーに引き継がれます。",
 	'profile.leave.confirm': "退出する",
 	'profile.leave.busy': "退出中…",
 	'profile.account.updated': 'プロフィールを更新しました',

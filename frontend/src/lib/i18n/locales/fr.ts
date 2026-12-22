@@ -245,7 +245,7 @@ export const messages = {
 	'profile.leave.owner': "Vous êtes propriétaire de cet espace de travail et ne pouvez donc pas le quitter. Transférez d’abord la propriété à un autre administrateur.",
 	'profile.leave.button': "Quitter l’espace de travail…",
 	'profile.leave.dialogTitle': "Quitter cet espace de travail ?",
-	'profile.leave.dialogBody': "Vous perdez aussitôt l’accès à cet espace de travail et en êtes déconnecté sur tous vos appareils. Votre compte et vos autres espaces de travail ne sont pas affectés.",
+	'profile.leave.dialogBody': "Vous perdez aussitôt l’accès à cet espace de travail et en êtes déconnecté sur tous vos appareils. Votre compte et vos autres espaces de travail ne sont pas affectés. Les factures en attente de votre approbation passent à son propriétaire.",
 	'profile.leave.confirm': "Quitter l’espace de travail",
 	'profile.leave.busy': "Départ en cours…",
 	'profile.account.updated': 'Profil mis à jour',

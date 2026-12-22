@@ -1061,6 +1061,7 @@ Each entry records:
 | `invoice.extraction_failed`    | AI extraction failed            |
 | `invoice.manual_entry_started` | A failed read taken over by hand (`failed → new`, §697) |
 | `invoice.assigned_for_review`  | Reviewer assigned               |
+| `invoice.approval_handed_over` | Assignment or approver seat moved to the workspace's owner when its holder left or was erased (§868) |
 | `invoice.approved`             | Reviewer approved               |
 | `invoice.rejected`             | Reviewer rejected               |
 | `invoice.resubmitted`         | Re-entered review after edits   |

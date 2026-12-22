@@ -512,6 +512,44 @@ override: a record nobody settles holds the erasure until someone does, which
 decision to defend, and the reasoning here is the platform's design note, not
 legal advice.**
 
+**Approvals someone else put on them go to the owner instead** (decisions
+§868, `services/approval_handover`). An invoice assigned to the person, a
+named approver seat on one, and an active workflow naming them are not their
+doing and they cannot clear them. When those (`open_approvals`,
+`workflow_approver`) are **all** that holds, the workspace's erasure, the
+person's own account deletion and their leave move every one to the
+workspace's owner and proceed:
+
+- **All or nothing.** Any other kind beside them, or one record the owner
+  could not take, and the answer is the refusal above with nothing moved. The
+  owner must be an active member who can approve; not refused on that invoice
+  by segregation of duties (entered or changed it, received or inspected the
+  goods, already signed a level); not already named on that approval or that
+  workflow, since one person would then hold two of its seats; and, for a
+  seat, allowed to approve the amount (a CFO where the CFO limit applies). A
+  workspace with no owner refuses.
+- **An approval step comes with its assignment only.** Assigning an invoice
+  under review writes the person on the invoice and on its open step
+  (`review.assign_reviewer`), so the two move together. A step with no such
+  assignment behind it (one routed on to their delegate, or left from an
+  earlier assignment) still refuses as `open_approval_steps`.
+- **The seat is replaced, never dropped**, in the invoice's frozen snapshot
+  and its chain, so an approval needs as many people as before. Signatures and
+  escalations already recorded are not touched. A workflow's steps are kept as
+  a version first.
+- **On the trail:** `invoice.approval_handed_over` per invoice and
+  `workflow.approver_handed_over` per workflow, with both account ids and
+  `reason` (`left_workspace` or `erasure`), written with the leave or the
+  erasure. The owner gets the usual assignment notification for each invoice
+  that awaits them now.
+- **An account several workspaces hold** goes only when every one can hand
+  over. Another workspace's records are committed on its own database just
+  before the erasure starts; if the erasure then fails, they stay with that
+  owner, nothing of the person is erased, and asking again completes it.
+
+An admin's delete, and the override below, do not hand over: an admin can
+reassign the work.
+
 **Meanwhile, the workspace deactivates the member** (Admin > Users). That
 ends the person's access and sessions at once and keeps the account id.
 Deactivating is an access control, not a restriction of processing under
@@ -669,7 +707,7 @@ compares their id).
 **The id is the account's, so two more doors are held.** Leaving a workspace
 (`POST /api/auth/memberships/leave`) is refused `409
 membership_leave_open_records` while that workspace's open records rest on
-the account id: leaving deletes the membership row, after which nothing would
+the account id (approvals alone go to the owner, above): leaving deletes the membership row, after which nothing would
 tie the workspace to the account. And the person's own account deletion reads
 the open records of **every** workspace the account has a membership row in,
 ended or switched off included, and lists each with that workspace's name, to
@@ -849,7 +887,7 @@ before any password is asked for, with `params.blockers`:
 | `workspace_member` (`name`, `slug`, `is_owner`, `sign_in_url`) | still an active member of another workspace | signs in there and leaves it (`POST /api/auth/memberships/leave`); an owner transfers ownership or closes the workspace first |
 | `workspace_owner` (`name`, `slug`) | owns the workspace this session is in | transfers ownership, or closes the workspace |
 | `last_admin` (`name`, `slug`) | is its last active admin | makes someone else an admin, or closes the workspace |
-| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `open_approval_steps`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`, `open_vendor_reviews`, `open_portal_logins`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
+| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `open_approval_steps`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_expense_preapprovals`, `open_requisitions`, `open_vendor_changes`, `open_vendor_reviews`, `open_portal_logins`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled. `open_approvals`, `open_approval_steps` and `workflow_approver` are listed only when something else holds too, or an owner cannot take them (decisions §868) |
 
 A membership another workspace has already **ended** does not block by
 itself (its open records that rest on the account id do, the last row): the
