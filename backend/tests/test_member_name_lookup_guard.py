@@ -90,6 +90,10 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "resend_child_owner_invitation": (1, NOTICE, "the invitee a re-sent invitation goes to"),
         "resend_partner_invitation": (1, NOTICE, "the invitee a re-sent invitation goes to"),
     },
+    "app/api/privacy.py": {
+        "_account_erased_at": (1, PRIVACY, "whether the account is erased; no name is read"),
+        "list_requests": (1, PRIVACY, "which waiting subjects are erased; no name is read"),
+    },
     "app/api/scim.py": {
         "_account_is_shared": (1, LOCK, "the account row lock before SCIM counts memberships"),
         "_emails_for": (2, MEMBERS, "group members of the SCIM token's workspace"),
@@ -169,6 +173,9 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             MEMBERS,
             "addresses of the partner's own staff, to withdraw the partner's invitations of them",
         ),
+    },
+    "app/services/erasure_deferral_sweep.py": {
+        "_erased_at": (1, PRIVACY, "when each account was erased; no name or address is read"),
     },
     "app/services/privacy_erasure.py": {
         "erase_user": (3, PRIVACY, "the subject, as a member of the asking workspace, locked"),
