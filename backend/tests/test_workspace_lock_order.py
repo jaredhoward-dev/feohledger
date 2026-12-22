@@ -378,3 +378,18 @@ async def test_the_guards_every_removal_asks_take_the_clients_with_the_workspace
 
 _guard = workspace_owner.guard_owner
 _batch = workspace_owner.guard_owner_not_in
+
+
+@pytest.mark.asyncio
+async def test_the_guards_take_the_workspace_a_shared_account_moves_to(realdb, pat):
+    """A delete re-homes a shared account, and the foreign key locks the new
+    home's row: taken last, it could meet a leave holding it the other way."""
+    uid, a = pat["user_id"], realdb.info("a")
+    one = {"target_user_id": uid, "actor_user_id": None}
+    for ask in (
+        lambda s: _guard(s, a.org_id, **one, ends_membership=True, drops_admin=False),
+        lambda s: _batch(s, a.org_id, [uid]),
+    ):
+        async with realdb.control_sessionmaker()() as s:
+            await ask(s)
+            assert (await _locks(realdb, "b"))["row"] is True

@@ -36,7 +36,7 @@ import hashlib
 import json
 import secrets
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
@@ -47,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.refusals import coded_refusal
 from app.models.membership import Membership
 from app.models.organization import Organization
+from app.models.user import User
 from app.services.workspace_locks import hold_workspaces
 from app.utils.emails import normalize_email
 
@@ -295,6 +296,24 @@ async def owned_workspace_ids(db: AsyncSession, user_id: uuid.UUID) -> list[uuid
     )
 
 
+async def _new_homes(
+    db: AsyncSession, org_id: uuid.UUID, user_ids: Collection[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The workspaces those of ``user_ids`` whose home is ``org_id`` are
+    re-homed to if their membership here is deleted: the re-homing's foreign
+    key locks those rows, so they are held with the rest (decisions §872)."""
+    from app.services.memberships import home_after_leaving
+
+    leaving = await db.execute(
+        select(User, Membership)
+        .join(Membership, Membership.user_id == User.id)
+        .where(User.id.in_(user_ids), Membership.organization_id == org_id)
+        .order_by(User.id)
+    )
+    homes = [await home_after_leaving(db, user, row) for user, row in leaving.all()]
+    return {home for home in homes if home is not None}
+
+
 async def guard_owner(
     db: AsyncSession,
     org_id: uuid.UUID,
@@ -327,7 +346,8 @@ async def guard_owner(
     if not ends_membership and not drops_admin:
         return
     if ends_membership and not workspaces_held:
-        await hold_workspaces(db, org_id, leaving=[target_user_id])
+        ids = [target_user_id]
+        await hold_workspaces(db, org_id, leaving=ids, also=await _new_homes(db, org_id, ids))
     else:
         await _lock_ownership(db, org_id)
     self_target = actor_user_id == target_user_id
@@ -369,7 +389,7 @@ async def guard_owner_not_in(
     if not ids:
         return
     if ends_membership:
-        await hold_workspaces(db, org_id, leaving=ids)
+        await hold_workspaces(db, org_id, leaving=ids, also=await _new_homes(db, org_id, ids))
     else:
         await _lock_ownership(db, org_id)
     owner = await owner_user_id(db, org_id)

@@ -48110,8 +48110,8 @@ role does.
 
 Docs: `backend/docs/privacy.md`, `backend/docs/services-map.md`.
 
-**Not verified.** An admin's delete of a shared account still takes the new
-home's row late, through the foreign key; it holds no tenant lock then.
+They also take the workspace a shared account is re-homed to, which the delete
+otherwise locks last, through the foreign key.
 
 ## 873. Steps put in force must name people who are here, and a recall nobody could approve again is refused (closes two §868 follow-ups (c); follows §374, §606)
 
@@ -48159,17 +48159,28 @@ home's row late, through the foreign key; it holds no tenant lock then.
    (`workflow_approvers.nobody_left_to_approve`): members holding
    `invoice.approve` today, their active delegates, less everyone segregation
    of duties refuses, the recaller included. For a chain it is
-   `approval_chain.segregation_conflicts` over the levels the invoice routes
-   to, those who cannot approve counted among the refused. One level that
+   `approval_chain.segregation_conflicts` over the levels every invoice routes
+   to, those who cannot approve counted among the refused. A level with an
+   amount band or a routing rule is not judged: a bill read as 50,000 that is
+   really 5,000 must be correctable though the 10,000 level's only approver has
+   left. Recalled with its figures unchanged, it waits on that level until
+   someone there can approve. A delegate fills one seat on a level, and none
+   beside their own (§858). One level that
    cannot clear strands the invoice, so one is enough: an `all` level with one
    seat empty refuses, unless an escalation target can stand in (§606).
    A step or level that names nobody refuses nothing.
 3. **With nobody gone, nothing changes.** A sole named approver may still
    recall, and a chain only segregation strands still opens an
    `approval_chain_conflict` (§606).
+   An escalation now passes over a target who can no longer approve and has no
+   delegate (`approval_escalation._targets_who_cannot_sign`): on an `all`
+   level the targets become required, so one who had left, beside one who is
+   here, stranded the level the escalation was meant to free.
 4. **The recall holds the people it counted on.** The door locks the accounts
-   the steps name before the invoice, the order a leave takes them in, and
-   commits before it lets go. A leave would otherwise pass between the check
+   the steps name, and their memberships here (a partner's detach ends those
+   without the account), before the invoice, the order a leave takes them in,
+   and commits before it lets go. It does not hold what they may do: a role
+   taken away or a delegation ended in the same moment is not waited for. A leave would otherwise pass between the check
    and the commit, since it counts no seat on an approved invoice.
 
 **Why refuse, and not hand the empty seats to the owner.** Refusing is the
@@ -48195,8 +48206,8 @@ Nothing moves here, so no audit row, snapshot or segregation set changes.
   to every approver.
 - *Refusing every recall that leaves nobody to sign.* That would change §374
   and §606 for workspaces where nobody has left.
-- *Judging the CFO and maximum-amount gates on the recall.* They read figures
-  the recall exists to change (§680).
+- *Judging the CFO and maximum-amount gates, or a level with a band or a rule,
+  on the recall.* They read figures the recall exists to change (§680).
 
 **The web.** The refused switch-on offers "Show the step", which opens the
 first step naming someone who is not an active member. The approver pickers
