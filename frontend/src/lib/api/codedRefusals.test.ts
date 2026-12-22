@@ -685,6 +685,19 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('workflow_approver_not_member', {}, enT)).toBeNull();
 	});
 
+	it('names the running experiment when its arms name them (decisions §873)', () => {
+		for (const [loc, catalogue] of Object.entries(locales)) {
+			const t = translator(catalogue as typeof en, loc);
+			const text = codedRefusalText(
+				'workflow_approver_not_member',
+				{ count: 2, experiment: 'Faster sign-off' },
+				t
+			);
+			expect(text, loc).toContain('Faster sign-off');
+			expect(text, loc).toContain('2');
+		}
+	});
+
 	it("names an expense report's status by its label, and refuses without one", () => {
 		expect(codedRefusalText('expense_report_not_draft', { status: 'submitted' }, enT)).toContain(
 			EN_ALL['expenses.reports.status.submitted']
@@ -1364,6 +1377,13 @@ describe('recalling an approval (decisions §374)', () => {
 			] as const) {
 				expect(codedRefusalText(code, { mirror_status: 'approved' }, t)).toBe(cat[key]);
 			}
+			for (const [reason, key] of [
+				['recaller', 'refusal.recallNoApproverRecaller'],
+				['departed', 'refusal.recallNoApproverDeparted']
+			] as const) {
+				expect(codedRefusalText('invoice_recall_no_approver', { reason }, t)).toBe(cat[key]);
+			}
+			expect(codedRefusalText('invoice_recall_no_approver', {}, t)).toBeNull();
 			expect(codedRefusalText('invoice_recall_claimed', { claim: 'virtual_card' }, t)).toBe(
 				cat['refusal.cardBlocksRecall']
 			);

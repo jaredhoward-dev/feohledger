@@ -43,6 +43,8 @@ export const enRefusal = {
 	'refusal.recallMirrorUnsigned': "This invoice has been routed inter-company, and its mirror under the other entity copied the approved figures. Delete the mirror (it hasn't been approved yet), then recall this approval, and route the invoice again once it is re-approved.",
 	'refusal.recallMirrorProgressed': "This invoice has been routed inter-company, and its mirror under the other entity has already been approved or is being paid there. Correct the pair with a credit memo on each side; this approval can't be recalled.",
 	'refusal.recallIsMirror': 'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.',
+	'refusal.recallNoApproverRecaller': "You are the only one left who can approve this invoice, and whoever recalls an approval can't approve the invoice again. Ask someone else who can approve invoices to recall it.",
+	'refusal.recallNoApproverDeparted': "This invoice needs the approval of people who can no longer approve in this workspace, so nobody could approve it again. Give one of them approval access again, or delete the invoice and enter it again.",
 	'refusal.partnerCapabilityRequired':
 		"This workspace does not have partner access. An admin can turn it on in Organization settings → Partner access.",
 	'refusal.partnerLinkingDisabled':
@@ -133,6 +135,7 @@ export const enRefusal = {
 	'refusal.discountOfferNotOpen': "This offer is {status}, so it can no longer be accepted or declined.",
 	'refusal.discountOfferDeclineWindowClosed': "This offer's validity window has closed: it has expired and can no longer be declined.",
 	'refusal.workflowApproverNotMember': "{n, plural, one {These steps name # approver who is not an active member} other {These steps name # approvers who are not active members}} of this workspace. Choose active members instead.",
+	'refusal.workflowExperimentApproverNotMember': "{n, plural, one {The experiment “{name}” running on this workflow names # approver who is not an active member} other {The experiment “{name}” running on this workflow names # approvers who are not active members}} of this workspace. Stop or conclude the experiment first.",
 	'refusal.experimentNotStartable': "Only a draft experiment can be started (this one is {status}).",
 	'refusal.workflowSuggestionNotDismissable': "A suggestion that is {status} cannot be dismissed.",
 	'refusal.organizationHomeCurrencyInvalid': "The home currency must be a three-letter currency code such as USD or EUR.",

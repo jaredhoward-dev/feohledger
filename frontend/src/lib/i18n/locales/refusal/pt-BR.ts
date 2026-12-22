@@ -46,6 +46,8 @@ export const messages = {
 	'refusal.recallMirrorUnsigned': 'Esta fatura foi roteada entre empresas do grupo, e sua fatura espelho na outra entidade copiou os valores aprovados. Exclua a fatura espelho (ela ainda não foi aprovada), depois revogue esta aprovação e roteie a fatura novamente quando for reaprovada.',
 	'refusal.recallMirrorProgressed': 'Esta fatura foi roteada entre empresas do grupo, e sua fatura espelho na outra entidade já foi aprovada ou está sendo paga lá. Corrija os dois lados com uma nota de crédito em cada um; esta aprovação não pode ser revogada.',
 	'refusal.recallIsMirror': 'Esta fatura é uma fatura espelho entre empresas do grupo: seus valores foram copiados da fatura de origem da outra entidade. Exclua esta fatura espelho e corrija a fatura original; depois roteie-a novamente.',
+	'refusal.recallNoApproverRecaller': "Você é a única pessoa que ainda pode aprovar esta fatura, e quem revoga uma aprovação não pode aprovar a fatura de novo. Peça a outra pessoa que possa aprovar faturas para revogá-la.",
+	'refusal.recallNoApproverDeparted': "Esta fatura precisa da aprovação de pessoas que não podem mais aprovar neste espaço de trabalho, então ninguém poderia aprová-la de novo. Devolva a uma delas o acesso de aprovação, ou exclua a fatura e insira-a novamente.",
 	'refusal.partnerCapabilityRequired':
 		"Este espaço de trabalho não tem acesso de parceiro. Um administrador pode ativá-lo em Configurações da organização → Acesso de parceiro.",
 	'refusal.partnerLinkingDisabled':
@@ -136,6 +138,7 @@ export const messages = {
 	'refusal.discountOfferNotOpen': "Esta oferta está com status {status}, então não pode mais ser aceita nem recusada.",
 	'refusal.discountOfferDeclineWindowClosed': "O prazo de validade desta oferta terminou: ela expirou e não pode mais ser recusada.",
 	'refusal.workflowApproverNotMember': "{n, plural, one {Estas etapas nomeiam # aprovador que não é membro ativo} other {Estas etapas nomeiam # aprovadores que não são membros ativos}} deste espaço de trabalho. Escolha membros ativos.",
+	'refusal.workflowExperimentApproverNotMember': "{n, plural, one {O experimento “{name}” em execução neste fluxo de trabalho nomeia # aprovador que não é membro ativo} other {O experimento “{name}” em execução neste fluxo de trabalho nomeia # aprovadores que não são membros ativos}} deste espaço de trabalho. Pare ou conclua primeiro o experimento.",
 	'refusal.experimentNotStartable': "Somente um experimento em rascunho pode ser iniciado (este está com status {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Não é possível dispensar uma sugestão com status {status}.",
 	'refusal.organizationHomeCurrencyInvalid': "A moeda local deve ser um código de moeda de três letras, como USD ou EUR.",

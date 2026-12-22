@@ -46,6 +46,8 @@ export const messages = {
 	'refusal.recallMirrorUnsigned': "Cette facture a été acheminée en intragroupe, et sa facture miroir dans l'autre entité a repris les montants approuvés. Supprimez la facture miroir (elle n'est pas encore approuvée), retirez ensuite cette approbation, puis acheminez à nouveau la facture une fois réapprouvée.",
 	'refusal.recallMirrorProgressed': "Cette facture a été acheminée en intragroupe, et sa facture miroir dans l'autre entité y est déjà approuvée ou en cours de paiement. Corrigez les deux côtés par un avoir chacun ; cette approbation ne peut pas être retirée.",
 	'refusal.recallIsMirror': "Cette facture est une facture miroir intragroupe : ses montants sont copiés de la facture d'origine de l'autre entité. Supprimez cette facture miroir et corrigez la facture d'origine, puis acheminez-la à nouveau.",
+	'refusal.recallNoApproverRecaller': "Vous êtes la seule personne qui puisse encore approuver cette facture, et quiconque retire une approbation ne peut plus approuver la facture. Demandez à une autre personne pouvant approuver des factures de la retirer.",
+	'refusal.recallNoApproverDeparted': "Cette facture nécessite l’approbation de personnes qui ne peuvent plus approuver dans cet espace de travail ; personne ne pourrait donc l’approuver de nouveau. Rendez à l’une d’elles le droit d’approuver, ou supprimez la facture et saisissez-la à nouveau.",
 	'refusal.partnerCapabilityRequired':
 		"Cet espace de travail n’a pas l’accès partenaire. Un administrateur peut l’activer dans Paramètres de l’organisation → Accès partenaire.",
 	'refusal.partnerLinkingDisabled':
@@ -136,6 +138,7 @@ export const messages = {
 	'refusal.discountOfferNotOpen': "Cette offre est au statut {status} : elle ne peut plus être acceptée ni refusée.",
 	'refusal.discountOfferDeclineWindowClosed': "La période de validité de cette offre est close : elle a expiré et ne peut plus être refusée.",
 	'refusal.workflowApproverNotMember': "{n, plural, one {Ces étapes nomment # approbateur qui n’est pas membre actif} other {Ces étapes nomment # approbateurs qui ne sont pas membres actifs}} de cet espace de travail. Choisissez des membres actifs.",
+	'refusal.workflowExperimentApproverNotMember': "{n, plural, one {L’expérience « {name} » en cours sur ce flux de travail nomme # approbateur qui n’est pas membre actif} other {L’expérience « {name} » en cours sur ce flux de travail nomme # approbateurs qui ne sont pas membres actifs}} de cet espace de travail. Arrêtez ou concluez d’abord l’expérience.",
 	'refusal.experimentNotStartable': "Seule une expérience en brouillon peut être démarrée (celle-ci est au statut {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Une suggestion au statut {status} ne peut pas être écartée.",
 	'refusal.organizationHomeCurrencyInvalid': "La devise de référence doit être un code de devise à trois lettres, comme USD ou EUR.",

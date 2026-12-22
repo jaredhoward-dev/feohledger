@@ -46,6 +46,8 @@ export const messages = {
 	'refusal.recallMirrorUnsigned': 'Diese Rechnung wurde konzernintern weitergeleitet, und ihre Spiegelrechnung bei der anderen Einheit hat die genehmigten Beträge übernommen. Löschen Sie die Spiegelrechnung (sie ist noch nicht genehmigt), nehmen Sie dann diese Genehmigung zurück und leiten Sie die Rechnung nach der erneuten Genehmigung wieder weiter.',
 	'refusal.recallMirrorProgressed': 'Diese Rechnung wurde konzernintern weitergeleitet, und ihre Spiegelrechnung bei der anderen Einheit ist dort bereits genehmigt oder wird bezahlt. Korrigieren Sie beide Seiten mit je einer Gutschrift; diese Genehmigung kann nicht zurückgenommen werden.',
 	'refusal.recallIsMirror': 'Diese Rechnung ist eine konzerninterne Spiegelrechnung: Ihre Beträge stammen aus der Ursprungsrechnung der anderen Einheit. Löschen Sie diese Spiegelrechnung, korrigieren Sie die Ursprungsrechnung und leiten Sie sie erneut weiter.',
+	'refusal.recallNoApproverRecaller': "Nur noch Sie können diese Rechnung genehmigen, und wer eine Genehmigung zurücknimmt, kann die Rechnung nicht erneut genehmigen. Bitten Sie eine andere Person mit Genehmigungsrecht, sie zurückzunehmen.",
+	'refusal.recallNoApproverDeparted': "Diese Rechnung braucht die Genehmigung von Personen, die in diesem Workspace nicht mehr genehmigen können. Niemand könnte sie also erneut genehmigen. Geben Sie einer dieser Personen das Genehmigungsrecht zurück, oder löschen Sie die Rechnung und erfassen Sie sie neu.",
 	'refusal.partnerCapabilityRequired':
 		"Dieser Arbeitsbereich hat keinen Partnerzugang. Ein Administrator kann ihn unter Organisationseinstellungen → Partnerzugang aktivieren.",
 	'refusal.partnerLinkingDisabled':
@@ -136,6 +138,7 @@ export const messages = {
 	'refusal.discountOfferNotOpen': "Dieses Angebot ist {status} und kann nicht mehr angenommen oder abgelehnt werden.",
 	'refusal.discountOfferDeclineWindowClosed': "Die Gültigkeit dieses Angebots ist abgelaufen; es kann nicht mehr abgelehnt werden.",
 	'refusal.workflowApproverNotMember': "{n, plural, one {Diese Schritte nennen # Genehmiger, der kein aktives Mitglied dieses Workspace ist} other {Diese Schritte nennen # Genehmiger, die keine aktiven Mitglieder dieses Workspace sind}}. Wählen Sie stattdessen aktive Mitglieder.",
+	'refusal.workflowExperimentApproverNotMember': "{n, plural, one {Das auf diesem Workflow laufende Experiment „{name}“ nennt # Genehmiger, der kein aktives Mitglied dieses Workspace ist} other {Das auf diesem Workflow laufende Experiment „{name}“ nennt # Genehmiger, die keine aktiven Mitglieder dieses Workspace sind}}. Stoppen oder beenden Sie zuerst das Experiment.",
 	'refusal.experimentNotStartable': "Nur ein Experiment im Entwurf kann gestartet werden (dieses ist {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Ein Vorschlag mit dem Status {status} kann nicht verworfen werden.",
 	'refusal.organizationHomeCurrencyInvalid': "Die Heimatwährung muss ein dreistelliger Währungscode wie USD oder EUR sein.",

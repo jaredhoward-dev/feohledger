@@ -46,6 +46,8 @@ export const messages = {
 	'refusal.recallMirrorUnsigned': 'この請求書はグループ会社間で振り替えられており、相手先エンティティのミラー請求書が承認済みの金額を引き継いでいます。ミラー請求書（まだ承認されていません）を削除してからこの承認を取り消し、再承認後に請求書を再度振り替えてください。',
 	'refusal.recallMirrorProgressed': 'この請求書はグループ会社間で振り替えられており、相手先エンティティのミラー請求書はすでに承認済みか支払い中です。双方でクレジットメモを発行して訂正してください。この承認を取り消すことはできません。',
 	'refusal.recallIsMirror': 'この請求書はグループ会社間のミラー請求書です。金額は相手先エンティティの元の請求書からコピーされています。このミラー請求書を削除し、元の請求書を訂正してから再度振り替えてください。',
+	'refusal.recallNoApproverRecaller': "この請求書を承認できるのはあなただけです。承認を取り消した人は、その請求書を再び承認できません。請求書を承認できる別の人に取り消しを依頼してください。",
+	'refusal.recallNoApproverDeparted': "この請求書には、このワークスペースで承認できなくなった人の承認が必要なため、再び承認できる人がいません。そのうちの1人に承認権限を戻すか、請求書を削除して登録し直してください。",
 	'refusal.partnerCapabilityRequired':
 		"このワークスペースにはパートナーアクセスがありません。管理者が組織設定 → パートナーアクセスで有効にできます。",
 	'refusal.partnerLinkingDisabled':
@@ -136,6 +138,7 @@ export const messages = {
 	'refusal.discountOfferNotOpen': "この提示は {status} のため、承諾も辞退もできません。",
 	'refusal.discountOfferDeclineWindowClosed': "この提示の有効期間は終了しました。期限切れのため辞退できません。",
 	'refusal.workflowApproverNotMember': "{n, plural, other {これらのステップには、このワークスペースの有効なメンバーではない承認者が # 人指定されています。}}有効なメンバーを選んでください。",
+	'refusal.workflowExperimentApproverNotMember': "{n, plural, other {このワークフローで実行中の実験「{name}」には、このワークスペースの有効なメンバーではない承認者が # 人指定されています。}}先に実験を停止または終了してください。",
 	'refusal.experimentNotStartable': "開始できるのは下書きの実験だけです(この実験は {status} です)。",
 	'refusal.workflowSuggestionNotDismissable': "ステータスが {status} の提案は却下できません。",
 	'refusal.organizationHomeCurrencyInvalid': "基準通貨は USD や EUR のような3文字の通貨コードで指定してください。",

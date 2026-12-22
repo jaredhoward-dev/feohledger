@@ -14,6 +14,7 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
+	import ApproversNotActive from '#lib/components/workflow-builder/ApproversNotActive.svelte';
 
 	type Props = {
 		chain: ApprovalLevelConfig[];
@@ -213,6 +214,11 @@
 					<span class="field-label">{m('approvalMatrix.approvers')}</span>
 					<HelpTip term="segregation-of-duties" />
 				</div>
+				<ApproversNotActive
+					ids={level.approver_ids}
+					{users}
+					onremove={(id) => toggleApprover(levelIdx, id, 'approver_ids')}
+				/>
 				<div class="user-chips">
 					{#each users.filter((u) => u.is_active) as u}
 						<button
@@ -332,6 +338,13 @@
 				</div>
 			</div>
 
+			<!-- Targets kept after escalation is turned off are still named by the
+			     step, so one who is gone shows here either way. -->
+			<ApproversNotActive
+				ids={level.escalation_to_user_ids ?? []}
+				{users}
+				onremove={(id) => toggleApprover(levelIdx, id, 'escalation_to_user_ids')}
+			/>
 			{#if level.escalation_hours}
 				<div class="field">
 					<span class="field-label">{m('approvalMatrix.escalateTo')}</span>
