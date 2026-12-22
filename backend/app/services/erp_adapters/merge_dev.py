@@ -1287,6 +1287,14 @@ class MergeDevAdapter(ErpAdapter):
             logger.warning("Merge.dev PO sync skipped %d PO(s) with no number or id", unnumbered)
         return PoListing(pos=items, skipped=skipped)
 
+    def _collection_url(self, path: str) -> str:
+        """The collection's URL on the linked account's regional host; an
+        unknown region is an incomplete listing, before any client is opened."""
+        try:
+            return f"{self._base()}/{path}"
+        except MergeConfigError:
+            raise ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed) from None
+
     async def _read_page(
         self, client: httpx.AsyncClient, path: str, params: dict[str, str], cursor: str | None
     ) -> tuple[list[dict], str | None]:
@@ -1304,17 +1312,14 @@ class MergeDevAdapter(ErpAdapter):
         (decisions §871).
         """
         fail = ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed)
-        try:
-            base = self._base()
-        except MergeConfigError:
-            raise fail from None
+        url = self._collection_url(path)
         query = {**params, "page_size": str(_LISTING_PAGE_SIZE)}
         if cursor is not None:
             if not _usable_cursor(cursor):
                 raise fail
             query["cursor"] = cursor
         try:
-            resp = await client.get(f"{base}/{path}", params=query, headers=self._headers())
+            resp = await client.get(url, params=query, headers=self._headers())
         except httpx.HTTPError:
             raise fail from None
         if resp.status_code != 200:
@@ -1346,6 +1351,7 @@ class MergeDevAdapter(ErpAdapter):
         """
         records: list[dict] = []
         cursor: str | None = None
+        self._collection_url(path)
         async with httpx.AsyncClient(timeout=30) as client:
             for _ in range(sync_listing_pages(_LISTING_PAGE_SIZE)):
                 page, cursor = await self._read_page(client, path, params, cursor)
@@ -1359,6 +1365,7 @@ class MergeDevAdapter(ErpAdapter):
     ) -> tuple[list[dict], str | None]:
         """:meth:`_read_page` on its own client, for the streamed listings. The
         walk's bound and its repeated-cursor guard are ``read_listing_pages``'."""
+        self._collection_url(path)
         async with httpx.AsyncClient(timeout=30) as client:
             return await self._read_page(client, path, params, cursor)
 
