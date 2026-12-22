@@ -65,6 +65,25 @@ def test_0188_follows_0187():
     assert len(mig.revision) <= 32
 
 
+def test_0188_builds_what_the_model_declares():
+    """A fresh tenant comes from ``create_all``: the same four columns."""
+    from sqlalchemy.dialects import postgresql
+
+    from app.models.data_subject_request import DataSubjectRequest
+
+    declared = {
+        name: DataSubjectRequest.__table__.c[name].type.compile(postgresql.dialect())
+        for name in COLUMNS
+    }
+    assert declared == {
+        "extended_due": "DATE",
+        "extension_reason": "VARCHAR(500)",
+        "extended_at": "TIMESTAMP WITH TIME ZONE",
+        "extended_by": "UUID",
+    }
+    assert all(DataSubjectRequest.__table__.c[name].nullable for name in COLUMNS)
+
+
 @pytest.mark.asyncio
 async def test_0188_adds_and_drops_the_columns_idempotently(realdb):
     from app.database import _make_tenant_url

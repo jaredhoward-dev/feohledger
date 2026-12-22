@@ -272,7 +272,7 @@ class DataSubjectRequestSummary(BaseModel):
     extension_reason: str | None = None
 
     @classmethod
-    def from_row(cls, row) -> DataSubjectRequestSummary:
+    def from_row(cls, row, *, account_erased: bool = False) -> DataSubjectRequestSummary:
         from app.services.erasure_deferral_notices import answer_term
 
         term = answer_term(row)
@@ -290,7 +290,11 @@ class DataSubjectRequestSummary(BaseModel):
             completed_at=row.completed_at,
             answer_due=term.due if term else None,
             extension_tell_by=term.tell_by if term else None,
-            extendable_until=term.extendable_until(datetime.now(UTC).date()) if term else None,
+            extendable_until=(
+                term.extendable_until(datetime.now(UTC).date())
+                if term and not account_erased
+                else None
+            ),
             extended_due=row.extended_due,
             extended_at=row.extended_at,
             extension_reason=row.extension_reason,

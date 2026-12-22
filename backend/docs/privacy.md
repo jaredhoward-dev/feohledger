@@ -581,7 +581,8 @@ and an admin without one must not miss the month for it.
   is `409 erasure_extension_too_late` (`params.tell_by`), for a first or a
   further extension; the date in force stands. What is left is to answer: settle
   the records, or override (below).
-- Any other request is `409 erasure_extension_not_deferred`; another
+- Any other request is `409 erasure_extension_not_deferred`, as is a deferral
+  whose account is already erased (`users.erased_at`); another
   workspace's is a 404. The row is locked, so two extensions at once, or an
   extension and an override, are judged one after the other.
 
@@ -677,6 +678,13 @@ under the account lock:
   all failed does not. A run that has stopped does not refuse it; its retry
   still reads the creator's id. This is the hold no admin action cleared
   before: a `partial` or `failed` run has no cancel route.
+
+**An account already erased has nothing to override** (decisions §867). A
+deferral can outlive the account when the person deleted it from another
+workspace and the close here failed. Overriding then skips the refusals above,
+runs the erasure as a plain completion, closes the deferral, and records no
+`privacy.erasure.override` row, no `override_of` and no note; the same when
+the account is erased while the override runs.
 
 A request that is not a deferred erasure of a member answers
 `409 erasure_override_not_deferred`. The admin page offers **Override** on the

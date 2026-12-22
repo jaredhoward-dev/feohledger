@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pyotp
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.models.data_subject_request import STATUS_COMPLETED, DataSubjectRequest
 from app.models.invoice import Invoice, InvoiceStatus
@@ -292,6 +293,71 @@ async def test_two_overrides_of_one_deferral_make_one_erasure(realdb, pat, admin
         if a.details.get("override_of") == str(deferred.id)
     ]
     assert len(erasures) == 1
+
+
+async def _account_erased_elsewhere(realdb, user_id: uuid.UUID) -> None:
+    """The person deleted their own account from another workspace, and the
+    best-effort close of the deferral here did not happen."""
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(erased_at=datetime.now(UTC) - timedelta(days=1), is_active=False)
+        )
+        await s.commit()
+
+
+async def _one_invoice(realdb, uid) -> None:
+    await _invoice(realdb, uploaded_by_id=uid)
+
+
+@pytest.mark.parametrize("make", [_assigned, _live_run, _one_invoice])
+async def test_overriding_for_an_account_already_erased_completes_and_records_no_override(
+    realdb, pat, admin_with_totp, make
+):
+    """Nothing is left to proceed past (decisions §867): neither work once
+    waiting on them nor an open record refuses it, and the trail does not say
+    an admin set a hold aside."""
+    await make(realdb, pat["user_id"])
+    deferred = await _deferred(realdb, pat["user_id"])
+    await _account_erased_elsewhere(realdb, pat["user_id"])
+
+    r = await _override(realdb, deferred.id)
+
+    assert r.status_code == 200, r.text
+    assert await _deferrals(realdb, pat["user_id"]) == []
+    assert await _audit(realdb, "privacy.erasure.override", entity_id=deferred.id) == []
+    (erasure,) = await _audit(
+        realdb, "privacy.erasure", entity_id=uuid.UUID(r.json()["request_id"])
+    )
+    assert "override_of" not in erasure.details
+    assert erasure.details["deferred_requests_closed"] == 1
+    async with realdb.sessionmaker("a")() as s:
+        done = await s.get(DataSubjectRequest, uuid.UUID(r.json()["request_id"]))
+        assert done.note is None
+
+
+async def test_an_account_erased_while_the_override_runs_records_no_override(
+    realdb, pat, admin_with_totp, monkeypatch
+):
+    """The person's own deletion lands between the route's read and the
+    erasure's account lock."""
+    from app.api import privacy
+
+    await _invoice(realdb, uploaded_by_id=pat["user_id"])
+    deferred = await _deferred(realdb, pat["user_id"])
+    real = privacy.override_blockers_holding
+
+    async def _then_erased(*args):
+        answer = await real(*args)
+        await _account_erased_elsewhere(realdb, pat["user_id"])
+        return answer
+
+    monkeypatch.setattr(privacy, "override_blockers_holding", _then_erased)
+    r = await _override(realdb, deferred.id)
+
+    assert r.status_code == 200, r.text
+    assert await _audit(realdb, "privacy.erasure.override", entity_id=deferred.id) == []
 
 
 # --- The admin's delete past open records (decisions §864) -----------------

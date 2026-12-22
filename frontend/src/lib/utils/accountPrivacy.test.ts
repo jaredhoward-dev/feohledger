@@ -3,6 +3,7 @@ import { erasureBlockers, erasureDeferrals, openRecordCounts } from './accountPr
 import { loadAllMessages } from '#lib/i18n/allMessages.ts';
 import { interpolate } from '#lib/i18n/interpolate.ts';
 import { SUPPORTED_LOCALES } from '#lib/i18n/locale.ts';
+import type { MessageKey } from '#lib/i18n/messages.ts';
 
 const onPlatform = (hostname: string) => hostname.endsWith('.example.com');
 
@@ -163,8 +164,8 @@ describe('erasureDeferrals', () => {
 		const params = { name: 'Acme', date: '12/01/2027', reason: 'A dispute is open.' };
 		for (const loc of SUPPORTED_LOCALES) {
 			const dict = await loadAllMessages(loc);
-			const say = (key: string) => interpolate(dict[key], params, loc);
-			for (const state of ['due', 'extended', 'recorded', 'failed']) {
+			const say = (key: MessageKey) => interpolate(dict[key], params, loc);
+			for (const state of ['due', 'extended', 'recorded', 'failed'] as const) {
 				const out = say(`workspaces.account.deferral.${state}`);
 				expect(out, `${loc} ${state}`).toContain('Acme');
 				expect(out, `${loc} ${state}`).not.toMatch(/[{}]/);

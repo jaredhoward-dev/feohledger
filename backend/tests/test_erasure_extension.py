@@ -27,6 +27,7 @@ from app.models.data_subject_request import (
     DataSubjectRequest,
 )
 from app.models.notification import EVENT_ERASURE_DEFERRED, Notification
+from app.models.user import User
 from app.services.erasure_deferral_notices import (
     EXTENDED_ANSWER_MONTHS,
     AnswerTerm,
@@ -373,6 +374,26 @@ async def test_only_a_standing_deferral_of_this_workspace_is_extended(realdb, pa
     r = await _extend(realdb, row.id, latest)
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "erasure_extension_not_deferred"
+    assert await _audit(realdb, "privacy.erasure.extended", entity_id=row.id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_deferral_whose_account_is_erased_is_not_extended(realdb, pat, session_redis):
+    """Erased from another workspace, the row here not closed yet: the request
+    has been carried out, so there is no answer to put off."""
+    _token, row = await _asked(realdb, pat)
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(User).where(User.id == pat["user_id"]).values(erased_at=datetime.now(UTC))
+        )
+        await s.commit()
+
+    assert (await _shown(realdb, row.id))["extendable_until"] is None
+    r = await _extend(realdb, row.id, _ceiling(row.created_at))
+
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "erasure_extension_not_deferred"
+    assert (await _shown(realdb, row.id))["extended_due"] is None
     assert await _audit(realdb, "privacy.erasure.extended", entity_id=row.id) == []
 
 
