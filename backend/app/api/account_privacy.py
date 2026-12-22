@@ -85,7 +85,11 @@ from app.services.audit_dispatch import (
     dispatch_auth_audit,
     record_auth_audit_or_raise,
 )
-from app.services.erasure_deferral_notices import notify_erasure_deferred
+from app.services.erasure_deferral_notices import (
+    answer_term,
+    notify_erasure_deferred,
+    standing_own_deferral_in,
+)
 from app.services.memberships import active_memberships
 from app.services.privacy_erasure import (
     AccountStillInWorkspaces,
@@ -342,12 +346,19 @@ async def _record_deferrals(
     here: tuple[uuid.UUID, str],
     user_id: uuid.UUID,
     blockers: list[dict],
-) -> None:
+) -> list[dict]:
     """The person asked for their account to be erased and open records are
     all that holds it. Each workspace whose records hold it gets the request
     in its own history and trail (``privacy_erasure.record_deferred_erasure``),
     as it does when its own admin asks: this one (``here``, its id and slug)
-    on the request's tenant session, any other on a session of its own."""
+    on the request's tenant session, any other on a session of its own.
+
+    Returns what the person is told of each (decisions §867), read back from
+    the request that stands there once it has committed: ``answer_due`` (from
+    the first receipt, or the workspace's extension) and
+    ``extension_reason``. A workspace where recording failed says
+    ``recorded: false`` and no date, and does not keep the others from being
+    asked; one whose request stands but could not be read back has no date."""
     here_id, _here_slug = here
     by_slug: dict[str, dict[str, int]] = {}
     for blocker in blockers:
@@ -359,37 +370,70 @@ async def _record_deferrals(
         "requested_by_subject": True,
     }
     if not by_slug:
-        return
+        return []
     workspaces = (
         await control_db.execute(
-            select(Organization.id, Organization.slug, Organization.db_name).where(
-                Organization.slug.in_(list(by_slug))
-            )
+            select(Organization.id, Organization.slug, Organization.name, Organization.db_name)
+            .where(Organization.slug.in_(list(by_slug)))
+            .order_by(Organization.name, Organization.slug)
         )
     ).all()
     # Each workspace's admins are told once the deferral has committed there
     # (decisions §866); a repeat that writes nothing tells nobody again.
     recorded: list[tuple[uuid.UUID, str, uuid.UUID, dict[str, int]]] = []
-    for org_id, slug, db_name in workspaces:
+    told: list[dict] = []
+    for org_id, slug, name, db_name in workspaces:
         holds = by_slug[slug]
-        if org_id == here_id:
-            request_id = await record_deferred_erasure(
-                tenant_db, organization_id=here_id, holds=holds, **record
-            )
-            await tenant_db.commit()
-        else:
-            request_id = await record_deferred_erasure_in(
-                db_name, organization_id=org_id, holds=holds, **record
-            )
+        answer = {
+            "name": name,
+            "slug": slug,
+            "recorded": False,
+            "answer_due": None,
+            "extended": False,
+            "extension_reason": None,
+        }
+        told.append(answer)
+        try:
+            if org_id == here_id:
+                request_id = await record_deferred_erasure(
+                    tenant_db, organization_id=here_id, holds=holds, **record
+                )
+                await tenant_db.commit()
+            else:
+                request_id = await record_deferred_erasure_in(
+                    db_name, organization_id=org_id, holds=holds, **record
+                )
+        except Exception as exc:  # noqa: BLE001 — told to the person as not recorded
+            logger.error("Erasure deferral not recorded (org=%s): %s", org_id, type(exc).__name__)
+            if org_id == here_id:
+                await tenant_db.rollback()
+            continue
+        answer["recorded"] = True
         if request_id is not None:
             recorded.append((org_id, db_name, request_id, holds))
+        try:
+            standing = await standing_own_deferral_in(
+                db_name, organization_id=org_id, user_id=user_id
+            )
+        except Exception as exc:  # noqa: BLE001 — recorded; only its date is unknown
+            logger.error("Erasure deferral not read back (org=%s): %s", org_id, type(exc).__name__)
+            continue
+        term = answer_term(standing) if standing is not None else None
+        if term is not None:
+            answer["answer_due"] = term.due.isoformat()
+            answer["extended"] = standing.extended_due is not None
+            answer["extension_reason"] = standing.extension_reason
     for org_id, db_name, request_id, holds in recorded:
         await notify_erasure_deferred(
             organization_id=org_id, db_name=db_name, request_id=request_id, holds=holds
         )
+    return told
 
 
-def _blocked(blockers: list[dict]) -> HTTPException:
+def _blocked(blockers: list[dict], deferrals: list[dict] | None = None) -> HTTPException:
+    """The 409, with what holds the account and, when the request was recorded
+    with the workspaces whose open records hold it, what each owes the person
+    (``params.deferrals``, :func:`_record_deferrals`)."""
     return HTTPException(
         status_code=status.HTTP_409_CONFLICT,
         detail=coded_refusal(
@@ -400,6 +444,7 @@ def _blocked(blockers: list[dict]) -> HTTPException:
             "records that name you (unpaid invoices, approvals, payment runs) have to "
             "be settled: until then an admin can deactivate you, which ends your access.",
             blockers=blockers,
+            deferrals=deferrals or [],
         ),
     )
 
@@ -426,9 +471,11 @@ async def erase_my_account(
     (``params.blockers``), to the person only. Open records of this
     workspace that still rest on the account id hold it too (one blocker per
     kind with a ``count``, decisions §754); that deferral is recorded in the
-    workspace's request history and trail. Once nothing does, the erasure
-    is the one a workspace's erasure of a sole member runs
-    (``privacy_erasure.erase_user``), in the workspace this session is in:
+    workspace's request history and trail, and ``params.deferrals`` says for
+    each such workspace whether it was and when its answer is due (§867).
+    Once nothing does, the erasure is the one a workspace's erasure of a sole
+    member runs (``privacy_erasure.erase_user``), in the workspace this
+    session is in:
     identity tombstoned, password, second factor and passkeys gone, every
     session in every workspace ended, this workspace's records of the person
     redacted and its money trail and audit trail kept, by the rules in
@@ -457,6 +504,7 @@ async def erase_my_account(
     )
     blockers = await _erasure_blockers(control_db, user, org)
     if blockers:
+        deferrals: list[dict] = []
         if all(b["kind"] in BLOCKER_OPEN_RECORD_KINDS for b in blockers):
             # Open records are ALL that holds the account, so this is a
             # request each workspace holding them has to answer: recorded for
@@ -466,10 +514,10 @@ async def erase_my_account(
             # session is already the account's own, the person is told to
             # wait before any password is asked for, a repeat with nothing
             # changed writes nothing more, and the route is rate-limited.
-            await _record_deferrals(
+            deferrals = await _record_deferrals(
                 db, control_db, here=(org.id, org.slug), user_id=user.id, blockers=blockers
             )
-        raise _blocked(blockers)
+        raise _blocked(blockers, deferrals)
     # Before any lock: a passkey proof commits this session (its counter).
     proofs = await require_account_step_up(
         user,
@@ -501,10 +549,10 @@ async def erase_my_account(
         blockers = _open_record_blockers(exc.holds, name=org_name, slug=org_slug)
         for _org_id, name, slug, _db_name, holds in exc.elsewhere:
             blockers.extend(_open_record_blockers(holds, name=name, slug=slug))
-        await _record_deferrals(
+        deferrals = await _record_deferrals(
             db, control_db, here=(org_id, org_slug), user_id=user_id, blockers=blockers
         )
-        raise _blocked(blockers) from None
+        raise _blocked(blockers, deferrals) from None
     except (AccountStillInWorkspaces, WorkspaceOwnerProtected, LastAdminLockout):
         # Something changed between the check above and the account lock (an
         # invitation accepted, ownership handed over, the other admin gone).

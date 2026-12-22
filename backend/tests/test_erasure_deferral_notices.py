@@ -137,9 +137,15 @@ async def test_each_workspace_holding_it_tells_its_own_admins(realdb, pat):
         {"kind": "open_expenses", "count": 1, "slug": b.slug},
     ]
     async with realdb.sessionmaker("a")() as tenant_db, realdb.control_sessionmaker()() as ctrl:
-        await account_privacy._record_deferrals(
+        told = await account_privacy._record_deferrals(
             tenant_db, ctrl, here=(a.org_id, a.slug), user_id=uid, blockers=blockers
         )
+    # The person is told of each workspace's own answer date (decisions §867).
+    today = answer_due(datetime.now(UTC)).isoformat()
+    assert {d["slug"]: (d["recorded"], d["answer_due"], d["extended"]) for d in told} == {
+        a.slug: (True, today, False),
+        b.slug: (True, today, False),
+    }
 
     for key, info, body in (
         ("a", a, "2 open records"),

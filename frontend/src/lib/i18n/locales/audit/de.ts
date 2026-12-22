@@ -328,6 +328,7 @@ export const messages = {
 	'audit.action.privacy.erasure': "Personenbezogene Daten gelöscht",
 	'audit.action.privacy.erasure.deferred': "Löschung personenbezogener Daten aufgeschoben (offene Vorgänge)",
 	'audit.action.privacy.erasure.deferral_closed': "Aufgeschobene Löschung abgeschlossen (Konto bereits gelöscht)",
+	'audit.action.privacy.erasure.extended': "Antwortfrist für einen Löschantrag verlängert",
 	'audit.action.privacy.erasure.override': "Zurückgestellte Löschung von einem Admin übersteuert",
 	'audit.action.privacy.subprocessor_notice_sent': "Hinweis zu Unterauftragsverarbeitern gesendet",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Hinweis zu Unterauftragsverarbeitern manuell zugestellt",

@@ -2,6 +2,7 @@
 // `backend/app/schemas/privacy.py` + `backend/app/models/data_subject_request.py`.
 import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
+import { overrideReasonReady } from '#lib/utils/overrideReason.ts';
 import { openRecordCounts, type OpenRecordKind } from '#lib/utils/accountPrivacy.ts';
 
 export const SUBJECT_TYPES = ['user', 'vendor_user', 'vendor_contact'] as const;
@@ -234,8 +235,53 @@ export interface DataSubjectRequestSummary {
 	created_at: string | null;
 	completed_at: string | null;
 	/** A deferred erasure only: the date (YYYY-MM-DD) an answer to the person
-	 * is due, one calendar month after it was received (decisions §866). */
+	 * is due, one calendar month after it was received or the date an admin
+	 * extended it to (decisions §866, §867). */
 	answer_due?: string | null;
+	/** A deferred erasure only: the day by which the person must have been
+	 * told of an extension, one month after receipt. */
+	extension_tell_by?: string | null;
+	/** The latest date an extension recorded now may set; null when none can
+	 * be (the first month is over, or it is at the limit). */
+	extendable_until?: string | null;
+	/** The extension in force, if one was recorded. */
+	extended_due?: string | null;
+	extended_at?: string | null;
+	extension_reason?: string | null;
+}
+
+/** The dates an extension of a deferred erasure may set, inclusive, and the
+ *  day by which the person must be told of it. All `YYYY-MM-DD`. */
+export interface ExtensionWindow {
+	from: string;
+	to: string;
+	tellBy: string;
+}
+
+/** The day after a `YYYY-MM-DD` date, or null for anything else. */
+function dayAfter(day: string): string | null {
+	const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00Z`) : NaN;
+	return Number.isNaN(at) ? null : new Date(at + 86_400_000).toISOString().slice(0, 10);
+}
+
+/** What an extension of this request may set, or null when the server takes
+ *  none: it decides that (`extendable_until`), never this client's clock. */
+export function extensionWindow(
+	row: Pick<
+		DataSubjectRequestSummary,
+		'status' | 'answer_due' | 'extension_tell_by' | 'extendable_until'
+	>
+): ExtensionWindow | null {
+	if (row.status !== 'deferred') return null;
+	if (!row.answer_due || !row.extension_tell_by || !row.extendable_until) return null;
+	const from = dayAfter(row.answer_due);
+	if (from === null || from > row.extendable_until) return null;
+	return { from, to: row.extendable_until, tellBy: row.extension_tell_by };
+}
+
+/** Whether the server would take this reason and date. */
+export function extensionReady(reason: string, due: string, window: ExtensionWindow): boolean {
+	return overrideReasonReady(reason) && due >= window.from && due <= window.to;
 }
 
 export interface DataSubjectRequestList {

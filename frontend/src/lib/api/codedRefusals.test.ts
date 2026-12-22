@@ -2190,6 +2190,33 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
+	it('states a refused extension of an erasure’s answer date, with its dates, in every locale (decisions §867)', () => {
+		const cases = [
+			['erasure_extension_not_deferred', {}, 0],
+			['erasure_extension_too_late', { tell_by: '2027-01-12' }, 1],
+			['erasure_extension_date_out_of_range', { after: '2027-01-12', latest: '2027-03-12' }, 2]
+		] as const;
+		for (const [code, params, dates] of cases) {
+			expect(backendSource('api/refusals.py')).toContain(`= "${code}"`);
+			for (const [locale, messages] of LOCALES) {
+				const t = translator(messages as Record<string, string>, locale);
+				const out = localizeApiDetail({ code, message: 'server English', params }, t);
+				expect(out, `${locale} ${code}`).toBeTruthy();
+				expect(out, `${locale} ${code}`).not.toBe('server English');
+				expect(out, `${locale} ${code}`).not.toMatch(/refusal\.|[{}]|2027-0/);
+				expect(out?.match(/2027/g) ?? [], `${locale} ${code}`).toHaveLength(dates);
+			}
+		}
+		// A date it cannot read is not half-stated: the server's sentence shows.
+		const [, en] = LOCALES[0];
+		expect(
+			localizeApiDetail(
+				{ code: 'erasure_extension_too_late', message: 'server English', params: {} },
+				translator(en as Record<string, string>, 'en')
+			)
+		).toBeNull();
+	});
+
 	it('lists what holds an erasure or a delete, and always says the way out', () => {
 		expect(backendSource('api/refusals.py')).toContain(
 			'ERASURE_OPEN_RECORDS = "erasure_open_records"'

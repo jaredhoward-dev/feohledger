@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
 	DEFERRED_NEXT_KEYS,
 	deferredHolds,
+	extensionReady,
+	extensionWindow,
 	openDeferrals,
 	DSAR_COUNTED_SECTIONS,
 	DSAR_COUNT_LABEL_KEYS,
@@ -114,6 +116,66 @@ describe('the erasure summary', () => {
 		expect(interpolate(EN_ALL['admin.privacy.toast.erased'], { fields: 1, documents: 2 }, 'en')).toBe(
 			'Erased: 1 field redacted, 2 documents deleted.'
 		);
+	});
+});
+
+describe('extending the time to answer a deferred erasure (decisions §867)', () => {
+	const row = {
+		status: 'deferred' as const,
+		answer_due: '2027-01-31',
+		extension_tell_by: '2027-01-31',
+		extendable_until: '2027-03-31'
+	};
+
+	it('offers the day after the date in force through the server limit', () => {
+		expect(extensionWindow(row)).toEqual({
+			from: '2027-02-01',
+			to: '2027-03-31',
+			tellBy: '2027-01-31'
+		});
+		// Extended once already: later than that, and still told by the first month's end.
+		expect(extensionWindow({ ...row, answer_due: '2027-02-28' })).toEqual({
+			from: '2027-03-01',
+			to: '2027-03-31',
+			tellBy: '2027-01-31'
+		});
+	});
+
+	it('offers nothing when the server takes no extension', () => {
+		expect(extensionWindow({ ...row, extendable_until: null })).toBeNull();
+		expect(extensionWindow({ ...row, answer_due: '2027-03-31' })).toBeNull();
+		expect(extensionWindow({ ...row, status: 'superseded' })).toBeNull();
+		// An older server sends none of these.
+		expect(extensionWindow({ status: 'deferred', answer_due: '2027-01-31' })).toBeNull();
+	});
+
+	it('is ready with a real reason and a date inside the window', () => {
+		const window = extensionWindow(row)!;
+		const reason = 'A dispute is still open.';
+		expect(extensionReady(reason, '2027-02-01', window)).toBe(true);
+		expect(extensionReady(reason, '2027-03-31', window)).toBe(true);
+		for (const due of ['', '2027-01-31', '2027-04-01']) {
+			expect(extensionReady(reason, due, window), due).toBe(false);
+		}
+		expect(extensionReady('   too short   ', '2027-02-01', window)).toBe(false);
+	});
+
+	it('says when to tell the person, in all six locales', async () => {
+		const params = { date: 'D1', when: 'D2', reason: 'R', from: 'F', to: 'T' };
+		for (const loc of SUPPORTED_LOCALES) {
+			const dict = await loadAllMessages(loc);
+			for (const [key, named] of [
+				['admin.privacy.deferred.answerDueExtended', ['D1', 'D2']],
+				['admin.privacy.deferred.extensionReason', ['R']],
+				['admin.privacy.extension.body', ['D1']],
+				['admin.privacy.extension.range', ['F', 'T']],
+				['admin.privacy.toast.extended', ['D1']]
+			] as const) {
+				const out = interpolate(dict[key], params, loc);
+				for (const value of named) expect(out, `${loc} ${key}`).toContain(value);
+				expect(out, `${loc} ${key}`).not.toMatch(/[{}]/);
+			}
+		}
 	});
 });
 

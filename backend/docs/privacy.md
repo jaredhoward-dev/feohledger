@@ -503,8 +503,9 @@ request is complex (Art. 12(3)), and it must tell the person within the first
 month that the erasure is waiting, why, and that they may complain to a
 supervisory authority or seek a judicial remedy (Art. 12(4)). The product
 states the reason in operational terms (what is open, how many, and that
-deactivation ends access); the notice in legal terms is the workspace's to
-give. The count per kind is what tells the admin what to finish, and it
+deactivation ends access), and tells a person who asked themselves when the
+answer is due, whom to ask for the formal notice and that they may complain
+(below); the notice in legal terms is the workspace's to give. The count per kind is what tells the admin what to finish, and it
 should be finished within that period; when the person asked themselves, the
 admins are notified with the date it is due (below). There is no automatic lapse and no
 override: a record nobody settles holds the erasure until someone does, which
@@ -570,8 +571,8 @@ workspace's erasure and the person's own are separate requests, a row each. The 
 the same two rows (`requested_by_subject: true`), in each workspace whose
 records hold the account, and only when open records are all that holds it:
 while another workspace is still joined the request could not run anyway and
-no workspace is told. The card tells the person the request was recorded for
-the workspace's admins. Neither row holds a name, an address or the identity
+no workspace is told. The card tells the person, per workspace, whether the
+request was recorded there (below). Neither row holds a name, an address or the identity
 of any record; the admin's own optional `note` is stored as typed, as on a
 completed erasure.
 
@@ -600,7 +601,56 @@ or 29 February) (`erasure_deferral_notices.answer_due`). `GET
 the Privacy page shows it on the deferred row; every other row has `null`.
 The two further months Art. 12(3) allows for a complex request are the
 workspace's decision to take and tell the person; the product does not assume
-them.
+them, and shows a later date only once an admin has recorded an extension.
+
+**An admin can extend the time to answer** (decisions §867).
+`POST /api/privacy/requests/{request_id}/extension` takes `{reason, due}` on a
+`deferred` erasure and returns its history row. Admin only, like the erasure
+and the override; no second factor, because it erases and discloses nothing
+and an admin without one must not miss the month for it.
+
+- `due` is after the date in force and at most three calendar months after
+  receipt, by the same month-end rule counted from receipt itself (31 January
+  → 30 April): `422 erasure_extension_date_out_of_range` (`params.after`,
+  `params.latest`). It can be extended again, only to a later date.
+- `reason` is 10 to 500 characters, judged and kept trimmed.
+- **Only within the first month**: Art. 12(3) requires the person to be told of
+  an extension, and why, within one month of receipt. After that day (UTC) it
+  is `409 erasure_extension_too_late` (`params.tell_by`), for a first or a
+  further extension; the date in force stands. What is left is to answer: settle
+  the records, or override (below).
+- Any other request is `409 erasure_extension_not_deferred`, as is a deferral
+  whose account is already erased (`users.erased_at`); another
+  workspace's is a 404. The row is locked, so two extensions at once, or an
+  extension and an override, are judged one after the other.
+
+**Recording it does not tell the person.** The page says so and names the day
+they must be told by. The reason is written for them: the person's card shows
+it with the new date, when the request extended is the one they made. For that
+reason it is kept on the request row (`extension_reason`, beside
+`extended_due`, `extended_at`, `extended_by`; tenant migration
+`0188_dsr_extension`) and not on the `privacy.erasure.extended` audit row,
+which holds the previous and the new date, the day to tell the person by and
+the subject's id. A further extension replaces the reason on the row; the trail
+keeps every date.
+
+Every surface reads the date through `erasure_deferral_notices.answer_term`:
+the history (`answer_due`), the Privacy page, the admins' notice and the
+person's card. The page shows it, with **Extend** while the server allows one,
+on every waiting request, since a workspace's own erasure and the person's are
+two requests with a date each.
+
+**What the person is told.** The `409 account_erasure_blocked` of their own
+request carries `params.deferrals`, one per workspace whose open records hold
+the account: `{name, slug, recorded, answer_due, extended, extension_reason}`.
+It is built after each deferral has committed and read back from the person's
+own standing request, so the date runs from the first time they asked. A
+workspace where recording failed is `recorded: false` with no date, and does
+not stop the others from being asked; one whose request stands but could not be
+read back is `recorded: true` with no date. No date is ever worked out from
+today. The list is empty while anything else blocks the account. The card adds
+that each workspace is the controller to ask for the formal notice, and that
+the person may complain to a supervisory authority.
 
 **When the erasure is later carried out, the waiting rows are closed with
 it.** The request that completes (the admin's `POST /api/privacy/erasure`, or
@@ -678,6 +728,13 @@ under the account lock:
   still reads the creator's id. This is the hold no admin action cleared
   before: a `partial` or `failed` run has no cancel route.
 
+**An account already erased has nothing to override** (decisions §867). A
+deferral can outlive the account when the person deleted it from another
+workspace and the close here failed. Overriding then skips the refusals above,
+runs the erasure as a plain completion, closes the deferral, and records no
+`privacy.erasure.override` row, no `override_of` and no note; the same when
+the account is erased while the override runs.
+
 A request that is not a deferred erasure of a member answers
 `409 erasure_override_not_deferred`. The admin page offers **Override** on the
 newest deferred row, with the reason field and the step-up.
@@ -739,7 +796,12 @@ folded into `status`, so an operator sees it without reading the trail.
 The privacy officer's request history for the tenant — PII-free (subject UUID +
 type + status + counts only).
 A deferred erasure also carries `answer_due` (`YYYY-MM-DD`, one calendar
-month after receipt, see above); `null` on every other row.
+month after receipt, or the date it was extended to, see above),
+`extension_tell_by` (one month after receipt) and `extendable_until` (the
+latest date an extension recorded now may set, `null` when none can be); all
+three are `null` on every other row. `extended_due`, `extended_at` and
+`extension_reason` hold an extension that was recorded, also once the request
+is answered.
 
 ## What is redacted vs. preserved
 
@@ -880,7 +942,9 @@ it.
 Because each workspace is the controller of its own records, the account is
 erased only once the person is an active member of **no other** workspace.
 Until then it answers `409 account_erasure_blocked`, to the person only and
-before any password is asked for, with `params.blockers`:
+before any password is asked for, with `params.blockers` (and
+`params.deferrals`, when open records are all that holds it:
+[what the person is told](#deferred-while-open-records-still-name-the-person)):
 
 | `kind` | Means | What the person does |
 |---|---|---|
@@ -1188,13 +1252,17 @@ reached by asking again rather than answered with `noop`.
 `DataSubjectRequest` (tenant-scoped, `data_subject_requests`, migration
 `0054_data_subject_requests`) is the queryable request index — strictly PII-free
 (request type/status, resolved subject UUID + type, requesting admin, counts,
-timestamps). The migration is gated on the `invoices` table so it no-ops on the
+timestamps, and an extension's date and reason, decisions §867: the reason is
+free text an admin types, asked to name no one, like `note`). The migration is gated on the `invoices` table so it no-ops on the
 control plane and fans out to every tenant via
 `scripts/migrate_all_tenants.py`; it mirrors the model so fresh tenants built via
 `tenant_provisioning._create_tenant_tables` (`create_all`) match a migrated one.
 
 ## Tests
 
+`backend/tests/test_erasure_extension.py`: the date a person is told, from the
+first receipt, and none when recording failed; an extension's window, roles,
+first-month limit, races and audit row; every surface reading one date.
 `backend/tests/test_erasure_open_records.py`: the deferral end to end with
 real figures (an uploader of a USD 48,500.00 invoice asks to delete their
 account, the admin asks to erase and to delete them, each is refused with the

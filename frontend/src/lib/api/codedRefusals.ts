@@ -52,6 +52,7 @@ import type { MessageKey } from '#lib/i18n/messages.ts';
 import { getActiveFormatLocale } from '#lib/i18n/formatLocale.ts';
 import { formatMoney } from '#lib/utils/money.ts';
 import { formatPercent } from '#lib/utils/percent.ts';
+import { formatDate } from '#lib/utils/time.ts';
 import { invoiceStatusLabelKey } from '#lib/types/invoice.ts';
 import { cardStatusLabelKey, paymentStatusLabelKey } from '#lib/types/payment.ts';
 import { exceptionTypeFallback, exceptionTypeLabelKey } from '#lib/types/exception.ts';
@@ -546,6 +547,20 @@ const slugNamed =
 	(params, t) => {
 		const slug = str(params, 'slug');
 		return slug === null ? null : t(key, { slug });
+	};
+
+/** A refusal that names calendar dates (`YYYY-MM-DD` params of these names). */
+const datesNamed =
+	(key: MessageKey, ...names: string[]): Builder =>
+	(params, t) => {
+		const dates: Record<string, string> = {};
+		for (const name of names) {
+			const day = str(params, name);
+			const shown = day === null ? '' : formatDate(day, '');
+			if (!shown) return null;
+			dates[name] = shown;
+		}
+		return t(key, dates);
 	};
 
 const BUILDERS: Record<string, Builder> = {
@@ -1318,6 +1333,15 @@ const BUILDERS: Record<string, Builder> = {
 	erasure_last_admin: fixed('refusal.erasureLastAdmin'),
 	erasure_override_blocked: fixed('refusal.erasureOverrideBlocked'),
 	erasure_override_not_deferred: fixed('refusal.erasureOverrideNotDeferred'),
+	// `api/privacy.py` — an extension of the time to answer a deferred erasure
+	// (decisions §867).
+	erasure_extension_not_deferred: fixed('refusal.erasureExtensionNotDeferred'),
+	erasure_extension_too_late: datesNamed('refusal.erasureExtensionTooLate', 'tell_by'),
+	erasure_extension_date_out_of_range: datesNamed(
+		'refusal.erasureExtensionDateOutOfRange',
+		'after',
+		'latest'
+	),
 	user_delete_override_blocked: fixed('refusal.userDeleteOverrideBlocked'),
 	// `api/refusals.py::ERASURE_OPEN_RECORDS` / `USER_DELETE_OPEN_RECORDS` — an
 	// erasure or a delete of someone open records still name (decisions §754).

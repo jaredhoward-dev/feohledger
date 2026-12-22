@@ -9,7 +9,7 @@ view. The request-tracking responses are strict and PII-free.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -112,6 +112,15 @@ class ErasureRequest(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+def _trimmed_reason(value: str) -> str:
+    """A recorded reason, judged and kept trimmed: spaces pad past
+    ``min_length`` and say nothing."""
+    trimmed = value.strip()
+    if len(trimmed) < 10:
+        raise ValueError("reason must be at least 10 characters, not counting spaces")
+    return trimmed
+
+
 class ErasureOverrideRequest(BaseModel):
     """An admin's override of a deferred erasure
     (``POST /api/privacy/requests/{request_id}/override``, decisions §859).
@@ -131,12 +140,34 @@ class ErasureOverrideRequest(BaseModel):
     @field_validator("reason")
     @classmethod
     def _reason_says_something(cls, value: str) -> str:
-        # Spaces pad past ``min_length`` and say nothing: the reason is the
-        # audit row's account of why, so it is judged trimmed and kept trimmed.
-        trimmed = value.strip()
-        if len(trimmed) < 10:
-            raise ValueError("reason must be at least 10 characters, not counting spaces")
-        return trimmed
+        return _trimmed_reason(value)
+
+
+class ErasureExtensionRequest(BaseModel):
+    """An extension of the time to answer a deferred erasure
+    (``POST /api/privacy/requests/{request_id}/extension``, decisions §867)."""
+
+    reason: str = Field(
+        ...,
+        min_length=10,
+        max_length=500,
+        description=(
+            "Why more time is needed, written for the person: their profile card "
+            "shows it. Names no one. Kept on the request, not in the audit trail."
+        ),
+    )
+    due: date = Field(
+        ...,
+        description=(
+            "The new date the answer is due: after the current one, and at most "
+            "three calendar months after the request was received."
+        ),
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_says_something(cls, value: str) -> str:
+        return _trimmed_reason(value)
 
 
 class ErasureResponse(BaseModel):
@@ -226,14 +257,25 @@ class DataSubjectRequestSummary(BaseModel):
     created_at: datetime | None
     completed_at: datetime | None
     # A deferred erasure only: the date an answer to the person is due, one
-    # calendar month after it was received (decisions §866,
-    # ``erasure_deferral_notices.answer_due``). None on every other row.
+    # calendar month after it was received, or the date an admin extended it
+    # to (decisions §866, §867, ``erasure_deferral_notices.answer_term``).
+    # None on every other row.
     answer_due: date | None = None
+    # A deferred erasure only: one month after receipt, the day by which the
+    # person must have been told of an extension.
+    extension_tell_by: date | None = None
+    # The latest date an extension recorded now may set; None when none can be.
+    extendable_until: date | None = None
+    # The extension in force, if one was recorded (kept once answered).
+    extended_due: date | None = None
+    extended_at: datetime | None = None
+    extension_reason: str | None = None
 
     @classmethod
-    def from_row(cls, row) -> DataSubjectRequestSummary:
-        from app.services.erasure_deferral_notices import answer_due
+    def from_row(cls, row, *, account_erased: bool = False) -> DataSubjectRequestSummary:
+        from app.services.erasure_deferral_notices import answer_term
 
+        term = answer_term(row)
         return cls(
             id=str(row.id),
             request_type=row.request_type,
@@ -246,13 +288,16 @@ class DataSubjectRequestSummary(BaseModel):
             note=row.note,
             created_at=row.created_at,
             completed_at=row.completed_at,
-            answer_due=(
-                answer_due(row.created_at)
-                if row.status == "deferred"
-                and row.request_type == "erasure"
-                and row.created_at is not None
+            answer_due=term.due if term else None,
+            extension_tell_by=term.tell_by if term else None,
+            extendable_until=(
+                term.extendable_until(datetime.now(UTC).date())
+                if term and not account_erased
                 else None
             ),
+            extended_due=row.extended_due,
+            extended_at=row.extended_at,
+            extension_reason=row.extension_reason,
         )
 
 

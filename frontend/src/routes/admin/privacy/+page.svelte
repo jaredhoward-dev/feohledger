@@ -9,6 +9,7 @@
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import StepUpPrompt from '#lib/components/ui/StepUpPrompt.svelte';
+	import ErasureExtensionModal from '#lib/components/admin/ErasureExtensionModal.svelte';
 	import OverrideReasonModal from '#lib/components/admin/OverrideReasonModal.svelte';
 	import LinkedMessage from '#lib/components/ui/LinkedMessage.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
@@ -16,6 +17,7 @@
 		submitDsar,
 		submitErasure,
 		overrideDeferredErasure,
+		extendDeferredErasure,
 		listPrivacyRequests,
 		downloadDsarBundle
 	} from '#lib/api/privacy.ts';
@@ -35,6 +37,7 @@
 		DEFERRED_NEXT_KEYS,
 		deferredHolds,
 		openDeferrals,
+		extensionWindow,
 		dsarCountLines,
 		subjectTypeLabelKey,
 		type SubjectType
@@ -338,6 +341,50 @@
 		}
 	}
 
+	// ── Extend the time to answer (decisions §867) ───────────────
+	// Per request, not per person: the workspace's own erasure and the
+	// person's are two requests with a due date each. The server says whether
+	// one can still be extended (`extendable_until`).
+	let extending = $state<DataSubjectRequestSummary | null>(null);
+	let extensionReason = $state('');
+	let extensionDue = $state('');
+	let extensionSubmitting = $state(false);
+
+	function openExtension(r: DataSubjectRequestSummary) {
+		extending = r;
+		extensionReason = '';
+		extensionDue = '';
+	}
+
+	async function handleExtend() {
+		const r = extending;
+		if (!r) return;
+		extensionSubmitting = true;
+		try {
+			const saved = await extendDeferredErasure(r.id, {
+				reason: extensionReason.trim(),
+				due: extensionDue
+			});
+			extending = null;
+			toast(
+				m('admin.privacy.toast.extended', { date: formatDate(saved.extension_tell_by) }),
+				'success'
+			);
+			await loadRequests();
+		} catch (e) {
+			toast(privacyError(e, m('admin.privacy.error.extend')), 'error');
+			const code = refusalCode(e);
+			if (code?.startsWith('erasure_extension_')) {
+				// The request moved on (answered, extended by someone else, or
+				// the month ended): show it as it is now.
+				extending = null;
+				await loadRequests();
+			}
+		} finally {
+			extensionSubmitting = false;
+		}
+	}
+
 	/** Ask again: the same confirm-then-act erasure, addressed by account id. */
 	let formBeforeRetry: { subjectType: SubjectType; identifier: string } | null = null;
 
@@ -499,16 +546,39 @@
 								<Badge tone="muted">{m('admin.privacy.status.superseded')}</Badge>
 							{:else if r.status === 'deferred'}
 								<Badge tone="warning">{m('admin.privacy.status.deferred')}</Badge>
+								{#if r.answer_due}
+									<!-- On every waiting request, the older ones included: each
+									     has a due date of its own. -->
+									<div class="deferred" data-testid="erasure-answer">
+										<p data-testid="erasure-deferred-due">
+											{r.extended_at
+												? m('admin.privacy.deferred.answerDueExtended', {
+														date: formatDate(r.answer_due),
+														when: formatDate(r.extended_at)
+													})
+												: m('admin.privacy.deferred.answerDue', { date: formatDate(r.answer_due) })}
+										</p>
+										{#if r.extension_reason}
+											<p>{m('admin.privacy.deferred.extensionReason', { reason: r.extension_reason })}</p>
+										{/if}
+										{#if extensionWindow(r)}
+											<RowAction
+												ariaLabel={m('common.rowActionAria', {
+													action: m('admin.privacy.extension.action'),
+													name: r.subject_id ?? ''
+												})}
+												onclick={() => openExtension(r)}
+											>
+												{m('admin.privacy.extension.action')}
+											</RowAction>
+										{/if}
+									</div>
+								{/if}
 								{#if openDeferred.has(r.id)}
 									{@const lines = deferredLines(r)}
 									<div class="deferred" data-testid="erasure-deferred">
 										<!-- A row with no counts this build can state (an older
 										     record, a kind it predates) gets the retry alone. -->
-										{#if r.answer_due}
-											<p data-testid="erasure-deferred-due">
-												{m('admin.privacy.deferred.answerDue', { date: formatDate(r.answer_due) })}
-											</p>
-										{/if}
 										{#if lines.length > 0}
 											<p>{m('admin.privacy.deferred.lead')}</p>
 											<ul>
@@ -660,6 +730,18 @@
 		stepUpOpen = false;
 		stepUpError = null;
 	}}
+/>
+
+<!-- Extend the time to answer a deferred erasure (decisions §867) -->
+<ErasureExtensionModal
+	open={extending !== null}
+	window={extending ? extensionWindow(extending) : null}
+	subjectName={extending?.subject_id ?? ''}
+	busy={extensionSubmitting}
+	bind:reason={extensionReason}
+	bind:due={extensionDue}
+	onconfirm={handleExtend}
+	onclose={() => (extending = null)}
 />
 
 <!-- Override a deferred erasure (decisions §859) -->

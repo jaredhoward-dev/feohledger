@@ -47766,3 +47766,221 @@ Docs: `backend/docs/erp-integration.md` (§ Business Central pages both listings
 **Where it is pinned.** `backend/tests/test_erasure_deferral_notices.py`: the due-date rule (mid-month, 31 January in a common and a leap year, 31 March, 31 December, a late-evening timestamp read on its UTC date); the person's own deferral notifies exactly the workspace's admins, once, naming the request and the due date and not the person, and a repeat notifies nobody; a request made again with more records holding it keeps one row, its id and `created_at`, updates `held_by`, writes an `updated` audit row and notifies nobody again, and the history's `answer_due` is still the first one; an admin deleting their own account is not among the recipients, the other admins are; the history returns `answer_due` on the deferred row only; a deferral in two workspaces notifies each workspace's admins on its own database; a failing recipient lookup leaves the 409 and the deferral as they were. `backend/tests/test_notification_templates.py`: the plural and long-date forms in English, German and Japanese, and no raw ISO date in any of the six. `frontend/src/lib/utils/notificationHref.test.ts`: the notice opens `/admin/privacy`.
 
 Docs: `backend/docs/privacy.md` § Deferred while open records still name the person and § `GET /api/privacy/requests`; `backend/docs/notifications.md` § Event → recipient matrix and § Preferences.
+
+## 867. A person whose own erasure waits is told when each workspace's answer is due, and an admin can record an extension of it, within the first month (closes the §754 follow-up (c))
+
+**Problem.** §866 tells a workspace's admins when an answer to a person's own deferred erasure is due. The person was told only what is open, and that their request "has been recorded", which the card said even when another blocker meant nothing was recorded. They were not told the date, whom to ask for the formal notice, or that they may complain to a supervisory authority (GDPR Art. 12(4)). A workspace that takes the two further months Art. 12(3) allows had nowhere to record it, so every date shown was then wrong.
+
+**Decision.**
+
+1. **What the person is told.** The `409 account_erasure_blocked` of `POST /api/auth/account/erasure` carries `params.deferrals`, one per workspace whose open records hold the account: `{name, slug, recorded, answer_due, extended, extension_reason}`. `api/account_privacy._record_deferrals` builds it after each deferral has committed, reading back the person's own standing request (`erasure_deferral_notices.standing_own_deferral`, the earliest, the row §866 keeps). So the date runs from the first receipt, never from today. The card states each date, that the workspace is the controller to ask for the formal notice, and the right to complain. It is product wording, not legal advice.
+2. **When recording fails.** That workspace is `recorded: false` with no date, the card says the request could not be recorded there, and the other workspaces are still asked (before, one failure was a 500 and stopped the rest). A request that stands but could not be read back is `recorded: true` with no date. The client works out no date either. "Your request has been recorded" is gone from the general sentence; it is said per workspace.
+3. **The extension.** `POST /api/privacy/requests/{request_id}/extension` `{reason, due}`, on a standing `deferred` erasure only (`409 erasure_extension_not_deferred`). `due` is after the date in force and at most three calendar months after receipt, by the month-end rule of `answer_due` counted from receipt itself, not from the clamped first month (31 January → 30 April) (`422 erasure_extension_date_out_of_range`). The reason is 10 to 500 characters, judged trimmed, as §859's. The row is locked `FOR UPDATE` through the helper the override now shares, and the clock is read after the lock. It may be extended again, only later.
+4. **Only within the first month** (`409 erasure_extension_too_late`, `params.tell_by`). Art. 12(3) says the controller informs the person of an extension within one month of receipt, together with the reasons for the delay. Recorded later, it would make every surface show a date the workspace may not be able to rely on. The last day counts, on the UTC date, as receipt is read. After it the date in force stands, and what is left is to answer: settle the records, or override (§859).
+5. **Admin only, no second factor.** The role is the erasure's and the override's. The override asks for a second factor because it erases for good. This erases and discloses nothing, is bounded by the ceiling, is visible to the person, and is on the trail; `POST /api/privacy/erasure` itself asks for none. `require_sensitive_step_up` also refuses an admin with no factor enrolled, which could cost a workspace the month.
+6. **The reason is shown to the person and kept off the trail.** Art. 12(3) owes them the reasons, so their card shows it, and the form says they can see it. Text written for a person tends to address them, so the append-only `privacy.erasure.extended` row carries the previous date, the new date, the day to tell them by and the subject's id, and says nothing of the reason. No notification carries it. It lives on the request (`extension_reason`, with `extended_due`, `extended_at`, `extended_by`; tenant migration `0188_dsr_extension`). A further extension replaces it; the trail keeps every date. It is cleared when the erasure closes the request (`privacy_erasure._close_deferred`); the dates stay.
+7. **Recording is not telling.** The product sends the person nothing. The form says so, names the day they must be told by, and the confirmation repeats it.
+8. **One reader of the date.** `erasure_deferral_notices.answer_term(row)` gives the date in force, the tell-by day and the ceiling. The history, the Privacy page, the admins' notice and the card all read it. The server also says how far a request can still be extended (`extendable_until`), so the page never decides by its own clock.
+9. **The page shows the date on every waiting request**, not only the newest per person. A workspace's own erasure and the person's are two requests with a receipt each, and the newest row hid the earlier date.
+10. **A deferral whose account is already erased** (the person deleted it from another workspace and the best-effort close here failed). The §859 override answered `erasure_override_blocked` for work once waiting on them, or recorded an override of nothing. It now skips the refusals and completes as a plain erasure: the deferral is closed, with no `privacy.erasure.override` row, no `override_of`, and the reason not kept as a note. The second factor is still asked for. The same holds when the account is erased between the route's read and the account lock (`users.erased_at` is then not this erasure's own time). An extension is refused as `erasure_extension_not_deferred`, and the history does not offer one.
+
+**Rejected.**
+- *Allowing a late extension with a warning, or with a typed "told on" date.* The first shows a date the workspace may not rely on; the second records a claim nobody can check. Refusing keeps the date shown the earlier one.
+- *A second factor for symmetry with the override* (item 5).
+- *The reason on the audit row, as §859 does.* §859's reason is an internal account of a decision; this one is written for the person.
+- *Computing the date in the browser, or from today when recording failed.* It would invent a receipt.
+- *Emailing the person now.* It needs a template in six locales and a rule for a deactivated person with no session here; it is a follow-up.
+
+**Where it is pinned.** `backend/tests/test_erasure_extension.py`: the ceiling at month ends; the last day of the first month; the person's date from a receipt moved 20 days back; no date when recording or the read-back fails, and one workspace's failure not silencing the other; nothing claimed while another blocker stands; an extension read the same by the response, the history and the card, with an audit row of dates only and no notice carrying the reason; a second extension only later; dates outside the window; both late cases; reason and role refusals; another workspace's and an answered request; two at once; and the workspace's own deferral never dating the person's card. `backend/tests/test_erasure_override.py`: an override for an erased account, with an assigned invoice, a live run or an open invoice, and one erased mid-request. `backend/tests/test_migration_0188_dsr_extension.py`. `frontend/src/lib/utils/accountPrivacy.test.ts`, `frontend/src/lib/types/privacy.test.ts`, `frontend/src/lib/api/codedRefusals.test.ts`. `frontend/tests-e2e/admin/privacy.spec.ts` and `frontend/tests-e2e/auth/account-privacy.spec.ts`.
+
+Docs: `backend/docs/privacy.md` § Deferred while open records still name the person and § `GET /api/privacy/requests`; `backend/docs/api-surface.md`; `backend/docs/api-reference.md`; `backend/docs/database.md`.
+
+**Not verified.** The Playwright cases were written, not run. Art. 12(3)-(4) and 77(1) were read on gdpr-info.eu, a reproduction, through a fetch agent that returned short excerpts and paraphrase; EUR-Lex returned an empty page. No counsel has read the wording.
+
+## 868. Approvals waiting on someone who leaves or is erased go to the workspace's owner, all or nothing (narrows the §859 / §864 follow-up (c); follows §754)
+
+**Problem.** §754 holds a leave and an erasure while open records rest on the
+person's account id. Two of its kinds are not the person's doing: an invoice
+assigned to them or a named approver seat on one (`open_approvals`), and an
+active workflow that names them (`workflow_approver`). They cannot clear
+either, and an override may not pass them (§859), so an admin who assigned an
+invoice and forgot it kept the person in the workspace.
+
+**Decision.**
+1. **What.** When those kinds are all that holds, `POST
+   /api/auth/memberships/leave`, the person's own account deletion and the
+   workspace's erasure move every such record to the workspace's owner and
+   proceed (`services/approval_handover`). With any other kind present the
+   answer is the refusal it was, and nothing moves.
+2. **Every place the id lives.** `invoices.assigned_to_id` (and the name
+   beside it); `workflow_instances.steps_config_snapshot`; the chain in
+   `state_data.approval_levels` (approvers and escalation targets, never the
+   recorded `approvals` and `escalations`); active
+   `workflow_definitions.steps_config` (its steps kept as a version first).
+   The mover asks the §754 scan what to move and, in the same transaction,
+   asks it again afterwards: unless it finds nothing at all, the move is
+   undone and refused.
+3. **The frozen snapshot is rewritten, for the id only.** It is frozen so that
+   editing a workflow never changes the rules of an invoice in flight.
+   Replacing the person changes no rule: levels, amounts, counts and
+   segregation stand. Nothing else redirects a seat. A delegation belongs to
+   the membership that is ending, and the approve door, the queue, the
+   escalation sweep and a re-routed chain all read the id there.
+4. **The owner must be able to take each one**, or all of it is refused: an
+   active member who holds `invoice.approve`; not named by
+   `review.segregated_from_approving` (uploader and implicated actors, receipt
+   and inspection recorders, whoever signed a level of the running chain), the
+   rule every assigning door reads, `require_segregation: false` included; not
+   already named anywhere on that approval or workflow; and for a seat, not
+   refused by the maximum-amount or CFO gate on that invoice. A workflow with
+   a CFO limit does not pass from a CFO to an owner who is not one. No owner:
+   refused.
+5. **Never fewer people.** One id replaces another, seat for seat. The owner
+   already on the approval is refused even where the level would still need
+   two people, because one person would hold two of its seats.
+6. **An open approval step goes with its assignment, and only with it.**
+   `review.assign_reviewer` writes one assignment twice, on the invoice and on
+   its open step, so an assigned invoice under review nearly always shows
+   both `open_approvals` and `open_approval_steps`; refusing on the second
+   would have left the first unmovable. A step whose invoice is not assigned
+   to the person, or that remembers them as `original_assigned_to` (routed on
+   to their delegate), still refuses.
+7. **Atomicity.** The records are locked invoice then instance, invoices by
+   id, the order the approval doors use, and changed inside a savepoint of the
+   caller's tenant transaction. A leave commits them with its own
+   `user.left_workspace` row, then the control plane; an erasure commits them
+   with its tenant part. An approval that got there first has made the person
+   an approver, which the second scan reports as `open_invoices`: refused. One
+   that waited finds the seat is the owner's (403
+   `approval_not_named_approver`).
+8. **Several workspaces.** An account deletion is held by every workspace with
+   a membership row, so it proceeds only when each can hand over; all are
+   prepared before any is committed, and otherwise every one is listed and
+   deferred as before. The others commit just before the erasure's first
+   irreversible step, so their invoices are not locked through object-storage
+   deletes. If a commit or the erasure then fails, what moved stays with an
+   owner who can act on it, nothing of the person is erased, and asking again
+   finds only what is left.
+9. **Record and notice.** `invoice.approval_handed_over` per invoice
+   (`from_user_id`, `to_user_id`, `reason`, `assignment`, `approver_seat`) and
+   `workflow.approver_handed_over` per workflow; the actor is whoever asked.
+   The owner gets the existing `invoice_assigned` notification for each
+   invoice that awaits them now; a later level is announced at its turn.
+
+**Rejected.**
+- *A redirect beside the snapshot (`{old: new}` in `state_data`).* Every
+  reader of a seat would have to apply it, and the first that did not would
+  strand the invoice.
+- *Handing over what the owner can take and refusing for the rest.* The
+  person would still be held, with their approvals gone.
+- *Dropping a seat the owner already holds.* It turns a two-person approval
+  into one.
+- *The money gates for a plain assignment.* Assigning does not restrict who
+  approves, and §680 leaves them out for figures that can still change.
+- *The admin's delete.* An admin can reassign, and is told what to.
+
+**Where it is pinned.** `backend/tests/test_approval_handover.py`: a leave end
+to end with each kind of record, both audit actions, the notifications, the
+workflow version and the owner then approving; mixed kinds, a step with no
+assignment, an owner who entered, shaped, received or inspected for the invoice, one
+beside or above the person on the chain or already signed, one already on the
+workflow, no owner, a clerk owner and a non-CFO owner, each refused with every
+row unchanged; a leave whose trail row cannot be written; an approval landing
+before and after the handover's lock; the workspace's erasure of a sole and a
+shared member; an account two workspaces hold, refused while one has no owner;
+an erasure that fails after the other workspace committed, run again.
+
+Docs: `backend/docs/privacy.md` § Deferred while open records still name the
+person, `docs/user-management.md`, `backend/docs/workflow-snapshots.md`,
+`backend/docs/workflow-design.md`, `backend/docs/services-map.md`,
+`backend/docs/api-surface.md`, `backend/docs/api-reference.md`.
+
+**Not verified.** No browser run: the two changed dialog
+sentences are pinned by the locale parity tests only. The five translations
+have had no native reader. With `FEOH_AUDIT_MODE=lambda` an audit row is
+queued when written, before the commit, as every audit row on these paths
+already is.
+
+## 869. A deferral that a finished account deletion could not close in another workspace is closed later by a sweep that reads the state, dated when the erasure happened (#614; completes §765, narrows the §864 follow-up (c))
+
+**Problem.** When a person deletes their own account, `erase_my_account` closes the deferred erasure they left in each other workspace that had ended them, after its commits and best effort (§765): the account is already erased, so a tenant database that is down must not fail the answer. A close that failed (database down, pool timeout), or a process that died between the commit and the loop, left the row `deferred` there with nothing retrying it. That workspace's admins saw a due date (§866) for a request that had been carried out, and an override (§859) offered on an erased person.
+
+**Decision.**
+
+1. **A sweep derived from state.** `services/erasure_deferral_sweep`, sweep `erasure-deferral-close`: per workspace, the `deferred` erasures of a `user` that the person asked for themselves, whose account has `users.erased_at` set, become `superseded`. No queue and no migration, so a failed write, a crash before the loop and a row stranded before this change are one case. The first attempt in the route stays, so the usual close is still immediate.
+2. **`users.erased_at` is the only evidence of an erasure.** It is written by `erase_user`'s account branch and nothing else (§829; the 0185 backfill dated older ones from `updated_at`). A workspace erasing one membership, a deactivation, a removal and a leave leave it NULL, so none of those closes anything. An account row deleted outright has no `erased_at` either and is left alone.
+3. **`completed_at` is `erased_at`**, the same instant the first attempt writes and the person was given, never the sweep's clock.
+4. **From another workspace, only the person's own request is closed** (`requested_by = subject_id`, `privacy_erasure.settle_own_deferred_erasures`), by the first attempt as well as the sweep. §765 says the deletion closes "the deferral it left"; the code closed every deferral of the person there, including one that workspace's own admin had asked for. That request is for that workspace's records, which an erasure run elsewhere does not touch (§733), so "Carried out later" was false and hid work still owed. It now stays open, and the admin's "Try again" carries it out for an erased account too. Within the workspace the erasure ran in, every deferral still closes (§765, unchanged).
+5. **An audit row per close.** §765 gives a closed request no row because the erasure's row, in the same transaction and trail, is the event. The sweep has no such row beside it: `auth.account.erased` is itself best effort, and is lost in the same outage. So each request it closes gets `privacy.erasure.deferral_closed` on that request, in the same transaction, with no actor and with the subject's id and the erasure's date. Labelled in the six audit locales. The first attempt still writes none.
+6. **Two processes, and a broken workspace.** The close is a conditional UPDATE returning the ids it changed; the second process matches nothing and audits nothing. Each workspace runs on one connection of its own, disposed with it, and holds no transaction across the control-plane read. One that fails is counted in `failures` (so `GET /api/health/sweeps` shows it) and retried next tick; the others proceed. A closed workspace has no organization row and is not visited.
+7. **On by default, hourly** (`FEOH_ERASURE_DEFERRAL_SWEEP_ENABLED`, `FEOH_ERASURE_DEFERRAL_SWEEP_INTERVAL_SECONDS`, 3600, floor 60), like the audit outbox drain and the extraction reaper: it touches only our own databases, and off, the row would never close. The answer is due in a month, so an hour is soon enough for a pass that opens every tenant database.
+
+**Rejected.**
+- *A control-plane outbox row written with the erasure* (the `audit_outbox` shape). It needs a table, and heals neither rows already stranded nor a queue row that was itself not written.
+- *A leg of the retention sweep.* That sweep is off by default and its switch means records policy.
+- *Retrying in the request or as a detached task.* It dies with the process, and an outage outlasts it.
+- *Failing the person's answer.* The account is gone; there is nothing for them to retry with.
+
+**Where it is pinned.** `backend/tests/test_erasure_deferral_sweep.py`: a failing close leaves the 200 and the row unchanged, then the sweep closes it at the `completed_at` the person was given, with one PII-free audit row, and a second run does nothing; a switched-off person and an unknown id stay `deferred`; a workspace's own request survives both closes and is carried out by the admin's retry; an unreachable workspace is counted, does not stop the other, and lands on the next tick; two passes that both read the row as waiting close and audit once; registered and on by default.
+
+Docs: `backend/docs/privacy.md` § Deferred while open records still name the person; `backend/docs/background-sweeps.md` (its count of sweeps corrected from 21 to 27, also in `backend/CLAUDE.md`); `backend/docs/services-map.md`; `docs/environment.md`.
+
+**Not verified.** Not run against a deployed database. A person who asked for their own erasure through the workspace's admin route is indistinguishable by columns from one who used the account route, and is closed the same way.
+
+## 870. Past 10,000 rows, Sage Intacct pages its chart and vendor syncs by record key, and proves each page follows on (narrows the §615 follow-up (c))
+
+**Problem.** Sage Intacct served its whole bounded listing as one page, so a chart or vendor master past `SYNC_LISTING_MAX_ROWS` (10,000) raised `ErpListingIncomplete` `truncated` and the sync answered 502 every time. The bounded walk pages by `start`, so removing the bound alone would not do: a row deleted between two requests shifts the next page and skips a live row, which the syncs read as absent (§284, §287).
+
+**Decision.**
+
+- **Within the bound, nothing changes.** `SageIntacctAdapter` overrides `list_vendor_page` and `list_gl_account_page`. When the first page reports more rows and its `totalCount` is within `SYNC_LISTING_MAX_ROWS`, the one-shot listing is served as one final page, as before. How Intacct compares keys is unconfirmed (below), so only a collection past the bound, which could never sync, depends on it. The cost is one extra query on a listing of 1,001 to 10,000 rows.
+- **Past the bound, the walk is by record key.** Each call reads up to 1,000 rows ordered by `key`; each later page adds `{"$gt": {"key": "<last key read>"}}`, always at `start: 1`. The source is Sage's OpenAPI page for `POST /services/core/query` (https://developer.sage.com/intacct/apis/intacct/1/intacct-openapi/groups/common-resources/tags/common_resources_query/paths/post-services-query.md, checked 2026-12-22): `size` is "4000 maximum"; `$gt` takes a string or a number; `ia::meta` carries the integers `totalCount`, `start`, `pageSize` and the nullable `next` / `previous`. It says nothing about consistency between pages.
+- **A walk by key proves that Intacct compared keys as numbers.** A `key` is a digit string, and Sage does not say whether `$gt` and `orderBy` compare it as a number or as text ("100" sorts before "99" as text). If the two disagreed, a page would silently leave live rows out. So the cursor is `<last key>:<rows unread>`, and a later page must hold keys that rise as numbers past the cursor, with a `totalCount` no lower than the rows left unread. A left-out row either lowers the count or is offset by a row already read, whose key is not past the cursor.
+- **What a change mid-walk does.** Deleting a row already read changes nothing. A row created mid-walk has a higher key and is read. Deleting a row not yet read lowers the count, which cannot be told apart from a left-out row, so that walk is `fetch_failed` and a re-run reads it.
+- **A page that cannot carry the walk on is `fetch_failed`, never an empty last page:** a cursor the adapter never issued (refused before any request), a non-200, a transport or token failure, a body that does not parse, no `ia::result` list, no whole-number `totalCount`, a row with no key, or a `next` that disagrees with the count.
+- **A collection that fits on one page is not held to key order.** Nothing depends on it there, and an account with no key still reaches the sync, which reports it `missing_erp_id`. The one-shot listings and the PO listing keep their 100-row `start` walk and their bound.
+- **fake-erp enforces the limits.** A `size` outside 1-4000 or a `start` below 1 is a 400, comparison filters work, an operator it does not model is a 400 rather than ignored, and a page holds at most two rows (`INTACCT_SERVER_MAX_PAGE_SIZE`). It compares `key` as a number, which is the assumption above.
+
+**Rejected.**
+- The key walk for every listing over one page: if `key` compares as text, a company of 1,000 to 10,000 rows that syncs today would stop syncing. The fallback keeps the one-shot walk's own weakness there, a row skipped when another is deleted mid-walk, until the comparison is confirmed.
+- `start` paging without the bound: the skipped row on a mid-walk delete.
+- Trusting `$gt` on `key` without the count: a comparison we could not confirm would drop links silently.
+- A second count query to tell a deleted unread row from a left-out one: an extra path for a rare case a re-run already settles.
+- 4,000 rows a page: fewer calls, but a longer request each; 1,000 matches §860 and §865.
+
+**Where it is pinned.** `backend/tests/test_erp_intacct_paging.py`: within the bound the one-shot listing is the only page, for both collections, and keys ordered as text still sync whole; past it, text-ordered keys are refused; both walks by key equal the one-shot listings over several pages; keys of different lengths; 10,001 vendors walked where the one-shot listing is `truncated`; a deletion of a read row, of an unread row, and a creation, each between pages; every mix of text and number comparison in the filter and the order, where the walk is whole or refused and never short; each unusable page; a cursor never issued makes no request; the fake's limits.
+
+Docs: `backend/docs/erp-integration.md` (§ Sage Intacct direct adapter) and `tools/fake-erp/README.md`.
+
+**Not verified:** nothing here has run against a real Intacct company. In particular, that `key` compares and sorts as a number is assumed. If it does not, a listing over 10,000 rows still fails, as `fetch_failed` instead of `truncated`, and no link is lost. Sage's guide pages refuse automated reads, so only the OpenAPI page was read.
+
+## 871. Merge.dev pages its chart and vendor syncs by its own `next` cursor, and a page without `results` is a failed read (narrows the §615 follow-up (c))
+
+**Problem.** `merge_dev._list_complete` read every page of `/accounts` or `/contacts` at 100 rows and served them as one final page. It stopped at `SYNC_LISTING_MAX_ROWS` (10,000), so a company past that answered 502 on every sync. Separately, it read `body.get("results") or []`: a 200 whose body had no `results` ended the listing as an empty (or shortened) collection, which the syncs read as every link gone (§284). A row that was not an object was dropped silently, so it too read as absent. The PO listing and the read-back sweep's change feed (§567) use the same reader; there a missing `results` read as "no POs", or as "nothing changed" with the sweep's cursor moved past the window.
+
+**Decision.**
+
+- **`MergeDevAdapter` overrides `list_vendor_page` and `list_gl_account_page`.** Each call reads one page of 100, Merge's maximum. The cursor is Merge's opaque `next`; a null (or absent) `next` ends the walk. `SYNC_STREAM_MAX_PAGES` (1,000) makes the new bound 100,000 records. From Merge's documentation, read 2026-12-22 and cited beside the constant:
+  - `page_size` is at most 100, 30 when left out; `cursor` comes from the previous response's `next`; a null `next` means no more pages; every other parameter must stay the same across the walk (https://docs.merge.dev/basics/pagination/, https://docs.merge.dev/openapi/accounting.json);
+  - 100 requests a minute per linked account on Launch, 400 on Professional, 600 on Enterprise (https://docs.merge.dev/basics/rate-limits/);
+  - records deleted in the ERP are left out unless `include_deleted_data=true` (https://help.merge.dev/en/articles/5392795-deleted-data-detection). The chart and vendor listings still do not ask for them, as before.
+- **The cursor is only ever a query parameter** on the configured regional base, never a URL to follow. It must be a non-blank, printable string of at most 2,048 characters (our bound; Merge documents none), checked when read and again when handed back.
+- **One page reader (`_read_page`) serves the streamed and the one-shot listings.** It raises `ErpListingIncomplete` `fetch_failed`, never an empty last page, for a non-200, a network error, an unparseable body, no `results` list, a row that is not an object, an unusable `next`, a `next` equal to the cursor just sent, or an empty page with a `next`. This covers the chart, vendor and PO listings and the invoice and payment change feed. For the sweep, `fetch_failed` is a failed tenant pass that keeps its cursor. Numbers now parse as `Decimal` there, so a PO total no longer passes through a float.
+- **A page of customers only (§399) has no vendor and still carries the walk on.** "Empty" is judged on Merge's records, before the customer filter.
+- **The sync names a parent that sits on another page.** Merge gives a parent's id, not its code, and a page can resolve only a parent it holds. A new account whose parent was on another page would have been stored with no parent. `sync_chart_from_erp` now fills a missing `parent_code` from the whole pull (`gl_account_sync.with_parent_codes`), so a streamed chart stores what a one-shot one does. A code the adapter gave is kept, and `reports_parent` stays False.
+- **fake-erp's Merge collections page two rows at a time behind an opaque cursor** (`MERGE_LIST_PAGE_ROWS`), and refuse one they never issued with a 400.
+
+**Rejected.**
+- Reading each missing parent by id, as QuickBooks does (§614): Merge has no "ids in" filter, so it is one request per parent against a 100-a-minute limit.
+- Remembering earlier pages' codes on the adapter: hidden state, and it would mean editing rows already handed over.
+- Waiting out a 429: Merge's pages do not mention `Retry-After` for this API, and the wait would hold the request open.
+
+**Where it is pinned.** `backend/tests/test_erp_merge_paging.py`:
+- against fake-erp in process: both walks equal the one-shot listings with only the cursor changing; a customers-only page mid-walk; 10,001 accounts walked whole where the one-shot listing is `truncated`; a parent on a later page, down to the stored rows in two tenants;
+- against a mocked client: twenty unusable second pages, for both page methods and both one-shot listings; the PO listing and change feed without `results`; a cursor cycle; an unusable cursor or region sending nothing; a URL-shaped cursor staying a parameter.
+
+Two existing past-the-bound tests (`test_erp_gl_sync.py`, `test_merge_dev_adapter.py`) repeated one cursor for ever, which is now a failed read; they issue a new cursor a page.
+
+Docs: `backend/docs/erp-integration.md` (§ Merge.dev → Listings, § Parents, Merge.dev suppliers) and `tools/fake-erp/README.md`.
+
+**Not verified:** nothing has run against a Merge linked account. Merge does not document the row order, how long a cursor stays valid, what a refused cursor answers, or whether a 429 carries `Retry-After`. A walk past 100 pages can pass Launch's 100 requests a minute; it then fails `fetch_failed` with the pages already applied kept, and the next run starts from the first page.

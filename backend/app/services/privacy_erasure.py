@@ -809,7 +809,9 @@ async def _close_deferred(
     if requested_by is not None:
         stmt = stmt.where(DataSubjectRequest.requested_by == requested_by)
     result = await tenant_db.execute(
-        stmt.values(status=STATUS_SUPERSEDED, completed_at=now)
+        # An extension's reason was written for the person (decisions §867):
+        # once they are erased nothing needs it. The dates stay.
+        stmt.values(status=STATUS_SUPERSEDED, completed_at=now, extension_reason=None)
         .returning(DataSubjectRequest.id)
         .execution_options(synchronize_session=False)
     )

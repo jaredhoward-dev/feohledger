@@ -7,6 +7,7 @@ import { api } from '#lib/api.ts';
 import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 import type {
 	DataSubjectRequestList,
+	DataSubjectRequestSummary,
 	DSARRequest,
 	DSARResponse,
 	ErasureRequest,
@@ -57,6 +58,19 @@ export function overrideDeferredErasure(
 ): Promise<ErasureResponse> {
 	return api.post<ErasureResponse>(
 		`/api/privacy/requests/${encodeURIComponent(requestId)}/override`,
+		body
+	);
+}
+
+/** Record an extension of the time to answer a deferred erasure (decisions
+ *  §867): the new date (`YYYY-MM-DD`) and a reason the person can see. It
+ *  tells the person nothing by itself. */
+export function extendDeferredErasure(
+	requestId: string,
+	body: { reason: string; due: string }
+): Promise<DataSubjectRequestSummary> {
+	return api.post<DataSubjectRequestSummary>(
+		`/api/privacy/requests/${encodeURIComponent(requestId)}/extension`,
 		body
 	);
 }
