@@ -9,7 +9,7 @@ view. The request-tracking responses are strict and PII-free.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -18,6 +18,7 @@ from app.models.data_subject_request import (
     SUBJECT_TYPES,
 )
 from app.schemas.auth import MFAStepUpRequest
+from app.utils.dates import utc_today
 
 # Surfaced for the OpenAPI docs + validation error messages.
 SUBJECT_TYPE_VALUES = list(SUBJECT_TYPES)
@@ -287,7 +288,7 @@ class DataSubjectRequestSummary(BaseModel):
         from app.services.erasure_deferral_notices import answer_term, carried_out_elsewhere
 
         term = answer_term(row)
-        today = datetime.now(UTC).date()
+        today = utc_today()
         done = carried_out_elsewhere(row, account_erased=account_erased)
         refusal = None
         if term:
