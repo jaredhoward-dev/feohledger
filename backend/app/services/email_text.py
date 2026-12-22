@@ -150,11 +150,11 @@ def free_text_for_email(value: object, *, max_length: int) -> str:
     Unlike :func:`name_for_email` it drops no words: the reader is owed the
     text, so an address in it stays readable, only defanged
     (``https[://]pay[.]example``). A caller still escapes it for HTML."""
-    text = _printable(str(value or ""))
+    # Brackets first: removed last, they would join `evil.<com` into a domain.
+    text = _MARKUP.sub("", _printable(str(value or "")))
     text = _LATIN_LOOKALIKE_DOMAIN.sub(r"\1.", text)
     text = _DOMAIN.sub(lambda m: m.group(0).replace(".", "[.]"), text)
     text = text.replace("://", "[://]")
-    text = _MARKUP.sub("", text)
     return _one_bounded_line(text, max_length)
 
 

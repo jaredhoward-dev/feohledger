@@ -137,6 +137,8 @@ def test_free_text_keeps_its_words():
         "Wait: 1.5 weeks. Then done."
     )
     assert free_text_for_email("evil\u3002com", max_length=500) == "evil[.]com"
+    # A bracket inside an address does not hide it from the filter.
+    assert free_text_for_email("evil.<com http:/</x", max_length=500) == "evil[.]com http[://]x"
     assert free_text_for_email("a\u202eb\x00c", max_length=500) == "a b c"
 
 
