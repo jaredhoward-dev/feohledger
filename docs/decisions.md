@@ -47866,6 +47866,8 @@ invoice and forgot it kept the person in the workspace.
    `workflow.approver_handed_over` per workflow; the actor is whoever asked.
    The owner gets the existing `invoice_assigned` notification for each
    invoice that awaits them now; a later level is announced at its turn.
+   An owner's out-of-office is not followed: the seat is the owner's, their
+   delegate can sign it for them (§858), and an assignment restricts nobody.
 
 **Rejected.**
 - *A redirect beside the snapshot (`{old: new}` in `state_data`).* Every
