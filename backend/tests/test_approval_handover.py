@@ -490,6 +490,29 @@ async def _received_by_owner(realdb, uid, owner) -> uuid.UUID:
                 source="manual",
                 recorded_by_user_id=owner,
                 organization_id=org_id,
+                entity_id=po.entity_id,
+            )
+        )
+        po_number = po.po_number
+        await s.commit()
+    return await _invoice(realdb, snapshot=_specific(uid), po_number=po_number)
+
+
+async def _inspected_by_owner(realdb, uid, owner) -> uuid.UUID:
+    from app.models.quality_inspection import QualityInspection
+
+    org_id = realdb.info("a").org_id
+    async with realdb.sessionmaker("a")() as s:
+        po = await _po(s, org_id)
+        s.add(
+            QualityInspection(
+                inspection_number=f"QI-{uuid.uuid4().hex[:8]}",
+                po_id=po.id,
+                result="pass",
+                source="manual",
+                recorded_by_user_id=owner,
+                organization_id=org_id,
+                entity_id=po.entity_id,
             )
         )
         po_number = po.po_number
@@ -527,6 +550,7 @@ async def _after_owner_signed(realdb, uid, owner) -> uuid.UUID:
         _entered_by_owner,
         _shaped_by_owner,
         _received_by_owner,
+        _inspected_by_owner,
         _beside_owner,
         _above_owner,
         _after_owner_signed,
