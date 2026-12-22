@@ -816,8 +816,15 @@ ERASURE_EXTENSION_NOT_DEFERRED_MESSAGE = (
 #: The first month is over: the person had to be told of an extension by
 #: `params.tell_by` (`YYYY-MM-DD`).
 ERASURE_EXTENSION_TOO_LATE = "erasure_extension_too_late"
+#: It was already extended to the latest date there is, `params.latest`.
+ERASURE_EXTENSION_AT_LIMIT = "erasure_extension_at_limit"
 #: The new date is not after `params.after` or is past `params.latest`.
 ERASURE_EXTENSION_DATE_OUT_OF_RANGE = "erasure_extension_date_out_of_range"
+
+
+def erasure_extension_not_deferred_detail() -> dict:
+    """The 409 detail of an extension of a request that is not waiting."""
+    return coded_refusal(ERASURE_EXTENSION_NOT_DEFERRED, ERASURE_EXTENSION_NOT_DEFERRED_MESSAGE)
 
 
 def erasure_extension_too_late_detail(tell_by: date) -> dict:
@@ -827,6 +834,16 @@ def erasure_extension_too_late_detail(tell_by: date) -> dict:
         "The time to answer this request can no longer be extended: the person had to "
         f"be told of an extension within one month of the request, by {tell_by.isoformat()}.",
         tell_by=tell_by.isoformat(),
+    )
+
+
+def erasure_extension_at_limit_detail(latest: date) -> dict:
+    """The 409 detail of a further extension of one already at the ceiling."""
+    return coded_refusal(
+        ERASURE_EXTENSION_AT_LIMIT,
+        "The time to answer this request is already extended to the latest date allowed, "
+        f"{latest.isoformat()}, three months after the request was received.",
+        latest=latest.isoformat(),
     )
 
 

@@ -58,13 +58,11 @@ from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_roles
 from app.api.permissions import PERM_VENDOR_BANK_CHANGE_APPROVE
 from app.api.refusals import (
-    ERASURE_EXTENSION_NOT_DEFERRED,
-    ERASURE_EXTENSION_NOT_DEFERRED_MESSAGE,
     ERASURE_OVERRIDE_NOT_DEFERRED,
     ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE,
     coded_refusal,
     erasure_extension_date_out_of_range_detail,
-    erasure_extension_too_late_detail,
+    erasure_extension_not_deferred_detail,
     erasure_open_records_detail,
     erasure_override_blocked_detail,
 )
@@ -96,7 +94,7 @@ from app.schemas.privacy import (
 from app.services import partner_staff
 from app.services.admin_lockout import LAST_ADMIN_MESSAGE, LastAdminLockout
 from app.services.audit_dispatch import dispatch_audit
-from app.services.erasure_deferral_notices import answer_term
+from app.services.erasure_deferral_notices import answer_term, carried_out_elsewhere
 from app.services.privacy_erasure import (
     OverrideBlocked,
     erase_subject,
@@ -818,30 +816,28 @@ async def extend_deferred_erasure(
     months after receipt (422 ``erasure_extension_date_out_of_range``). Refused
     (409 ``erasure_extension_too_late``) once the first month is over: the
     person has to be told of an extension, and why, within that month, so a
-    later one is not an extension the workspace can rely on. Recording it here
+    later one is not an extension the workspace can rely on. Refused too
+    (409 ``erasure_extension_at_limit``) once it is at the ceiling. Recording it here
     does not tell the person; their profile card shows the date and the reason
     when they ask again, and the workspace tells them itself.
 
     The audit row carries the dates and never the reason, which is written for
     the person and may address them; the reason stays on the request.
     """
-    not_deferred = coded_refusal(
-        ERASURE_EXTENSION_NOT_DEFERRED, ERASURE_EXTENSION_NOT_DEFERRED_MESSAGE
-    )
+    not_deferred = erasure_extension_not_deferred_detail()
     row = await _lock_deferred_erasure(db, org.id, request_id, otherwise=not_deferred)
-    if await _account_erased_at(control_db, row.subject_id) is not None:
-        # Carried out from another workspace, this row not closed yet: there
-        # is no answer left to put off.
+    erased = await _account_erased_at(control_db, row.subject_id) is not None
+    if carried_out_elsewhere(row, account_erased=erased):
+        # The person's own request, carried out from another workspace, this
+        # row not closed yet: there is no answer left to put off. This
+        # workspace's own request still has its records to erase (§869).
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=not_deferred)
     # Read after the lock, so a request that waited past midnight, or behind
     # another extension, is judged on what is true now.
     now = datetime.now(UTC)
     term = answer_term(row)
-    if now.date() > term.tell_by:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=erasure_extension_too_late_detail(term.tell_by),
-        )
+    if refusal := term.extension_refusal(now.date()):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     if not term.due < body.due <= term.ceiling:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -975,8 +971,8 @@ async def list_requests(
         .scalars()
         .all()
     )
-    # An extension of a deferral whose account is gone is refused, so it is
-    # not offered either.
+    # An extension of a person's own request whose account is gone is refused,
+    # so it is not offered either (`carried_out_elsewhere`).
     waiting = {r.subject_id for r in rows if r.status == STATUS_DEFERRED and r.subject_id}
     erased = (
         set(

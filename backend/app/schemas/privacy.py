@@ -264,6 +264,13 @@ class DataSubjectRequestSummary(BaseModel):
     # A deferred erasure only: one month after receipt, the day by which the
     # person must have been told of an extension.
     extension_tell_by: date | None = None
+    # A deferred erasure only: the last day to answer (``answer_due``, on the
+    # UTC date) has passed.
+    answer_overdue: bool = False
+    # Why an extension recorded now would be refused whatever its date, as the
+    # coded refusal ``POST /requests/{id}/extension`` answers with; None when
+    # one can be recorded, and on every row that is not a deferred erasure.
+    extension_refusal: dict | None = None
     # The latest date an extension recorded now may set; None when none can be.
     extendable_until: date | None = None
     # The extension in force, if one was recorded (kept once answered).
@@ -273,9 +280,17 @@ class DataSubjectRequestSummary(BaseModel):
 
     @classmethod
     def from_row(cls, row, *, account_erased: bool = False) -> DataSubjectRequestSummary:
-        from app.services.erasure_deferral_notices import answer_term
+        from app.api.refusals import erasure_extension_not_deferred_detail
+        from app.services.erasure_deferral_notices import answer_term, carried_out_elsewhere
 
         term = answer_term(row)
+        today = datetime.now(UTC).date()
+        done = carried_out_elsewhere(row, account_erased=account_erased)
+        refusal = None
+        if term:
+            refusal = (
+                erasure_extension_not_deferred_detail() if done else term.extension_refusal(today)
+            )
         return cls(
             id=str(row.id),
             request_type=row.request_type,
@@ -290,11 +305,9 @@ class DataSubjectRequestSummary(BaseModel):
             completed_at=row.completed_at,
             answer_due=term.due if term else None,
             extension_tell_by=term.tell_by if term else None,
-            extendable_until=(
-                term.extendable_until(datetime.now(UTC).date())
-                if term and not account_erased
-                else None
-            ),
+            answer_overdue=bool(term and not done and term.overdue(today)),
+            extension_refusal=refusal,
+            extendable_until=term.ceiling if term and refusal is None else None,
             extended_due=row.extended_due,
             extended_at=row.extended_at,
             extension_reason=row.extension_reason,
