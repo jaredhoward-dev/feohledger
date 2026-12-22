@@ -147,6 +147,9 @@ _LATIN_LOOKALIKE_DOMAIN = re.compile(
 )
 
 
+_FULLWIDTH = re.compile(r"[\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]")
+
+
 def free_text_for_email(value: object, *, max_length: int) -> str:
     """A sentence or two someone typed, quoted in mail the platform sends in
     their stead (the reason for an extension, decisions §874): one bounded
@@ -158,6 +161,9 @@ def free_text_for_email(value: object, *, max_length: int) -> str:
     (``https[://]pay[.]example``). A caller still escapes it for HTML."""
     # Brackets first: removed last, they would join `evil.<com` into a domain.
     text = _MARKUP.sub("", _printable(str(value or "")))
+    # Full-width Latin letters and digits read as the plain ones, and a link
+    # made of them can work: folded one by one, so no other character changes.
+    text = _FULLWIDTH.sub(lambda m: unicodedata.normalize("NFKC", m.group(0)), text)
     text = _LATIN_LOOKALIKE_DOMAIN.sub(r"\1.", text)
     text = _DOMAIN_DOT.sub("[.]", text)
     text = text.replace("://", "[://]")
