@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { erasureBlockers, openRecordCounts } from './accountPrivacy.ts';
+import { erasureBlockers, erasureDeferrals, openRecordCounts } from './accountPrivacy.ts';
+import { loadAllMessages } from '#lib/i18n/allMessages.ts';
+import { interpolate } from '#lib/i18n/interpolate.ts';
+import { SUPPORTED_LOCALES } from '#lib/i18n/locale.ts';
 
 const onPlatform = (hostname: string) => hostname.endsWith('.example.com');
 
@@ -96,6 +99,84 @@ describe('erasureBlockers', () => {
 			{ kind: 'open_approvals', name: 'Acme Corp', slug: 'acme', sign_in_url: null, count: 1 },
 			{ kind: 'open_receiving', name: 'Acme Corp', slug: 'acme', sign_in_url: null, count: 1 }
 		]);
+	});
+});
+
+describe('erasureDeferrals', () => {
+	const row = (over: Record<string, unknown>) => ({
+		name: 'Acme Corp',
+		slug: 'acme',
+		recorded: true,
+		answer_due: '2027-01-12',
+		extended: false,
+		extension_reason: null,
+		...over
+	});
+
+	it('reads the due date, an extension with its reason, and what could not be recorded', () => {
+		expect(
+			erasureDeferrals({
+				deferrals: [
+					row({}),
+					row({
+						slug: 'globex',
+						extended: true,
+						answer_due: '2027-03-12',
+						extension_reason: ' A dispute is open. '
+					}),
+					row({ slug: 'initech', recorded: false, answer_due: null })
+				]
+			})
+		).toEqual([
+			{ name: 'Acme Corp', slug: 'acme', state: 'due', answerDue: '2027-01-12' },
+			{
+				name: 'Acme Corp',
+				slug: 'globex',
+				state: 'extended',
+				answerDue: '2027-03-12',
+				reason: 'A dispute is open.'
+			},
+			{ name: 'Acme Corp', slug: 'initech', state: 'failed' }
+		]);
+	});
+
+	it('never states a date the server did not send', () => {
+		for (const answer_due of [null, undefined, '', 'soon', 20270112]) {
+			expect(erasureDeferrals({ deferrals: [row({ answer_due })] })).toEqual([
+				{ name: 'Acme Corp', slug: 'acme', state: 'recorded' }
+			]);
+		}
+		// Not recorded wins over a date beside it.
+		expect(erasureDeferrals({ deferrals: [row({ recorded: false })] })[0].state).toBe('failed');
+	});
+
+	it('is empty when nothing was recorded, and drops what it cannot read', () => {
+		expect(erasureDeferrals({})).toEqual([]);
+		expect(erasureDeferrals({ deferrals: [] })).toEqual([]);
+		expect(
+			erasureDeferrals({ deferrals: [null, 'x', row({ name: ' ' }), row({ recorded: 'yes' })] })
+		).toEqual([]);
+		expect(erasureDeferrals({ deferrals: [row({}), row({})] })).toHaveLength(1);
+	});
+
+	it('is stated in all six locales, and the way out no longer claims a recording', async () => {
+		const params = { name: 'Acme', date: '12/01/2027', reason: 'A dispute is open.' };
+		for (const loc of SUPPORTED_LOCALES) {
+			const dict = await loadAllMessages(loc);
+			const say = (key: string) => interpolate(dict[key], params, loc);
+			for (const state of ['due', 'extended', 'recorded', 'failed']) {
+				const out = say(`workspaces.account.deferral.${state}`);
+				expect(out, `${loc} ${state}`).toContain('Acme');
+				expect(out, `${loc} ${state}`).not.toMatch(/[{}]/);
+			}
+			expect(say('workspaces.account.deferral.due')).toContain(params.date);
+			expect(say('workspaces.account.deferral.extended')).toContain(params.reason);
+			// Whether it was recorded is said per workspace, never in general.
+			expect(dict['workspaces.account.deferral.rights'], loc).toBeTruthy();
+		}
+		const en = await loadAllMessages('en');
+		expect(en['workspaces.account.erase.openRecordsWayOut']).not.toMatch(/recorded/);
+		expect(en['workspaces.account.deferral.rights']).toMatch(/supervisory authority/);
 	});
 });
 

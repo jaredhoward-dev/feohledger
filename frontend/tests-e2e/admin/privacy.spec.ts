@@ -367,6 +367,65 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		await expect(page.getByText('Waiting on open records')).toHaveCount(2);
 	});
 
+	test('extends the time to answer, and says to tell the person (decisions §867)', async ({
+		page
+	}) => {
+		// The server's rules are pytest's (`test_erasure_extension.py`); this pins
+		// what the page offers, sends and shows. One waiting request, stateful.
+		let saved: Record<string, unknown> = {};
+		const base = row({
+			id: 'x1',
+			status: 'deferred',
+			record_counts: { held_by: { open_invoices: 1 } },
+			created_at: '2026-12-12T10:00:00Z',
+			answer_due: '2027-01-12',
+			extension_tell_by: '2027-01-12',
+			extendable_until: '2027-03-12'
+		});
+		await page.route('**/api/privacy/requests', (route) =>
+			route.fulfill({ json: { total: 1, requests: [{ ...base, ...saved }] } })
+		);
+		const posted: unknown[] = [];
+		await page.route('**/api/privacy/requests/x1/extension', (route) => {
+			const body = route.request().postDataJSON() as { reason: string; due: string };
+			posted.push(body);
+			saved = {
+				answer_due: body.due,
+				extended_due: body.due,
+				extended_at: '2026-12-20T10:00:00Z',
+				extension_reason: body.reason,
+				extendable_until: null
+			};
+			return route.fulfill({ json: { ...base, ...saved } });
+		});
+		await page.reload();
+
+		const answer = page.getByTestId('erasure-answer');
+		await expect(answer).toContainText('due by Jan 12, 2027, one month after it was received');
+		await answer.getByRole('button', { name: `Extend for ${SUBJECT}` }).click();
+		const dialog = page.getByRole('dialog', { name: 'Extend the time to answer' });
+		await expect(dialog).toContainText('must be told of the extension, and why, by Jan 12, 2027');
+		const due = dialog.getByLabel('New date for the answer');
+		await expect(due).toHaveAttribute('min', '2027-01-13');
+		await expect(due).toHaveAttribute('max', '2027-03-12');
+		const confirm = dialog.getByRole('button', { name: `Extend for ${SUBJECT}` });
+		await expect(confirm).toBeDisabled();
+		await due.fill('2027-03-12');
+		await expect(confirm).toBeDisabled();
+		await dialog
+			.getByLabel('Reason (the person can see it; name no one)')
+			.fill('The carrier disputes this invoice.');
+		await confirm.click();
+
+		await expect(dialog).toHaveCount(0);
+		expect(posted).toEqual([{ reason: 'The carrier disputes this invoice.', due: '2027-03-12' }]);
+		await expect(page.getByText('Tell the person, with the reason, by Jan 12, 2027.')).toBeVisible();
+		await expect(answer).toContainText('due by Mar 12, 2027');
+		await expect(answer).toContainText('Reason given: “The carrier disputes this invoice.”');
+		// At the limit: nothing more to extend.
+		await expect(answer.getByRole('button')).toHaveCount(0);
+	});
+
 	test('links each listable hold to its list, filtered to the person (decisions §819)', async ({
 		page
 	}) => {

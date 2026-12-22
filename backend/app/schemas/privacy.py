@@ -153,7 +153,7 @@ class ErasureExtensionRequest(BaseModel):
         max_length=500,
         description=(
             "Why more time is needed, written for the person: their profile card "
-            "shows it. Kept on the request, not in the audit trail."
+            "shows it. Names no one. Kept on the request, not in the audit trail."
         ),
     )
     due: date = Field(

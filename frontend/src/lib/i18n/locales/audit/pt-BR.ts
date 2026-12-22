@@ -326,6 +326,7 @@ export const messages = {
 	'audit.action.privacy.dsar_export.unmasked_refused': "Exportação sem máscara recusada",
 	'audit.action.privacy.erasure': "Dados pessoais apagados",
 	'audit.action.privacy.erasure.deferred': "Exclusão de dados pessoais adiada (registros em aberto)",
+	'audit.action.privacy.erasure.extended': "Prazo de resposta de uma solicitação de exclusão prorrogado",
 	'audit.action.privacy.erasure.override': "Exclusão adiada forçada por um administrador",
 	'audit.action.privacy.subprocessor_notice_sent': "Aviso de suboperadores enviado",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Aviso de suboperadores entregue manualmente",

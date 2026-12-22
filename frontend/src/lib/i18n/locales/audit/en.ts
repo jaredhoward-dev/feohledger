@@ -329,6 +329,7 @@ export const enAudit = {
 	'audit.action.privacy.dsar_export.unmasked_refused': "Unmasked export refused",
 	'audit.action.privacy.erasure': "Personal data erased",
 	'audit.action.privacy.erasure.deferred': "Personal data erasure deferred (open records)",
+	'audit.action.privacy.erasure.extended': "Time to answer an erasure request extended",
 	'audit.action.privacy.erasure.override': "Deferred erasure overridden by an admin",
 	'audit.action.privacy.subprocessor_notice_sent': "Sub-processor notice sent",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Sub-processor notice delivered by hand",

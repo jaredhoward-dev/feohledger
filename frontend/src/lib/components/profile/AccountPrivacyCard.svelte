@@ -29,7 +29,13 @@
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { isPlatformWorkspaceHost } from '#lib/tenant.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
-	import { erasureBlockers, type ErasureBlocker } from '#lib/utils/accountPrivacy.ts';
+	import {
+		erasureBlockers,
+		erasureDeferrals,
+		type ErasureBlocker,
+		type ErasureDeferral
+	} from '#lib/utils/accountPrivacy.ts';
+	import { formatDate } from '#lib/utils/time.ts';
 	import { triggerDownload } from '#lib/utils/download.ts';
 
 	let exportOpen = $state(false);
@@ -37,6 +43,9 @@
 	let checking = $state(false);
 	/** What holds the account, from the last check; `null` before one. */
 	let blockers = $state<ErasureBlocker[] | null>(null);
+	/** Each workspace whose open records hold the account: when its answer to
+	 *  this request is due, or that it could not be recorded there (§867). */
+	let deferrals = $state<ErasureDeferral[]>([]);
 	let eraseError = $state<string | null>(null);
 
 	const BLOCKER_KEYS = {
@@ -64,6 +73,17 @@
 		open_intake_requests: 'workspaces.account.blocker.openIntakeRequests'
 	} as const;
 
+	/** The date is the server's, from the first time the person asked, or none
+	 *  is stated. */
+	function deferralLine(d: ErasureDeferral): string {
+		if (d.state === 'failed') return m('workspaces.account.deferral.failed', { name: d.name });
+		if (d.state === 'recorded') return m('workspaces.account.deferral.recorded', { name: d.name });
+		const date = formatDate(d.answerDue);
+		return d.state === 'extended'
+			? m('workspaces.account.deferral.extended', { name: d.name, date, reason: d.reason })
+			: m('workspaces.account.deferral.due', { name: d.name, date });
+	}
+
 	/** Whether any blocker is an open record: those have their own way out. */
 	const heldByRecords = $derived((blockers ?? []).some((b) => b.count !== null));
 
@@ -83,6 +103,7 @@
 	function showBlockers(err: unknown): boolean {
 		if (!(err instanceof ApiError) || err.code !== 'account_erasure_blocked') return false;
 		blockers = erasureBlockers(err.params, isPlatformWorkspaceHost);
+		deferrals = erasureDeferrals(err.params);
 		eraseOpen = false;
 		return true;
 	}
@@ -92,6 +113,7 @@
 		checking = true;
 		eraseError = null;
 		blockers = null;
+		deferrals = [];
 		try {
 			await api.post('/api/auth/account/erasure', { confirm: true });
 			finished();
@@ -162,6 +184,16 @@
 				{#if heldByRecords}
 					<p class="way-out" data-testid="account-erase-way-out">
 						{m('workspaces.account.erase.openRecordsWayOut')}
+					</p>
+				{/if}
+				{#if deferrals.length > 0}
+					<ul data-testid="account-erase-deferrals">
+						{#each deferrals as d (d.slug)}
+							<li>{deferralLine(d)}</li>
+						{/each}
+					</ul>
+					<p class="way-out" data-testid="account-erase-rights">
+						{m('workspaces.account.deferral.rights')}
 					</p>
 				{/if}
 			{/if}
