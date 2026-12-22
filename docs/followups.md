@@ -1477,14 +1477,16 @@ scope (§260) — do not fold them into any of these.
       linked by id, committed per page, and the absence rules run only on a
       whole walk. The adapters that page are QuickBooks Online (both listings),
       Xero (vendors; its chart is unpaged), NetSuite (both listings,
-      SuiteQL by id, 1,000 a page, decisions §860) and Business Central
+      SuiteQL by id, 1,000 a page, decisions §860), Business Central
       (both listings, by `@odata.nextLink` on the configured API origin,
-      1,000 a page, decisions §865). QuickBooks' "(deleted)"
+      1,000 a page, decisions §865), Sage Intacct (both listings past 10,000
+      rows, by record key, 1,000 a page, decisions §870) and Merge.dev (both
+      listings, by Merge's `next` cursor, 100 a page, so 100,000 records,
+      decisions §871). QuickBooks' "(deleted)"
       look-up now ignores case and spacing (§860).
       What remains:
-      (1) SYSPRO, Blackbaud FE NXT, Sage Accounting (ZA), Sage Intacct and
-      Merge.dev still serve their whole bounded listing as
-      one page.
+      (1) SYSPRO, Blackbaud FE NXT and Sage Accounting (ZA) still serve
+      their whole bounded listing as one page.
       (2) A walk resumes only by re-running it in a later request (pages
       already applied are harmless to re-apply), with no persisted cursor or
       seen-id set. A listing too long for one request (`SYNC_STREAM_MAX_PAGES`

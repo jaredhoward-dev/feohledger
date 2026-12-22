@@ -2516,8 +2516,8 @@ reads absence across the whole chart. An id two rows hold, or one listed with
 two codes on the page, waits for the whole run. The browser's
 `erp_listing_incomplete` sentence says what a partial walk updated when
 `params.pages_applied` is set. Still open: adapters other than QuickBooks,
-Xero and NetSuite do not override the page methods, and a walk resumes only by
-re-running it (`docs/followups.md`).
+Xero, NetSuite, Business Central, Sage Intacct and Merge.dev do not override the
+page methods, and a walk resumes only by re-running it (`docs/followups.md`).
 
 **A sync with no realm never touches another company's rows.** `mock`, and an
 OAuth ERP with no consent, have no realm for links (the mock's BILLS do —
