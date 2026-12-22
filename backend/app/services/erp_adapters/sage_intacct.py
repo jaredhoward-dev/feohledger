@@ -663,13 +663,13 @@ class SageIntacctAdapter(ErpAdapter):
             raise incomplete()
         total = _whole_number(meta.get("totalCount"))
         more = meta.get("next") is not None
-        # Past the fallback below, `next` is the position of the first row not on this page, so it has
-        # to agree with the count, and so does a page with no `next`; a page
-        # that says there is more and holds nothing leaves the walk nowhere to go.
         if total is None or total < unread:
             raise incomplete()
         if cursor is None and more and total <= SYNC_LISTING_MAX_ROWS:
             return None
+        # `next` is the position of the first row not on this page, so it has
+        # to agree with the count, and so does a page with no `next`; a page
+        # that says there is more and holds nothing leaves the walk nowhere to go.
         if more:
             if not rows or total <= len(rows) or _whole_number(meta["next"]) != len(rows) + 1:
                 raise incomplete()
