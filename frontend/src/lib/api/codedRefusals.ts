@@ -1337,6 +1337,7 @@ const BUILDERS: Record<string, Builder> = {
 	// (decisions §867).
 	erasure_extension_not_deferred: fixed('refusal.erasureExtensionNotDeferred'),
 	erasure_extension_too_late: datesNamed('refusal.erasureExtensionTooLate', 'tell_by'),
+	erasure_extension_at_limit: datesNamed('refusal.erasureExtensionAtLimit', 'latest'),
 	erasure_extension_date_out_of_range: datesNamed(
 		'refusal.erasureExtensionDateOutOfRange',
 		'after',

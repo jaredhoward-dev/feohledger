@@ -28,6 +28,7 @@
 	import { PERM_VENDOR_BANK_CHANGE_APPROVE } from '#lib/types/admin.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
+	import { isAllowed, refusalText } from '#lib/api/actionVerdicts.ts';
 	import { overrideReasonReady } from '#lib/utils/overrideReason.ts';
 	import { openRecordLinks, openRecordParts } from '#lib/api/codedRefusals.ts';
 	import {
@@ -38,6 +39,9 @@
 		deferredHolds,
 		openDeferrals,
 		extensionWindow,
+		extensionOffered,
+		askedByPerson,
+		answerDueKey,
 		dsarCountLines,
 		subjectTypeLabelKey,
 		type SubjectType
@@ -344,11 +348,22 @@
 	// ── Extend the time to answer (decisions §867) ───────────────
 	// Per request, not per person: the workspace's own erasure and the
 	// person's are two requests with a due date each. The server says whether
-	// one can still be extended (`extendable_until`).
+	// one can still be extended (`extension_refusal`, `extendable_until`).
 	let extending = $state<DataSubjectRequestSummary | null>(null);
 	let extensionReason = $state('');
 	let extensionDue = $state('');
 	let extensionSubmitting = $state(false);
+
+	/** Which request, for a control's accessible name: the subject's id is on
+	 *  both, so it also says who asked and when. */
+	function requestName(r: DataSubjectRequestSummary): string {
+		return m(
+			askedByPerson(r)
+				? 'admin.privacy.deferred.nameOwn'
+				: 'admin.privacy.deferred.nameWorkspace',
+			{ id: r.subject_id ?? '', date: formatDate(r.created_at) }
+		);
+	}
 
 	function openExtension(r: DataSubjectRequestSummary) {
 		extending = r;
@@ -367,7 +382,9 @@
 			});
 			extending = null;
 			toast(
-				m('admin.privacy.toast.extended', { date: formatDate(saved.extension_tell_by) }),
+				askedByPerson(saved)
+					? m('admin.privacy.toast.extended', { date: formatDate(saved.extension_tell_by) })
+					: m('admin.privacy.toast.extendedWorkspace', { date: formatDate(saved.answer_due) }),
 				'success'
 			);
 			await loadRequests();
@@ -376,9 +393,15 @@
 			const code = refusalCode(e);
 			if (code?.startsWith('erasure_extension_')) {
 				// The request moved on (answered, extended by someone else, or
-				// the month ended): show it as it is now.
-				extending = null;
+				// the month ended): show it as it is now. A date someone else's
+				// extension overtook can be chosen again with the reason kept,
+				// while there is a date left to choose.
+				if (code !== 'erasure_extension_date_out_of_range') extending = null;
 				await loadRequests();
+				if (extending && !error) {
+					const now = requests.find((row) => row.id === r.id);
+					extending = now && extensionWindow(now) ? now : null;
+				}
 			}
 		} finally {
 			extensionSubmitting = false;
@@ -550,22 +573,34 @@
 									<!-- On every waiting request, the older ones included: each
 									     has a due date of its own. -->
 									<div class="deferred" data-testid="erasure-answer">
+										<p data-testid="erasure-asked-by">
+											<strong>
+												{askedByPerson(r)
+													? m('admin.privacy.deferred.askedOwn')
+													: m('admin.privacy.deferred.askedWorkspace')}
+											</strong>
+										</p>
 										<p data-testid="erasure-deferred-due">
-											{r.extended_at
-												? m('admin.privacy.deferred.answerDueExtended', {
-														date: formatDate(r.answer_due),
-														when: formatDate(r.extended_at)
-													})
-												: m('admin.privacy.deferred.answerDue', { date: formatDate(r.answer_due) })}
+											{m(answerDueKey(r), {
+												date: formatDate(r.answer_due),
+												when: formatDate(r.extended_at)
+											})}
 										</p>
 										{#if r.extension_reason}
 											<p>{m('admin.privacy.deferred.extensionReason', { reason: r.extension_reason })}</p>
 										{/if}
-										{#if extensionWindow(r)}
+										{#if r.extended_at && askedByPerson(r)}
+											<p data-testid="erasure-tell-by">
+												{m('admin.privacy.deferred.tellBy', { date: formatDate(r.extension_tell_by) })}
+											</p>
+										{/if}
+										{#if extensionOffered(r.extension_refusal)}
 											<RowAction
+												disabled={!isAllowed(r.extension_refusal)}
+												reason={r.extension_refusal ? refusalText(r.extension_refusal, m) : undefined}
 												ariaLabel={m('common.rowActionAria', {
 													action: m('admin.privacy.extension.action'),
-													name: r.subject_id ?? ''
+													name: requestName(r)
 												})}
 												onclick={() => openExtension(r)}
 											>
@@ -736,7 +771,8 @@
 <ErasureExtensionModal
 	open={extending !== null}
 	window={extending ? extensionWindow(extending) : null}
-	subjectName={extending?.subject_id ?? ''}
+	ownRequest={extending !== null && askedByPerson(extending)}
+	subjectName={extending ? requestName(extending) : ''}
 	busy={extensionSubmitting}
 	bind:reason={extensionReason}
 	bind:due={extensionDue}
@@ -784,6 +820,10 @@
 		<strong>{m('admin.privacy.erase.warningLead')}</strong>
 		{m('admin.privacy.erase.warningBody')}
 	</div>
+	{#if subjectType === 'user'}
+		<!-- Work other people put on them (decisions §868). -->
+		<p class="modal-hint" data-testid="erase-handover">{m('admin.privacy.erase.handover')}</p>
+	{/if}
 	<dl class="erase-meta">
 		<div>
 			<dt>{m('admin.privacy.field.subjectType')}</dt>

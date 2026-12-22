@@ -231,6 +231,7 @@ export const messages = {
 	'refusal.erasureOverrideNotDeferred': "強制できるのは未完了のレコードを待っている消去だけで、この消去はそうではありません。",
 	'refusal.erasureExtensionNotDeferred': "回答期限を延長できるのは未完了のレコードを待っている消去だけで、この消去はそうではありません。",
 	'refusal.erasureExtensionTooLate': "このリクエストの回答期限はもう延長できません。延長は、リクエストから 1 か月以内（{tell_by} まで）にご本人へ伝える必要がありました。",
+	'refusal.erasureExtensionAtLimit': "このリクエストの回答期限は、延長できる最終日である {latest}（受領から 3 か月後）まですでに延長されています。",
 	'refusal.erasureExtensionDateOutOfRange': "現在の回答期限である {after} より後で、リクエストの受領から 3 か月後の {latest} までの日付を選んでください。",
 	'refusal.signupEmailHasWorkspace': "このメールアドレスには FeohLedger のワークスペースがすでにあります。{url} でサインインしてください。",
 	'refusal.signupEmailHasAccountContinue': "このメールアドレスには FeohLedger のアカウントがすでにあります。そのアカウントでサインインして、同じアカウントでこのワークスペースを作成してください。",

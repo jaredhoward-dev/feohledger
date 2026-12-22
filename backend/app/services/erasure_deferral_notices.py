@@ -81,10 +81,9 @@ class AnswerTerm:
     #: The latest date an extension may set, three months after receipt.
     ceiling: date
 
-    def extendable_until(self, today: date) -> date | None:
-        """The latest date an extension recorded ``today`` may set, or None
-        when none can be: the first month is over, or it is at the ceiling."""
-        return self.ceiling if today <= self.tell_by and self.due < self.ceiling else None
+    def overdue(self, today: date) -> bool:
+        """Whether the last day to answer has passed. That day still counts."""
+        return today > self.due
 
 
 def answer_term(row: DataSubjectRequest) -> AnswerTerm | None:
@@ -105,6 +104,14 @@ def answer_term(row: DataSubjectRequest) -> AnswerTerm | None:
         tell_by=tell_by,
         ceiling=_months_after(row.created_at, EXTENDED_ANSWER_MONTHS),
     )
+
+
+def carried_out_elsewhere(row: DataSubjectRequest, *, account_erased: bool) -> bool:
+    """Whether a deferral still open here has been carried out all the same:
+    the person's own request, once their account is erased (the close here is
+    best effort and swept, decisions §869). A workspace's own request is not:
+    its records of the person are still to be erased."""
+    return account_erased and row.requested_by == row.subject_id
 
 
 async def standing_own_deferral(

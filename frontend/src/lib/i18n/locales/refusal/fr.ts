@@ -231,6 +231,7 @@ export const messages = {
 	'refusal.erasureOverrideNotDeferred': "Seul un effacement en attente d’enregistrements ouverts peut être forcé, et celui-ci ne l’est pas.",
 	'refusal.erasureExtensionNotDeferred': "Seul le délai de réponse d’un effacement en attente d’enregistrements ouverts peut être prolongé, et celui-ci ne l’est pas.",
 	'refusal.erasureExtensionTooLate': "Le délai de réponse à cette demande ne peut plus être prolongé. La personne devait être informée d’une prolongation dans le mois suivant la demande, au plus tard le {tell_by}.",
+	'refusal.erasureExtensionAtLimit': "Le délai de réponse à cette demande est déjà prolongé jusqu’à la dernière date autorisée, le {latest}, trois mois après la réception de la demande.",
 	'refusal.erasureExtensionDateOutOfRange': "Choisissez une date après le {after}, date à laquelle la réponse est due actuellement, et au plus tard le {latest}, trois mois après la réception de la demande.",
 	'refusal.signupEmailHasWorkspace': "Cette adresse e-mail a déjà un espace de travail FeohLedger. Connectez-vous sur {url}.",
 	'refusal.signupEmailHasAccountContinue': "Cette adresse e-mail a déjà un compte FeohLedger. Connectez-vous à ce compte pour créer cet espace de travail avec le même compte.",

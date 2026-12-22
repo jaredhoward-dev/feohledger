@@ -204,6 +204,33 @@ test.describe('/profile — Your data', () => {
 		expect(posted).toEqual([{ confirm: true }]);
 	});
 
+	test('with something else in the way too, says no workspace was sent the request', async ({
+		page
+	}) => {
+		await page.route(
+			(url) => url.pathname === '/api/auth/account/erasure',
+			(route) =>
+				json(
+					route,
+					409,
+					refusal('account_erasure_blocked', {
+						blockers: [
+							{ kind: 'open_invoices', count: 2, name: 'Acme Corp', slug: 'acme' },
+							{ kind: 'last_admin', name: 'Initech', slug: 'initech' }
+						],
+						deferrals: []
+					})
+				)
+		);
+		const card = await openCard(page);
+		await card.getByTestId('account-erase-open').click();
+		await expect(card.getByTestId('account-erase-not-sent')).toContainText(
+			'your request was not sent to any workspace'
+		);
+		await expect(card.getByTestId('account-erase-deferrals')).toHaveCount(0);
+		await expect(card.getByTestId('account-erase-rights')).toHaveCount(0);
+	});
+
 	test('a blocker in a workspace still joined links to that workspace’s sign-in page', async ({
 		page
 	}) => {

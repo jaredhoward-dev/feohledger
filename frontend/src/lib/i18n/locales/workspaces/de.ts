@@ -71,6 +71,7 @@ export const messages = {
 	'workspaces.account.deferral.extended': "{name}: Ihre Anfrage ist eingegangen. Der Workspace hat die Antwortfrist bis {date} verlängert. Angegebener Grund: „{reason}“",
 	'workspaces.account.deferral.recorded': "{name}: Ihre Anfrage wurde festgehalten, aber das Datum, bis zu dem eine Antwort fällig ist, konnte nicht gelesen werden. Fragen Sie den Workspace oder prüfen Sie es erneut.",
 	'workspaces.account.deferral.failed': "{name}: Ihre Anfrage konnte dort nicht festgehalten werden. Versuchen Sie es erneut oder wenden Sie sich direkt an den Workspace.",
+	'workspaces.account.deferral.notSent': "Nicht nur offene Vorgänge halten Ihr Konto, daher wurde Ihre Anfrage dieses Mal an keinen Workspace gesendet. Klären Sie die anderen Punkte und fragen Sie dann erneut an.",
 	'workspaces.account.deferral.rights': "Jeder Workspace ist für seine eigenen Daten über Sie verantwortlich. Bitten Sie daher diesen Workspace um die förmliche Mitteilung. Sie haben außerdem das Recht, sich bei einer Datenschutz-Aufsichtsbehörde zu beschweren.",
 	'workspaces.profile.nameManaged': "Ihr Name wird vom Anmeldeanbieter Ihrer Organisation verwaltet. Bitten Sie einen Administrator, ihn zu ändern. Wenn Sie auch einem anderen Workspace angehören, kann ein Administrator ihn nicht ändern, und ohne eigenes Passwort können Sie es derzeit auch nicht.",
 	'workspaces.profile.nameNeedsProof': "Um Ihren Namen zu ändern, melden Sie sich erneut mit Ihrem eigenen Passwort an, und mit Ihrem zweiten Faktor, falls Sie einen haben.",

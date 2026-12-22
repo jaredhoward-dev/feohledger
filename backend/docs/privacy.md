@@ -612,15 +612,17 @@ and an admin without one must not miss the month for it.
 - `due` is after the date in force and at most three calendar months after
   receipt, by the same month-end rule counted from receipt itself (31 January
   → 30 April): `422 erasure_extension_date_out_of_range` (`params.after`,
-  `params.latest`). It can be extended again, only to a later date.
+  `params.latest`). It can be extended again, only to a later date; at the
+  ceiling it is `409 erasure_extension_at_limit` (`params.latest`).
 - `reason` is 10 to 500 characters, judged and kept trimmed.
 - **Only within the first month**: Art. 12(3) requires the person to be told of
   an extension, and why, within one month of receipt. After that day (UTC) it
   is `409 erasure_extension_too_late` (`params.tell_by`), for a first or a
   further extension; the date in force stands. What is left is to answer: settle
   the records, or override (below).
-- Any other request is `409 erasure_extension_not_deferred`, as is a deferral
-  whose account is already erased (`users.erased_at`); another
+- Any other request is `409 erasure_extension_not_deferred`, as is the person's
+  own deferral once their account is erased (`users.erased_at`). A deferral the
+  workspace asked for is not: its records are still to be erased (§869). Another
   workspace's is a 404. The row is locked, so two extensions at once, or an
   extension and an override, are judged one after the other.
 
@@ -636,9 +638,12 @@ keeps every date.
 
 Every surface reads the date through `erasure_deferral_notices.answer_term`:
 the history (`answer_due`), the Privacy page, the admins' notice and the
-person's card. The page shows it, with **Extend** while the server allows one,
-on every waiting request, since a workspace's own erasure and the person's are
-two requests with a date each.
+person's card. The notice carries the date as it stood when it was sent; a later
+extension does not send another. The page shows the date on every waiting
+request, since a workspace's own erasure and the person's are two requests with
+a date each, and says on each who asked. **Extend** is disabled beside the
+server's reason when none can be recorded, a late answer is said to be overdue,
+and the person's own extended request keeps the day to tell them by.
 
 **What the person is told.** The `409 account_erasure_blocked` of their own
 request carries `params.deferrals`, one per workspace whose open records hold
@@ -797,9 +802,12 @@ The privacy officer's request history for the tenant — PII-free (subject UUID 
 type + status + counts only).
 A deferred erasure also carries `answer_due` (`YYYY-MM-DD`, one calendar
 month after receipt, or the date it was extended to, see above),
-`extension_tell_by` (one month after receipt) and `extendable_until` (the
-latest date an extension recorded now may set, `null` when none can be); all
-three are `null` on every other row. `extended_due`, `extended_at` and
+`extension_tell_by` (one month after receipt), `extendable_until` (the
+latest date an extension recorded now may set, `null` when none can be) and
+`extension_refusal` (why none can be, the coded refusal the extension route
+answers with, else `null`); all four are `null` on every other row.
+`answer_overdue` is `true` once the last day to answer has passed, by the UTC
+date, and `false` otherwise. `extended_due`, `extended_at` and
 `extension_reason` hold an extension that was recorded, also once the request
 is answered.
 

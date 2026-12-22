@@ -71,6 +71,7 @@ export const enWorkspaces = {
 	'workspaces.account.deferral.extended': "{name}: your request was received. The workspace extended the time to answer to {date}. The reason it gave: “{reason}”",
 	'workspaces.account.deferral.recorded': "{name}: your request was recorded, but the date an answer is due could not be read. Ask the workspace, or check again.",
 	'workspaces.account.deferral.failed': "{name}: your request could not be recorded there. Try again, or ask the workspace directly.",
+	'workspaces.account.deferral.notSent': "Something other than open records also holds your account, so this time your request was not sent to any workspace. Clear the other items, then ask again.",
 	'workspaces.account.deferral.rights': "Each workspace is the controller of its own records of you, so ask that workspace for the formal notice. You also have the right to complain to a data protection supervisory authority.",
 	'workspaces.profile.nameManaged': "Your name is managed by your organization's sign-in provider. Ask an administrator to change it. If you also belong to another workspace, an administrator can't change it, and without a password of your own you can't yet either.",
 	'workspaces.profile.nameNeedsProof': "To change your name, sign in again with your own password, and your second factor if you have one.",

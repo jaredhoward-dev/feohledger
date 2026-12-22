@@ -275,7 +275,7 @@ export const en = {
 	'profile.leave.owner': "You own this workspace, so you can’t leave it. Transfer ownership to another admin first.",
 	'profile.leave.button': "Leave workspace…",
 	'profile.leave.dialogTitle': "Leave this workspace?",
-	'profile.leave.dialogBody': "You lose access to this workspace at once and are signed out of it on every device. Your account and your other workspaces are not affected. Invoices waiting for your approval go to its owner.",
+	'profile.leave.dialogBody': "You lose access to this workspace at once and are signed out of it on every device. Your account and your other workspaces are not affected. Invoices waiting for your approval go to this workspace's owner.",
 	'profile.leave.confirm': "Leave workspace",
 	'profile.leave.busy': "Leaving…",
 	'profile.account.updated': 'Profile updated',

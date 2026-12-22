@@ -86,6 +86,7 @@
 
 	/** Whether any blocker is an open record: those have their own way out. */
 	const heldByRecords = $derived((blockers ?? []).some((b) => b.count !== null));
+	const heldByMore = $derived((blockers ?? []).some((b) => b.count === null));
 
 	async function download(proof: StepUpProof) {
 		const blob = await api.downloadBlobPost('/api/auth/account/export', { step_up: proof });
@@ -194,6 +195,12 @@
 					</ul>
 					<p class="way-out" data-testid="account-erase-rights">
 						{m('workspaces.account.deferral.rights')}
+					</p>
+				{:else if heldByRecords && heldByMore}
+					<!-- Only open records make it a request the workspaces answer:
+					     with anything else in the way, nothing was recorded. -->
+					<p class="way-out" data-testid="account-erase-not-sent">
+						{m('workspaces.account.deferral.notSent')}
 					</p>
 				{/if}
 			{/if}

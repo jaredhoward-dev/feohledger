@@ -21,6 +21,7 @@ import pytest
 from sqlalchemy import select, update
 
 from app.api import account_privacy
+from app.api.refusals import erasure_extension_refusal
 from app.models.data_subject_request import (
     STATUS_DEFERRED,
     STATUS_SUPERSEDED,
@@ -28,6 +29,7 @@ from app.models.data_subject_request import (
 )
 from app.models.notification import EVENT_ERASURE_DEFERRED, Notification
 from app.models.user import User
+from app.schemas.privacy import DataSubjectRequestSummary
 from app.services.erasure_deferral_notices import (
     EXTENDED_ANSWER_MONTHS,
     AnswerTerm,
@@ -69,10 +71,54 @@ def test_the_ceiling_is_three_calendar_months_after_receipt(received, latest):
 
 def test_an_extension_can_be_recorded_through_the_last_day_of_the_first_month():
     term = AnswerTerm(due=date(2026, 2, 28), tell_by=date(2026, 2, 28), ceiling=date(2026, 4, 30))
-    assert term.extendable_until(date(2026, 2, 28)) == date(2026, 4, 30)
-    assert term.extendable_until(date(2026, 3, 1)) is None
+    assert erasure_extension_refusal(term, date(2026, 2, 28)) is None
+    assert erasure_extension_refusal(term, date(2026, 3, 1))["code"] == "erasure_extension_too_late"
     at_ceiling = AnswerTerm(due=term.ceiling, tell_by=term.tell_by, ceiling=term.ceiling)
-    assert at_ceiling.extendable_until(date(2026, 2, 1)) is None
+    assert (
+        erasure_extension_refusal(at_ceiling, date(2026, 2, 1))["code"]
+        == "erasure_extension_at_limit"
+    )
+    # Late says so, at the ceiling or not: the month is what cannot be undone.
+    assert (
+        erasure_extension_refusal(at_ceiling, date(2026, 3, 1))["code"]
+        == "erasure_extension_too_late"
+    )
+
+
+def test_an_answer_is_overdue_from_the_day_after_the_date_in_force():
+    term = AnswerTerm(due=date(2026, 4, 1), tell_by=date(2026, 2, 28), ceiling=date(2026, 4, 30))
+    assert not term.overdue(date(2026, 3, 1))
+    assert not term.overdue(date(2026, 4, 1))
+    assert term.overdue(date(2026, 4, 2))
+
+
+@pytest.mark.parametrize("own", [True, False])
+@pytest.mark.parametrize("erased", [True, False])
+def test_the_history_row_says_what_is_overdue_and_why_it_cannot_be_extended(own, erased):
+    """Long past every date. Only the person's own request is over with the
+    account; the workspace's still waits, and is late."""
+    subject = uuid.uuid4()
+    row = DataSubjectRequest(
+        id=uuid.uuid4(),
+        request_type="erasure",
+        subject_type="user",
+        subject_id=subject,
+        requested_by=subject if own else uuid.uuid4(),
+        status=STATUS_DEFERRED,
+        fields_redacted=0,
+        created_at=datetime(2020, 1, 31, 12, tzinfo=UTC),
+    )
+    shown = DataSubjectRequestSummary.from_row(row, account_erased=erased)
+    over = own and erased
+    assert shown.answer_overdue is not over
+    assert shown.extension_refusal["code"] == (
+        "erasure_extension_not_deferred" if over else "erasure_extension_too_late"
+    )
+    assert shown.extendable_until is None
+
+    row.status = STATUS_SUPERSEDED
+    closed = DataSubjectRequestSummary.from_row(row, account_erased=erased)
+    assert (closed.answer_overdue, closed.extension_refusal) == (False, None)
 
 
 def test_only_a_deferred_erasure_has_an_answer_date():
@@ -229,6 +275,7 @@ async def test_an_extension_moves_the_date_everywhere_and_names_nobody_on_the_tr
         first.isoformat(),
         latest.isoformat(),
     )
+    assert (before["answer_overdue"], before["extension_refusal"]) == (False, None)
 
     r = await _extend(realdb, row.id, latest, reason=f"  {REASON}  ")
 
@@ -242,6 +289,12 @@ async def test_an_extension_moves_the_date_everywhere_and_names_nobody_on_the_tr
     # The day to have told them does not move, and the ceiling is reached.
     assert shown["extension_tell_by"] == first.isoformat()
     assert shown["extendable_until"] is None
+    # The reason the page shows is the one the route answers with.
+    again = await _extend(realdb, row.id, latest)
+    assert again.status_code == 409, again.text
+    assert again.json()["detail"] == shown["extension_refusal"]
+    assert shown["extension_refusal"]["code"] == "erasure_extension_at_limit"
+    assert shown["extension_refusal"]["params"] == {"latest": latest.isoformat()}
     (told,) = await _told(realdb, token)
     assert (told["answer_due"], told["extended"], told["extension_reason"]) == (
         latest.isoformat(),
@@ -335,6 +388,9 @@ async def test_nothing_is_extended_once_the_first_month_is_over(
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "erasure_extension_too_late"
     assert r.json()["detail"]["params"] == {"tell_by": answer_due(received).isoformat()}
+    assert r.json()["detail"] == shown["extension_refusal"]
+    # Received 33 days ago: past the month, unless it was extended by five days.
+    assert shown["answer_overdue"] is (not extended_first)
     assert (await _shown(realdb, row.id))["answer_due"] == shown["answer_due"]
 
 
@@ -378,23 +434,34 @@ async def test_only_a_standing_deferral_of_this_workspace_is_extended(realdb, pa
 
 
 @pytest.mark.asyncio
-async def test_a_deferral_whose_account_is_erased_is_not_extended(realdb, pat, session_redis):
-    """Erased from another workspace, the row here not closed yet: the request
-    has been carried out, so there is no answer to put off."""
+async def test_only_the_person_s_own_request_ends_with_their_account(realdb, pat, session_redis):
+    """Erased from another workspace, the rows here not closed yet: P's own
+    request has been carried out, so there is no answer to put off. This
+    workspace's request is for its own records, still to be erased (§869)."""
     _token, row = await _asked(realdb, pat)
+    assert (await _admin_erase(realdb, pat["email"])).status_code == 409
+    (theirs,) = [d for d in await _deferrals(realdb, pat["user_id"]) if d.id != row.id]
     async with realdb.control_sessionmaker()() as s:
         await s.execute(
             update(User).where(User.id == pat["user_id"]).values(erased_at=datetime.now(UTC))
         )
         await s.commit()
 
-    assert (await _shown(realdb, row.id))["extendable_until"] is None
+    shown = await _shown(realdb, row.id)
+    assert shown["extendable_until"] is None
     r = await _extend(realdb, row.id, _ceiling(row.created_at))
+    assert r.json()["detail"] == shown["extension_refusal"]
 
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "erasure_extension_not_deferred"
     assert (await _shown(realdb, row.id))["extended_due"] is None
     assert await _audit(realdb, "privacy.erasure.extended", entity_id=row.id) == []
+
+    shown = await _shown(realdb, theirs.id)
+    assert shown["extension_refusal"] is None
+    assert shown["extendable_until"] == _ceiling(theirs.created_at).isoformat()
+    r = await _extend(realdb, theirs.id, _ceiling(theirs.created_at))
+    assert r.status_code == 200, r.text
 
 
 @pytest.mark.asyncio

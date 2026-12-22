@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test';
+
 import {
 	API_BASE,
 	currentTenantSlug,
@@ -7,6 +9,7 @@ import {
 	TENANT_ROOT_URL,
 	test
 } from '../fixtures/helpers';
+import { expectNoA11yViolations } from '../a11y/axe-helper';
 
 /**
  * /admin/privacy — GDPR/CCPA DSAR export + right-to-erasure (admin only).
@@ -216,6 +219,8 @@ test.describe('/admin/privacy (admin)', () => {
 		await expect(eraseModal).toBeVisible();
 		await expect(eraseModal.getByText(name)).toHaveCount(0); // identifier shown is the UUID, not the name
 		await expect(eraseModal.locator('.mono')).toHaveText(vendorId);
+		// Approvals wait on members only.
+		await expect(eraseModal.getByTestId('erase-handover')).toHaveCount(0);
 
 		const confirmBtn = eraseModal.getByRole('button', { name: 'Erase permanently' });
 		// Gated: unchecked acknowledgement disables the destructive control.
@@ -367,24 +372,58 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		await expect(page.getByText('Waiting on open records')).toHaveCount(2);
 	});
 
+	/** A waiting request that can be extended, as the history lists it. */
+	const waiting = (over: Record<string, unknown> = {}) =>
+		row({
+			id: 'x1',
+			status: 'deferred',
+			requested_by: SUBJECT,
+			record_counts: { held_by: { open_invoices: 1 } },
+			created_at: '2026-12-12T12:00:00Z',
+			answer_due: '2027-01-12',
+			answer_overdue: false,
+			extension_tell_by: '2027-01-12',
+			extension_refusal: null,
+			extendable_until: '2027-03-12',
+			...over
+		});
+	const OWN = `${SUBJECT} (asked for by the person, received Dec 12, 2026)`;
+	const REASON = 'The carrier disputes this invoice.';
+	const refusal = (code: string, params: Record<string, unknown> = {}) => ({
+		code,
+		message: 'server English',
+		params
+	});
+	const AT_LIMIT = refusal('erasure_extension_at_limit', { latest: '2027-03-12' });
+	const TOO_LATE = refusal('erasure_extension_too_late', { tell_by: '2027-01-12' });
+
+	/** Serve `rows()` as the history, read on every load. */
+	async function history(page: Page, rows: () => unknown[]) {
+		await page.route('**/api/privacy/requests', (route) => {
+			const requests = rows();
+			return route.fulfill({ json: { total: requests.length, requests } });
+		});
+		await page.reload();
+	}
+
+	/** Open the only Extend dialog and fill it in. */
+	async function fillExtension(page: Page) {
+		await page
+			.getByTestId('erasure-answer')
+			.getByRole('button', { name: `Extend for ${OWN}`, exact: true })
+			.click();
+		const dialog = page.getByRole('dialog', { name: 'Extend the time to answer' });
+		await dialog.getByLabel('New date for the answer').fill('2027-02-01');
+		await dialog.getByTestId('erasure-extension-reason').fill(REASON);
+		return dialog;
+	}
+
 	test('extends the time to answer, and says to tell the person (decisions §867)', async ({
 		page
 	}) => {
 		// The server's rules are pytest's (`test_erasure_extension.py`); this pins
 		// what the page offers, sends and shows. One waiting request, stateful.
 		let saved: Record<string, unknown> = {};
-		const base = row({
-			id: 'x1',
-			status: 'deferred',
-			record_counts: { held_by: { open_invoices: 1 } },
-			created_at: '2026-12-12T10:00:00Z',
-			answer_due: '2027-01-12',
-			extension_tell_by: '2027-01-12',
-			extendable_until: '2027-03-12'
-		});
-		await page.route('**/api/privacy/requests', (route) =>
-			route.fulfill({ json: { total: 1, requests: [{ ...base, ...saved }] } })
-		);
 		const posted: unknown[] = [];
 		await page.route('**/api/privacy/requests/x1/extension', (route) => {
 			const body = route.request().postDataJSON() as { reason: string; due: string };
@@ -392,38 +431,219 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 			saved = {
 				answer_due: body.due,
 				extended_due: body.due,
-				extended_at: '2026-12-20T10:00:00Z',
+				extended_at: '2026-12-20T12:00:00Z',
 				extension_reason: body.reason,
+				extension_refusal: AT_LIMIT,
 				extendable_until: null
 			};
-			return route.fulfill({ json: { ...base, ...saved } });
+			return route.fulfill({ json: waiting(saved) });
 		});
-		await page.reload();
+		await history(page, () => [waiting(saved)]);
 
 		const answer = page.getByTestId('erasure-answer');
+		await expect(answer).toContainText('The person asked for this themselves.');
 		await expect(answer).toContainText('due by Jan 12, 2027, one month after it was received');
-		await answer.getByRole('button', { name: `Extend for ${SUBJECT}` }).click();
+		await expect(answer.getByTestId('erasure-tell-by')).toHaveCount(0);
+		await answer.getByRole('button', { name: `Extend for ${OWN}`, exact: true }).click();
 		const dialog = page.getByRole('dialog', { name: 'Extend the time to answer' });
 		await expect(dialog).toContainText('must be told of the extension, and why, by Jan 12, 2027');
 		const due = dialog.getByLabel('New date for the answer');
 		await expect(due).toHaveAttribute('min', '2027-01-13');
 		await expect(due).toHaveAttribute('max', '2027-03-12');
-		const confirm = dialog.getByRole('button', { name: `Extend for ${SUBJECT}` });
+		await expect(due).toHaveAccessibleDescription(
+			'From Jan 13, 2027 to Mar 12, 2027. The extension can be recorded until the end of Jan 12, 2027, UTC time.'
+		);
+		const reason = dialog.getByLabel('Reason (the person can see it; name no one)');
+		await expect(reason).toHaveAccessibleDescription('At least 10 characters.');
+		const confirm = dialog.getByRole('button', { name: `Extend for ${OWN}`, exact: true });
 		await expect(confirm).toBeDisabled();
 		await due.fill('2027-03-12');
 		await expect(confirm).toBeDisabled();
-		await dialog
-			.getByLabel('Reason (the person can see it; name no one)')
-			.fill('The carrier disputes this invoice.');
+		await reason.fill(REASON);
 		await confirm.click();
 
 		await expect(dialog).toHaveCount(0);
-		expect(posted).toEqual([{ reason: 'The carrier disputes this invoice.', due: '2027-03-12' }]);
-		await expect(page.getByText('Tell the person, with the reason, by Jan 12, 2027.')).toBeVisible();
+		expect(posted).toEqual([{ reason: REASON, due: '2027-03-12' }]);
 		await expect(answer).toContainText('due by Mar 12, 2027');
-		await expect(answer).toContainText('Reason given: “The carrier disputes this invoice.”');
-		// At the limit: nothing more to extend.
-		await expect(answer.getByRole('button')).toHaveCount(0);
+		await expect(answer).toContainText(`Reason given: “${REASON}”`);
+		// On the row, not only in the toast: it is still to be done.
+		await expect(answer.getByTestId('erasure-tell-by')).toHaveText(
+			'Tell the person, with the reason, by Jan 12, 2027.'
+		);
+		// At the limit: refused, and why.
+		const extend = answer.getByRole('button', { name: `Extend for ${OWN}`, exact: true });
+		await expect(extend).toBeDisabled();
+		await expect(extend).toHaveAccessibleDescription(
+			/already extended to the latest date allowed, Mar 12, 2027/
+		);
+	});
+
+	test('tells two waiting requests for one person apart, and extends the one chosen', async ({
+		page
+	}) => {
+		const posted: string[] = [];
+		const theirs = waiting({ id: 'x2', requested_by: OTHER, created_at: '2026-12-14T12:00:00Z' });
+		const extended = {
+			answer_due: '2027-02-01',
+			extended_at: '2026-12-20T12:00:00Z',
+			extension_reason: REASON
+		};
+		await page.route('**/api/privacy/requests/*/extension', (route) => {
+			posted.push(new URL(route.request().url()).pathname);
+			return route.fulfill({ json: { ...theirs, ...extended } });
+		});
+		await history(page, () => [posted.length ? { ...theirs, ...extended } : theirs, waiting()]);
+
+		const answers = page.getByTestId('erasure-answer');
+		await expect(answers).toHaveCount(2);
+		await expect(answers.nth(0)).toContainText('This workspace asked for this.');
+		await expect(answers.nth(1)).toContainText('The person asked for this themselves.');
+		const workspaceName = `Extend for ${SUBJECT} (asked for by this workspace, received Dec 14, 2026)`;
+		await expect(page.getByRole('button', { name: `Extend for ${OWN}`, exact: true })).toHaveCount(1);
+		await page.getByRole('button', { name: workspaceName, exact: true }).click();
+
+		// The workspace's own request is not shown to the person, and says so.
+		const dialog = page.getByRole('dialog', { name: 'Extend the time to answer' });
+		await expect(dialog).toContainText('shown neither the new date nor your reason');
+		await expect(dialog).not.toContainText('Their profile');
+		await dialog.getByLabel('New date for the answer').fill('2027-02-01');
+		await dialog.getByLabel('Reason (kept with this request; name no one)').fill(REASON);
+		await dialog.getByRole('button', { name: workspaceName, exact: true }).click();
+
+		await expect(dialog).toHaveCount(0);
+		expect(posted).toEqual(['/api/privacy/requests/x2/extension']);
+		await expect(answers.nth(0)).toContainText('due by Feb 1, 2027');
+		await expect(answers.nth(0).getByTestId('erasure-tell-by')).toHaveCount(0);
+		await expect(answers.nth(1)).toContainText('due by Jan 12, 2027');
+	});
+
+	test('says an answer is overdue, and why it can no longer be extended', async ({ page }) => {
+		await history(page, () => [
+			waiting({ answer_overdue: true, extension_refusal: TOO_LATE, extendable_until: null })
+		]);
+		const answer = page.getByTestId('erasure-answer');
+		await expect(answer.getByTestId('erasure-deferred-due')).toHaveText(
+			'The answer to this request is overdue. It was due by Jan 12, 2027, one month after the request was received.'
+		);
+		const extend = answer.getByRole('button', { name: `Extend for ${OWN}`, exact: true });
+		await expect(extend).toBeDisabled();
+		await expect(extend).toHaveAccessibleDescription(/can no longer be extended.*Jan 12, 2027/);
+	});
+
+	for (const { name, status, detail, after, says } of [
+		{
+			name: 'no longer waiting',
+			status: 409,
+			detail: refusal('erasure_extension_not_deferred'),
+			after: { status: 'superseded', answer_due: null, extendable_until: null },
+			says: 'Only an erasure that is waiting on open records can have its answer date extended'
+		},
+		{
+			name: 'too late',
+			status: 409,
+			detail: TOO_LATE,
+			after: { extension_refusal: TOO_LATE, extendable_until: null },
+			says: 'The time to answer this request can no longer be extended.'
+		},
+		{
+			name: 'already at the limit',
+			status: 409,
+			detail: AT_LIMIT,
+			after: { answer_due: '2027-03-12', extension_refusal: AT_LIMIT, extendable_until: null },
+			says: 'The time to answer this request is already extended to the latest date allowed'
+		}
+	]) {
+		test(`an extension refused as ${name} closes the dialog and shows the request as it is`, async ({
+			page
+		}) => {
+			let refused = false;
+			await page.route('**/api/privacy/requests/x1/extension', (route) => {
+				refused = true;
+				return route.fulfill({ status, json: { detail } });
+			});
+			await history(page, () => [waiting(refused ? after : {})]);
+			const dialog = await fillExtension(page);
+			await dialog.getByRole('button', { name: `Extend for ${OWN}`, exact: true }).click();
+			await expect(dialog).toHaveCount(0);
+			await expect(page.getByText(says).first()).toBeVisible();
+			await expect(page.getByText('server English')).toHaveCount(0);
+			await expect(
+				page.getByRole('button', { name: `Extend for ${OWN}`, exact: true, disabled: false })
+			).toHaveCount(0);
+		});
+	}
+
+	test('a date another extension overtook keeps the dialog and the reason, with the new dates', async ({
+		page
+	}) => {
+		let refused = false;
+		await page.route('**/api/privacy/requests/x1/extension', (route) => {
+			refused = true;
+			return route.fulfill({
+				status: 422,
+				json: {
+					detail: refusal('erasure_extension_date_out_of_range', {
+						after: '2027-02-10',
+						latest: '2027-03-12'
+					})
+				}
+			});
+		});
+		await history(page, () => [
+			waiting(refused ? { answer_due: '2027-02-10', extended_at: '2026-12-20T12:00:00Z' } : {})
+		]);
+		const dialog = await fillExtension(page);
+		const confirm = dialog.getByRole('button', { name: `Extend for ${OWN}`, exact: true });
+		await confirm.click();
+
+		const due = dialog.getByLabel('New date for the answer');
+		await expect(due).toHaveAttribute('min', '2027-02-11');
+		await expect(dialog.getByTestId('erasure-extension-reason')).toHaveValue(REASON);
+		await expect(page.getByText('Choose a date after Feb 10, 2027')).toBeVisible();
+		await expect(confirm).toBeDisabled();
+		await due.fill('2027-02-11');
+		await expect(confirm).toBeEnabled();
+	});
+
+	test('a network failure keeps the extension dialog open with what was typed', async ({ page }) => {
+		await page.route('**/api/privacy/requests/x1/extension', (route) => route.abort());
+		await history(page, () => [waiting()]);
+		const dialog = await fillExtension(page);
+		const confirm = dialog.getByRole('button', { name: `Extend for ${OWN}`, exact: true });
+		const failed = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/x1/extension'));
+		await confirm.click();
+		await failed;
+		await expect(confirm).toBeEnabled();
+		await expect(dialog.getByLabel('New date for the answer')).toHaveValue('2027-02-01');
+		await expect(dialog.getByTestId('erasure-extension-reason')).toHaveValue(REASON);
+	});
+
+	for (const { name, width, height } of [
+		{ name: 'desktop', width: 1280, height: 800 },
+		{ name: 'phone (390px)', width: 390, height: 844 }
+	]) {
+		test(`the waiting rows and the extension dialog have no axe violations at ${name}`, async ({
+			page
+		}) => {
+			await page.setViewportSize({ width, height });
+			await history(page, () => [
+				waiting({ id: 'x2', requested_by: OTHER, answer_overdue: true, extension_refusal: TOO_LATE }),
+				waiting()
+			]);
+			await expect(page.getByTestId('erasure-answer')).toHaveCount(2);
+			await expectNoA11yViolations(page);
+			const dialog = await fillExtension(page);
+			await expect(dialog).toBeVisible();
+			await expectNoA11yViolations(page);
+		});
+	}
+
+	test('erasing a member says who takes over the approvals waiting on them (decisions §868)', async ({
+		page
+	}) => {
+		await page.getByRole('button', { name: `Try again for ${SUBJECT}` }).click();
+		const dialog = page.getByRole('dialog', { name: 'Erase subject data' });
+		await expect(dialog.getByTestId('erase-handover')).toContainText("go to this workspace's owner");
 	});
 
 	test('links each listable hold to its list, filtered to the person (decisions §819)', async ({

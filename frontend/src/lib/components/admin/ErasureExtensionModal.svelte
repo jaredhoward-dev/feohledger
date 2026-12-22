@@ -1,7 +1,8 @@
 <script lang="ts">
 	// An admin's extension of the time to answer a deferred erasure (GDPR Art.
 	// 12(3), decisions §867). The caller owns the request; this owns the two
-	// fields and says what recording it does not do: tell the person.
+	// fields and says what recording it does not do: tell the person. What the
+	// person can see depends on who asked, so the copy states that one case.
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
@@ -13,7 +14,9 @@
 		open: boolean;
 		/** The dates an extension may set, and the day to tell the person by. */
 		window: ExtensionWindow | null;
-		/** Whose request it is, for the confirm button's accessible name. */
+		/** The person asked for this themselves, so their profile shows it. */
+		ownRequest: boolean;
+		/** Which request it is, for the confirm button's accessible name. */
 		subjectName: string;
 		busy?: boolean;
 		reason: string;
@@ -25,6 +28,7 @@
 	let {
 		open,
 		window,
+		ownRequest,
 		subjectName,
 		busy = false,
 		reason = $bindable(),
@@ -47,7 +51,11 @@
 >
 	{#if window}
 		<h2>{m('admin.privacy.extension.title')}</h2>
-		<p class="body">{m('admin.privacy.extension.body', { date: formatDate(window.tellBy) })}</p>
+		<p class="body">
+			{m(ownRequest ? 'admin.privacy.extension.bodyOwn' : 'admin.privacy.extension.bodyWorkspace', {
+				date: formatDate(window.tellBy)
+			})}
+		</p>
 		<form
 			onsubmit={(e) => {
 				e.preventDefault();
@@ -69,10 +77,13 @@
 			<p class="range" id="extension-range-{uid}">
 				{m('admin.privacy.extension.range', {
 					from: formatDate(window.from),
-					to: formatDate(window.to)
+					to: formatDate(window.to),
+					tellBy: formatDate(window.tellBy)
 				})}
 			</p>
-			<label for="extension-reason-{uid}">{m('admin.privacy.extension.reason')}</label>
+			<label for="extension-reason-{uid}">
+				{m(ownRequest ? 'admin.privacy.extension.reasonOwn' : 'admin.privacy.extension.reasonWorkspace')}
+			</label>
 			<textarea
 				id="extension-reason-{uid}"
 				data-testid="erasure-extension-reason"
@@ -80,9 +91,13 @@
 				rows="3"
 				minlength={OVERRIDE_REASON_MIN}
 				maxlength="500"
+				aria-describedby="extension-reason-hint-{uid}"
 				required
 				disabled={busy}
 			></textarea>
+			<p class="range" id="extension-reason-hint-{uid}">
+				{m('admin.privacy.override.reasonHint', { n: OVERRIDE_REASON_MIN })}
+			</p>
 			<div class="modal-footer">
 				<button type="button" class="btn-cancel" onclick={onclose} disabled={busy}>
 					{m('common.cancel')}
@@ -124,6 +139,5 @@
 	textarea {
 		width: 100%;
 		resize: vertical;
-		margin-bottom: 1rem;
 	}
 </style>

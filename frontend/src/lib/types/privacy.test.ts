@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	DEFERRED_NEXT_KEYS,
 	deferredHolds,
+	answerDueKey,
+	askedByPerson,
+	extensionOffered,
 	extensionReady,
 	extensionWindow,
 	openDeferrals,
@@ -160,15 +163,50 @@ describe('extending the time to answer a deferred erasure (decisions §867)', ()
 		expect(extensionReady('   too short   ', '2027-02-01', window)).toBe(false);
 	});
 
+	it('tells the person’s own request from the workspace’s', () => {
+		expect(askedByPerson({ subject_id: 'p', requested_by: 'p' })).toBe(true);
+		expect(askedByPerson({ subject_id: 'p', requested_by: 'admin' })).toBe(false);
+		expect(askedByPerson({ subject_id: 'p', requested_by: null })).toBe(false);
+		expect(askedByPerson({ subject_id: null, requested_by: null })).toBe(false);
+	});
+
+	it('states a due or an overdue answer on the server’s word alone', () => {
+		const long = '2020-01-01T00:00:00Z';
+		expect(answerDueKey({})).toBe('admin.privacy.deferred.answerDue');
+		expect(answerDueKey({ answer_overdue: false, extended_at: long })).toBe(
+			'admin.privacy.deferred.answerDueExtended'
+		);
+		expect(answerDueKey({ answer_overdue: true })).toBe('admin.privacy.deferred.answerOverdue');
+		expect(answerDueKey({ answer_overdue: true, extended_at: long })).toBe(
+			'admin.privacy.deferred.answerOverdueExtended'
+		);
+	});
+
+	it('renders Extend unless no verdict came or the request is already carried out', () => {
+		const because = (code: string) => ({ code, message: '' });
+		expect(extensionOffered(null)).toBe(true);
+		expect(extensionOffered(because('erasure_extension_too_late'))).toBe(true);
+		expect(extensionOffered(because('erasure_extension_at_limit'))).toBe(true);
+		expect(extensionOffered(because('erasure_extension_not_deferred'))).toBe(false);
+		expect(extensionOffered(undefined)).toBe(false);
+	});
+
 	it('says when to tell the person, in all six locales', async () => {
-		const params = { date: 'D1', when: 'D2', reason: 'R', from: 'F', to: 'T' };
+		const params = { date: 'D1', when: 'D2', reason: 'R', from: 'F', to: 'T', tellBy: 'B', id: 'I' };
 		for (const loc of SUPPORTED_LOCALES) {
 			const dict = await loadAllMessages(loc);
 			for (const [key, named] of [
 				['admin.privacy.deferred.answerDueExtended', ['D1', 'D2']],
 				['admin.privacy.deferred.extensionReason', ['R']],
-				['admin.privacy.extension.body', ['D1']],
-				['admin.privacy.extension.range', ['F', 'T']],
+				['admin.privacy.deferred.answerOverdue', ['D1']],
+				['admin.privacy.deferred.answerOverdueExtended', ['D1', 'D2']],
+				['admin.privacy.deferred.nameOwn', ['I', 'D1']],
+				['admin.privacy.deferred.nameWorkspace', ['I', 'D1']],
+				['admin.privacy.deferred.tellBy', ['D1']],
+				['admin.privacy.extension.bodyOwn', ['D1']],
+				['admin.privacy.extension.bodyWorkspace', ['D1']],
+				['admin.privacy.extension.range', ['F', 'T', 'B']],
+				['admin.privacy.toast.extendedWorkspace', ['D1']],
 				['admin.privacy.toast.extended', ['D1']]
 			] as const) {
 				const out = interpolate(dict[key], params, loc);

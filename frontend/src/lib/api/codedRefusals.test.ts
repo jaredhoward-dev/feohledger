@@ -2194,6 +2194,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		const cases = [
 			['erasure_extension_not_deferred', {}, 0],
 			['erasure_extension_too_late', { tell_by: '2027-01-12' }, 1],
+			['erasure_extension_at_limit', { latest: '2027-03-12' }, 1],
 			['erasure_extension_date_out_of_range', { after: '2027-01-12', latest: '2027-03-12' }, 2]
 		] as const;
 		for (const [code, params, dates] of cases) {
