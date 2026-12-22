@@ -4,7 +4,12 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { guardUnsavedChanges } from '#lib/stores/unsavedChanges.svelte.ts';
-	import { renumberSteps, stepToMend } from '#lib/utils/workflowSteps.ts';
+	import {
+		approversNamedUnseen,
+		renumberSteps,
+		stepToMend,
+		withoutApprover
+	} from '#lib/utils/workflowSteps.ts';
 	import { revealElement } from '#lib/utils/revealElement.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { workflowStore } from '#lib/stores/workflows.svelte.ts';
@@ -282,13 +287,18 @@
 		}
 	}
 
+	// The approver pickers judge who is still a member, so they get the whole
+	// list or nothing: `adminStore.users` can be the page or search the Users
+	// tab left behind (decisions §873).
+	const members = $derived(adminStore.allUsersLoaded ? adminStore.users : []);
+
 	let configPanel = $state<HTMLElement | null>(null);
 
 	/** Open the step that names someone who is not an active member. */
 	async function showStepToMend() {
 		selectedIndex = stepToMend(
 			steps,
-			new Set(adminStore.users.filter((u) => u.is_active).map((u) => u.id))
+			new Set(members.filter((u) => u.is_active).map((u) => u.id))
 		);
 		await tick();
 		if (configPanel) revealElement(configPanel);
@@ -453,6 +463,25 @@
 
 						<hr />
 
+						{#if adminStore.errored && !adminStore.allUsersLoaded}
+							<p class="field-hint warning" role="alert">
+								{m('workflows.builder.membersUnavailable')}
+								<button
+									type="button"
+									class="hint-action"
+									onclick={() => adminStore.fetchAllUsers().catch(() => {})}
+								>{m('common.tryAgain')}</button>
+							</p>
+						{/if}
+
+						<!-- Names this step's own editor below has no control for. -->
+						<ApproversNotActive
+							ids={approversNamedUnseen(selectedStep.type, selectedStep.config)}
+							users={members}
+							onremove={(gone) =>
+								replaceStepConfig(selectedIndex, withoutApprover(selectedStep.config, gone))}
+						/>
+
 						<!-- Extraction config -->
 						{#if selectedStep.type === 'extraction'}
 							{@const cfg = selectedStep.config as ExtractionStepConfig}
@@ -534,8 +563,8 @@
 
 							{#if cfg.approver_strategy === 'specific'}
 								{@const ids = cfg.approver_ids ?? []}
-								{@const selectedUsers = ids.map((uid: string) => adminStore.users.find(u => u.id === uid)).filter((u) => u?.is_active)}
-								{@const availableUsers = adminStore.users.filter(u => u.is_active && !ids.includes(u.id))}
+								{@const selectedUsers = ids.map((uid: string) => members.find(u => u.id === uid)).filter((u) => u?.is_active)}
+								{@const availableUsers = members.filter(u => u.is_active && !ids.includes(u.id))}
 								{@const query = approverSearch.toLowerCase().trim()}
 								{@const filteredUsers = query
 									? availableUsers.filter(u =>
@@ -548,7 +577,7 @@
 
 									<ApproversNotActive
 										{ids}
-										users={adminStore.users}
+										users={members}
 										onremove={(gone) =>
 											updateStepConfig(selectedIndex, 'approver_ids', ids.filter((uid: string) => uid !== gone))}
 									/>
@@ -630,7 +659,7 @@
 									</p>
 									<ApprovalMatrixEditor
 										chain={cfg.approval_chain ?? []}
-										users={adminStore.users}
+										users={members}
 										onchange={(next: ApprovalLevelConfig[]) =>
 											updateStepConfig(selectedIndex, 'approval_chain', next)}
 									/>
@@ -830,7 +859,7 @@
 						{#if selectedStep.type === 'parallel'}
 							<ParallelBranchEditor
 								config={selectedStep.config as ParallelStepConfig}
-								users={adminStore.users}
+								users={members}
 								onchange={(next) => replaceStepConfig(selectedIndex, next)}
 							/>
 						{/if}
@@ -1102,6 +1131,17 @@
 		font-size: 0.78rem;
 		color: var(--text-muted);
 		line-height: 1.4;
+	}
+
+	.hint-action {
+		min-height: 24px;
+		padding: 0 4px;
+		border: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 
 	.field-hint.warning {

@@ -232,8 +232,13 @@ test.describe('workflow lifecycle', () => {
 								name: 'Sign-off',
 								enabled: true,
 								config: {
-									approver_strategy: 'specific',
-									approver_ids: ['00000000-0000-4000-8000-000000000873']
+									// Kept from another assignment: this one has no approver
+									// list, so the step itself must show who is left behind.
+									approver_strategy: 'manual',
+									approver_ids: [
+										'00000000-0000-4000-8000-000000000873',
+										'00000000-0000-4000-8000-000000000874'
+									]
 								}
 							}
 						]
@@ -248,7 +253,7 @@ test.describe('workflow lifecycle', () => {
 		const toggle = page.locator('button.btn-toggle');
 		await expect(toggle).toHaveText('Inactive');
 		await toggle.click();
-		await expect(page.getByText('These steps name 1 approver who is not an active member')).toBeVisible();
+		await expect(page.getByText('These steps name 2 approvers who are not active members')).toBeVisible();
 		await expect(toggle).toHaveText('Inactive');
 
 		await page.getByRole('button', { name: 'Show the step' }).click();
@@ -259,7 +264,10 @@ test.describe('workflow lifecycle', () => {
 		// The one left behind is shown, and can be taken off.
 		const left = panel.getByTestId('approvers-not-active');
 		await expect(left).toContainText('Not in the member list');
-		await left.getByRole('button', { name: 'Remove approver Not in the member list' }).click();
+		await left.getByRole('button', { name: 'Remove approver Not in the member list 1' }).click();
+		const last = left.getByRole('button', { name: 'Remove approver Not in the member list' });
+		await expect(last).toBeFocused();
+		await last.click();
 		await expect(left).toBeHidden();
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(page.getByText('Workflow saved')).toBeVisible();

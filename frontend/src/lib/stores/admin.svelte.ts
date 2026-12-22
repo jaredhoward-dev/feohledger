@@ -68,6 +68,8 @@ function createAdminStore() {
 	// re-thrown so an awaiting caller keeps its own handling. Mirrors
 	// `stores/invoices.svelte.ts`.
 	let errored = $state(false);
+	// Is `users` every member (`fetchAllUsers`), not a page or a search result?
+	let allUsersLoaded = $state(false);
 	// The same, for the independent roles request.
 	let rolesErrored = $state(false);
 	// Whether a roles load has settled (either way) — until then the Roles tab
@@ -96,6 +98,7 @@ function createAdminStore() {
 			// Superseded by a newer search/page fetch, or by a local edit.
 			if (!usersSequence.canCommit(token)) return;
 			users = opts.append ? appendUnique(users, res.items) : res.items;
+			allUsersLoaded = false;
 			total = res.total;
 			page = nextPage;
 			if (opts.pageSize) pageSize = opts.pageSize;
@@ -112,8 +115,9 @@ function createAdminStore() {
 	 * Every member, for a page that judges whether someone is one: with only
 	 * the first page loaded, an active member further down reads as gone
 	 * (decisions §873). `users` is replaced once, when the whole list is in,
-	 * so nothing is judged against part of it; a page that fails leaves it as
-	 * it was and sets `errored`.
+	 * and until then it may still be the page or search another screen left:
+	 * judge nothing before `allUsersLoaded`. A page that fails leaves both as
+	 * they were and sets `errored`.
 	 */
 	async function fetchAllUsers() {
 		const token = usersSequence.start();
@@ -129,6 +133,7 @@ function createAdminStore() {
 				if (res.items.length < ALL_USERS_PAGE_SIZE) break;
 			}
 			users = all;
+			allUsersLoaded = true;
 			total = all.length;
 			page = 1;
 			errored = false;
@@ -419,6 +424,7 @@ function createAdminStore() {
 		get errored() { return errored; },
 		get rolesErrored() { return rolesErrored; },
 		get rolesLoaded() { return rolesLoaded; },
+		get allUsersLoaded() { return allUsersLoaded; },
 		get total() { return total; },
 		get page() { return page; },
 		get pageSize() { return pageSize; },

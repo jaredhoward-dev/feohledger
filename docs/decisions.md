@@ -48184,7 +48184,9 @@ to choose who signs next, where §868 moves seats only because their holder is
 going. It would also need the workspace's ownership held before the invoice.
 Nothing moves here, so no audit row, snapshot or segregation set changes.
 
-**The page judges against every member.** The workflow page loads the whole member list (`adminStore.fetchAllUsers`, 100 a page) and shows it only once complete. With the first 20 alone, an active approver further down read as "Not in the member list" beside a remove button.
+**The page judges against every member.** The workflow page loads the whole member list (`adminStore.fetchAllUsers`, 100 a page) and judges nobody before it is complete (`allUsersLoaded`): the store may still hold the page or search the Users tab left there. If it cannot be loaded the step says so and offers to try again. With the first 20 alone, an active approver further down read as "Not in the member list" beside a remove button.
+
+**A name its editor has no control for is shown on the step.** A step keeps the lists of an approver assignment it no longer uses, and an imported one can carry the old single `approver_id`. The server counts them all, so the step shows those who are not active (`approversNamedUnseen`), each with a button that takes them off everywhere.
 
 **Rejected.**
 - *Checking an import when it is stored.* It often comes from another
@@ -48241,7 +48243,7 @@ though one person signs only one (`approval_level_reuse`).
 6. **The reason is now mail.** It keeps §867's 10 to 500 characters. In the mail `email_text.free_text_for_email` puts it on one line without control characters or markup brackets and defangs links and domains; the HTML escapes it. It is not `name_for_email`, which drops links whole and turns the Japanese full stop into a dot: the person is owed the words. The stored reason and the card are unchanged. Neither the reason nor the address is logged (a failure logs the request id and the exception class; the local `console` adapter prints the mail, as it does every mail, and is refused in a deployed environment), and the audit row still has no reason.
 7. **What the admin sees.** The form says the reason is emailed as written and what happens if it cannot be sent. The toast and the row say "Emailed ... on {date}" or "not confirmed as sent. Tell them yourself, with the reason, by {date}", six locales, from the server's field alone.
 
-**Names in mail take their brackets off first too.** `name_for_email` removed them last, so a bracket inside a word could hide a link from the filters before it. It now removes them first, like `free_text_for_email`.
+**Names in mail take their brackets off first too.** `name_for_email` removed them last, so a bracket inside a word could hide a link from the filters before it. It now removes them first, like `free_text_for_email`. Neither asks for a word boundary after a domain or before a scheme: kana and kanji are word characters, so `evil.comをご確認` had none and passed.
 
 **Rejected.**
 - *Queuing it with `enqueue_post_commit`.* The response would leave before the outcome is known: the page would have to show a third state, "being sent", or claim one of the other two. The guarantee it gives (never before the commit, never on a rollback) is had by calling after the commit.

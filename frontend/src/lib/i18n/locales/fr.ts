@@ -4036,6 +4036,7 @@ export const messages = {
 	'workflows.builder.approval.noLimit': 'Aucune limite',
 	'workflows.builder.approval.noMatchingUsers': 'Aucun utilisateur correspondant',
 	'workflows.builder.approval.inactiveApprover': "{name} (inactif)",
+	'workflows.builder.membersUnavailable': "La liste des membres n’a pas pu être chargée : les approbateurs ne peuvent être ni vérifiés ni modifiés.",
 	'workflows.builder.approval.unlistedApprover': "Absent de la liste des membres",
 	'workflows.builder.approval.removeApprover': 'Retirer l\'approbateur {name}',
 	'workflows.builder.approval.requireCfoAbove': 'Approbation du directeur financier requise au-dessus de ({currency})',

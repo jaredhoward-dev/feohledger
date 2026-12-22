@@ -50,6 +50,33 @@ export function approversNamed(node: unknown, naming = false): string[] {
 	);
 }
 
+/** The ids `config` names where its editor has no control for them: a list kept
+ *  from another approver assignment, or the old single `approver_id`. The
+ *  server still counts them, so they must be shown to be taken off. */
+export function approversNamedUnseen(type: string, config: unknown): string[] {
+	const { approver_ids, approval_chain, branches, ...rest } = config as Record<string, unknown>;
+	const strategy = type === 'approval' ? rest.approver_strategy : null;
+	return approversNamed({
+		...rest,
+		approver_ids: strategy === 'specific' ? [] : approver_ids,
+		approval_chain: strategy === 'chain' ? [] : approval_chain,
+		branches: type === 'parallel' ? [] : branches,
+	});
+}
+
+/** `node` with `id` taken off everything that names people, at any depth. */
+export function withoutApprover<T>(node: T, id: string): T {
+	if (Array.isArray(node)) return node.map((item) => withoutApprover(item, id)) as T;
+	if (node === null || typeof node !== 'object') return node;
+	return Object.fromEntries(
+		Object.entries(node).map(([key, value]) => {
+			if (!NAMING_KEYS.has(key)) return [key, withoutApprover(value, id)];
+			if (Array.isArray(value)) return [key, value.filter((v) => v !== id)];
+			return [key, value === id ? null : value];
+		})
+	) as T;
+}
+
 /** The step to open when the server says the steps name someone who is not an
  *  active member: the first naming an id outside `activeIds`, else the first
  *  approval step, else the first step. */

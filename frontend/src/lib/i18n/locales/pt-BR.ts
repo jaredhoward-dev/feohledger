@@ -4031,6 +4031,7 @@ export const messages = {
 	'workflows.builder.approval.noLimit': 'Sem limite',
 	'workflows.builder.approval.noMatchingUsers': 'Nenhum usuário correspondente',
 	'workflows.builder.approval.inactiveApprover': "{name} (inativo)",
+	'workflows.builder.membersUnavailable': "Não foi possível carregar a lista de membros, por isso os aprovadores não podem ser verificados nem alterados.",
 	'workflows.builder.approval.unlistedApprover': "Não está na lista de membros",
 	'workflows.builder.approval.removeApprover': 'Remover o aprovador {name}',
 	'workflows.builder.approval.requireCfoAbove': 'Exigir aprovação do diretor financeiro acima de ({currency})',

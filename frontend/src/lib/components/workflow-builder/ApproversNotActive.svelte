@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import type { AdminUser } from '#lib/types/admin.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 
@@ -23,21 +24,45 @@
 					.map((id) => ({ id, user: users.find((u) => u.id === id) }))
 					.filter(({ user }) => !user?.is_active)
 	);
-	const label = (name: string | undefined) =>
-		name === undefined
-			? m('workflows.builder.approval.unlistedApprover')
-			: m('workflows.builder.approval.inactiveApprover', { name });
+	const unlisted = $derived(left.filter(({ user }) => !user));
+	// Two who are not in the list are told apart by a number, or their remove
+	// buttons would read the same.
+	const label = ({ id, user }: (typeof left)[number]) => {
+		if (user) return m('workflows.builder.approval.inactiveApprover', { name: user.full_name });
+		const base = m('workflows.builder.approval.unlistedApprover');
+		return unlisted.length > 1 ? `${base} ${unlisted.findIndex((u) => u.id === id) + 1}` : base;
+	};
+
+	let group = $state<HTMLElement | null>(null);
+
+	/** Take one off and keep the keyboard's place: the next chip, or, once none
+	 *  is left, the nearest control around where they were. */
+	async function remove(id: string, index: number) {
+		const around: HTMLElement[] = [];
+		for (let el = group?.parentElement; el; el = el.parentElement) around.push(el);
+		onremove(id);
+		await tick();
+		const buttons = group?.querySelectorAll('button');
+		if (buttons?.length) {
+			buttons[Math.min(index, buttons.length - 1)].focus();
+			return;
+		}
+		for (const el of around) {
+			const next = el.isConnected && el.querySelector<HTMLElement>('input, select, button');
+			if (next) return next.focus();
+		}
+	}
 </script>
 
 {#if left.length > 0}
-	<div class="not-active" data-testid="approvers-not-active">
-		{#each left as { id, user } (id)}
+	<div class="not-active" bind:this={group} data-testid="approvers-not-active">
+		{#each left as entry, i (entry.id)}
 			<span class="chip">
-				{label(user?.full_name)}
+				{label(entry)}
 				<button
 					type="button"
-					aria-label={m('workflows.builder.approval.removeApprover', { name: label(user?.full_name) })}
-					onclick={() => onremove(id)}
+					aria-label={m('workflows.builder.approval.removeApprover', { name: label(entry) })}
+					onclick={() => remove(entry.id, i)}
 				>&times;</button>
 			</span>
 		{/each}

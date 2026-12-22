@@ -3967,6 +3967,7 @@ export const messages = {
 	'workflows.builder.approval.noLimit': '上限なし',
 	'workflows.builder.approval.noMatchingUsers': '該当するユーザーがいません',
 	'workflows.builder.approval.inactiveApprover': "{name}（無効）",
+	'workflows.builder.membersUnavailable': "メンバー一覧を読み込めなかったため、承認者の確認や変更ができません。",
 	'workflows.builder.approval.unlistedApprover': "メンバー一覧にありません",
 	'workflows.builder.approval.removeApprover': '承認者 {name} を削除',
 	'workflows.builder.approval.requireCfoAbove': 'この金額を超える場合は CFO の承認が必要 ({currency})',

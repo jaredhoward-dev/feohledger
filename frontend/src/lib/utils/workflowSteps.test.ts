@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { ConditionStepConfig, WorkflowStep } from '#lib/types/workflow.ts';
-import { approversNamed, renumberSteps, stepToMend } from './workflowSteps.ts';
+import {
+	approversNamed,
+	approversNamedUnseen,
+	renumberSteps,
+	stepToMend,
+	withoutApprover,
+} from './workflowSteps.ts';
 
 const step = (number: number, name: string): WorkflowStep => ({
 	number,
@@ -85,5 +91,33 @@ describe('stepToMend', () => {
 		// The saved steps were refused, but the canvas has since been mended.
 		expect(stepToMend(steps, new Set(['here', 'gone']))).toBe(1);
 		expect(stepToMend([condition(1, null, null)], new Set())).toBe(0);
+	});
+});
+
+describe('names an editor has no control for (decisions §873)', () => {
+	const config = {
+		approver_strategy: 'manual',
+		approver_id: 'a',
+		approver_ids: ['b', 'c'],
+		approval_chain: [{ name: 'L1', approver_ids: ['d'], escalation_to_user_ids: ['e', 'b'] }],
+	};
+
+	it('are the lists kept from another assignment, and the single approver', () => {
+		const unseen = (approver_strategy: string) =>
+			approversNamedUnseen('approval', { ...config, approver_strategy });
+		expect(unseen('manual')).toEqual(['a', 'b', 'c', 'd', 'e', 'b']);
+		expect(unseen('specific')).toEqual(['a', 'd', 'e', 'b']);
+		expect(unseen('chain')).toEqual(['a', 'b', 'c']);
+		expect(approversNamedUnseen('parallel', { branches: [{ approver_ids: ['x'] }] })).toEqual([]);
+	});
+
+	it('come off every place that names them, and nothing else changes', () => {
+		expect(withoutApprover(config, 'b')).toEqual({
+			...config,
+			approver_ids: ['c'],
+			approval_chain: [{ name: 'L1', approver_ids: ['d'], escalation_to_user_ids: ['e'] }],
+		});
+		expect(withoutApprover(config, 'a').approver_id).toBeNull();
+		expect(withoutApprover(config, 'manual')).toEqual(config);
 	});
 });

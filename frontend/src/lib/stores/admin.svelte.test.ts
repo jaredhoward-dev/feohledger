@@ -122,6 +122,7 @@ describe('adminStore.fetchAllUsers (decisions §873)', () => {
 		await store.fetchAllUsers();
 		expect(store.users).toHaveLength(130);
 		expect(store.users.at(-1)?.id).toBe('u129');
+		expect(store.allUsersLoaded).toBe(true);
 	});
 
 	it('shows no part of the list while a page is outstanding or has failed', async () => {
@@ -131,5 +132,17 @@ describe('adminStore.fetchAllUsers (decisions §873)', () => {
 		await expect(store.fetchAllUsers()).rejects.toThrow('down');
 		expect(store.users).toEqual([]);
 		expect(store.errored).toBe(true);
+		expect(store.allUsersLoaded).toBe(false);
+	});
+
+	it('does not call a page another screen loaded the whole list', async () => {
+		const store = await freshStore();
+		get.mockImplementation(async (url: string) => pageOf(url));
+		await store.fetchUsers();
+		expect(store.users).toHaveLength(20);
+		expect(store.allUsersLoaded).toBe(false);
+		await store.fetchAllUsers();
+		await store.fetchUsers({ search: 'x' });
+		expect(store.allUsersLoaded).toBe(false);
 	});
 });

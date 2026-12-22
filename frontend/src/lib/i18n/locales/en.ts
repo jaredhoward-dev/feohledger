@@ -4217,6 +4217,7 @@ export const en = {
 	'workflows.builder.approval.noLimit': 'No limit',
 	'workflows.builder.approval.noMatchingUsers': 'No matching users',
 	'workflows.builder.approval.inactiveApprover': "{name} (inactive)",
+	'workflows.builder.membersUnavailable': "The member list could not be loaded, so approvers can’t be checked or changed.",
 	'workflows.builder.approval.unlistedApprover': "Not in the member list",
 	'workflows.builder.approval.removeApprover': 'Remove approver {name}',
 	'workflows.builder.approval.requireCfoAbove': 'Require CFO approval above ({currency})',

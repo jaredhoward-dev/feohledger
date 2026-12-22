@@ -4035,6 +4035,7 @@ export const messages = {
 	'workflows.builder.approval.noLimit': 'Keine Begrenzung',
 	'workflows.builder.approval.noMatchingUsers': 'Keine passenden Benutzer',
 	'workflows.builder.approval.inactiveApprover': "{name} (inaktiv)",
+	'workflows.builder.membersUnavailable': "Die Mitgliederliste konnte nicht geladen werden. Genehmiger können daher nicht geprüft oder geändert werden.",
 	'workflows.builder.approval.unlistedApprover': "Nicht in der Mitgliederliste",
 	'workflows.builder.approval.removeApprover': 'Genehmiger {name} entfernen',
 	'workflows.builder.approval.requireCfoAbove': 'CFO-Genehmigung erforderlich über ({currency})',
