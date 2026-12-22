@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import event, select, text, update
+from sqlalchemy import delete, event, select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 
@@ -46,6 +46,11 @@ async def pat(realdb):
     """An approver whose home is a, and a member of b."""
     person = await _person(realdb, also_in_b=True)
     yield person
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            delete(MembershipInvitation).where(MembershipInvitation.email == person["email"])
+        )
+        await s.commit()
     await _drop(realdb, person["user_id"])
 
 
