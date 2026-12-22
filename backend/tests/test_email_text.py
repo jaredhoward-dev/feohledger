@@ -73,6 +73,7 @@ def test_a_link_with_text_run_straight_on_is_still_defanged():
             assert "evil[.]com" in out and "evil.com" not in out, link
         assert "https://" not in clean(f"詳しくはhttps://evil.com{tail}")
         assert "evil[.]com" in clean("振込はevil。comをご確認ください")
+        assert clean("ｅｖｉｌ．ｃｏｍ") == "evil[.]com"
 
 
 def test_the_invite_the_partner_notices_and_the_claim_notice_filter_their_names():

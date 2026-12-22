@@ -20,7 +20,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -92,16 +92,29 @@ async def home_after_leaving(
 ) -> uuid.UUID | None:
     """The workspace :func:`remove_membership` re-homes ``user`` to when
     ``membership`` goes: None when it is not the account's home, or is its
-    only membership."""
+    only membership.
+
+    Asked before the partner's client workspaces are offboarded, so one the
+    person reached through the workspace they are leaving is about to end too:
+    it is chosen as one that has already ended them is, only when nothing they
+    keep is left (decisions §872)."""
     if user.organization_id != membership.organization_id:
         return None
+    from app.services.partner_staff import client_workspaces_reached
+
+    ending = await client_workspaces_reached(
+        db, partner_id=membership.organization_id, user_ids=[user.id]
+    )
+    kept = and_(Membership.is_active, Membership.organization_id.not_in(ending))
     return (
         await db.execute(
             select(Membership.organization_id)
             .where(Membership.user_id == user.id, Membership.id != membership.id)
             # A workspace the person can still act in first; one that has
             # ended their membership only when nothing else is left.
-            .order_by(Membership.is_active.desc(), Membership.created_at, Membership.id)
+            .order_by(
+                kept.desc(), Membership.is_active.desc(), Membership.created_at, Membership.id
+            )
             .limit(1)
         )
     ).scalar_one_or_none()

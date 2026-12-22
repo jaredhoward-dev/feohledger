@@ -48063,7 +48063,8 @@ a deadlock neither server detects.
 2. **Which rows.** The workspace itself; every client the person accepted the
    partner's invitation into and still has a membership row in; the workspace a
    shared account is re-homed to, chosen before the lock and passed to
-   `remove_membership`; and, on the person's own deletion, every workspace with
+   `remove_membership` (so a client about to end with the partner is chosen
+   only when the person keeps nothing else); and, on the person's own deletion, every workspace with
    a membership row for them.
 3. **The set cannot grow, so nothing is retried.** It is read under the
    account's lock from rows that are only added under that lock (an
@@ -48082,7 +48083,10 @@ a deadlock neither server detects.
    deprovision in the same partner, which took their own workspace and then the
    clients. All of them ask `workspace_owner.guard_owner` or
    `guard_owner_not_in` first, so those take the whole set when a membership
-   ends. A SCIM `DELETE` now locks the account row first, as `PUT` and `PATCH`
+   ends. An admin's override of a deferred erasure (§859) locked the request
+   row in the tenant before the account, and an erasure of the same person
+   takes them the other way round: it now locks the account first and re-reads
+   the request under its lock. A SCIM `DELETE` now locks the account row first, as `PUT` and `PATCH`
    did.
 
 **Rejected.**

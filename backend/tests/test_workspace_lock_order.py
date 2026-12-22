@@ -350,6 +350,38 @@ async def test_the_new_home_is_named_only_for_who_leaves_their_home(realdb, pat)
         assert await home_after_leaving(s, user, rows[b.org_id]) is None
 
 
+@pytest.mark.asyncio
+async def test_the_new_home_is_not_a_client_that_ends_with_the_partner(realdb, pat):
+    """Leaving the partner ends its clients too, just after the home is chosen:
+    a workspace the person keeps comes first, however new; then the client."""
+    a, b = realdb.info("a"), realdb.info("b")
+    await _through_the_partner(realdb, pat)
+    async with realdb.control_sessionmaker()() as s:
+        user = await s.get(User, pat["user_id"])
+        leaving = (
+            await s.execute(
+                select(Membership).where(
+                    Membership.user_id == user.id, Membership.organization_id == a.org_id
+                )
+            )
+        ).scalar_one()
+        assert await home_after_leaving(s, user, leaving) == b.org_id
+        kept = Organization(id=uuid.uuid4(), name="Kept", slug=f"kept{uuid.uuid4().hex[:8]}")
+        kept.db_name = f"feoh_{kept.slug}"
+        s.add(kept)
+        await s.flush()
+        s.add(
+            Membership(
+                user_id=user.id,
+                organization_id=kept.id,
+                created_at=datetime.now(UTC) + timedelta(days=1),
+            )
+        )
+        await s.flush()
+        assert await home_after_leaving(s, user, leaving) == kept.id
+        await s.rollback()
+
+
 # ---------------------------------------------------------------------------
 # Every other removal: the admin's deletes and deactivation, and SCIM
 # ---------------------------------------------------------------------------

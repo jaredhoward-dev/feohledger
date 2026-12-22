@@ -798,21 +798,25 @@ async def _members_among(
 
 
 async def _lock_deferred_erasure(
-    db: AsyncSession, organization_id: uuid.UUID, request_id: uuid.UUID, *, otherwise: dict
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    request_id: uuid.UUID,
+    *,
+    otherwise: dict,
+    lock: bool = True,
 ) -> DataSubjectRequest:
     """The deferred erasure of a member an admin acts on, locked until the
-    caller commits. 404 for a request this workspace does not hold; 409 with
-    ``otherwise`` for one that is not (or no longer) a deferred erasure."""
-    row = (
-        await db.execute(
-            select(DataSubjectRequest)
-            .where(
-                DataSubjectRequest.id == request_id,
-                DataSubjectRequest.organization_id == organization_id,
-            )
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
+    caller commits (``lock=False`` only reads it). 404 for a request this
+    workspace does not hold; 409 with ``otherwise`` for one that is not (or no
+    longer) a deferred erasure."""
+    stmt = select(DataSubjectRequest).where(
+        DataSubjectRequest.id == request_id,
+        DataSubjectRequest.organization_id == organization_id,
+    )
+    if lock:
+        # Fresh: the caller may have read it unlocked first.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = (await db.execute(stmt)).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
     if (
@@ -944,15 +948,11 @@ async def override_deferred_erasure(
     left, decisions §876), there is nothing to proceed past: the erasure
     completes as a plain one, closes the deferral, and no override is recorded.
     """
-    # A second override of the same deferral waits for the lock, then finds it
-    # closed (`superseded`) and is refused: one deferral, one erasure.
+    not_deferred = coded_refusal(
+        ERASURE_OVERRIDE_NOT_DEFERRED, ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE
+    )
     deferred = await _lock_deferred_erasure(
-        db,
-        org.id,
-        request_id,
-        otherwise=coded_refusal(
-            ERASURE_OVERRIDE_NOT_DEFERRED, ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE
-        ),
+        db, org.id, request_id, otherwise=not_deferred, lock=False
     )
     step_up_proof = await require_sensitive_step_up(
         user,
@@ -962,6 +962,13 @@ async def override_deferred_erasure(
         host=host,
     )
     subject_id = deferred.subject_id
+    # The account before the request row, the order every erasure takes them in
+    # (decisions §872). The other way round, this and an erasure of the same
+    # person could each hold what the other waits for, in two databases, which
+    # neither would see. A second override waits here, then finds the deferral
+    # closed (`superseded`) and is refused: one deferral, one erasure.
+    await control_db.execute(select(User.id).where(User.id == subject_id).with_for_update())
+    await _lock_deferred_erasure(db, org.id, request_id, otherwise=not_deferred)
     if await _account_erased_at(control_db, subject_id) is not None or not await _members_among(
         control_db, org.id, {subject_id}
     ):

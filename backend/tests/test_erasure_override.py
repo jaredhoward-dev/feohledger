@@ -296,6 +296,35 @@ async def test_two_overrides_of_one_deferral_make_one_erasure(realdb, pat, admin
     assert len(erasures) == 1
 
 
+async def test_the_override_holds_the_account_before_the_request(
+    realdb, pat, admin_with_totp, monkeypatch
+):
+    """The order every erasure takes them in (decisions §872): reversed, an
+    erasure of the same person and this one wait on each other in two
+    databases, which neither server sees."""
+    from app.api import privacy
+
+    await _invoice(realdb, uploaded_by_id=pat["user_id"])
+    deferred = await _deferred(realdb, pat["user_id"])
+    real = privacy._lock_deferred_erasure
+    held: list[bool] = []
+
+    async def _watch(*args, lock=True, **kwargs):
+        if lock:
+            async with realdb.control_sessionmaker()() as s:
+                free = await s.execute(
+                    select(User.id)
+                    .where(User.id == pat["user_id"])
+                    .with_for_update(skip_locked=True)
+                )
+                held.append(free.first() is None)
+        return await real(*args, lock=lock, **kwargs)
+
+    monkeypatch.setattr(privacy, "_lock_deferred_erasure", _watch)
+    assert (await _override(realdb, deferred.id)).status_code == 200
+    assert held == [True]
+
+
 async def _account_erased_elsewhere(realdb, user_id: uuid.UUID) -> None:
     """The person deleted their own account from another workspace, and the
     best-effort close of the deferral here did not happen."""
@@ -342,20 +371,20 @@ async def test_overriding_for_an_account_already_erased_completes_and_records_no
 async def test_an_account_erased_while_the_override_runs_records_no_override(
     realdb, pat, admin_with_totp, monkeypatch
 ):
-    """The person's own deletion lands between the route's read and the
-    erasure's account lock."""
+    """The person's own deletion lands between the route's first read of the
+    request and its lock on the account."""
     from app.api import privacy
 
     await _invoice(realdb, uploaded_by_id=pat["user_id"])
     deferred = await _deferred(realdb, pat["user_id"])
-    real = privacy.override_blockers_holding
+    real = privacy.require_sensitive_step_up
 
-    async def _then_erased(*args):
-        answer = await real(*args)
+    async def _then_erased(*args, **kwargs):
+        answer = await real(*args, **kwargs)
         await _account_erased_elsewhere(realdb, pat["user_id"])
         return answer
 
-    monkeypatch.setattr(privacy, "override_blockers_holding", _then_erased)
+    monkeypatch.setattr(privacy, "require_sensitive_step_up", _then_erased)
     r = await _override(realdb, deferred.id)
 
     assert r.status_code == 200, r.text

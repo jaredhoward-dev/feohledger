@@ -93,6 +93,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     "app/api/privacy.py": {
         "_account_erased_at": (1, PRIVACY, "whether the account is erased; no name is read"),
         "list_requests": (1, PRIVACY, "which waiting subjects are erased; no name is read"),
+        "override_deferred_erasure": (1, LOCK, "the account row lock before the request's"),
     },
     "app/api/scim.py": {
         "_account_is_shared": (1, LOCK, "the account row lock before SCIM counts memberships"),
