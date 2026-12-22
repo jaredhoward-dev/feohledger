@@ -26,7 +26,7 @@
 	import { ApiError } from '#lib/api.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { formatCount } from '#lib/utils/count.ts';
-	import type { MoneyAmount } from '#lib/utils/money.ts';
+	import { moneyInputStep, type MoneyAmount } from '#lib/utils/money.ts';
 	import { isMoneyInput } from '#lib/utils/moneyInput.ts';
 	import {
 		createContract,
@@ -468,7 +468,7 @@
 				<span>{m('contracts.modal.field.totalValue')}</span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(currency)}
 					min="0"
 					value={total_value ?? ''}
 					oninput={(e) => (total_value = e.currentTarget.value.trim() || null)}
@@ -480,7 +480,7 @@
 				<span>{m('contracts.modal.field.spendLimit')}</span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(currency)}
 					min="0"
 					value={spend_limit ?? ''}
 					oninput={(e) => (spend_limit = e.currentTarget.value.trim() || null)}
@@ -591,8 +591,8 @@
 								<td class="li-num">{idx + 1}</td>
 								<td><input type="text" class="li-input" aria-label={m('contracts.modal.line.descriptionAria', { n: idx + 1 })} value={li.description ?? ''} oninput={(e) => updateLine(idx, 'description', e.currentTarget.value)} disabled={!canEditFigures} /></td>
 								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.quantityAria', { n: idx + 1 })} value={li.quantity ?? ''} oninput={(e) => updateLine(idx, 'quantity', numOrNull(e.currentTarget.value))} disabled={!canEditFigures} /></td>
-								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLine(idx, 'unit_price', e.currentTarget.value.trim() || null)} disabled={!canEditFigures} /></td>
-								<td><input type="number" class="li-input right" step="0.01" aria-label={m('contracts.modal.line.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLine(idx, 'total', e.currentTarget.value.trim() || null)} disabled={!canEditFigures} /></td>
+								<td><input type="number" class="li-input right" step={moneyInputStep(currency)} aria-label={m('contracts.modal.line.unitPriceAria', { n: idx + 1 })} value={li.unit_price ?? ''} oninput={(e) => updateLine(idx, 'unit_price', e.currentTarget.value.trim() || null)} disabled={!canEditFigures} /></td>
+								<td><input type="number" class="li-input right" step={moneyInputStep(currency)} aria-label={m('contracts.modal.line.totalAria', { n: idx + 1 })} value={li.total ?? ''} oninput={(e) => updateLine(idx, 'total', e.currentTarget.value.trim() || null)} disabled={!canEditFigures} /></td>
 								<td><input type="text" class="li-input li-gl" aria-label={m('contracts.modal.line.glAria', { n: idx + 1 })} value={li.gl_account ?? ''} oninput={(e) => updateLine(idx, 'gl_account', e.currentTarget.value)} disabled={!canEditFigures} /></td>
 								{#if canEditFigures}
 									<td><button type="button" class="li-delete" aria-label={m('contracts.modal.line.removeAria', { n: idx + 1 })} onclick={() => removeLine(idx)}>&times;</button></td>
@@ -635,11 +635,11 @@
 					</label>
 					<label>
 						<span>{m('contracts.modal.renew.totalValue')}</span>
-						<input type="number" step="0.01" min="0" value={renewTotalValue ?? ''} oninput={(e) => (renewTotalValue = e.currentTarget.value.trim() || null)} />
+						<input type="number" step={moneyInputStep(contract?.currency ?? currency)} min="0" value={renewTotalValue ?? ''} oninput={(e) => (renewTotalValue = e.currentTarget.value.trim() || null)} />
 					</label>
 					<label>
 						<span>{m('contracts.modal.renew.spendLimit')}</span>
-						<input type="number" step="0.01" min="0" value={renewSpendLimit ?? ''} oninput={(e) => (renewSpendLimit = e.currentTarget.value.trim() || null)} />
+						<input type="number" step={moneyInputStep(contract?.currency ?? currency)} min="0" value={renewSpendLimit ?? ''} oninput={(e) => (renewSpendLimit = e.currentTarget.value.trim() || null)} />
 					</label>
 				</div>
 				<div class="sub-form-actions">
@@ -662,7 +662,7 @@
 					</label>
 					<label>
 						<span>{m('contracts.modal.createPo.total')}</span>
-						<input type="number" step="0.01" min="0" value={poTotal ?? ''} oninput={(e) => (poTotal = e.currentTarget.value.trim() || null)} />
+						<input type="number" step={moneyInputStep(contract?.currency ?? currency)} min="0" value={poTotal ?? ''} oninput={(e) => (poTotal = e.currentTarget.value.trim() || null)} />
 					</label>
 				</div>
 				{#if poTotal !== null && (contract?.line_items?.length ?? 0) > 0}

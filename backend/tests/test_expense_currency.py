@@ -703,3 +703,49 @@ async def test_same_currency_line_attaches_without_a_usable_fx_provider(realdb):
             org.settings = cfg
             flag_modified(org, "settings")
             await s.commit()
+
+
+# --------------------------------------------------------------------------- #
+# Three-decimal currencies keep their fils on every read (decisions §840)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_kwd_line_keeps_its_fils_in_a_kwd_report():
+    """A fixed cent here read 25.134 as 25.13, which is not over a 25.130
+    policy threshold: the expense slipped under its own limit."""
+    from app.services.expense_currency import line_amount_in_report_currency
+
+    line = line_amount_in_report_currency(
+        amount=Decimal("25.134"),
+        currency="KWD",
+        converted_amount=None,
+        converted_currency=None,
+        report_currency="KWD",
+    )
+    assert line == Decimal("25.134")
+    assert line > Decimal("25.130")
+
+
+def test_a_kwd_rollup_and_gate_amount_keep_their_fils():
+    rollup = rollup_report_lines(
+        [
+            {"id": "a", "amount": Decimal("10.125"), "currency": "KWD"},
+            {"id": "b", "amount": Decimal("0.001"), "currency": "KWD"},
+        ],
+        report_currency="KWD",
+    )
+    assert rollup.total == Decimal("10.126")
+    (bucket,) = rollup.by_currency
+    assert bucket.original_amount == bucket.report_amount == Decimal("10.126")
+    report = _Row(currency="KWD", total_amount=Decimal("10.126"), reporting_amount=None)
+    assert report_amount_for_gate(report, reporting_currency="KWD") == Decimal("10.126")
+
+
+@pytest.mark.parametrize("currency", ["USD", "EUR", "JPY"])
+def test_every_other_currency_still_rounds_to_the_cent(currency):
+    rollup = rollup_report_lines(
+        [{"id": "a", "amount": Decimal("10.125"), "currency": currency}],
+        report_currency=currency,
+    )
+    assert rollup.total == Decimal("10.13")
+    assert str(rollup.total) == "10.13"

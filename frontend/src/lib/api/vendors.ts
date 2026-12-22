@@ -201,7 +201,14 @@ export function getScreeningHistory(id: string): Promise<SanctionsCheck[]> {
 // `by_screening_status` off `getVendorCounts()`, which asks the whole-set
 // question directly instead of filtering whatever happens to be loaded.
 export function getScreeningReviewQueue(
-	params: { page?: number; page_size?: number; search?: string } = {}
+	params: {
+		page?: number;
+		page_size?: number;
+		search?: string;
+		/** Only the flagged vendors holding this person's removal
+		 *  (`user.manage` only; decisions §835). */
+		held_by?: string;
+	} = {}
 ): Promise<ScreeningReviewQueueResponse> {
 	const qs = new URLSearchParams();
 	if (params.page) qs.set('page', String(params.page));
@@ -210,6 +217,7 @@ export function getScreeningReviewQueue(
 	// match living on a later one. Matches vendor name + any matched list on
 	// the vendor's screening trail.
 	if (params.search?.trim()) qs.set('search', params.search.trim());
+	if (params.held_by) qs.set('held_by', params.held_by);
 	const query = qs.toString();
 	return api.get<ScreeningReviewQueueResponse>(
 		`/api/vendors/screening/review-queue${query ? `?${query}` : ''}`
@@ -222,10 +230,14 @@ export function getScreeningReviewQueue(
 export function getVendorCounts(params?: {
 	search?: string;
 	source?: string;
+	/** Tallies over the vendors holding this person's removal only
+	 *  (`user.manage` only; decisions §835). */
+	held_by?: string;
 }): Promise<VendorStatusCounts> {
 	const qs = new URLSearchParams();
 	if (params?.search?.trim()) qs.set('search', params.search.trim());
 	if (params?.source) qs.set('source', params.source);
+	if (params?.held_by) qs.set('held_by', params.held_by);
 	const query = qs.toString();
 	return api.get<VendorStatusCounts>(`/api/vendors/counts${query ? `?${query}` : ''}`);
 }

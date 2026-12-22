@@ -30,6 +30,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.file_proxy import serve_owned_file
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -1517,6 +1518,7 @@ async def list_reports(
     org: Organization = Depends(get_tenant),
     status_filter: str | None = Query(None, alias="status"),
     mine: bool = Query(False),
+    held_by: uuid.UUID | None = None,
     pagination: PaginationParams = Depends(pagination_params),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
@@ -1524,8 +1526,18 @@ async def list_reports(
 
     `mine=true` narrows to reports the caller owns (`employee_user_id`) — with
     `status=draft`, the reports the expenses list's "Add to report" bulk action
-    can target, since only the owner composes a report."""
+    can target, since only the owner composes a report.
+
+    `held_by` narrows to the submitted reports holding that person's removal
+    (`api/held_by`, decisions §835): `user.manage` only, every entity, and an
+    empty set matches nothing."""
+    from app.services.segregation_holds import KIND_OPEN_EXPENSES
+
+    only_ids = await held_by_ids(held_by, KIND_OPEN_EXPENSES, user, org)
+    entity_id = held_by_entity_scope(held_by, entity_id)
     base = apply_entity_scope(select(ExpenseReport), ExpenseReport, entity_id)
+    if only_ids is not None:
+        base = base.where(ExpenseReport.id.in_(only_ids))
     if status_filter:
         base = base.where(ExpenseReport.status == status_filter)
     if mine:

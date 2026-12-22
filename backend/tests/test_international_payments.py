@@ -883,9 +883,9 @@ def test_realized_fx_sign_matches_the_unrealized_half():
     from app.services.currency_conversion import _quantize_money
     from app.services.international_payments import realized_fx_gain_loss_for_settlement
 
-    booked = _quantize_money(Decimal("1000.00") * Decimal("1.10"))
-    current = _quantize_money(Decimal("1000.00") * Decimal("1.05"))
-    unrealized = _quantize_money(booked - current)  # the currency_conversion formula
+    booked = _quantize_money(Decimal("1000.00") * Decimal("1.10"), "USD")
+    current = _quantize_money(Decimal("1000.00") * Decimal("1.05"), "USD")
+    unrealized = _quantize_money(booked - current, "USD")  # the currency_conversion formula
     realized = realized_fx_gain_loss_for_settlement(
         paid_amount=Decimal("1000.00"),
         invoice_currency="EUR",

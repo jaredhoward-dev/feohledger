@@ -4455,6 +4455,14 @@ made while posting a bill stop at 10 pages.
   `company_subscription_inactive`, `bill_refused`, plus the shared line codes
   `line_amount_missing` / `amount_mismatch` / `tax_not_itemised` from
   `bill_lines`.
+- **Amounts go on the cent, or not at all (decisions §837).** The inclusive
+  VAT split and the VAT tolerance are stated in cents, and nothing establishes
+  that Sage stores a third decimal place. An invoice whose amount, tax or any
+  line is finer than the cent is refused `line_amount_precision` before any
+  call (`not_posted`), never rounded here or by Sage. Every currency but the
+  three-decimal ones (KWD, BHD, OMR, …) is stored on the cent already, so
+  this can only meet a company whose `company_currency` is one of those; an
+  amount on the cent in such a currency posts as any other.
 - **Sandbox host.** Sage issues the first API key against a separate
   "Resellers (Sandbox)" environment. Its host is not published, so `base_url`
   is not widened to it (it would be handed the key and the password); point

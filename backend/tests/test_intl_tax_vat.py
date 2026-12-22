@@ -180,3 +180,58 @@ def test_a_fractional_base_is_rounded_once_before_the_tax():
     assert r.net_amount == Decimal("105")
     assert r.vat_amount == Decimal("11")
     assert r.gross_amount == Decimal("116")
+
+
+# ---------------------------------------------------------------------------
+# The calculator bodies take their currency's minor units (decisions §840)
+# ---------------------------------------------------------------------------
+
+
+def _tax_bodies(amount: str, currency: str):
+    from app.schemas.international_tax import GSTRequest, VATRequest, WithholdingRequest
+
+    return (
+        lambda: VATRequest(net_amount=amount, currency=currency, supplier_country="DE"),
+        lambda: GSTRequest(net_amount=amount, currency=currency, country="AU"),
+        lambda: WithholdingRequest(gross_amount=amount, currency=currency, supplier_country="IN"),
+    )
+
+
+@pytest.mark.parametrize("currency", ["KWD", "BHD", "OMR", "JOD", "TND"])
+def test_a_three_decimal_base_keeps_its_fils_on_every_calculator_body(currency):
+    for build in _tax_bodies("1234.125", currency):
+        body = build()
+        amount = getattr(body, "net_amount", None) or body.gross_amount
+        assert amount == Decimal("1234.125")
+
+
+@pytest.mark.parametrize(
+    "amount,currency",
+    [
+        ("1234.125", "USD"),  # a third place on a cent currency
+        ("1234.125", "EUR"),
+        ("104.5", "JPY"),  # a fraction of a yen, as before
+        ("1234.1255", "KWD"),  # a fourth place on any currency
+        ("12345678901234.5", "KWD"),  # past the column's 13 integer digits
+    ],
+)
+def test_a_base_finer_than_its_currency_is_refused_on_every_calculator_body(amount, currency):
+    from pydantic import ValidationError
+
+    for build in _tax_bodies(amount, currency):
+        with pytest.raises(ValidationError):
+            build()
+
+
+def test_a_two_place_base_is_accepted_as_before():
+    for build in _tax_bodies("9999999999999.99", "GBP"):
+        build()
+
+
+def test_vat_on_a_dinar_base_is_computed_to_the_fils():
+    r = compute_vat(
+        net_amount=Decimal("1234.125"), rate=Decimal("5"), supplier_country="DE", currency="KWD"
+    )
+    assert r.net_amount == Decimal("1234.125")
+    assert r.vat_amount == Decimal("61.706")  # 61.70625 half-up
+    assert r.gross_amount == Decimal("1295.831")

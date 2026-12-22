@@ -13,6 +13,7 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
+	import { moneyInputStep } from '#lib/utils/money.ts';
 
 	type Props = {
 		chain: ApprovalLevelConfig[];
@@ -183,7 +184,7 @@
 					<input
 						id="matrix-min-{levelIdx}"
 						type="number"
-						step="0.01"
+						step={moneyInputStep(orgCurrency.currency)}
 						min="0"
 						placeholder={m('approvalMatrix.noMin')}
 						value={level.min_amount ?? ''}
@@ -197,7 +198,7 @@
 					<span>{m('approvalMatrix.maxAmount', { currency: orgCurrency.label })}</span>
 					<input
 						type="number"
-						step="0.01"
+						step={moneyInputStep(orgCurrency.currency)}
 						min="0"
 						placeholder={m('approvalMatrix.noMax')}
 						value={level.max_amount ?? ''}

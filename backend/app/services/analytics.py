@@ -384,7 +384,9 @@ class DiscountCaptureMetrics:
     insufficient_data: bool
 
 
-def compute_discount_capture(invoice_rows: list) -> DiscountCaptureMetrics:
+def compute_discount_capture(
+    invoice_rows: list, currency: str | None = None
+) -> DiscountCaptureMetrics:
     """Inputs: invoice rows that have a `discount_amount` plus flags
     `discount_eligible`, `paid_before_discount_date` and
     `discount_window_elapsed`. We don't model the dates directly here — the
@@ -396,7 +398,13 @@ def compute_discount_capture(invoice_rows: list) -> DiscountCaptureMetrics:
     figures still works: `discount_amount_reporting` (the same discount
     expressed in the org's reporting currency; falls back to
     `discount_amount`) and `unconverted` (that fallback was taken).
+
+    `currency` is the reporting currency the `*_reporting` figures are in:
+    they round on its grid (`_money_step`), so a KWD figure keeps its fils.
+    The face-value figures sum invoices of every currency, so they are in no
+    one currency and stay on the cent (decisions §825 item 3, §837).
     """
+    step = _money_step(currency)
     eligible = 0
     captured = 0
     missed = 0
@@ -445,9 +453,9 @@ def compute_discount_capture(invoice_rows: list) -> DiscountCaptureMetrics:
         captured_amount=captured_amt.quantize(Decimal("0.01")),
         missed_amount=missed_amt.quantize(Decimal("0.01")),
         pending_amount=pending_amt.quantize(Decimal("0.01")),
-        captured_amount_reporting=captured_rep.quantize(Decimal("0.01")),
-        missed_amount_reporting=missed_rep.quantize(Decimal("0.01")),
-        pending_amount_reporting=pending_rep.quantize(Decimal("0.01")),
+        captured_amount_reporting=captured_rep.quantize(step),
+        missed_amount_reporting=missed_rep.quantize(step),
+        pending_amount_reporting=pending_rep.quantize(step),
         unconverted_count=unconverted,
         capture_rate_pct=rate,
         insufficient_data=decided == 0,
@@ -463,7 +471,9 @@ def compute_discount_capture(invoice_rows: list) -> DiscountCaptureMetrics:
 DISCOUNT_CAPTURE_BUCKETS = ("captured", "missed", "pending")
 
 
-def discount_capture_from_grouped_rows(groups: list[dict]) -> DiscountCaptureMetrics:
+def discount_capture_from_grouped_rows(
+    groups: list[dict], currency: str | None = None
+) -> DiscountCaptureMetrics:
     """Same result as `compute_discount_capture`, from rows the DB has already
     classified and aggregated — so the caller doesn't stream every
     discount-scheduled invoice into Python to bucket it a row at a time.
@@ -483,9 +493,12 @@ def discount_capture_from_grouped_rows(groups: list[dict]) -> DiscountCaptureMet
     `captured / (captured + missed)` rate, and the `insufficient_data` state
     that keeps an undecided population from reporting 0 %.
 
-    Money arrives already rounded to cents per row and summed by Postgres, so
-    quantizing here is a no-op that keeps the return type honest — the same
-    argument `currency_conversion.rollup_from_grouped_rows` makes.
+    Money arrives already rounded per row and summed by Postgres — the face
+    value to cents, the reporting figure on the reporting `currency`'s grid
+    (decisions §837) — so quantizing here is a no-op that keeps the return
+    type honest — the same argument
+    `currency_conversion.rollup_from_grouped_rows` makes. `currency` must be
+    the one the query rounded the reporting column for.
 
     An unrecognised bucket raises rather than being dropped: the query's CASE
     is exhaustive, so a key outside the vocabulary means the caller and this
@@ -509,6 +522,7 @@ def discount_capture_from_grouped_rows(groups: list[dict]) -> DiscountCaptureMet
         totals[bucket]["reporting_amount"] += Decimal(str(g["reporting_amount"] or 0))
         unconverted += int(g["unconverted_count"] or 0)
 
+    step = _money_step(currency)
     captured, missed, pending = (totals[b] for b in DISCOUNT_CAPTURE_BUCKETS)
     decided = captured["count"] + missed["count"]
     rate = (
@@ -524,9 +538,9 @@ def discount_capture_from_grouped_rows(groups: list[dict]) -> DiscountCaptureMet
         captured_amount=captured["amount"].quantize(Decimal("0.01")),
         missed_amount=missed["amount"].quantize(Decimal("0.01")),
         pending_amount=pending["amount"].quantize(Decimal("0.01")),
-        captured_amount_reporting=captured["reporting_amount"].quantize(Decimal("0.01")),
-        missed_amount_reporting=missed["reporting_amount"].quantize(Decimal("0.01")),
-        pending_amount_reporting=pending["reporting_amount"].quantize(Decimal("0.01")),
+        captured_amount_reporting=captured["reporting_amount"].quantize(step),
+        missed_amount_reporting=missed["reporting_amount"].quantize(step),
+        pending_amount_reporting=pending["reporting_amount"].quantize(step),
         unconverted_count=unconverted,
         capture_rate_pct=rate,
         insufficient_data=decided == 0,

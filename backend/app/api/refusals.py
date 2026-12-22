@@ -324,6 +324,39 @@ def refuse_places_beyond(values, currency: str | None) -> None:
             raise places_refusal(name, currency)
 
 
+def refuse_places_after_edit(
+    record,
+    payload: dict,
+    fields,
+    *,
+    currency_attr: str = "currency",
+    clearable: bool = False,
+) -> None:
+    """Hold a PATCH's money ``fields`` to the code ``record`` will have after
+    the edit: the payload's ``currency_attr``, else the stored one.
+
+    A re-code re-judges the figures the edit leaves alone, so a KWD ``12.345``
+    re-coded to USD is a 422 naming the field, never a silent round by the
+    flush hook (``models/money_grid``), as the invoice, memo, contract and
+    expense edits refuse it (decisions §824, §836). ``clearable``: an explicit
+    ``null`` is a real value for the code (an expense policy's unset
+    ``threshold_currency``), judged at the two places an absent code allows."""
+    stored = getattr(record, currency_attr)
+    if clearable and currency_attr in payload:
+        currency = payload[currency_attr]
+    else:
+        currency = payload.get(currency_attr) or stored
+    recoded = currency != stored
+    refuse_places_beyond(
+        (
+            (name, payload[name] if name in payload else getattr(record, name))
+            for name in fields
+            if name in payload or recoded
+        ),
+        currency,
+    )
+
+
 #: ``PATCH /api/invoices/{id}`` setting ``currency`` to a blank (or ``null``),
 #: or ``POST /api/invoices`` omitting it. A blank edit used to land as ``""``, a
 #: "no currency" every money path then had to know about (decisions §457), and

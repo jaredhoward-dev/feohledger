@@ -3,12 +3,14 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.api.pagination import PageMeta
 from app.schemas.action_verdict import CodedRefusal
+from app.schemas.admin import RESERVED_ADDRESS_MESSAGE
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
 from app.schemas.percent import PercentNumber
+from app.utils.emails import is_reserved_erasure_address
 
 
 class PortalLoginRequest(BaseModel):
@@ -155,6 +157,16 @@ class PortalUpdateProfileRequest(BaseModel):
 class PortalInviteRequest(BaseModel):
     email: str
     full_name: str
+
+    @field_validator("email")
+    @classmethod
+    def _email_not_reserved(cls, value: str) -> str:
+        """Only an erasure writes a portal login on ``redacted.invalid``
+        (decisions §839): the 422 an admin gets for an account (§829). The
+        message never carries the value."""
+        if is_reserved_erasure_address(value):
+            raise ValueError(RESERVED_ADDRESS_MESSAGE)
+        return value
 
 
 class PortalUserResponse(BaseModel):

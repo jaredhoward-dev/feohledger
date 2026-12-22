@@ -640,6 +640,22 @@ def test_refuses_a_non_home_currency_before_any_http():
     assert _post(FakeSage(), _payload(currency="BWP"), bwp_company).success
 
 
+def test_refuses_an_amount_finer_than_the_cent_before_any_http():
+    """The VAT split and its tolerance are stated in cents, and nothing shows
+    Sage stores a third decimal, so a fils amount (a company whose own currency
+    is three-decimal) is refused, never rounded here or by Sage (decisions
+    §837). An amount on the cent in that same currency still posts."""
+    kwd_company = {**CONFIG, "company_currency": "KWD"}
+    fake = FakeSage()
+    result = _post(fake, _payload(currency="KWD", amount=Decimal("115.005")), kwd_company)
+    assert not result.success and not result.retryable
+    assert result.refusal_code == "line_amount_precision" and result.not_posted is True
+    assert fake.requests == []
+    assert _post(
+        FakeSage(), _payload(currency="KWD", amount=Decimal("115.000")), kwd_company
+    ).success
+
+
 def test_refuses_a_foreign_currency_supplier():
     fake = FakeSage()
     fake.supplier = {**fake.supplier, "CurrencyId": 7}

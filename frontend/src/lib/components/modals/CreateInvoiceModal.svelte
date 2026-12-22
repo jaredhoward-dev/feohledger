@@ -10,7 +10,7 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { entityStore } from '#lib/stores/entity.svelte.ts';
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
-	import { DEFAULT_CURRENCY } from '#lib/utils/money.ts';
+	import { moneyInputStep, DEFAULT_CURRENCY } from '#lib/utils/money.ts';
 	import { INVOICE_FILE_ACCEPT } from '#lib/utils/invoiceFiles.ts';
 
 	let { onclose, onsaved }: { onclose: () => void; onsaved: (invoice: Invoice) => void } =
@@ -137,7 +137,7 @@
 				<span>{m('invoices.modal.field.amount')} <em class="required">*</em></span>
 				<input
 					type="number"
-					step="0.01"
+					step={moneyInputStep(currency)}
 					min="0"
 					value={amount ?? ''}
 					oninput={(e) => {

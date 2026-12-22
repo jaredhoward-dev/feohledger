@@ -187,6 +187,7 @@
 		'payments.webhook_secret': false,
 		'cards.api_key': false,
 		'cards.client_secret': false,
+		'cards.webhook_signing_secret': false,
 		'extraction.api_key': false,
 		'extraction.aws_secret_access_key': false
 	});
@@ -307,6 +308,7 @@
 		apiKey: '',
 		clientId: '',
 		clientSecret: '',
+		webhookSigningSecret: '',
 		customerHashId: '',
 		walletHashId: '',
 		expiryDays: 30,
@@ -1070,9 +1072,10 @@
 			});
 			await saveSecrets('cards', {
 				api_key: cardsFields.apiKey,
-				client_secret: cardsFields.clientSecret
+				client_secret: cardsFields.clientSecret,
+				webhook_signing_secret: cardsFields.webhookSigningSecret
 			});
-			cardsFields.apiKey = cardsFields.clientSecret = '';
+			cardsFields.apiKey = cardsFields.clientSecret = cardsFields.webhookSigningSecret = '';
 			toast(m('org.toast.sectionSaved', { section: m('org.section.cardsSaved') }), 'success');
 			unopenable.cards = false;
 		} catch (err) {
@@ -2271,6 +2274,7 @@
 					<CardsPanel
 						bind:fields={cardsFields}
 						bind:secretClear
+						{org}
 						{readOnly}
 						{isStored}
 						unopenable={unopenable.cards ?? false}

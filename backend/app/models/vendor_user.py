@@ -55,6 +55,12 @@ class VendorUser(Base, TimestampMixin):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When a privacy erasure took this login (decisions §839, migration 0187).
+    # Written by `privacy_erasure._redact_vendor_user` and by nothing else,
+    # never cleared, and the only thing that marks a login erased
+    # (`privacy_erasure.vendor_user_is_erased`): the tombstone address the
+    # erasure also leaves is a shape any address could have.
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # The control-plane `User.id` who last steered this credential — stamped by
     # `POST /api/vendors/{id}/portal-users` and re-stamped by

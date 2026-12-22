@@ -24,7 +24,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import Date, and_, case, cast, exists, func, not_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,6 +59,7 @@ from app.services.open_ap_due import (
 from app.services.payment_adapters.base import PENDING_PAYMENT_STATUSES
 from app.services.touchless import touchless_counts_select
 from app.tenant import apply_entity_scope
+from app.utils.minor_units import input_places, input_step
 
 
 # Lightweight row shape the analytics service expects. Defined at module level
@@ -559,7 +560,11 @@ async def upcoming_payments(s: DashboardScope) -> dict:
     return {
         "upcoming_payments": upcoming,
         "upcoming_total_amount": total_amount,
-        "upcoming_total_amount_reporting": total_reporting,
+        # A face-value fallback row keeps its own currency's fils (§840), so
+        # the sum is put back on the reporting currency's grid.
+        "upcoming_total_amount_reporting": total_reporting.quantize(
+            input_step(s.reporting_currency), rounding=ROUND_HALF_UP
+        ),
         "upcoming_unconverted_count": unconverted_count,
     }
 
@@ -941,8 +946,16 @@ async def discount_capture(s: DashboardScope) -> dict:
     # "matches what auditors expect") and it is what `discount_offers.
     # discount_savings` already uses for this very quantity, base × percent ÷
     # 100; this tile was the one place computing it the other way.
+    #
+    # The reporting figure rounds on the reporting currency's own grid
+    # (`minor_units.input_places`: three places for KWD / BHD / OMR, two for
+    # every other), so a dinar discount keeps its fils. The face-value figure
+    # sums invoices of every currency, is denominated in none, and stays on
+    # the cent (decisions §825 item 3, §837).
     disc_amount = func.round(Invoice.amount * sched.discount_percent / 100, 2)
-    disc_amount_reporting = func.round(s.rep.amount * sched.discount_percent / 100, 2)
+    disc_amount_reporting = func.round(
+        s.rep.amount * sched.discount_percent / 100, input_places(s.reporting_currency)
+    )
     # One row per invoice, with the completed payments collapsed to the
     # earliest `completed_at`. The schedule columns ride in the GROUP BY only
     # because they are selected; `latest_schedules()` already gives each
@@ -1026,7 +1039,8 @@ async def discount_capture(s: DashboardScope) -> dict:
                 "unconverted_count": row[4],
             }
             for row in bucket_rows.all()
-        ]
+        ],
+        currency=s.reporting_currency,
     )
     return {
         "eligible_count": discount.eligible_count,

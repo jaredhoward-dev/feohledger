@@ -17,13 +17,13 @@ The flexible questionnaire payload (``form_data``) is a free-form
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.api.pagination import PageMeta
 from app.models.procurement import IntakeStatus, IntakeType
 from app.schemas.action_verdict import CodedRefusal
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
-from app.schemas.money import OptionalMoneyAmount
+from app.schemas.money import OptionalMoneyAmount, refuse_excess_places
 
 # ---------------------------------------------------------------------------
 # Intake requests
@@ -34,8 +34,9 @@ class IntakeRequestBase(BaseModel):
     title: str = Field(..., max_length=255)
     request_type: IntakeType = IntakeType.other
     description: str | None = None
-    # Digits match `intake_requests.estimated_amount` Numeric(18, 3).
-    estimated_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    # Up to three places at the field, held to the intake's own currency by
+    # `IntakeRequestCreate` (decisions §836).
+    estimated_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     currency: CurrencyCode = "USD"
     vendor_name: str | None = Field(default=None, max_length=255)
     vendor_id: str | None = None
@@ -55,6 +56,12 @@ class IntakeRequestCreate(IntakeRequestBase):
     # client sending it gets an intake owned by itself, not a 422.
     requester_user_id: str | None = None
 
+    @model_validator(mode="after")
+    def _places_fit_currency(self) -> "IntakeRequestCreate":
+        # A KWD estimate keeps its fils; a USD one with a third place is a 422.
+        refuse_excess_places((("estimated_amount", self.estimated_amount),), self.currency)
+        return self
+
 
 class IntakeRequestUpdate(BaseModel):
     """PATCH — every field optional. Only allowed while the intake is ``open``;
@@ -63,8 +70,9 @@ class IntakeRequestUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=255)
     request_type: IntakeType | None = None
     description: str | None = None
-    # Digits match `intake_requests.estimated_amount` Numeric(18, 3).
-    estimated_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    # Held by the handler to the currency the intake will have after the edit
+    # (decisions §836).
+    estimated_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     currency: OptionalCurrencyCode = None
     vendor_name: str | None = Field(default=None, max_length=255)
     vendor_id: str | None = None

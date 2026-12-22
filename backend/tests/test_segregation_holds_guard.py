@@ -49,8 +49,11 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("invoices", "split_po_ids"): (NOT_A_SET, "purchase orders, not people"),
     ("goods_receipts", "recorded_by_user_id"): (HELD, holds.KIND_OPEN_RECEIVING),
     ("quality_inspections", "recorded_by_user_id"): (HELD, holds.KIND_OPEN_RECEIVING),
-    ("workflow_steps", "assigned_to"): (HELD, holds.KIND_OPEN_APPROVALS),
-    ("workflow_steps", "original_assigned_to"): (HELD, holds.KIND_OPEN_APPROVALS),
+    ("workflow_steps", "assigned_to"): (HELD, holds.KIND_OPEN_APPROVAL_STEPS),
+    ("workflow_steps", "original_assigned_to"): (
+        HELD,
+        holds.KIND_OPEN_APPROVAL_STEPS,
+    ),
     # --- the exception queue
     ("exceptions", "raised_by_user_id"): (HELD, holds.KIND_OPEN_EXCEPTIONS),
     ("exceptions", "decided_by_user_id"): (HELD, holds.KIND_OPEN_INVOICES),
@@ -63,7 +66,10 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("expense_reports", "employee_user_id"): (HELD, holds.KIND_OPEN_EXPENSES),
     ("expense_reports", "approved_by"): (NOT_A_SET, "recorded, never compared"),
     ("expenses", "created_by_user_id"): (HELD, holds.KIND_OPEN_EXPENSES),
-    ("expense_preapprovals", "requester_user_id"): (HELD, holds.KIND_OPEN_EXPENSES),
+    ("expense_preapprovals", "requester_user_id"): (
+        HELD,
+        holds.KIND_OPEN_EXPENSE_PREAPPROVALS,
+    ),
     ("expense_preapprovals", "decided_by"): (NOT_A_SET, "recorded, never compared"),
     # --- procurement
     ("purchase_requisitions", "requester_user_id"): (HELD, holds.KIND_OPEN_REQUISITIONS),
@@ -85,7 +91,7 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
         NOT_A_SET,
         "a supplier-portal login, not an employee account",
     ),
-    ("vendor_users", "provisioned_by_user_id"): (HELD, holds.KIND_OPEN_VENDOR_REVIEWS),
+    ("vendor_users", "provisioned_by_user_id"): (HELD, holds.KIND_OPEN_PORTAL_LOGINS),
     ("vendors", "onboarded_by_user_id"): (HELD, holds.KIND_OPEN_VENDOR_REVIEWS),
     ("vendors", "merged_by_user_id"): (NOT_A_SET, "recorded, never compared"),
     ("vendors", "kyc_verified_by"): (NOT_A_SET, "recorded, never compared"),
@@ -201,7 +207,7 @@ REFUSAL_CODES: dict[str, str] = {
     "segregation_actors": holds.KIND_OPEN_INVOICES,
     "requisition_approval_segregation": holds.KIND_OPEN_REQUISITIONS,
     "expense_report_approval_segregation": holds.KIND_OPEN_EXPENSES,
-    "expense_preapproval_segregation": holds.KIND_OPEN_EXPENSES,
+    "expense_preapproval_segregation": holds.KIND_OPEN_EXPENSE_PREAPPROVALS,
     "sanctions_adjudication_segregation": holds.KIND_OPEN_VENDOR_REVIEWS,
     "vendor_unblock_adjudicator": holds.KIND_OPEN_VENDOR_REVIEWS,
     "vendor_change_self_requested": holds.KIND_OPEN_VENDOR_CHANGES,

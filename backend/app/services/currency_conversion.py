@@ -12,7 +12,10 @@ Design choices that keep the numbers honest:
 
   - **Money is exact.** Everything is `Decimal`; a converted amount quantizes
     `ROUND_HALF_UP` to the reporting currency's minor unit (cents, or whole
-    yen for JPY; `app.utils.minor_units`). Never `float`.
+    yen for JPY; `app.utils.minor_units`). A figure that is only restated or
+    summed (a row at face value, a bucket, a rollup total) rounds onto the
+    grid its currency's money is stored on (`minor_units.input_step`: fils for
+    a three-decimal currency, cents otherwise). Never `float`.
   - **Rates are locked, not recomputed.** When an invoice's reporting amount is
     *materialized* onto the row (`materialize_reporting_amount`), the rate used
     is persisted (`Invoice.reporting_fx_rate` + `reporting_source_currency` +
@@ -40,7 +43,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import ColumnElement, and_, case, func, not_, or_, select
 
@@ -53,15 +56,30 @@ from app.services.international_payments import (
     home_currency_is_malformed,
 )
 from app.utils.currency_code import iso_currency_or_none
-from app.utils.minor_units import quantize_money
+from app.utils.minor_units import input_step, quantize_money
 
 
-def _quantize_money(value: Decimal, currency: str | None = None) -> Decimal:
+def _quantize_money(value: Decimal, currency: str) -> Decimal:
     """Round half-up to ``currency``'s minor unit (whole yen for a JPY
     reporting currency), via the shared
-    :func:`app.utils.minor_units.quantize_money`. No currency rounds to cents —
-    the face-value fallbacks, which keep the row's own stored precision."""
+    :func:`app.utils.minor_units.quantize_money`. For a figure this module
+    COMPUTES with a rate; a figure it only restates or sums uses
+    :func:`_on_grid`."""
     return quantize_money(value, currency)
+
+
+def _on_grid(value: Decimal, currency: str | None) -> Decimal:
+    """``value`` rounded half-up onto the grid ``currency``'s stored money is
+    kept on (`minor_units.input_step`, the flush hook's grid): the fils for a
+    three-decimal currency, the cent for every other, a zero-decimal, unknown
+    or absent code included (decisions §825, §840).
+
+    For a figure that is restated or summed, not computed: a stored amount, a
+    locked reporting amount, a bucket, a total. The currency's own exponent
+    (`_quantize_money`) is right for a figure converted at a rate and wrong
+    here: it would round a yen total of rows stored at cents to the whole yen,
+    and every zero-decimal figure would change."""
+    return Decimal(value).quantize(input_step(currency), rounding=ROUND_HALF_UP)
 
 
 def _row_currency(value: object) -> str | None:
@@ -162,7 +180,7 @@ async def convert_amount(
     tgt = reporting_currency.upper()
     if src == tgt:
         return ConvertedAmount(
-            amount=_quantize_money(amount),
+            amount=_on_grid(amount, tgt),
             source_currency=src,
             reporting_currency=tgt,
             fx_rate=Decimal("1"),
@@ -362,25 +380,57 @@ def reporting_amount_for_row(
     ``unconverted`` at face value, whatever lock it carries: a lock on such a
     row was made up (decisions §473).
 
+    The figure is on the grid of the currency it is denominated in
+    (`_on_grid`): the reporting currency's for a locked or same-currency row,
+    the row's own for a face-value fallback, so a dinar amount keeps its fils
+    either way and a cent currency reads exactly as before (decisions §840).
+
     Returns `(reporting_amount, unconverted)`.
+    """
+    figure, grid_currency, unconverted = _resolve_row(
+        amount=amount,
+        currency=currency,
+        reporting_currency=reporting_currency,
+        persisted_reporting_currency=persisted_reporting_currency,
+        persisted_reporting_amount=persisted_reporting_amount,
+    )
+    return _on_grid(figure, grid_currency), unconverted
+
+
+def _resolve_row(
+    *,
+    amount: Decimal,
+    currency: str | None,
+    reporting_currency: str,
+    persisted_reporting_currency: str | None,
+    persisted_reporting_amount: Decimal | None,
+) -> tuple[Decimal, str | None, bool]:
+    """The rule behind `reporting_amount_for_row`, before any rounding:
+    `(figure, the currency it is denominated in, unconverted)`.
+
+    Unrounded because `rollup_to_reporting_currency` must add the same exact
+    values `invoice_reporting_amount_sql` has Postgres add, and round once per
+    bucket as `rollup_from_grouped_rows` does. Rounding each row first is only
+    the same sum while every row is already on the rounding grid, which a
+    three-decimal row beside a cent reporting currency is not.
     """
     tgt = reporting_currency.upper()
     cur = _row_currency(currency)
     if cur is None:
-        return _quantize_money(Decimal(str(amount))), True
+        return Decimal(str(amount)), None, True
 
     if (
         persisted_reporting_amount is not None
         and persisted_reporting_currency is not None
         and persisted_reporting_currency.upper() == tgt
     ):
-        return _quantize_money(Decimal(str(persisted_reporting_amount))), False
+        return Decimal(str(persisted_reporting_amount)), tgt, False
 
     if cur == tgt:
-        return _quantize_money(Decimal(str(amount))), False
+        return Decimal(str(amount)), tgt, False
 
     # Foreign row with no usable lock — can't fabricate a rate here.
-    return _quantize_money(Decimal(str(amount))), True
+    return Decimal(str(amount)), cur, True
 
 
 def reporting_amount_at_locked_rate(
@@ -416,6 +466,10 @@ def reporting_amount_at_locked_rate(
     figure against a reporting-currency limit at face value, the §196
     substitution inside an approval gate (decisions §466).
 
+    A figure this restates (no rate applied) is on the grid of the currency
+    it is in, as in `reporting_amount_for_row`: a same-currency dinar amount
+    reaches the threshold with its fils (decisions §840).
+
     Returns `(reporting_amount, unconverted)`.
     """
     from app.services.payment_runs import payable_currency_code
@@ -423,10 +477,10 @@ def reporting_amount_at_locked_rate(
     tgt = (reporting_currency or "USD").strip().upper()
     cur = payable_currency_code(currency)
     if cur is None:
-        return _quantize_money(Decimal(str(amount))), True
+        return _on_grid(Decimal(str(amount)), None), True
 
     if cur == tgt:
-        return _quantize_money(Decimal(str(amount))), False
+        return _on_grid(Decimal(str(amount)), tgt), False
 
     rate = None if persisted_fx_rate is None else Decimal(str(persisted_fx_rate))
     if (
@@ -440,7 +494,7 @@ def reporting_amount_at_locked_rate(
         return _quantize_money(Decimal(str(amount)) * rate, tgt), False
 
     # No lock we can prove describes this currency pair.
-    return _quantize_money(Decimal(str(amount))), True
+    return _on_grid(Decimal(str(amount)), cur), True
 
 
 @dataclass(frozen=True)
@@ -678,23 +732,26 @@ def rollup_to_reporting_currency(
     foreign rows without a lock fall through at face value and bump
     `unconverted_count`. The per-currency breakdown lets the UI show the
     original-currency split alongside the unified total.
+
+    Rounding is `rollup_from_grouped_rows`' exactly, so the two stay equal for
+    every input: rows are added unrounded, each bucket's `reporting_amount` and
+    the total land on the reporting currency's grid, each bucket's
+    `original_amount` on its own currency's (decisions §840).
     """
     tgt = reporting_currency.upper()
-    total = Decimal("0")
     unconverted = 0
-    buckets: dict[str, dict] = {}
+    buckets: dict[str | None, dict] = {}
 
     for r in rows:
         amount = Decimal(str(r.get("amount") or 0))
         currency = _row_currency(r.get("currency"))
-        rep_amt, is_unconverted = reporting_amount_for_row(
+        rep_amt, _grid, is_unconverted = _resolve_row(
             amount=amount,
             currency=currency,
             reporting_currency=tgt,
             persisted_reporting_currency=r.get("reporting_currency"),
             persisted_reporting_amount=r.get("reporting_amount"),
         )
-        total += rep_amt
         if is_unconverted:
             unconverted += 1
         b = buckets.setdefault(
@@ -715,19 +772,23 @@ def rollup_to_reporting_currency(
     by_currency = [
         CurrencyBreakdownEntry(
             currency=cur,
-            original_amount=_quantize_money(b["original_amount"]),
-            reporting_amount=_quantize_money(b["reporting_amount"]),
+            original_amount=_on_grid(b["original_amount"], cur),
+            reporting_amount=_on_grid(b["reporting_amount"], tgt),
             count=b["count"],
             unconverted_count=b["unconverted_count"],
         )
-        for cur, b in sorted(
-            buckets.items(), key=lambda kv: kv[1]["reporting_amount"], reverse=True
-        )
+        for cur, b in buckets.items()
     ]
+    # Ties break on the code, so the fold and the grouped reducer agree on
+    # order as well as on figures once two buckets round to the same value.
+    by_currency.sort(key=lambda e: e.currency or "")
+    by_currency.sort(key=lambda e: e.reporting_amount, reverse=True)
 
     return ReportingRollup(
         reporting_currency=tgt,
-        total_reporting_amount=_quantize_money(total),
+        total_reporting_amount=_on_grid(
+            sum((e.reporting_amount for e in by_currency), Decimal("0")), tgt
+        ),
         total_count=sum(b.count for b in by_currency),
         unconverted_count=unconverted,
         by_currency=by_currency,
@@ -1007,25 +1068,35 @@ def rollup_from_grouped_rows(
     `reporting_amount` when it matches the target currency, else face `amount`)
     and `unconverted_count` counted the foreign rows that fell back to face
     value — i.e. the CASE expressions in the query mirror
-    `reporting_amount_for_row`. Because invoice money columns are 2dp, summing
-    then quantizing here matches the row-at-a-time quantize-then-sum above.
+    `reporting_amount_for_row`.
+
+    Each bucket's `reporting_amount`, and the total of those, is rounded onto
+    the reporting currency's grid (`_on_grid`: the fils for a KWD reporting
+    currency, the cent for every other), and its `original_amount` onto the
+    bucket's own currency's. The row-at-a-time fold adds the same unrounded
+    values and rounds at the same two points, so the two agree for every
+    input, a three-decimal row beside a cent reporting currency included
+    (decisions §840).
     """
     tgt = reporting_currency.upper()
     by_currency = [
         CurrencyBreakdownEntry(
-            currency=_row_currency(g["currency"]),
-            original_amount=_quantize_money(Decimal(str(g["original_amount"] or 0))),
-            reporting_amount=_quantize_money(Decimal(str(g["reporting_amount"] or 0))),
+            currency=(cur := _row_currency(g["currency"])),
+            original_amount=_on_grid(Decimal(str(g["original_amount"] or 0)), cur),
+            reporting_amount=_on_grid(Decimal(str(g["reporting_amount"] or 0)), tgt),
             count=int(g["count"] or 0),
             unconverted_count=int(g["unconverted_count"] or 0),
         )
         for g in groups
     ]
+    # Ties break on the code, so the fold and the grouped reducer agree on
+    # order as well as on figures once two buckets round to the same value.
+    by_currency.sort(key=lambda e: e.currency or "")
     by_currency.sort(key=lambda e: e.reporting_amount, reverse=True)
     return ReportingRollup(
         reporting_currency=tgt,
-        total_reporting_amount=_quantize_money(
-            sum((e.reporting_amount for e in by_currency), Decimal("0"))
+        total_reporting_amount=_on_grid(
+            sum((e.reporting_amount for e in by_currency), Decimal("0")), tgt
         ),
         total_count=sum(e.count for e in by_currency),
         unconverted_count=sum(e.unconverted_count for e in by_currency),
@@ -1156,7 +1227,7 @@ async def compute_unrealized_fx_gain_loss(
         entries.append(
             UnrealizedFXEntry(
                 currency=cur,
-                open_original_amount=_quantize_money(b["open_original"]),
+                open_original_amount=_on_grid(b["open_original"], cur),
                 booked_reporting_amount=booked,
                 current_reporting_amount=current_reporting,
                 unrealized_gain_loss=gain_loss,

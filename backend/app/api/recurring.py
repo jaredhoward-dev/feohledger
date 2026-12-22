@@ -32,7 +32,7 @@ from app.api.deps import (
 )
 from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import MAX_PAGE
-from app.api.refusals import coded_refusal
+from app.api.refusals import coded_refusal, refuse_places_after_edit
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.recurring_invoice import (
@@ -483,6 +483,9 @@ async def update_template(
 ):
     template = await _get_scoped(db, template_id, entity_id)
     data = body.model_dump(exclude_unset=True)
+    # The amount is held to the currency the template will have after this
+    # edit (decisions §836).
+    refuse_places_after_edit(template, data, ("amount",))
 
     # Only a CHANGED code is judged: the form re-sends every field, and a
     # template coded before its account was retired must stay editable.

@@ -149,6 +149,20 @@ the currency of the record or set it rounds: so a KWD figure keeps its fils
 and no two- or zero-decimal figure moves. A rollup that mixes currencies keeps
 the cent (`docs/decisions.md` §825).
 
+The reporting rollups follow the same rule (`docs/decisions.md` §840).
+`rollup_from_grouped_rows`, the row-at-a-time `rollup_to_reporting_currency`
+and the vendor rollups built on them round each bucket's `reporting_amount`
+and `total_reporting_amount` on the **reporting currency's** grid, and each
+bucket's `original_amount` on **that bucket's own** currency's, so a KWD
+reporting total, and a KWD bucket under a USD reporting currency, keep their
+fils. Both paths add unrounded rows and round once per bucket, then total the
+rounded buckets, which is what keeps them equal for every input. The per-row
+resolvers (`reporting_amount_for_row`, `reporting_amount_at_locked_rate`) put
+a figure they only restate on the grid of the currency it is in: the reporting
+currency's for a locked or same-currency row, the row's own for a face-value
+fallback, the cent for a row with no known currency. A figure converted at a
+rate still rounds to the reporting currency's minor unit (`quantize_money`).
+
 ## Roll-up into the aggregates
 
 `currency_conversion.rollup_to_reporting_currency(rows, reporting_currency=...)`
