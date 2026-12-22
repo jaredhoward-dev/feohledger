@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import select, update
@@ -103,6 +103,10 @@ async def test_a_close_that_failed_leaves_the_answer_alone_and_the_sweep_lands_i
         (deferral,) = (
             await s.execute(select(DataSubjectRequest).where(DataSubjectRequest.subject_id == uid))
         ).scalars()
+        # b had also taken longer to answer, and said why.
+        extended = date.today() + timedelta(days=60)
+        deferral.extended_due = extended
+        deferral.extension_reason = "The invoice is still in dispute."
         await s.execute(
             update(Invoice).where(Invoice.uploaded_by_id == uid).values(status=InvoiceStatus.paid)
         )
@@ -129,6 +133,8 @@ async def test_a_close_that_failed_leaves_the_answer_alone_and_the_sweep_lands_i
     assert row.status == STATUS_SUPERSEDED
     assert row.completed_at == datetime.fromisoformat(done.json()["completed_at"])
     assert row.record_counts == {"held_by": {"open_invoices": 1}}
+    # The reason was written for the person; the dates are the record (§867).
+    assert (row.extension_reason, row.extended_due) == (None, extended)
     (audit,) = await _closed_audits(realdb, "b", deferral.id)
     assert audit.actor_id is None
     assert audit.organization_id == b.org_id
