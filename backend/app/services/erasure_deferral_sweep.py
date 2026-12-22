@@ -17,7 +17,12 @@ same case, and a second run finds nothing.
 **Only an erased account.** ``users.erased_at`` is written by the account
 erasure and by nothing else (§829). A workspace that erases one membership
 leaves it NULL, and so does a deactivation, a removal and a person leaving:
-their deferrals are not touched.
+their deferrals are not touched. An account row an admin deleted outright has
+no ``erased_at`` to read either, and that is right: a delete takes the account
+and leaves this workspace's notifications, chat names and assistant-meter rows
+of the person, so their request has not been carried out. The history says so
+(``subject_removed``) and the admin's retry erases what is left and closes it
+(decisions §876).
 
 **Only the person's own request.** What a workspace itself asked for is the
 erasure of ITS records of the person, which no other workspace's erasure

@@ -372,6 +372,37 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		await expect(page.getByText('Waiting on open records')).toHaveCount(2);
 	});
 
+	test('a member who was deleted: says it is still to be erased, with the retry alone (decisions §876)', async ({
+		page
+	}) => {
+		await page.route('**/api/privacy/requests', (route) =>
+			route.fulfill({
+				json: {
+					total: 1,
+					requests: [
+						row({
+							id: 'r9',
+							status: 'deferred',
+							subject_removed: true,
+							record_counts: { held_by: { open_invoices: 2 } }
+						})
+					]
+				}
+			})
+		);
+		await page.goto('/admin/privacy');
+		const line = page.locator('tbody tr', { hasText: SUBJECT });
+		await expect(line).toContainText('Still to be erased');
+		await expect(line).not.toContainText('Waiting on open records');
+		await expect(line.getByTestId('erasure-subject-removed')).toContainText(
+			'Removing someone does not erase what the workspace keeps about them'
+		);
+		await expect(line).not.toContainText('2 unpaid invoices');
+		await expect(line.getByRole('button', { name: `Override for ${SUBJECT}` })).toHaveCount(0);
+		await line.getByRole('button', { name: `Try again for ${SUBJECT}` }).click();
+		await expect(page.getByRole('dialog')).toBeVisible();
+	});
+
 	/** A waiting request that can be extended, as the history lists it. */
 	const waiting = (over: Record<string, unknown> = {}) =>
 		row({
