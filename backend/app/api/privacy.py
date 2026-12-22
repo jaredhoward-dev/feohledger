@@ -954,6 +954,16 @@ async def override_deferred_erasure(
     deferred = await _lock_deferred_erasure(
         db, org.id, request_id, otherwise=not_deferred, lock=False
     )
+    subject_id = deferred.subject_id
+    # The account before the request row, the order every erasure takes them in
+    # (decisions §872). The other way round, this and an erasure of the same
+    # person could each hold what the other waits for, in two databases, which
+    # neither would see. A second override waits here, then finds the deferral
+    # closed (`superseded`) and is refused: one deferral, one erasure.
+    # Before the step-up, so a double submit is told that, not that the code it
+    # shares with the first was wrong.
+    await control_db.execute(select(User.id).where(User.id == subject_id).with_for_update())
+    await _lock_deferred_erasure(db, org.id, request_id, otherwise=not_deferred)
     step_up_proof = await require_sensitive_step_up(
         user,
         body.step_up,
@@ -961,14 +971,6 @@ async def override_deferred_erasure(
         operation=STEP_UP_OPERATION_ERASURE_OVERRIDE,
         host=host,
     )
-    subject_id = deferred.subject_id
-    # The account before the request row, the order every erasure takes them in
-    # (decisions §872). The other way round, this and an erasure of the same
-    # person could each hold what the other waits for, in two databases, which
-    # neither would see. A second override waits here, then finds the deferral
-    # closed (`superseded`) and is refused: one deferral, one erasure.
-    await control_db.execute(select(User.id).where(User.id == subject_id).with_for_update())
-    await _lock_deferred_erasure(db, org.id, request_id, otherwise=not_deferred)
     if await _account_erased_at(control_db, subject_id) is not None or not await _members_among(
         control_db, org.id, {subject_id}
     ):

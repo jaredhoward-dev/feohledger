@@ -377,14 +377,15 @@ async def test_an_account_erased_while_the_override_runs_records_no_override(
 
     await _invoice(realdb, uploaded_by_id=pat["user_id"])
     deferred = await _deferred(realdb, pat["user_id"])
-    real = privacy.require_sensitive_step_up
+    real = privacy._lock_deferred_erasure
 
-    async def _then_erased(*args, **kwargs):
-        answer = await real(*args, **kwargs)
-        await _account_erased_elsewhere(realdb, pat["user_id"])
+    async def _then_erased(*args, lock=True, **kwargs):
+        answer = await real(*args, lock=lock, **kwargs)
+        if not lock:
+            await _account_erased_elsewhere(realdb, pat["user_id"])
         return answer
 
-    monkeypatch.setattr(privacy, "require_sensitive_step_up", _then_erased)
+    monkeypatch.setattr(privacy, "_lock_deferred_erasure", _then_erased)
     r = await _override(realdb, deferred.id)
 
     assert r.status_code == 200, r.text

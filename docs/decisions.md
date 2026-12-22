@@ -48086,7 +48086,8 @@ a deadlock neither server detects.
    ends. An admin's override of a deferred erasure (§859) locked the request
    row in the tenant before the account, and an erasure of the same person
    takes them the other way round: it now locks the account first and re-reads
-   the request under its lock. A SCIM `DELETE` now locks the account row first, as `PUT` and `PATCH`
+   the request under its lock, both before the second factor, so the second of
+   two submits is told the request was handled, not that its code was wrong. A SCIM `DELETE` now locks the account row first, as `PUT` and `PATCH`
    did.
 
 **Rejected.**
