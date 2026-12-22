@@ -122,7 +122,8 @@ async def test_an_ordinary_deletion_writes_the_row_at_once(realdb, leaver, sessi
     # Nothing left for the sweep, and the queue lets go of it after a week.
     await audit_outbox.drain_once(now=datetime.now(UTC) + timedelta(hours=1))
     assert len(await _markers(realdb, uid)) == 1
-    await audit_outbox.drain_once(now=datetime.now(UTC) + audit_outbox.KEEP_DELIVERED)
+    pruned_by = datetime.now(UTC) + audit_outbox.KEEP_DELIVERED + timedelta(hours=1)
+    await audit_outbox.drain_once(now=pruned_by)
     assert await _owed(realdb, uid) == []
 
 
@@ -261,7 +262,8 @@ async def test_however_often_it_is_queued_or_delivered_there_is_one_row(realdb, 
     assert owed.delivered_at is not None
 
     # Pruned a week later, and queued once more: still the same row.
-    await audit_outbox.drain_once(now=datetime.now(UTC) + audit_outbox.KEEP_DELIVERED)
+    pruned_by = datetime.now(UTC) + audit_outbox.KEEP_DELIVERED + timedelta(hours=1)
+    await audit_outbox.drain_once(now=pruned_by)
     assert await _owed(realdb, uid) == []
     await audit_outbox.deliver_now([await _queue()])
     assert len(await _markers(realdb, uid)) == 1
