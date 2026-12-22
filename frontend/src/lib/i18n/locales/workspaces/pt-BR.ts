@@ -40,7 +40,7 @@ export const messages = {
 	'workspaces.account.erase.button': "Excluir minha conta…",
 	'workspaces.account.erase.checking': "Verificando…",
 	'workspaces.account.erase.title': "Excluir sua conta?",
-	'workspaces.account.erase.dialogBody': "Isso exclui sua conta permanentemente e desconecta você de todos os lugares. Não é possível desfazer. Os registros do seu trabalho ficam nos espaços de trabalho aos quais pertencem.",
+	'workspaces.account.erase.dialogBody': "Isso exclui sua conta permanentemente e desconecta você de todos os lugares. Não é possível desfazer. Os registros do seu trabalho ficam nos espaços de trabalho aos quais pertencem. As aprovações que aguardam você passam para o proprietário de cada espaço de trabalho.",
 	'workspaces.account.erase.confirm': "Excluir minha conta",
 	'workspaces.account.erase.busy': "Excluindo…",
 	'workspaces.account.erase.failed': "Não foi possível excluir sua conta. Tente novamente.",

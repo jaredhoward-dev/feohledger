@@ -244,7 +244,7 @@ export const messages = {
 	'profile.leave.owner': "Usted es el propietario de este espacio de trabajo, así que no puede salir de él. Primero transfiera la propiedad a otro administrador.",
 	'profile.leave.button': "Salir del espacio de trabajo…",
 	'profile.leave.dialogTitle': "¿Salir de este espacio de trabajo?",
-	'profile.leave.dialogBody': "Pierde el acceso a este espacio de trabajo de inmediato y se cierra su sesión en él en todos los dispositivos. Su cuenta y sus otros espacios de trabajo no se ven afectados.",
+	'profile.leave.dialogBody': "Pierde el acceso a este espacio de trabajo de inmediato y se cierra su sesión en él en todos los dispositivos. Su cuenta y sus otros espacios de trabajo no se ven afectados. Las facturas que esperan su aprobación pasan a su propietario.",
 	'profile.leave.confirm': "Salir del espacio de trabajo",
 	'profile.leave.busy': "Saliendo…",
 	'profile.account.updated': 'Perfil actualizado',

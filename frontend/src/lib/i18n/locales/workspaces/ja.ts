@@ -40,7 +40,7 @@ export const messages = {
 	'workspaces.account.erase.button': "アカウントを削除…",
 	'workspaces.account.erase.checking': "確認中…",
 	'workspaces.account.erase.title': "アカウントを削除しますか？",
-	'workspaces.account.erase.dialogBody': "アカウントは完全に削除され、すべての場所でサインアウトされます。元に戻すことはできません。あなたの作業の記録は、それぞれのワークスペースに残ります。",
+	'workspaces.account.erase.dialogBody': "アカウントは完全に削除され、すべての場所でサインアウトされます。元に戻すことはできません。あなたの作業の記録は、それぞれのワークスペースに残ります。あなたの対応を待っている承認は、各ワークスペースのオーナーに引き継がれます。",
 	'workspaces.account.erase.confirm': "アカウントを削除",
 	'workspaces.account.erase.busy': "削除中…",
 	'workspaces.account.erase.failed': "アカウントを削除できませんでした。もう一度お試しください。",
