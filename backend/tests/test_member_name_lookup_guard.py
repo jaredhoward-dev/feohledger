@@ -189,6 +189,14 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "_usable_account": (1, LOCK, "the account row lock before a new workspace's membership"),
         "resend_link_target": (1, MEMBERS, "the admin of the named workspace, by membership"),
     },
+    "app/services/workflow_approvers.py": {
+        "naming_approvers": (
+            2,
+            LOCK,
+            "holds the accounts new workflow steps name, and which are active members; "
+            "no name or address is read",
+        ),
+    },
     "app/services/workspace_closure.py": {
         "_rehome_shared_accounts": (2, MEMBERS, "accounts homed in the closing workspace"),
     },
