@@ -95,7 +95,12 @@ from app.schemas.privacy import (
 from app.services import partner_staff
 from app.services.admin_lockout import LAST_ADMIN_MESSAGE, LastAdminLockout
 from app.services.audit_dispatch import dispatch_audit
-from app.services.erasure_deferral_notices import answer_term, carried_out_elsewhere
+from app.services.erasure_deferral_notices import (
+    answer_term,
+    asked_by_the_person,
+    carried_out_elsewhere,
+    email_erasure_extended,
+)
 from app.services.privacy_erasure import (
     OverrideBlocked,
     erase_subject,
@@ -818,9 +823,14 @@ async def extend_deferred_erasure(
     (409 ``erasure_extension_too_late``) once the first month is over: the
     person has to be told of an extension, and why, within that month, so a
     later one is not an extension the workspace can rely on. Refused too
-    (409 ``erasure_extension_at_limit``) once it is at the ceiling. Recording it here
-    does not tell the person; their profile card shows the date and the reason
-    when they ask again, and the workspace tells them itself.
+    (409 ``erasure_extension_at_limit``) once it is at the ceiling.
+
+    When the request is the person's own, they are emailed the new date and the
+    reason once the extension has committed (decisions §874). The send is
+    awaited, so the answer says whether the mail service took it
+    (``extension_emailed_at``); one that fails leaves the extension standing
+    and the field null, and the workspace tells them itself. A workspace's own
+    request emails nobody.
 
     The audit row carries the dates and never the reason, which is written for
     the person and may address them; the reason stays on the request.
@@ -848,6 +858,9 @@ async def extend_deferred_erasure(
     row.extension_reason = body.reason
     row.extended_at = now
     row.extended_by = user.id
+    # The email is about the extension in force: this one is not told yet.
+    row.extension_emailed_at = None
+    theirs = asked_by_the_person(row)
     summary = DataSubjectRequestSummary.from_row(row)
     await dispatch_audit(
         db,
@@ -866,6 +879,13 @@ async def extend_deferred_erasure(
         },
     )
     await db.commit()
+    if theirs:
+        # Nothing is pending here; ending the read gives its connection back
+        # before the wait on the mail service.
+        await control_db.commit()
+        summary.extension_emailed_at = await email_erasure_extended(
+            organization_id=org.id, db_name=org.db_name, request_id=request_id, extended_at=now
+        )
     return summary
 
 

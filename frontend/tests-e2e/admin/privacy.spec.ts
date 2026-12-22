@@ -418,7 +418,7 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		return dialog;
 	}
 
-	test('extends the time to answer, and says to tell the person (decisions §867)', async ({
+	test('extends the time to answer, and says the person was emailed (decisions §867, §874)', async ({
 		page
 	}) => {
 		// The server's rules are pytest's (`test_erasure_extension.py`); this pins
@@ -433,6 +433,7 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 				extended_due: body.due,
 				extended_at: '2026-12-20T12:00:00Z',
 				extension_reason: body.reason,
+				extension_emailed_at: '2026-12-20T12:00:01Z',
 				extension_refusal: AT_LIMIT,
 				extendable_until: null
 			};
@@ -443,17 +444,18 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		const answer = page.getByTestId('erasure-answer');
 		await expect(answer).toContainText('The person asked for this themselves.');
 		await expect(answer).toContainText('due by Jan 12, 2027, one month after it was received');
-		await expect(answer.getByTestId('erasure-tell-by')).toHaveCount(0);
+		await expect(answer.getByTestId('erasure-told')).toHaveCount(0);
 		await answer.getByRole('button', { name: `Extend for ${OWN}`, exact: true }).click();
 		const dialog = page.getByRole('dialog', { name: 'Extend the time to answer' });
 		await expect(dialog).toContainText('must be told of the extension, and why, by Jan 12, 2027');
+		await expect(dialog).toContainText('Extending emails them the new date and your reason');
 		const due = dialog.getByLabel('New date for the answer');
 		await expect(due).toHaveAttribute('min', '2027-01-13');
 		await expect(due).toHaveAttribute('max', '2027-03-12');
 		await expect(due).toHaveAccessibleDescription(
 			'From Jan 13, 2027 to Mar 12, 2027. The extension can be recorded until the end of Jan 12, 2027, UTC time.'
 		);
-		const reason = dialog.getByLabel('Reason (the person can see it; name no one)');
+		const reason = dialog.getByLabel('Reason (emailed to the person; name no one)');
 		await expect(reason).toHaveAccessibleDescription('At least 10 characters.');
 		const confirm = dialog.getByRole('button', { name: `Extend for ${OWN}`, exact: true });
 		await expect(confirm).toBeDisabled();
@@ -466,16 +468,49 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		expect(posted).toEqual([{ reason: REASON, due: '2027-03-12' }]);
 		await expect(answer).toContainText('due by Mar 12, 2027');
 		await expect(answer).toContainText(`Reason given: “${REASON}”`);
-		// On the row, not only in the toast: it is still to be done.
-		await expect(answer.getByTestId('erasure-tell-by')).toHaveText(
-			'Tell the person, with the reason, by Jan 12, 2027.'
+		await expect(answer.getByTestId('erasure-told')).toHaveText(
+			'Emailed to the person, with the reason, on Dec 20, 2026.'
 		);
+		await expect(
+			page.getByText('Extended to Mar 12, 2027. The person was emailed the new date and your reason.')
+		).toBeVisible();
 		// At the limit: refused, and why.
 		const extend = answer.getByRole('button', { name: `Extend for ${OWN}`, exact: true });
 		await expect(extend).toBeDisabled();
 		await expect(extend).toHaveAccessibleDescription(
 			/already extended to the latest date allowed, Mar 12, 2027/
 		);
+	});
+
+	test('an extension whose email was not sent says so, and to tell the person (decisions §874)', async ({
+		page
+	}) => {
+		let saved: Record<string, unknown> = {};
+		await page.route('**/api/privacy/requests/x1/extension', (route) => {
+			saved = {
+				answer_due: '2027-02-01',
+				extended_due: '2027-02-01',
+				extended_at: '2026-12-20T12:00:00Z',
+				extension_reason: REASON,
+				extension_emailed_at: null
+			};
+			return route.fulfill({ json: waiting(saved) });
+		});
+		await history(page, () => [waiting(saved)]);
+		const dialog = await fillExtension(page);
+		await dialog.getByRole('button', { name: `Extend for ${OWN}`, exact: true }).click();
+
+		await expect(dialog).toHaveCount(0);
+		await expect(
+			page.getByText('Extended to Feb 1, 2027, but the email to the person is not confirmed as sent.')
+		).toBeVisible();
+		// On the row, not only in the toast: it is still to be done.
+		const told = page.getByTestId('erasure-answer').getByTestId('erasure-told');
+		const TELL =
+			'The email to the person is not confirmed as sent. Tell them yourself, with the reason, by Jan 12, 2027.';
+		await expect(told).toHaveText(TELL);
+		await page.reload();
+		await expect(told).toHaveText(TELL);
 	});
 
 	test('tells two waiting requests for one person apart, and extends the one chosen', async ({
@@ -513,7 +548,7 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 		await expect(dialog).toHaveCount(0);
 		expect(posted).toEqual(['/api/privacy/requests/x2/extension']);
 		await expect(answers.nth(0)).toContainText('due by Feb 1, 2027');
-		await expect(answers.nth(0).getByTestId('erasure-tell-by')).toHaveCount(0);
+		await expect(answers.nth(0).getByTestId('erasure-told')).toHaveCount(0);
 		await expect(answers.nth(1)).toContainText('due by Jan 12, 2027');
 	});
 

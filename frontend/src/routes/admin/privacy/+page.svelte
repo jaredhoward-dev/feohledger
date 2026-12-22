@@ -42,6 +42,7 @@
 		extensionOffered,
 		askedByPerson,
 		answerDueKey,
+		extensionToldKey,
 		dsarCountLines,
 		subjectTypeLabelKey,
 		type SubjectType
@@ -381,12 +382,17 @@
 				due: extensionDue
 			});
 			extending = null;
-			toast(
-				askedByPerson(saved)
-					? m('admin.privacy.toast.extended', { date: formatDate(saved.extension_tell_by) })
-					: m('admin.privacy.toast.extendedWorkspace', { date: formatDate(saved.answer_due) }),
-				'success'
-			);
+			const date = formatDate(saved.answer_due);
+			// The extension stands either way; the email to the person may not
+			// have gone out, and then the admin has to tell them (§874).
+			if (!askedByPerson(saved)) {
+				toast(m('admin.privacy.toast.extendedWorkspace', { date }), 'success');
+			} else if (saved.extension_emailed_at) {
+				toast(m('admin.privacy.toast.extended', { date }), 'success');
+			} else {
+				const tellBy = formatDate(saved.extension_tell_by);
+				toast(m('admin.privacy.toast.extendedNotEmailed', { date, tellBy }), 'error');
+			}
 			await loadRequests();
 		} catch (e) {
 			toast(privacyError(e, m('admin.privacy.error.extend')), 'error');
@@ -570,6 +576,7 @@
 							{:else if r.status === 'deferred'}
 								<Badge tone="warning">{m('admin.privacy.status.deferred')}</Badge>
 								{#if r.answer_due}
+									{@const toldKey = extensionToldKey(r)}
 									<!-- On every waiting request, the older ones included: each
 									     has a due date of its own. -->
 									<div class="deferred" data-testid="erasure-answer">
@@ -589,9 +596,11 @@
 										{#if r.extension_reason}
 											<p>{m('admin.privacy.deferred.extensionReason', { reason: r.extension_reason })}</p>
 										{/if}
-										{#if r.extended_at && askedByPerson(r)}
-											<p data-testid="erasure-tell-by">
-												{m('admin.privacy.deferred.tellBy', { date: formatDate(r.extension_tell_by) })}
+										{#if toldKey}
+											<p data-testid="erasure-told">
+												{m(toldKey, {
+													date: formatDate(r.extension_emailed_at ?? r.extension_tell_by)
+												})}
 											</p>
 										{/if}
 										{#if extensionOffered(r.extension_refusal)}

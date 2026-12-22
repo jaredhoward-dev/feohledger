@@ -630,15 +630,38 @@ and an admin without one must not miss the month for it.
   workspace's is a 404. The row is locked, so two extensions at once, or an
   extension and an override, are judged one after the other.
 
-**Recording it does not tell the person.** The page says so and names the day
-they must be told by. The reason is written for them: the person's card shows
-it with the new date, when the request extended is the one they made. For that
-reason it is kept on the request row (`extension_reason`, beside
-`extended_due`, `extended_at`, `extended_by`; tenant migration
-`0188_dsr_extension`) and not on the `privacy.erasure.extended` audit row,
-which holds the previous and the new date, the day to tell the person by and
-the subject's id. A further extension replaces the reason on the row; the trail
-keeps every date.
+**The person is emailed** (decisions §874) when the request extended is the
+one they made: which workspace, the day they asked, the new date, the admin's
+reason, and their right to complain in the words of their profile card
+(`notification_templates.render_erasure_extended`, catalogue keys
+`erasure_extended.*`, six locales, the account's own `users.locale`).
+`erasure_deferral_notices.email_erasure_extended` sends it once the extension
+has committed, and the request waits for the mail service, at most 20 seconds,
+so the response already says how it went.
+
+- `extension_emailed_at` on the row (tenant migration
+  `0189_dsr_extension_emailed`) is when the mail service accepted the email.
+  `null` means it is not known to be sent: the adapter failed or timed out, the
+  process stopped in between, or there was no address. The extension stands
+  either way. The page then asks the admin to tell the person themselves, by
+  the last day of the first month. Accepted is not delivered: a later bounce is
+  not recorded.
+- A further extension clears it and emails again. An email overtaken by
+  another extension marks nothing.
+- A deactivated account is still emailed, since it cannot sign in to read its
+  card. An account erased meanwhile, or one with no usable address, is not.
+- A workspace's own request emails nobody, and the form says so.
+- The reason is free text sent from our address, so
+  `email_text.free_text_for_email` puts it on one line, removes markup
+  brackets and defangs links (`https[://]pay[.]example`) without dropping a
+  word, and the HTML part escapes it. No log line carries it or the address.
+
+The reason is also on the person's card, beside the new date. It is kept on the
+request row (`extension_reason`, beside `extended_due`, `extended_at`,
+`extended_by`; tenant migration `0188_dsr_extension`) and not on the
+`privacy.erasure.extended` audit row, which holds the previous and the new
+date, the day to tell the person by and the subject's id. A further extension
+replaces the reason on the row; the trail keeps every date.
 
 Every surface reads the date through `erasure_deferral_notices.answer_term`:
 the history (`answer_due`), the Privacy page, the admins' notice and the
@@ -647,7 +670,8 @@ extension does not send another. The page shows the date on every waiting
 request, since a workspace's own erasure and the person's are two requests with
 a date each, and says on each who asked. **Extend** is disabled beside the
 server's reason when none can be recorded, a late answer is said to be overdue,
-and the person's own extended request keeps the day to tell them by.
+and the person's own extended request says when they were emailed, or else to
+tell them and by which day.
 
 **What the person is told.** The `409 account_erasure_blocked` of their own
 request carries `params.deferrals`, one per workspace whose open records hold
@@ -812,8 +836,9 @@ latest date an extension recorded now may set, `null` when none can be) and
 answers with, else `null`); all four are `null` on every other row.
 `answer_overdue` is `true` once the last day to answer has passed, by the UTC
 date, and `false` otherwise. `extended_due`, `extended_at` and
-`extension_reason` hold an extension that was recorded, also once the request
-is answered.
+`extension_reason` hold an extension that was recorded; the dates stay once the
+request is answered. `extension_emailed_at` is when the person was emailed about
+it, `null` when that is not known or the request is the workspace's own.
 
 ## What is redacted vs. preserved
 
@@ -1274,7 +1299,8 @@ reached by asking again rather than answered with `noop`.
 `0054_data_subject_requests`) is the queryable request index — strictly PII-free
 (request type/status, resolved subject UUID + type, requesting admin, counts,
 timestamps, and an extension's date and reason, decisions §867: the reason is
-free text an admin types, asked to name no one, like `note`). The migration is gated on the `invoices` table so it no-ops on the
+free text an admin types, asked to name no one, like `note`; and when the person
+was emailed about it, §874). The migration is gated on the `invoices` table so it no-ops on the
 control plane and fans out to every tenant via
 `scripts/migrate_all_tenants.py`; it mirrors the model so fresh tenants built via
 `tenant_provisioning._create_tenant_tables` (`create_all`) match a migrated one.
@@ -1284,6 +1310,10 @@ control plane and fans out to every tenant via
 `backend/tests/test_erasure_extension.py`: the date a person is told, from the
 first receipt, and none when recording failed; an extension's window, roles,
 first-month limit, races and audit row; every surface reading one date.
+`backend/tests/test_erasure_extension_email.py`: the email in every locale, its
+escaping and defanged links, sent after the commit, nothing sent for a
+workspace's own request or an unreachable account, a failure or a hang leaving
+the extension unmarked, and a second extension told anew.
 `backend/tests/test_erasure_open_records.py`: the deferral end to end with
 real figures (an uploader of a USD 48,500.00 invoice asks to delete their
 account, the admin asks to erase and to delete them, each is refused with the

@@ -144,6 +144,10 @@ class ErasureOverrideRequest(BaseModel):
         return _trimmed_reason(value)
 
 
+#: Characters of an extension's reason, which is also emailed to the person.
+EXTENSION_REASON_MAX = 500
+
+
 class ErasureExtensionRequest(BaseModel):
     """An extension of the time to answer a deferred erasure
     (``POST /api/privacy/requests/{request_id}/extension``, decisions §867)."""
@@ -151,10 +155,11 @@ class ErasureExtensionRequest(BaseModel):
     reason: str = Field(
         ...,
         min_length=10,
-        max_length=500,
+        max_length=EXTENSION_REASON_MAX,
         description=(
-            "Why more time is needed, written for the person: their profile card "
-            "shows it. Names no one. Kept on the request, not in the audit trail."
+            "Why more time is needed, written for the person: when the request is "
+            "their own, it is emailed to them and their profile card shows it. "
+            "Names no one. Kept on the request, not in the audit trail."
         ),
     )
     due: date = Field(
@@ -278,6 +283,10 @@ class DataSubjectRequestSummary(BaseModel):
     extended_due: date | None = None
     extended_at: datetime | None = None
     extension_reason: str | None = None
+    # When the email telling the person of the extension in force was accepted
+    # for sending (decisions §874). None: not known to be sent, so the admin
+    # tells them; always None on a workspace's own request, which emails nobody.
+    extension_emailed_at: datetime | None = None
 
     @classmethod
     def from_row(cls, row, *, account_erased: bool = False) -> DataSubjectRequestSummary:
@@ -317,6 +326,7 @@ class DataSubjectRequestSummary(BaseModel):
             extended_due=row.extended_due,
             extended_at=row.extended_at,
             extension_reason=row.extension_reason,
+            extension_emailed_at=row.extension_emailed_at,
         )
 
 
