@@ -277,6 +277,12 @@ audit trail names them by):
 - the erasure applies the same per-workspace rules as a member's (below) to
   what is left, and answers `noop` when nothing is.
 
+An admin deleting someone whose account **only this workspace uses** deletes
+the account row itself, with its passkeys, roles and invitations (they go by
+foreign key). The tenant's records listed above and the assistant-meter rows
+stay exactly as they do for a shared person, and the same two routes reach them
+by the account id.
+
 #### Banking data in a DSAR bundle
 
 `bank_details` and `beneficial_owner_data` are **masked by default**. This was
@@ -681,7 +687,7 @@ workspace's `deferred` erasures that the person asked for themselves and whose
 account has `users.erased_at` set, and closes them with `completed_at` = that
 moment, not the sweep's. An account that was not erased (a member deactivated
 or removed, or erased from one workspace only) has no `erased_at`, so its
-deferral is never closed this way. Unlike a close made with the erasure, one
+deferral is never closed this way ([below](#a-member-deleted-while-their-erasure-waits)). Unlike a close made with the erasure, one
 the sweep makes has no erasure row beside it in that workspace, so it writes
 its own `privacy.erasure.deferral_closed` audit row on the request (no actor;
 the subject's id and the date only). No migration: `status` is a free string column and `completed_at`
@@ -689,6 +695,24 @@ already existed (decisions §766). The admin page reads a superseded row as
 "Carried out later"; for the newest deferred row of a person it lists the
 held kinds with their counts, how each is cleared (the table above), and a
 retry.
+
+<a id="a-member-deleted-while-their-erasure-waits"></a>
+**Deleting, removing or losing the member does not answer the request**
+(decisions §876). `DELETE /api/admin/users/{id}`, its override and the bulk
+delete (and a leave or an IdP's removal) end the membership, or delete the
+account when only this workspace uses it. They erase nothing else: the person's
+notifications, the name on their chat messages, their documents and their
+assistant-meter rows stay, and the audit export goes on showing the address the
+removal row recorded. So a `deferred` erasure stays open, whoever asked for it,
+with its due date unchanged. `GET /api/privacy/requests` marks it
+`subject_removed: true`, worked out on each read from the workspace's
+memberships and `users.erased_at`, so a row left by an earlier delete reads
+right too. Nothing holds it any more (a former member is never held): the page
+shows "Still to be erased", says what remains, and offers **Try again** alone.
+The retry erases what is left, answers `noop` when nothing is, and closes every
+waiting request of the person. Overriding one instead completes as a plain
+erasure and records no override. The `erasure-deferral-close` sweep leaves
+these rows: it would call them carried out while the data is still there.
 
 **An admin can override a deferral** (decisions §859).
 `POST /api/privacy/requests/{request_id}/override` names the `deferred`
@@ -810,6 +834,8 @@ month after receipt, or the date it was extended to, see above),
 latest date an extension recorded now may set, `null` when none can be) and
 `extension_refusal` (why none can be, the coded refusal the extension route
 answers with, else `null`); all four are `null` on every other row.
+`subject_removed` is `true` on a deferred erasure of someone who is no longer
+a member here, whose records are still to be erased (decisions §876).
 `answer_overdue` is `true` once the last day to answer has passed, by the UTC
 date, and `false` otherwise. `extended_due`, `extended_at` and
 `extension_reason` hold an extension that was recorded, also once the request

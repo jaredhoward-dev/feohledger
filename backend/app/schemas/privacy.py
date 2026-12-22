@@ -268,6 +268,12 @@ class DataSubjectRequestSummary(BaseModel):
     # A deferred erasure only: the last day to answer (``answer_due``, on the
     # UTC date) has passed.
     answer_overdue: bool = False
+    # A deferred erasure only: the person is no longer a member here (an admin
+    # deleted them, they were removed or left, or their account was erased and
+    # this workspace's own request was not). No open record holds the erasure
+    # any more, but it has NOT been carried out: what the workspace holds of
+    # them is still there until it is asked for again (decisions §876).
+    subject_removed: bool = False
     # Why an extension recorded now would be refused whatever its date, as the
     # coded refusal ``POST /requests/{id}/extension`` answers with; None when
     # one can be recorded, and on every row that is not a deferred erasure.
@@ -280,7 +286,9 @@ class DataSubjectRequestSummary(BaseModel):
     extension_reason: str | None = None
 
     @classmethod
-    def from_row(cls, row, *, account_erased: bool = False) -> DataSubjectRequestSummary:
+    def from_row(
+        cls, row, *, account_erased: bool = False, member: bool = True
+    ) -> DataSubjectRequestSummary:
         from app.api.refusals import (
             erasure_extension_not_deferred_detail,
             erasure_extension_refusal,
@@ -312,6 +320,7 @@ class DataSubjectRequestSummary(BaseModel):
             answer_due=term.due if term else None,
             extension_tell_by=term.tell_by if term else None,
             answer_overdue=bool(term and not done and term.overdue(today)),
+            subject_removed=bool(term and not done and (account_erased or not member)),
             extension_refusal=refusal,
             extendable_until=term.ceiling if term and refusal is None else None,
             extended_due=row.extended_due,

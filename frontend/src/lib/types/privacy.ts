@@ -197,11 +197,12 @@ export const DEFERRED_NEXT_KEYS: Readonly<Record<string, MessageKey>> = {
 };
 
 /** The kinds holding a deferred request, with counts, from its stored
- *  `record_counts.held_by`; empty for any other row. */
+ *  `record_counts.held_by`; empty for any other row, and for a person no
+ *  longer a member, whom nothing holds any more (decisions §876). */
 export function deferredHolds(
-	row: Pick<DataSubjectRequestSummary, 'status' | 'record_counts'>
+	row: Pick<DataSubjectRequestSummary, 'status' | 'record_counts' | 'subject_removed'>
 ): { kind: OpenRecordKind; count: number }[] {
-	return row.status === 'deferred' ? openRecordCounts(row.record_counts?.held_by) : [];
+	return row.status === 'deferred' && !row.subject_removed ? openRecordCounts(row.record_counts?.held_by) : [];
 }
 
 /**
@@ -245,6 +246,10 @@ export interface DataSubjectRequestSummary {
 	/** A deferred erasure only: the last day to answer has passed, by the
 	 * server's UTC date. */
 	answer_overdue?: boolean;
+	/** A deferred erasure only: the person is no longer a member here, so no
+	 * open record holds the request, and what the workspace keeps of them is
+	 * still to be erased (decisions §876). */
+	subject_removed?: boolean;
 	/** Why an extension recorded now would be refused, as the coded refusal the
 	 * endpoint answers with; null when one can be recorded. */
 	extension_refusal?: ActionRefusal;

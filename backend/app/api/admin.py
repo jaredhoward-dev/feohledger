@@ -2476,6 +2476,9 @@ async def _delete_one_user(
     # workspaces share keeps existing: only its membership here is deleted,
     # and only this workspace's sessions end, since the person's other
     # workspaces are not this admin's (#614 Security item 5, decisions §703).
+    # It is not an erasure: this workspace's records of the person stay, so a
+    # deferred erasure of them is left open and the Privacy page says what
+    # remains (`subject_removed`, decisions §876).
     target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation is withdrawn (decisions §703).

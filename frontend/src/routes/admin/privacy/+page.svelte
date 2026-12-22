@@ -568,7 +568,11 @@
 							{:else if r.status === 'superseded'}
 								<Badge tone="muted">{m('admin.privacy.status.superseded')}</Badge>
 							{:else if r.status === 'deferred'}
-								<Badge tone="warning">{m('admin.privacy.status.deferred')}</Badge>
+								<Badge tone="warning">
+									{r.subject_removed
+										? m('admin.privacy.status.removed')
+										: m('admin.privacy.status.deferred')}
+								</Badge>
 								{#if r.answer_due}
 									<!-- On every waiting request, the older ones included: each
 									     has a due date of its own. -->
@@ -612,6 +616,11 @@
 								{#if openDeferred.has(r.id)}
 									{@const lines = deferredLines(r)}
 									<div class="deferred" data-testid="erasure-deferred">
+										<!-- Deleted, removed or left (decisions §876): nothing holds
+										     the request, and nothing of it is done. -->
+										{#if r.subject_removed}
+											<p data-testid="erasure-subject-removed">{m('admin.privacy.deferred.removed')}</p>
+										{/if}
 										<!-- A row with no counts this build can state (an older
 										     record, a kind it predates) gets the retry alone. -->
 										{#if lines.length > 0}
@@ -635,16 +644,18 @@
 										>
 											{m('common.tryAgain')}
 										</RowAction>
-										<RowAction
-											variant="danger"
-											ariaLabel={m('common.rowActionAria', {
-												action: m('admin.privacy.override.action'),
-												name: r.subject_id ?? ''
-											})}
-											onclick={() => openOverride(r)}
-										>
-											{m('admin.privacy.override.action')}
-										</RowAction>
+										{#if !r.subject_removed}
+											<RowAction
+												variant="danger"
+												ariaLabel={m('common.rowActionAria', {
+													action: m('admin.privacy.override.action'),
+													name: r.subject_id ?? ''
+												})}
+												onclick={() => openOverride(r)}
+											>
+												{m('admin.privacy.override.action')}
+											</RowAction>
+										{/if}
 									</div>
 								{/if}
 							{:else}

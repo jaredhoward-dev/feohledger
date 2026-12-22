@@ -251,6 +251,12 @@ describe('a deferred erasure', () => {
 		expect(deferredHolds({ status: 'deferred', record_counts: null })).toEqual([]);
 	});
 
+	it('holds nothing for someone no longer a member (decisions §876)', () => {
+		const row = { status: 'deferred' as const, record_counts: { held_by: { open_invoices: 1 } } };
+		expect(deferredHolds({ ...row, subject_removed: true })).toEqual([]);
+		expect(deferredHolds({ ...row, subject_removed: false })).toHaveLength(1);
+	});
+
 	it('explains only the newest deferral of each person, and none that was carried out', () => {
 		const rows = [
 			{ id: 'r5', status: 'deferred' as const, subject_id: 'a' },

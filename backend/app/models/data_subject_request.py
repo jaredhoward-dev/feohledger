@@ -53,7 +53,9 @@ STATUS_FAILED = "failed"
 STATUS_NOOP = "noop"  # erasure of an already-erased subject — safe no-op
 # An erasure asked for and not yet carried out, because open records still
 # rest on the person's account id (decisions §754). `record_counts` holds what
-# held it, as `{"held_by": {kind: count}}`; nothing was redacted.
+# held it, as `{"held_by": {kind: count}}`; nothing was redacted. Deleting or
+# removing the person does not answer it: it stays `deferred` until the
+# erasure is run (decisions §876).
 STATUS_DEFERRED = "deferred"
 # A deferred request the erasure was later carried out for (decisions
 # §765): closed in the transaction that records the completed

@@ -79,6 +79,7 @@ from app.models.data_subject_request import (
     SUBJECT_VENDOR_CONTACT,
     DataSubjectRequest,
 )
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.auth import STEP_UP_OPERATION_DSAR_UNMASKED, STEP_UP_OPERATION_ERASURE_OVERRIDE
@@ -770,6 +771,26 @@ async def _account_erased_at(control_db: AsyncSession, subject_id: uuid.UUID) ->
     ).scalar_one_or_none()
 
 
+async def _members_among(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_ids: set[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Which of these ids still hold a membership here, active or ended. One
+    that does not was deleted, removed or left: nothing holds its erasure any
+    more, and nothing of it has been carried out (decisions §876)."""
+    if not subject_ids:
+        return set()
+    return set(
+        (
+            await control_db.execute(
+                select(Membership.user_id).where(
+                    Membership.organization_id == organization_id,
+                    Membership.user_id.in_(subject_ids),
+                )
+            )
+        ).scalars()
+    )
+
+
 async def _lock_deferred_erasure(
     db: AsyncSession, organization_id: uuid.UUID, request_id: uuid.UUID, *, otherwise: dict
 ) -> DataSubjectRequest:
@@ -848,7 +869,10 @@ async def extend_deferred_erasure(
     row.extension_reason = body.reason
     row.extended_at = now
     row.extended_by = user.id
-    summary = DataSubjectRequestSummary.from_row(row)
+    members = await _members_among(control_db, org.id, {row.subject_id})
+    summary = DataSubjectRequestSummary.from_row(
+        row, account_erased=erased, member=row.subject_id in members
+    )
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
@@ -895,8 +919,9 @@ async def override_deferred_erasure(
     the reason, the counts that were outstanding and the proof.
 
     When the account is already erased (from another workspace, this row not
-    closed yet) there is nothing to proceed past: the erasure completes as a
-    plain one, closes the deferral, and no override is recorded.
+    closed yet), or the person is no longer a member (deleted, removed or
+    left, decisions §876), there is nothing to proceed past: the erasure
+    completes as a plain one, closes the deferral, and no override is recorded.
     """
     # A second override of the same deferral waits for the lock, then finds it
     # closed (`superseded`) and is refused: one deferral, one erasure.
@@ -916,7 +941,9 @@ async def override_deferred_erasure(
         host=host,
     )
     subject_id = deferred.subject_id
-    if await _account_erased_at(control_db, subject_id) is not None:
+    if await _account_erased_at(control_db, subject_id) is not None or not await _members_among(
+        control_db, org.id, {subject_id}
+    ):
         return await _erase_and_record(
             subject_type=SUBJECT_USER,
             subject_id=subject_id,
@@ -986,10 +1013,13 @@ async def list_requests(
         if waiting
         else set()
     )
+    members = await _members_among(control_db, org.id, waiting)
     return DataSubjectRequestList(
         total=len(rows),
         requests=[
-            DataSubjectRequestSummary.from_row(r, account_erased=r.subject_id in erased)
+            DataSubjectRequestSummary.from_row(
+                r, account_erased=r.subject_id in erased, member=r.subject_id in members
+            )
             for r in rows
         ],
     )
