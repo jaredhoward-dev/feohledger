@@ -278,6 +278,25 @@ def _whole_number(raw: object) -> int | None:
     return None
 
 
+def _listing_body(resp: httpx.Response) -> tuple[list[dict], object, int] | None:
+    """A listing page's rows, its raw ``next`` and its ``totalCount``; None for
+    a body that is not one: unparseable, no ``ia::result`` list of objects, or
+    no ``ia::meta`` with a whole-number ``totalCount``. Read as an empty page,
+    such a body would end a walk early, and the syncs read a missing row as
+    gone from the ERP."""
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    rows, meta = data.get("ia::result"), data.get("ia::meta")
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        return None
+    total = _whole_number(meta.get("totalCount")) if isinstance(meta, dict) else None
+    return None if total is None else (rows, meta.get("next"), total)
+
+
 def _date_or_none(raw: object) -> date | None:
     try:
         return date.fromisoformat(str(raw)[:10]) if raw else None
@@ -548,8 +567,20 @@ class SageIntacctAdapter(ErpAdapter):
         instead: any failing page — a transport error or an unreadable body
         included — or more rows than ``max_pages`` reach, raises
         :class:`ErpListingIncomplete` rather than returning part of it.
+
+        That walk pages by ``start``, so a row deleted between two requests
+        shifts the next page past a live row. It is therefore whole only when
+        ``totalCount`` never falls from one page to the next, as many rows as
+        the last one says were read, and no ``key`` came twice; anything else
+        is ``fetch_failed``. A row created mid-walk has the highest key and is
+        read at the end, or shifts a row into a repeat. A row with no key
+        counts but cannot be checked for one (the chart sync reports such an
+        account ``missing_erp_id``). One change still passes: a deletion
+        between two requests that at least as many creations hide (decisions
+        §870).
         """
         rows: list[dict] = []
+        total: int | None = None
         start = 1
         for page in range(max_pages):
             body: dict = {
@@ -563,7 +594,7 @@ class SageIntacctAdapter(ErpAdapter):
                 body["filters"] = filters
             try:
                 resp = await self._send(client, "POST", "services/core/query", body)
-            except (httpx.HTTPError, IntacctTokenError):
+            except (httpx.HTTPError, IntacctTokenError, json.JSONDecodeError):
                 # A token Intacct refused or could not mint is a failed page
                 # too: a sync listing is then incomplete, never an uncoded error.
                 if complete is not None:
@@ -575,14 +606,23 @@ class SageIntacctAdapter(ErpAdapter):
                 if complete is not None:
                     raise ErpListingIncomplete(PROVIDER, complete, ListingGap.fetch_failed)
                 return None if page == 0 else rows
-            try:
-                data = resp.json() or {}
-            except ValueError:
-                if complete is not None:
-                    raise ErpListingIncomplete(
-                        PROVIDER, complete, ListingGap.fetch_failed
-                    ) from None
-                raise
+            if complete is not None:
+                read = _listing_body(resp)
+                if read is None or read[2] < (total or 0):
+                    raise ErpListingIncomplete(PROVIDER, complete, ListingGap.fetch_failed)
+                page_rows, nxt, total = read
+                rows.extend(page_rows)
+                if nxt is None:
+                    keys = [str(r["key"]) for r in rows if r.get("key")]
+                    if len(rows) != total or len(set(keys)) != len(keys):
+                        raise ErpListingIncomplete(PROVIDER, complete, ListingGap.fetch_failed)
+                    return rows
+                position = _whole_number(nxt)
+                if position is None or position <= start:
+                    raise ErpListingIncomplete(PROVIDER, complete, ListingGap.fetch_failed)
+                start = position
+                continue
+            data = resp.json() or {}
             rows.extend(r for r in data.get("ia::result") or [] if isinstance(r, dict))
             nxt = (data.get("ia::meta") or {}).get("next")
             if not nxt:
@@ -649,21 +689,12 @@ class SageIntacctAdapter(ErpAdapter):
             raise incomplete() from None
         if resp.status_code != 200:
             raise incomplete()
-        try:
-            data = resp.json()
-        except ValueError:
-            raise incomplete() from None
-        rows = data.get("ia::result") if isinstance(data, dict) else None
-        meta = data.get("ia::meta") if isinstance(data, dict) else None
-        if (
-            not isinstance(rows, list)
-            or not all(isinstance(r, dict) for r in rows)
-            or not isinstance(meta, dict)
-        ):
+        page = _listing_body(resp)
+        if page is None:
             raise incomplete()
-        total = _whole_number(meta.get("totalCount"))
-        more = meta.get("next") is not None
-        if total is None or total < unread:
+        rows, nxt, total = page
+        more = nxt is not None
+        if total < unread:
             raise incomplete()
         if cursor is None and more and total <= SYNC_LISTING_MAX_ROWS:
             return None
@@ -671,7 +702,7 @@ class SageIntacctAdapter(ErpAdapter):
         # to agree with the count, and so does a page with no `next`; a page
         # that says there is more and holds nothing leaves the walk nowhere to go.
         if more:
-            if not rows or total <= len(rows) or _whole_number(meta["next"]) != len(rows) + 1:
+            if not rows or total <= len(rows) or _whole_number(nxt) != len(rows) + 1:
                 raise incomplete()
         elif total != len(rows):
             raise incomplete()

@@ -4045,8 +4045,16 @@ Request rules worth knowing:
   `ia::result` list or a whole-number `totalCount`, a row with no key, or a
   `next` that disagrees with the count. A vendor or account deleted before the
   walk reaches it also lowers the count, so that sync answers 502 and the next
-  one reads it. The one-shot listings and the PO listing keep their bounded
-  `start` walk.
+  one reads it.
+- **The one-shot listings and the PO listing prove they read everything**
+  (decisions §870). They keep their bounded `start` walk, where a row deleted
+  between two requests shifts the next page past a live one. So every page must
+  carry an `ia::result` list of objects and a whole-number `totalCount` that
+  never falls, and the walk must end with as many rows as the last count and no
+  `key` twice, else `fetch_failed`. A row deleted mid-walk therefore answers
+  502, and the next sync is whole; one created mid-walk is read. A deletion that
+  at least as many creations hide between two requests still passes. A row with no `key` counts
+  but cannot be checked for a repeat.
 - **The entity is the realm.** An entity holds vendors and accounts the top
   level and its siblings do not, so a link (and a pushed bill's
   `state_data.erp_realm`) made under one `location_id` counts only under that
