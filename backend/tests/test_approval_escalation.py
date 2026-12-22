@@ -386,7 +386,7 @@ async def test_escalate_tenant_escalates_only_active_overdue_instances(realdb):
     org_id = info.org_id
     mk = realdb.sessionmaker("a")
 
-    target_uid = str(uuid.uuid4())
+    target_uid = str(info.users["cfo"])
     entered = (datetime.now(UTC) - timedelta(hours=48)).isoformat()
 
     def _overdue_state():
@@ -472,7 +472,7 @@ async def test_escalation_notifies_the_newly_added_approver(realdb):
     # A real, active control-plane user — the escalation target. Using an id
     # notify_event's `_load_recipients` can actually resolve is the point:
     # a random uuid would silently skip the notification and prove nothing.
-    target_uid = str(info.users["ap_clerk"])
+    target_uid = str(info.users["cfo"])
     original_approver = str(uuid.uuid4())
     entered = (datetime.now(UTC) - timedelta(hours=48)).isoformat()
 
@@ -665,7 +665,7 @@ async def test_escalate_tenant_pages_until_the_tenant_is_exhausted(realdb):
             }
         }
 
-    target_uid = str(uuid.uuid4())
+    target_uid = str(info.users["cfo"])
     async with mk() as s:
         defn = WorkflowDefinition(
             organization_id=info.org_id, name="page-def", steps_config={"steps": []}
@@ -810,7 +810,7 @@ async def test_level_zero_escalates_before_any_approval(realdb):
     from app.services.approval_escalation import _escalate_tenant
 
     info = realdb.info("a")
-    target = str(info.users["ap_clerk"])
+    target = str(info.users["cfo"])
     inst_id, review_started = await _seed_unapproved_chain(
         realdb, review_age_hours=48, target=target
     )
@@ -838,7 +838,7 @@ async def test_level_zero_not_yet_due_leaves_the_chain_uninitialised(realdb):
 
     info = realdb.info("a")
     inst_id, _ = await _seed_unapproved_chain(
-        realdb, review_age_hours=1, target=str(info.users["ap_clerk"])
+        realdb, review_age_hours=1, target=str(info.users["cfo"])
     )
 
     escalated, failed = await _escalate_tenant(info.db_name, datetime.now(UTC), org_id=info.org_id)
@@ -862,7 +862,7 @@ async def test_escalation_never_targets_the_invoices_uploader(realdb):
     from app.services.approval_escalation import _escalate_tenant
 
     info = realdb.info("a")
-    uploader = info.users["ap_clerk"]
+    uploader = info.users["cfo"]
     mk = realdb.sessionmaker("a")
     entered = (datetime.now(UTC) - timedelta(hours=48)).isoformat()
     async with mk() as s:
@@ -1028,7 +1028,7 @@ async def test_escalated_chain_is_rerouted_when_the_first_approver_corrects_the_
     from app.services.review import approve_invoice
 
     info = realdb.info("a")
-    target = info.users["ap_clerk"]
+    target = info.users["cfo"]
     snapshot = {
         "steps": [
             {
@@ -1088,7 +1088,7 @@ async def test_escalation_may_target_the_uploader_when_segregation_is_off(realdb
     from app.services.approval_escalation import _escalate_tenant
 
     info = realdb.info("a")
-    uploader = info.users["ap_clerk"]
+    uploader = info.users["cfo"]
     snapshot = _chain_snapshot(approver=str(uuid.uuid4()), target=str(uploader))
     snapshot["steps"][0]["config"]["require_segregation"] = False
     inst_id, _ = await _seed_unapproved_chain(
@@ -1111,7 +1111,7 @@ async def test_unapproved_chain_outside_review_is_never_initialised(realdb):
 
     info = realdb.info("a")
     inst_id, _ = await _seed_unapproved_chain(
-        realdb, review_age_hours=48, target=str(info.users["ap_clerk"])
+        realdb, review_age_hours=48, target=str(info.users["cfo"])
     )
     async with realdb.sessionmaker("a")() as s:
         inst = await s.get(WorkflowInstance, inst_id)
@@ -1124,3 +1124,33 @@ async def test_unapproved_chain_outside_review_is_never_initialised(realdb):
     async with realdb.sessionmaker("a")() as s:
         inst = await s.get(WorkflowInstance, inst_id)
     assert not (inst.state_data or {}).get("approval_levels")
+
+
+async def test_a_target_who_can_no_longer_approve_is_passed_over(realdb):
+    """On an `all` level the targets take the unsigned seats and must each
+    sign, so one who has left would strand it beside one who can (§873)."""
+    from app.models.workflow import WorkflowInstance
+    from app.services.approval_chain import get_chain_progress
+    from app.services.approval_escalation import _escalate_tenant
+
+    info = realdb.info("a")
+    here, gone, clerk = str(info.users["cfo"]), str(uuid.uuid4()), str(info.users["ap_clerk"])
+
+    def _all_level(*targets: str) -> dict:
+        snapshot = _chain_snapshot(approver=str(uuid.uuid4()), target=here)
+        level = snapshot["steps"][0]["config"]["approval_chain"][0]
+        level.update(parallel_mode="all", escalation_to_user_ids=list(targets))
+        return snapshot
+
+    mixed, _ = await _seed_unapproved_chain(
+        realdb, review_age_hours=48, target=here, snapshot=_all_level(gone, here, clerk)
+    )
+    nobody, _ = await _seed_unapproved_chain(
+        realdb, review_age_hours=48, target=here, snapshot=_all_level(gone, clerk)
+    )
+    escalated, failed = await _escalate_tenant(info.db_name, datetime.now(UTC), org_id=info.org_id)
+    assert (escalated, failed) == (1, 0)
+    async with realdb.sessionmaker("a")() as s:
+        chain = get_chain_progress(await s.get(WorkflowInstance, mixed))
+        assert chain["levels"][0]["approver_ids"] == [here]
+        assert not get_chain_progress(await s.get(WorkflowInstance, nobody))

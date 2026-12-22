@@ -113,7 +113,11 @@ async def naming_approvers(
     after it. Without this lock, someone found active here could be gone, and
     their handover past this row, by the time the steps land; and taken after
     the row's lock it would wait on them across two databases, which neither
-    could see as a deadlock."""
+    could see as a deadlock.
+
+    The account and the membership are held, not what the person may do: a
+    role taken away or a delegation ended in the same moment is not waited
+    for."""
     named = set().union(*(approvers_named(config) for config in configs))
     if not named:
         yield _Approvers(frozenset())
@@ -133,8 +137,42 @@ async def naming_approvers(
                 Membership.is_active.is_(True),
                 User.is_active.is_(True),
             )
+            .order_by(Membership.id)
+            # A partner's detach ends its staff's memberships holding only the
+            # workspace's row, never their accounts.
+            .with_for_update(read=True, of=Membership)
         )
         yield _Approvers(frozenset(active.scalars()))
+
+
+def _depends_on_the_figures(level: Mapping) -> bool:
+    """Whether a correction could route the invoice away from ``level``."""
+    return (
+        level.get("min_amount") is not None
+        or level.get("max_amount") is not None
+        or bool(level.get("routing_rules"))
+    )
+
+
+def _seats_nobody_fills(
+    level: Mapping, gone: Collection[str], delegates: Mapping[str, str], refused: Collection[str]
+) -> set[str]:
+    """Those of ``gone`` on ``level``, or among its escalation targets, whose
+    delegate cannot sign for them. One person signs a level once
+    (``approval_chain.delegated_seat``): a delegate with a seat of their own
+    there fills only that one, and one standing in for two fills one."""
+    seats = [str(uid) for uid in level.get("approver_ids") or []]
+    signing = set(seats)
+    empty: set[str] = set()
+    for uid in (*seats, *map(str, level.get("escalation_to_user_ids") or [])):
+        if uid not in gone:
+            continue
+        delegate = delegates.get(uid)
+        if delegate is None or delegate in refused or delegate in signing:
+            empty.add(uid)
+        else:
+            signing.add(delegate)
+    return empty
 
 
 async def nobody_left_to_approve(
@@ -158,14 +196,16 @@ async def nobody_left_to_approve(
     segregation of duties refuses (``approval_chain.escalation_ineligible``),
     who holds `invoice.approve` in this workspace today
     (``approval_chain.active_approvers``), an active delegate, and, for a
-    chain, ``approval_chain.segregation_conflicts`` over the levels the invoice
-    routes to now, with those who cannot approve counted among the refused. One
-    level that cannot clear strands the invoice, so one is enough. A step or
-    level that names nobody is open to every approver and never refuses.
+    chain, ``approval_chain.segregation_conflicts`` over the levels every
+    invoice routes to, with those who cannot approve counted among the refused.
+    One level that cannot clear strands the invoice, so one is enough. A step
+    or level that names nobody is open to every approver and never refuses.
 
-    Not judged: the CFO and maximum-amount gates, which read figures a recall
-    exists to change (§680), and a chain only segregation strands, which stays
-    a recall that opens an ``approval_chain_conflict`` (§606).
+    Not judged: whatever reads figures a recall exists to change (§680), which
+    is the CFO and maximum-amount gates and a level with an amount band or a
+    routing rule, since the corrected invoice may not route to it; and a chain
+    only segregation strands, which stays a recall that opens an
+    ``approval_chain_conflict`` (§606).
     """
     from app.services.approval_chain import (
         _route_chain,
@@ -190,7 +230,7 @@ async def nobody_left_to_approve(
         levels = [
             {**level, "required": level.get("required_approvals", 1)}
             for level in applicable
-            if level.get("approver_ids")
+            if level.get("approver_ids") and not _depends_on_the_figures(level)
         ]
         named = {
             str(uid)
@@ -223,12 +263,12 @@ async def nobody_left_to_approve(
         if strategy == "specific":
             # The door takes any named approver's delegate here.
             return not ((named - gone) | set(delegates.values())) - set(refused)
-        # A seat its holder cannot sign can still be filled by their delegate.
-        empty = {uid for uid in gone if delegates.get(uid) in {None, *refused}}
-        return any(
-            empty & set(conflict["blocked_user_ids"])
-            for conflict in segregation_conflicts(levels, set(refused) | empty)
-        )
+        for level in levels:
+            empty = _seats_nobody_fills(level, gone, delegates, refused)
+            for conflict in segregation_conflicts([level], set(refused) | empty):
+                if empty & set(conflict["blocked_user_ids"]):
+                    return True
+        return False
 
     if not stranded(with_recaller):
         return None

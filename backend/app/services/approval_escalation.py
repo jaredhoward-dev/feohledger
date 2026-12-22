@@ -34,6 +34,8 @@ from app.models.workflow import WorkflowInstance, WorkflowStep
 from app.services.approval_chain import (
     CHAIN_SNAPSHOT_MARKER,
     CHAIN_STATE_KEY,
+    active_approvers,
+    active_delegates,
     apply_escalation,
     escalation_ineligible,
     get_chain_progress,
@@ -168,7 +170,9 @@ async def _prepare_for_escalation(
     entered review. It only lands if an escalation actually fires: the caller
     rolls back otherwise, leaving the lazy path exactly as it was.
 
-    The returned set is the payable's implicated actors plus whoever recorded a
+    The returned set is every target who can no longer approve here
+    (:func:`_targets_who_cannot_sign`), and, unless segregation is switched
+    off, the payable's implicated actors plus whoever recorded a
     goods receipt it is billed against or an inspection of those goods
     (``approval_chain.escalation_ineligible``) — segregation of duties refuses
     all of them at approval time, so escalation must not make them approvers.
@@ -195,14 +199,32 @@ async def _prepare_for_escalation(
         ):
             return None
 
+    gone = await _targets_who_cannot_sign(instance, invoice.organization_id)
     if approval_config.get("require_segregation", True) is False:
-        return set()
-    return escalation_ineligible(
+        return gone
+    return gone | escalation_ineligible(
         invoice,
         approval_config,
         await receipt_recorders(db, invoice),
         await inspection_recorders(db, invoice),
     )
+
+
+async def _targets_who_cannot_sign(
+    instance: WorkflowInstance, organization_id: uuid.UUID
+) -> set[str]:
+    """The escalation targets on ``instance``'s chain who can no longer approve
+    in the workspace and have nobody standing in for them (decisions §873). On
+    an ``all`` level the targets take the unsigned seats, each of them then
+    required: one who has left, beside one who is here, would leave the level
+    waiting for good, and the escalation, already made, would not run again."""
+    targets = {
+        str(uid)
+        for level in get_chain_progress(instance).get("levels") or []
+        for uid in level.get("escalation_to_user_ids") or []
+    }
+    gone = targets - await active_approvers(targets, organization_id)
+    return gone - set(await active_delegates(gone, organization_id))
 
 
 async def _surface_conflict(

@@ -1244,6 +1244,13 @@ async def test_one_level_nobody_can_clear_strands_the_invoice(realdb):
     # stand in, and a level open to anyone strand nothing.
     for level in (
         _level(_GONE, min_amount="9999999"),
+        # Nor a level a correction can route it away from: the wrong figure is
+        # what the recall is for.
+        _level(_GONE, min_amount="0.01"),
+        _level(_GONE, max_amount="9999999"),
+        _level(_GONE, routing_rules=[{"field": "gl_account", "operator": "ne", "value": "x"}]),
+        # One target here is enough: the escalation passes over the other.
+        _level(_GONE, mode="all", escalation_hours=1, escalation_to_user_ids=[_GONE, str(cfo)]),
         _level(_GONE, mode="all", escalation_hours=1, escalation_to_user_ids=[str(cfo)]),
         _level(),
     ):
@@ -1332,3 +1339,46 @@ async def test_an_approver_s_delegate_can_still_approve(realdb, monkeypatch):
         invoice_id = await _invoice(realdb, approval_config=config)
         assert (await _recall(realdb, "admin", invoice_id)).status_code == 200
         assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200
+
+
+async def test_a_delegate_fills_one_seat_on_a_level(realdb, monkeypatch):
+    """One person signs a level once (decisions §858): a delegate with a seat
+    of their own there, or standing in for two, leaves a seat empty."""
+    from app.services import approval_chain
+
+    users = realdb.info(TENANT).users
+    clerk, cfo = str(users["ap_clerk"]), str(users["cfo"])
+
+    async def _delegates(ids, _org):
+        return {str(i): cfo for i in ids if str(i) in {clerk, str(_GONE)}}
+
+    monkeypatch.setattr(approval_chain, "active_delegates", _delegates)
+    for level in (_level(clerk, cfo, mode="all"), _level(clerk, _GONE, mode="all")):
+        await _refused_for(realdb, "admin", _chain(level), "departed")
+
+
+async def test_a_recall_waits_for_a_membership_that_is_ending(realdb):
+    """A partner's detach ends its staff's memberships without their accounts'
+    locks: the recall waits for the membership too."""
+    import asyncio
+
+    from sqlalchemy import delete
+
+    from app.models.membership import Membership
+    from tests.test_approval_handover import _someone_waits_for_a_lock
+    from tests.test_erasure_open_records import _drop, _person
+
+    person = await _person(realdb)
+    uid = person["user_id"]
+    try:
+        invoice_id = await _invoice(realdb, approval_config=_specific(uid))
+        async with realdb.control_sessionmaker()() as detaching:
+            await detaching.execute(delete(Membership).where(Membership.user_id == uid))
+            recalling = asyncio.create_task(_recall(realdb, "admin", invoice_id))
+            await _someone_waits_for_a_lock(realdb, control=True)
+            await detaching.commit()
+        resp = await recalling
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["params"] == {"reason": "departed"}
+    finally:
+        await _drop(realdb, uid)
