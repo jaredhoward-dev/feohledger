@@ -15,6 +15,7 @@ from app.api.pagination import PaginationParams, pagination_params
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.workflow import WorkflowDefinition, WorkflowInstance, WorkflowVersion
+from app.models.workflow_experiment import WorkflowExperiment
 from app.schemas.workflow import (
     CreateFromTemplateRequest,
     CreateVersionRequest,
@@ -434,7 +435,9 @@ async def import_workflow(
     """Create an inactive workflow from an exported definition.
 
     Validates the builder step config (Worker A's validator) before persisting
-    so a malformed import is rejected with a clear 422.
+    so a malformed import is rejected with a clear 422. Who it names is asked
+    when it is switched on (decisions §873), not here: an import often comes
+    from another workspace, for its approvers to be chosen in this one.
     """
     from app.services.workflow_builder import validate_builder_steps
 
@@ -529,14 +532,55 @@ async def update_workflow(
         if body.steps is not None
         else None
     )
-    async with naming_approvers(org_id, new_steps_config) as approvers:
+    # Switching it on puts its steps, and the arms of an experiment running on
+    # it, in force. What they name is read before the row is locked, because
+    # the accounts are locked first; steps another admin saves in between can
+    # then name someone not held here, who reads as gone: refused, and asking
+    # again answers.
+    stored = await _steps_put_in_force(db, workflow_id, org_id) if body.is_active else ()
+    async with naming_approvers(org_id, new_steps_config, *stored) as approvers:
         defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
-        if new_steps_config is not None:
+        if body.is_active and not defn.is_active:
+            approvers.refuse_in_force(new_steps_config or defn.steps_config)
+            for name, *arms in await _running_arms(db, workflow_id):
+                approvers.refuse_in_force(arms, experiment=name)
+        elif new_steps_config is not None:
             approvers.refuse_added(new_steps_config, before=defn.steps_config)
         await _apply_update(db, defn, body, new_steps_config, user=user, org_id=org_id)
         await db.commit()
     await db.refresh(defn)
     return WorkflowDefinitionResponse.from_db(defn)
+
+
+async def _running_arms(db: AsyncSession, workflow_id: uuid.UUID) -> list[tuple]:
+    """``(name, config_a, config_b)`` of each experiment running on the
+    workflow: what its new invoices freeze in place of its own steps."""
+    rows = await db.execute(
+        select(WorkflowExperiment.name, WorkflowExperiment.config_a, WorkflowExperiment.config_b)
+        .where(
+            WorkflowExperiment.workflow_definition_id == workflow_id,
+            WorkflowExperiment.status == "running",
+        )
+        .order_by(WorkflowExperiment.id)
+    )
+    return [tuple(row) for row in rows.all()]
+
+
+async def _steps_put_in_force(
+    db: AsyncSession, workflow_id: uuid.UUID, org_id: uuid.UUID
+) -> list[object]:
+    """Every step config that switching the workflow on would put in force
+    (decisions §873). Columns, not the row, so the later locked read is not
+    answered from the session's copy."""
+    own = (
+        await db.execute(
+            select(WorkflowDefinition.steps_config).where(
+                WorkflowDefinition.id == workflow_id,
+                WorkflowDefinition.organization_id == org_id,
+            )
+        )
+    ).scalar_one_or_none()
+    return [own, *(arms for _name, *arms in await _running_arms(db, workflow_id))]
 
 
 async def _apply_update(

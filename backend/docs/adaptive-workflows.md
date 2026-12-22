@@ -499,6 +499,11 @@ shaping in `api/workflow_experiments.py`.
 | `started_at` / `ended_at` | Lifecycle timestamps. |
 | `assignments` | `{invoice_id: "A"|"B"}` — the recorded, stable assignment per in-flight invoice, so the split is auditable and reproducible. |
 
+**Starting asks whether the arms' approvers are still here.** `POST
+/api/experiments/{id}/start` answers 409 `workflow_approver_not_member` when
+either arm names someone who is not an active member of the workspace
+(`docs/decisions.md` §873): from then on new invoices freeze those steps.
+
 **Once `assignments` is non-empty, the arms are frozen and the row is not
 disposable.** `PATCH` refuses `config_a` / `config_b` / `split_a_pct` (409) and
 `DELETE` refuses outright (409). Both guards key on the assignment record, not

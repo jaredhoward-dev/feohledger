@@ -450,30 +450,44 @@ async def start_experiment(
     await ensure_in_entity_scope(
         db, WorkflowExperiment, experiment_id, entity_id, detail="Experiment not found."
     )
-    exp = await _get_experiment(db, experiment_id, organization_id=user.workspace_id)
-    if exp.status == "running":
-        # Idempotent — already running.
-        names = await _definition_names(db, {exp.workflow_definition_id})
-        return _experiment_response(
-            exp, user=user, definition_name=names.get(exp.workflow_definition_id)
+    # Starting puts both arms in force: new invoices freeze one of them. A
+    # draft's arms can have waited here while an approver left (decisions §873).
+    arms = (
+        await db.execute(
+            select(WorkflowExperiment.config_a, WorkflowExperiment.config_b).where(
+                WorkflowExperiment.id == experiment_id,
+                WorkflowExperiment.organization_id == user.workspace_id,
+            )
         )
-    refusal = start_refusal(exp)
-    if refusal is not None:
-        raise refusal.http()
-    exp.status = "running"
-    exp.started_at = datetime.now(UTC)
-    await db.flush()
-    await dispatch_audit(
-        db,
-        correlation_id=uuid.uuid4(),
-        organization_id=user.workspace_id,
-        actor_id=user.id,
-        action="workflow_experiment.started",
-        entity_type="workflow_experiment",
-        entity_id=exp.id,
-        details={"workflow_definition_id": str(exp.workflow_definition_id)},
-    )
-    await db.commit()
+    ).one_or_none()
+    async with naming_approvers(user.workspace_id, *(arms or ())) as approvers:
+        exp = await _get_experiment(
+            db, experiment_id, organization_id=user.workspace_id, for_update=True
+        )
+        if exp.status == "running":
+            # Idempotent — already running.
+            names = await _definition_names(db, {exp.workflow_definition_id})
+            return _experiment_response(
+                exp, user=user, definition_name=names.get(exp.workflow_definition_id)
+            )
+        refusal = start_refusal(exp)
+        if refusal is not None:
+            raise refusal.http()
+        approvers.refuse_in_force([exp.config_a, exp.config_b])
+        exp.status = "running"
+        exp.started_at = datetime.now(UTC)
+        await db.flush()
+        await dispatch_audit(
+            db,
+            correlation_id=uuid.uuid4(),
+            organization_id=user.workspace_id,
+            actor_id=user.id,
+            action="workflow_experiment.started",
+            entity_type="workflow_experiment",
+            entity_id=exp.id,
+            details={"workflow_definition_id": str(exp.workflow_definition_id)},
+        )
+        await db.commit()
     await db.refresh(exp)
     names = await _definition_names(db, {exp.workflow_definition_id})
     return _experiment_response(

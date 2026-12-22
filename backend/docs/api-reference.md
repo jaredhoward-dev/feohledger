@@ -357,7 +357,7 @@ See [`access-reviews.md`](access-reviews.md).
 | `GET`    | `/api/workflows`                  | * | List workflow definitions. Creates the org-wide default when the org has none. `?held_by=<user id>`: exactly the active definitions naming that person as an approver, which hold their delete or erasure (`user.manage` only, else 403; ignores the selected entity; a narrowed list that matches nothing is just empty and never creates the default; decisions §820) |
 | `GET`    | `/api/workflows/{id}`             | * | Get one |
 | `POST`   | `/api/workflows`                  | admin | Create |
-| `PATCH`  | `/api/workflows/{id}`             | admin | Update (activating one auto-deactivates the others) |
+| `PATCH`  | `/api/workflows/{id}`             | admin | Update (activating one auto-deactivates the others; `409 workflow_approver_not_member` when its steps name someone who is not an active member) |
 | `DELETE` | `/api/workflows/{id}`             | admin | Delete (not the default) |
 
 ## Vendors
