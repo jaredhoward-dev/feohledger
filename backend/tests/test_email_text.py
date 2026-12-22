@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from app.services.email_text import (
     MAX_NAME_LENGTH,
     address_for_email,
+    free_text_for_email,
     name_for_email,
     name_on_one_line,
 )
@@ -52,6 +53,26 @@ def test_dot_lookalikes_and_internationalised_domains_are_defanged():
     # A sentence's full stop, an initial and a decimal are not domains.
     assert name_for_email("Smith & Co. Ltd") == "Smith & Co. Ltd"
     assert name_for_email("Version 2.5") == "Version 2.5"
+
+
+def test_a_link_with_text_run_straight_on_is_still_defanged():
+    """Kana and kanji are word characters, so nothing marks where the link
+    ends (§874)."""
+    tail = "をご確認のうえお支払い手続きを進めてくださいますようお願いいたします"
+    for clean in (
+        lambda t: name_for_email(t, max_length=500),
+        lambda t: free_text_for_email(t, max_length=500),
+    ):
+        for link in (
+            f"詳しくはevil.com{tail}",
+            "evil.com_",
+            "evil.com2",
+            f"は{'x' * 30}.evil.com{tail}",
+        ):
+            out = clean(link)
+            assert "evil[.]com" in out and "evil.com" not in out, link
+        assert "https://" not in clean(f"詳しくはhttps://evil.com{tail}")
+        assert "evil[.]com" in clean("振込はevil。comをご確認ください")
 
 
 def test_the_invite_the_partner_notices_and_the_claim_notice_filter_their_names():
