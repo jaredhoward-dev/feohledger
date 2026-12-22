@@ -3,7 +3,10 @@
 A handover replaces a departed person's id on every workflow and experiment.
 An edit prepared before it, or an old version restored after it, would write
 the id back, and invoices would again wait for an account that can never act.
-So every door that writes steps goes through :func:`naming_approvers`.
+So creating, editing and restoring a workflow, and creating and editing an
+experiment, go through :func:`naming_approvers`. An import does not: it is
+stored switched off, often from another workspace, for its approvers to be
+chosen here (``docs/followups.md``).
 """
 
 from __future__ import annotations

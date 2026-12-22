@@ -47886,7 +47886,8 @@ invoice and forgot it kept the person in the workspace.
    creating or editing an experiment, refuse an approver the change ADDS who
    is not an active member (409 `workflow_approver_not_member`,
    `services/workflow_approvers`); one already stored passes, so stale steps
-   can still be edited. These doors lock the row they compare with, as does
+   can still be edited, and an import, which is stored switched off, is not
+   checked. These doors lock the row they compare with, as does
    the adaptive threshold's apply, and hold the named accounts `FOR SHARE`
    first, so a person leaving at that moment is waited for and found gone.
 8. **Several workspaces.** An account deletion is held by every workspace with
@@ -47940,8 +47941,8 @@ an erasure that fails after the other workspace committed, run again; an owner
 refused a seat, a workflow and an experiment by their own erasure, and given an
 assignment; both orders of a new invoice and a handover; an experiment held,
 listed and moved, and an arm that already names the owner; a CFO's seat on an
-invoice for 0; ownership held while each handover is written; every door that
-writes steps, and an edit that waits for a leaver.
+invoice for 0; ownership held while each handover is written; each door that
+checks the approvers it adds, and an edit that waits for a leaver.
 
 Docs: `backend/docs/privacy.md` § Deferred while open records still name the
 person, `docs/user-management.md`, `backend/docs/workflow-snapshots.md`,
