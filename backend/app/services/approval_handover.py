@@ -35,8 +35,8 @@ to approve what no other door lets them. An assignment restricts nobody and
 still moves.
 
 **The owner stays the owner.** Who that is, is read once, so the caller holds
-each workspace's row (``workspace_owner.lock_ownership``, or
-:func:`hold_ownership` for other workspaces) in its control-plane transaction
+each workspace's row (``workspace_locks.hold_workspaces``, all of them at once
+by id, decisions §872) in its control-plane transaction
 from BEFORE :func:`prepare` until after the tenant commit. Before, because the
 records are locked in another database, where a wait the other way round would
 be a deadlock neither server can see.
@@ -240,21 +240,6 @@ async def _owner_and_settings(
         )
         person_is_cfo = "cfo" in await role_names_for(control, person_id, organization_id)
         return owner, dict(org.settings or {}), person_is_cfo
-
-
-async def hold_ownership(control: AsyncSession, organization_ids: Collection[uuid.UUID]) -> None:
-    """Keep each workspace's owner until ``control`` commits: ``FOR SHARE``,
-    which every transfer, claim and removal of an owner waits for (they take
-    the row ``FOR UPDATE`` or ``FOR NO KEY UPDATE``) and other handovers do
-    not. All of them at once, by id, before any tenant row is locked."""
-    from app.models.organization import Organization
-
-    await control.execute(
-        select(Organization.id)
-        .where(Organization.id.in_(organization_ids))
-        .order_by(Organization.id)
-        .with_for_update(read=True)
-    )
 
 
 def _refuse_cfo_seat(config: Mapping, owner: _Owner, *, person_is_cfo: bool) -> None:

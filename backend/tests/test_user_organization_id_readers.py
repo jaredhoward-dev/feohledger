@@ -56,8 +56,9 @@ PINNED: dict[str, int] = {
     # The membership writer: an account's home workspace IS this column until
     # Phase 5 drops it. The third read is `remove_membership` re-homing an
     # account that leaves its home workspace while others keep it (Phase 3,
-    # decisions §703).
-    "app/services/memberships.py": 3,
+    # decisions §703); the fourth is `home_after_leaving`, which names that new
+    # home beforehand so its row can be locked first (§872).
+    "app/services/memberships.py": 4,
     # Rollback of the one account a provisioning run just created there.
     "app/services/tenant_provisioning.py": 1,
 }

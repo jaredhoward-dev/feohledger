@@ -62,11 +62,13 @@ from app.services.approval_handover import CannotHandOver, could_hand_over, prep
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.memberships import (
     active_memberships,
+    home_after_leaving,
     membership_count_any_state,
     remove_membership,
 )
 from app.services.rate_limit import check_rate_limit
 from app.services.session_management import revoke_membership_sessions
+from app.services.workspace_locks import hold_workspaces
 from app.tenant import get_tenant
 
 router = APIRouter(prefix="/auth/memberships", tags=["auth"])
@@ -241,6 +243,10 @@ async def leave_workspace(
     db_name = org.db_name
     membership = user.membership
     await db.execute(select(User.id).where(User.id == user_id).with_for_update())
+    # Every workspace row this leave will need, at once and before anything is
+    # locked in the tenant (`services/workspace_locks`, decisions §872).
+    new_home = await home_after_leaving(db, user, membership)
+    await hold_workspaces(db, org_id, leaving=[user_id], also=[new_home] if new_home else [])
     holds = await _refuse_while_open_records_hold(db, org_id, db_name, user_id)
     try:
         await workspace_owner.guard_owner(
@@ -250,6 +256,7 @@ async def leave_workspace(
             actor_user_id=user_id,
             ends_membership=True,
             drops_admin=False,
+            workspaces_held=True,
         )
     except workspace_owner.WorkspaceOwnerProtected:
         raise HTTPException(
@@ -303,7 +310,7 @@ async def leave_workspace(
         ended = await partner_staff.offboard_partner_staff(
             db, partner_id=org_id, user_ids=[user_id], actor_id=user_id
         )
-        await remove_membership(db, user, membership)
+        await remove_membership(db, user, membership, new_home=new_home)
         await record_auth_audit_or_raise(
             organization_id=org_id,
             actor_id=user_id,

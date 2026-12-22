@@ -131,6 +131,40 @@ async def partner_path_memberships(
     return [m for m in rows if (m.organization_id, m.user_id) in pairs]
 
 
+async def client_workspaces_reached(
+    db: AsyncSession, *, partner_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Every client workspace in which one of ``user_ids`` has a membership and
+    once accepted this partner's invitation: all that offboarding them can
+    reach (``services/workspace_locks``, decisions §872).
+
+    Wider than :func:`partner_path_memberships` on purpose. A membership ended
+    now can be reactivated, by the client, between the read and the lock; both
+    rows this reads are only ever added under the account's lock."""
+    ids = list(user_ids)
+    if not ids:
+        return set()
+    return set(
+        (
+            await db.execute(
+                select(MembershipInvitation.organization_id)
+                .join(
+                    Membership,
+                    (Membership.organization_id == MembershipInvitation.organization_id)
+                    & (Membership.user_id == MembershipInvitation.accepted_user_id),
+                )
+                .where(
+                    MembershipInvitation.partner_org_id == partner_id,
+                    MembershipInvitation.via == INVITATION_VIA_PARTNER,
+                    MembershipInvitation.accepted_user_id.in_(ids),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
 async def _admin_membership_ids(db: AsyncSession, membership_ids: set) -> set:
     """Which of ``membership_ids`` hold an admin grant IN FORCE
     (``admin_independence.admin_in_force``: active, not held). Read before the
@@ -239,6 +273,8 @@ async def end_memberships(
     # owner yield below all take a child's row, and taking them all up front
     # in one order means two offboardings over overlapping children, or an
     # offboarding and a detach, wait on each other instead of deadlocking.
+    # An offboarding already holds them, with its own workspace's
+    # (`services/workspace_locks`, decisions §872); a detach takes its one here.
     await db.execute(
         select(Organization.id)
         .where(Organization.id.in_({m.organization_id for m in ending}))
