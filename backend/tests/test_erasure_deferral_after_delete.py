@@ -36,10 +36,10 @@ from tests.test_privacy_unmasked_step_up import admin_with_totp  # noqa: F401
 pytestmark = pytest.mark.asyncio
 
 
-@pytest.fixture
-async def shared(realdb):
-    f = await _person(realdb, also_in_b=True)
-    yield f
+@pytest.fixture(params=["sole", "shared"])
+async def person(realdb, request):
+    f = await _person(realdb, also_in_b=request.param == "shared")
+    yield {**f, "sole": request.param == "sole"}
     await _drop(realdb, f["user_id"])
 
 
@@ -107,12 +107,10 @@ async def _delete(realdb, uid: uuid.UUID, door: str) -> None:
             assert r.json()["deleted"] == [str(uid)], r.text
 
 
-@pytest.mark.parametrize("who", ["pat", "shared"])
 @pytest.mark.parametrize("door", ["delete", "bulk", "override"])
 async def test_a_delete_leaves_the_request_open_until_the_retry_erases_what_is_left(
-    realdb, request, admin_with_totp, who, door
+    realdb, person, admin_with_totp, door
 ):
-    person = request.getfixturevalue(who)
     uid = person["user_id"]
     invoice_id = await _invoice(realdb, uploaded_by_id=uid)
     deferred = await _deferred(realdb, uid)
@@ -127,7 +125,7 @@ async def test_a_delete_leaves_the_request_open_until_the_retry_erases_what_is_l
 
     async with realdb.control_sessionmaker()() as s:
         # A sole member's account goes; a shared one loses this membership.
-        assert (await s.get(User, uid) is None) is (who == "pat")
+        assert (await s.get(User, uid) is None) is person["sole"]
         left = await s.execute(
             select(Membership.id).where(
                 Membership.user_id == uid, Membership.organization_id == realdb.info("a").org_id
