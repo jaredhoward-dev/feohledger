@@ -258,9 +258,14 @@ Backs `erp_adapters/sage_intacct.py` (`FEOH_ERP_INTACCT_API_BASE`).
   `20`, `69`),
   `purchasing/document::Purchase Order` (`PO-INTACCT-401` 1250.00 pending,
   `PO-INTACCT-402` 980.50 closed, as `totalInTxnCurrency` / `txnCurrency`) and
-  the created bills; `$eq` filters, `orderBy`, `start` / `size` paging with
-  `ia::meta.next`. A field the object does not have (e.g. `txnTotal`) is a
-  400, as Intacct answers.
+  the created bills; `$eq` / `$ne` / `$gt` / `$gte` / `$lt` / `$lte` filters
+  (any other operator is a 400, never ignored), `orderBy`, and `start` / `size`
+  paging with `ia::meta.totalCount` / `next`. A `size` outside 1–4000 (Sage's
+  documented maximum) or a `start` below 1 is a 400, and a page holds at most
+  `INTACCT_SERVER_MAX_PAGE_SIZE` rows (2, the 4,000 scaled down so every
+  listing spans several pages; decisions §870). `key` compares and sorts as a
+  number, which is our assumption about Intacct, not documented. A field the
+  object does not have (e.g. `txnTotal`) is a 400, as Intacct answers.
 - `POST /objects/accounts-payable/bill` → 201 key `5001`, `5002`, …. Like
   Intacct, a bill created without `state` is a **`draft`**; `createdDate` and
   `dueDate` are required (400); an unknown or inactive vendor / GL account, or a

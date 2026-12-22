@@ -22,6 +22,7 @@ import calendar
 import copy
 import itertools
 import json
+import operator
 import os
 import re
 import time
@@ -1707,6 +1708,13 @@ _INTACCT_FIELDS: dict[str, set[str]] = {
     },
 }
 
+#: The query service's documented `size` limit; a larger one is refused.
+INTACCT_MAX_QUERY_SIZE = 4000
+#: The fake's own page cap, Intacct's 4,000 scaled down to the fixtures: a page
+#: holds at most this many rows whatever `size` asks for, so every chart,
+#: vendor and PO listing read here spans several pages (decisions §870).
+INTACCT_SERVER_MAX_PAGE_SIZE = 2
+
 _INTACCT_CREATE_STATES = {"draft", "posted", "submitted"}
 
 
@@ -1782,11 +1790,39 @@ def _intacct_rows(obj: str) -> list[dict]:
     raise _intacct_error(400, "invalidObject", "Unknown object.")
 
 
+def _intacct_sort_key(field: str, value: Any) -> Any:
+    """`key` compares as the record number it is; any other field as text.
+    That Intacct itself compares `key` as a number is assumed, not documented."""
+    if field == "key":
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            raise _intacct_error(400, "invalidRequest", "key must be a number.") from None
+    return str(value)
+
+
+_INTACCT_FILTERS = {
+    "$eq": operator.eq,
+    "$ne": operator.ne,
+    "$gt": operator.gt,
+    "$gte": operator.ge,
+    "$lt": operator.lt,
+    "$lte": operator.le,
+}
+
+
 def _intacct_matches(row: dict, filters: list[dict]) -> bool:
+    """Every condition must hold. An operator the fake does not model is a 400,
+    never ignored: an ignored filter would answer rows the client excluded."""
     for flt in filters:
-        for field, value in (flt.get("$eq") or {}).items():
-            if str(row.get(field)) != str(value):
-                return False
+        for name, condition in flt.items():
+            compare = _INTACCT_FILTERS.get(name)
+            if compare is None:
+                raise _intacct_error(400, "invalidRequest", f"Unsupported operator {name}")
+            for field, value in condition.items():
+                held = _intacct_sort_key(field, row.get(field))
+                if not compare(held, _intacct_sort_key(field, value)):
+                    return False
     return True
 
 
@@ -1819,9 +1855,17 @@ async def intacct_query(request: Request) -> dict:
     rows = [r for r in rows if _intacct_matches(r, filters)]
     for order in reversed(body.get("orderBy") or []):
         for field, direction in order.items():
-            rows = sorted(rows, key=lambda r: str(r.get(field)), reverse=direction == "desc")
-    start = int(body.get("start") or 1)
-    size = int(body.get("size") or 100)
+            rows = sorted(
+                rows,
+                key=lambda r: _intacct_sort_key(field, r.get(field)),
+                reverse=direction == "desc",
+            )
+    start, size = body.get("start", 1), body.get("size", 100)
+    if type(start) is not int or start < 1:
+        raise _intacct_error(400, "invalidRequest", "start must be 1 or more.")
+    if type(size) is not int or not 1 <= size <= INTACCT_MAX_QUERY_SIZE:
+        raise _intacct_error(400, "invalidRequest", "size must be from 1 to 4000.")
+    size = min(size, INTACCT_SERVER_MAX_PAGE_SIZE)
     page = [_intacct_select(r, fields) for r in rows[start - 1 : start - 1 + size]]
     nxt = start + size if start - 1 + size < len(rows) else None
     return {
