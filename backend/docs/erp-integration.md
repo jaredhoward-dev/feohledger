@@ -4049,11 +4049,11 @@ Request rules worth knowing:
 - **The one-shot listings and the PO listing prove they read everything**
   (decisions §870). They keep their bounded `start` walk, where a row deleted
   between two requests shifts the next page past a live one. So every page must
-  carry an `ia::result` list of objects and the same whole-number `totalCount`,
-  and the walk must end with that many rows and no `key` twice, else
-  `fetch_failed`. A row created or deleted mid-walk therefore answers 502, and
-  the next sync reads it. An equal number created and deleted between two
-  requests leaves the count alone and still passes. A row with no `key` counts
+  carry an `ia::result` list of objects and a whole-number `totalCount` that
+  never falls, and the walk must end with as many rows as the last count and no
+  `key` twice, else `fetch_failed`. A row deleted mid-walk therefore answers
+  502, and the next sync is whole; one created mid-walk is read. A deletion that
+  at least as many creations hide between two requests still passes. A row with no `key` counts
   but cannot be checked for a repeat.
 - **The entity is the realm.** An entity holds vendors and accounts the top
   level and its siblings do not, so a link (and a pushed bill's

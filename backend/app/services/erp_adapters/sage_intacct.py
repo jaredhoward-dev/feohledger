@@ -570,12 +570,14 @@ class SageIntacctAdapter(ErpAdapter):
 
         That walk pages by ``start``, so a row deleted between two requests
         shifts the next page past a live row. It is therefore whole only when
-        every page reports the same ``totalCount``, as many rows as that were
-        read, and no ``key`` came twice; anything else is ``fetch_failed``. A
-        row with no key counts but cannot be checked for a repeat (the chart
-        sync reports such an account ``missing_erp_id``). One change still
-        passes: as many rows deleted as created between two requests leaves
-        the count alone (decisions §870).
+        ``totalCount`` never falls from one page to the next, as many rows as
+        the last one says were read, and no ``key`` came twice; anything else
+        is ``fetch_failed``. A row created mid-walk has the highest key and is
+        read at the end, or shifts a row into a repeat. A row with no key
+        counts but cannot be checked for one (the chart sync reports such an
+        account ``missing_erp_id``). One change still passes: a deletion
+        between two requests that at least as many creations hide (decisions
+        §870).
         """
         rows: list[dict] = []
         total: int | None = None
@@ -606,7 +608,7 @@ class SageIntacctAdapter(ErpAdapter):
                 return None if page == 0 else rows
             if complete is not None:
                 read = _listing_body(resp)
-                if read is None or total not in (None, read[2]):
+                if read is None or read[2] < (total or 0):
                     raise ErpListingIncomplete(PROVIDER, complete, ListingGap.fetch_failed)
                 page_rows, nxt, total = read
                 rows.extend(page_rows)

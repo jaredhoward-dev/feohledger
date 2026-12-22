@@ -179,7 +179,6 @@ def test_within_the_bound_the_one_shot_listing_is_the_only_page(fake, collection
     [
         ([2, 3, 4, 5], "a row already read was deleted, so vendor 3 is never read"),
         ([1, 2, 3, 4], "a row not yet read was deleted"),
-        ([1, 2, 3, 4, 5, 6], "a row was created"),
         ([0, 1, 2, 3, 4], "a row already read comes twice, with the count unchanged"),
     ],
 )
@@ -188,6 +187,14 @@ def test_a_one_shot_listing_that_changed_under_the_walk_is_refused(fake, monkeyp
     with pytest.raises(ErpListingIncomplete) as caught:
         asyncio.run(_adapter().list_vendors())
     assert caught.value.gap is ListingGap.fetch_failed, why
+
+
+def test_a_row_created_under_a_one_shot_listing_is_read(fake, monkeypatch):
+    """A purchase order raised mid-sync must not fail the sync: it has the
+    highest key, so it is on the last page and the count that page gives."""
+    _change_after_first_page(fake, monkeypatch, [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6])
+    vendors = asyncio.run(_adapter().list_vendors())
+    assert [v.erp_vendor_id for v in vendors] == [f"V-{k}" for k in range(1, 7)]
 
 
 def test_an_equal_delete_and_create_is_the_one_change_a_one_shot_listing_misses(fake, monkeypatch):

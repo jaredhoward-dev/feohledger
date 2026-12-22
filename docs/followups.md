@@ -1524,8 +1524,8 @@ scope (§260) — do not fold them into any of these.
       and Sage's reference does not say how it compares. If it compares as
       text, a listing over the bound fails `fetch_failed` (never a silent gap).
       Up to the bound the one-shot `start` walk is still served, which refuses
-      a listing whose count changes but can still miss a live row when as many
-      rows are created as deleted between two requests. **Durable fix:** on a sandbox
+      a listing whose count falls but can still miss a live row when at least as
+      many rows are created as deleted between two requests. **Durable fix:** on a sandbox
       company with keys of different lengths, run one query with `$gt` on `key`
       and `orderBy` `key`; if it is text, compare as text in `_keyset_page`;
       then drop the one-shot fallback, so every listing over one page is walked
