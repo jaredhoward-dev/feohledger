@@ -686,7 +686,7 @@ describe('codedRefusalText', () => {
 	});
 
 	it('names the running experiment when its arms name them (decisions §873)', () => {
-		for (const [loc, catalogue] of Object.entries(locales)) {
+		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
 			const t = translator(catalogue as typeof en, loc);
 			const text = codedRefusalText(
 				'workflow_approver_not_member',

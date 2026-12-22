@@ -135,7 +135,7 @@ export const enRefusal = {
 	'refusal.discountOfferNotOpen': "This offer is {status}, so it can no longer be accepted or declined.",
 	'refusal.discountOfferDeclineWindowClosed': "This offer's validity window has closed: it has expired and can no longer be declined.",
 	'refusal.workflowApproverNotMember': "{n, plural, one {These steps name # approver who is not an active member} other {These steps name # approvers who are not active members}} of this workspace. Choose active members instead.",
-	'refusal.workflowExperimentApproverNotMember': "{n, plural, one {The experiment “{name}” running on this workflow names # approver who is not an active member} other {The experiment “{name}” running on this workflow names # approvers who are not active members}} of this workspace. Stop or conclude the experiment first.",
+	'refusal.workflowExperimentApproverNotMember': "The experiment “{name}” running on this workflow names {n, plural, one {# approver who is not an active member} other {# approvers who are not active members}} of this workspace. Stop or conclude the experiment first.",
 	'refusal.experimentNotStartable': "Only a draft experiment can be started (this one is {status}).",
 	'refusal.workflowSuggestionNotDismissable': "A suggestion that is {status} cannot be dismissed.",
 	'refusal.organizationHomeCurrencyInvalid': "The home currency must be a three-letter currency code such as USD or EUR.",

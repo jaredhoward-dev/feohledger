@@ -138,7 +138,7 @@ export const messages = {
 	'refusal.discountOfferNotOpen': "Dieses Angebot ist {status} und kann nicht mehr angenommen oder abgelehnt werden.",
 	'refusal.discountOfferDeclineWindowClosed': "Die Gültigkeit dieses Angebots ist abgelaufen; es kann nicht mehr abgelehnt werden.",
 	'refusal.workflowApproverNotMember': "{n, plural, one {Diese Schritte nennen # Genehmiger, der kein aktives Mitglied dieses Workspace ist} other {Diese Schritte nennen # Genehmiger, die keine aktiven Mitglieder dieses Workspace sind}}. Wählen Sie stattdessen aktive Mitglieder.",
-	'refusal.workflowExperimentApproverNotMember': "{n, plural, one {Das auf diesem Workflow laufende Experiment „{name}“ nennt # Genehmiger, der kein aktives Mitglied dieses Workspace ist} other {Das auf diesem Workflow laufende Experiment „{name}“ nennt # Genehmiger, die keine aktiven Mitglieder dieses Workspace sind}}. Stoppen oder beenden Sie zuerst das Experiment.",
+	'refusal.workflowExperimentApproverNotMember': "Das auf diesem Workflow laufende Experiment „{name}“ nennt {n, plural, one {# Genehmiger, der kein aktives Mitglied dieses Workspace ist} other {# Genehmiger, die keine aktiven Mitglieder dieses Workspace sind}}. Stoppen oder beenden Sie zuerst das Experiment.",
 	'refusal.experimentNotStartable': "Nur ein Experiment im Entwurf kann gestartet werden (dieses ist {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Ein Vorschlag mit dem Status {status} kann nicht verworfen werden.",
 	'refusal.organizationHomeCurrencyInvalid': "Die Heimatwährung muss ein dreistelliger Währungscode wie USD oder EUR sein.",

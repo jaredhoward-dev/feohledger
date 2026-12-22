@@ -138,7 +138,7 @@ export const messages = {
 	'refusal.discountOfferNotOpen': "Esta oferta está com status {status}, então não pode mais ser aceita nem recusada.",
 	'refusal.discountOfferDeclineWindowClosed': "O prazo de validade desta oferta terminou: ela expirou e não pode mais ser recusada.",
 	'refusal.workflowApproverNotMember': "{n, plural, one {Estas etapas nomeiam # aprovador que não é membro ativo} other {Estas etapas nomeiam # aprovadores que não são membros ativos}} deste espaço de trabalho. Escolha membros ativos.",
-	'refusal.workflowExperimentApproverNotMember': "{n, plural, one {O experimento “{name}” em execução neste fluxo de trabalho nomeia # aprovador que não é membro ativo} other {O experimento “{name}” em execução neste fluxo de trabalho nomeia # aprovadores que não são membros ativos}} deste espaço de trabalho. Pare ou conclua primeiro o experimento.",
+	'refusal.workflowExperimentApproverNotMember': "O experimento “{name}” em execução neste fluxo de trabalho nomeia {n, plural, one {# aprovador que não é membro ativo} other {# aprovadores que não são membros ativos}} deste espaço de trabalho. Pare ou conclua primeiro o experimento.",
 	'refusal.experimentNotStartable': "Somente um experimento em rascunho pode ser iniciado (este está com status {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Não é possível dispensar uma sugestão com status {status}.",
 	'refusal.organizationHomeCurrencyInvalid': "A moeda local deve ser um código de moeda de três letras, como USD ou EUR.",
