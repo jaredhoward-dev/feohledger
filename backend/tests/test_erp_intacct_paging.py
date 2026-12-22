@@ -1,5 +1,7 @@
 """Sage Intacct's streamed chart and vendor listings (decisions §870).
 
+A collection within ``SYNC_LISTING_MAX_ROWS`` is served as the one-shot listing;
+the ``past_bound`` fixture lowers that bound so a small one is walked by key.
 The walks run against tools/fake-erp in process, whose Intacct pages hold two
 rows; the unusable answers come from a canned transport.
 """
@@ -72,6 +74,13 @@ def fake(monkeypatch):
     return module
 
 
+@pytest.fixture
+def past_bound(monkeypatch):
+    """Lowers the bound that chooses the key walk (not the one-shot listing's
+    own), so three rows are past it."""
+    monkeypatch.setattr(intacct, "SYNC_LISTING_MAX_ROWS", 2)
+
+
 def _adapter() -> intacct.SageIntacctAdapter:
     return intacct.SageIntacctAdapter(_CONFIG)
 
@@ -101,7 +110,7 @@ def _vendors(keys) -> list[dict]:
 # -- whole walks --------------------------------------------------------------
 
 
-def test_the_vendor_walk_reads_every_page_by_key_and_matches_the_one_shot_listing(fake):
+def test_the_vendor_walk_reads_every_page_by_key_and_matches_the_one_shot_listing(fake, past_bound):
     applied: list = []
     walked = _walk(_adapter().list_vendor_page, "vendors", applied)
 
@@ -117,7 +126,7 @@ def test_the_vendor_walk_reads_every_page_by_key_and_matches_the_one_shot_listin
     assert walked == asyncio.run(_adapter().list_vendors())
 
 
-def test_the_chart_walk_matches_the_one_shot_listing(fake):
+def test_the_chart_walk_matches_the_one_shot_listing(fake, past_bound):
     applied: list = []
     walked = _walk(_adapter().list_gl_account_page, "accounts", applied)
 
@@ -127,7 +136,7 @@ def test_the_chart_walk_matches_the_one_shot_listing(fake):
     assert walked == asyncio.run(_adapter().list_gl_accounts())
 
 
-def test_keys_of_different_lengths_are_walked_as_numbers(fake, monkeypatch):
+def test_keys_of_different_lengths_are_walked_as_numbers(fake, past_bound, monkeypatch):
     """As text, "10" and "100" sort before "9"."""
     keys = [100, 9, 10, 1000, 99, 11]
     monkeypatch.setattr(fake, "INTACCT_VENDOR_FIXTURES", _vendors(keys))
@@ -149,6 +158,19 @@ def test_a_walk_goes_past_the_one_shot_bound(fake, monkeypatch):
     assert caught.value.gap is ListingGap.truncated
 
 
+@pytest.mark.parametrize("collection", ["vendors", "accounts"])
+def test_within_the_bound_the_one_shot_listing_is_the_only_page(fake, collection):
+    adapter = _adapter()
+    page, one_shot = {
+        "vendors": (adapter.list_vendor_page, adapter.list_vendors),
+        "accounts": (adapter.list_gl_account_page, adapter.list_gl_accounts),
+    }[collection]
+    listing = asyncio.run(page(None))
+    assert listing.next_cursor is None
+    assert all("filters" not in q for q in fake.queries)
+    assert listing.rows == asyncio.run(one_shot())
+
+
 # -- the collection changing under the walk -------------------------------------
 
 
@@ -157,14 +179,14 @@ def _change_after_first_page(fake, monkeypatch, before, after) -> None:
     fake.after_page = lambda: monkeypatch.setattr(fake, "INTACCT_VENDOR_FIXTURES", _vendors(after))
 
 
-def test_deleting_a_row_already_read_skips_no_live_row(fake, monkeypatch):
+def test_deleting_a_row_already_read_skips_no_live_row(fake, past_bound, monkeypatch):
     """A walk by ``start`` would skip vendor 3 once vendor 1 is gone."""
     _change_after_first_page(fake, monkeypatch, [1, 2, 3, 4, 5], [2, 3, 4, 5])
     walked = _walk(_adapter().list_vendor_page, "vendors")
     assert [v.erp_vendor_id for v in walked] == ["V-1", "V-2", "V-3", "V-4", "V-5"]
 
 
-def test_deleting_a_row_not_yet_read_fails_the_walk(fake, monkeypatch):
+def test_deleting_a_row_not_yet_read_fails_the_walk(fake, past_bound, monkeypatch):
     """The count cannot say whether a row was deleted or left out."""
     _change_after_first_page(fake, monkeypatch, [1, 2, 3, 4, 5], [1, 2, 4, 5])
     with pytest.raises(ErpListingIncomplete) as caught:
@@ -173,7 +195,7 @@ def test_deleting_a_row_not_yet_read_fails_the_walk(fake, monkeypatch):
     assert caught.value.pages_applied == 1
 
 
-def test_a_row_created_during_the_walk_is_read(fake, monkeypatch):
+def test_a_row_created_during_the_walk_is_read(fake, past_bound, monkeypatch):
     _change_after_first_page(fake, monkeypatch, [1, 2, 3], [1, 2, 3, 4])
     walked = _walk(_adapter().list_vendor_page, "vendors")
     assert [v.erp_vendor_id for v in walked] == ["V-1", "V-2", "V-3", "V-4"]
@@ -222,6 +244,52 @@ def canned(monkeypatch):
     return served
 
 
+def _serve_keys(monkeypatch, keys, *, order_as_text: bool, filter_as_text: bool) -> list[dict]:
+    """Serves vendors ``keys`` two a page, by ``start`` and by a ``$gt`` on
+    ``key``, compared as told. Returns the queries it will have been sent."""
+    queries: list[dict] = []
+
+    def handler(request):
+        if request.url.path.endswith("/oauth2/token"):
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 43200})
+        query = json.loads(request.content)
+        queries.append(query)
+        left = keys
+        if query.get("filters"):
+            after = query["filters"][0]["$gt"]["key"]
+            left = [k for k in keys if (str(k) > after if filter_as_text else k > int(after))]
+        left = sorted(left, key=str if order_as_text else int)
+        skip = query["start"] - 1
+        rest = left[skip : skip + 2]
+        nxt = skip + 3 if len(left) > skip + 2 else None
+        return httpx.Response(200, json=_page(rest, total=len(left), next=nxt))
+
+    _use_transport(monkeypatch, httpx.MockTransport(handler))
+    return queries
+
+
+_TEXT_ORDERED = [9, 10, 100, 1000, 99]
+
+
+def test_within_the_bound_keys_ordered_as_text_still_sync_whole(monkeypatch):
+    """Such a company synced before §870, so the key proof must not stop it."""
+    monkeypatch.setattr(intacct, "SYNC_LISTING_MAX_ROWS", len(_TEXT_ORDERED))
+    queries = _serve_keys(monkeypatch, _TEXT_ORDERED, order_as_text=True, filter_as_text=True)
+    applied: list = []
+    walked = _walk(_adapter().list_vendor_page, "vendors", applied)
+    assert sorted(v.erp_vendor_id for v in walked) == sorted(f"V-{k}" for k in _TEXT_ORDERED)
+    assert applied == []
+    assert all("filters" not in q for q in queries)
+
+
+def test_past_the_bound_keys_ordered_as_text_are_refused(monkeypatch):
+    monkeypatch.setattr(intacct, "SYNC_LISTING_MAX_ROWS", len(_TEXT_ORDERED) - 1)
+    _serve_keys(monkeypatch, _TEXT_ORDERED, order_as_text=True, filter_as_text=True)
+    with pytest.raises(ErpListingIncomplete) as caught:
+        _walk(_adapter().list_vendor_page, "vendors")
+    assert caught.value.gap is ListingGap.fetch_failed
+
+
 @pytest.mark.parametrize(
     "keys",
     [[5, 40, 100, 300], [5, 20, 100, 300], [9, 10, 11, 100], [98, 99, 100, 101], range(1, 31)],
@@ -230,24 +298,12 @@ def canned(monkeypatch):
 @pytest.mark.parametrize("order_as_text", [True, False])
 @pytest.mark.parametrize("filter_as_text", [True, False])
 def test_a_walk_is_whole_or_refused_however_the_server_compares_keys(
-    canned, monkeypatch, keys, order_as_text, filter_as_text
+    past_bound, monkeypatch, keys, order_as_text, filter_as_text
 ):
     """Two rows a page, every mix of text and number comparison: the walk may
     fail, but it never returns with a row missing."""
     keys = list(keys)
-
-    def handler(request):
-        if request.url.path.endswith("/oauth2/token"):
-            return httpx.Response(200, json={"access_token": "t", "expires_in": 43200})
-        filters = json.loads(request.content).get("filters")
-        left = keys
-        if filters:
-            after = filters[0]["$gt"]["key"]
-            left = [k for k in keys if (str(k) > after if filter_as_text else k > int(after))]
-        left = sorted(left, key=str if order_as_text else int)
-        return httpx.Response(200, json=_page(left[:2], total=len(left), more=len(left) > 2))
-
-    _use_transport(monkeypatch, httpx.MockTransport(handler))
+    _serve_keys(monkeypatch, keys, order_as_text=order_as_text, filter_as_text=filter_as_text)
     try:
         walked = _walk(_adapter().list_vendor_page, "vendors")
     except ErpListingIncomplete as exc:
@@ -275,10 +331,10 @@ _UNUSABLE = {
     "no count": {"ia::result": _vendors([3, 4]), "ia::meta": {"next": None}},
     "count not a number": _page([3, 4], total="many"),
     "count a boolean": _page([3], total=True),
-    "more, and no row": _page([], total=2, more=True),
+    "more, and no row": _page([], total=90_000, more=True),
     "the end, with rows uncounted for": _page([3, 4], total=9),
-    "next not a number": _page([3, 4], total=9, next="later"),
-    "next that goes nowhere": _page([3, 4], total=9, next=1),
+    "next not a number": _page([3, 4], total=90_000, next="later"),
+    "next that goes nowhere": _page([3, 4], total=90_000, next=1),
 }
 
 

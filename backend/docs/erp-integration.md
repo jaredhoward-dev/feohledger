@@ -3967,7 +3967,7 @@ documented answer; a refused mint, a refusal or an outage is `failed`.
 | `post_invoice` | refuse without `vendor_erp_id` (`vendor_not_linked`), either date (`missing_dates`) or a linked GL account (`account_not_linked`) → `services/core/query` on `accounts-payable/bill` filtered `referenceNumber = correlation_id` → `POST objects/accounts-payable/bill` with `state: "posted"` → `GET` the bill back. Success only when it reads posted at exactly `payload.amount`; a draft / submitted / analyzing bill → `bill_left_unposted` (left in Intacct); a reversed / declined one → `existing_invoice_not_open`; another total → `posted_total_mismatch` (a bill just created is removed; a found one is left in Intacct). A retry that finds our bill applies the same read-back |
 | `get_invoice_status` | `GET objects/accounts-payable/bill/{key}`, `state` only — never `totalTxnAmountDue = 0` (decisions §303); `analyzing` → draft, `noValue` → `settled_no_payment` |
 | `void_invoice` | deletes a draft / posted-unpaid bill; when a reversal-enabled company refuses the delete of a `posted` bill, reverses it (`POST workflows/accounts-payable/bill/reverse`, dated after its posting date). A bill that is paid, partially paid, selected for payment or reversed returns `False` (Intacct needs its payment voided first — an accountant's call) |
-| `list_vendors` / `list_gl_accounts` / `list_pos` | `services/core/query` on `accounts-payable/vendor`, `general-ledger/account`, `purchasing/document::<po_document_type>`, 100 rows a page, every query `orderBy: [{"key": "asc"}]`; vendors, accounts and POs up to `SYNC_LISTING_MAX_ROWS` (else `ErpListingIncomplete`, a transport error, an unreadable page or a refused token included); the syncs walk `list_vendor_page` / `list_gl_account_page` instead, which have no row bound (below); vendors and accounts carry `active=False` for an `inactive` account or an `inactive` / `activeNonPosting` / approval-pending (`state` `s` / `r`) vendor; a PO's total is `totalInTxnCurrency` and its currency the top-level `txnCurrency` (one with no total is skipped `unpriceable`, never synced at 0), and its vendor is linked by `vendor.id` (the vendor ID `list_vendors` stamps) before `vendor.name`. PO `state` closed / converted → closed, canceled / declined → cancelled, draft / submitted / partially approved / analyzing → unissued (decisions §394), else open |
+| `list_vendors` / `list_gl_accounts` / `list_pos` | `services/core/query` on `accounts-payable/vendor`, `general-ledger/account`, `purchasing/document::<po_document_type>`, 100 rows a page, every query `orderBy: [{"key": "asc"}]`; vendors, accounts and POs up to `SYNC_LISTING_MAX_ROWS` (else `ErpListingIncomplete`, a transport error, an unreadable page or a refused token included); past that bound the syncs page by record key instead (below); vendors and accounts carry `active=False` for an `inactive` account or an `inactive` / `activeNonPosting` / approval-pending (`state` `s` / `r`) vendor; a PO's total is `totalInTxnCurrency` and its currency the top-level `txnCurrency` (one with no total is skipped `unpriceable`, never synced at 0), and its vendor is linked by `vendor.id` (the vendor ID `list_vendors` stamps) before `vendor.name`. PO `state` closed / converted → closed, canceled / declined → cancelled, draft / submitted / partially approved / analyzing → unissued (decisions §394), else open |
 | `test_connection` | token + a one-row vendor query |
 
 Request rules worth knowing:
@@ -4000,15 +4000,18 @@ Request rules worth knowing:
   statement, so balance-sheet credit accounts (liability or equity) stay
   unclassified rather than guessed.
 
-- **The chart and vendor syncs page by record key** (decisions §870).
-  `list_vendor_page` / `list_gl_account_page` read 1,000 rows a call: the first
+- **Past 10,000 rows, the chart and vendor syncs page by record key** (decisions
+  §870). When the first page's `totalCount` is within `SYNC_LISTING_MAX_ROWS`,
+  `list_vendor_page` / `list_gl_account_page` serve the one-shot listing as one
+  final page, as before §870, so a company that already synced does not depend
+  on the unconfirmed comparison below. Past it they read 1,000 rows a call: the first
   page ordered by `key`, each later one with `{"$gt": {"key": "<last key read>"}}`
   added, always at `start: 1`. Not `start` paging: a row deleted between two
   requests would shift the next page and skip a live row, which the syncs would
   read as absent. The [query service reference](https://developer.sage.com/intacct/apis/intacct/1/intacct-openapi/groups/common-resources/tags/common_resources_query/paths/post-services-query.md)
   gives `size` as 4,000 at most and lists `$gt`, but not whether `key` (a digit
-  string) compares as a number or as text, so a walk of more than one page
-  proves it each time. Its keys must rise as numbers past the cursor, and
+  string) compares as a number or as text, so a walk
+  by key proves it each time. Its keys must rise as numbers past the cursor, and
   `totalCount` past the cursor must not be lower than the rows the page before
   left unread; a row the filter left out breaks one or the other. The cursor is
   `<last key>:<rows unread>`, checked before any request. `fetch_failed`, never

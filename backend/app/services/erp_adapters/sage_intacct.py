@@ -110,6 +110,7 @@ import httpx
 from app.config import settings
 from app.services.erp_adapters.base import (
     NOT_CONNECTED,
+    SYNC_LISTING_MAX_ROWS,
     VENDOR_NOT_LINKED,
     ErpAdapter,
     ErpInvoiceStatus,
@@ -163,7 +164,8 @@ EXISTING_INVOICE_NOT_OPEN = "existing_invoice_not_open"
 #: Query page size, and the page cap of a lookup made while posting a bill.
 #: The one-shot listings (chart, vendors, POs) read up to
 #: ``SYNC_LISTING_MAX_ROWS`` and raise past it; the streamed chart and vendor
-#: pages (``_LISTING_PAGE_SIZE``) have no row bound.
+#: listings serve them up to that bound and page by key past it
+#: (``_LISTING_PAGE_SIZE``).
 _PAGE_SIZE = 100
 _MAX_PAGES = 10
 
@@ -183,7 +185,8 @@ _MAX_PAGES = 10
 #: absent (§284). Each page is the next rows past the last key read.
 #: UNVERIFIED (not stated there, and not tried on a live company): that Intacct
 #: compares and orders ``key``, a digit string, as a number.
-#: :meth:`SageIntacctAdapter._keyset_page` refuses a walk where it does not.
+#: :meth:`SageIntacctAdapter._keyset_page` refuses a walk where it does not, and
+#: a collection the one-shot listing can read whole never depends on it.
 _LISTING_PAGE_SIZE = 1000
 
 #: A streamed listing's cursor: the last key read, and how many rows Intacct
@@ -592,10 +595,16 @@ class SageIntacctAdapter(ErpAdapter):
 
     async def _keyset_page(
         self, obj: str, fields: list[str], cursor: str | None, *, collection: str
-    ) -> tuple[list[dict], str | None]:
+    ) -> tuple[list[dict], str | None] | None:
         """One page (``_LISTING_PAGE_SIZE`` rows) of a streamed listing: the
         rows of ``obj`` past the key ``cursor`` names, in key order, and the
         cursor for the next page, None once Intacct reports no ``next``.
+
+        Returns None in place of a first page when there is more to read but
+        ``totalCount`` is within ``SYNC_LISTING_MAX_ROWS``: the caller serves
+        the one-shot listing, which synced such a collection before §870 and
+        does not depend on how Intacct compares keys. Only a collection past
+        the bound, which could not sync before, is walked by key.
 
         Keys are digit strings, and Sage does not say whether the query service
         compares them as numbers or as text ("100" sorts before "99" as text).
@@ -654,11 +663,13 @@ class SageIntacctAdapter(ErpAdapter):
             raise incomplete()
         total = _whole_number(meta.get("totalCount"))
         more = meta.get("next") is not None
-        # `next` is the position of the first row not on this page, so it has
+        # Past the fallback below, `next` is the position of the first row not on this page, so it has
         # to agree with the count, and so does a page with no `next`; a page
         # that says there is more and holds nothing leaves the walk nowhere to go.
         if total is None or total < unread:
             raise incomplete()
+        if cursor is None and more and total <= SYNC_LISTING_MAX_ROWS:
+            return None
         if more:
             if not rows or total <= len(rows) or _whole_number(meta["next"]) != len(rows) + 1:
                 raise incomplete()
@@ -1053,22 +1064,28 @@ class SageIntacctAdapter(ErpAdapter):
 
     async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
         """One page (1,000 vendors) of :meth:`list_vendors`, mapped the same
-        way, for the streamed vendor sync (decisions §610, §870). Paged by
-        record key (:meth:`_keyset_page`), so no listing length stops the
-        walk."""
-        rows, next_cursor = await self._keyset_page(
-            VENDOR_OBJECT, _VENDOR_FIELDS, cursor, collection="vendors"
-        )
+        way, for the streamed vendor sync (decisions §610, §870). Up to
+        ``SYNC_LISTING_MAX_ROWS`` vendors that listing itself is served, as one
+        final page; past it the walk is by record key (:meth:`_keyset_page`),
+        so no listing length stops it."""
+        page = await self._keyset_page(VENDOR_OBJECT, _VENDOR_FIELDS, cursor, collection="vendors")
+        if page is None:
+            return ListingPage(rows=await self.list_vendors())
+        rows, next_cursor = page
         return ListingPage(rows=_vendor_payloads(rows), next_cursor=next_cursor)
 
     async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
         """One page (1,000 accounts) of :meth:`list_gl_accounts`, for the
-        streamed chart sync (decisions §615, §870). An account's payload needs
+        streamed chart sync (decisions §615, §870); served whole up to the
+        bound, as :meth:`list_vendor_page` is. An account's payload needs
         nothing from another row (Intacct reports no parent account here), so a
         page maps on its own."""
-        rows, next_cursor = await self._keyset_page(
+        page = await self._keyset_page(
             GL_ACCOUNT_OBJECT, _ACCOUNT_FIELDS, cursor, collection="accounts"
         )
+        if page is None:
+            return ListingPage(rows=await self.list_gl_accounts())
+        rows, next_cursor = page
         return ListingPage(rows=_account_payloads(rows), next_cursor=next_cursor)
 
     async def list_pos(self) -> list[PoPayload]:
