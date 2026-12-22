@@ -79,6 +79,18 @@ def _step(*, step_number=2, completed=None, action=None):
 # ---------------------------------------------------------------------------
 
 
+def _db_holding(defn):
+    """A session whose locked read of the definition answers ``defn``, and
+    which has no experiment."""
+    db = AsyncMock()
+    db.add = MagicMock()
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = defn
+    result.scalars.return_value.all.return_value = []
+    db.execute.return_value = result
+    return db
+
+
 @pytest.mark.asyncio
 async def test_create_workflow_instance_snapshots_the_live_definition_at_creation():
     """The `steps_config_snapshot` MUST be a copy of whatever
@@ -86,15 +98,16 @@ async def test_create_workflow_instance_snapshots_the_live_definition_at_creatio
     afterwards must NOT leak into the snapshot (that's the whole
     point of snapshotting)."""
     live = {"steps": [{"type": "approval", "enabled": True}]}
-    defn = SimpleNamespace(id=uuid.uuid4(), steps_config=live)
-    db = AsyncMock()
-    db.add = MagicMock()
-    db.flush = AsyncMock()
+    # What resolving it read, before an edit that committed while the row's
+    # lock was awaited: the locked read is the one that is frozen (§868).
+    stale = SimpleNamespace(id=uuid.uuid4(), steps_config={"steps": []})
+    defn = SimpleNamespace(id=stale.id, steps_config=live)
+    db = _db_holding(defn)
     inv = _invoice()
 
     with patch(
         "app.services.workflow_engine.get_or_create_workflow_definition",
-        AsyncMock(return_value=defn),
+        AsyncMock(return_value=stale),
     ):
         instance = await create_workflow_instance(db, inv)
 
@@ -125,9 +138,7 @@ async def test_create_workflow_instance_uses_default_config_when_definition_is_d
     control; extraction and ERP export are conveniences and stay off so a
     fresh tenant never calls an adapter it did not configure."""
     defn = SimpleNamespace(id=uuid.uuid4(), steps_config=DEFAULT_STEPS_CONFIG)
-    db = AsyncMock()
-    db.add = MagicMock()
-    db.flush = AsyncMock()
+    db = _db_holding(defn)
 
     with patch(
         "app.services.workflow_engine.get_or_create_workflow_definition",
