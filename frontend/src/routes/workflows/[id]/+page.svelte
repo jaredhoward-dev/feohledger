@@ -464,14 +464,12 @@
 						<hr />
 
 						{#if adminStore.errored && !adminStore.allUsersLoaded}
-							<p class="field-hint warning" role="alert">
-								{m('workflows.builder.membersUnavailable')}
-								<button
-									type="button"
-									class="hint-action"
-									onclick={() => adminStore.fetchAllUsers().catch(() => {})}
-								>{m('common.tryAgain')}</button>
-							</p>
+							<LoadError
+								message={m('workflows.builder.membersUnavailable')}
+								onretry={() => adminStore.fetchAllUsers().catch(() => {})}
+								retrying={adminStore.loading}
+								testId="workflow-members-error"
+							/>
 						{/if}
 
 						<!-- Names this step's own editor below has no control for. -->
@@ -1131,17 +1129,6 @@
 		font-size: 0.78rem;
 		color: var(--text-muted);
 		line-height: 1.4;
-	}
-
-	.hint-action {
-		min-height: 24px;
-		padding: 0 4px;
-		border: none;
-		background: none;
-		color: inherit;
-		font: inherit;
-		text-decoration: underline;
-		cursor: pointer;
 	}
 
 	.field-hint.warning {
