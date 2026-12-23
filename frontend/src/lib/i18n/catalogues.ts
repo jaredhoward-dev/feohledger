@@ -1,5 +1,4 @@
 import { en } from './locales/en';
-import { enHelp } from './locales/help/en';
 import type { Messages, SliceMessages, SliceName } from './messages';
 import type { Locale } from './locale';
 
@@ -71,19 +70,19 @@ export const CATALOGUE_LOADERS: Record<Locale, () => Promise<Messages>> = {
 //              screening badge, the vendor modal opened from an invoice) stays
 //              in the main catalogue.
 //
-// A route-scoped slice (settings, portal, marketing, audit, workspaces, vendors) is lazy in EVERY locale, English
-// included: the route's `+layout.ts` awaits it before rendering, so nothing
-// ever reads it unloaded, and keeping English out of the entry chunk is half
-// of what the split buys. The help slice keeps a static English copy
-// (EN_FALLBACK) because a HelpTip renders on any page with no route load to
-// wait on, so it needs something to show while its chunk is in flight.
+// Every slice is lazy in EVERY locale, English included: keeping English out of
+// the entry chunk is half of what the split buys. A route-scoped slice
+// (settings, portal, marketing, audit, workspaces, vendors) is awaited by the
+// route's `+layout.ts` before it renders, so nothing ever reads it unloaded.
+// A HelpTip renders on any page with no route load to wait on, so it shows the
+// term in plain words, and says its definition is loading, until help lands.
 //
 // `slices.test.ts` proves every key of a slice is rendered only where that
 // slice is loaded; messages_parity.test.ts holds each slice to the same parity
 // rules as the main catalogue.
 export const SLICE_LOADERS: { [S in SliceName]: Record<Locale, () => Promise<SliceMessages[S]>> } = {
 	help: {
-		en: () => Promise.resolve(enHelp),
+		en: () => import('./locales/help/en').then((m) => m.enHelp),
 		de: () => import('./locales/help/de').then((m) => m.messages),
 		fr: () => import('./locales/help/fr').then((m) => m.messages),
 		es: () => import('./locales/help/es').then((m) => m.messages),
@@ -166,9 +165,6 @@ export const SLICE_PREFIXES: Record<SliceName, readonly string[]> = {
 	workspaces: ['workspaces.'],
 	vendors: ['vendors.', 'vendorStatements.'],
 };
-
-/** The static English copy a slice shows until its chunk lands — help only (see above). */
-export const EN_FALLBACK: { [S in SliceName]?: SliceMessages[S] } = { help: enHelp };
 
 /**
  * Slices no route can gate, because shared code anywhere may need them: the

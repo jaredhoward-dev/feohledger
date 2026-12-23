@@ -46,33 +46,47 @@
 	 * and follows it on scroll and resize.
 	 */
 	import { tick } from 'svelte';
-	import { m, currentLocale, ensureSlices } from '#lib/i18n/store.svelte.ts';
-	import { termHref, termKey, termShortKey } from '#lib/help/terms.ts';
+	import { m, currentLocale, ensureSlices, hasMessage } from '#lib/i18n/store.svelte.ts';
+	import { termFallbackName, termHref, termKey, termShortKey } from '#lib/help/terms.ts';
 
 	let { term }: { term: string } = $props();
 
 	// The term's name and definition live in the help-centre catalogue slice,
-	// which loads on demand (decisions §261); English shows until it lands.
-	// Asked for as the tip initialises, before its first `m()` read, not from
-	// an effect that runs after it — a tip owns the slice it renders (§300).
-	void ensureSlices('help');
+	// which loads on demand (decisions §261), English included, so pages without
+	// a tip never download it. Asked for as the tip initialises, not from an
+	// effect that runs after it — a tip owns the slice it renders (§300). Until
+	// it lands the button is named by the term's id in plain words, and an open
+	// tip says the definition is loading, or offers Retry if it did not arrive.
+	// The glossary link works either way.
+	let failed = $state(false);
+	async function loadWords() {
+		failed = false;
+		await ensureSlices('help');
+		failed = !hasMessage(termShortKey(term));
+	}
+	void loadWords();
+	const ready = $derived(hasMessage(termKey(term)));
 
 	type Reading = { id: string; title: string }[];
 	let reading = $state<Reading>([]);
 	let readingFor = '';
 
-	const name = $derived(m(termKey(term)));
+	const name = $derived(ready ? m(termKey(term)) : termFallbackName(term));
 	let open = $state(false);
 	let pos = $state({ top: 0, left: 0 });
 	let root: HTMLSpanElement | undefined = $state();
 	let button: HTMLButtonElement | undefined = $state();
 	let bubble: HTMLSpanElement | undefined = $state();
-	let announcement = $state('');
+	// The popover is showing, so its live region may now be written to.
+	let shown = $state(false);
+	const announcement = $derived(
+		!shown ? '' : ready ? `${name}. ${m(termShortKey(term))}` : failed ? name : m('common.loading')
+	);
 	const bubbleId = `helptip-${Math.random().toString(36).slice(2, 9)}`;
 
 	function close(refocus = false) {
 		open = false;
-		announcement = '';
+		shown = false;
 		if (refocus) button?.focus();
 	}
 
@@ -139,6 +153,17 @@
 		);
 	});
 
+	// The definition landing (or failing) under an open tip changes its size.
+	$effect(() => {
+		if (shown && (ready || failed)) tick().then(place);
+	});
+
+	function retryWords() {
+		// The Retry button unmounts while the words load; keep focus in the tip.
+		bubble?.focus();
+		void loadWords();
+	}
+
 	$effect(() => {
 		if (!open) return;
 		let alive = true;
@@ -146,12 +171,13 @@
 			if (!alive || !bubble) return;
 			bubble.showPopover();
 			place();
-			announcement = `${name}. ${m(termShortKey(term))}`;
+			shown = true;
 		});
 		window.addEventListener('scroll', place, true);
 		window.addEventListener('resize', place);
 		return () => {
 			alive = false;
+			shown = false;
 			window.removeEventListener('scroll', place, true);
 			window.removeEventListener('resize', place);
 		};
@@ -189,7 +215,13 @@
 			<!-- Read out through the live region above; hidden here so a reader
 			     doesn't hear it twice. The links below are what Tab reaches. -->
 			<strong class="term" aria-hidden="true">{name}</strong>
-			<span class="short" aria-hidden="true">{m(termShortKey(term))}</span>
+			{#if ready}
+				<span class="short" aria-hidden="true">{m(termShortKey(term))}</span>
+			{:else if failed}
+				<button type="button" class="retry" onclick={retryWords}>{m('common.retry')}</button>
+			{:else}
+				<span class="short" aria-hidden="true">{m('common.loading')}</span>
+			{/if}
 			<a class="more" href={termHref(term)}>{m('help.tip.more')}</a>
 			{#if reading.length}
 				<span class="reading">
@@ -260,6 +292,18 @@
 	}
 	.term {
 		font-weight: 700;
+	}
+	.retry {
+		align-self: flex-start;
+		min-height: 24px;
+		padding: 2px 10px;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: none;
+		color: var(--text);
+		font: inherit;
+		font-size: 0.8rem;
+		cursor: pointer;
 	}
 	.reading {
 		display: flex;
