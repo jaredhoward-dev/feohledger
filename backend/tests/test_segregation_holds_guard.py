@@ -62,6 +62,7 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("payment_runs", "initiated_by"): (HELD, holds.KIND_OPEN_PAYMENT_RUNS),
     ("payment_runs", "cfo_approved_by"): (NOT_A_SET, "recorded, never compared"),
     ("payments", "payee_vendor_id"): (NOT_A_SET, "a vendor"),
+    ("payments", "usd_reported_by_user_id"): (NOT_A_SET, "recorded, never compared"),
     # --- expenses
     ("expense_reports", "employee_user_id"): (HELD, holds.KIND_OPEN_EXPENSES),
     ("expense_reports", "approved_by"): (NOT_A_SET, "recorded, never compared"),

@@ -22,6 +22,7 @@ import httpx
 
 from app.services.fx_adapters.base import FXRate, FXRateDateUnavailable, quantize_rate
 from app.services.fx_adapters.dispatcher import register_fx_adapter
+from app.utils.dates import utc_today
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +76,7 @@ class OpenExchangeRatesAdapter:
         provider documents today's file as the latest rates and says to ask
         `latest.json` for them, so today does.
         """
-        today = datetime.now(UTC).date()
+        today = utc_today()
         if on > today:
             raise FXRateDateUnavailable(f"No rate is published yet for {on.isoformat()}")
         if on == today:
