@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 class ConsoleAdapter(EmailAdapter):
     provider_name = "console"
 
-    async def send(self, message: EmailMessage) -> None:
+    async def send(self, message: EmailMessage) -> str | None:
         logger.info(
             "\n" + "=" * 72 + "\n"
             "EMAIL (console adapter — not actually sent)\n"
@@ -27,6 +27,7 @@ class ConsoleAdapter(EmailAdapter):
             f"Subject: {message.subject}\n" + "-" * 72 + "\n"
             f"{self._branded_text(message)}\n" + "=" * 72
         )
+        return None
 
     async def test_connection(self) -> bool:
         return True

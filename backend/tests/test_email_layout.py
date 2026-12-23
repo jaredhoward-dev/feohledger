@@ -347,6 +347,7 @@ def test_ses_sends_the_html_part_for_a_text_only_message(monkeypatch):
     class _Client:
         def send_email(self, **kwargs):
             sent.append(kwargs)
+            return {"MessageId": "m-1"}
 
     monkeypatch.setattr(ses_adapter.boto3, "client", lambda *a, **k: _Client())
     adapter = ses_adapter.SesAdapter({"from_address": "no-reply@platform.test"})

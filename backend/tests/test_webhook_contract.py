@@ -225,6 +225,22 @@ WEBHOOKS: dict[str, Webhook] = {
             "test_email_intake.py::test_inbound_webhook_decisions_all_share_the_same_200_ack",
         ),
     ),
+    "/api/email-events/ses": Webhook(
+        scheme=(
+            "the static X-Feoh-Email-Events-Key header the owner's EventBridge connection"
+            " sends (EventBridge signs nothing; decisions §880)"
+        ),
+        reject=_SILENT,
+        # A verified decision answers the same; only a failure of ours, or a
+        # bounce that beat its own message id, is a 503.
+        decision=_SILENT,
+        signs_timestamp=False,
+        dedup="ses_events:<EventBridge event id>, and durably the stamp it clears",
+        depth=(
+            "test_ses_events.py::test_a_replayed_event_clears_and_audits_once",
+            "test_ses_events.py::test_a_failure_to_apply_asks_for_a_redelivery_that_then_works",
+        ),
+    ),
     "/api/peppol/inbound/{organization_id}": Webhook(
         scheme="hex HMAC-SHA256 of the raw body, the platform's Access Point secret",
         reject=_SILENT,
@@ -258,7 +274,7 @@ NOT_INBOUND = {
     "/api/organization/": "tenant settings for a chat webhook / intake address (admin JWT)",
 }
 
-_INBOUND_SHAPE = re.compile(r"/(webhook|webhooks|inbound|interactivity)(/|$)")
+_INBOUND_SHAPE = re.compile(r"/(webhook|webhooks|inbound|interactivity|email-events)(/|$)")
 
 
 def _flat_routes() -> list[tuple[str, set[str]]]:

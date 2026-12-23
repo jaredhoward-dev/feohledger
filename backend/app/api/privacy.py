@@ -894,6 +894,7 @@ async def extend_deferred_erasure(
     row.extended_by = user.id
     # The email is about the extension in force: this one is not told yet.
     row.extension_emailed_at = None
+    row.extension_email_message_id = None
     theirs = asked_by_the_person(row)
     members = await _members_among(control_db, org.id, {row.subject_id})
     summary = DataSubjectRequestSummary.from_row(

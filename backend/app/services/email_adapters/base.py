@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -46,6 +46,11 @@ class EmailMessage:
     organisation name, a vendor name), and a line break there is either a header
     injection or — the SMTP adapter's ``email`` policy refuses it — an email that
     never sends.
+
+    ``event_tags`` asks the provider to report what became of this message and
+    to hand these name/value pairs back with each report (decisions §880).
+    ASCII letters, digits, ``_`` and ``-`` only, and opaque ids only: they leave
+    with the message. A provider that reports nothing ignores them.
     """
 
     to: str
@@ -56,6 +61,7 @@ class EmailMessage:
     locale: str | None = None
     links: tuple[str, ...] = ()
     preheader: str | None = None
+    event_tags: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.subject = header_line(self.subject)
@@ -140,7 +146,12 @@ class EmailAdapter:
             return message.body_text
         return f"{message.body_text}\n\n{footer}"
 
-    async def send(self, message: EmailMessage) -> None:
+    async def send(self, message: EmailMessage) -> str | None:
+        """Hand the message to the provider; raises when it was not accepted.
+
+        Returns the id the provider will name this message by in a later
+        bounce or complaint report, or None when it gives none.
+        """
         raise NotImplementedError
 
     async def test_connection(self) -> bool:

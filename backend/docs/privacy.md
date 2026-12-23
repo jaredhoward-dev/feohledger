@@ -691,8 +691,31 @@ so the response already says how it went.
   `null` means it is not known to be sent: the adapter failed or timed out, the
   process stopped in between, or there was no address. The extension stands
   either way. The page then asks the admin to tell the person themselves, by
-  the last day of the first month. Accepted is not delivered: a later bounce is
-  not recorded.
+  the last day of the first month. Accepted is not delivered: see the next
+  point.
+- **A bounce takes the stamp back** (decisions §880), once the owner has
+  switched SES events on (off by default: both settings below are empty).
+  `extension_email_message_id` (tenant migration
+  `0190_dsr_extension_message_id`) is the mail service's id for that email.
+  When SES reports a permanent bounce or a complaint about it to
+  `POST /api/email-events/ses`, `extension_emailed_at` is cleared and the page
+  asks the admin to tell the person, as for an email that was never sent. A
+  complaint counts because the message arrived as spam and SES, by default,
+  then sends that address nothing more. A transient or undetermined bounce changes nothing.
+  - Only the extension that message told is touched: the message carries the
+    workspace, the request and the extension's moment as SES tags (opaque ids),
+    and the stored message id has to match, so an older email's bounce never
+    clears a newer extension.
+  - The clearing and its `privacy.erasure.extension_email_undelivered` audit
+    row (`reason` `bounce` or `complaint`, `emailed_at`, `due`; no address)
+    commit together. Nobody is notified: the page shows it when next opened.
+  - An event that arrives before the message id is stored gets a `503`, and
+    EventBridge sends it again.
+  - SES publishes events on a best-effort basis, and some providers (Gmail)
+    report no complaints, so a stamp still means "accepted", not "read".
+  - Settings: `FEOH_SES_CONFIGURATION_SET`, `FEOH_SES_EVENTS_SECRET`
+    (`docs/environment.md`). Code: `services/email_delivery_events.py`,
+    `api/email_events.py`.
 - A further extension clears it and emails again. An email overtaken by
   another extension marks nothing.
 - A deactivated account is still emailed, since it cannot sign in to read its
@@ -1369,7 +1392,8 @@ reached by asking again rather than answered with `noop`.
 (request type/status, resolved subject UUID + type, requesting admin, counts,
 timestamps, and an extension's date and reason, decisions §867: the reason is
 free text an admin types, asked to name no one, like `note`; and when the person
-was emailed about it, §874). The migration is gated on the `invoices` table so it no-ops on the
+was emailed about it, §874, with the mail service's opaque id for that email,
+§880). The migration is gated on the `invoices` table so it no-ops on the
 control plane and fans out to every tenant via
 `scripts/migrate_all_tenants.py`; it mirrors the model so fresh tenants built via
 `tenant_provisioning._create_tenant_tables` (`create_all`) match a migrated one.
