@@ -1756,6 +1756,14 @@ const BUILDERS: Record<string, Builder> = {
 	punchout_provider_not_configured: fixed('refusal.punchoutProviderUnavailable'),
 	punchout_secret_host_unbound: fixed('refusal.punchoutSecretHostUnbound'),
 	punchout_secret_host_mismatch: fixed('refusal.punchoutSecretHostMismatch'),
+	// Why a returned cart was not accepted (the session's `cart_refusal`) or can't
+	// be converted (`api/refusals.py` PUNCHOUT_CART_MESSAGES). No params: nothing
+	// from the supplier's payload is repeated.
+	invalid_cart_currency: fixed('refusal.punchoutCartCurrency'),
+	mixed_cart_currency: fixed('refusal.punchoutCartMixed'),
+	invalid_cart_line: fixed('refusal.punchoutCartLine'),
+	unreadable_cart: fixed('refusal.punchoutCartUnreadable'),
+	punchout_cart_not_returned: fixed('refusal.punchoutCartNotReturned'),
 	// A Lithic card webhook secret without its `whsec_` prefix (decisions §562).
 	card_webhook_secret_format: fixed('refusal.cardWebhookSecretFormat'),
 	// A CSV invoice row whose number is the same payable as another once

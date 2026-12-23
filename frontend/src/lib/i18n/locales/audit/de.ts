@@ -334,6 +334,7 @@ export const messages = {
 	'audit.action.privacy.erasure.override': "Zurückgestellte Löschung von einem Admin übersteuert",
 	'audit.action.privacy.subprocessor_notice_sent': "Hinweis zu Unterauftragsverarbeitern gesendet",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Hinweis zu Unterauftragsverarbeitern manuell zugestellt",
+	'audit.action.punchout.cart_refused': "Punch-out-Warenkorb abgelehnt",
 	'audit.action.punchout.cart_returned': "Punch-out-Warenkorb übernommen",
 	'audit.action.punchout.session_converted': "Punch-out-Sitzung umgewandelt",
 	'audit.action.punchout.session_started': "Punch-out-Sitzung gestartet",

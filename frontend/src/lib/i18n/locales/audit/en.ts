@@ -337,6 +337,7 @@ export const enAudit = {
 	'audit.action.privacy.erasure.override': "Deferred erasure overridden by an admin",
 	'audit.action.privacy.subprocessor_notice_sent': "Sub-processor notice sent",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Sub-processor notice delivered by hand",
+	'audit.action.punchout.cart_refused': "Punch-out cart refused",
 	'audit.action.punchout.cart_returned': "Punch-out cart returned",
 	'audit.action.punchout.session_converted': "Punch-out session converted",
 	'audit.action.punchout.session_started': "Punch-out session started",

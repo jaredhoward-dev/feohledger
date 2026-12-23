@@ -334,6 +334,7 @@ export const messages = {
 	'audit.action.privacy.erasure.override': "保留中の消去を管理者が強制",
 	'audit.action.privacy.subprocessor_notice_sent': "再委託先の通知を送信",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "サブプロセッサー通知を手動で送付",
+	'audit.action.punchout.cart_refused': "パンチアウトのカートを拒否",
 	'audit.action.punchout.cart_returned': "パンチアウトのカートを受領",
 	'audit.action.punchout.session_converted': "パンチアウトセッションを変換",
 	'audit.action.punchout.session_started': "パンチアウトセッションを開始",

@@ -622,4 +622,10 @@ export const messages = {
 	'refusal.punchoutProviderUnavailable': "Der für diesen Arbeitsbereich eingestellte Punch-out-Anbieter ist nicht verfügbar.",
 	'refusal.punchoutSecretHostUnbound': "Das gemeinsame Geheimnis des Lieferanten wurde ohne dessen Host gespeichert. Ein Administrator muss es erneut eingeben, mit dem Host.",
 	'refusal.punchoutSecretHostMismatch': "Die Lieferanten-URL dieses Katalogs liegt nicht auf dem Host, für den das gemeinsame Geheimnis eingegeben wurde; es wurde daher nicht gesendet. Korrigieren Sie die URL, oder lassen Sie einen Administrator das Geheimnis für den neuen Host eingeben.",
+	// Why a returned punch-out cart was not accepted (`api/refusals.PUNCHOUT_CART_MESSAGES`).
+	'refusal.punchoutCartCurrency': "Der Warenkorb des Lieferanten wurde nicht angenommen, weil nicht für jeden Artikel eine gültige Währung angegeben ist. Bitten Sie den Lieferanten, dies zu korrigieren, und senden Sie den Warenkorb dann erneut.",
+	'refusal.punchoutCartMixed': "Der Warenkorb des Lieferanten wurde nicht angenommen, weil seine Artikel in mehr als einer Währung angegeben sind. Kehren Sie zum Lieferanten zurück und senden Sie einen Warenkorb in einer einzigen Währung. Starten Sie für die übrigen Artikel einen weiteren Punch-out.",
+	'refusal.punchoutCartLine': "Der Warenkorb des Lieferanten wurde nicht angenommen, weil der Preis oder die Menge eines Artikels nicht verwendbar ist, zum Beispiel negativ, zu groß, keine einfache Zahl oder mit zu vielen Nachkommastellen. Prüfen Sie den Warenkorb beim Lieferanten und senden Sie ihn erneut, oder bitten Sie den Lieferanten um Korrektur.",
+	'refusal.punchoutCartUnreadable': "Der Lieferant hat einen Warenkorb gesendet, der nicht gelesen werden konnte. Senden Sie den Warenkorb erneut. Falls das wieder passiert, bitten Sie den Lieferanten, das Format seiner Warenkörbe zu prüfen.",
+	'refusal.punchoutCartNotReturned': "Für diesen Punch-out liegt kein übermittelter Warenkorb zum Umwandeln vor. Aktualisieren Sie ihn, oder starten Sie einen neuen Punch-out.",
 } satisfies RefusalMessages;

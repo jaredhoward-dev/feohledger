@@ -620,4 +620,10 @@ export const enRefusal = {
 	'refusal.punchoutProviderUnavailable': "The punch-out provider set for this workspace is not available.",
 	'refusal.punchoutSecretHostUnbound': "The supplier's shared secret was saved without its supplier host. An administrator must enter it again, with the host.",
 	'refusal.punchoutSecretHostMismatch': "This catalog's supplier URL is not on the host the shared secret was entered for, so the secret was not sent. Correct the URL, or have an administrator enter the secret for the new host.",
+	// Why a returned punch-out cart was not accepted (`api/refusals.PUNCHOUT_CART_MESSAGES`).
+	'refusal.punchoutCartCurrency': "The supplier's cart was not accepted because it does not give a valid currency for every item. Ask the supplier to correct this, then send the cart again.",
+	'refusal.punchoutCartMixed': "The supplier's cart was not accepted because its items are in more than one currency. Go back to the supplier and send a cart in one currency. Start another punch-out for the other items.",
+	'refusal.punchoutCartLine': "The supplier's cart was not accepted because an item's price or quantity can't be used. For example, it is negative, too large, not a plain number, or has too many decimal places. Check the cart at the supplier and send it again, or ask the supplier to correct it.",
+	'refusal.punchoutCartUnreadable': "The supplier sent a cart that could not be read. Send the cart again. If it happens again, ask the supplier to check the format of the carts they send.",
+	'refusal.punchoutCartNotReturned': "This punch-out has no returned cart to convert. Refresh it, or start a new punch-out.",
 };

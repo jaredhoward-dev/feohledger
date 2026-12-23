@@ -287,6 +287,11 @@ describe('codedRefusalText', () => {
 		['punchout_provider_not_configured', 'refusal.punchoutProviderUnavailable'],
 		['punchout_secret_host_unbound', 'refusal.punchoutSecretHostUnbound'],
 		['punchout_secret_host_mismatch', 'refusal.punchoutSecretHostMismatch'],
+		['invalid_cart_currency', 'refusal.punchoutCartCurrency'],
+		['mixed_cart_currency', 'refusal.punchoutCartMixed'],
+		['invalid_cart_line', 'refusal.punchoutCartLine'],
+		['unreadable_cart', 'refusal.punchoutCartUnreadable'],
+		['punchout_cart_not_returned', 'refusal.punchoutCartNotReturned'],
 		['signup_slug_held', 'refusal.signupSlugHeld'],
 		['expense_report_not_owner', 'refusal.expenseReportNotOwner'],
 		['expense_report_self_reject', 'refusal.expenseReportSelfReject'],
@@ -1872,7 +1877,10 @@ describe('a merge refused while a duplicate holds approved unpaid invoices (deci
 	});
 });
 
-describe('the punch-out start refusals (`api/refusals.py` PUNCHOUT_START_MESSAGES)', () => {
+describe.each([
+	['PUNCHOUT_START_MESSAGES', 'punchout_start_refusal_detail', 6, 'punchout_secret_host_mismatch'],
+	['PUNCHOUT_CART_MESSAGES', 'punchout_cart_refusal_detail', 5, 'punchout_cart_not_returned']
+])('the punch-out refusals in `api/refusals.py` %s', (name, detailFn, count, viaConstant) => {
 	// The route passes `coded_refusal` a run-time code, which the registry-wide
 	// reverse pin cannot see, so the family is read from its own table.
 	const source = readFileSync(
@@ -1880,18 +1888,18 @@ describe('the punch-out start refusals (`api/refusals.py` PUNCHOUT_START_MESSAGE
 		'utf8'
 	);
 	const table = source.slice(
-		source.indexOf('PUNCHOUT_START_MESSAGES: dict[str, str] = {'),
-		source.indexOf('def punchout_start_refusal_detail')
+		source.indexOf(`${name}: dict[str, str] = {`),
+		source.indexOf(`def ${detailFn}`)
 	);
-	const constant = (name: string) =>
-		new RegExp(`^${name} = "([a-z_]+)"$`, 'm').exec(source)?.[1] ?? name;
+	const constant = (id: string) =>
+		new RegExp(`^${id} = "([a-z_]+)"$`, 'm').exec(source)?.[1] ?? id;
 	const codes = [...table.matchAll(/^ {4}(?:"([a-z_]+)"|([A-Z_]+)): /gm)].map(
 		(x) => x[1] ?? constant(x[2])
 	);
 
 	it('states every code the backend defines — the reverse of the literal pin', () => {
-		expect(codes).toHaveLength(6);
-		expect(codes).toContain('punchout_secret_host_mismatch');
+		expect(codes).toHaveLength(count);
+		expect(codes).toContain(viaConstant);
 		for (const code of codes) {
 			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
 		}

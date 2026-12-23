@@ -40,6 +40,7 @@ from app.models.procurement import (
     RequisitionLineItem,
 )
 from app.models.vendor import Vendor
+from app.models.workflow import AuditLog
 from app.schemas.catalog import (
     GuidedBuyingItem,
     GuidedBuyingSuggestion,
@@ -456,6 +457,32 @@ def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal
     session.status = PunchoutSessionStatus.returned
     session.returned_at = datetime.now(UTC)
     return total
+
+
+#: The audit action a refused cart is recorded under (``details.reason`` is the
+#: PII-free code). The return endpoint answers the supplier the same silent 204
+#: either way, so this row is the only place the refusal exists.
+CART_REFUSED_ACTION = "punchout.cart_refused"
+
+
+async def last_cart_refusal(db: AsyncSession, session: PunchoutSession) -> str | None:
+    """The code the last returned cart was refused with, while the session is
+    still waiting for one; ``None`` once a cart is accepted or if none was
+    refused. Read from the append-only trail, which every refusal is written to.
+    """
+    if session.status != PunchoutSessionStatus.pending:
+        return None
+    return (
+        await db.execute(
+            select(AuditLog.details["reason"].astext)
+            .where(
+                AuditLog.action == CART_REFUSED_ACTION,
+                AuditLog.entity_id == session.id,
+            )
+            .order_by(AuditLog.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 def build_requisition_lines_from_cart(session: PunchoutSession) -> list[RequisitionLineItem]:
