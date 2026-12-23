@@ -61,6 +61,7 @@ from app.services.tax_1099 import (
     build_1099_report,
     row_requires_form,
 )
+from app.services.tax_1099_filed_state import load_filed_state, mark_report
 from app.services.tax_1099_forms import (
     FORM_MISC,
     FORM_NEC,
@@ -226,6 +227,11 @@ async def get_1099_report(
     ``services/tax_1099.build_1099_report``.
     """
     report = await build_1099_report(db, org_id, year, org.settings)
+    # Read side only: the year's stored filings against the rows as they
+    # stand, so a vendor taken over a threshold after the batch went out (a
+    # back-dated payment, a first dollar figure) is marked however it got
+    # there (decisions §904).
+    mark_report(report, await load_filed_state(db, org_id, year))
     return report.to_dict()
 
 

@@ -672,6 +672,127 @@ async def test_a_recorded_usd_figure_is_not_read_by_the_home_currency_rollups(re
     assert after.json() == before.json()
 
 
+def _report_row(report: dict, vendor_id: uuid.UUID) -> dict:
+    return next(r for r in report["rows"] if r["vendor_id"] == str(vendor_id))
+
+
+async def test_1099_report_marks_what_changed_after_the_year_was_filed(realdb):
+    """A payment that lands in a year after its batch went out (decisions
+    §904). The report marks the vendor it takes over the threshold as owed a
+    form, and the filed vendor whose total moved with the filed and current
+    amounts. A repeat of the filing under its key answers the stored result,
+    which names neither, and the report goes on saying so."""
+    filed_id = await _make_paid_vendor(realdb, "a", name="Filed", amount="3000.00", year=2026)
+    late_id = await _make_paid_vendor(realdb, "a", name="Late", amount="1500.00", year=2026)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        before = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+        filing = await c.post("/api/tax/1099/file", json={"year": 2026, "idempotency_key": "y26"})
+        at_filing = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+
+    assert before["filing_in_force"] is False
+    assert before["vendor_count_changed_since_filing"] == 0
+    assert filing.status_code == 200, filing.text
+    assert filing.json()["status"] == "accepted"
+    assert [f["vendor_id"] for f in filing.json()["forms"]] == [str(filed_id)]
+    # Filed and unchanged: in force, nothing marked. The vendor under the
+    # threshold is not owed a form.
+    assert at_filing["filing_in_force"] is True
+    assert at_filing["vendor_count_changed_since_filing"] == 0
+    assert at_filing["vendor_count_form_owed_after_filing"] == 0
+    assert at_filing["vendor_count_filed_amount_differs"] == 0
+    for vendor_id in (filed_id, late_id):
+        row = _report_row(at_filing, vendor_id)
+        assert row["changed_since_filing"] is False
+        assert row["forms_owed_after_filing"] == []
+        assert row["filed_amount_differences"] == []
+
+    # Two payments dated inside the filed year arrive afterwards.
+    await _add_paid_invoice(realdb, "a", late_id, amount="800.00", currency="USD", year=2026)
+    await _add_paid_invoice(realdb, "a", filed_id, amount="100.00", currency="USD", year=2026)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        repeat = await c.post("/api/tax/1099/file", json={"year": 2026, "idempotency_key": "y26"})
+        after = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+
+    assert repeat.status_code == 200, repeat.text
+    assert repeat.json()["already_filed"] is True
+    assert [f["vendor_id"] for f in repeat.json()["forms"]] == [str(filed_id)]
+
+    assert after["filing_in_force"] is True
+    assert after["vendor_count_changed_since_filing"] == 2
+    assert after["vendor_count_form_owed_after_filing"] == 1
+    assert after["vendor_count_filed_amount_differs"] == 1
+
+    late = _report_row(after, late_id)
+    assert late["over_threshold"] is True
+    assert late["changed_since_filing"] is True
+    assert late["forms_owed_after_filing"] == ["1099-NEC"]
+    assert late["filed_amount_differences"] == []
+
+    moved = _report_row(after, filed_id)
+    assert moved["changed_since_filing"] is True
+    assert moved["forms_owed_after_filing"] == []
+    (difference,) = moved["filed_amount_differences"]
+    assert difference["form_type"] == "1099-NEC"
+    assert Decimal(difference["filed_amount"]) == Decimal("3000.00")
+    assert Decimal(difference["current_amount"]) == Decimal("3100.00")
+
+
+async def test_1099_report_reads_nothing_from_a_rejected_or_other_year_filing(realdb):
+    """Only a filing in force for the year is read: a batch the partner
+    rejected whole filed nothing, and another year's filing is another year's."""
+    from app.models.tax_filing import Tax1099Filing
+
+    vendor_id = await _make_paid_vendor(realdb, "a", name="Late", amount="3000.00", year=2026)
+    other_id = uuid.uuid4()
+    forms = [
+        {"vendor_id": str(other_id), "form_type": "1099-NEC", "accepted": True, "reason_code": None}
+    ]
+    async with realdb.sessionmaker("a")() as s:
+        for year, status, key in ((2026, "rejected", "rejected-26"), (2025, "accepted", "y25")):
+            s.add(
+                Tax1099Filing(
+                    organization_id=realdb.info("a").org_id,
+                    tax_year=year,
+                    provider="mock",
+                    idempotency_key=key,
+                    status=status,
+                    result={"forms": forms, "box_breakdown": []},
+                )
+            )
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        report = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+
+    assert report["filing_in_force"] is False
+    assert report["vendor_count_changed_since_filing"] == 0
+    assert _report_row(report, vendor_id)["forms_owed_after_filing"] == []
+
+    # The same stored forms on an accepted 2026 filing: the batch for that
+    # form went out without this vendor, so its form is owed.
+    async with realdb.sessionmaker("a")() as s:
+        s.add(
+            Tax1099Filing(
+                organization_id=realdb.info("a").org_id,
+                tax_year=2026,
+                provider="mock",
+                idempotency_key="accepted-26",
+                status="accepted",
+                result={"forms": forms, "box_breakdown": []},
+            )
+        )
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        report = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+
+    assert report["filing_in_force"] is True
+    assert report["vendor_count_form_owed_after_filing"] == 1
+    assert _report_row(report, vendor_id)["forms_owed_after_filing"] == ["1099-NEC"]
+
+
 async def test_1099_report_excludes_other_year_payments(realdb):
     await _make_paid_vendor(realdb, "a", name="LastYear", amount="9000.00", year=2025)
 
