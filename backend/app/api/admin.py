@@ -2784,7 +2784,7 @@ _LEAVING_UNRECORDED = (
 
 
 async def _lock_account(db: AsyncSession, user_id: uuid.UUID) -> None:
-    """``FOR NO KEY UPDATE`` on the account row, held to the commit: the
+    """``FOR UPDATE`` on the account row, held to the commit: the
     lock every write that changes how many workspaces an account is in takes
     first (removal here, ``membership_invitations.accept``)."""
     await db.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=False))

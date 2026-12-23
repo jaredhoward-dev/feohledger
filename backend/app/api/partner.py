@@ -97,6 +97,7 @@ from app.services.rate_limit import RateLimitExceeded, check_rate_limit
 from app.services.tenant_provisioning import AccountUnavailable, provision_tenant
 from app.services.workspace_locks import (
     AddressKeepsChanging,
+    hold_client_and_partner,
     hold_invitation_rows,
     hold_people,
 )
@@ -1111,17 +1112,23 @@ def _owner_already_joined() -> HTTPException:
 
 
 async def _hold_child_for_owner(
-    db: AsyncSession, *, user: User, child: Organization, email: str
+    db: AsyncSession, *, user: User, partner_id: uuid.UUID, child: Organization, email: str
 ) -> User | None:
     """The caller's account and whichever one uses ``email``, then ``child``'s
-    row ``FOR UPDATE``, re-read in place (every ownership write holds it). The
-    address's account as it now is, or None."""
+    row ``FOR UPDATE``, re-read in place (every ownership write holds it), with
+    the partner's in id order. The address's account as it now is, or None."""
+    child_id = child.id
+
+    async def hold_rows() -> None:
+        await hold_client_and_partner(db, client_id=child_id, partner_id=partner_id, exclusive=True)
+        await lock_organization(db, child)
+
     try:
         account, _locks = await hold_invitation_rows(
             db,
             sender_id=user.id,
             email=email,
-            hold_workspace=lambda: lock_organization(db, child),
+            hold_workspace=hold_rows,
         )
     except AddressKeepsChanging:
         raise _address_taken_meanwhile() from None
@@ -1177,7 +1184,9 @@ async def resend_child_owner_invitation(
         email = child.owner_handover_email
         # The accounts a fresh invitation names, then the workspace, then the
         # invitation: the order an acceptance takes them in (§884).
-        account = await _hold_child_for_owner(db, user=user, child=child, email=email)
+        account = await _hold_child_for_owner(
+            db, user=user, partner_id=org.id, child=child, email=email
+        )
         await _require_partner_admin_still(db, user, partner_id)
         if child.parent_org_id != partner_id:
             raise HTTPException(
@@ -1442,7 +1451,9 @@ async def name_child_owner(
     # caller and the named account are judged again too: either may have
     # changed since.
     had_account = owner_account is not None
-    owner_account = await _hold_child_for_owner(db, user=user, child=child, email=owner_email)
+    owner_account = await _hold_child_for_owner(
+        db, user=user, partner_id=partner_id, child=child, email=owner_email
+    )
     await _require_partner_admin_still(db, user, partner_id)
     if owner_account is not None:
         if not had_account:
@@ -1988,15 +1999,17 @@ async def invite_child_member(
     )
     require_link_base(child.slug, child.settings)
 
-    # The accounts the invitation names, by id, then the client's row, all as
-    # its foreign keys would take them, but in the order a removal does (§884).
+    # The accounts the invitation names, by id, then the client's row and ours,
+    # all as its foreign keys would take them, but in the order a removal does
+    # (§884).
     # After the step-up, whose commit would release them; then what was decided
     # without them is decided again.
     await hold_people(db, user.id, member.id)
+    await hold_client_and_partner(db, client_id=child.id, partner_id=org.id, exclusive=False)
     still_ours = await db.execute(
-        select(Organization.partner_link_via)
-        .where(Organization.id == child.id, Organization.parent_org_id == org.id)
-        .with_for_update(read=True, key_share=True)
+        select(Organization.id).where(
+            Organization.id == child.id, Organization.parent_org_id == org.id
+        )
     )
     if still_ours.first() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Child tenant not found")

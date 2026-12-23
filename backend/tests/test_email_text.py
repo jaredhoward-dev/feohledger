@@ -107,6 +107,7 @@ def _name(text: str) -> str:
         ("சிங்கப்பூர்.இந்தியா", "சிங்கப்பூர்[.]இந்தியா"),
         # A symbol is a label too.
         ("i❤.ws", "i❤[.]ws"),
+        ("👍🏽.ws", "👍🏽[.]ws"),
         # `www` is a link to a client whatever follows it.
         ("www。例え/x", "www[.]例え/x"),
         # Letters that only look styled work as the plain ones.

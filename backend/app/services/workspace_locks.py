@@ -128,14 +128,39 @@ async def hold_closing_workspace(
     no lock is raised later."""
     from app.services.delegation import lock_workspace_delegations
 
-    for workspace in sorted({organization_id, *new_homes}):
-        shared = workspace != organization_id
+    await _hold_one_by_one(db, exclusive={organization_id}, shared=new_homes)
+    await lock_workspace_delegations(db, organization_id)
+
+
+async def _hold_one_by_one(
+    db: AsyncSession, *, exclusive: Collection[uuid.UUID] = (), shared: Collection[uuid.UUID]
+) -> None:
+    """Those workspaces' rows in id order, ``exclusive`` ones ``FOR UPDATE`` and
+    the rest ``FOR KEY SHARE``. The order is :func:`hold_workspaces`'s."""
+    for workspace in sorted({*exclusive, *shared}):
+        weak = workspace not in exclusive
         await db.execute(
             select(Organization.id)
             .where(Organization.id == workspace)
-            .with_for_update(read=shared, key_share=shared)
+            .with_for_update(read=weak, key_share=weak)
         )
-    await lock_workspace_delegations(db, organization_id)
+
+
+async def hold_client_and_partner(
+    db: AsyncSession, *, client_id: uuid.UUID, partner_id: uuid.UUID, exclusive: bool
+) -> None:
+    """Lock the two rows a partner's invitation into its client references, by
+    id, until ``db`` commits (decisions §884). The caller holds the accounts.
+
+    The invitation names the partner too, so its foreign key takes that row at
+    the insert. By then the client's is held, while a removal of anyone on the
+    partner's staff takes the two together by id (:func:`hold_workspaces`).
+    ``exclusive`` is for a caller that will write the client's own row."""
+    await _hold_one_by_one(
+        db,
+        exclusive={client_id} if exclusive else (),
+        shared={partner_id} if exclusive else {client_id, partner_id},
+    )
 
 
 class AccountsChanged(Exception):

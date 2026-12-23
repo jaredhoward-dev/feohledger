@@ -548,3 +548,9 @@ async def test_a_scheduled_report_carries_no_link_from_its_name_or_rows(monkeypa
         "number,vendor,amount\nINV-7 https[://]evil[.]test/a,Smith & Co evil[.]test,1234.56"
         in message.body_text
     )
+
+
+def test_a_written_body_keeps_its_tabs_and_no_link_reaches_across_one():
+    from app.services.email_text import lines_for_email
+
+    assert lines_for_email("A\t10\nevil.com\tB.\tcom") == "A\t10\nevil[.]com\tB.\tcom"

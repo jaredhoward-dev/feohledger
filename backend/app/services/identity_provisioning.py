@@ -449,6 +449,7 @@ async def jit_provision(
                 await db.flush()
         except IntegrityError:
             if await email_holder(db, email, org.id) == HELD_ELSEWHERE:
+                await email_budget.spend(org.id, email)
                 raise EmailInOtherWorkspace() from None
             # Taken in THIS workspace meanwhile — a parallel first sign-in of
             # the same person (two tabs). Their row is the one to use.

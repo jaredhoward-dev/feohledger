@@ -3876,7 +3876,11 @@ async def anomaly_facts(db: AsyncSession, invoice, vendor) -> AnomalyFacts:
     if invoice.id is not None:
         query = query.where(Invoice.id != invoice.id)
     rows = (
-        (await db.execute(query.order_by(Invoice.created_at.desc()).limit(HISTORY_SIZE)))
+        (
+            await db.execute(
+                query.order_by(Invoice.created_at.desc(), Invoice.id).limit(HISTORY_SIZE)
+            )
+        )
         .scalars()
         .all()
     )

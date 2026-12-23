@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
 import pytest
@@ -345,6 +346,8 @@ async def test_sso_jit_concurrent_insert_is_still_a_refusal(realdb, mixed_case_u
         return await real_lookup(db, address, *a, **kw)
 
     monkeypatch.setattr(identity_provisioning, "email_holder", _first_says_free)
+    spent = AsyncMock()
+    monkeypatch.setattr("app.services.email_budget.spend", spent)
 
     async with realdb.control_sessionmaker()() as s:
         with pytest.raises(EmailInOtherWorkspace):
@@ -352,6 +355,7 @@ async def test_sso_jit_concurrent_insert_is_still_a_refusal(realdb, mixed_case_u
             await jit_provision(s, org_b, email, "sub-race", "oidc", {})
         await s.rollback()
 
+    spent.assert_awaited_once_with(org_b.id, email)  # it met an account elsewhere (§884)
     assert calls["n"] == 2
     assert await _accounts_for(realdb, email) == [user_id]
 

@@ -177,6 +177,73 @@ async def test_a_removal_at_the_same_moment_and_the_invitation_both_finish(
         assert answer.status_code == expected, answer.text
 
 
+async def _while_the_lower_row_is_held(realdb, act) -> tuple[bool, object]:
+    """Runs ``act`` while somebody holds the workspace with the lower id, as a
+    removal of the partner's staff does before it asks for the other one.
+    Whether ``act`` held the higher one while it waited, and its outcome."""
+    low, high = sorted([realdb.info("a").org_id, realdb.info("b").org_id])
+    async with realdb.control_sessionmaker()() as holder:
+        pid = (await holder.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+        await holder.execute(
+            select(Organization.id).where(Organization.id == low).with_for_update()
+        )
+        acting = asyncio.create_task(act())
+        await _wait_until_blocked_by(realdb, pid)
+        higher_held = await _is_row_locked(realdb, "organizations", high)
+        await holder.rollback()
+    return higher_held, await asyncio.wait_for(acting, 30)
+
+
+@pytest.mark.parametrize("exclusive", [True, False])
+@pytest.mark.parametrize("client", ["a", "b"])
+async def test_client_and_partner_are_held_by_id_whichever_is_which(realdb, client, exclusive):
+    """Both ways round, since the harness gives the workspaces random ids."""
+    client_id = realdb.info(client).org_id
+    partner_id = realdb.info("b" if client == "a" else "a").org_id
+
+    async def act():
+        async with realdb.control_sessionmaker()() as s:
+            await workspace_locks.hold_client_and_partner(
+                s, client_id=client_id, partner_id=partner_id, exclusive=exclusive
+            )
+            await s.rollback()
+
+    higher_held, _ = await _while_the_lower_row_is_held(realdb, act)
+    assert not higher_held
+
+
+@pytest.mark.parametrize("path", ["name_owner", "resend_owner", "invite_member"])
+async def test_a_partners_invitation_takes_both_workspaces_by_id(realdb, monkeypatch, path):
+    """The invitation names the partner, whose row the insert's foreign key took
+    after the client's: a deadlock with the removal of any of the partner's
+    people who had joined that client. Shows it only when the partner's id is
+    the lower one; the test above covers both orders."""
+    capture_outbox(monkeypatch)
+    b = realdb.info("b")
+    async with _b_child_of_a(realdb, provisioned=True):
+        if path == "invite_member":
+            higher_held, answer = await _while_the_lower_row_is_held(
+                realdb, lambda: _partner_invite(realdb, "ap_clerk", ["ap_clerk"])
+            )
+            assert answer.status_code == 201, answer.text
+        else:
+            await _strand(realdb, b.org_id)
+            email = realdb.email("b", "cfo")
+            if path == "resend_owner":
+                assert (await _name_owner(realdb, b.org_id, email)).status_code == 200
+                await _drop_invitations(realdb, b.org_id)
+            higher_held, answer = await _while_the_lower_row_is_held(
+                realdb,
+                lambda: (
+                    _resend_owner(realdb)
+                    if path == "resend_owner"
+                    else _name_owner(realdb, b.org_id, email)
+                ),
+            )
+            assert answer.status_code == 200, answer.text
+        assert not higher_held
+
+
 async def test_an_acceptance_takes_the_inviters_account_before_the_workspace(realdb, monkeypatch):
     """The membership names the inviter, so its foreign key asks for their row
     too: after the client's, on the old order."""

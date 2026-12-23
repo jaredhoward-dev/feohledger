@@ -177,12 +177,12 @@ async def test_an_import_lists_every_problem_beside_the_first(realdb):
 @pytest.mark.parametrize("bad", [{"required_approvals": None}, {"approver_ids": None}])
 async def test_an_invoice_on_a_level_stored_before_the_check_still_fails_closed(realdb, bad):
     """What the import used to let in. The snapshot is not mended: the approval
-    fails, and nothing is approved."""
+    is refused with where the fault is (§885), and nothing is approved."""
     config = {"steps": [_step(approver_strategy="chain", approval_chain=[bad])]}
     invoice_id = await _invoice_on(realdb, await _stored(realdb, config), config)
     async with realdb.client(key="a", role="ap_manager") as c:
-        with pytest.raises((TypeError, ValueError)):
-            await c.post(f"/api/invoices/{invoice_id}/approve", json={})
+        resp = await c.post(f"/api/invoices/{invoice_id}/approve", json={})
+    _refused(resp, 409, level=1, field=next(iter(bad)))
     async with realdb.sessionmaker("a")() as s:
         assert (await s.get(Invoice, invoice_id)).status == InvoiceStatus.ready_for_review
 

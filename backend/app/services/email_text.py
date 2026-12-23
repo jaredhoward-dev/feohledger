@@ -166,9 +166,10 @@ def _printable(text: str) -> str:
 def _is_label_char(ch: str) -> bool:
     """Whether ``ch`` can belong to a domain's label as a mail client reads
     one: a letter, digit, hyphen or underscore, a combining mark (the vowel
-    signs of Hindi or Tamil, which ``\\w`` leaves out), or a symbol (`❤`)."""
+    signs of Hindi or Tamil, which ``\\w`` leaves out), or a symbol (`❤`, and
+    the skin tone that can follow one)."""
     category = unicodedata.category(ch)
-    return ch == "-" or category[0] in "LMN" or category in ("Pc", "So")
+    return ch == "-" or category[0] in "LMN" or category in ("Pc", "So") or "🏻" <= ch <= "🏿"
 
 
 def _starts_with_tld(after: str) -> bool:
@@ -345,7 +346,14 @@ def lines_for_email(value: object) -> str:
     """A whole plain-text body someone wrote or a report built from what they
     typed: line breaks, spacing, brackets and length stay, and no link does
     (decisions §882). For ``body_text`` only: the layout escapes it for HTML."""
-    return "\n".join(_defang(_unstyled(_printable(line))) for line in str(value or "").splitlines())
+
+    def cell(text: str) -> str:
+        return _defang(_unstyled(_printable(text)))
+
+    # A tab is spacing too: it stays, and no link reaches across it.
+    return "\n".join(
+        "\t".join(cell(part) for part in line.split("\t")) for line in str(value or "").splitlines()
+    )
 
 
 def name_on_one_line(
