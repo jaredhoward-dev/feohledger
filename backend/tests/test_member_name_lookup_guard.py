@@ -59,6 +59,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/api/admin.py": {
         "_lock_account": (1, LOCK, "the account row lock before a membership count changes"),
+        "_lock_org_for_adds": (1, LOCK, "the caller's own account row, before the workspace's"),
         "delete_role": (
             2,
             LOCK,
@@ -218,7 +219,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "_rehome_shared_accounts": (2, MEMBERS, "accounts homed in the closing workspace"),
     },
     "app/services/workspace_owner.py": {
-        "_new_homes": (2, LOCK, "which workspace row to lock; no name is read"),
+        "new_homes": (2, LOCK, "which workspace row to lock; no name is read"),
         "active_owner_account": (1, MEMBERS, "the workspace's owner by its membership id"),
         "notify_admin_recovered": (1, NOTICE, "the owner who acted, named to this workspace"),
         "set_owner_by_operator": (1, MEMBERS, "the named address's membership in the workspace"),

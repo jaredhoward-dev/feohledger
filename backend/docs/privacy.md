@@ -560,7 +560,8 @@ workspace's owner and proceed:
 - **Lock order.** The account row, then every workspace row the request will
   need in one statement by id (`services/workspace_locks`, decisions §872),
   then the tenant's records. Two people deleting their accounts at once, each
-  with approvals in the other's workspace, wait for each other in turn.
+  with approvals in the other's workspace, wait for each other in turn, and so
+  does closing or removing a workspace one of them is in (decisions §877).
 
 An admin's delete, and the override below, do not hand over: an admin can
 reassign the work.

@@ -858,10 +858,18 @@ EMAIL_COLLISION_LIMIT = email_budget.LIMIT
 EMAIL_COLLISION_WINDOW_SECONDS = email_budget.WINDOW_SECONDS
 
 
-async def _lock_org_for_adds(db: AsyncSession, org_id: uuid.UUID) -> None:
+async def _lock_org_for_adds(db: AsyncSession, org_id: uuid.UUID, caller_id: uuid.UUID) -> None:
     """``FOR NO KEY UPDATE`` on the workspace row, held to the commit: adds
     into one workspace serialize (and with the last-admin guard, which takes
-    the same lock), so the budget's check and spend are never interleaved."""
+    the same lock), so the budget's check and spend are never interleaved.
+
+    The caller's own account first, ``FOR KEY SHARE``: the row added names them
+    (``invited_by_id``), and its foreign key would take that lock after the
+    workspace's, while a removal of the caller or a closure takes the two the
+    other way round (decisions §877)."""
+    await db.execute(
+        select(User.id).where(User.id == caller_id).with_for_update(read=True, key_share=True)
+    )
     await db.execute(
         select(Organization.id).where(Organization.id == org_id).with_for_update(key_share=True)
     )
@@ -1127,7 +1135,7 @@ async def create_user(
     # One add at a time per workspace, held to the commit, so the budget below
     # is checked and spent in order and a burst of parallel adds cannot all
     # pass it before any spends (security review M4).
-    await _lock_org_for_adds(db, org_id)
+    await _lock_org_for_adds(db, org_id, user.id)
     reservation = await _reserve_email_budget(org_id, email)
     try:
         return await _add_reserved(
@@ -2283,7 +2291,7 @@ async def confirm_independent_admin(
         host=host,
     )
     caller_id = current_user.id
-    await _lock_org_for_adds(db, org_id)
+    await _lock_org_for_adds(db, org_id, caller_id)
     # Re-read under the org row lock, which a transfer and a role change take.
     if not await admin_independence.is_owner_or_independent_admin(db, org_id, caller_mid):
         raise HTTPException(status_code=403, detail=_independent_required())
