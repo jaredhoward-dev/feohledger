@@ -313,6 +313,267 @@ async def test_a_1099_with_an_unconverted_payment_is_not_filed_or_rendered(reald
         await _set_reporting_currency(realdb, org_id, None)
 
 
+# ---------------------------------------------------------------------------
+# PUT /api/payments/{id}/usd-reported-amount  (decisions §900)
+# ---------------------------------------------------------------------------
+
+
+async def _only_payment_id(realdb, key: str, vendor_id: uuid.UUID, *, currency: str) -> uuid.UUID:
+    """The id of the one payment on the vendor's one invoice in ``currency``."""
+    from sqlalchemy import select
+
+    async with realdb.sessionmaker(key)() as s:
+        return (
+            await s.execute(
+                select(Payment.id)
+                .join(Invoice, Invoice.id == Payment.invoice_id)
+                .where(Invoice.vendor_id == vendor_id, Invoice.currency == currency)
+            )
+        ).scalar_one()
+
+
+async def _usd_figure_audit_rows(realdb, key: str, payment_id: uuid.UUID) -> list:
+    from sqlalchemy import select
+
+    from app.models.workflow import AuditLog
+
+    async with realdb.sessionmaker(key)() as s:
+        return list(
+            (
+                await s.execute(
+                    select(AuditLog)
+                    .where(
+                        AuditLog.entity_id == payment_id,
+                        AuditLog.action.like("payment.usd_figure_%"),
+                    )
+                    .order_by(AuditLog.created_at)
+                )
+            ).scalars()
+        )
+
+
+_FIGURE = {
+    "usd_amount": "2190.00",
+    "rate_source": "Bank of Canada daily rate",
+    "rate_as_of": "2026-07-01",
+}
+
+
+async def test_a_recorded_usd_figure_is_what_the_1099_counts_for_a_cad_payment(realdb):
+    """The CAD-home tenant of the test above records the dollar figure of its
+    CAD 3,000 payment. The 1099 then counts USD 1,500 + 2,190, nothing is left
+    unconverted, the vendor is over the threshold, and the batch is no longer
+    refused for a missing figure. Recording the same figure again writes no
+    second audit row."""
+    org_id = realdb.info("a").org_id
+    await _set_reporting_currency(realdb, org_id, "CAD")
+    try:
+        vendor_id = await _make_paid_vendor(
+            realdb, "a", name="Contractor", amount="1500.00", year=2026, currency="USD"
+        )
+        await _add_paid_invoice(realdb, "a", vendor_id, amount="3000.00", currency="CAD", year=2026)
+        payment_id = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+
+        async with realdb.client(key="a", role="ap_manager") as c:
+            recorded = await c.put(f"/api/payments/{payment_id}/usd-reported-amount", json=_FIGURE)
+            again = await c.put(f"/api/payments/{payment_id}/usd-reported-amount", json=_FIGURE)
+            report = await c.get("/api/tax/1099-report", params={"year": 2026})
+            filed = await c.post(
+                "/api/tax/1099/file", json={"year": 2026, "idempotency_key": "cad-recorded"}
+            )
+
+        assert recorded.status_code == 200, recorded.text
+        body = recorded.json()
+        assert body["usd_reported_amount"] == 2190.0
+        assert body["usd_reported_rate_source"] == "Bank of Canada daily rate"
+        assert body["usd_reported_as_of"] == "2026-07-01"
+        assert body["usd_reported_at"]
+        # The payment's own amount is untouched: still CAD 3,000.
+        assert body["amount"] == 3000.0
+        assert again.status_code == 200, again.text
+
+        row = next(r for r in report.json()["rows"] if r["vendor_id"] == str(vendor_id))
+        assert row["ytd_paid"] == "3690.00"
+        assert row["unconverted_payment_count"] == 0
+        assert row["over_threshold"] is True
+
+        if filed.status_code == 409:
+            assert filed.json()["detail"]["code"] != "tax_1099_batch_unconverted"
+
+        rows = await _usd_figure_audit_rows(realdb, "a", payment_id)
+        assert [r.action for r in rows] == ["payment.usd_figure_recorded"]
+        details = rows[0].details
+        assert details["usd_amount"] == "2190.00"
+        assert details["rate_source"] == "Bank of Canada daily rate"
+        assert details["rate_as_of"] == "2026-07-01"
+        assert details["payment_currency"] == "CAD"
+        assert details["tax_year"] == 2026
+        assert details["tax_year_had_filing"] is False
+        assert rows[0].actor_id is not None
+    finally:
+        await _set_reporting_currency(realdb, org_id, None)
+
+
+async def test_a_usd_figure_correction_keeps_the_old_figure_and_stops_at_a_filing(realdb):
+    """A different figure is a correction: the audit row carries the figure it
+    replaced. Once a 1099 filing exists for the payment's year (anything but a
+    batch the partner rejected whole) a correction is refused and the recorded
+    figure stands; the same figure again is still answered 200."""
+    from app.models.tax_filing import Tax1099Filing
+
+    org_id = realdb.info("a").org_id
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Contractor", amount="3000.00", year=2026, currency="CAD"
+    )
+    payment_id = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+    corrected = {**_FIGURE, "usd_amount": "2205.50", "rate_source": "IRS yearly average rate"}
+
+    async with realdb.client(key="a", role="cfo") as c:
+        first = await c.put(f"/api/payments/{payment_id}/usd-reported-amount", json=_FIGURE)
+        second = await c.put(f"/api/payments/{payment_id}/usd-reported-amount", json=corrected)
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert second.json()["usd_reported_amount"] == 2205.5
+
+    rows = await _usd_figure_audit_rows(realdb, "a", payment_id)
+    assert [r.action for r in rows] == [
+        "payment.usd_figure_recorded",
+        "payment.usd_figure_corrected",
+    ]
+    previous = rows[1].details["previous"]
+    assert previous["usd_amount"] == "2190.00"
+    assert previous["rate_source"] == "Bank of Canada daily rate"
+    assert previous["rate_as_of"] == "2026-07-01"
+    assert previous["recorded_at"]
+
+    async def _add_filing(status: str, key: str) -> None:
+        async with realdb.sessionmaker("a")() as s:
+            s.add(
+                Tax1099Filing(
+                    organization_id=org_id,
+                    tax_year=2026,
+                    provider="mock",
+                    idempotency_key=key,
+                    status=status,
+                )
+            )
+            await s.commit()
+
+    # A batch rejected whole filed nothing: corrections stay open.
+    await _add_filing("rejected", "rejected-batch")
+    async with realdb.client(key="a", role="cfo") as c:
+        after_rejected = await c.put(
+            f"/api/payments/{payment_id}/usd-reported-amount", json=_FIGURE
+        )
+    assert after_rejected.status_code == 200, after_rejected.text
+
+    await _add_filing("accepted", "accepted-batch")
+    async with realdb.client(key="a", role="cfo") as c:
+        refused = await c.put(f"/api/payments/{payment_id}/usd-reported-amount", json=corrected)
+        same = await c.put(f"/api/payments/{payment_id}/usd-reported-amount", json=_FIGURE)
+        report = await c.get("/api/tax/1099-report", params={"year": 2026})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "payment_usd_figure_year_filed"
+    assert refused.json()["detail"]["params"] == {"tax_year": 2026}
+    assert same.status_code == 200, same.text
+    row = next(r for r in report.json()["rows"] if r["vendor_id"] == str(vendor_id))
+    assert row["ytd_paid"] == "2190.00"
+    assert len(await _usd_figure_audit_rows(realdb, "a", payment_id)) == 3
+
+
+async def test_a_first_usd_figure_may_be_recorded_after_a_filing_and_says_so(realdb):
+    """No filed form counted a payment without a figure, so the first figure is
+    not a change to anything filed. The audit row records that a filing existed."""
+    from app.models.tax_filing import Tax1099Filing
+
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Contractor", amount="3000.00", year=2026, currency="CAD"
+    )
+    payment_id = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+    async with realdb.sessionmaker("a")() as s:
+        s.add(
+            Tax1099Filing(
+                organization_id=realdb.info("a").org_id,
+                tax_year=2026,
+                provider="mock",
+                idempotency_key="earlier",
+                status="accepted",
+            )
+        )
+        await s.commit()
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.put(f"/api/payments/{payment_id}/usd-reported-amount", json=_FIGURE)
+    assert resp.status_code == 200, resp.text
+    rows = await _usd_figure_audit_rows(realdb, "a", payment_id)
+    assert rows[0].details["tax_year_had_filing"] is True
+
+
+async def test_a_usd_figure_is_refused_where_one_is_already_established(realdb):
+    """A payment in dollars states its own figure, and a payment that has not
+    completed has no tax year: both are refused with a code and nothing is
+    written or audited. A clerk is refused by the permission."""
+    from sqlalchemy import select, update
+
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Dollar", amount="900.00", year=2026, currency="USD"
+    )
+    usd_payment = await _only_payment_id(realdb, "a", vendor_id, currency="USD")
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        established = await c.put(f"/api/payments/{usd_payment}/usd-reported-amount", json=_FIGURE)
+        missing = await c.put(f"/api/payments/{uuid.uuid4()}/usd-reported-amount", json=_FIGURE)
+    assert established.status_code == 409, established.text
+    assert established.json()["detail"]["code"] == "payment_usd_figure_established"
+    assert established.json()["detail"]["params"] == {"basis": "invoice_currency"}
+    assert missing.status_code == 404
+
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            update(Invoice).where(Invoice.vendor_id == vendor_id).values(currency="CAD")
+        )
+        await s.execute(
+            update(Payment)
+            .where(Payment.id == usd_payment)
+            .values(status="processing", completed_at=None)
+        )
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        not_completed = await c.put(
+            f"/api/payments/{usd_payment}/usd-reported-amount", json=_FIGURE
+        )
+    assert not_completed.status_code == 409, not_completed.text
+    assert not_completed.json()["detail"]["code"] == "payment_usd_figure_not_completed"
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        clerk = await c.put(f"/api/payments/{usd_payment}/usd-reported-amount", json=_FIGURE)
+    assert clerk.status_code == 403
+
+    async with realdb.sessionmaker("a")() as s:
+        stored = (
+            await s.execute(select(Payment.usd_reported_amount).where(Payment.id == usd_payment))
+        ).scalar_one()
+    assert stored is None
+    assert await _usd_figure_audit_rows(realdb, "a", usd_payment) == []
+
+
+async def test_a_recorded_usd_figure_is_not_read_by_the_home_currency_rollups(realdb):
+    """The figure is for the 1099 only. The payments summary of a tenant that
+    reports in dollars still leaves the CAD payment out of its dollar total."""
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Contractor", amount="3000.00", year=utc_today().year, currency="CAD"
+    )
+    payment_id = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        before = await c.get("/api/payments/summary")
+        recorded = await c.put(f"/api/payments/{payment_id}/usd-reported-amount", json=_FIGURE)
+        after = await c.get("/api/payments/summary")
+    assert recorded.status_code == 200, recorded.text
+    assert before.status_code == 200, before.text
+    assert after.json() == before.json()
+
+
 async def test_1099_report_excludes_other_year_payments(realdb):
     await _make_paid_vendor(realdb, "a", name="LastYear", amount="9000.00", year=2025)
 
