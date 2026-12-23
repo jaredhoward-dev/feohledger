@@ -45,10 +45,10 @@ logger = logging.getLogger(__name__)
 REASON_BOUNCE = "bounce"
 REASON_COMPLAINT = "complaint"
 
-TAG_KIND = "feoh_kind"
-TAG_ORG = "feoh_org"
-TAG_REQUEST = "feoh_request"
-TAG_EXTENDED_AT = "feoh_extended_at"
+TAG_KIND = "feohledger_kind"
+TAG_ORG = "feohledger_org"
+TAG_REQUEST = "feohledger_request"
+TAG_EXTENDED_AT = "feohledger_extended_at"
 KIND_ERASURE_EXTENSION = "erasure_extension"
 
 #: How long after an extension its email may still be on its way to being

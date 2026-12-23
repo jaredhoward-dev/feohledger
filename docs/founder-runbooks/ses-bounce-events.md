@@ -26,7 +26,7 @@ Everything is in the FeohLedger account, in the region SES sends from (`FEOH_AWS
      "detail-type": ["Email Bounced"],
      "detail": {
        "bounce": { "bounceType": ["Permanent"] },
-       "mail": { "tags": { "feoh_kind": ["erasure_extension"] } }
+       "mail": { "tags": { "feohledger_kind": ["erasure_extension"] } }
      }
    }
    ```
@@ -63,7 +63,7 @@ Everything is in the FeohLedger account, in the region SES sends from (`FEOH_AWS
      "source": ["aws.ses"],
      "detail-type": ["Email Complaint Received"],
      "detail": {
-       "mail": { "tags": { "feoh_kind": ["erasure_extension"] } }
+       "mail": { "tags": { "feohledger_kind": ["erasure_extension"] } }
      }
    }
    ```

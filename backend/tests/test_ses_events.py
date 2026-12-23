@@ -190,18 +190,18 @@ async def test_a_replayed_event_clears_and_audits_once(realdb, pat, session_redi
 async def test_what_does_not_mean_untold_changes_nothing(realdb, pat, session_redis, ses):
     row, message = await _extended(realdb, pat, ses)
     mid, tags = ses.ids[-1], message.event_tags
-    other_org = {**tags, "feoh_org": str(realdb.info("b").org_id)}
+    other_org = {**tags, "feohledger_org": str(realdb.info("b").org_id)}
     harmless = {
         "transient bounce": _event(mid, tags, bounce="Transient"),
         "undetermined bounce": _event(mid, tags, bounce="Undetermined"),
         "delivery": _event(mid, tags, kind="Delivery"),
         "delay": _event(mid, tags, kind="DeliveryDelay"),
         "another message": _event(f"0100-{uuid.uuid4()}-000000", tags),
-        "another request": _event(mid, {**tags, "feoh_request": str(uuid.uuid4())}),
+        "another request": _event(mid, {**tags, "feohledger_request": str(uuid.uuid4())}),
         "another workspace": _event(mid, other_org),
-        "no such workspace": _event(mid, {**tags, "feoh_org": str(uuid.uuid4())}),
-        "another extension": _event(mid, {**tags, "feoh_extended_at": "1"}),
-        "another kind of email": _event(mid, {**tags, "feoh_kind": "welcome"}),
+        "no such workspace": _event(mid, {**tags, "feohledger_org": str(uuid.uuid4())}),
+        "another extension": _event(mid, {**tags, "feohledger_extended_at": "1"}),
+        "another kind of email": _event(mid, {**tags, "feohledger_kind": "welcome"}),
         "no tags": _event(mid, {}),
         "no event id": _event(mid, tags, id=""),
         "not JSON": b"{",
@@ -434,7 +434,7 @@ def test_the_tags_are_ones_ses_accepts_and_come_back_whole():
     for part in (*tags, *tags.values()):
         assert re.fullmatch(r"[A-Za-z0-9_-]{1,256}", part)
     event = parse_ses_event(json.dumps(_event("m1", tags)).encode())
-    assert str(event.organization_id) == tags["feoh_org"]
-    assert str(event.request_id) == tags["feoh_request"]
+    assert str(event.organization_id) == tags["feohledger_org"]
+    assert str(event.request_id) == tags["feohledger_request"]
     assert event.extended_at_us % 1_000_000 == 123457
     assert event.reason == email_delivery_events.REASON_BOUNCE
