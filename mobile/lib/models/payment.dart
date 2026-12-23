@@ -102,6 +102,22 @@ class Payment {
   /// Stated through `paymentFailureLabel`, never shown raw.
   final String? failureCode;
 
+  /// The US-dollar figure a person recorded for the 1099 on a payment made in
+  /// another currency (`PaymentResponse.usd_reported_amount`, backend decisions
+  /// §901), as a display string in DOLLARS, never in [currency]. `null` when
+  /// none is recorded. Parsed and cached; no mobile screen shows or records it.
+  final String? usdReportedAmountDisplay;
+
+  /// Where that figure's rate came from, as the person stated it.
+  final String? usdReportedRateSource;
+
+  /// The calendar date the rate is of, `YYYY-MM-DD` as served: a date with no
+  /// time, so never a [DateTime] a timezone could move.
+  final String? usdReportedAsOf;
+
+  /// When the figure was recorded.
+  final DateTime? usdReportedAt;
+
   Payment({
     required this.id,
     required this.invoiceId,
@@ -113,10 +129,16 @@ class Payment {
     this.reference,
     required this.createdAt,
     this.failureCode,
+    this.usdReportedAmountDisplay,
+    this.usdReportedRateSource,
+    this.usdReportedAsOf,
+    this.usdReportedAt,
   });
 
   factory Payment.fromJson(Map<String, dynamic> json) {
     final discount = json['discount_amount'];
+    final usdReported = json['usd_reported_amount'];
+    final usdReportedAt = json['usd_reported_at'] as String?;
     return Payment(
       id: json['id'] as String,
       invoiceId: json['invoice_id'] as String,
@@ -128,6 +150,12 @@ class Payment {
       reference: json['reference'] as String?,
       createdAt: DateTime.parse(json['created_at'] as String),
       failureCode: json['failure_code'] as String?,
+      usdReportedAmountDisplay:
+          usdReported == null ? null : moneyToDisplay(usdReported),
+      usdReportedRateSource: json['usd_reported_rate_source'] as String?,
+      usdReportedAsOf: json['usd_reported_as_of'] as String?,
+      usdReportedAt:
+          usdReportedAt == null ? null : DateTime.parse(usdReportedAt),
     );
   }
 
@@ -143,6 +171,10 @@ class Payment {
         'reference': reference,
         'created_at': createdAt.toIso8601String(),
         'failure_code': failureCode,
+        'usd_reported_amount': usdReportedAmountDisplay,
+        'usd_reported_rate_source': usdReportedRateSource,
+        'usd_reported_as_of': usdReportedAsOf,
+        'usd_reported_at': usdReportedAt?.toIso8601String(),
       };
 }
 
