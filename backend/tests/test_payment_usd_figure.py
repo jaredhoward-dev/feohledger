@@ -188,7 +188,7 @@ def test_only_the_1099_hands_the_resolver_the_recorded_figure():
 
 
 def test_only_the_service_writes_the_recorded_columns():
-    pattern = r"\.usd_reported_(amount|rate_source|as_of|at)\s*=[^=]"
+    pattern = r"\.usd_reported_(amount|rate_source|as_of|at|by_user_id)\s*=[^=]"
     assert _modules_matching(pattern) == ["services/payment_usd_figure.py"]
 
 

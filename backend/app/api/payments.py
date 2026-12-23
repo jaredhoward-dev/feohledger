@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy import case, exists, false, func, literal, not_, or_, select, true
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -193,7 +193,12 @@ from app.services.payment_settlement_record import (
     open_settlement_mismatch_exception,
     record_completion,
 )
-from app.services.payment_usd_figure import UsdFigure, record_usd_figure
+from app.services.payment_usd_figure import (
+    UsdFigure,
+    dated_usd_rate,
+    record_usd_figure,
+    usd_figure_input_refusal,
+)
 from app.services.provider_credentials import (
     block_settings,
     org_adapter_config,
@@ -3756,6 +3761,9 @@ class RecordUsdFigureRequest(BaseModel):
     rate_source: str = Field(..., min_length=1, max_length=200)
     # A calendar date only, as the schema says (`schemas/dates.IsoDate`).
     rate_as_of: IsoDate
+    # "The figure is right": records one the FX provider's rate for the date
+    # makes look wrong (decisions §907). A JSON boolean only.
+    acknowledge_implausible: StrictBool = False
 
     @field_validator("usd_amount")
     @classmethod
@@ -3798,7 +3806,10 @@ async def record_payment_usd_figure(
     The 1099 leaves such a payment out and refuses the year's e-file while an
     eligible vendor holds one (decisions §655); this is the way through. The
     caller states the figure, the source of its rate and the date the rate is
-    of; nothing is converted here or on any read (§35). `PUT`: the same figure
+    of; the figure recorded is always theirs (§35). One far from what the
+    workspace's FX provider's rate for that date gives is refused, 409
+    `payment_usd_figure_implausible`, until sent again with
+    `acknowledge_implausible: true` (§907). `PUT`: the same figure
     again is a no-op with no second audit row, a different one is a correction
     audited with the figure it replaced, and a correction is refused once 1099s
     for the payment's tax year have been filed. Rules and refusal codes:
@@ -3808,6 +3819,20 @@ async def record_payment_usd_figure(
     moves no money, small workspaces have one person who pays and files, and
     the control is the audit row naming them and their source.
     """
+    figure = UsdFigure(amount=body.usd_amount, rate_source=body.rate_source, as_of=body.rate_as_of)
+    # First without a lock, to learn the currency and answer what needs no rate.
+    payment = await _get_scoped_payment(db, payment_id, entity_id)
+    invoice = await db.get(Invoice, payment.invoice_id)
+    refusal = usd_figure_input_refusal(payment, invoice, figure, now=datetime.now(UTC))
+    if refusal is not None:
+        raise refusal.http()
+    currency = payable_currency_code(invoice.currency) if invoice is not None else None
+    # Nothing is held while the FX provider answers: no row, no advisory lock,
+    # no open transaction. The rollback also expires what was read, so the
+    # locked read below judges the row as it is then.
+    await db.rollback()
+    rate = await dated_usd_rate(org, currency, figure.as_of)
+
     payment = await _get_scoped_payment(db, payment_id, entity_id, for_update=True)
     # Read, not locked: the figure depends only on the invoice's currency,
     # which cannot change while the invoice has a payment.
@@ -3816,11 +3841,11 @@ async def record_payment_usd_figure(
         db,
         payment=payment,
         invoice=invoice,
-        figure=UsdFigure(
-            amount=body.usd_amount, rate_source=body.rate_source, as_of=body.rate_as_of
-        ),
+        figure=figure,
         organization_id=org.id,
         actor_id=user.id,
+        rate=rate,
+        acknowledge_implausible=body.acknowledge_implausible,
     )
     if refusal is not None:
         raise refusal.http()

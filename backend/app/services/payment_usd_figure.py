@@ -6,13 +6,21 @@ amount when its invoice is in dollars. A payment made in another currency with
 no dollar leg has neither, is left out of the vendor's box amount, and blocks
 the year's e-file. This module is the one writer of the figure a person
 records for such a payment (decisions §901): the amount in dollars, where the
-rate came from and the date the rate is of. Nothing here fetches or applies a
-rate (§35): the person states the figure, and the trail says who and when.
+rate came from and the date the rate is of. The person states the figure, and
+the row and the trail say who and when.
+
+The stated figure is compared with what the workspace's FX provider says the
+payment came to on the rate's date (decisions §907). The comparison is advice:
+a figure far from it is refused until the person says it is right, and what the
+provider's rate gives is never recorded as the payment's figure (§35).
 
 ``usd_figure_refusal`` is the gate, pure so it can be read without a database;
-``record_usd_figure`` applies a figure to a payment the caller has locked.
+``dated_usd_rate`` asks the provider, and is called with no lock held and no
+transaction open; ``record_usd_figure`` applies a figure to a payment the
+caller has locked, judging it again on the locked row.
 """
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -23,11 +31,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.refusals import ActionRefusal
 from app.models.invoice import Invoice
+from app.models.organization import Organization
 from app.models.payment import Payment
 from app.models.tax_filing import Tax1099Filing
 from app.services.audit_dispatch import dispatch_audit
 from app.services.currency_conversion import RECORDED_FIGURE_CURRENCY, _row_currency
+from app.services.fx_adapters import FXRate, get_fx_adapter
+from app.services.provider_credentials import org_adapter_config
 from app.utils.currency_code import iso_currency_or_none
+from app.utils.minor_units import quantize_money
+
+logger = logging.getLogger(__name__)
 
 USD_FIGURE_NOT_COMPLETED = "payment_usd_figure_not_completed"
 USD_FIGURE_ESTABLISHED = "payment_usd_figure_established"
@@ -35,6 +49,21 @@ USD_FIGURE_AS_OF_FUTURE = "payment_usd_figure_as_of_future"
 USD_FIGURE_AS_OF_OUT_OF_RANGE = "payment_usd_figure_as_of_out_of_range"
 USD_FIGURE_YEAR_FILED = "payment_usd_figure_year_filed"
 USD_FIGURE_FILING_IN_PROGRESS = "payment_usd_figure_filing_in_progress"
+USD_FIGURE_IMPLAUSIBLE = "payment_usd_figure_implausible"
+
+#: How far from the provider's figure, as a share of it, a stated one may be
+#: before the person is asked to confirm it, both ends included. A rate from
+#: another source, or a yearly average, moves a figure by a few percent; a
+#: slipped decimal, an amount left in its own currency or a rate applied upside
+#: down moves it by more, unless the currency is worth nearly a dollar.
+#: Reasoning and what it misses: decisions §907.
+PLAUSIBLE_SHARE = Decimal("0.10")
+#: A cent either way is always plausible: on a payment of a few cents, rounding
+#: alone passes :data:`PLAUSIBLE_SHARE`.
+_ONE_CENT = Decimal("0.01")
+
+#: How far the provider's own date for a rate may be from the date asked for.
+_RATE_DATE_SLACK = timedelta(days=1)
 
 #: How far before the payment's completion a rate may be dated: the last rate
 #: published before a weekend or a run of public holidays.
@@ -93,6 +122,75 @@ def usd_figure_refusal(payment: Payment, invoice: Invoice | None) -> ActionRefus
             basis="invoice_currency",
         )
     return None
+
+
+@dataclass(frozen=True)
+class UsdComparison:
+    """A stated figure beside what the provider's rate gives. Advice only."""
+
+    expected: Decimal
+    rate: FXRate
+    plausible: bool
+
+
+async def dated_usd_rate(org: Organization, currency: str | None, as_of: date) -> FXRate | None:
+    """The workspace's FX provider's rate from ``currency`` to dollars on
+    ``as_of``, or ``None`` when it states none for that day.
+
+    Never raises: the check is advice, and a provider that is down, has no such
+    currency or (the static ``mock``) speaks for no date must not stop a figure
+    being recorded. Goes to the network, so the caller holds no lock and no
+    open transaction across it."""
+    if currency is None:
+        return None
+    try:
+        adapter = get_fx_adapter(await org_adapter_config(org, "fx"))
+        rate = await adapter.get_rate_on(currency, RECORDED_FIGURE_CURRENCY, as_of)
+        offset = abs(rate.as_of.astimezone(UTC).date() - as_of)
+    except Exception as exc:  # noqa: BLE001 — advice only; the audit row says it was not made
+        # The type only: an HTTP error's text carries the request URL, and the
+        # provider's key is in it.
+        logger.warning("no dated FX rate to check a US-dollar figure: %s", type(exc).__name__)
+        return None
+    # A rate of another day, or one that rounds to nothing, says nothing here.
+    if offset > _RATE_DATE_SLACK or not rate.rate.is_finite() or rate.rate <= 0:
+        return None
+    return rate
+
+
+def compare_usd_figure(
+    payment: Payment, invoice: Invoice | None, figure: UsdFigure, rate: FXRate | None
+) -> UsdComparison | None:
+    """``figure`` beside the payment's own amount at ``rate``, or ``None`` when
+    there is no rate for the payment's currency."""
+    currency = _row_currency(invoice.currency) if invoice is not None else None
+    if rate is None or currency is None or rate.source != currency:
+        return None
+    expected = quantize_money(Decimal(payment.amount) * rate.rate, RECORDED_FIGURE_CURRENCY)
+    allowed = max(expected * PLAUSIBLE_SHARE, _ONE_CENT)
+    return UsdComparison(
+        expected=expected, rate=rate, plausible=abs(figure.amount - expected) <= allowed
+    )
+
+
+def _comparison_details(comparison: UsdComparison | None) -> dict:
+    """What the audit row says of the check: the provider's figure, or that no
+    comparison was made. ``acknowledged_implausible`` is true only for a figure
+    that was outside the band and recorded on the person's word."""
+    if comparison is None:
+        return {"compared": False, "acknowledged_implausible": False}
+    return {
+        "compared": True,
+        "expected_amount": str(comparison.expected),
+        "rate": format(comparison.rate.rate, "f"),
+        "rate_as_of": _rate_day(comparison.rate),
+        "rate_provider": comparison.rate.provider,
+        "acknowledged_implausible": not comparison.plausible,
+    }
+
+
+def _rate_day(rate: FXRate) -> str:
+    return rate.as_of.astimezone(UTC).date().isoformat()
 
 
 def rate_date_window(payment: Payment) -> tuple[date, date]:
@@ -176,42 +274,16 @@ def _same(payment: Payment, figure: UsdFigure) -> bool:
     )
 
 
-async def record_usd_figure(
-    db: AsyncSession,
-    *,
-    payment: Payment,
-    invoice: Invoice | None,
-    figure: UsdFigure,
-    organization_id: uuid.UUID,
-    actor_id: uuid.UUID,
-    now: datetime | None = None,
+def usd_figure_input_refusal(
+    payment: Payment, invoice: Invoice | None, figure: UsdFigure, *, now: datetime
 ) -> ActionRefusal | None:
-    """Record ``figure`` on ``payment`` (locked ``FOR UPDATE`` by the caller),
-    staging its audit row in the caller's transaction. Returns the refusal, or
-    ``None`` once the row holds the figure.
-
-    * **Repeat.** The same amount, source and date again changes nothing and
-      writes no second audit row: the first row is the record.
-    * **Correction.** A different figure replaces the recorded one, with the
-      figure it replaced on the audit row. Refused once a 1099 filing exists for
-      the payment's tax year (any filing the partner did not reject whole): the
-      forms went out on the recorded figure, and a changed one belongs on a
-      corrected return, which this product does not yet file.
-    * **First figure after a filing.** Allowed, and the audit row says a
-      filing existed. Usually no filed form counted the payment, since the
-      batch is refused while an eligible vendor holds one without a figure. Not
-      always: a payment recorded afterwards with a date inside the filed year,
-      or a vendor made eligible afterwards, was not there to refuse on, so a
-      first figure can carry a vendor over the threshold with no form filed.
-      Nothing flags that vendor yet (``docs/followups.md``).
-    * **A filing in flight.** Any write is refused while a filing for the
-      payment's tax year is being submitted (:func:`tax_year_lock_sql`), so the
-      filing check below reads a settled answer.
-    """
+    """Why ``figure`` may not go on ``payment``, as far as the two say without
+    the database: :func:`usd_figure_refusal`, then the rate's date. The route
+    asks before it calls the FX provider, and :func:`record_usd_figure` again
+    on the locked row."""
     refusal = usd_figure_refusal(payment, invoice)
     if refusal is not None:
         return refusal
-    now = now or datetime.now(UTC)
     # A rate cannot be of a day that has not happened. One day of grace covers
     # a workspace whose calendar is ahead of UTC.
     if figure.as_of > now.astimezone(UTC).date() + timedelta(days=1):
@@ -230,6 +302,54 @@ async def record_usd_figure(
             earliest=earliest.isoformat(),
             latest=latest.isoformat(),
         )
+    return None
+
+
+async def record_usd_figure(
+    db: AsyncSession,
+    *,
+    payment: Payment,
+    invoice: Invoice | None,
+    figure: UsdFigure,
+    organization_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    rate: FXRate | None,
+    acknowledge_implausible: bool = False,
+    now: datetime | None = None,
+) -> ActionRefusal | None:
+    """Record ``figure`` on ``payment`` (locked ``FOR UPDATE`` by the caller),
+    staging its audit row in the caller's transaction. Returns the refusal, or
+    ``None`` once the row holds the figure.
+
+    ``rate`` is :func:`dated_usd_rate`'s answer, fetched before the lock was
+    taken; what the payment comes to at it is worked out here, on the locked row.
+
+    * **Repeat.** The same amount, source and date again changes nothing and
+      writes no second audit row: the first row is the record.
+    * **Implausible.** A figure outside :data:`PLAUSIBLE_SHARE` of what ``rate``
+      gives is refused unless ``acknowledge_implausible``; the audit row then
+      says so, with the provider's figure. With no rate it is recorded, and the
+      audit row says no comparison was made (decisions §907).
+    * **Correction.** A different figure replaces the recorded one, with the
+      figure it replaced on the audit row. Refused once a 1099 filing exists for
+      the payment's tax year (any filing the partner did not reject whole): the
+      forms went out on the recorded figure, and a changed one belongs on a
+      corrected return, which this product does not yet file.
+    * **First figure after a filing.** Allowed, and the audit row says a
+      filing existed. Usually no filed form counted the payment, since the
+      batch is refused while an eligible vendor holds one without a figure. Not
+      always: a payment recorded afterwards with a date inside the filed year,
+      or a vendor made eligible afterwards, was not there to refuse on, so a
+      first figure can carry a vendor over the threshold with no form filed.
+      Nothing flags that vendor yet (``docs/followups.md``).
+    * **A filing in flight.** Any write is refused while a filing for the
+      payment's tax year is being submitted (:func:`tax_year_lock_sql`), so the
+      filing check below reads a settled answer.
+    """
+    now = now or datetime.now(UTC)
+    refusal = usd_figure_input_refusal(payment, invoice, figure, now=now)
+    if refusal is not None:
+        return refusal
     if _same(payment, figure):
         return None
 
@@ -252,6 +372,18 @@ async def record_usd_figure(
             tax_year=year,
         )
 
+    # Last: nothing is gained by confirming a figure another rule refuses.
+    comparison = compare_usd_figure(payment, invoice, figure, rate)
+    if comparison is not None and not comparison.plausible and not acknowledge_implausible:
+        return _refusal(
+            USD_FIGURE_IMPLAUSIBLE,
+            f"At the exchange rate for {_rate_day(comparison.rate)} this payment comes to "
+            f"about ${comparison.expected}. Check the figure, or confirm that it is right.",
+            expected_amount=str(comparison.expected),
+            rate=format(comparison.rate.rate, "f"),
+            rate_as_of=_rate_day(comparison.rate),
+        )
+
     details: dict = {
         # Money as exact decimal strings, never float. No vendor or bank data.
         "usd_amount": str(figure.amount),
@@ -261,6 +393,7 @@ async def record_usd_figure(
         "payment_currency": _row_currency(invoice.currency) if invoice is not None else None,
         "tax_year": year,
         "tax_year_had_filing": year_filed,
+        "plausibility": _comparison_details(comparison),
     }
     if correcting:
         details["previous"] = {
@@ -268,6 +401,9 @@ async def record_usd_figure(
             "rate_source": payment.usd_reported_rate_source,
             "rate_as_of": payment.usd_reported_as_of.isoformat(),
             "recorded_at": payment.usd_reported_at.isoformat(),
+            "recorded_by_user_id": (
+                str(payment.usd_reported_by_user_id) if payment.usd_reported_by_user_id else None
+            ),
         }
     await dispatch_audit(
         db,
@@ -283,4 +419,5 @@ async def record_usd_figure(
     payment.usd_reported_rate_source = figure.rate_source
     payment.usd_reported_as_of = figure.as_of
     payment.usd_reported_at = now
+    payment.usd_reported_by_user_id = actor_id
     return None

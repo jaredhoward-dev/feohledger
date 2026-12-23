@@ -317,12 +317,15 @@ class Payment(Base, EntityMixin, TimestampMixin):
     # is a figure for a US tax form, with the rate's source and the date the
     # rate is of. All four are set together or all NULL
     # (`ck_payments_usd_reported_complete`), written only by
-    # `services/payment_usd_figure.record_usd_figure`. Who recorded or corrected
-    # it is on the append-only audit row (`payment.usd_figure_recorded` /
-    # `_corrected`), not here. Migration 0192.
+    # `services/payment_usd_figure.record_usd_figure`. Migration 0192.
     usd_reported_amount: Mapped[Decimal | None] = mapped_column(Money())
     usd_reported_rate_source: Mapped[str | None] = mapped_column(String(200))
     usd_reported_as_of: Mapped[date | None] = mapped_column(Date)
     usd_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Who stated the figure now on the row: set when it is recorded and again
+    # on each correction (decisions §907, migration 0193). No FK: a
+    # control-plane id. NULL beside a figure recorded before 0193, whose
+    # recorder is on the audit row, so it is outside the CHECK above.
+    usd_reported_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     corridor: Mapped[str | None] = mapped_column(String(40))
     target_country: Mapped[str | None] = mapped_column(String(2))

@@ -762,7 +762,8 @@ authorized it. The erasure's own `privacy.erasure` row carries
 What happens to the open records: nothing. The erasure never clears an
 actor id from any record, settled or open; it tombstones the account (or
 ends the membership) and redacts personal text. So an open invoice the
-person entered keeps `uploaded_by_id`, a run keeps `initiated_by`, and every
+person entered keeps `uploaded_by_id`, a run keeps `initiated_by`, a payment
+keeps `usd_reported_by_user_id` (who stated its 1099 dollar figure), and every
 segregation set still names the erased id: nobody added later under the same
 address, with a new id, could have been refused by that set anyway, which is
 the gap §754 named, and which the override accepts knowingly for the records
