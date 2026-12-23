@@ -48513,7 +48513,7 @@ Docs: `backend/docs/notifications.md`, `backend/docs/workflow-design.md`, `backe
 
 **Problem.** `POST /api/workflows/import` takes `steps_config` as free-form JSON and checked a chain level's amount bounds only.
 
-- A `required_approvals` of null or text, or an `approver_ids` that is no list, was stored, could be switched on, and the approval of every invoice on it then failed with a server error. An experiment's arms went through the same check. Create and edit refused most of these, but converted some: `true` and `"2"` became counts, and an approver could be any text. An unknown `approver_strategy` was accepted by every door, and the runtime reads one as "manual".
+- A `required_approvals` of null or text, or an `approver_ids` that is no list, was stored, could be switched on, and the approval of every invoice on it then failed with a server error. An experiment's arms went through the same check. Create and edit refused most of these, but converted some: `true` and `"2"` became counts, and an approver could be any text. An unknown `approver_strategy` was accepted by every door, and the runtime read one as "manual"; the approval now refuses it (§885).
 - A step's own fields were not checked at all. A null `enabled` was stored, and read as off.
 - Worse, a step under a legacy type name (`review` for `approval`) passed the check, while the engine compared the raw name and found no approval step. The maximum amount, the CFO gate, the named approvers and the chain did not apply to invoices on it. The old names of the other two steps were missed the same way.
 
@@ -48523,7 +48523,7 @@ Docs: `backend/docs/notifications.md`, `backend/docs/workflow-design.md`, `backe
 2. **The schema is as strict as the runtime.** Counts and escalation hours are whole numbers of at least 1, not `true` or text. Switches are `true` or `false`, on every step type. The strategy is one of the four the editor offers. An approver is an account id in lower case with hyphens: the approve gate compares text, so another spelling of the same id never matches a signer.
 3. **An old type name means the same step, wherever it is read.** `workflow_step_types` is the one reader (`step_config`, `step_enabled`, `steps_of`), used by the engine, the send-on-approval check and its sweep, the adaptive threshold, the simulation and the active-steps endpoint. It resolves the name asked for and the name stored, so definitions and frozen snapshots already written are covered without rewriting them.
 4. **The doors store the canonical name.** Import, version restore, the adaptive threshold and an experiment's arms rename the step. Refusing the old name would turn away files this app may have exported, and the meaning is not in doubt. Responses show the canonical name too, so the web editor and the phone need no list of aliases.
-5. **Two steps of one kind under different names are never chosen between.** Every door refuses the pair, naming the field `type`. A stored pair refuses every approval (its cap reads as unreadable), does not auto-approve, and sends nothing to the ERP by itself. Taking the first, or the canonical one, would sometimes take the weaker without saying so. The response leaves such a pair unrenamed. The editor can save once the step under the old name is removed; to keep that one instead, correct the exported file and import it.
+5. **Two steps of one kind under different names are never chosen between.** Every door refuses the pair, naming the field `type`. A stored pair refuses every approval (409 `workflow_approval_invalid`, field `type`, §885), does not auto-approve, and sends nothing to the ERP by itself. Taking the first, or the canonical one, would sometimes take the weaker without saying so. The response leaves such a pair unrenamed. The editor can save once the step under the old name is removed; to keep that one instead, correct the exported file and import it.
 6. **A stored null does not switch approval off.** Only `false` does.
 7. **The refusal says where.** `workflow_approval_invalid`, with `params.step`, `level` (from 1, null outside a chain) and `field`, in all six languages, for the first problem; `errors` lists every one on an import. The refused value is not repeated. 422 on import. 409 where the steps are already stored: restoring a version, switching a workflow on, starting an experiment, applying the adaptive threshold. Create, edit and an experiment's save keep FastAPI's own 422 list.
 8. **Nothing else about an import changes.** No value is converted, and a key this version does not know is kept. The old single `approver_id`, which the first editor took as typed text, is checked only where it is read ("specific" with no list), so an old export still imports.
@@ -48596,7 +48596,7 @@ Docs: `backend/docs/services-map.md`, `docs/user-management.md`.
 
 **Not verified.** The other side of each race is a transaction taking a removal's locks, not the removal route itself. The passkey step-up is a stand-in that commits, not a real assertion. The budget's races are tested in the service every caller uses, not through the SCIM, SSO and partner routes.
 
-## 885. A signature a later chain level needs is refused at the earlier one (completes §858; amends §606, §612; closes the follow-up on signing an early level)
+## 885. A signature a later chain level needs is refused at the earlier one, and a level counts each person once (completes §858; amends §606, §612; closes the follow-up on signing an early level)
 
 **Problem.** One person signs one level of a chain (`approval_level_reuse`). On a chain whose first level names nobody, anyone who may approve can sign it. If a later level named that same person, they were refused there, and the level waited for someone it does not name. Nothing said so when they signed, and only a recall takes a signature back.
 
@@ -48605,18 +48605,22 @@ Docs: `backend/docs/services-map.md`, `docs/user-management.md`.
 1. **Refuse before the signature is spent.** `advance_approval_chain` answers 403 `approval_seat_needed_later`, with the later level's name, and records nothing, when a later level could clear now and could not once this person had signed. When the later level can still clear without them, they sign as before.
 2. **One statement of who can still fill a level.** `approval_chain._ways_to_clear` is taken out of `segregation_conflicts`, and both rules read it: every unsigned seat for `all`, `required` seats for `any`, escalation targets as substitutes, nobody whom segregation refuses or who has signed.
 3. **The later levels are judged together, each person counted once.** A second level naming A or B and a third naming B look fine one at a time, but A may not sign the first: B cannot sign both.
-4. **A delegate's signature uses up two people:** their own authority and the delegator's (§858). A stand-in for several people signs for one whom no later level needs, when there is one.
+4. **A delegate's signature uses up two people:** their own authority and the delegator's (§858). A stand-in for several people signs for one whom no later level needs, when there is one. Under the CFO gate they also pass over a CFO who can sign for themselves, when another seat has nobody but the stand-in. What the current level still needs is counted together with the later ones: when the signature would leave one person as the only approver for this level and a later one, it is refused, and the later level is named.
 5. **Named levels too.** The rule is about the signature, not about the first level being open, so a named level refuses in the same way.
 6. **The CFO gate counts.** Past `require_cfo_above`, a manager's later seat is no reserve, since the gate refuses a manager's signature. A seat counts when its holder has the `cfo` role in the workspace, or their active delegate has: the gate reads the signer's roles (§858). `_enforce_approval_thresholds` itself says whether the gate applies, so the two cannot disagree. The roles come from the control plane in one batched, memoized lookup (`ApproverLookup.cfos`), made only when the gate applies and a later level names somebody. The approval, the page's verdict, the queue, the notification, escalation and the conflict report all use it.
-7. **Escalation and the conflict report follow.** An escalation no longer brings in someone a later level needs, or whose signature the CFO gate would refuse. On an `all` level every target taken on must then sign, so the targets are judged together, in the configured order: when a later level can spare either of two people but not both, the first is taken on and the second is kept. `segregation_conflicts` no longer counts someone a later level needs, so a level that only they could rescue is reported.
+7. **Escalation and the conflict report follow.** An escalation no longer brings in someone a later level needs, or whose signature the CFO gate would refuse. On an `all` level every target taken on must then sign, so the targets are judged together, in the configured order: when a later level can spare either of two people but not both, the first is taken on and the second is kept. The next sweep does not swap them: when the open seats of an `all` level are held by targets who can sign, it is escalated already. `segregation_conflicts` no longer counts someone a later level needs, so a level that only they could rescue is reported.
 8. **When the answer cannot be worked out, refuse.** Only `all` levels with an escalation offer a choice. The search looks only at levels that compete for the same people, and tries at most 2,000 choices; past that, whoever holds a later seat is refused. A level that could not clear anyway refuses no one, because the signature is not what stops it.
-9. **A stored step no approval can be decided on answers 409 `workflow_approval_invalid`,** the refusal §883 gives an import, with the same step, level and field. A `specific` step whose `approver_ids` was null, `0`, `false`, `""` or `{}` used to let anyone approve. A chain level with such a list, or a count that is not a number, raised an error, and one such invoice failed the whole invoice list. `[]` or a missing key still opens the step to every approver, and the older `approver_id` still names one person, also beside an empty value such as null. Only values the approval cannot read are refused; §883's stricter check is not applied to invoices that work today. Reject stays open. A typed error (`UnreadableApprovalStep`) carries this, so any other error still surfaces as one.
+9. **A stored step no approval can be decided on answers 409 `workflow_approval_invalid`,** the refusal §883 gives an import, with the same step, level and field. A `specific` step whose `approver_ids` was null, `0`, `false`, `""` or `{}` used to let anyone approve. A chain level with such a list, or a count that is not a number, raised an error, and one such invoice failed the whole invoice list. `[]` or a missing key still opens the step to every approver, and the older `approver_id` still names one person, also beside an empty value such as null. The same goes for a step that does not say who decides, which was read as "manual" or as having no chain and so was open to every approver: an `approver_strategy` that is none of the four, null included; a `config` that is there but is no object; a `chain` step whose `approval_chain` is no list; an amount band with an infinite bound. Two approval steps under different type names (§883) now answer this too, naming the step under the old name and the field `type`, instead of blaming the maximum amount. None of these approves automatically or sends to the ERP by itself. A missing `config`, strategy or chain and an empty chain keep the meaning they have where steps are stored: every value the doors accept is still accepted here. Without a frozen snapshot the refusal numbers the step of the active workflow, which is the one that governs. Only values the approval cannot read are refused; §883's stricter check is not applied to invoices that work today. Reject stays open. A typed error (`UnreadableApprovalStep`) carries this, so any other error still surfaces as one.
+10. **A level counts each person once.** Whoever has signed a level, or was signed for on it, cannot sign it again, whatever seat they hold, come to hold or stand in for (`approval_chain.refuse_repeat_signature`, 403 `approval_level_reuse`). An escalation passes over them, and over a target whose only signer under the CFO gate has signed, so it never puts such a seat in the place of an approver who could still sign. The conflict report does not count them as a rescue. A second signature by the same person used to be recorded; now it is refused, and the message in all languages says "a level of this chain" instead of "an earlier level".
 
-**When the only person who could sign this level is needed later,** no order of signatures completes the chain, before this change or after it. It used to stop at the later level with nothing said. Now the refusal says so at the first, and names the way out: reject the invoice (a needed approver still can), change the levels, enter it again. If the level names nobody, one more approver in the workspace is enough. The refusal never strands a chain that could be completed: a test tries every order of signatures on several hundred small chains and finds a signature refused exactly when nothing after it could complete the chain.
+**When the only person who could sign this level is needed later,** no order of signatures completes the chain, before this change or after it. It used to stop at the later level with nothing said. Now the refusal says so at the first, and names the way out: reject the invoice (a needed approver still can), change the levels, enter it again. If the level names nobody, one more approver in the workspace is enough. The refusal never strands a chain that could be completed: a test walks random chains whose levels all name approvers, with delegates, escalations and the CFO gate, through the app's own functions, and tries every order of signatures and escalations. On a chain that could still be completed, a signature is refused under this rule only when nothing after it could complete the chain; it is accepted into a dead end only in the first case below, and no escalation makes a chain impossible to complete.
 
 Nobody can approve who could not before. The verdict on the invoice page, the "awaiting my decision" queue, the review notification, the email link, bulk approval and the exception agents all run the same gates. `/complete` records no signature on a chain.
 
 **Left as is.**
+- A signature can still leave its *own* level short: when a seat on it can no longer be filled by anybody, and only an escalation to, or through, the signer could have cleared the level. No later level goes short, so this refusal would say something untrue. When segregation is what blocks the seat, the sweep reports the level as a conflict.
+- A level that names nobody counts as open to somebody. How many approvers the workspace has is not looked up, so in a very small one the last person can be used up earlier.
+- What a level recorded before this change is not rewritten.
 - Below the CFO limit, who has left the workspace since the invoice's steps were frozen is not looked up, as in the conflict report. A reserve who has left still counts as one.
 - The conflict report is about segregation of duties. A level short only of a CFO, with nobody segregation refuses, is not reported: its text would be untrue.
 - The hint a refused approver gets about a stuck chain (`params.chain_conflict`) is worked out before the figures are read, so it does not count the CFO gate. The exception and the sweep do.
@@ -48632,9 +48636,11 @@ Nobody can approve who could not before. The verdict on the invoice page, the "a
 - *Count a manager's later seat under the CFO gate.* A chain could then stop with only refused approvers left.
 - *Read an unreadable approver list as empty.* Empty means everyone.
 - *Catch every error in the page's verdict.* It would hide real faults.
+- *Read a step that does not say who decides as "manual".* Its named approvers or its chain would go unasked.
+- *A refusal code of its own for a second signature on the same level.* The reader is told the same thing and has the same way out.
 - *Refuse anyone named later.* It would block people whose level has others to sign it.
 
-**Where it is pinned.** `backend/tests/test_approval_seat_needed_later.py` (the rule, every order of signatures, odd values, delegates, escalation, the verdict and the queue against the approval), `test_approval_seat_signers_and_stored_steps.py` (the CFO gate against every order of signatures on random chains, joint escalation, very many choices, unreadable steps at every door, the number of role lookups per page), `test_approval_doors_segregation_matrix.py` (single, bulk and email link), `codedRefusals.test.ts`, `coded_refusal_messages_test.dart`.
+**Where it is pinned.** `backend/tests/test_approval_seat_needed_later.py` (the rule, every order of signatures, odd values, delegates, escalation, the verdict and the queue against the approval), `test_approval_chain_every_order.py` (random chains against every order of events), `test_approval_seat_signers_and_stored_steps.py` (each person once per level across an escalation, the CFO gate against every order of signatures on random chains, joint escalation, very many choices, unreadable steps at every door, the number of role lookups per page), `test_approval_doors_segregation_matrix.py` (single, bulk and email link), `codedRefusals.test.ts`, `coded_refusal_messages_test.dart`.
 
 Docs: `backend/docs/workflow-design.md`, `backend/docs/api-reference.md`, `docs/authentication.md`, `mobile/docs/i18n.md`.
 
@@ -48668,3 +48674,123 @@ The finding and its `fraud_flag` row commit with the invoice. There is no moment
 Docs: `backend/docs/recurring-invoices.md`, `backend/docs/invoice-warnings.md`, `backend/docs/background-sweeps.md`.
 
 **Still open.** Every other `refresh_warnings` caller still asks the model inside its own transaction; see the follow-up. On the two routes, the request's control-plane session (sign-in and tenant lookup) stays open while the model answers, as on every slow route; it holds no row lock.
+
+## 887. A workspace's admins are notified when an extension email bounces or is reported as spam (closes the §880 follow-up (c))
+
+**Problem.** When SES reports that the email telling a person of an extension did not get through, the request's "emailed" stamp is cleared (§880) and the Privacy page asks the admin to tell the person. An admin who had already read "Emailed to the person" had no reason to open that page again before the last day to tell them (GDPR Art. 12(3)).
+
+**Decision.**
+
+1. **Who and what.** Each current admin of the workspace gets an `erasure_extension_undelivered` notification through `notify_event`, as in §866: an in-app row and an email, each by their own preference in that workspace. It says the email bounced or was reported as spam, and to tell the person themselves, with the reason, by the last day of the first month. It opens `/admin/privacy`, whose row shows the reason. When that day has passed, the text says so and asks them to tell the person now.
+2. **In the transaction that clears the stamp.** The request row is locked and the notices commit with the clearing and its audit row. A redelivery, a bounce and a complaint at the same moment, or a retry after a failed commit all give one notice per admin for each cleared stamp. A further extension is another email, so its bounce is another notice.
+3. **A notice that fails does not undo the clearing.** It is written in a savepoint. Finding whom to tell is given 1.5 of the route's 4 seconds, on control-plane sessions of its own, so a slow lookup costs the notice, not the clearing. The answer to EventBridge is what it was (§880). The failure is logged by request id and exception class, and is not retried: the page still says it.
+4. **Emails and pushes go out after the commit,** so a slow mail service cannot use up the 4 seconds.
+5. **Nobody is told of a request that is over:** answered since, or the person's account already erased (§867 point 10). The stamp is still cleared. A deleted workspace is answered `204`, as before.
+6. **Dates only.** No name, no address, and not the reason, which §867 keeps out of notifications. The person is never a recipient, even when they are an admin.
+7. **Shown in every language the app has.** The label, the preference row and the email are in six locales; the in-app title and text are stored in English, as every notification's are. The phone names the event in its six languages and opens nothing, because it has no privacy page.
+8. **Still off by default.** With SES events off (§880) nothing calls this.
+
+**Rejected.**
+- *Notify after the commit, as §866 does.* A process that died in between would lose the notice for good: the redelivery finds the stamp already cleared.
+- *Answer `503` when the notice fails, so the event comes back.* It would hold back the clearing, which matters more.
+- *Give the reason in the notice.* It is written for the person, and Privacy shows it.
+- *No email, in-app only.* The deadline is days away, and every other admin notice has both, each of which can be switched off.
+
+**Where it is pinned.** `backend/tests/test_ses_events.py`, on real databases: a bounce and a complaint at once and then a repeat; a further extension; the admins of that workspace only; an admin's own request; an answered request and an erased account; a passed day; a lookup that raises or hangs and a row the database refuses; a failed commit and its redelivery. `test_notification_templates.py` (six locales, both wordings), `notificationHref.test.ts`, `notification.roster.test.ts`, `enum_labels_test.dart`.
+
+Docs: `backend/docs/notifications.md`, `backend/docs/privacy.md`, `backend/docs/api-surface.md`, `docs/founder-runbooks/ses-bounce-events.md`, `mobile/docs/feature-status.md`.
+
+**Not verified.** No event has come from AWS (§880). The translations have had no native reader.
+
+## 888. Assistant conversations, report recipients, ownership claims and signup rows join the export and the erasure (closes the privacy-read follow-up, except ownership disputes)
+
+**Problem.** The compliance read of §730–§733 found personal data that neither the export nor the erasure reached: assistant conversations, an erased employee's address on scheduled reports, ownership claims and co-signatures, expense lines on no report, the address and typed name on invitations accepted in other workspaces, and `email_verifications` rows, which nothing purged.
+
+**Decision.**
+
+1. **Assistant conversations are exported and deleted.** They live in each tenant database, not in Redis or the control plane. The export applies the rule the person's own history applies (an answer built on a tool their present roles do not allow is withheld), names the tools an answer used and leaves out what they returned. An erasure deletes them with their messages: nobody else can open one, and the figures in them are copies.
+2. **An erasure takes the person's address off this workspace's scheduled reports, whatever its case.** A report left with nobody is paused. Switching it on is refused (409 `scheduled_report_no_recipients`) until it names someone. Each change is audited with the count and no address.
+3. **For someone who already left,** the address is the one this workspace invited them at, because the account is not this workspace's to read. It stays if a member here has it now.
+4. **Ownership claims are in both exports and are kept by erasure.** Each says the person's role in it (claimant, co-signer, owner). Other people's ids and the DNS proof value are left out. The rows hold ids only.
+5. **The workspace export carries expense lines the person created that sit on no report.** A line they added to a colleague's report is the colleague's.
+6. **When the account goes, invitations it accepted elsewhere lose the address and the typed name, and stay.** The partner rules and the independent-admin count read them by account id. This is not counted in the answer, so it says nothing about other workspaces.
+7. **Signup verifications are purged a day after they expire, spent or not** (sweep `signup-verification-purge`, on by default), and at once for an erased account. An expired link and a deleted one answer the same 410, so replay protection does not weaken.
+8. **The purge and the erasure never wait for a verification row.** `/signup/continue` holds its row while its second session waits for the account an erasure has locked. Waiting would hang both, in a cycle Postgres cannot see. A skipped row goes with the sweep.
+
+A shared person's erasure and a sole member's still answer the same. No migration.
+
+**Rejected.**
+- *Leave an emptied report enabled.* It fails every run until the five-strike rule disables it.
+- *Send it to the admins instead.* That chooses who receives the workspace's figures.
+- *Delete an emptied report.* It is the workspace's configuration.
+- *Delete the accepted invitations elsewhere.* A partner-placed admin would start to count as independent.
+- *Export tool results.* They are the workspace's supplier and payment records.
+
+**Where it is pinned.** `backend/tests/test_privacy_remaining_data.py`, on real Postgres.
+
+Docs: `backend/docs/privacy.md`, `docs/ropa.md`, `docs/environment.md`, `backend/docs/background-sweeps.md`, `backend/docs/analytics.md`, `backend/docs/conversational-assistant.md`.
+
+**Still open.** Ownership disputes, and addresses this workspace can no longer match; see the follow-ups.
+
+**Not verified.** The translations have had no native reader.
+
+## 889. A change request keeps the vendor it was raised for through a merge (closes the §648 follow-up (c))
+
+**Problem.** A vendor merge moves a duplicate's pending `bank_details`, `tax_id` and `email` requests onto the canonical vendor by rewriting `vendor_id`. From then on a request raised against the duplicate read as one raised against the canonical. Its approver was not told that approving would replace the bank details of a vendor nobody had asked to change.
+
+**Decision.**
+
+1. **A column, written by the insert.** `vendor_change_requests.raised_for_vendor_id` (migration 0191) defaults to the row's own `vendor_id` when it is inserted, so all staging paths (portal, AP bank, AP email, ERP email) fill it and a new one cannot forget. No merge rewrites it: A into B, then B into C, leaves A.
+2. **Unknown stays unknown.** A request staged before 0191 has NULL, which means "not recorded". Nothing is backfilled. When such a request is moved by a later merge, its current vendor is recorded only if no merge into that vendor has happened since the request was staged, by the retired vendors' own records and by the `vendor.merged` audit rows. Otherwise it stays NULL, and the queue claims nothing.
+3. **The reviewer sees it where they decide.** The queue row carries Approve, so the origin is on the row as well as in the detail, in all six languages. The detail also says whose details approval replaces. The API returns `raised_for_vendor_id` and `raised_for_vendor_name` on the queue, the per-vendor list and the approve / reject answers. The phone has no change-request queue.
+4. **An approval from a page older than the merge is refused.** Approve takes an optional `vendor_id`, the vendor the reviewer was shown, and the web page always sends it. If a merge has moved the request since, the answer is 409 `vendor_change_vendor_merged` and nothing changes. The request row is locked, so no merge can slip between the check and the apply. A caller that omits it is not checked, as before.
+5. **The trail names it.** `vendor.merged` lists each pending request it moved (`pending_change_requests`: request, type, the vendor it left, the vendor it was raised for). The approved and rejected rows carry `raised_for_vendor_id`. Ids only.
+
+Who may approve is unchanged. The requester checks read who asked, on both axes, and a merge touches neither column.
+
+**Rejected.**
+- *A key in `proposed_value`.* That payload is what approval applies, the per-vendor list shows it in full, the detail prints any key it does not know as raw JSON, and an erasure clears it.
+- *Stamp only when a merge moves the row.* An unstamped row could then be one never moved or one moved before the change, and the second merge would record B for a request raised against A.
+- *A foreign key.* A merged duplicate can be deleted. Cascading would delete the request, and setting NULL would turn a known origin into an unknown one. The id stays and the page says the vendor was deleted.
+- *Refuse to merge while a request is pending.* It would block ordinary clean-up for something a reviewer can judge once told.
+
+**Where it is pinned.** `backend/tests/test_vendor_change_request_origin.py` on real Postgres (two merges for each type, the queue, the detail, both audit rows, both requester checks, a deleted duplicate, unrecorded origins, an approval older than the merge), `test_migration_0191_vcr_raised_for_vendor.py`, `vendor.test.ts`, `change-request-approvals.spec.ts`.
+
+Docs: `backend/docs/vendor-management.md`, `backend/docs/data-enrichment.md`, `backend/docs/database.md`, `backend/docs/api-reference.md`.
+
+**Not verified.** The translations have had no native reader.
+
+## 890. Every employee session records its workspace, and one that somehow does not is ended (closes the §760 follow-up; amends §721)
+
+**Problem.** §721 showed a session record with no workspace to every workspace of the account and let each of them end it, because records written before the workspace was stored could not be told apart. §760 kept that rule until none could be left. `register_session` still took the workspace as an optional argument, so a new caller could have written such a record by leaving it out.
+
+**Why none can be left.**
+
+- **First release that stored it on every sign-in: v0.11.0** (#823). All five employee sign-in paths pass it there; v0.10.0 stored none. Its API went live on 2026-12-09 at about 01:55 UTC. That deploy run is marked failed, but only by the AI-extraction check that runs after the release is serving.
+- **Release carrying the end of #614: v0.14.0** (#864), live 2026-12-11 20:43 UTC. v0.15.0 and v0.16.0 have shipped since, so the "first release after it" condition is met too.
+- **Longest life of an older record: one absolute limit**, 12 hours by default, 8 for SSO. At the defaults the last one ended on 2026-12-09 at about 13:55 UTC.
+- **The phone's device sessions** (30 days idle, 90 in all, §796) first shipped in v0.16.0 (#871), after the workspace was stored. Every one has it.
+- **Supplier-portal sessions** never name a workspace, by design. They are kept under the supplier login's own id, which no employee path reads.
+
+**To confirm before deploying.** The deployed limits are not in committed config: `deploy/compose.prod.yml` takes every `FEOH_*` value from the encrypted environment, which was not opened. The operator confirms that `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` and `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` are unset or below 14 days (20160). If one were higher, a surviving old session would be ended by point 3 and its owner would sign in again; nothing would be exposed.
+
+**Decision.**
+
+1. **The workspace is required.** `register_session` takes `organization_id` with no default. Anything but a workspace id, `None` included, is a `TypeError` before anything is written. The supplier portal opts out by name, with `SUPPLIER_PORTAL`, and a test fails if any other module does.
+2. **A workspace sees and ends only sessions that name it.** The list, both revocations, `revoke_membership_sessions` and the cap share one test, an exact match. For a supplier the cap counts all of that login's sessions, as before.
+3. **An employee session that names no workspace is ended, not hidden.** A damaged or lost record could still produce one. The account's next sign-in, and any list or revocation asked for one workspace, ends it and logs a warning. It is left out of that workspace's answer and audit count.
+4. **The record is written before the session is tracked** (`redis.track_session`). In the old order, a list running in the middle of a sign-in could have taken the new session for one with no workspace and ended it.
+
+A password change, a reset, "sign out everywhere", account deletion and erasure end every tracked session whatever its record says, as before. One with no workspace is still counted in the caller's own audit row there.
+
+**Rejected.**
+- *Only drop the branch.* A session with a damaged record would stay live, in nobody's list, and out of reach of an admin's forced logout.
+- *Keep showing it to every workspace.* Each could then end, and learn of, a session that may not be its own.
+- *Let `None` mean the supplier portal.* That is the omission this closes.
+- *Check the record on every request.* It would add Redis reads to every call for a case that should not occur.
+
+**Where it is pinned.** `backend/tests/test_membership_sessions.py`: the refused calls, a session with no workspace met by each of the five doors (an old, a damaged and a missing record), the account-wide endings, a list running during a sign-in, the supplier cap, and the single opt-out.
+
+Docs: `docs/authentication.md`.
+
+**Accepted.** Until something in point 3 meets it, such a session keeps working up to its own limit. While the release rolls out, an instance still on the old write order could have a sign-in ended by a list that lands between its two Redis writes; that person signs in again.
