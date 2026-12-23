@@ -18,7 +18,7 @@ class PortalLoginRequest(BaseModel):
     password: str
     # The known-client proof a previous sign-in returned: failed passwords then
     # count against this client's own budget (decisions §892).
-    known_client: str | None = Field(default=None, max_length=200)
+    known_client: str | None = None
 
 
 class PortalTokenResponse(BaseModel):

@@ -16,7 +16,7 @@ class LoginRequest(BaseModel):
     # The known-client proof an earlier sign-in from this client returned
     # (`known_client` below). With it, failed passwords are counted against
     # this client's own budget, not the address's shared one (decisions §892).
-    known_client: str | None = Field(default=None, max_length=200)
+    known_client: str | None = None
 
 
 class LogoutRequest(BaseModel):

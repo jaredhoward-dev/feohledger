@@ -1160,11 +1160,18 @@ the address and the client, same 10 / 15 min), so:
 - the owner's own typos still meet the same limit, in their own bucket;
 - a client with no proof, a stale one or a forged one gets the shared budget,
   exactly as before. A proof is an HMAC under a key derived from
-  `FEOH_SECRET_KEY`, bound to the scope and the (tenant-scoped, on the portal)
-  address, valid 90 days (`KNOWN_CLIENT_TTL_SECONDS`), and decided before the
-  account lookup like the shared budget, so it is no existence oracle.
+  `FEOH_SECRET_KEY`, bound to the scope, the (tenant-scoped, on the portal)
+  address and the account's stored password hash, valid 90 days
+  (`KNOWN_CLIENT_TTL_SECONDS`). Changing or resetting the password ends every
+  proof of the old one, so someone who once knew it keeps no extra budgets.
   Rotating the secret key forgets every client; they fall back to the shared
   budget.
+- A request with no proof is checked against the shared budget before the
+  account lookup, as always. One carrying something shaped like a proof is
+  checked just after the lookup (which runs for every address alike), because
+  the proof's check needs the stored hash. A valid proof exists only for an
+  account whose password was proven, so it tells its holder nothing new about
+  whether the address has an account.
 
 Only the client that proved the password holds a proof, so it hands an
 attacker nothing they lacked. The web app keeps one per address in

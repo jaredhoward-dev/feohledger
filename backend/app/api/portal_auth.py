@@ -77,6 +77,7 @@ from app.services.rate_limit import (
     clear_auth_failures,
     login_failure_bucket,
     mint_known_client,
+    presents_known_client,
     record_auth_failure,
     resolve_client_ip,
 )
@@ -277,14 +278,18 @@ async def portal_login(
     # the address alone would let one tenant's traffic throttle another
     # tenant's supplier.
     # A known client (one that proved this password before) spends its own
-    # budget instead, as on the employee twin (decisions §892).
+    # budget instead, as on the employee twin (decisions §892); a request
+    # carrying a proof is checked after the lookup, which the proof's check
+    # needs (it is bound to the stored hash).
     identity = auth_identity_key(slug, body.email)
-    budget = login_failure_bucket("portal_login", identity, body.known_client)
-    await check_auth_failures(
-        *budget,
-        limit=LOGIN_FAILURE_LIMIT,
-        window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
-    )
+    proof_presented = presents_known_client(body.known_client)
+    if not proof_presented:
+        await check_auth_failures(
+            "portal_login",
+            identity,
+            limit=LOGIN_FAILURE_LIMIT,
+            window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
+        )
     ip = resolve_client_ip(request) or "unknown"
     # Case-insensitive, exact match first — the same rule as the employee
     # login (`api/auth._user_by_email`, `utils/emails`).
@@ -295,6 +300,13 @@ async def portal_login(
         .limit(1)
     )
     vu = result.scalar_one_or_none()
+    budget = login_failure_bucket(
+        "portal_login", identity, body.known_client, vu.hashed_password if vu is not None else None
+    )
+    if proof_presented:
+        await check_auth_failures(
+            *budget, limit=LOGIN_FAILURE_LIMIT, window_seconds=LOGIN_FAILURE_WINDOW_SECONDS
+        )
 
     if not vu or not vu.hashed_password or not vu.is_active:
         # Equalize timing with the wrong-password path so the response time
@@ -321,7 +333,6 @@ async def portal_login(
     await clear_auth_failures("portal_login", identity)
     if budget[0] != "portal_login":
         await clear_auth_failures(*budget)
-    known_client = mint_known_client("portal_login", identity)
 
     # Replace a hash still stored under a scheme we no longer write, while the
     # plaintext that just verified is in scope — the only moment it exists. It
@@ -331,6 +342,8 @@ async def portal_login(
     # factor would skip the upgrade for exactly the suppliers that have one.
     # Never fails the login — see `services/credential_upgrade`.
     await upgrade_password_hash(db, vu, body.password)
+    # Bound to the hash now stored (decisions §892).
+    known_client = mint_known_client("portal_login", identity, vu.hashed_password)
 
     vu.last_login_at = datetime.now(UTC)
     await db.commit()

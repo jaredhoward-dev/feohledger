@@ -114,6 +114,7 @@ from app.services.rate_limit import (
     clear_auth_failures,
     login_failure_bucket,
     mint_known_client,
+    presents_known_client,
     record_auth_failure,
     resolve_client_ip,
 )
@@ -941,16 +942,30 @@ async def login(
     # A client that has proven this address's password before presents a
     # known-client proof and spends a budget of its own instead, so wrong
     # passwords typed elsewhere cannot refuse the owner's own browser on any of
-    # the account's workspaces (decisions §892).
+    # the account's workspaces (decisions §892). Checking a proof needs the
+    # stored hash it is bound to, so a request carrying one is checked just
+    # after the lookup (which runs for every address alike) instead.
     identity = auth_identity_key(body.email)
-    budget = login_failure_bucket("auth_login", identity, body.known_client)
-    await check_auth_failures(
-        *budget,
-        limit=LOGIN_FAILURE_LIMIT,
-        window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
-    )
+    proof_presented = presents_known_client(body.known_client)
+    if not proof_presented:
+        await check_auth_failures(
+            "auth_login",
+            identity,
+            limit=LOGIN_FAILURE_LIMIT,
+            window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
+        )
     ip = _client_ip(request)
     user = await _user_by_email(db, body.email)
+    budget = login_failure_bucket(
+        "auth_login",
+        identity,
+        body.known_client,
+        user.hashed_password if user is not None else None,
+    )
+    if proof_presented:
+        await check_auth_failures(
+            *budget, limit=LOGIN_FAILURE_LIMIT, window_seconds=LOGIN_FAILURE_WINDOW_SECONDS
+        )
     # The workspaces this account may enter (#614 Phase 2). An account every
     # workspace has removed it from is refused exactly like a deactivated one.
     # Queried for an unknown address too (a random id matches nothing), so
@@ -1008,9 +1023,6 @@ async def login(
     await clear_auth_failures("auth_login", identity)
     if budget[0] != "auth_login":
         await clear_auth_failures(*budget)
-    # This client has now proven the password: it may skip the shared budget
-    # next time (decisions §892). Returned on both answers below.
-    known_client = mint_known_client("auth_login", identity)
 
     membership, org = await _sign_in_membership(
         db,
@@ -1065,6 +1077,10 @@ async def login(
     # exactly the accounts that have one. Never fails the login — see
     # `services/credential_upgrade`.
     await upgrade_password_hash(db, user, body.password)
+    # This client has now proven the password: it may skip the shared budget
+    # next time (decisions §892). Minted after the upgrade so it binds the
+    # hash now stored; returned on both answers below.
+    known_client = mint_known_client("auth_login", identity, user.hashed_password)
 
     org_required = mfa.org_requires_mfa(org.settings if org else None)
     # A workspace's requirement binds the ACCOUNT, on whichever of its
