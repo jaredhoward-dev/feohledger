@@ -1996,16 +1996,14 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by round 62 (2026-12-04, round PR #798, decisions §658–§662)
 
-- [ ] **(c) The punch-out shared secret goes to a URL a catalog manager sets.**
-      Since §659 the cXML `shared_secret` is sealed and the org-level
-      destination rule drops it when a provider or host changes, but the
-      PunchOutSetupRequest carries it to each catalog's own `punchout_url`,
-      which `/catalogs` writers set without any credential step. **Durable
-      fix:** bind the secret to the supplier host it was entered for (store the
-      host beside it and refuse a session whose `punchout_url` host differs),
-      or make a `punchout_url` change on a punch-out catalog admin-only and
-      audited. **Trigger:** the first tenant enabling a real cXML punch-out
-      supplier, or the next change to catalog writes.
+- [ ] **(c) The punch-out start refusals are stated in English only.** Since
+      §895 `POST /catalogs/{id}/punchout/start` answers a coded refusal
+      (`api/refusals.PUNCHOUT_START_MESSAGES`, six codes), but
+      `frontend/src/lib/api/codedRefusals.ts` has no entry for them, so the
+      punch-out modal shows the server's English sentence in every locale.
+      **Durable fix:** register the six codes with message keys in all locales
+      and a `codedRefusals.test.ts` case. **Trigger:** the next change to the
+      punch-out modal or the refusal registry.
 - [ ] **(c) The seven newly sealed adapter keys have no settings panel.** The
       sanctions, enrichment, financing, FX, QMS, PEPPOL and punch-out secrets
       are written only through `PUT /api/organization/credentials/{block}`

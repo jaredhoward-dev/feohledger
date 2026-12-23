@@ -39,6 +39,7 @@ import json
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -193,8 +194,20 @@ SECRET_FIELDS: dict[str, frozenset[str]] = {
     "fx": frozenset({"api_key"}),  # Open Exchange Rates
     "qms": frozenset({"api_key"}),  # generic QMS
     "peppol": frozenset({"api_key"}),  # AS4 gateway
-    "punchout": frozenset({"shared_secret"}),  # cXML supplier credential
+    # The cXML supplier credential, and the supplier host it was entered for
+    # (:data:`BOUND_HOSTS`, decisions §895). The host is no secret; it is sealed
+    # beside the secret so it has the secret's one audited writer, is dropped
+    # with it, and cannot be changed without the secret being typed again.
+    "punchout": frozenset({"shared_secret", "shared_secret_host"}),
 }
+
+# Per block: (secret path, host path) for a secret that is sent to a host
+# chosen OUTSIDE the block — the cXML shared secret goes to each punch-out
+# catalog's own `punchout_url`, which a catalog manager sets (decisions §895).
+# The host is written only together with its secret (:func:`validate_update`),
+# cleared with it, and the adapter refuses to send the secret to any other
+# host. A secret stored with no host is never sent.
+BOUND_HOSTS: dict[str, tuple[str, str]] = {"punchout": ("shared_secret", "shared_secret_host")}
 
 # Per block: secrets only a SERVICE flow writes — never the PUT endpoint, never
 # a PATCH. Sealed in the same row as the block's other secrets, but not merged
@@ -215,6 +228,9 @@ SERVICE_SECRET_FIELDS: dict[str, frozenset[str]] = {
 _PROVIDER_LISTS: dict[str, str] = {"payments": "providers"}
 
 _PROVIDER_NAME = re.compile(r"^[a-z0-9_]{1,50}$")
+# A host name as `urlsplit(...).hostname` gives it (lower-cased; an IPv6
+# literal without its brackets).
+_HOST_CHARS = re.compile(r"[a-z0-9._:-]{1,253}")
 _MAX_SECRET_LENGTH = 8192
 
 
@@ -893,13 +909,75 @@ async def reset_block(
     return names
 
 
+def normalize_host(value: str) -> str | None:
+    """The lower-cased host name of ``value`` — a bare host or an http(s) URL.
+
+    ``None`` when there is no usable host in it. The port is not part of the
+    host: a supplier's catalog on another port of the same host is the same
+    supplier. Pure; used on both sides of the comparison
+    (:data:`BOUND_HOSTS`), so they normalise alike.
+    """
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or any(c.isspace() for c in value):
+        return None
+    if "://" not in value:
+        value = f"https://{value}"
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        parts.port  # noqa: B018 — raises ValueError on a malformed port
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not host:
+        return None
+    host = host.rstrip(".")
+    return host if _HOST_CHARS.fullmatch(host) else None
+
+
+def _check_bound_host(block: str, to_set: dict[str, str], to_clear: set[str]) -> None:
+    """A bound secret and its host are written together (:data:`BOUND_HOSTS`).
+
+    Setting the secret requires its host in the same save; a host on its own
+    is refused (re-pointing a stored secret is typing it again for the new
+    host); clearing the secret clears its host. Mutates ``to_set`` (the host,
+    normalised) and ``to_clear``.
+    """
+    bound = BOUND_HOSTS.get(block)
+    if bound is None:
+        return
+    secret_path, host_path = bound
+    if host_path in to_set:
+        if secret_path not in to_set:
+            raise CredentialPathError(
+                f"{block}.{host_path} is set only together with {block}.{secret_path}: "
+                "type the secret again for the new host."
+            )
+        host = normalize_host(to_set[host_path])
+        if host is None:
+            raise CredentialPathError(f"{block}.{host_path} must be a host name or an http(s) URL.")
+        to_set[host_path] = host
+    elif secret_path in to_set:
+        raise CredentialPathError(
+            f"{block}.{secret_path} needs {block}.{host_path}: the supplier host it may be sent to."
+        )
+    if host_path in to_clear and secret_path not in to_clear:
+        raise CredentialPathError(
+            f"{block}.{host_path} is cleared only together with {block}.{secret_path}."
+        )
+    if secret_path in to_clear:
+        to_clear.add(host_path)
+
+
 def validate_update(
     block: str, set_values: Mapping[str, object], clear: Iterable[str]
 ) -> tuple[dict[str, str], set[str]]:
     """Normalise a write: blank values dropped, every path checked.
 
     Raises :class:`CredentialPathError` naming the offending path (never a
-    value). A path both set and cleared is refused rather than guessed at.
+    value). A path both set and cleared is refused rather than guessed at. A
+    secret bound to a host (:data:`BOUND_HOSTS`) is set and cleared with it.
     """
     to_set: dict[str, str] = {}
     for path, value in set_values.items():
@@ -921,6 +999,7 @@ def validate_update(
     both = sorted(to_clear & set(to_set))
     if both:
         raise CredentialPathError(f"{block}.{both[0]} is both set and cleared.")
+    _check_bound_host(block, to_set, to_clear)
     return to_set, to_clear
 
 

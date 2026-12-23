@@ -38,7 +38,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.pagination import PaginationParams, pagination_params
-from app.api.refusals import refuse_places_after_edit
+from app.api.refusals import punchout_start_refusal_detail, refuse_places_after_edit
 from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -75,7 +75,7 @@ from app.services.catalog_service import (
     start_punchout_session,
 )
 from app.services.gl_chart import resolve_gl_account_id
-from app.services.provider_credentials import settings_with_adapter_secrets
+from app.services.provider_credentials import normalize_host, settings_with_adapter_secrets
 from app.services.punchout_adapters import PunchoutError
 from app.services.requisition_service import next_requisition_number, recompute_total
 from app.services.vendor_matching import get_vendor_in_scope
@@ -347,6 +347,7 @@ async def create_catalog(
             "name": catalog.name,
             "catalog_type": str(catalog.catalog_type),
             "is_preferred": catalog.is_preferred,
+            "punchout_url_host": normalize_host(catalog.punchout_url or ""),
         },
     )
     await db.commit()
@@ -492,9 +493,10 @@ async def start_punchout(
             org_settings=await settings_with_adapter_secrets(org, "punchout", db=ctrl_db),
         )
     except PunchoutError as exc:
-        # PII-free code only (catalog_not_punchout / no_punchout_url /
-        # punchout_not_configured).
-        raise HTTPException(status_code=422, detail=exc.code)
+        # A coded refusal from the PII-free code (catalog_not_punchout /
+        # no_punchout_url / punchout_not_configured / the secret's host binding,
+        # decisions §895); never a secret, host or URL.
+        raise HTTPException(status_code=422, detail=punchout_start_refusal_detail(exc.code))
     await db.flush()
 
     await dispatch_audit(
@@ -763,12 +765,22 @@ async def update_catalog(
             catalog.vendor_id = new_vendor
             changed.append("vendor_id")
 
+    url_before = catalog.punchout_url
     for field in _CATALOG_UPDATABLE_FIELDS:
         if field in payload and getattr(catalog, field) != payload[field]:
             setattr(catalog, field, payload[field])
             changed.append(field)
 
     if changed:
+        details: dict = {"fields": changed}
+        if "punchout_url" in changed:
+            # Where a punch-out session would now go, host only: the shared
+            # secret is sent only to the host it was entered for (§895), so the
+            # trail shows who moved a catalog off (or onto) that host.
+            details["punchout_url_host"] = {
+                "from": normalize_host(url_before or ""),
+                "to": normalize_host(catalog.punchout_url or ""),
+            }
         await dispatch_audit(
             db,
             correlation_id=uuid.uuid4(),
@@ -777,7 +789,7 @@ async def update_catalog(
             action="catalog.updated",
             entity_type="catalog",
             entity_id=catalog.id,
-            details={"fields": changed},
+            details=details,
         )
     await db.commit()
     fresh = await _get_catalog_or_404(db, catalog.id, entity_id)

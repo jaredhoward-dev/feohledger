@@ -1334,6 +1334,10 @@ class Settings(BaseSettings):
     # has NO hardcoded fallback — empty here, real value via sops in deployed.
     punchout_provider: str = "mock"  # "mock" (in-process default) | "cxml"
     punchout_shared_secret: str = ""  # cXML supplier credential — sops in deployed
+    # The supplier host that process-level secret may be sent to (decisions §895):
+    # a punch-out session whose catalog URL is on any other host is refused, and
+    # with this empty the process-level secret is never sent at all.
+    punchout_shared_secret_host: str = ""
     # HMAC-SHA256 key the supplier signs the PunchOutOrderMessage cart-return POST
     # with. The public return endpoint verifies it (the cart return is
     # public-by-design — no JWT). NO hardcoded secret fallback; the committed

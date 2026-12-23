@@ -461,6 +461,7 @@ parse reused from `e_invoice/_xml`). See `docs/procurement-catalogs.md`.
 |----------|---------|---------|
 | `FEOH_PUNCHOUT_PROVIDER` | `mock` | Adapter — `mock` \| `cxml`. Per-org override `Organization.settings.punchout.provider`. |
 | `FEOH_PUNCHOUT_SHARED_SECRET` | (empty) | cXML supplier credential — no hardcoded fallback; sops in deployed. |
+| `FEOH_PUNCHOUT_SHARED_SECRET_HOST` | (empty) | The supplier host that secret may be sent to; empty → it is never sent (decisions §895). |
 | `FEOH_PUNCHOUT_RETURN_SIGNING_SECRET` | (empty) | HMAC key the supplier signs the cart-return POST with. No hardcoded fallback; committed `.env.development` sets a NON-secret dev value. |
 | `FEOH_PUNCHOUT_RETURN_MAX_BYTES` | `4194304` | Cart-return body cap (memory-exhaustion guard). |
 

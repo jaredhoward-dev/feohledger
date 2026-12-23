@@ -1005,7 +1005,9 @@ holds anything. The single-key adapter blocks — `sanctions` (stored at
 `peppol` (`api_key`) and `punchout` (`shared_secret`) — are sealed the same way
 and read through `provider_credentials.adapter_config` / `org_adapter_config`,
 which skips the store for a `mock` or unregistered provider; a save that changes
-their provider or host drops the key (decisions §659). Write them only through `PUT /api/organization/credentials/{block}`;
+their provider or host drops the key (decisions §659). The punch-out secret is
+entered with `shared_secret_host` and sent only to that host (`BOUND_HOSTS`,
+decisions §895). Write them only through `PUT /api/organization/credentials/{block}`;
 `PATCH /api/organization` refuses them. That PATCH replaces each top-level key
 whole, except a nested block: a `compliance` body that omits `sanctions` keeps
 the stored sanctions configuration (and so its key); only an explicit
