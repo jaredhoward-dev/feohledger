@@ -1041,6 +1041,36 @@ async def test_close_readiness_blocks_foreign_runs_when_the_fx_provider_is_unusa
     assert res["unconverted_count"] == 1
 
 
+async def test_close_readiness_still_judges_home_runs_when_fx_config_cannot_be_read(
+    realdb, monkeypatch
+):
+    """The FX provider's stored credential cannot be opened: the read still
+    answers. A run in the reporting currency is judged with no rate, and only
+    the foreign run goes unjudged and blocks (decisions §899)."""
+    from app.api import vendor_statement_recon as api
+
+    async def unopenable(*_a, **_k):
+        raise RuntimeError("credential cannot be opened")
+
+    monkeypatch.setattr(api, "org_adapter_config", unopenable)
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    home = await _add_vendor(mk, org_id, name="Home Co")
+    foreign = await _add_vendor(mk, org_id, name="Euro Co")
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await _open_run(c, home, "USD", "1.00")
+        await _open_run(c, foreign, "EUR", "1.00")
+        r = await c.get("/api/vendor-statements/close-readiness")
+
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert _blocked(res, home) == []
+    (row,) = _blocked(res, foreign)
+    assert row["threshold_unconverted"] is True
+    assert res["unconverted_count"] == 1
+
+
 async def test_close_readiness_blocks_on_a_line_in_another_currency(realdb):
     """A `£50,000.00` line on a EUR statement, naming no invoice we hold, has
     no amount the EUR close gate can read. Counted as 0 it would let close

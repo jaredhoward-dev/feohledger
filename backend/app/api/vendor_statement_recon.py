@@ -88,7 +88,7 @@ from app.services.currency_conversion import (
     invoice_currency_key_sql,
     resolve_reporting_currency,
 )
-from app.services.fx_adapters import UnknownFxProviderError, get_fx_adapter
+from app.services.fx_adapters import get_fx_adapter
 from app.services.provider_credentials import org_adapter_config
 from app.services.statement_close_materiality import materiality_in_run_currency
 from app.tenant import (
@@ -826,17 +826,19 @@ async def close_readiness(
 
     async def threshold_for(run_currency: str) -> Decimal | None:
         nonlocal fx_adapter_loaded, fx_adapter
-        if run_currency == threshold_currency:
-            return threshold
         if run_currency not in thresholds:
-            if not fx_adapter_loaded:
+            if run_currency != threshold_currency and not fx_adapter_loaded:
                 fx_adapter_loaded = True
                 try:
                     fx_adapter = get_fx_adapter(await org_adapter_config(org, "fx"))
-                except UnknownFxProviderError:
+                except Exception as exc:  # noqa: BLE001 - no usable provider means "no rate"
+                    # An unsupported provider, or a stored credential that
+                    # cannot be opened: only the runs that need a rate go
+                    # unjudged, never the whole read (decisions §899).
                     logger.warning(
-                        "close-readiness: org names an unsupported FX provider; "
-                        "runs outside the reporting currency are not judged"
+                        "close-readiness: FX provider unavailable (%s); runs "
+                        "outside the reporting currency are not judged",
+                        type(exc).__name__,
                     )
             thresholds[run_currency] = await materiality_in_run_currency(
                 threshold,
