@@ -630,6 +630,17 @@ a definition as JSON). All wrap the shared `ui/Modal.svelte` and call the
   preselected; submitting with no choice states it in `role="alert"` and focuses the first option.
   Focus moves to the heading on mount. It makes no calls: the panel does
   (`#lib/api/erpConnection.ts`).
+- `AdapterKeysPanel.svelte` — Organization → Provider keys (`?section=provider-keys`), in the
+  `OrgSettingPanel` frame: the sealed key of each single-key adapter block (sanctions, enrichment,
+  financing, FX, QMS, PEPPOL, punch-out; decisions §659), one `fieldset` per entry of
+  `ADAPTER_KEY_BLOCKS` (`adapterKeys.ts`). Props: `settings` (`Organization.settings`), `readOnly`,
+  `userLoaded`, `initialStatus`, `onstatus(status)`. A key field shows only when the block names a
+  provider that would use it (`adapterKeyState`); a provider the backend still marks a skeleton is
+  offered with a "not run with a live account yet" note, one that makes no call never is, and a key
+  left on any other block gets a two-press **Remove stored key** (`DELETE`). It does not set the
+  provider, because changing that drops the stored key. The punch-out secret is typed together with
+  its supplier host (decisions §895). **Adding a block, a secret or a provider:** add it to
+  `adapterKeys.ts`; `adapterKeys.test.ts` reads the backend registry and fails until you do.
 - **The page-state panels** (decisions §526): `GettingStartedPanel`, `CompanyProfilePanel`,
   `InvoiceDefaultsPanel`, `BrandingPanel`, `CustomDomainsPanel`, `ChatNotificationsPanel`,
   `EmailIntakePanel`, `ResidencyPanel`, `ExtractionPanel`, `PaymentsPanel`, `CardsPanel`,

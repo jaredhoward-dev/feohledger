@@ -76,6 +76,7 @@ const ORG_PANELS: [slug: string, heading: string][] = [
 	['email-intake', 'Email Intake'],
 	['chat', 'Chat Notifications'],
 	['data-sync', 'Data Sync'],
+	['provider-keys', 'Provider keys'],
 	['payments', 'Payments (ACH / Wire / RTP)'],
 	['cards', 'Virtual Cards'],
 	['security', 'Security'],

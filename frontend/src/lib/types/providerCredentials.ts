@@ -1,6 +1,6 @@
 /**
  * Tenant provider credentials (`/organization` → ERP, Payments, Virtual cards, Commerce,
- * AI extraction's bring-your-own key),
+ * AI extraction's bring-your-own key, Provider keys),
  * over `GET /api/organization/credentials` and
  * `PUT /api/organization/credentials/{block}`
  * (`backend/app/api/organization_credentials.py`).
@@ -28,8 +28,8 @@ export type CredentialBlock =
 
 /**
  * Which secret paths are stored, per block. Names only. The single-key adapter
- * blocks (`sanctions` … `punchout`, decisions §659) have no settings panel yet:
- * their key is set through the endpoint directly.
+ * blocks (`sanctions` … `punchout`, decisions §659) share one panel,
+ * `components/organization/AdapterKeysPanel.svelte`.
  */
 export interface ProviderCredentialStatus {
 	erp: string[];
