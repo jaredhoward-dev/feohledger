@@ -534,7 +534,7 @@ _PAYEE_EXEMPT = {
     ),
     ("app/services/exception_agents/resolvers/missing_po.py", "apply"): _EVER_APPROVED,
     ("app/services/exception_agents/resolvers/multi_po_split.py", "apply"): _EVER_APPROVED,
-    ("app/services/invoice_warnings.py", "_llm_anomaly_check"): (
+    ("app/services/invoice_warnings.py", "anomaly_facts"): (
         "names a transient candidate built for the anomaly prompt, never the stored row"
     ),
     ("app/api/catalogs.py", "update_item"): _NOT_A_PAYEE,
