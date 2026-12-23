@@ -5614,6 +5614,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'O CFO aprovou seu lote de pagamentos';
 
   @override
+  String get notificationEventErasureExtensionUndelivered =>
+      'Um e-mail sobre a prorrogação do prazo não chegou a uma pessoa';
+
+  @override
   String get adminUsersRolesRequired => 'Escolha pelo menos uma função.';
 
   @override
@@ -11629,6 +11633,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get notificationEventPaymentRunCfoApproved =>
       'O CFO aprovou seu lote de pagamentos';
+
+  @override
+  String get notificationEventErasureExtensionUndelivered =>
+      'Um e-mail sobre a prorrogação do prazo não chegou a uma pessoa';
 
   @override
   String get adminUsersRolesRequired => 'Escolha pelo menos uma função.';

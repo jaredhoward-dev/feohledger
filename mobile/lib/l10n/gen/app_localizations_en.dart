@@ -5581,6 +5581,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'CFO approved your payment run';
 
   @override
+  String get notificationEventErasureExtensionUndelivered =>
+      'An extension email did not reach a person';
+
+  @override
   String get adminUsersRolesRequired => 'Choose at least one role.';
 
   @override

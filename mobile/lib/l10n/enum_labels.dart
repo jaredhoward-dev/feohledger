@@ -158,5 +158,8 @@ String notificationEventLabel(AppLocalizations l, String eventType) =>
       // The CFO run notices (backend decisions §674).
       'payment_run_awaiting_cfo' => l.notificationEventPaymentRunAwaitingCfo,
       'payment_run_cfo_approved' => l.notificationEventPaymentRunCfoApproved,
+      // The admins' notice of a bounced extension email (backend decisions §887).
+      'erasure_extension_undelivered' =>
+        l.notificationEventErasureExtensionUndelivered,
       _ => l.notificationEventOther,
     };

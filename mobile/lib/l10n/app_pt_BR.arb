@@ -1454,6 +1454,7 @@
   "payRunHeldSuffix": " • {count, plural, one {{count} retido para revisão de conformidade} other {{count} retidos para revisão de conformidade}}",
   "notificationEventPaymentRunAwaitingCfo": "Lote de pagamentos aguardando aprovação do CFO",
   "notificationEventPaymentRunCfoApproved": "O CFO aprovou seu lote de pagamentos",
+  "notificationEventErasureExtensionUndelivered": "Um e-mail sobre a prorrogação do prazo não chegou a uma pessoa",
   "adminUsersRolesRequired": "Escolha pelo menos uma função.",
   "stepUpTitle": "Confirme que é você",
   "stepUpCodeLabel": "Código do autenticador",

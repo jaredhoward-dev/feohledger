@@ -5629,6 +5629,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Le directeur financier a approuvé votre lot de paiements';
 
   @override
+  String get notificationEventErasureExtensionUndelivered =>
+      'Un e-mail de prolongation n’est pas parvenu à une personne';
+
+  @override
   String get adminUsersRolesRequired => 'Choisissez au moins un rôle.';
 
   @override

@@ -47,6 +47,8 @@ export const NOTIFICATION_ROUTES: Record<string, Resolver> = {
 	// erasure_deferred — a person's own erasure waits on open records here
 	// (decisions §866); the Privacy page lists the deferral with what holds
 	// it and the override (§859).
+	// erasure_extension_undelivered — the email about an extension did not get
+	// through (§887); the same row says to tell the person, with the reason.
 	privacy_request: () => '/admin/privacy',
 	// erp_connection_expiring / erp_call_quota — both about the org's ERP
 	// connection, which lives in the ERP section of the settings screen.

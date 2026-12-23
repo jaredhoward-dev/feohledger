@@ -184,6 +184,11 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             NOTICE,
             "the person an extension of their own erasure request is emailed to (§874)",
         ),
+        "notify_extension_undelivered": (
+            1,
+            PRIVACY,
+            "whether the person's account is erased (§887); no name or address is read",
+        ),
     },
     "app/services/erasure_deferral_sweep.py": {
         "_erased_at": (1, PRIVACY, "when each account was erased; no name or address is read"),
