@@ -48399,7 +48399,13 @@ budget, so someone who knows the address can delay that first sign-in by up to
 Minting a proof needs the current password, so the many per-proof budgets an
 attacker could mint are worth nothing to them while the password stands and
 die when it changes. A proof outlives a sign-out on the browser that holds it;
-it only moves that browser's budget.
+it only moves that browser's budget, so someone else at a shared browser gets a
+budget of that browser's own on top of the shared one: twice the guesses per
+window at most, still under the per-IP cap that runs first. Every part of a
+proof is checked against the exact alphabet the minter writes before the MAC is
+compared, so no value a request sends can make the comparison raise: a 500
+reached only for an address with a password would tell a caller which
+addresses have accounts.
 
 Tests: `backend/tests/test_auth_throttle.py` (the proof's binding, expiry and
 tampering; a spray refusing a proof-less client while the owner's client

@@ -503,6 +503,13 @@ def test_known_client_proof_round_trips_for_its_own_identity_only():
         MagicMock(),
         "a" * 500,
         "a.b.c.d",
+        # A non-ASCII MAC would make hmac.compare_digest raise, a 500 only an
+        # address with a password could reach (an account-existence oracle).
+        "AAAAAAAAAAAAAAAA.9999999999.\u00e9",
+        "AAAAAAAAAAAAAAAA.9999999999." + "\u00e9" * 32,
+        "\u00e9" * 16 + ".9999999999." + "0" * 32,
+        "AAAAAAAAAAAAAAAA.9999999999." + "0" * 31,
+        "AAAAAAAAAAAAAAAA.9999999999." + "G" * 32,
     ],
 )
 def test_a_bad_proof_is_never_an_error_only_the_shared_budget(proof):

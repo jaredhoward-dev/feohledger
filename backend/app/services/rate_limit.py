@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import re
 import secrets
 import time
 import uuid
@@ -295,6 +296,12 @@ KNOWN_CLIENT_TTL_SECONDS = 90 * 24 * 3600
 _KNOWN_CLIENT_MAX_LEN = 200
 
 
+# What ``mint_known_client`` writes: ``secrets.token_urlsafe(12)`` (16
+# characters of the URL-safe base64 alphabet) and 32 lower-case hex digits.
+_KNOWN_CLIENT_ID_RE = re.compile(r"[A-Za-z0-9_-]{16}")
+_KNOWN_CLIENT_MAC_RE = re.compile(r"[0-9a-f]{32}")
+
+
 def _known_client_mac(
     scope: str, identity_key: str, client_id: str, expires: int, credential: str
 ) -> str:
@@ -311,7 +318,15 @@ def _known_client_parts(proof: object) -> tuple[str, int, str] | None:
     if len(parts) != 3:
         return None
     client_id, expires_s, mac = parts
-    if not client_id or not (expires_s.isascii() and expires_s.isdigit()):
+    # Every part is checked against the exact alphabet the minter writes, so
+    # nothing past this point sees a non-ASCII string: ``hmac.compare_digest``
+    # raises on one, and a 500 reached only for an address with a password
+    # would tell a caller which addresses have accounts.
+    if not _KNOWN_CLIENT_ID_RE.fullmatch(client_id):
+        return None
+    if not (expires_s.isascii() and expires_s.isdigit()):
+        return None
+    if not _KNOWN_CLIENT_MAC_RE.fullmatch(mac):
         return None
     expires = int(expires_s)
     if expires < time.time():
@@ -348,7 +363,7 @@ def known_client_id(
         return None
     client_id, expires, mac = parts
     expected = _known_client_mac(scope, identity_key, client_id, expires, credential)
-    if not hmac.compare_digest(expected, mac):
+    if not hmac.compare_digest(expected.encode(), mac.encode()):
         return None
     return client_id
 
