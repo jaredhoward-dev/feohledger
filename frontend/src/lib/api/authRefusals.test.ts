@@ -47,10 +47,10 @@ describe('authRefusalText', () => {
 			'passkey_not_registered',
 			'passkey_wrong_host',
 			'portal_step_up_failed',
+			'second_factor_still_required',
 			'sensitive_step_up_failed',
 			'sensitive_step_up_no_factor',
 			'sensitive_step_up_required',
-			'second_factor_still_required',
 			'sensitive_step_up_unavailable',
 			'step_up_failed',
 			'step_up_sso_only'
