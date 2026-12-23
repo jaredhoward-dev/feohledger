@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.services.erp_dispatch import dispatch_erp
+from app.services.workflow_step_types import step_config, step_enabled
 
 _log = logging.getLogger(__name__)
 
@@ -152,16 +153,10 @@ def auto_send_configured(steps_config_snapshot: object) -> bool:
     person who saved it saw. The first ``erp_export`` step decides, as in
     ``workflow_engine.get_step_config``.
     """
-    if not isinstance(steps_config_snapshot, dict):
+    if not step_enabled(steps_config_snapshot, "erp_export"):
         return False
-    for step in steps_config_snapshot.get("steps") or []:
-        if not isinstance(step, dict) or step.get("type") != "erp_export":
-            continue
-        if not step.get("enabled", True):
-            return False
-        config = step.get("config")
-        return isinstance(config, dict) and config.get("auto_send_on_approval") is True
-    return False
+    config = step_config(steps_config_snapshot, "erp_export")
+    return isinstance(config, dict) and config.get("auto_send_on_approval") is True
 
 
 async def start_erp_send(

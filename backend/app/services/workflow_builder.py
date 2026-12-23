@@ -36,12 +36,13 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from app.api.refusals import coded_refusal
-from app.schemas.workflow import ApprovalStepConfig
+from app.schemas.workflow import STEP_CONFIG_MODELS, WorkflowStepConfig
 from app.services.workflow_step_types import (
     BUILDER_STEP_TYPES,
+    clashing_steps,
     is_known_step_type,
     resolve_step_type,
 )
@@ -552,33 +553,27 @@ _VALIDATORS = {
 
 
 @dataclass(frozen=True)
-class ApprovalProblem:
-    """One value on an approval step that ``ApprovalStepConfig`` refuses.
+class StepProblem:
+    """One value of a step that ``WorkflowStepConfig`` refuses.
 
     ``step`` is the step's own number, or its position when it has none that can
     be shown; ``level`` counts from 1, as the editor does, and is ``None`` for a
-    field of the step itself. ``field`` is the key as it is stored. The value is
-    never carried: it is whatever was in someone's file."""
+    field outside an approval chain. ``field`` is the key as it is stored. The
+    value is never carried: it is whatever was in someone's file."""
 
     step: int
     level: int | None
     field: str
-    reason: str
+    why: str
 
 
-def _approval_config_problems(config: dict, step: int) -> list[ApprovalProblem]:
-    """What ``schemas/workflow.ApprovalStepConfig`` refuses about ``config``.
-
-    The model create and edit already go through, asked rather than restated, so
-    a field added to it is checked at every door. These values are gates: a
-    level whose count is null can never be cleared, an unreadable band widens
-    the level to every amount, and an unreadable cap refuses every approval.
-    Only the verdict is used. The config itself is left as it is, unknown keys
-    included."""
+def _refused(model: type[BaseModel], value: dict) -> list[tuple[int | None, str, str, str]]:
+    """``(level, field, error type, why)`` for each field ``model`` refuses. Only
+    the verdict is used: ``value`` is left as it is, unknown keys included."""
     try:
-        ApprovalStepConfig.model_validate(config)
+        model.model_validate(value)
     except ValidationError as exc:
-        found: dict[tuple, ApprovalProblem] = {}
+        found: dict[tuple, tuple] = {}
         for error in exc.errors(include_url=False, include_context=False, include_input=False):
             loc = error["loc"]
             level = None
@@ -587,26 +582,45 @@ def _approval_config_problems(config: dict, step: int) -> list[ApprovalProblem]:
                 level = int(loc[1]) + 1
                 field = str(loc[2]) if len(loc) > 2 else field
             # One line per field: a union reports each arm it tried.
-            found.setdefault(
-                (level, field),
-                ApprovalProblem(step, level, field, f"is not valid: {error['msg']}"),
-            )
+            found.setdefault((level, field), (level, field, error["type"], error["msg"]))
         return list(found.values())
     return []
 
 
-def approval_problems(steps: object) -> list[ApprovalProblem]:
-    """Every refused value on the approval steps of ``steps``, in order. What is
-    not a list of steps, or not an approval step, has none to report."""
-    problems: list[ApprovalProblem] = []
+def step_problems(steps: object, *, complete: bool = False) -> list[StepProblem]:
+    """Every refused value on ``steps``, in order (decisions §883).
+
+    The models create and edit already go through, asked rather than restated,
+    so a field added to one is checked at every door. An alias is read as the
+    type it stands for; two steps of one kind under different names are refused,
+    since either could be the one meant. ``complete`` also refuses a step with
+    no ``number`` or ``name``, as create does; steps already stored, and an
+    experiment's arms, may lack them. An unknown type is not reported here:
+    :func:`validate_builder_steps` does."""
+    problems: list[StepProblem] = []
+    clashes = {position for position, _ in clashing_steps(steps)}
     for position, step in enumerate(steps if isinstance(steps, list) else [], start=1):
         if not isinstance(step, dict) or not is_known_step_type(step.get("type")):
             continue
-        if resolve_step_type(step["type"]) != "approval":
-            continue
-        config = step.get("config")
-        if isinstance(config, dict):
-            problems += _approval_config_problems(config, _shown_number(step, position))
+        kind = resolve_step_type(step["type"])
+        number = _shown_number(step, position)
+        if position in clashes:
+            why = f"another step here is also a {kind} step, under a different type name"
+            problems.append(StepProblem(number, None, "type", why))
+        config = step.get("config", {})
+        own = {**step, "type": kind, "config": {}}
+        problems += [
+            StepProblem(number, level, field, why)
+            for level, field, error, why in _refused(WorkflowStepConfig, own)
+            if complete or error != "missing"
+        ]
+        if not isinstance(config, dict):
+            problems.append(StepProblem(number, None, "config", "Input should be an object"))
+        elif kind in STEP_CONFIG_MODELS:
+            problems += [
+                StepProblem(number, level, field, why)
+                for level, field, _, why in _refused(STEP_CONFIG_MODELS[kind], config)
+            ]
     return problems
 
 
@@ -615,14 +629,15 @@ def _shown_number(step: dict, position: int) -> int:
     return number if isinstance(number, int) and not isinstance(number, bool) else position
 
 
-#: A workflow whose approval step holds a value no approval could be decided on.
+#: A workflow step holds a value the schema refuses. Named for the approval
+#: step, whose values decide who may approve and how much.
 WORKFLOW_APPROVAL_INVALID = "workflow_approval_invalid"
 
 
-def approval_refusal(steps: object) -> dict | None:
-    """The coded refusal for the first of :func:`approval_problems`, or
-    ``None``. ``params.level`` is null for a field of the step itself."""
-    problems = approval_problems(steps)
+def step_refusal(steps: object, *, complete: bool = False) -> dict | None:
+    """The coded refusal for the first of :func:`step_problems`, or ``None``.
+    ``params.level`` is null for a field outside an approval chain."""
+    problems = step_problems(steps, complete=complete)
     if not problems:
         return None
     first = problems[0]
@@ -638,22 +653,14 @@ def approval_refusal(steps: object) -> dict | None:
     )
 
 
-def refuse_stored_approval_problems(*configs: object) -> None:
+def refuse_stored_step_problems(*configs: object) -> None:
     """409 when a stored ``steps_config`` about to be written back or put in
-    force holds an approval value the schema refuses (decisions §883). Steps
-    stored before the check, or edited in the database, can."""
+    force holds a value the schema refuses (decisions §883). Steps stored before
+    the check, or edited in the database, can."""
     for config in configs:
-        refusal = approval_refusal(config.get("steps") if isinstance(config, dict) else None)
+        refusal = step_refusal(config.get("steps") if isinstance(config, dict) else None)
         if refusal is not None:
             raise HTTPException(status_code=409, detail=refusal)
-
-
-def _validate_approval(config: dict, label: str) -> list[str]:
-    """The approval step's problems as this module's error strings."""
-    return [
-        f"{label}{'' if p.level is None else f' level {p.level}'}: '{p.field}' {p.reason}"
-        for p in _approval_config_problems(config, 0)
-    ]
 
 
 def _validate_extraction(config: dict, label: str) -> list[str]:
@@ -682,12 +689,11 @@ def _validate_extraction(config: dict, label: str) -> list[str]:
 # Separate from `_VALIDATORS` so the builder-step contract stays exactly as it
 # was: these run IN ADDITION, keyed by canonical type.
 _CANONICAL_VALIDATORS = {
-    "approval": _validate_approval,
     "extraction": _validate_extraction,
 }
 
 
-def validate_builder_steps(steps: list[dict]) -> list[str]:
+def validate_builder_steps(steps: list[dict], *, complete: bool = False) -> list[str]:
     """Validate a steps list before it is persisted as a workflow definition.
 
     Returns a list of human-readable error strings (empty list = valid).
@@ -707,17 +713,19 @@ def validate_builder_steps(steps: list[dict]) -> list[str]:
        ``_VALIDATORS``. Also cross-checks every ``condition`` ``goto`` target
        against the set of step numbers actually present, so a dangling branch is
        caught before persist.
-    3. **Canonical-step config that gates money** — the ``approval`` step by the
-       model create and edit use (``approval_problems``, decisions §883), and
-       the ``extraction`` step's ``auto_approve_threshold``. The gates fail
-       closed on a bad value at runtime; this refuses the definition before an
-       invoice can meet one.
+    3. **The step itself** — its own fields and its config, by the models create
+       and edit use (:func:`step_problems`, decisions §883), and the
+       ``extraction`` step's ``auto_approve_threshold``.
     """
     errors: list[str] = []
     if not isinstance(steps, list):
         return ["steps must be a list"]
 
-    step_numbers = {s.get("number") for s in steps if isinstance(s, dict)}
+    for p in step_problems(steps, complete=complete):
+        level = "" if p.level is None else f" level {p.level}"
+        errors.append(f"step {p.step}{level}: '{p.field}' is not valid: {p.why}")
+
+    step_numbers = [s.get("number") for s in steps if isinstance(s, dict)]
 
     for step in steps:
         if not isinstance(step, dict):
