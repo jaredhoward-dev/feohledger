@@ -483,7 +483,13 @@ resource "aws_cloudwatch_log_delivery" "frontend_cloudwatch" {
     "x-edge-request-id",
   ]
 
-  depends_on = [aws_cloudwatch_log_resource_policy.frontend_access_delivery]
+  # After the S3 delivery on the same source: CloudWatch Logs refuses a
+  # second CreateDelivery on one source while another is in flight, and
+  # Terraform would otherwise create the two in parallel.
+  depends_on = [
+    aws_cloudwatch_log_resource_policy.frontend_access_delivery,
+    aws_cloudwatch_log_delivery.frontend,
+  ]
 }
 
 # CloudFront's JSON output writes every value as a string (its guide's example
