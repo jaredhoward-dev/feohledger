@@ -29,6 +29,11 @@ read as a dot; in a sentence ``。`` is a full stop, so it is a domain's dot onl
 when a real top-level domain follows (IANA's list, ``app.utils.top_level_domains``),
 between Latin letters, or after ``www``.
 
+:func:`reference_for_email` is :func:`name_for_email` for an invoice or contract
+number, which is never cut short and never vanishes, and
+:func:`lines_for_email` is the filter for a whole body someone wrote (decisions
+§882). :func:`name_has_link` asks the same question before a name is stored.
+
 Both defang (decisions §881): a domain in any script, with a port, a path,
 userinfo or an unspaced script's text around it, and four numbers of 0 to 255
 joined by dots. A version string of that shape (``10.0.0.1``) is defanged too,
@@ -54,6 +59,14 @@ from app.utils.top_level_domains import top_level_domains
 
 #: A name longer than this is cut, with an ellipsis.
 MAX_NAME_LENGTH = 80
+
+#: Room for the longest invoice or contract number a column holds (100
+#: characters) with every dot bracketed, so a reference is not cut.
+MAX_REFERENCE_LENGTH = 400
+
+#: Room for the longest reason someone may type (2,000 characters) with its
+#: links defanged: the reader is owed all of it.
+MAX_REASON_LENGTH = 8000
 
 
 class EmailName(str):
@@ -242,13 +255,59 @@ def name_for_email(
     no markup, no link. ``fallback`` when nothing is left."""
     if isinstance(value, EmailName) and value and len(value) <= max_length:
         return value
-    text = unicodedata.normalize("NFKC", str(value or ""))
-    # Brackets first: removed last, they would join what the filters below read
-    # as two words.
-    text = _MARKUP.sub("", _printable(text)).translate(_DOT_LOOKALIKES)
-    text = _SCHEME_URL.sub(" ", text)
+    text = _SCHEME_URL.sub(" ", _folded_name(value))
     text = _WWW.sub(" ", text)
     return EmailName(_defanged_line(text, max_length) or fallback)
+
+
+def _folded_name(value: object) -> str:
+    """``value`` as the name filters read it: compatibility forms folded, no
+    control or format characters, no brackets, every dot look-alike a dot."""
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    # Brackets first: removed last, they would join what the filters read as two
+    # words.
+    return _MARKUP.sub("", _printable(text)).translate(_DOT_LOOKALIKES)
+
+
+def name_has_link(value: object) -> bool:
+    """Whether a name someone is about to give carries a web or email address,
+    so a form can refuse it (decisions §882). The same reading as
+    :func:`name_for_email`, with one difference: a dot between two words that
+    are not in plain Latin letters counts only when a real top-level domain
+    follows, because initials are written that way without a space
+    (``И.И.Иванов``). The mail still brackets that dot."""
+    text = _folded_name(value)
+    if re.search(r"[@/\\]", text) or _WWW.search(text) or _ip_dots(text):
+        return True
+    for dot in re.finditer(r"\.", text):
+        if not _dot_makes_a_domain(text, dot.start()):
+            continue
+        after = text[dot.end() : dot.end() + _TLD_WINDOW].casefold()
+        if re.match(r"[a-z]{2}", after) or _starts_with_tld(after):
+            return True
+    return False
+
+
+def reference_for_email(value: object, *, fallback: str = "") -> EmailName:
+    """An invoice or contract number for an email: :func:`name_for_email`, but
+    never cut, and never empty when something was typed. People match on it, so a
+    number that is nothing but a web address is shown defanged rather than
+    dropped. ``INV-2026.12.001`` is unchanged; four numbers of 0 to 255 joined by
+    dots print bracketed, since a mail client reads them as an address."""
+    return name_for_email(
+        value,
+        fallback=free_text_for_email(value, max_length=MAX_REFERENCE_LENGTH) or fallback,
+        max_length=MAX_REFERENCE_LENGTH,
+    )
+
+
+def vendor_name_for_email(value: object, *, fallback: str = "") -> EmailName:
+    """A supplier's name where it says whose invoice or contract this is:
+    :func:`name_for_email`, but a supplier called by its web address is shown
+    defanged rather than dropped."""
+    return name_for_email(
+        value, fallback=free_text_for_email(value, max_length=MAX_NAME_LENGTH) or fallback
+    )
 
 
 # Full-width letters and digits, and the mathematical alphabets (`𝐞𝐯𝐢𝐥`).
@@ -268,10 +327,20 @@ def free_text_for_email(value: object, *, max_length: int) -> str:
     sentence. A caller still escapes it for HTML."""
     # Brackets first: removed last, they would join `evil.<com` into a domain.
     text = _MARKUP.sub("", _printable(str(value or "")))
+    return _defanged_line(_unstyled(text), max_length)
+
+
+def _unstyled(text: str) -> str:
     # Styled letters and digits read as the plain ones, and a link made of them
     # can work: folded one by one, so no other character changes.
-    text = _STYLED.sub(lambda m: unicodedata.normalize("NFKC", m.group(0)), text)
-    return _defanged_line(text, max_length)
+    return _STYLED.sub(lambda m: unicodedata.normalize("NFKC", m.group(0)), text)
+
+
+def lines_for_email(value: object) -> str:
+    """A whole plain-text body someone wrote or a report built from what they
+    typed: line breaks, spacing, brackets and length stay, and no link does
+    (decisions §882). For ``body_text`` only: the layout escapes it for HTML."""
+    return "\n".join(_defang(_unstyled(_printable(line))) for line in str(value or "").splitlines())
 
 
 def name_on_one_line(
