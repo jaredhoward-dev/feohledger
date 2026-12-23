@@ -407,6 +407,24 @@ env:
   # measured locally; it should leave /invoices the heaviest route. Next
   # trims: the shell, then the heaviest route; a route slice now buys
   # per-chunk headroom only.
+  # 2026-12-23 — no ceiling change. The trims the last entry named, before a
+  # set of UI additions to other pages. Shell 204,362 → 194,769 bytes: the
+  # English help copy was a static import (~8 KB) that every visitor
+  # downloaded beside their own locale's; it is now a lazy chunk an ⓘ HelpTip
+  # or /help asks for, so a reader in another language no longer downloads it
+  # and an English reader does only on a page with a tip. The notification
+  # bell's rows are fetched when the bell is opened. /invoices 61,261 →
+  # 50,732: its create, advanced search, re-code and CSV import dialogs are
+  # fetched when their button is pressed (ui/LazyDialog.svelte, which states
+  # a failed fetch). /admin 61,815 → 37,552: it imported the coded-refusal
+  # registry statically for two functions and now reads it through
+  # refusalRegistry.svelte.ts. That last one is not fewer bytes for a visitor
+  # (the shell fetches the registry at startup on every page), only fewer
+  # before /admin renders. Measured locally: gated 456 KB of 480 (478,912 →
+  # 466,088 bytes, 25,432 left; heaviest route 58 /payments, then
+  # /organization 54, /expenses 53), largest chunk 90 (the main catalogue).
+  # Next trims: /payments, then the English main catalogue (~80 KB of the
+  # shell), which a reader in another language downloads beside their own.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 
