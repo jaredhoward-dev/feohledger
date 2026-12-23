@@ -1513,12 +1513,21 @@ def _refuse_undecidable_level(level: Mapping, approver_ids: object, number: int)
         raise UnreadableApprovalStep("required_approvals", number)
 
 
+def _refuse_unusable_cap(approval_config: Mapping) -> None:
+    """Raise for a ``max_invoice_amount`` that is no amount: the cap then
+    refuses every approval, whatever the figure (:func:`max_amount_gate_applies`)."""
+    cap = approval_config.get("max_invoice_amount")
+    if cap is not None and finite_money_threshold(cap) is None:
+        raise UnreadableApprovalStep("max_invoice_amount")
+
+
 def refuse_unapprovable_step(invoice, approval_config: dict, *, org_settings: dict | None) -> None:
     """Raise :class:`UnreadableApprovalStep` when an approval of ``invoice``
     that starts from its steps, with no chain begun, would be refused for a
     value in them (decisions §885): what a recall leads to. A level that does
     not apply to the invoice as it stands is not judged."""
     refuse_unreadable_step(approval_config)
+    _refuse_unusable_cap(approval_config)
     strategy = approval_config.get("approver_strategy")
     if strategy == "specific":
         specific_approver_ids(approval_config)
@@ -1534,6 +1543,7 @@ def steps_are_unreadable(approval_config: dict) -> bool:
     does not help."""
     try:
         refuse_unreadable_step(approval_config)
+        _refuse_unusable_cap(approval_config)
         strategy = approval_config.get("approver_strategy")
         if strategy == "specific":
             specific_approver_ids(approval_config)

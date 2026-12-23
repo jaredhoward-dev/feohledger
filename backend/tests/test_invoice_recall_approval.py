@@ -1394,6 +1394,7 @@ async def test_a_recall_waits_for_a_membership_that_is_ending(realdb):
     "config, field, level",
     [
         ({"approver_strategy": None}, "approver_strategy", None),
+        ({"approver_strategy": "manual", "max_invoice_amount": "abc"}, "max_invoice_amount", None),
         ({"approver_strategy": "specific", "approver_ids": None}, "approver_ids", None),
         ({"approver_strategy": "chain", "approval_chain": "abc"}, "approval_chain", None),
         (_chain(_level(), _level(mode="ALL")), "parallel_mode", 2),

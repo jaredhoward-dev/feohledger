@@ -34,6 +34,7 @@ from app.models.workflow import WorkflowInstance, WorkflowStep
 from app.services.approval_chain import (
     CHAIN_SNAPSHOT_MARKERS,
     CHAIN_STATE_KEY,
+    UnreadableApprovalStep,
     _stored_ids,
     active_approvers,
     active_delegates,
@@ -494,6 +495,12 @@ async def _escalate_tenant(
                                     added_user_ids=added_user_ids,
                                 )
                         await db.commit()
+                    except UnreadableApprovalStep:
+                        # Nobody can approve it, whoever is added, and the
+                        # approval says why (decisions §885). Not a failure of
+                        # the sweep, which would report one on every tick.
+                        await db.rollback()
+                        continue
                     except Exception as exc:  # noqa: BLE001 — one instance must not halt the tenant
                         # Class only, never the message — an asyncpg / audit
                         # error string can echo row values (PII-out-of-logs).

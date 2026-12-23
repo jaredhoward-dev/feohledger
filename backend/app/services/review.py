@@ -206,9 +206,9 @@ async def resolve_approval_config(
     definition as a **fail-closed** fallback.
 
     That fallback is the whole point. Not every invoice has a
-    ``WorkflowInstance``: the email-intake and PEPPOL-inbound ingest paths
-    create the row without one, and so does any legacy / directly-inserted
-    invoice. Returning ``{}`` there did not mean "no rules apply" — it meant the
+    ``WorkflowInstance``: every path that creates one makes it with its instance
+    (decisions §891), but an older or directly-inserted row may have none until
+    its next write. Returning ``{}`` there did not mean "no rules apply" — it meant the
     max-amount cap, the CFO gate, the structuring guard and the named-approver
     check were ALL skipped, so a $50,000 invoice that arrived by email cleared a
     $1,000 ``require_cfo_above`` on a lone ap_manager's approval. A money
@@ -252,8 +252,8 @@ async def approval_configs_by_invoice(
     caller already loaded (``instances``, keyed by invoice id; a missing key is
     an invoice with no instance). The snapshot where there is one; for the rest
     the active definition is resolved once per ``(organization, entity)``
-    rather than once per invoice, so a backlog of email-intake or PEPPOL rows
-    costs one lookup per entity."""
+    rather than once per invoice, so a backlog of older rows costs one
+    lookup per entity."""
     from app.services.workflow_engine import resolve_active_workflow_definition
 
     active: dict[tuple, dict] = {}
@@ -2258,9 +2258,8 @@ async def assign_reviewer(
     # Mirror the assignment onto the open approval step, when there is one.
     #
     # A missing WorkflowInstance must NOT short-circuit the rest of this
-    # function. It used to `return` here, so an invoice with no instance — the
-    # email-intake and PEPPOL-inbound ingest paths create one without, and so
-    # does any legacy row — had its assignee written with **no
+    # function. It used to `return` here, so an invoice with no instance (an
+    # older row, before decisions §891) had its assignee written with **no
     # `invoice.assigned_for_review` audit row and no notification**. The
     # reviewer was never told, and no email / Slack / Teams approval token was
     # ever minted (that happens inside `notify_event`), so the invoice sat

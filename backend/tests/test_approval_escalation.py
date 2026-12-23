@@ -806,6 +806,31 @@ async def _seed_unapproved_chain(
         return inst.id, review_started
 
 
+async def test_a_chain_nobody_can_read_is_not_a_failed_sweep(realdb):
+    """The approval refuses it and says why; the sweep has nothing to add, and
+    would otherwise report the same failure on every tick."""
+    import copy
+
+    from app.models.workflow import WorkflowInstance
+    from app.services.approval_escalation import _escalate_tenant
+
+    info = realdb.info("a")
+    target = str(info.users["cfo"])
+    inst_id, _ = await _seed_unapproved_chain(realdb, review_age_hours=48, target=target)
+    async with realdb.sessionmaker("a")() as s:
+        inst = await s.get(WorkflowInstance, inst_id)
+        steps = copy.deepcopy(inst.steps_config_snapshot)
+        for step in steps["steps"] if isinstance(steps, dict) else steps:
+            for level in (step.get("config") or {}).get("approval_chain") or []:
+                level["parallel_mode"] = "ALL"
+        inst.steps_config_snapshot = steps
+        await s.commit()
+    swept = await _escalate_tenant(info.db_name, datetime.now(UTC), org_id=info.org_id)
+    assert swept == (0, 0)
+    async with realdb.sessionmaker("a")() as s:
+        assert not (await s.get(WorkflowInstance, inst_id)).state_data
+
+
 async def test_level_zero_escalates_before_any_approval(realdb):
     from app.models.workflow import WorkflowInstance
     from app.services.approval_chain import get_chain_progress
