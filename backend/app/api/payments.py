@@ -56,6 +56,7 @@ from app.models.payment import (
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.models.virtual_card import CardRebate, VirtualCard
+from app.schemas.money import ExactMoneyInput
 from app.schemas.payment import (
     RECORD_ONLY_PAYMENT_METHODS,
     PaymentCreate,
@@ -191,6 +192,7 @@ from app.services.payment_settlement_record import (
     open_settlement_mismatch_exception,
     record_completion,
 )
+from app.services.payment_usd_figure import UsdFigure, record_usd_figure
 from app.services.provider_credentials import (
     block_settings,
     org_adapter_config,
@@ -3737,6 +3739,84 @@ async def accept_settlement(
     from app.services.erp_payment_writeback import dispatch_settled_writeback
 
     dispatch_settled_writeback(org.id, payment.id)
+    await db.refresh(payment)
+    return PaymentResponse.from_db(payment, invoice)
+
+
+class RecordUsdFigureRequest(BaseModel):
+    """The US-dollar figure of a completed payment that carries none
+    (decisions §900): the amount, where its rate came from, the rate's date."""
+
+    # Exact from the wire (a string, or a whole JSON integer), never a float.
+    usd_amount: ExactMoneyInput
+    rate_source: str = Field(..., min_length=1, max_length=200)
+    rate_as_of: date
+
+    @field_validator("usd_amount")
+    @classmethod
+    def _positive_whole_cents(cls, value: Decimal) -> Decimal:
+        if not value.is_finite() or value <= 0:
+            raise ValueError("The US-dollar figure must be greater than zero.")
+        if value != value.quantize(Decimal("0.01")):
+            raise ValueError("The US-dollar figure is in dollars and cents.")
+        if value >= Decimal("1e13"):
+            raise ValueError("The US-dollar figure is too large.")
+        return value
+
+    @field_validator("rate_source")
+    @classmethod
+    def _source_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Say where the rate came from.")
+        return value
+
+
+@router.put("/{payment_id}/usd-reported-amount", response_model=PaymentResponse)
+async def record_payment_usd_figure(
+    payment_id: uuid.UUID,
+    body: RecordUsdFigureRequest,
+    db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
+    # Stating, for the books, what a payment already made amounts to: the duty
+    # `payment.record_external` names, and the same holders (admin, ap_manager,
+    # cfo by default). Not `payment.execute`: nothing moves.
+    user: User = Depends(require_permission(PERM_PAYMENT_RECORD_EXTERNAL)),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """Record, or correct, the US-dollar figure of a completed payment made in
+    another currency with no dollar leg, so the 1099 can count it.
+
+    The 1099 leaves such a payment out and refuses the year's e-file while an
+    eligible vendor holds one (decisions §655); this is the way through. The
+    caller states the figure, the source of its rate and the date the rate is
+    of; nothing is converted here or on any read (§35). `PUT`: the same figure
+    again is a no-op with no second audit row, a different one is a correction
+    audited with the figure it replaced, and a correction is refused once 1099s
+    for the payment's tax year have been filed. Rules and refusal codes:
+    `services/payment_usd_figure` (decisions §900).
+
+    Whoever executed or recorded the payment may record its figure: the figure
+    moves no money, small workspaces have one person who pays and files, and
+    the control is the audit row naming them and their source.
+    """
+    payment = await _get_scoped_payment(db, payment_id, entity_id, for_update=True)
+    # Read, not locked: the figure depends only on the invoice's currency,
+    # which cannot change while the invoice has a payment.
+    invoice = await db.get(Invoice, payment.invoice_id)
+    refusal = await record_usd_figure(
+        db,
+        payment=payment,
+        invoice=invoice,
+        figure=UsdFigure(
+            amount=body.usd_amount, rate_source=body.rate_source, as_of=body.rate_as_of
+        ),
+        organization_id=org.id,
+        actor_id=user.id,
+    )
+    if refusal is not None:
+        raise refusal.http()
+    await db.commit()
     await db.refresh(payment)
     return PaymentResponse.from_db(payment, invoice)
 

@@ -157,6 +157,16 @@ class Payment(Base, EntityMixin, TimestampMixin):
             "rail_breakdown IS NULL OR jsonb_typeof(rail_breakdown) = 'array'",
             name="ck_payments_rail_breakdown_array",
         ),
+        # A recorded US-dollar figure is whole or absent: a positive amount
+        # with its rate source, the date its rate is of and when it was
+        # recorded, or none of the four (decisions §900, migration 0192).
+        CheckConstraint(
+            "(usd_reported_amount IS NULL AND usd_reported_rate_source IS NULL "
+            "AND usd_reported_as_of IS NULL AND usd_reported_at IS NULL) "
+            "OR (usd_reported_amount > 0 AND usd_reported_rate_source IS NOT NULL "
+            "AND usd_reported_as_of IS NOT NULL AND usd_reported_at IS NOT NULL)",
+            name="ck_payments_usd_reported_complete",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -298,5 +308,21 @@ class Payment(Base, EntityMixin, TimestampMixin):
     source_amount: Mapped[Decimal | None] = mapped_column(Money())
     fx_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
     fx_locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # The US-dollar figure a person RECORDED for a completed payment that moved
+    # no dollars and carries no dollar leg (decisions §900): what the 1099 counts
+    # for it, read as the last rung of
+    # `currency_conversion.payment_reporting_amount_sql`. Not the rate-locked
+    # leg above, which is what the bank debited at international prepare; this
+    # is a figure for a US tax form, with the rate's source and the date the
+    # rate is of. All four are set together or all NULL
+    # (`ck_payments_usd_reported_complete`), written only by
+    # `services/payment_usd_figure.record_usd_figure`. Who recorded or corrected
+    # it is on the append-only audit row (`payment.usd_figure_recorded` /
+    # `_corrected`), not here. Migration 0192.
+    usd_reported_amount: Mapped[Decimal | None] = mapped_column(Money())
+    usd_reported_rate_source: Mapped[str | None] = mapped_column(String(200))
+    usd_reported_as_of: Mapped[date | None] = mapped_column(Date)
+    usd_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     corridor: Mapped[str | None] = mapped_column(String(40))
     target_country: Mapped[str | None] = mapped_column(String(2))
