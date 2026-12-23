@@ -62,7 +62,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'caution',
-				text: 'If your organization requires two-factor authentication, you are asked to enroll at sign-in and the option to turn it off is not available. Organization-wide rules like this one are set by your administrator.'
+				text: 'If any workspace you belong to requires two-factor authentication, you are asked to enroll at sign-in, whichever of your workspaces you are signing in to, and it cannot be turned off while that rule stands. In the workspace that set the rule, {ui:profile.mfa.heading} shows no option to turn it off; in your other workspaces the option is refused with a message saying a workspace you belong to requires it. The rule is set by that workspace\'s administrator.'
 			}
 		]
 	},

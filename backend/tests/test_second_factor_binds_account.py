@@ -55,6 +55,31 @@ pytestmark = pytest.mark.asyncio
 SIGN_IN_AGAIN = "mfa_enroll_sign_in_again"
 
 
+def _assert_still_required(response, realdb) -> None:
+    """The coded refusal of a factor's removal (decisions §905): one neutral
+    sentence that names neither workspace, the same whichever requires it."""
+    detail = response.json()["detail"]
+    assert detail["code"] == "second_factor_still_required"
+    assert detail["message"].startswith("A workspace you belong to requires")
+    assert detail["params"] == {}
+    for name in ("a", "b"):
+        assert realdb.info(name).slug not in response.text
+
+
+async def test_the_removal_refusal_is_coded_and_names_no_workspace():
+    """No database: the constant both removal routes raise."""
+    from app.api.auth import SECOND_FACTOR_REQUIRED_DETAIL, SECOND_FACTOR_STILL_REQUIRED
+
+    assert SECOND_FACTOR_REQUIRED_DETAIL == {
+        "code": SECOND_FACTOR_STILL_REQUIRED,
+        "message": (
+            "A workspace you belong to requires a second factor, so this one can't be removed."
+        ),
+        "params": {},
+    }
+    assert "organization" not in SECOND_FACTOR_REQUIRED_DETAIL["message"].lower()
+
+
 @asynccontextmanager
 async def _requires_a_factor(realdb, key: str):
     """Workspace ``key`` requires a second factor of its members."""
@@ -499,8 +524,15 @@ async def test_a_factor_stays_on_while_any_workspace_requires_one(
 
             refused = await c.post("/api/auth/mfa/disable", json={"password": PASSWORD})
             assert refused.status_code == 400
-            assert "second factor is required for this account" in refused.json()["detail"]
-            assert realdb.info("b").slug not in refused.text
+            _assert_still_required(refused, realdb)
+            # The page is not told ahead of the step-up: `/auth/me` carries
+            # this workspace's own setting and nothing account-wide (§905).
+            me = (await c.get("/api/auth/me")).json()
+            assert me["mfa_required_by_org"] is False
+            assert {k for k in me if "mfa" in k or "factor" in k} == {
+                "mfa_enabled",
+                "mfa_required_by_org",
+            }
             assert (await _account(realdb, f["user_id"])).mfa_enabled is True
 
         # A passkey as the only factor: the same rule on its removal.
@@ -527,7 +559,7 @@ async def test_a_factor_stays_on_while_any_workspace_requires_one(
                 "DELETE", f"/api/auth/mfa/passkey/{passkey_id}", json={"password": PASSWORD}
             )
         assert kept.status_code == 400
-        assert "second factor is required for this account" in kept.json()["detail"]
+        _assert_still_required(kept, realdb)
 
     async with _client_with(realdb, "a", token) as c:
         gone = await c.request(

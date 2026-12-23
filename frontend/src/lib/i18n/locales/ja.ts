@@ -323,6 +323,8 @@ export const messages = {
 		'二要素認証の設定を変更するには、パスワード、認証アプリの現在のコード、または登録済みのパスキーで確認してください。',
 	'authRefusal.stepUpSsoOnly':
 		'組織はシングルサインオン（SSO）でサインインするため、この変更を確認できるのは認証アプリの現在のコードまたは登録済みのパスキーのみです。',
+	'authRefusal.secondFactorStillRequired':
+		'所属するワークスペースのいずれかが MFA を必須にしているため、この要素は削除できません。',
 	'authRefusal.passkeyWrongHost':
 		'パスキーは {host} ではなく {hosts} に登録されています。そちらでサインインするか、{host} でパスキーを登録してください。',
 	'authRefusal.passkeyNotRegistered':

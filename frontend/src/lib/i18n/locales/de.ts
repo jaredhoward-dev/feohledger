@@ -326,6 +326,8 @@ export const messages = {
 		'Bestätigen Sie Ihr Passwort, einen aktuellen Code aus der Authenticator-App oder einen registrierten Passkey, um Ihre Zwei-Faktor-Einstellungen zu ändern.',
 	'authRefusal.stepUpSsoOnly':
 		'Ihre Organisation meldet sich per Single Sign-on an, daher kann nur ein aktueller Code aus der Authenticator-App oder ein registrierter Passkey diese Änderung bestätigen.',
+	'authRefusal.secondFactorStillRequired':
+		'Ein Arbeitsbereich, dem Sie angehören, verlangt MFA. Dieser Faktor kann daher nicht entfernt werden.',
 	'authRefusal.passkeyWrongHost':
 		'Ihr Passkey ist für {hosts} registriert, nicht für {host}. Melden Sie sich dort an oder registrieren Sie einen Passkey für {host}.',
 	'authRefusal.passkeyNotRegistered':
