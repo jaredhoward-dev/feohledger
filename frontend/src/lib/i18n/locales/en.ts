@@ -369,6 +369,8 @@ export const en = {
 		'Confirm your password, a current authenticator code, or a registered passkey to change your two-factor settings.',
 	'authRefusal.stepUpSsoOnly':
 		'Your organization signs in with single sign-on, so only a current authenticator code or a registered passkey can confirm this change.',
+	'authRefusal.secondFactorStillRequired':
+		"A workspace you belong to requires MFA, so this factor can't be removed.",
 	'authRefusal.passkeyWrongHost':
 		'Your passkey is registered for {hosts}, not {host}. Sign in there, or register a passkey on {host}.',
 	'authRefusal.passkeyNotRegistered':

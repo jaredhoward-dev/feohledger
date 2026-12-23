@@ -328,6 +328,8 @@ export const messages = {
 		'Confirme su contraseña, un código actual de su app de autenticación o una clave de acceso registrada para cambiar la verificación en dos pasos.',
 	'authRefusal.stepUpSsoOnly':
 		'Su organización inicia sesión con inicio de sesión único (SSO), por lo que solo un código actual de su app de autenticación o una clave de acceso registrada pueden confirmar este cambio.',
+	'authRefusal.secondFactorStillRequired':
+		'Un espacio de trabajo al que pertenece exige MFA, por lo que este factor no se puede quitar.',
 	'authRefusal.passkeyWrongHost':
 		'Su clave de acceso está registrada para {hosts}, no para {host}. Inicie sesión allí o registre una clave de acceso en {host}.',
 	'authRefusal.passkeyNotRegistered':

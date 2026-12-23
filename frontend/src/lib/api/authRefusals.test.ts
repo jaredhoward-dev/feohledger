@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
 import { interpolate } from '#lib/i18n/interpolate.ts';
-import { AUTH_REFUSAL_CODES, authErrorMessage, authRefusalText } from './authRefusals.ts';
+import {
+	AUTH_REFUSAL_CODES,
+	SECOND_FACTOR_STILL_REQUIRED,
+	authErrorMessage,
+	authRefusalText,
+	isSecondFactorStillRequired
+} from './authRefusals.ts';
+import { readFileSync } from 'node:fs';
 
 /**
  * The coded step-up / passkey refusals (`backend/app/api/auth.py::coded_refusal`)
@@ -43,6 +50,7 @@ describe('authRefusalText', () => {
 			'sensitive_step_up_failed',
 			'sensitive_step_up_no_factor',
 			'sensitive_step_up_required',
+			'second_factor_still_required',
 			'sensitive_step_up_unavailable',
 			'step_up_failed',
 			'step_up_sso_only'
@@ -52,6 +60,7 @@ describe('authRefusalText', () => {
 	it.each([
 		['step_up_failed', 'authRefusal.stepUpFailed'],
 		['step_up_sso_only', 'authRefusal.stepUpSsoOnly'],
+		['second_factor_still_required', 'authRefusal.secondFactorStillRequired'],
 		['passkey_not_registered', 'authRefusal.passkeyNotRegistered'],
 		// The portal's own sentence: it must not offer a passkey, which a
 		// supplier account cannot have.
@@ -178,5 +187,29 @@ describe('authErrorMessage', () => {
 		expect(authErrorMessage('boom', t, 'profile.passkeys.addFailed')).toBe(
 			EN_ALL['profile.passkeys.addFailed']
 		);
+	});
+});
+
+describe('isSecondFactorStillRequired (decisions §905)', () => {
+	it('is the code the backend raises from both removal routes', () => {
+		const source = readFileSync(
+			new URL('../../../../backend/app/api/auth.py', import.meta.url),
+			'utf8'
+		);
+		expect(source).toContain(`SECOND_FACTOR_STILL_REQUIRED = "${SECOND_FACTOR_STILL_REQUIRED}"`);
+	});
+
+	it('reads only that coded refusal', () => {
+		expect(isSecondFactorStillRequired(apiError(SECOND_FACTOR_STILL_REQUIRED, {}, 'x'))).toBe(true);
+		expect(isSecondFactorStillRequired(apiError('step_up_failed', {}, 'x'))).toBe(false);
+		expect(isSecondFactorStillRequired(apiError(null, {}, 'x'))).toBe(false);
+		// Not an API error: a cancelled passkey prompt, a network failure.
+		expect(isSecondFactorStillRequired(new Error(SECOND_FACTOR_STILL_REQUIRED))).toBe(false);
+	});
+
+	it('the sentence names no organization: it may be another workspace that requires it', () => {
+		const text = EN_ALL['authRefusal.secondFactorStillRequired'];
+		expect(text).toMatch(/^A workspace you belong to requires/);
+		expect(text).not.toMatch(/your organization/i);
 	});
 });

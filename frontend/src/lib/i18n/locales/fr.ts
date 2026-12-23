@@ -329,6 +329,8 @@ export const messages = {
 		'Confirmez votre mot de passe, un code actuel de votre application d’authentification ou une clé d’accès enregistrée pour modifier votre double authentification.',
 	'authRefusal.stepUpSsoOnly':
 		'Votre organisation se connecte par authentification unique (SSO) : seul un code actuel de votre application d’authentification ou une clé d’accès enregistrée peut confirmer cette modification.',
+	'authRefusal.secondFactorStillRequired':
+		'Un espace de travail dont vous êtes membre exige la MFA : ce facteur ne peut donc pas être supprimé.',
 	'authRefusal.passkeyWrongHost':
 		'Votre clé d’accès est enregistrée pour {hosts}, et non pour {host}. Connectez-vous là-bas, ou enregistrez une clé d’accès sur {host}.',
 	'authRefusal.passkeyNotRegistered':

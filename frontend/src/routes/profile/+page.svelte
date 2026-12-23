@@ -6,7 +6,7 @@
 	import { api, ApiError } from '#lib/api.ts';
 	import NewPasswordFields from '#lib/components/auth/NewPasswordFields.svelte';
 	import PasswordInput from '#lib/components/auth/PasswordInput.svelte';
-	import { authErrorMessage } from '#lib/api/authRefusals.ts';
+	import { authErrorMessage, isSecondFactorStillRequired } from '#lib/api/authRefusals.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import SettingsRail from '#lib/components/ui/SettingsRail.svelte';
@@ -335,6 +335,13 @@
 		disableProofKind === 'code' ? isCompleteCode(disableProof) : Boolean(disableProof),
 	);
 
+	// A second factor is required of the ACCOUNT wherever any of its
+	// workspaces requires one, and `mfa_required_by_org` is only this
+	// workspace's own setting. The server says the rest only when it refuses a
+	// removal, after the step-up (decisions §905); from then on the page says
+	// so and stops offering to turn the authenticator off.
+	let factorRemovalHeld = $state(false);
+
 	async function disable(
 		getProof: () => StepUpProof | Promise<StepUpProof> = () =>
 			typedStepUpProof(disableProofKind, disableProof),
@@ -346,6 +353,7 @@
 			disableProof = '';
 			toast(m('profile.mfa.disabledToast'), 'success');
 		} catch (err) {
+			if (isSecondFactorStillRequired(err)) factorRemovalHeld = true;
 			toast(authErrorMessage(err, m, 'profile.mfa.disableFailed'), 'error');
 		} finally {
 			loading = false;
@@ -513,6 +521,7 @@
 			await loadPasskeys();
 			toast(m('profile.passkeys.removed'), 'success');
 		} catch (err) {
+			if (isSecondFactorStillRequired(err)) factorRemovalHeld = true;
 			toast(authErrorMessage(err, m, 'profile.passkeys.removeFailed'), 'error');
 		}
 	}
@@ -899,6 +908,10 @@
 						</div>
 						{#if auth.user?.mfa_required_by_org}
 							<p class="hint">{m('profile.mfa.requiredNoDisable')}</p>
+						{:else if factorRemovalHeld}
+							<p class="hint" role="status" data-testid="profile-factor-removal-held">
+								{m('authRefusal.secondFactorStillRequired')}
+							</p>
 						{:else}
 							<form
 								onsubmit={(e) => {
@@ -1028,6 +1041,11 @@
 							{/if}
 						{/if}
 
+						{#if factorRemovalHeld}
+							<p class="hint" role="status" data-testid="profile-factor-removal-held">
+								{m('authRefusal.secondFactorStillRequired')}
+							</p>
+						{/if}
 						{#if passkeys && passkeys.length > 0}
 							<ul class="entry-list">
 								{#each passkeys as pk (pk.id)}
