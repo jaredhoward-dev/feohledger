@@ -605,7 +605,11 @@ def decide_auto_approve(
     means "already in the gate currency", the correct reading for a
     single-currency tenant and what every pre-existing caller meant.
     """
-    from app.services.approval_chain import _coerce_gate_amount
+    from app.services.approval_chain import (
+        UnreadableApprovalStep,
+        _coerce_gate_amount,
+        refuse_unreadable_step,
+    )
 
     amount_gate = _coerce_gate_amount(amount)
     gate_amount = amount_gate if aggregate_amount is None else _coerce_gate_amount(aggregate_amount)
@@ -618,6 +622,13 @@ def decide_auto_approve(
     # past every max / CFO cap. Same `<= 0` rule as the `missing_amount`
     # warning in `invoice_warnings.refresh_warnings` (`decisions.md` §308).
     if amount_gate.amount <= 0:
+        return False
+
+    # A step that does not say who decides is nobody's to skip: the approval
+    # itself refuses it (`review._identity_gates`, decisions §885).
+    try:
+        refuse_unreadable_step(approval_cfg)
+    except UnreadableApprovalStep:
         return False
 
     # A confidence outside 0..1 is not evidence of anything — it is an adapter

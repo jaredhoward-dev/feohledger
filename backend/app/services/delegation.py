@@ -173,9 +173,12 @@ async def eligible_delegate_of(
     the same account set in another workspace is that workspace's business
     (decisions §727). An ENDED membership has no delegation (it is cleared
     when the membership ends), so the delegator is loaded as an active member.
-    The ACCOUNT's own ``is_active`` is not asked: an erased or switched-off
-    account whose membership stands keeps routing in-flight approvals to its
-    delegate while the window is open (``privacy_erasure``)."""
+    An erased person has none either, whether the erasure removed the
+    membership or left it under a tombstoned account: ``privacy_erasure`` ends
+    their out-of-office, and an approval still waiting on them is settled or
+    handed to the workspace's owner first (decisions §754, §868). The delegator's ACCOUNT-level
+    ``is_active`` is not asked: only the erasure switches it off, and it ends
+    the delegation in the same transaction."""
     # The delegator's roles are never read here (only their delegation), so
     # they are not loaded: this runs once per approver on the approval path.
     delegator = await load_member(control_db, user_id, organization_id, load_roles=False)

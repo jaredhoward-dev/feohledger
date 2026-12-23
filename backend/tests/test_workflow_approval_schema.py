@@ -415,7 +415,10 @@ async def test_two_approval_steps_under_different_names_approve_nothing(realdb, 
         # Not renamed for the editor, which could not then tell them apart.
         assert (await c.get(f"/api/workflows/{definition}")).json()["steps_config"] == steps
     invoice_id = await _invoice_on(realdb, definition, steps)
-    assert (await _approve(realdb, invoice_id)).status_code == 422
+    resp = await _approve(realdb, invoice_id)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "workflow_approval_invalid"
+    assert resp.json()["detail"]["params"] == {"step": aliased, "level": None, "field": "type"}
     await _not_approved(realdb, invoice_id)
 
 

@@ -77,6 +77,12 @@ EVENT_PARTNER_LINKED = "partner_linked"
 # with the date an answer is due (decisions §866). entity_type
 # "privacy_request", entity_id the deferred request.
 EVENT_ERASURE_DEFERRED = "erasure_deferred"
+# The email telling a person that the time to answer their own erasure request
+# was extended bounced or was reported as spam, so an admin has to tell them —
+# emitted by services.erasure_deferral_notices to this workspace's admins, in
+# the transaction that takes the "emailed" stamp back (decisions §887).
+# entity_type "privacy_request", entity_id the request.
+EVENT_ERASURE_EXTENSION_UNDELIVERED = "erasure_extension_undelivered"
 
 NOTIFICATION_EVENT_TYPES = (
     EVENT_INVOICE_ASSIGNED,
@@ -94,6 +100,7 @@ NOTIFICATION_EVENT_TYPES = (
     EVENT_PAYMENT_RUN_CFO_APPROVED,
     EVENT_PARTNER_LINKED,
     EVENT_ERASURE_DEFERRED,
+    EVENT_ERASURE_EXTENSION_UNDELIVERED,
 )
 
 

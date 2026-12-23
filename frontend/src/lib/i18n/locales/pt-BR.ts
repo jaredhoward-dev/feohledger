@@ -234,6 +234,8 @@ export const messages = {
 	'profile.notifications.event.partnerLinked':
 		"Um parceiro agora gerencia este espaço de trabalho",
 	'profile.notifications.event.erasureDeferred': 'A exclusão de uma pessoa aguarda registros em aberto',
+	'profile.notifications.event.erasureExtensionUndelivered':
+		'Um e-mail sobre a prorrogação do prazo não chegou a uma pessoa',
 	'profile.notifications.inAppFor': 'Notificações no aplicativo para “{event}”',
 	'profile.notifications.emailFor': 'Notificações por e-mail para “{event}”',
 
@@ -1579,6 +1581,8 @@ export const messages = {
 	'vendors.changeRequests.row.reject': 'Rejeitar',
 	'vendors.changeRequests.row.confirmReject': 'Confirmar rejeição',
 	'vendors.changeRequests.row.needsPermission': 'Requer permissão de aprovação',
+	'vendors.changeRequests.row.raisedFor': 'Solicitado para {name}, já mesclado',
+	'vendors.changeRequests.row.raisedForDeleted': 'Solicitado para um fornecedor já mesclado e excluído',
 	'vendors.changeRequests.empty.pending': 'Nada aguardando aprovação.',
 	'vendors.changeRequests.empty.filtered': 'Nenhuma solicitação de alteração com este status.',
 	'vendors.changeRequests.empty.errored': 'Não foi possível carregar a fila de solicitações.',
@@ -1588,6 +1592,9 @@ export const messages = {
 	'vendors.changeRequests.modal.aria': 'Revisão da solicitação de alteração do fornecedor',
 	'vendors.changeRequests.modal.verifyHint':
 		'Ligue para o fornecedor em um número que você já tinha cadastrado e confirme estes dados antes de aprovar — uma conta desviada é a fraude clássica de faturas.',
+	'vendors.changeRequests.modal.raisedFor': 'Esta solicitação foi feita para {original}, um duplicado que depois foi mesclado em {vendor}.',
+	'vendors.changeRequests.modal.raisedForDeleted': 'Esta solicitação foi feita para um duplicado que depois foi mesclado em {vendor} e excluído.',
+	'vendors.changeRequests.modal.raisedForEffect': 'Aprová-la substitui os dados cadastrados de {vendor}.',
 	'vendors.changeRequests.modal.proposed': 'Valor proposto',
 	'vendors.changeRequests.modal.revealFailed':
 		'Não foi possível carregar o valor proposto completo',

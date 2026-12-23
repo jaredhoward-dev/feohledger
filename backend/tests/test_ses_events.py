@@ -8,7 +8,9 @@ key is off; a permanent bounce or a complaint clears the stamp of exactly the
 extension that message told, with one audit row; a transient bounce, an older
 email, another message or another workspace clears nothing; a bounce that
 arrives before its message id is stored, or that we failed to apply, is asked
-for again; and no address reaches a log or the trail.
+for again; and no address reaches a log or the trail. The workspace's admins
+are notified once per cleared stamp (§887), and a notice that fails leaves the
+clearing and the answer as they were.
 """
 
 from __future__ import annotations
@@ -19,12 +21,14 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.api import email_events
 from app.config import Settings, settings
 from app.models.data_subject_request import DataSubjectRequest
-from app.services import email_delivery_events
+from app.models.notification import EVENT_ERASURE_EXTENSION_UNDELIVERED, Notification
+from app.models.user import User
+from app.services import email_delivery_events, erasure_deferral_notices, notification_dispatch
 from app.services.email_adapters.base import EmailMessage
 from app.services.email_adapters.ses_adapter import SesAdapter
 from app.services.email_delivery_events import (
@@ -33,6 +37,8 @@ from app.services.email_delivery_events import (
     parse_ses_event,
 )
 from app.services.erasure_deferral_notices import answer_due
+from app.services.notification_templates import long_date
+from tests.test_erasure_deferral_notices import _admins
 from tests.test_erasure_extension import (  # noqa: F401
     _ceiling,
     _extend,
@@ -45,7 +51,7 @@ from tests.test_erasure_extension_email import (  # noqa: F401
     _Outbox,
     outbox,
 )
-from tests.test_erasure_open_records import _audit, _deferrals
+from tests.test_erasure_open_records import _audit, _deferrals, _drop, _person
 
 KEY = "k" * 40
 URL = "/api/email-events/ses"
@@ -190,18 +196,18 @@ async def test_a_replayed_event_clears_and_audits_once(realdb, pat, session_redi
 async def test_what_does_not_mean_untold_changes_nothing(realdb, pat, session_redis, ses):
     row, message = await _extended(realdb, pat, ses)
     mid, tags = ses.ids[-1], message.event_tags
-    other_org = {**tags, "feoh_org": str(realdb.info("b").org_id)}
+    other_org = {**tags, "feohledger_org": str(realdb.info("b").org_id)}
     harmless = {
         "transient bounce": _event(mid, tags, bounce="Transient"),
         "undetermined bounce": _event(mid, tags, bounce="Undetermined"),
         "delivery": _event(mid, tags, kind="Delivery"),
         "delay": _event(mid, tags, kind="DeliveryDelay"),
         "another message": _event(f"0100-{uuid.uuid4()}-000000", tags),
-        "another request": _event(mid, {**tags, "feoh_request": str(uuid.uuid4())}),
+        "another request": _event(mid, {**tags, "feohledger_request": str(uuid.uuid4())}),
         "another workspace": _event(mid, other_org),
-        "no such workspace": _event(mid, {**tags, "feoh_org": str(uuid.uuid4())}),
-        "another extension": _event(mid, {**tags, "feoh_extended_at": "1"}),
-        "another kind of email": _event(mid, {**tags, "feoh_kind": "welcome"}),
+        "no such workspace": _event(mid, {**tags, "feohledger_org": str(uuid.uuid4())}),
+        "another extension": _event(mid, {**tags, "feohledger_extended_at": "1"}),
+        "another kind of email": _event(mid, {**tags, "feohledger_kind": "welcome"}),
         "no tags": _event(mid, {}),
         "no event id": _event(mid, tags, id=""),
         "not JSON": b"{",
@@ -245,6 +251,189 @@ async def test_a_further_extension_whose_email_fails_forgets_the_older_message(
     await _extend(realdb, row.id, _ceiling(row.created_at), reason="Still no answer yet.")
     (stored,) = await _deferrals(realdb, pat["user_id"])
     assert (stored.extension_emailed_at, stored.extension_email_message_id) == (None, None)
+
+
+# ---------------------------------------------------------------------------
+# The admins are told (§887)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def notices_on(monkeypatch):
+    monkeypatch.setattr(settings, "notifications_enabled", True)
+
+
+async def _undelivered_notices(realdb, request_id, key="a") -> list[Notification]:
+    async with realdb.sessionmaker(key)() as s:
+        rows = await s.execute(
+            select(Notification).where(
+                Notification.event_type == EVENT_ERASURE_EXTENSION_UNDELIVERED,
+                Notification.entity_id == request_id,
+            )
+        )
+        return list(rows.scalars().all())
+
+
+@pytest.mark.asyncio
+async def test_the_workspace_s_admins_are_told_once_per_cleared_stamp(
+    realdb, pat, session_redis, ses, notices_on, caplog
+):
+    import asyncio
+
+    caplog.set_level(logging.DEBUG)
+    row, message = await _extended(realdb, pat, ses)
+    first_mid = ses.ids[-1]
+    assert await _undelivered_notices(realdb, row.id) == []
+
+    # A bounce and a complaint at the same moment, then the bounce again.
+    bounce = _event(first_mid, message.event_tags, to=pat["email"])
+    complaint = _event(first_mid, message.event_tags, kind="Complaint", to=pat["email"])
+    both = await asyncio.gather(_post(realdb, bounce), _post(realdb, complaint))
+    assert [r.status_code for r in both] == [204, 204]
+    assert (await _post(realdb, bounce)).status_code == 204
+
+    sent = await _undelivered_notices(realdb, row.id)
+    admins = await _admins(realdb.info("a").org_id)
+    assert realdb.info("a").users["admin"] in admins
+    assert sorted(n.recipient_user_id for n in sent) == sorted(admins)
+    assert await _undelivered_notices(realdb, row.id, "b") == []
+    for n in sent:
+        assert (n.entity_type, n.organization_id) == ("privacy_request", realdb.info("a").org_id)
+        # Told by the day the page gives, and of the date in force.
+        assert f"by {long_date(answer_due(row.created_at), None)}." in n.body
+        assert long_date(row.extended_due, None) in n.body
+        text = f"{n.title} {n.body}"
+        assert pat["email"] not in text and "Pat" not in text
+        assert row.extension_reason not in text
+    assert pat["email"] not in "".join(
+        r.getMessage() for r in caplog.records if r.name.startswith("app.services.erasure")
+    )
+
+    # A further extension is another email: its bounce is another notice.
+    await _extend(realdb, row.id, _ceiling(row.created_at), reason="Still no answer yet.")
+    newer = _event(ses.ids[-1], ses.sent[-1].event_tags)
+    assert (await _post(realdb, newer)).status_code == 204
+    assert len(await _undelivered_notices(realdb, row.id)) == 2 * len(admins)
+
+
+@pytest.mark.asyncio
+async def test_an_admin_whose_own_request_it_was_is_not_told(
+    realdb, session_redis, ses, notices_on
+):
+    person = await _person(realdb, role="admin")
+    try:
+        row, message = await _extended(realdb, person, ses)
+        assert (await _post(realdb, _event(ses.ids[-1], message.event_tags))).status_code == 204
+        admins = await _admins(realdb.info("a").org_id)
+        assert person["user_id"] in admins
+        told = {n.recipient_user_id for n in await _undelivered_notices(realdb, row.id)}
+        assert told == admins - {person["user_id"]}
+    finally:
+        await _drop(realdb, person["user_id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("over", ["answered", "erased"])
+async def test_nobody_is_told_of_a_request_that_is_over(
+    realdb, pat, session_redis, ses, notices_on, over
+):
+    row, message = await _extended(realdb, pat, ses)
+    if over == "answered":
+        await _set_row(realdb, row.id, status="completed")
+    else:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(User).where(User.id == pat["user_id"]).values(erased_at=datetime.now(UTC))
+            )
+            await s.commit()
+
+    r = await _post(realdb, _event(ses.ids[-1], message.event_tags))
+
+    assert (r.status_code, r.content) == (204, b"")
+    async with realdb.sessionmaker("a")() as s:
+        assert (await s.get(DataSubjectRequest, row.id)).extension_emailed_at is None
+    assert await _undelivered_notices(realdb, row.id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_day_to_tell_them_by_that_has_passed_is_said_as_past(
+    realdb, pat, session_redis, ses, notices_on
+):
+    row, message = await _extended(realdb, pat, ses)
+    received = row.created_at - timedelta(days=40)
+    await _set_row(realdb, row.id, created_at=received)
+    assert (await _post(realdb, _event(ses.ids[-1], message.event_tags))).status_code == 204
+    sent = await _undelivered_notices(realdb, row.id)
+    assert sent
+    day = long_date(answer_due(received), None)
+    assert all(f"had to be told, with the reason, by {day}" in n.body for n in sent)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["lookup raises", "lookup hangs", "write refused"])
+async def test_a_notice_that_fails_leaves_the_clearing_and_the_answer(
+    realdb, pat, session_redis, ses, notices_on, monkeypatch, caplog, how
+):
+    import asyncio
+
+    row, message = await _extended(realdb, pat, ses)
+
+    async def _lookup(*_a, **_kw):
+        if how == "lookup hangs":
+            await asyncio.Event().wait()
+        raise ConnectionError(f"down for {pat['email']}")
+
+    async def _refused(db, **kw):
+        # The database refuses the row when the savepoint flushes it.
+        db.add(
+            Notification(
+                organization_id=kw["organization_id"],
+                recipient_user_id=None,
+                event_type=kw["event_type"],
+                entity_id=kw["entity_id"],
+                title="t",
+            )
+        )
+        return 1
+
+    if how == "write refused":
+        monkeypatch.setattr(notification_dispatch, "notify_event", _refused)
+    else:
+        monkeypatch.setattr(notification_dispatch, "resolve_role_user_ids", _lookup)
+    monkeypatch.setattr(erasure_deferral_notices, "UNDELIVERED_NOTICE_TIMEOUT_SECONDS", 0.5)
+
+    r = await _post(realdb, _event(ses.ids[-1], message.event_tags, to=pat["email"]))
+
+    assert (r.status_code, r.content) == (204, b"")
+    assert (await _shown(realdb, row.id))["extension_emailed_at"] is None
+    assert len(await _audit(realdb, UNDELIVERED, entity_id=row.id)) == 1
+    assert await _undelivered_notices(realdb, row.id) == []
+    assert "extension-undelivered notice failed" in caplog.text
+    assert pat["email"] not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_failure_after_the_notice_is_written_takes_it_back_too(
+    realdb, pat, session_redis, ses, notices_on, monkeypatch
+):
+    """The notices ride the clearing's transaction: a redelivery after a
+    failed commit leaves one each, not two."""
+    row, message = await _extended(realdb, pat, ses)
+    event = _event(ses.ids[-1], message.event_tags)
+    real = erasure_deferral_notices.notify_extension_undelivered
+
+    async def _then_fails(db, r):
+        assert await real(db, r) > 0
+        raise RuntimeError("the commit failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(erasure_deferral_notices, "notify_extension_undelivered", _then_fails)
+        assert (await _post(realdb, event)).status_code == 503
+    assert await _undelivered_notices(realdb, row.id) == []
+
+    assert (await _post(realdb, event)).status_code == 204
+    admins = await _admins(realdb.info("a").org_id)
+    assert len(await _undelivered_notices(realdb, row.id)) == len(admins)
 
 
 # ---------------------------------------------------------------------------
@@ -434,7 +623,7 @@ def test_the_tags_are_ones_ses_accepts_and_come_back_whole():
     for part in (*tags, *tags.values()):
         assert re.fullmatch(r"[A-Za-z0-9_-]{1,256}", part)
     event = parse_ses_event(json.dumps(_event("m1", tags)).encode())
-    assert str(event.organization_id) == tags["feoh_org"]
-    assert str(event.request_id) == tags["feoh_request"]
+    assert str(event.organization_id) == tags["feohledger_org"]
+    assert str(event.request_id) == tags["feohledger_request"]
     assert event.extended_at_us % 1_000_000 == 123457
     assert event.reason == email_delivery_events.REASON_BOUNCE

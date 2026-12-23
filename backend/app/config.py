@@ -217,6 +217,12 @@ class Settings(BaseSettings):
     # off, that workspace shows a request due that was already carried out.
     erasure_deferral_sweep_enabled: bool = True
     erasure_deferral_sweep_interval_seconds: int = Field(default=3600, ge=60)
+    # Expired signup verifications (`services/signup_verifications`, decisions
+    # §888): deletes a row a day after its link stopped working, with the
+    # address, name and IP it holds. ON by default: it touches only our own
+    # control plane, and off, those rows are kept for ever.
+    signup_verification_purge_enabled: bool = True
+    signup_verification_purge_interval_seconds: int = Field(default=3600, ge=60)
     # The DNS TXT lookup behind a domain-backed ownership claim (decisions
     # §709, `services/dns_resolver_adapters`): "mock" (default — no network,
     # answers from FEOH_DNS_MOCK_RECORDS_FILE, local-first) | "dnspython"

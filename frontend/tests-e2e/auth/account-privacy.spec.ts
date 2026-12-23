@@ -10,6 +10,11 @@ import { ACME_BASE, expect, test } from '../fixtures/helpers';
  * audit row per run, and a real erasure would delete the worker's seeded
  * admin. Their rules are pytest's (`test_privacy_two_workspaces.py`); this
  * pins what the page sends and what it does with each answer.
+ *
+ * The stubbed answers carry every field the route sends. `params` of the
+ * blocked refusal, the step-up refusal and the success body are pinned whole
+ * in `backend/tests/test_privacy_two_workspaces.py` and
+ * `test_erasure_open_records.py`: a field that changes there changes here.
  */
 
 async function stubMe(page: Page) {
@@ -112,7 +117,8 @@ test.describe('/profile — Your data', () => {
 							},
 							{ kind: 'workspace_owner', name: 'Globex', slug: 'globex' },
 							{ kind: 'last_admin', name: 'Initech', slug: 'initech' }
-						]
+						],
+						deferrals: []
 					})
 				);
 			}
@@ -148,7 +154,12 @@ test.describe('/profile — Your data', () => {
 							{ kind: 'open_invoices', count: 2, name: 'Acme Corp', slug: 'acme' },
 							{ kind: 'open_approvals', count: 1, name: 'Acme Corp', slug: 'acme' },
 							// A kind this build does not know is left out, not half-stated.
-							{ kind: 'open_something_else', count: 7, name: 'Acme Corp', slug: 'acme' }
+							{ kind: 'open_something_else', count: 7, name: 'Acme Corp', slug: 'acme' },
+							// Workspaces that ended the membership and whose records still
+							// name the person: a deferral answers for each blocker's
+							// workspace, and for no other.
+							{ kind: 'open_exceptions', count: 1, name: 'Globex', slug: 'globex' },
+							{ kind: 'open_payment_runs', count: 3, name: 'Initech', slug: 'initech' }
 						],
 						deferrals: [
 							{
@@ -167,7 +178,14 @@ test.describe('/profile — Your data', () => {
 								extended: true,
 								extension_reason: 'The carrier disputes this invoice.'
 							},
-							{ name: 'Initech', slug: 'initech', recorded: false, answer_due: null }
+							{
+								name: 'Initech',
+								slug: 'initech',
+								recorded: false,
+								answer_due: null,
+								extended: false,
+								extension_reason: null
+							}
 						]
 					})
 				);
@@ -181,7 +199,13 @@ test.describe('/profile — Your data', () => {
 			'Acme Corp: 2 unpaid invoices you entered, changed or approved.'
 		);
 		await expect(blocked).toContainText('Acme Corp: 1 invoice is waiting on you.');
-		await expect(blocked.getByRole('list').first().getByRole('listitem')).toHaveCount(2);
+		await expect(blocked).toContainText(
+			'Globex: 1 open payment hold raised by something you did.'
+		);
+		await expect(blocked).toContainText(
+			"Initech: 3 payment runs you created aren't finished."
+		);
+		await expect(blocked.getByRole('list').first().getByRole('listitem')).toHaveCount(4);
 		// When each workspace's answer is due, only as the server dated it (§867).
 		const answers = card.getByTestId('account-erase-deferrals').getByRole('listitem');
 		await expect(answers).toHaveCount(3);
@@ -249,7 +273,8 @@ test.describe('/profile — Your data', () => {
 								is_owner: false,
 								sign_in_url: `${ACME_BASE}/login`
 							}
-						]
+						],
+						deferrals: []
 					})
 				)
 		);
@@ -285,7 +310,7 @@ test.describe('/profile — Your data', () => {
 			(route) => {
 				const body = route.request().postDataJSON() as { step_up?: unknown };
 				return body.step_up
-					? json(route, 409, refusal('account_erasure_blocked', { blockers: [] }))
+					? json(route, 409, refusal('account_erasure_blocked', { blockers: [], deferrals: [] }))
 					: json(route, 403, refusal('account_step_up_required', {}, { needs: ['password'] }));
 			}
 		);
@@ -317,7 +342,14 @@ test.describe('/profile — Your data', () => {
 						refusal('account_step_up_required', {}, { needs: ['password'] })
 					);
 				}
-				return json(route, 200, { status: 'completed', sessions_revoked: 1 });
+				return json(route, 200, {
+					status: 'completed',
+					completed_at: '2026-12-12T09:30:00+00:00',
+					passkeys_deleted: 0,
+					sessions_revoked: 1,
+					documents_failed: 0,
+					orphaned_objects_failed: 0
+				});
 			}
 		);
 		const card = await openCard(page);

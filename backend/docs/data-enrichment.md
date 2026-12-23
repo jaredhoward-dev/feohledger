@@ -496,7 +496,10 @@ What the merge does, in one tenant transaction (`app/services/vendor_merge.py`):
 - **Audited** — a PII-free `vendor.merged` audit row on the canonical vendor
   (canonical id + duplicate ids + per-table reassigned counts + `erp_links`, one
   `{realm, erp_vendor_id, from_vendor_id, placed}` per link a duplicate gave
-  up, `placed` = `row` / `kept` / `released`; no `tax_id` / bank / address).
+  up, `placed` = `row` / `kept` / `released`; and `pending_change_requests`,
+  one entry per pending vendor change request moved, with the vendor it was
+  raised for, [vendor-management.md](vendor-management.md), decisions §889; no
+  `tax_id` / bank / address).
 - **Records the merge on the duplicate** — `merged_into_vendor_id`, `merged_by_user_id`
   and `merged_at`, set the first time a duplicate is retired (a re-run never
   re-attributes it). A void reads them to name every steward whose merge moved a

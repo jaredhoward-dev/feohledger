@@ -233,6 +233,8 @@ export const messages = {
 	'profile.notifications.event.partnerLinked':
 		"Un partenaire gère désormais cet espace de travail",
 	'profile.notifications.event.erasureDeferred': "L'effacement d'une personne attend des dossiers ouverts",
+	'profile.notifications.event.erasureExtensionUndelivered':
+		'Un e-mail de prolongation n’est pas parvenu à une personne',
 	'profile.notifications.inAppFor': 'Notifications dans l’application pour « {event} »',
 	'profile.notifications.emailFor': 'Notifications par e-mail pour « {event} »',
 
@@ -1578,6 +1580,8 @@ export const messages = {
 	'vendors.changeRequests.row.reject': 'Refuser',
 	'vendors.changeRequests.row.confirmReject': 'Confirmer le refus',
 	'vendors.changeRequests.row.needsPermission': 'Autorisation de validation requise',
+	'vendors.changeRequests.row.raisedFor': 'Demandé pour {name}, fusionné depuis',
+	'vendors.changeRequests.row.raisedForDeleted': 'Demandé pour un fournisseur fusionné puis supprimé',
 	'vendors.changeRequests.empty.pending': 'Rien n’attend de validation.',
 	'vendors.changeRequests.empty.filtered': 'Aucune demande de modification avec ce statut.',
 	'vendors.changeRequests.empty.errored': 'Impossible de charger la file des demandes de modification.',
@@ -1587,6 +1591,9 @@ export const messages = {
 	'vendors.changeRequests.modal.aria': 'Examen de la demande de modification fournisseur',
 	'vendors.changeRequests.modal.verifyHint':
 		'Appelez le fournisseur sur un numéro déjà enregistré et confirmez ces informations avant de valider : un compte détourné est la fraude à la facture classique.',
+	'vendors.changeRequests.modal.raisedFor': 'Cette demande concernait {original}, un doublon fusionné depuis dans {vendor}.',
+	'vendors.changeRequests.modal.raisedForDeleted': 'Cette demande concernait un doublon fusionné depuis dans {vendor}, puis supprimé.',
+	'vendors.changeRequests.modal.raisedForEffect': 'La valider remplace les informations enregistrées pour {vendor}.',
 	'vendors.changeRequests.modal.proposed': 'Valeur proposée',
 	'vendors.changeRequests.modal.revealFailed':
 		'Impossible de charger la valeur proposée complète',

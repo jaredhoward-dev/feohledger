@@ -232,6 +232,8 @@ export const messages = {
 	'profile.notifications.event.partnerLinked':
 		"Un socio gestiona ahora este espacio de trabajo",
 	'profile.notifications.event.erasureDeferred': 'La supresión de una persona espera registros abiertos',
+	'profile.notifications.event.erasureExtensionUndelivered':
+		'Un correo sobre una ampliación del plazo no llegó a una persona',
 	'profile.notifications.inAppFor': 'Notificaciones en la aplicación para «{event}»',
 	'profile.notifications.emailFor': 'Notificaciones por correo electrónico para «{event}»',
 
@@ -1577,6 +1579,8 @@ export const messages = {
 	'vendors.changeRequests.row.reject': 'Rechazar',
 	'vendors.changeRequests.row.confirmReject': 'Confirmar rechazo',
 	'vendors.changeRequests.row.needsPermission': 'Requiere permiso de aprobación',
+	'vendors.changeRequests.row.raisedFor': 'Solicitado para {name}, ya combinado',
+	'vendors.changeRequests.row.raisedForDeleted': 'Solicitado para un proveedor ya combinado y eliminado',
 	'vendors.changeRequests.empty.pending': 'No hay nada esperando aprobación.',
 	'vendors.changeRequests.empty.filtered': 'No hay solicitudes de cambio con este estado.',
 	'vendors.changeRequests.empty.errored': 'No se pudo cargar la cola de solicitudes de cambio.',
@@ -1586,6 +1590,9 @@ export const messages = {
 	'vendors.changeRequests.modal.aria': 'Revisión de la solicitud de cambio del proveedor',
 	'vendors.changeRequests.modal.verifyHint':
 		'Llama al proveedor a un número que ya tuvieras registrado y confirma estos datos antes de aprobar: una cuenta desviada es el fraude de facturas clásico.',
+	'vendors.changeRequests.modal.raisedFor': 'Esta solicitud se hizo para {original}, un duplicado que después se combinó en {vendor}.',
+	'vendors.changeRequests.modal.raisedForDeleted': 'Esta solicitud se hizo para un duplicado que después se combinó en {vendor} y se eliminó.',
+	'vendors.changeRequests.modal.raisedForEffect': 'Al aprobarla se reemplazan los datos registrados de {vendor}.',
 	'vendors.changeRequests.modal.proposed': 'Valor propuesto',
 	'vendors.changeRequests.modal.revealFailed': 'No se pudo cargar el valor propuesto completo',
 	'vendors.changeRequests.modal.reviewNote': 'Nota interna (opcional, nunca visible para el proveedor)',

@@ -24,6 +24,7 @@ import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import Enum
 
 from app.config import settings
 from app.redis import (
@@ -50,6 +51,19 @@ logger = logging.getLogger(__name__)
 # as "bounded" — a malformed forwarded-for must not be able to grow a session
 # record without limit.
 _MAX_STORED_LEN = 64
+
+
+class SessionScope(Enum):
+    """What a session acts in when it is not an employee's workspace session."""
+
+    SUPPLIER_PORTAL = "supplier_portal"
+
+
+#: `register_session`'s explicit opt-out from naming a workspace, for the
+#: supplier portal alone: a supplier login lives in one tenant's own database
+#: and its sessions are kept under its own id, so there is no second workspace
+#: to tell apart (``docs/decisions.md`` §890).
+SUPPLIER_PORTAL = SessionScope.SUPPLIER_PORTAL
 
 
 def _access_token_ttl_seconds() -> int:
@@ -352,13 +366,14 @@ def _encode_meta(
     expires_at: int,
     session_expires_at: int,
     ua_digest: str,
-    organization_id: uuid.UUID | None = None,
+    organization_id: uuid.UUID | SessionScope,
     device_record: dict[str, str] | None = None,
 ) -> str:
     payload = {k: v for k, v in (("ip", ip), ("device", device), ("method", method)) if v}
-    # The workspace the session acts in (#614 Phase 2); absent on a session
-    # recorded before it was, which every workspace's revocation then ends.
-    if organization_id is not None:
+    # The workspace the session acts in (#614 Phase 2). Only a supplier's
+    # session has none; an employee's without one is ended wherever it is met
+    # (`_end_sessions_with_no_workspace`).
+    if organization_id is not SUPPLIER_PORTAL:
         payload["org"] = str(organization_id)
     # The token lifetime IN FORCE AT SIGN-IN, recorded per session. Deriving a
     # session's expiry from the *current* setting instead would mean that
@@ -471,7 +486,7 @@ async def register_session(
     ip: str | None = None,
     user_agent: str | None = None,
     method: str | None = None,
-    organization_id: uuid.UUID | None = None,
+    organization_id: uuid.UUID | SessionScope,
     membership_id: uuid.UUID | None = None,
     device_secret: str | None = None,
     device_session_expires_at: int | None = None,
@@ -484,9 +499,10 @@ async def register_session(
     sessions (`revoke_membership_sessions`). The cap counts per MEMBERSHIP
     (``docs/decisions.md`` §721): only sessions recorded for the same
     workspace as this one compete for its slots, so signing in to one
-    workspace never evicts a session in another. A session recorded with no
-    workspace (the supplier portal's, or an employee's from before the
-    workspace was stored) competes only with other such sessions.
+    workspace never evicts a session in another. It is required, and anything
+    but a workspace id or `SUPPLIER_PORTAL` is a `TypeError`, so no caller can
+    record an employee session that names no workspace (decisions §890). With
+    `SUPPLIER_PORTAL` the cap counts all of that supplier login's sessions.
 
     Evicted JTIs are added to the blocklist so the evicted sessions stop
     authenticating on the next request. Returns the evicted JTIs (empty
@@ -509,8 +525,14 @@ async def register_session(
     # Drop the records of sessions that ended on their own. The account's
     # keys live as long as its longest session, a device session's weeks, so
     # without this an expired web session's IP and device label would stay
-    # stored that long too.
-    await list_sessions(user_id)
+    # stored that long too. For an employee this also ends any session that
+    # recorded no workspace.
+    if organization_id is SUPPLIER_PORTAL:
+        await list_sessions(user_id)
+    elif isinstance(organization_id, uuid.UUID):
+        await list_sessions(user_id, organization_id)
+    else:
+        raise TypeError("register_session needs the session's workspace id, or SUPPLIER_PORTAL")
     ttl = _access_token_ttl_seconds()
     now = int(time.time())
     is_device = device_secret is not None
@@ -567,23 +589,22 @@ async def register_session(
 
 
 async def _evict_over_cap(
-    user_id: uuid.UUID, new_jti: str, organization_id: uuid.UUID | None
+    user_id: uuid.UUID, new_jti: str, organization_id: uuid.UUID | SessionScope
 ) -> list[str]:
     """Forget the oldest sessions past `FEOH_MAX_CONCURRENT_SESSIONS` among
-    those recorded for the SAME workspace as ``new_jti`` (exactly the same
-    tag, so an untagged session never takes a workspace's slot nor loses its
-    own to one). The session just registered is never the one evicted. The
-    caller blocklists what this returns."""
+    those recorded for the SAME workspace as ``new_jti``, or, for a supplier's
+    session, among all of that login's. The session just registered is never
+    the one evicted. The caller blocklists what this returns."""
     cap = settings.max_concurrent_sessions
     if not cap or cap <= 0:
         return []
-    wanted = str(organization_id) if organization_id is not None else None
+    workspace = None if organization_id is SUPPLIER_PORTAL else organization_id
     meta = await get_session_meta(user_id)
     # Oldest first, as the store returns them.
     peers = [
         tracked_jti
         for tracked_jti, _ in await get_active_sessions_with_scores(user_id)
-        if tracked_jti != new_jti and _decode_meta(meta.get(tracked_jti)).get("org") == wanted
+        if tracked_jti != new_jti and _in_workspace(_decode_meta(meta.get(tracked_jti)), workspace)
     ]
     overflow = len(peers) + 1 - cap
     if overflow <= 0:
@@ -594,22 +615,39 @@ async def _evict_over_cap(
 
 
 def _in_workspace(detail: dict[str, str], organization_id: uuid.UUID | None) -> bool:
-    """Whether a session record belongs to ``organization_id``'s view of the
-    account. ``None`` asks for the whole account. A record with no workspace
-    stored (signed in before it was recorded) cannot be told apart, so every
-    workspace sees and may end it, the rule `revoke_membership_sessions`
-    already applies: a live session nobody can see or revoke is the failure
-    the session list exists to prevent.
+    """Whether a session record acts in ``organization_id``. ``None`` asks for
+    the whole account."""
+    return organization_id is None or detail.get("org") == str(organization_id)
 
-    Every sign-in has stored its workspace since sessions became per
-    membership, and a session lives at most `absolute_session_seconds`, so
-    such a record cannot outlive that release by more than one absolute
-    limit. This branch is for that window only; its removal is tracked in
-    `docs/followups.md`."""
-    if organization_id is None:
-        return True
-    org = detail.get("org")
-    return org is None or org == str(organization_id)
+
+async def _end_sessions_with_no_workspace(user_id: uuid.UUID) -> None:
+    """End every session of this EMPLOYEE account whose record names no
+    workspace, or that has no readable record at all.
+
+    `register_session` cannot write one, so this finds nothing unless a record
+    was damaged or came from a release before the workspace was stored. Such a
+    session belongs to no workspace's list and no workspace could end it, so
+    it is ended the first time any workspace-scoped read or revocation, or
+    the account's next sign-in, meets it: the person signs in again, and no
+    live session stays out of sight (``docs/decisions.md`` §890).
+
+    Never call it for a supplier's sessions, which name none by design.
+    """
+    # The set first, then the records: `track_session` writes them in the
+    # opposite order, so a sign-in in progress is never mistaken for one.
+    tracked = await get_active_sessions_with_scores(user_id)
+    if not tracked:
+        return
+    meta = await get_session_meta(user_id)
+    unplaced = [jti for jti, _ in tracked if not _decode_meta(meta.get(jti)).get("org")]
+    if not unplaced:
+        return
+    ttl = await blocklist_ttl_for(user_id)
+    ended = 0
+    for jti in unplaced:
+        ended += await revoke_session(user_id, jti, ttl)
+    if ended:
+        logger.warning("Ended %d session(s) with no workspace for user %s", ended, user_id)
 
 
 async def session_method(user_id: uuid.UUID, jti: str | None) -> str | None:
@@ -936,7 +974,8 @@ async def list_sessions(
     With ``organization_id``, only the sessions that act in that workspace
     (`_in_workspace`): what a session of one membership may see of the account
     (``docs/decisions.md`` §721). Expired entries are pruned whichever
-    workspace they were recorded for.
+    workspace they were recorded for, and a session that names no workspace is
+    ended rather than left out of sight (`_end_sessions_with_no_workspace`).
 
     Entries whose access token has already expired on its own are pruned in
     passing rather than listed. They accumulate because the tracking set's TTL
@@ -949,6 +988,8 @@ async def list_sessions(
     `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` nor renewing can prune a session whose
     token is still authenticating (see `_encode_meta`).
     """
+    if organization_id is not None:
+        await _end_sessions_with_no_workspace(user_id)
     default_ttl = _access_token_ttl_seconds()
     now = datetime.now(UTC)
     tracked = await get_active_sessions_with_scores(user_id)
@@ -1032,6 +1073,7 @@ async def revoke_one_session(
     or, with ``organization_id``, when it acts in another workspace: the same
     answer, so a handle from one workspace says nothing in another."""
     if organization_id is not None:
+        await _end_sessions_with_no_workspace(user_id)
         raw = (await get_session_meta(user_id)).get(jti)
         if not _in_workspace(_decode_meta(raw), organization_id):
             return False
@@ -1061,6 +1103,7 @@ async def revoke_other_sessions(
     """
     ttl = await blocklist_ttl_for(user_id)
     if organization_id is not None:
+        await _end_sessions_with_no_workspace(user_id)
         revoked = []
         for jti, raw in (await get_session_meta(user_id)).items():
             if jti == keep_jti or not _in_workspace(_decode_meta(raw), organization_id):
@@ -1133,19 +1176,18 @@ async def revoke_membership_sessions(user_id: uuid.UUID, organization_id: uuid.U
     Called when a workspace ends or changes a membership (deactivation, a role
     change): that workspace's sessions must stop carrying the old grant, and
     the same person's sessions in their other workspaces are not this
-    workspace's to end (#614 Security item 6). A session recorded before the
-    workspace was stored on it cannot be told apart, so it is revoked too: the
-    fail-safe direction. The membership check on every request
+    workspace's to end (#614 Security item 6). A session that names no
+    workspace is ended too, but not returned: it was not this workspace's
+    (`_end_sessions_with_no_workspace`). The membership check on every request
     (`deps.resolve_session_membership`) already refuses a deactivated
     membership's tokens; this is what also clears them from the list and
     blocklists them for a role change, where the membership stays active.
     """
+    await _end_sessions_with_no_workspace(user_id)
     ttl = await blocklist_ttl_for(user_id)
-    wanted = str(organization_id)
     revoked: list[str] = []
     for jti, raw in (await get_session_meta(user_id)).items():
-        org = _decode_meta(raw).get("org")
-        if org is not None and org != wanted:
+        if not _in_workspace(_decode_meta(raw), organization_id):
             continue
         if await revoke_session(user_id, jti, ttl):
             revoked.append(jti)

@@ -262,6 +262,8 @@ export const en = {
 	'profile.notifications.event.partnerLinked':
 		"A partner now manages this workspace",
 	'profile.notifications.event.erasureDeferred': "A person's erasure is waiting on open records",
+	'profile.notifications.event.erasureExtensionUndelivered':
+		'An extension email did not reach a person',
 	'profile.notifications.inAppFor': 'In-app notifications for {event}',
 	'profile.notifications.emailFor': 'Email notifications for {event}',
 
@@ -1699,6 +1701,8 @@ export const en = {
 	'vendors.changeRequests.row.reject': 'Reject',
 	'vendors.changeRequests.row.confirmReject': 'Confirm reject',
 	'vendors.changeRequests.row.needsPermission': 'Needs approval permission',
+	'vendors.changeRequests.row.raisedFor': 'Raised for {name}, since merged',
+	'vendors.changeRequests.row.raisedForDeleted': 'Raised for a vendor since merged and deleted',
 	'vendors.changeRequests.empty.pending': 'Nothing is waiting for approval.',
 	'vendors.changeRequests.empty.filtered': 'No change requests with this status.',
 	'vendors.changeRequests.empty.errored': 'Could not load the change-request queue.',
@@ -1708,6 +1712,9 @@ export const en = {
 	'vendors.changeRequests.modal.aria': 'Vendor change request review',
 	'vendors.changeRequests.modal.verifyHint':
 		'Call the supplier on a number you already held on file and confirm these details before approving — a redirected account is the classic invoice-fraud payload.',
+	'vendors.changeRequests.modal.raisedFor': 'This request was raised for {original}, a duplicate that has since been merged into {vendor}.',
+	'vendors.changeRequests.modal.raisedForDeleted': 'This request was raised for a duplicate that has since been merged into {vendor} and deleted.',
+	'vendors.changeRequests.modal.raisedForEffect': 'Approving it replaces the details held for {vendor}.',
 	'vendors.changeRequests.modal.proposed': 'Proposed value',
 	'vendors.changeRequests.modal.revealFailed': 'Could not load the full proposed value',
 	'vendors.changeRequests.modal.reviewNote': 'Internal note (optional, never shown to the supplier)',

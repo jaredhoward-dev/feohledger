@@ -10,9 +10,13 @@ e2e suite. These pin the pure-Python edges.
 
 from __future__ import annotations
 
+import copy
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
 
 
 def _instance(state_data=None):
@@ -207,8 +211,8 @@ def test_parallel_mode_all_requires_every_listed_approver():
     assert advance_approval_chain(inst, c) is True
 
 
-def test_parallel_mode_all_ignores_duplicate_approvals():
-    """Approving twice from the same user does not double-count."""
+def test_a_level_refuses_a_second_signature_by_the_same_person():
+    """A level counts each person once, and records nothing the second time."""
     from app.services.approval_chain import advance_approval_chain, init_chain_state
 
     a, b = uuid.uuid4(), uuid.uuid4()
@@ -224,8 +228,12 @@ def test_parallel_mode_all_ignores_duplicate_approvals():
         ],
     )
     advance_approval_chain(inst, a)
-    advance_approval_chain(inst, a)  # duplicate
+    signed = copy.deepcopy(inst.state_data)
+    with pytest.raises(HTTPException) as caught:
+        advance_approval_chain(inst, a)
+    assert caught.value.detail["code"] == "approval_level_reuse"
     # Still missing b, so the level isn't satisfied.
+    assert inst.state_data == signed
     assert inst.state_data["approval_levels"]["current_level"] == 0
 
 

@@ -35,7 +35,7 @@ Pure module: stdlib only, no ORM, no IO. Import it from anywhere.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 # The canonical linear pipeline. ORDER IS LOAD-BEARING (see module docstring).
 CANONICAL_STEP_TYPES: tuple[str, ...] = ("extraction", "approval", "erp_export", "done")
@@ -146,6 +146,8 @@ def canonical_step_index(step_type: str | None) -> int:
 #: The cap of an approval step nobody can say the meaning of. It is no number,
 #: so the maximum-amount gate refuses every approval, by hand or automatic.
 UNDECIDED = "undecided: this workflow has two approval steps under different type names"
+#: The same for a step whose ``config`` is there but is no object.
+NO_CONFIG = "undecided: this workflow's approval step has a config that is not an object"
 
 
 def spellings_of(step_type: str) -> tuple[str, ...]:
@@ -175,13 +177,25 @@ def mixes_names(steps: list[dict]) -> bool:
 def step_config(steps_config: object, step_type: str) -> dict:
     """The config of the first step of a kind; ``{}`` when there is none. Of
     steps that mix names, none: an approval step then refuses every approval
-    (:data:`UNDECIDED`), and the others do nothing on their own."""
+    (:data:`UNDECIDED`), and the others do nothing on their own. The same for a
+    config that is there but is no object (:data:`NO_CONFIG`), null included;
+    a missing one is empty."""
     steps = steps_of(steps_config, step_type)
+    approval = resolve_step_type(step_type) == "approval"
     if mixes_names(steps):
-        kind = resolve_step_type(step_type)
-        return {"max_invoice_amount": UNDECIDED} if kind == "approval" else {}
-    config = steps[0].get("config") if steps else None
-    return {} if config is None else config
+        return {"max_invoice_amount": UNDECIDED} if approval else {}
+    config = steps[0].get("config", {}) if steps else {}
+    if not isinstance(config, dict):
+        return {"max_invoice_amount": NO_CONFIG} if approval else {}
+    return config
+
+
+def unreadable_field(config: Mapping) -> str | None:
+    """The key to name when :func:`step_config` could not read the approval
+    step at all: ``type`` for two under different names, ``config`` for one
+    that is no object. ``None`` for a config it could."""
+    cap = config.get("max_invoice_amount")
+    return {UNDECIDED: "type", NO_CONFIG: "config"}.get(cap) if isinstance(cap, str) else None
 
 
 def step_enabled(steps_config: object, step_type: str) -> bool:

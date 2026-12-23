@@ -845,6 +845,7 @@ const BUILDERS: Record<string, Builder> = {
 	vendor_change_self_provisioned: fixed('refusal.vendorChangeSelfProvisioned'),
 	// …and its apply step: an email request staged against an address since changed (decisions §639)
 	vendor_change_email_changed: fixed('refusal.vendorChangeEmailChanged'),
+	vendor_change_vendor_merged: fixed('refusal.vendorChangeVendorMerged'),
 	// `services/sanctions_adjudication.py` — the screening queue's verdicts (decisions §477)
 	sanctions_adjudication_not_flagged: fixed('refusal.sanctionsAdjudicationNotFlagged'),
 	sanctions_adjudication_already_cleared: fixed('refusal.sanctionsAdjudicationAlreadyCleared'),
@@ -1371,6 +1372,9 @@ const BUILDERS: Record<string, Builder> = {
 	erasure_last_admin: fixed('refusal.erasureLastAdmin'),
 	erasure_override_blocked: fixed('refusal.erasureOverrideBlocked'),
 	erasure_override_not_deferred: fixed('refusal.erasureOverrideNotDeferred'),
+	// `api/scheduled_reports.py` — switching on a report an erasure left with
+	// nobody to send to (decisions §888).
+	scheduled_report_no_recipients: fixed('refusal.scheduledReportNoRecipients'),
 	// `api/privacy.py` — an extension of the time to answer a deferred erasure
 	// (decisions §867).
 	erasure_extension_not_deferred: fixed('refusal.erasureExtensionNotDeferred'),

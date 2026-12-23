@@ -215,6 +215,7 @@ async def nobody_left_to_approve(
         escalation_ineligible,
         inspection_recorders,
         receipt_recorders,
+        refuse_unreadable_step,
         segregation_conflicts,
         specific_approver_ids,
         started_level,
@@ -224,6 +225,7 @@ async def nobody_left_to_approve(
     levels: list[dict] = []
     applicable: list[dict] = []
     try:
+        refuse_unreadable_step(approval_config)
         if strategy == "specific":
             named = set(specific_approver_ids(approval_config))
         elif strategy == "chain":

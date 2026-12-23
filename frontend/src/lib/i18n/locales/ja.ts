@@ -234,6 +234,8 @@ export const messages = {
 	'profile.notifications.event.partnerLinked':
 		"パートナーがこのワークスペースを管理するようになりました",
 	'profile.notifications.event.erasureDeferred': 'ある人物の消去が未完了のレコードを待っています',
+	'profile.notifications.event.erasureExtensionUndelivered':
+		'期限延長のメールがご本人に届きませんでした',
 	'profile.notifications.inAppFor': '「{event}」のアプリ内通知',
 	'profile.notifications.emailFor': '「{event}」のメール通知',
 
@@ -1564,6 +1566,8 @@ export const messages = {
 	'vendors.changeRequests.row.reject': '却下',
 	'vendors.changeRequests.row.confirmReject': '却下を確定',
 	'vendors.changeRequests.row.needsPermission': '承認権限が必要です',
+	'vendors.changeRequests.row.raisedFor': '{name} に対する申請（統合済み）',
+	'vendors.changeRequests.row.raisedForDeleted': '統合後に削除された取引先に対する申請',
 	'vendors.changeRequests.empty.pending': '承認待ちの変更はありません。',
 	'vendors.changeRequests.empty.filtered': 'このステータスの変更申請はありません。',
 	'vendors.changeRequests.empty.errored': '変更申請のキューを読み込めませんでした。',
@@ -1572,6 +1576,9 @@ export const messages = {
 	'vendors.changeRequests.modal.aria': '取引先の変更申請の確認',
 	'vendors.changeRequests.modal.verifyHint':
 		'承認する前に、既に登録済みの電話番号で取引先に連絡し、この内容を確認してください。口座の付け替えは典型的な請求書詐欺の手口です。',
+	'vendors.changeRequests.modal.raisedFor': 'この申請は、その後 {vendor} に統合された重複取引先 {original} に対して行われたものです。',
+	'vendors.changeRequests.modal.raisedForDeleted': 'この申請は、その後 {vendor} に統合されて削除された重複取引先に対して行われたものです。',
+	'vendors.changeRequests.modal.raisedForEffect': '承認すると、{vendor} に登録されている情報が置き換えられます。',
 	'vendors.changeRequests.modal.proposed': '申請された値',
 	'vendors.changeRequests.modal.revealFailed': '申請された値の全体を読み込めませんでした',
 	'vendors.changeRequests.modal.reviewNote': '社内メモ（任意・サプライヤーには表示されません）',

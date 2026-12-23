@@ -464,7 +464,7 @@ replicas.
 the payable's implicated actors (`uploaded_by_id` ∪ `segregation_actor_ids`)
 and whoever recorded a goods receipt it is billed against (unless the approval
 step sets `require_segregation: false`), and
-`advance_approval_chain` refuses anyone who already approved a different level.
+`advance_approval_chain` refuses anyone who already signed any level of the chain.
 `apply_escalation` filters both out of the targets (`ineligible=` from
 `approval_chain.escalation_ineligible`, plus the chain's own earlier approvals).
 Adding them gained nothing in `any` mode — it only notified them to approve
@@ -530,6 +530,9 @@ the rule; who can still fill a level is `_ways_to_clear`, which
 - a delegate's signature uses up their own authority and the delegator's. A
   stand-in for several people signs for one whom no later level needs, if there
   is one;
+- what the current level still needs after the signature is counted with the
+  later levels, so a delegate's signature does not leave one person as the only
+  approver for two of them;
 - a level that could not clear anyway, or that names nobody, refuses no one;
 - when the CFO gate (`require_cfo_above`) applies to the invoice, a later seat
   counts only if its holder has the `cfo` role, or their active delegate has: the
@@ -542,7 +545,7 @@ The same rule keeps such a person out of the escalation targets a level takes on
 and out of the seats the conflict report counts. On an `all` level every target
 taken on must then sign, so the targets are judged together, in the configured
 order: a later level that can spare either of two people, but not both, keeps the
-second. The review verdict, the
+second, and the next sweep does not swap them. The review verdict, the
 "awaiting my decision" queue and the review notification run the approval's own
 gates, so they agree. When the only person who could sign this level is needed
 later, no order of signatures can complete the chain: the refusal says so before
@@ -555,16 +558,22 @@ enough. Who is still active is checked only under the CFO gate.
 (decisions §885). Saving, importing and restoring check the step (above), but an
 invoice can carry one frozen earlier. The approval, its verdict, bulk approve and
 an edit that restarts a signed chain answer 409 `workflow_approval_invalid` with
-the same `step` / `level` / `field`, whoever asks, when: a `specific` step's
+the same `step` / `level` / `field`, whoever asks, when: `approver_strategy` is
+none of the four, `config` is not an object, or two steps under different type
+names are both the approval step (a missing `config` or strategy keeps its
+default); a `specific` step's
 `approver_ids` is not a list (`[]` or a missing key still opens the step to every
 approver, and the older single `approver_id` still names one person, also beside
-an empty value such as `null`); the chain, one of its levels or its
-`routing_rules` has the wrong shape, or a band's bound is not a number; or a
+an empty value such as `null`); a `chain` step's
+`approval_chain` is not a list (an empty or missing one is a chain with no
+levels), one of its levels or its `routing_rules` has the wrong shape, or a
+band's bound is not a finite number; or a
 level still to clear has `approver_ids` that is not a list or, except on an `all`
 level, a `required_approvals` that is not a number. Only what the approval cannot
 read refuses: the editor's stricter check does not reach back to invoices that
 work. Reject stays open, and the lists and queues leave such an invoice out of
-"awaiting my decision" instead of failing.
+"awaiting my decision" instead of failing. Nothing approves such a step by itself
+either (`decide_auto_approve`).
 
 **Level 0 escalates before anyone approves.** Chain state is still created
 lazily by the first approval, so a chain whose first approver never acts has no
@@ -637,7 +646,7 @@ Users can designate a delegate who receives their approval assignments while the
 - `memberships.delegate_until` — datetime after which delegation expires.
 - Ending either membership ends the delegation: the delegator's goes with their membership, and one naming a member who is removed or deactivated is cleared and audited (`auth.delegation.cleared`, reason `delegate_membership_ended`).
 - `assign_reviewer()` checks delegation and reassigns to the delegate when active — on every assignment path (manual `POST /api/invoices/{id}/assign` and smart routing's apply both pass `control_db`). It follows the delegation only when the delegate passes `services/delegation.is_eligible_delegate` today (active, same org, holds `invoice.approve`) and `review.delegate_refusal` finds no approval gate that would refuse them on this invoice (segregation, money gates, named approvers); otherwise the original reviewer keeps it and the audit row has no `delegated_from` (decisions §511).
-- Chain levels, `all` and `any` alike: the active delegate's approval fills the delegator's seat (decisions §858). `approval_chain.delegated_seat` picks the seat at the moment of approval and `advance_approval_chain` records it as `{"user_id": <delegate>, "on_behalf_of": <delegator>}`; the `invoice.approval_step` / `invoice.approved` audit row carries `on_behalf_of` too. A level counts **seats filled**, not signers (`approval_chain.filled_seats`: the delegator a delegate signed for, else the signer): `all` needs every named seat filled, `any` needs `required` of them, so a person and their delegate are one signature between them. `filled_seats` is also what escalation keeps and what the awaited seats leave out; `approval_chain.signed_seats` (signers plus the delegators they signed for) is the cross-level rule's reading, so a delegator whose seat was filled on one level cannot sign another, nor can a delegate who signed there. Because a delegate fills only a seat its holder could fill, delegation never changes the segregation-conflict report, and that report looks up no delegation. One person, one signature per level: a delegate who holds their own seat on the level fills only that one; a delegate who already signed the level fills nothing more (standing in for two people fills one seat); a delegator who is refused on the invoice (implicated, a receipt or inspection recorder — `escalation_ineligible`) or whose authority signed another level has no seat to fill. A stand-in left with no seat is refused (403 `approval_not_named_approver`), not recorded as a signature that fills nothing. An unrestricted level (empty `approver_ids`) has no seats to stand in for: it counts its signers.
+- Chain levels, `all` and `any` alike: the active delegate's approval fills the delegator's seat (decisions §858). `approval_chain.delegated_seat` picks the seat at the moment of approval and `advance_approval_chain` records it as `{"user_id": <delegate>, "on_behalf_of": <delegator>}`; the `invoice.approval_step` / `invoice.approved` audit row carries `on_behalf_of` too. A level counts **seats filled**, not signers (`approval_chain.filled_seats`: the delegator a delegate signed for, else the signer): `all` needs every named seat filled, `any` needs `required` of them, so a person and their delegate are one signature between them. `filled_seats` is also what escalation keeps and what the awaited seats leave out; `approval_chain.signed_seats` (signers plus the delegators they signed for) is the cross-level rule's reading, so a delegator whose seat was filled on one level cannot sign another, nor can a delegate who signed there. Because a delegate fills only a seat its holder could fill, delegation never changes the segregation-conflict report, and that report looks up no delegation. A level counts each person once, whatever seats they hold, come to hold or stand in for (`approval_chain.refuse_repeat_signature`): whoever has signed the level, or was signed for on it, is refused a second signature there (403 `approval_level_reuse`), and an escalation passes them over. A delegate who holds their own seat on the level fills only that one, and standing in for two people fills one seat; a delegator who is refused on the invoice (implicated, a receipt or inspection recorder — `escalation_ineligible`) or whose authority signed another level has no seat to fill. A stand-in left with no seat is refused (403 `approval_not_named_approver`), not recorded as a signature that fills nothing. An unrestricted level (empty `approver_ids`) has no seats to stand in for: it counts its signers.
 - `WorkflowStep.original_assigned_to` records the intended user so the audit trail shows both the original assignee and the delegate.
 - The delegate acts as themselves: their own roles and approval limits, and their own segregation-of-duties set — routing confers no privilege, and a delegate must already hold `invoice.approve` (decisions §511). Full rules: `docs/authentication.md` § Delegation / Out-of-Office.
 - Set by each user on **Profile → Out of office** (`/profile?section=delegation`).
@@ -907,7 +916,8 @@ asks `workflow_step_types` (`step_config`, `step_enabled`, `steps_of`), and
 The first step of a kind decides. Two of one kind under *different* names are
 refused at every door above (`workflow_approval_invalid`, field `type`), since
 either could be the one meant. Where such a pair is already stored, neither is
-picked: an approval refuses every invoice (its cap reads as unreadable), AI
+picked: an approval refuses every invoice (409 `workflow_approval_invalid`,
+naming the same step and `type`), AI
 reading does not approve on its own, and nothing is sent to the ERP on approval.
 
 A null `enabled` on a stored approval step reads as on. Only `false` switches

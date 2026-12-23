@@ -7,7 +7,8 @@ it before anything here runs). One email uses this today: the one telling a
 person that the time to answer their erasure request was extended
 (``erasure_deferral_notices.email_erasure_extended``). When it did not reach
 them, the request's ``extension_emailed_at`` is cleared, so the Privacy page
-asks the admin to tell them by hand again.
+asks the admin to tell them by hand again, and the workspace's admins are
+notified (``erasure_deferral_notices.notify_extension_undelivered``, §887).
 
 **Finding the workspace.** The event names no workspace, so the message carries
 it: four SES message tags (:func:`erasure_extension_tags`) with the workspace's
@@ -45,10 +46,10 @@ logger = logging.getLogger(__name__)
 REASON_BOUNCE = "bounce"
 REASON_COMPLAINT = "complaint"
 
-TAG_KIND = "feoh_kind"
-TAG_ORG = "feoh_org"
-TAG_REQUEST = "feoh_request"
-TAG_EXTENDED_AT = "feoh_extended_at"
+TAG_KIND = "feohledger_kind"
+TAG_ORG = "feohledger_org"
+TAG_REQUEST = "feohledger_request"
+TAG_EXTENDED_AT = "feohledger_extended_at"
 KIND_ERASURE_EXTENSION = "erasure_extension"
 
 #: How long after an extension its email may still be on its way to being
@@ -170,14 +171,16 @@ async def apply_undelivered(event: UndeliveredExtensionEmail) -> Outcome:
 
     Only for the extension in force: one extended again since has another
     ``extended_at`` and another message id, so an older email's bounce leaves
-    the newer stamp alone. The row is locked, the clearing and its audit row
-    commit together, and a repeat finds nothing left to clear. Raises when the
-    change could not be made, so the caller can ask for a redelivery.
+    the newer stamp alone. The row is locked, the clearing, its audit row and
+    the admins' notices commit together, and a repeat finds nothing left to
+    clear. Raises when the change could not be made, so the caller can ask for
+    a redelivery; a notice that fails does not count as that.
     """
     from app.database import control_session_factory, get_tenant_engine
     from app.models.data_subject_request import DataSubjectRequest
     from app.models.organization import Organization
     from app.services.audit_dispatch import dispatch_audit
+    from app.services.erasure_deferral_notices import notify_extension_undelivered
 
     async with control_session_factory() as control:
         org = await control.get(Organization, event.organization_id)
@@ -230,6 +233,7 @@ async def apply_undelivered(event: UndeliveredExtensionEmail) -> Outcome:
                 "due": row.extended_due.isoformat() if row.extended_due else None,
             },
         )
+        await notify_extension_undelivered(db, row)
         await db.commit()
     logger.info(
         "erasure-extended email not delivered (%s): request=%s", event.reason, event.request_id

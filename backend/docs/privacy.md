@@ -88,7 +88,12 @@ records). Per subject type:
   `audit_events` (the rows this user authored in this workspace, as action,
   target and time plus the client `ip` recorded for the request they made —
   the rest of `details` is withheld, Art. 15(4)), `notifications`,
-  `expense_reports` + `expenses`, `legal_acceptances` (the Terms / Privacy
+  `assistant_conversations` + `assistant_messages` (what they asked the
+  assistant and what it answered; [below](#assistant-conversations)),
+  `expense_reports` + `expenses` (every line on their own reports, and every
+  line they created that is on no report; a line they added to a colleague's
+  report is the colleague's), `ownership_claims`
+  ([below](#ownership-claims)), `legal_acceptances` (the Terms / Privacy
   versions they accepted **while acting in this workspace**, when and through
   which control — kept by erasure as contract evidence, decisions §495),
   `assistant_usage` (one entry per month from the per-user assistant token
@@ -144,6 +149,29 @@ about suppliers and amounts, and their other fields describe other people
 verifier) out of a supplier's bundle, and keeps a screening provider's payload
 — which describes the listed party a name was matched against — out of
 both.
+
+#### Assistant conversations
+
+`assistant_conversations` and `assistant_messages` (tenant database, decisions
+§888) hold what the person typed and what the assistant answered. Only the
+person can open them in the app. The export shows an answer as their own
+history does: one built on a tool their present roles no longer allow is
+replaced by the fixed notice (`orchestrator.redact_stored_turn`), and a former
+member has no roles. What they typed is always there. Each answer names the
+tools it used; what a tool returned is the workspace's records and is left out.
+
+An erasure deletes the conversations with every message
+(`record_counts.assistant_conversations_deleted`), in the workspace it runs in.
+
+#### Ownership claims
+
+`ownership_claims` lists the claims on the workspace's ownership the person
+took part in: `role` is `claimant`, `co_signer` or `owner`, with the dates, the
+backing, the outcome and its reason. Who else took part is left out
+(Art. 15(4)), and so is the DNS value that proves a claim. A workspace's export
+holds its own claims; the person's own export holds all of them, each with its
+`workspace`. An erasure keeps the rows: they hold ids and no name or address,
+and they record how control of the workspace changed hands.
 
 #### Privacy requests about the subject
 
@@ -300,19 +328,24 @@ its settings** (roles, notification preferences, push devices, out-of-office)
 and ends that workspace's sessions. It does **not** erase the workspace's
 records of the person: their notifications, the name stamped on chat messages
 they wrote, their documents, the invitations the workspace sent them and its
-assistant-meter rows stay, as the audit trail does. Those are still personal
+assistant-meter rows stay, as the audit trail does, and so do their assistant
+conversations and their address on a scheduled report. Those are still personal
 data the workspace holds, so both routes accept the **account id** as the
 `identifier` of a `user` subject (it is the `actor_id` the workspace's own
 audit trail names them by):
 
 - it resolves only on this tenant's own evidence of the id (an audit row they
-  authored, a notification addressed to them, a chat message they wrote); an
+  authored, a notification addressed to them, a chat message they wrote, an
+  assistant conversation of theirs, an expense line they created); an
   id from anywhere else is the same 404 as an id that names nobody;
 - the export's `profile` is `{id, is_active: false, former_member: true,
   organization_id}`: no name, no address, no roles. The account row is not
   read, since who that person is now is no longer this workspace's to say;
 - the erasure applies the same per-workspace rules as a member's (below) to
-  what is left, and answers `noop` when nothing is.
+  what is left, and answers `noop` when nothing is. The one address it knows
+  for the scheduled reports is the one this workspace invited them at, and it
+  is left alone if a member here has that address now. Without an invitation,
+  an admin removes the address on the report itself.
 
 An admin deleting someone whose account **only this workspace uses** deletes
 the account row itself, with its passkeys, roles and invitations (they go by
@@ -709,7 +742,15 @@ so the response already says how it went.
     clears a newer extension.
   - The clearing and its `privacy.erasure.extension_email_undelivered` audit
     row (`reason` `bounce` or `complaint`, `emailed_at`, `due`; no address)
-    commit together. Nobody is notified: the page shows it when next opened.
+    commit together.
+  - In the same transaction each of the workspace's admins gets an
+    `erasure_extension_undelivered` notification (decisions §887), in-app and
+    by email, each by their own preference: tell the person yourself, with the
+    reason, by the last day of the first month (said as past once it is). It
+    carries dates only and opens `/admin/privacy`, where the reason is. One per
+    cleared stamp. The person is never a recipient, and nobody is told of a
+    request already answered or of an account already erased. A notice that
+    fails is logged by exception class and the stamp stays cleared.
   - An event that arrives before the message id is stored gets a `503`, and
     EventBridge sends it again.
   - SES publishes events on a best-effort basis, and some providers (Gmail)
@@ -940,9 +981,31 @@ transactional rows.** We redact PII *text* fields and keep the money trail.
 
 | Subject type | Redacted | Preserved |
 |---|---|---|
-| `user` (the account: a sole member, or the person's own request; for a shared member see the next section) | email → tombstone, full_name, sso_provider/id, hashed_password, mfa_secret, `mfa_enrolled_at`, locale; the membership's `delegate_to_id` / `delegate_until` cleared, and every out-of-office in the workspace that names the person (each audited `auth.delegation.cleared`); `device_tokens` and `notification_prefs` emptied (cleared even on a re-run against an already-tombstoned subject); deactivated; **every `WebAuthnCredential` row deleted**; **every `assistant_user_usage` row deleted** (the per-user assistant token meter; the org-level `assistant_usage` meter keeps the same tokens without the person, so the org's budget and billing are unchanged; counted as `record_counts.assistant_usage_rows_deleted`); **every live session revoked**; in the tenant, **every in-app `notifications` row addressed to them deleted** (a copy of events the audit trail holds, for a reader who no longer exists) and `author_name` cleared on the chat messages they wrote; in the control plane, **this workspace's `membership_invitations` of them deleted** (pending or accepted: their address and the name the inviter typed, #614 Phase 3, decisions §703) | row id, organization_id, role assignments, **every `audit_log` row authored** (the `actor_id` link stays — non-repudiation); the bodies and `author_user_id` of the chat messages they wrote (the AP team's correspondence with a supplier, which the supplier is party to) |
+| `user` (the account: a sole member, or the person's own request; for a shared member see the next section) | email → tombstone, full_name, sso_provider/id, hashed_password, mfa_secret, `mfa_enrolled_at`, locale; the membership's `delegate_to_id` / `delegate_until` cleared, and every out-of-office in the workspace that names the person (each audited `auth.delegation.cleared`); `device_tokens` and `notification_prefs` emptied (cleared even on a re-run against an already-tombstoned subject); deactivated; **every `WebAuthnCredential` row deleted**; **every `assistant_user_usage` row deleted** (the per-user assistant token meter; the org-level `assistant_usage` meter keeps the same tokens without the person, so the org's budget and billing are unchanged; counted as `record_counts.assistant_usage_rows_deleted`); **every live session revoked**; in the tenant, **every in-app `notifications` row addressed to them deleted** (a copy of events the audit trail holds, for a reader who no longer exists) and `author_name` cleared on the chat messages they wrote, **every assistant conversation of theirs deleted** with its messages, and their address taken off every scheduled report's recipient list ([below](#scheduled-report-recipients)); in the control plane, **this workspace's `membership_invitations` of them deleted** (pending or accepted: their address and the name the inviter typed, #614 Phase 3, decisions §703). When the account itself goes: the address and typed name on invitations they **accepted in other workspaces** (the row stays: who a partner brought in and which admins are independent are read from it by account id), and **their `email_verifications` rows deleted** (what they typed to sign up, with the IP). Neither is counted, so the answer says nothing about other workspaces | row id, organization_id, role assignments, **every `audit_log` row authored** (the `actor_id` link stays — non-repudiation); the bodies and `author_user_id` of the chat messages they wrote (the AP team's correspondence with a supplier, which the supplier is party to); ownership claims and co-signatures (ids only); **ownership disputes, with their statement, note and documents** (whether these may be erased is an open decision, `docs/followups.md`) |
 | `vendor_user` | email → tombstone, full_name, hashed_password, mfa_secret, `mfa_enrolled_at`, `locale`, `last_login_at`; `notification_prefs` emptied; deactivated; **every live portal session revoked** (portal sessions share the employee session keyspace, so the same `revoke_user_sessions` call reaches them); the **body, `author_name` and `mentions` of every chat message they wrote**; their supplier-authored chat attachments; on every change request they staged, `proposed_value` → `{}`, `review_note` and `supplier_message` → tombstone (a still-`pending` one is closed as `rejected` with no reviewer: there is nothing left to approve. The rows are locked `FOR UPDATE` and re-read first, the lock an approval takes, so a bank change approved concurrently stays `approved`; each closure writes the `vendor.<change_type>_change_rejected` audit row an AP rejection writes, with `reason: privacy_erasure` and the erasure request's id) | row id, vendor link, **`provisioned_by_user_id`** (names the employee who held the credential, not the supplier; the bank-change dual-control check reads it), the parent vendor's own documents (the company is a separate subject), the `vendor_user_legal_acceptances` rows (ids, document, version, time, control only — the evidence the Privacy Policy was shown, decisions §499), each change request's `change_type`, `status`, requester / reviewer ids and dates (the dual-control record of a payee bank change), **every `audit_log` row authored** (`actor_id` stays) |
 | `vendor_contact` | vendor email, phone, address, tax_id, bank_details, beneficial_owner_data; the vendor's portal users (as above, sessions included); supplier-authored **chat message bodies, names and mentions** (free-text PII); every change request staged for the vendor (as above); the **provider payload** of every sanctions screen (see § Screening data); the documents listed below | **`vendor.name`** (the legal payee, denormalised onto every Invoice's `vendor_name` money field), **every related Invoice / Payment amount + status + date**, the chat threads + AP-side messages, the screening verdicts, adjudications and risk state (§ Screening data), the `audit_log` |
+
+### Scheduled report recipients
+
+An erasure takes the person's address off every scheduled report of the
+workspace, whatever its case (`scheduled_reports.remove_recipients`, decisions
+§888), and counts the reports in
+`record_counts.report_recipient_entries_removed`. A report left with nobody to
+send to is **paused**: it is not run, does not fail each time, and is sent to
+no one else. Switching it on again is refused (`409
+scheduled_report_no_recipients`) until it names someone. Each change writes a
+`scheduled_report.updated` audit row with `reason: privacy_erasure`, the number
+of recipients left and no address. Another workspace's reports are that
+workspace's to change.
+
+### Signup verifications
+
+An `email_verifications` row holds what a visitor typed to sign up (address,
+name, company, IP, user agent). The `signup-verification-purge` sweep deletes
+each one a day after its link expires, spent or not, and an account's erasure
+deletes the person's at once. A deleted link answers exactly as an expired one
+does (the uniform 410), so it can never be used again. The Terms acceptance it
+carried is already in `legal_acceptances`.
 
 ### Erasing a membership and erasing an account
 
@@ -953,10 +1016,10 @@ happens to the account.
 | | A workspace's erasure (`POST /api/privacy/erasure`) | The person's own (`POST /api/auth/account/erasure`) |
 |---|---|---|
 | Who | an admin of that workspace | the person, on a session their own password established, after the account's step-up |
-| This workspace's records of the person | erased by the row above: notifications deleted, chat author name cleared, the person's own documents deleted, its invitations of them and its assistant-meter rows deleted; money trail and audit trail kept | the same, in the workspace the request is made from |
+| This workspace's records of the person | erased by the row above: notifications and assistant conversations deleted, chat author name cleared, their address taken off the scheduled reports, the person's own documents deleted, its invitations of them and its assistant-meter rows deleted; money trail and audit trail kept | the same, in the workspace the request is made from |
 | The account, when **no other workspace uses it** | erased: the row above in full. The tombstone keeps its membership row so the trail can resolve the id, but not its role grants: they are removed (uncounted, as on the shared row below), so no custom role is left "assigned" to someone no roster shows | erased: the row above in full, role grants included |
 | The account, when **other workspaces use it** | **untouched**: address, name, password, second factor, passkeys, language and identity-provider link are the person's. The membership here is deleted, with its roles, notification preferences, push devices and out-of-office; delegations in this workspace that name the person are cleared; this workspace's sessions end | refused until the person is an active member of no other workspace |
-| Other workspaces | untouched: their memberships, sessions, data, money trail and invitations | untouched, apart from the account's identity now reading as erased wherever a row still points at it |
+| Other workspaces | untouched: their memberships, sessions, data, money trail and invitations | untouched, apart from the account's identity now reading as erased wherever a row still points at it, including on the invitation they accepted there |
 
 **A workspace's erasure of a shared person answers exactly as the erasure of
 a sole member does.** The response, the `privacy.erasure` audit row and the
@@ -1011,8 +1074,8 @@ What a workspace sees afterwards is the same too:
   delegator's `auth.delegation.cleared` row, as every removal of a member
   does.
 - **An out-of-office the person had set: the same.** Ended in both. Nothing
-  in flight needs it: an approval still waiting on the person defers the
-  erasure (above).
+  in flight needs it: an approval still waiting on the person is handed to
+  the workspace's owner or defers the erasure (above).
 
 #### The person's own account: export and deletion
 
@@ -1047,14 +1110,15 @@ spool file like the complete DSAR bundle and never stored:
                      "ended_at", "roles", "notification_prefs", "push_devices", "out_of_office" }],
     "pending_invitations": [{ "workspace", "invited_as", "sent_at", "expires_at" }],
     "assistant_usage": [{ "period", "input_tokens", "output_tokens", "turns", "workspace" }],
-    "ownership_disputes": [ /* as in a workspace's export, plus "workspace" */ ]
+    "ownership_disputes": [ /* as in a workspace's export, plus "workspace" */ ],
+    "ownership_claims": [ /* as in a workspace's export, plus "workspace" */ ]
   },
   "record_counts": { "passkeys": 1, "workspaces": 2 /* … */ }
 }
 ```
 
 Control plane only. It opens no tenant database: a workspace's business
-records (invoices, approvals, expenses, notifications, the activity history,
+records (invoices, approvals, expenses, notifications, assistant conversations, the activity history,
 its privacy requests about the person) are that workspace's as controller, one workspace's session never reads
 another's tenant, and the `notice` says in plain words that each workspace's
 records are asked of that workspace's administrator. No secret is read: not

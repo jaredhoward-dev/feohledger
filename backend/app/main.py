@@ -257,6 +257,7 @@ async def lifespan(app: FastAPI):
     from app.services.recurring_invoices import run_recurring_invoices_loop
     from app.services.retention_sweep import run_retention_loop
     from app.services.scheduled_reports import run_scheduled_reports_loop
+    from app.services.signup_verifications import run_signup_verification_purge_loop
     from app.services.subprocessor_notices import run_subprocessor_notices_loop
     from app.services.sweep_health import supervise_task
     from app.services.vendor_rescreen import run_vendor_rescreen_loop
@@ -459,6 +460,15 @@ async def lifespan(app: FastAPI):
             run_erasure_deferral_loop(), name="erasure-deferral-close"
         )
 
+    # Expired signup verifications (decisions §888): a row nothing can redeem
+    # any more still holds the visitor's address, name and IP. ON by default:
+    # our own control plane only.
+    signup_verification_task: asyncio.Task | None = None
+    if settings.signup_verification_purge_enabled:
+        signup_verification_task = start_sweep(
+            run_signup_verification_purge_loop(), name="signup-verification-purge"
+        )
+
     try:
         yield
     finally:
@@ -490,6 +500,7 @@ async def lifespan(app: FastAPI):
             audit_outbox_task,
             owner_claims_task,
             erasure_deferral_task,
+            signup_verification_task,
         ):
             if task is not None:
                 task.cancel()

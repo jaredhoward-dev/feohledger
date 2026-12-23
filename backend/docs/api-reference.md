@@ -374,9 +374,9 @@ See [`access-reviews.md`](access-reviews.md).
 | `POST`   | `/api/vendors/sync-erp`         | admin/manager | Pull vendors from connected ERP |
 | `GET`    | `/api/vendors/counts`           | admin/manager/cfo | Per-status tallies for the list filter chips — `{total, by_status}` via a server-side GROUP BY, so the red "Unverified" attention badge can't undercount past page 1. Honours the list's population filters (`search`, `source`) through the SAME `_vendor_list_filters` builder as `GET /api/vendors` and `/ids` — **not** `status` (the dimension being tallied). Entity-scoped. Mirrors `/api/invoices/counts`. `?held_by=<user id>` narrows every tally to those vendors, as on the list (decisions §835). |
 | `GET`    | `/api/vendors/change-requests/counts`  | admin/manager | Whole-set tallies for the dual-control queue (`{total, pending, by_status}`); counts only, PII-free — drives the nav badge. Takes the list's `held_by` and counts that narrowed set. Gated **exactly** like the queue list (decisions §48): it previously admitted `cfo`, who cannot read the queue, so the size of the staged-bank-change review set was visible to a role excluded from it |
-| `GET`    | `/api/vendors/change-requests`  | admin/manager | Pending supplier change-request queue (`?status=`); proposed value masked. `?held_by=<user id>`: exactly the pending changes that person staged (themselves, or through a portal login they provisioned), which hold their delete or erasure as `open_vendor_changes` (`user.manage` only, else 403; this workspace only; decisions §827) |
+| `GET`    | `/api/vendors/change-requests`  | admin/manager | Pending supplier change-request queue (`?status=`); proposed value masked. `raised_for_vendor_id` / `raised_for_vendor_name`: the vendor it was raised for, another one than `vendor_id` after a merge, null when unknown (decisions §889). `?held_by=<user id>`: exactly the pending changes that person staged (themselves, or through a portal login they provisioned), which hold their delete or erasure as `open_vendor_changes` (`user.manage` only, else 403; this workspace only; decisions §827) |
 | `GET`    | `/api/vendors/{id}/change-requests` | admin/manager | One vendor's change requests; value revealed (same gate as the queue — not CFO) |
-| `POST`   | `/api/vendors/change-requests/{id}/approve` | admin/manager | Apply staged bank/tax change to the vendor (exactly-once) |
+| `POST`   | `/api/vendors/change-requests/{id}/approve` | admin/manager | Apply staged bank/tax change to the vendor (exactly-once). Optional `vendor_id`: the vendor the reviewer was shown; 409 `vendor_change_vendor_merged` when a merge has moved the request since (decisions §889) |
 | `POST`   | `/api/vendors/change-requests/{id}/reject`  | admin/manager | Reject; vendor untouched |
 
 ## Purchase Orders
@@ -804,7 +804,7 @@ CFO-grade aggregates beyond the basic dashboard, plus CSV/PDF export and recurri
 | `GET`  | `/api/analytics/export/{report}`            | cfo, admin, ap_manager | CSV export: invoice_register, vendor_spend, payment_register, aging_snapshot, cashflow_forecast |
 | `GET`  | `/api/analytics/scheduled-reports`          | cfo, admin | List scheduled-report definitions |
 | `POST` | `/api/analytics/scheduled-reports`          | cfo, admin | Create a recurring report (cron + recipients + format) |
-| `PATCH`| `/api/analytics/scheduled-reports/{id}`     | cfo, admin | Update a scheduled report |
+| `PATCH`| `/api/analytics/scheduled-reports/{id}`     | admin | Update a scheduled report. `409` `scheduled_report_no_recipients` when it would switch on a report with nobody to send to (decisions §888) |
 | `DELETE`|`/api/analytics/scheduled-reports/{id}`     | cfo, admin | Delete a scheduled report |
 
 ## Email Intake

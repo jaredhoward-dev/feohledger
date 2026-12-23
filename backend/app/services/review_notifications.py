@@ -117,16 +117,18 @@ def awaiting_seats(
     The one statement of "whose turn is it" that both the notification above
     and the "awaiting my decision" queue (``services/approval_queue.py``) read.
     """
-    strategy = (approval_config or {}).get("approver_strategy", "manual")
-    if not approval_config or strategy not in NOTIFIED_STRATEGIES:
-        return None
     from app.services.approval_chain import (
         UnreadableApprovalStep,
         filled_seats,
+        refuse_unreadable_step,
         specific_approver_ids,
     )
 
+    strategy = (approval_config or {}).get("approver_strategy", "manual")
     try:
+        refuse_unreadable_step(approval_config or {})
+        if not approval_config or strategy not in NOTIFIED_STRATEGIES:
+            return None
         if strategy == "specific":
             return specific_approver_ids(approval_config)
         level = None
