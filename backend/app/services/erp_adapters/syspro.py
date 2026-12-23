@@ -110,6 +110,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     PoListing,
     PoPayload,
     PoSkipReason,
@@ -239,6 +240,42 @@ def _to_xml(root: etree._Element) -> str:
 
 def _money(value: Decimal) -> str:
     return format(value, "f")
+
+
+#: The chart and vendor listings' COMFND columns; the first is the key each
+#: is ordered and paged by.
+_VENDOR_COLUMNS = ["Supplier", "SupplierName", "OnHold"]
+_ACCOUNT_COLUMNS = ["GlCode", "Description", "AccountType", "AccOnHldFlag", "ControlAccFlag"]
+
+
+def _vendor_payloads(rows: list[dict[str, str]]) -> list[VendorPayload]:
+    return [
+        VendorPayload(
+            erp_vendor_id=row["Supplier"],
+            name=row.get("SupplierName") or row["Supplier"],
+            code=row["Supplier"],
+            active=row.get("OnHold", "").strip().upper() != "Y",
+        )
+        for row in rows
+        if row.get("Supplier")
+    ]
+
+
+def _account_payloads(rows: list[dict[str, str]]) -> list[GLAccountPayload]:
+    return [
+        GLAccountPayload(
+            code=row["GlCode"],
+            name=row.get("Description") or row["GlCode"],
+            account_type=_GL_TYPES.get(row.get("AccountType", "").upper()),
+            erp_account_id=row["GlCode"],
+            active=not any(
+                row.get(flag, "").strip().upper() == "Y"
+                for flag in ("AccOnHldFlag", "ControlAccFlag")
+            ),
+        )
+        for row in rows
+        if row.get("GlCode")
+    ]
 
 
 def build_comfnd_query(
@@ -1172,21 +1209,54 @@ class SysproAdapter(ErpAdapter):
             raise ErpListingIncomplete(PROVIDER, table, ListingGap.truncated)
         return rows
 
+    async def _keyset_page(
+        self, table: str, columns: list[str], cursor: str | None
+    ) -> tuple[list[dict[str, str]], str | None]:
+        """One page (:data:`_PO_HEADER_PAGE` rows) of a streamed chart or
+        vendor listing (decisions §896): the rows of ``table`` past the key
+        ``cursor`` names, ordered by that key (``columns[0]``, the table's
+        primary key), and the cursor for the next page, None at the end.
+
+        COMFND has no paging of its own (``ReturnRows`` caps a query, nothing
+        offsets it), so this is the keyset walk the PO listing already uses: a
+        ``GT`` expression on the column the query orders by. Both are the
+        host's SQL comparison under one collation, so they agree, and a row
+        deleted mid-walk cannot shift a live one out of reach as an offset
+        would. One logon session per page: each page is its own request.
+
+        Raises :class:`ErpListingIncomplete` ``fetch_failed`` — never an empty
+        last page — for a cursor that is blank, over 128 characters or not
+        printable (before any request), a failed query, a row with no key, a
+        key read twice, or the cursor's own key on the page (the host ignored
+        the ``GT``, and the walk would never move).
+        """
+        if cursor is not None and (
+            not cursor.strip() or len(cursor) > 128 or not cursor.isprintable()
+        ):
+            raise ErpListingIncomplete(PROVIDER, table, ListingGap.fetch_failed)
+        base = await self._rest_base()
+        async with self._client(timeout=30) as client:
+            async with self._session(client, base) as session:
+                rows = await self._comfnd(
+                    client,
+                    base,
+                    session,
+                    build_comfnd_query(table, columns, return_rows=_PO_HEADER_PAGE, after=cursor),
+                )
+        if rows is None:
+            raise ErpListingIncomplete(PROVIDER, table, ListingGap.fetch_failed)
+        keys = [row.get(columns[0], "") for row in rows]
+        if not all(keys) or len(set(keys)) != len(keys) or cursor in keys:
+            raise ErpListingIncomplete(PROVIDER, table, ListingGap.fetch_failed)
+        if len(rows) < _PO_HEADER_PAGE:
+            return rows, None
+        return rows, keys[-1]
+
     async def list_vendors(self) -> list[VendorPayload]:
         """Every supplier. One on hold (``ApSupplier.OnHold``) is emitted ``active=False``:
         SYSPRO keeps the code of a supplier it stops dealing with and puts it
         on hold, and APSTIN refuses an invoice for one."""
-        rows = await self._list_complete("ApSupplier", ["Supplier", "SupplierName", "OnHold"])
-        return [
-            VendorPayload(
-                erp_vendor_id=row["Supplier"],
-                name=row.get("SupplierName") or row["Supplier"],
-                code=row["Supplier"],
-                active=row.get("OnHold", "").strip().upper() != "Y",
-            )
-            for row in rows
-            if row.get("Supplier")
-        ]
+        return _vendor_payloads(await self._list_complete("ApSupplier", _VENDOR_COLUMNS))
 
     async def list_gl_accounts(self) -> list[GLAccountPayload]:
         """The chart, keyed by ``GlCode``: ``GenMaster`` has no surrogate key
@@ -1194,24 +1264,19 @@ class SysproAdapter(ErpAdapter):
         (``AccOnHldFlag``) or a control account (``ControlAccFlag``) is
         emitted ``active=False``: AP Invoice Posting refuses both on a
         manually entered distribution, so neither may be offered for coding."""
-        rows = await self._list_complete(
-            "GenMaster",
-            ["GlCode", "Description", "AccountType", "AccOnHldFlag", "ControlAccFlag"],
-        )
-        return [
-            GLAccountPayload(
-                code=row["GlCode"],
-                name=row.get("Description") or row["GlCode"],
-                account_type=_GL_TYPES.get(row.get("AccountType", "").upper()),
-                erp_account_id=row["GlCode"],
-                active=not any(
-                    row.get(flag, "").strip().upper() == "Y"
-                    for flag in ("AccOnHldFlag", "ControlAccFlag")
-                ),
-            )
-            for row in rows
-            if row.get("GlCode")
-        ]
+        return _account_payloads(await self._list_complete("GenMaster", _ACCOUNT_COLUMNS))
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page of 1,000 suppliers by ``Supplier`` for the streamed sync
+        (:meth:`_keyset_page`, decisions §896)."""
+        rows, next_cursor = await self._keyset_page("ApSupplier", _VENDOR_COLUMNS, cursor)
+        return ListingPage(rows=_vendor_payloads(rows), next_cursor=next_cursor)
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One page of 1,000 ledger codes by ``GlCode``: :meth:`list_vendor_page`
+        for the chart."""
+        rows, next_cursor = await self._keyset_page("GenMaster", _ACCOUNT_COLUMNS, cursor)
+        return ListingPage(rows=_account_payloads(rows), next_cursor=next_cursor)
 
     async def _walk(
         self,

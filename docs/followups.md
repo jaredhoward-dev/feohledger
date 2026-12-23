@@ -1494,11 +1494,19 @@ scope (§260) — do not fold them into any of these.
       1,000 a page, decisions §865), Sage Intacct (both listings past 10,000
       rows, by record key, 1,000 a page, decisions §870) and Merge.dev (both
       listings, by Merge's `next` cursor, 100 a page, so 100,000 records,
-      decisions §871). QuickBooks' "(deleted)"
-      look-up now ignores case and spacing (§860).
+      decisions §871), Sage Accounting (ZA) (both listings, by
+      `ID gt <last ID>`, 100 a page), Blackbaud FE NXT (both listings, by
+      offset, each page proven against SKY's `count`, 100 a page) and SYSPRO
+      (both listings, COMFND by key with `GT`, 1,000 a page; all three
+      decisions §896). QuickBooks' "(deleted)" look-up now ignores case and
+      spacing (§860).
       What remains:
-      (1) SYSPRO, Blackbaud FE NXT and Sage Accounting (ZA) still serve
-      their whole bounded listing as one page.
+      (1) Sage Accounting (the global v3.1 adapter, `sage_accounting`) still
+      serves its whole bounded listing (200 a `page`, up to
+      `SYNC_LISTING_MAX_ROWS`) as one page; it was missing from this list
+      when §896 paged the other three. Its walk is by page number, so it
+      needs §896's count proof (or a key Sage's v3.1 API offers) before the
+      bound can go.
       (2) A walk resumes only by re-running it in a later request (pages
       already applied are harmless to re-apply), with no persisted cursor or
       seen-id set. A listing too long for one request (`SYNC_STREAM_MAX_PAGES`
@@ -1514,12 +1522,13 @@ scope (§260) — do not fold them into any of these.
       or pacing the walk to the plan's limit. Trigger: the first Merge
       tenant past 10,000 accounts or contacts. Confirm on the same account the
       row order and cursor lifetime, which Merge does not document (§871).
-      **Durable fix:** override the page methods in the remaining adapters;
-      persist a run (cursor + seen ids + name/code counts) so a walk survives
-      across requests; confirm (3) with one sandbox query, e.g. `select * from
-      Vendor where DisplayName LIKE '<lower-cased name>'`.
-      **Trigger:** the first tenant over the bound on a non-paging adapter, or
-      a walk that times out; (3) at the next QuickBooks sandbox session.
+      **Durable fix:** page Sage Accounting (1); persist a run (cursor +
+      seen ids + name/code counts) so a walk survives across requests;
+      confirm (3) with one sandbox query, e.g. `select * from Vendor where
+      DisplayName LIKE '<lower-cased name>'`.
+      **Trigger:** the first Sage Accounting tenant over 10,000 contacts or
+      ledger accounts, or a walk that times out; (3) at the next QuickBooks
+      sandbox session.
 - [ ] **(c) That Sage Intacct compares a record `key` as a number is
       unconfirmed.** Past `SYNC_LISTING_MAX_ROWS` (10,000) the chart and
       vendor syncs (decisions §870) page with `$gt` on `key`, a digit string,
