@@ -395,19 +395,34 @@ nobody re-reads outlives the thing it describes.
       dispute never purged. **Trigger:** before the first erasure request from
       someone with a dispute, or the next compliance review.
 - [ ] **(c) A scheduled report can still name someone the workspace cannot
-      match.** §888 removes an erased person's address from the workspace the
-      erasure runs in. Left: (1) someone who left before being erased and was
-      never invited (created directly, SSO, SCIM): the workspace holds no
-      address to match; (2) employees erased before §888, whose address is
-      already gone from the account; (3) reports in other workspaces, after
-      the person deletes their own account; (4) leaving or being removed does
-      not take the address off, so a former employee keeps receiving the
-      figures. **Durable fix:** remove the address when the membership ends,
-      in the same transaction, which settles (1), (3) and (4) from then on;
-      for (2), an admin checks the lists once. Decide first whether an admin
-      should confirm it, since a person may leave and still be meant to
-      receive a report. **Trigger:** the next change to leave / remove, or the
-      first such request.
+      match.** §888 removes an erased person's address from the reports of the
+      workspace the erasure runs in. Left: (1) someone who left before being
+      erased and was never invited (created directly, SSO, SCIM): the
+      workspace holds no address to match; (2) employees erased before §888,
+      whose address is already gone from the account; (3) a person who deleted
+      their account from one workspace after leaving, or being deactivated in,
+      another: the other's reports keep the address and go on sending to it,
+      and its own later erasure finds nothing, because the account now holds a
+      tombstone and the deletion redacted the accepted invitation, that
+      workspace's only other copy; (4) leaving or being removed does not take
+      the address off, so a former employee keeps receiving the figures.
+      **Decide:** may a person's own account deletion change another
+      workspace's report list? Recommended: no. The list is that workspace's
+      configuration and it is the controller of it. Take the address off when
+      that workspace itself ends or switches off the membership, in the same
+      transaction, while it still knows the address. Account deletion already
+      requires that the person is an active member nowhere else, so that
+      settles (1), (3) and (4) from then on. The other answer (the deletion
+      edits every list it can find) reaches only workspaces with a membership
+      row or an accepted invitation, and has one workspace's request write in
+      another's database. Decide with it whether an admin confirms the removal,
+      since a person may leave and still be meant to receive a report, and
+      whether switching the membership back on restores it. **Also:** for (2)
+      and for addresses stranded before the fix, an admin of each workspace
+      checks the lists once. The CISO should confirm the choice. **Trigger:**
+      the next change to leave / remove / deactivate, or the first request
+      from someone who still receives a report after leaving or deleting their
+      account.
 - [ ] **(c) Check the published legal pages against §888.** Not edited there.
       Proposed for the Privacy Policy's retention section, for counsel:
       "What you type to sign up is deleted a day after the link we email you

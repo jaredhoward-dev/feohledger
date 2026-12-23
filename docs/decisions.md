@@ -48708,14 +48708,15 @@ Docs: `backend/docs/notifications.md`, `backend/docs/privacy.md`, `backend/docs/
 
 **Decision.**
 
-1. **Assistant conversations are exported and deleted.** They live in each tenant database, not in Redis or the control plane. The export applies the rule the person's own history applies (an answer built on a tool their present roles do not allow is withheld), names the tools an answer used and leaves out what they returned. An erasure deletes them with their messages: nobody else can open one, and the figures in them are copies.
-2. **An erasure takes the person's address off this workspace's scheduled reports, whatever its case.** A report left with nobody is paused. Switching it on is refused (409 `scheduled_report_no_recipients`) until it names someone. Each change is audited with the count and no address.
+1. **Assistant conversations are exported and deleted.** They live in each tenant database, not in Redis or the control plane. The export applies the rule the person's own history applies (an answer built on a tool their present roles do not allow is withheld), names the tools an answer used and leaves out what they returned. An erasure deletes them with their messages: nobody else can open one, and the figures in them are copies. An answer still being written during an erasure is not kept. Its conversation is uncommitted, so the erasure cannot see it; before the turn saves anything it takes the account row (`FOR KEY SHARE`, `memberships.hold_member`), checks the person is still a member, and commits the tenant while holding it. A turn that lost answers 409 `membership_ended`, or an `error` event on the stream, and writes no row of the person's token meter.
+2. **An erasure takes the person's address off the scheduled reports of the workspace it runs in, whatever its case.** A report left with nobody is paused. Switching it on is refused (409 `scheduled_report_no_recipients`) until it names someone. Each change is audited with the count and no address. The step runs before anything that cannot be undone, and waits two seconds for a schedule's row: a send holds that row until its last email is out, while the erasure holds the account and workspace rows. Past that the erasure is refused whole (409 `erasure_report_being_sent`), nothing is recorded, and the same request works once the send is over. So an erasure is never reported done with the address still listed.
 3. **For someone who already left,** the address is the one this workspace invited them at, because the account is not this workspace's to read. It stays if a member here has it now.
-4. **Ownership claims are in both exports and are kept by erasure.** Each says the person's role in it (claimant, co-signer, owner). Other people's ids and the DNS proof value are left out. The rows hold ids only.
-5. **The workspace export carries expense lines the person created that sit on no report.** A line they added to a colleague's report is the colleague's.
+4. **Ownership claims are in both exports and are kept by erasure.** Each says the person's role in it (claimant, co-signer, owner). The person's own export names the workspace of each, one they have left included, and does the same for acceptances, assistant usage and disputes. Other people's ids and the DNS proof value are left out. The rows hold ids only. A claim names the owner it was made against by membership id, so once that membership is gone it is found only if they cancelled it or transferred the workspace (`resolved_by_id`); any other is in neither export. That limit is documented, not closed with a column.
+5. **The workspace export carries expense lines the person created that sit on no report.** A line they added to a colleague's report is the colleague's. A line made from a corporate-card transaction is left out: a transaction names no cardholder, so its creator is whoever made the line, and the spending may be a colleague's. The line's own `expense.created` audit row says it was made that way, which holds after an unmatch and does not catch a line the person typed and someone matched later. The section, its total and the "holds records of" check read one rule (`privacy_export._loose_line_of`).
 6. **When the account goes, invitations it accepted elsewhere lose the address and the typed name, and stay.** The partner rules and the independent-admin count read them by account id. This is not counted in the answer, so it says nothing about other workspaces.
 7. **Signup verifications are purged a day after they expire, spent or not** (sweep `signup-verification-purge`, on by default), and at once for an erased account. An expired link and a deleted one answer the same 410, so replay protection does not weaken.
 8. **The purge and the erasure never wait for a verification row.** `/signup/continue` holds its row while its second session waits for the account an erasure has locked. Waiting would hang both, in a cycle Postgres cannot see. A skipped row goes with the sweep.
+9. **Two limits are stated in the documents rather than closed.** Erasing the account leaves the address on another workspace's scheduled reports, and point 6 removes the only other copy that workspace had, so its own later erasure finds nothing to match. And neither export lists a signup verification that has not been purged yet.
 
 A shared person's erasure and a sole member's still answer the same. No migration.
 
@@ -48725,12 +48726,15 @@ A shared person's erasure and a sole member's still answer the same. No migratio
 - *Delete an emptied report.* It is the workspace's configuration.
 - *Delete the accepted invitations elsewhere.* A partner-placed admin would start to count as independent.
 - *Export tool results.* They are the workspace's supplier and payment records.
+- *Finish the recipient step after the commit, with a durable retry.* The address would have to be kept somewhere to be matched after the account no longer has it, and the answer would say completed while a report still listed it.
+- *Wait for the send.* It lasts as long as the mail service takes, and every sign-in and role change that needs the account or workspace row would wait with it.
+- *Leave out every line linked to a card transaction.* It drops lines the person typed themselves and keeps a made line once it is unmatched.
 
-**Where it is pinned.** `backend/tests/test_privacy_remaining_data.py`, on real Postgres.
+**Where it is pinned.** `backend/tests/test_privacy_remaining_data.py`, on real Postgres, with a second session holding the schedule's row and an assistant turn held open across an erasure. The refusal's wording: `frontend/src/lib/api/codedRefusals.test.ts` and `mobile/test/l10n/coded_refusal_messages_test.dart`.
 
-Docs: `backend/docs/privacy.md`, `docs/ropa.md`, `docs/environment.md`, `backend/docs/background-sweeps.md`, `backend/docs/analytics.md`, `backend/docs/conversational-assistant.md`.
+Docs: `backend/docs/privacy.md`, `docs/ropa.md`, `docs/environment.md`, `backend/docs/background-sweeps.md`, `backend/docs/analytics.md`, `backend/docs/conversational-assistant.md`, `backend/docs/api-reference.md`, `backend/docs/api-surface.md`, `mobile/docs/i18n.md`.
 
-**Still open.** Ownership disputes, and addresses this workspace can no longer match; see the follow-ups.
+**Still open.** Ownership disputes, and addresses on scheduled reports that a workspace can no longer match, those of a person who deleted their account from another workspace included; see the follow-ups.
 
 **Not verified.** The translations have had no native reader.
 
