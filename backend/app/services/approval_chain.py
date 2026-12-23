@@ -1257,6 +1257,11 @@ def discard_signed_chain(instance: WorkflowInstance | None) -> list[dict]:
     return discarded
 
 
+def _stored_ids(value: object) -> list:
+    """A stored list of ids; empty for anything that is not a list."""
+    return list(value) if isinstance(value, list | tuple) else []
+
+
 def started_level(config: Mapping, index: int) -> dict:
     """The configured chain level ``config`` in the shape a started chain
     stores and every level reader here expects, as entry ``index`` of the
@@ -1267,17 +1272,18 @@ def started_level(config: Mapping, index: int) -> dict:
     the invoice's frozen snapshot. ``entered_at`` is left unset; only
     :func:`init_chain_state` starts a clock. The count is copied as stored, so
     an odd one (a definition import takes any JSON) reads the same before and
-    after the chain starts. A null list names nobody.
+    after the chain starts. A list that is null, or no list, names nobody: enough
+    to report on, never to start from (:func:`init_chain_state` refuses it).
     """
     return {
         "level": index,
         "name": config.get("name", f"Level {index + 1}"),
         "required": config.get("required_approvals", 1),
-        "approver_ids": list(config.get("approver_ids") or []),
+        "approver_ids": _stored_ids(config.get("approver_ids")),
         "approvals": [],
         "parallel_mode": config.get("parallel_mode", "any"),
         "escalation_hours": config.get("escalation_hours"),
-        "escalation_to_user_ids": list(config.get("escalation_to_user_ids") or []),
+        "escalation_to_user_ids": _stored_ids(config.get("escalation_to_user_ids")),
         # Stamped on level entry; the escalation sweeper compares this to
         # wall-clock now to decide if the level is stale. Only the level whose
         # `level == current_level` carries an `entered_at` worth acting on.
@@ -1307,13 +1313,13 @@ def init_chain_state(
     (by hand, or before it existed) is never re-routed.
 
     Raises ``ValueError``, writing nothing, for a level whose ``approver_ids``
-    is null: started, its empty list would let anyone approve, and null is not
-    how a definition says that.
+    is there but is not a list (null, ``0``, ``false``): started, its empty list
+    would let anyone approve, and that is not how a definition says so.
     """
     now_iso = (entered_at or datetime.now(UTC)).isoformat()
     for i, level in enumerate(applicable_levels):
-        if level.get("approver_ids", []) is None:
-            raise ValueError(f"approval chain level {i} has a null approver_ids")
+        if not isinstance(level.get("approver_ids", []), list | tuple):
+            raise ValueError(f"approval chain level {i} has an approver_ids that is not a list")
     levels_state = [started_level(level, i) for i, level in enumerate(applicable_levels)]
     if levels_state:
         levels_state[0]["entered_at"] = now_iso
@@ -1664,7 +1670,9 @@ def chain_levels_for(
 
 def _required_count(level: dict) -> int | None:
     """How many seats an ``any`` level needs, at least one; ``None`` when what
-    is stored is not a count, which :func:`_level_satisfied` can never clear."""
+    is stored cannot be read as a count. More lenient than
+    :func:`_level_satisfied`, which compares the stored value itself and so
+    never clears a level whose count is null or text, ``"2"`` included."""
     try:
         return max(int(level.get("required", 1) or 1), 1)
     except (TypeError, ValueError, OverflowError):

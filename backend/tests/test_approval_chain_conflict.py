@@ -302,14 +302,15 @@ def test_reading_an_unstarted_chain_writes_nothing_and_shares_nothing():
     assert config == untouched
 
 
-def test_a_level_with_a_null_approver_list_still_never_starts():
-    """A null list is unreadable, not "anyone may approve"."""
+@pytest.mark.parametrize("stored", [None, 0, False, 5, "", "abc", {}])
+def test_a_level_whose_approver_list_is_no_list_never_starts(stored):
+    """It is unreadable, not "anyone may approve"."""
     instance = SimpleNamespace(state_data=None)
     with pytest.raises(ValueError, match="approver_ids"):
-        init_chain_state(instance, [{"name": "Directors", "approver_ids": None}])
+        init_chain_state(instance, [{"name": "Directors", "approver_ids": stored}])
     assert instance.state_data is None
     # Reading it for a conflict names nobody, and does not fail the queue.
-    config = _chain_config(approver_ids=None)
+    config = _chain_config(approver_ids=stored)
     levels, _ = chain_levels_for(None, _invoice(), config, org_settings=None)
     assert segregation_conflicts(levels, {UPLOADER}) == []
 

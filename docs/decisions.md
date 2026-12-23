@@ -48361,7 +48361,7 @@ Docs: `backend/docs/services-map.md`, `backend/docs/privacy.md`.
 1. **One function relates the two shapes.** `approval_chain.started_level` turns a configured level into a started one. `init_chain_state` writes what it returns, `chain_levels_for` returns it when there is no state, and the recall's check (`workflow_approvers.nobody_left_to_approve`, §873) uses it in place of its own mapping. That check answers as before.
 2. **Reading writes nothing.** The levels returned are copies: no state on the instance, and no list shared with the frozen snapshot. A chain nobody started has no `entered_at`, so no escalation clock.
 3. **An odd stored count is copied, not repaired.** A definition import takes any JSON, so null, `0` or `"2"` can be stored. The report reads them as it did for a started chain (one, one, two), before and after the start alike. Text that is no number used to raise once a chain had started. It now counts as a level that cannot clear, which is what it is, so it neither fails the page nor goes unreported.
-4. **A null approver list still never starts.** It used to fail as a side effect of copying it. Sharing one tolerant function would have turned it into an empty list, which anyone may approve, so `init_chain_state` refuses it outright.
+4. **An approver list that is no list still never starts.** Null, `0` or `false` used to fail as a side effect of copying it. Sharing one tolerant function would have turned it into an empty list, which anyone may approve, so `init_chain_state` refuses anything there that is not a list.
 
 Who may approve, and how many must, is unchanged. An invoice already stranded this way gets its `approval_chain_conflict` row at the next escalation sweep.
 
