@@ -1364,7 +1364,9 @@ issuer nothing.
 `_execute_single_payment` parks a payment at `status="pending_compliance"`
 in two cases: the invoice has no screenable vendor at all, or
 `services/compliance.check_payment_compliance` itself returns a `hold`
-verdict (sanctions/KYC review required). A screen result an
+verdict: sanctions/KYC review required, or the screen could not run (the
+provider errored or sent a reply the adapter cannot read; finding
+`exception.compliance_screening_failed`). A screen result an
 `vendor.sanctions.adjudicate` holder has adjudicated as a false positive
 (decisions §477) is not a hold: the live screen reads the SAME result on the
 SAME inputs as clear, and the ERP push and run-gate read
