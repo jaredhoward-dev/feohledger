@@ -82,6 +82,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     VendorPayload,
     erp_http_failure,
     erp_preflight_refusal,
@@ -222,6 +223,18 @@ _LEDGER_TYPE_MAP = {
 
 _PAGE_SIZE = 200  # Sage's maximum items_per_page
 _PAGE_CAP = 10
+#: Streamed-listing cursors (decisions §901): ``<next page>:<$total last
+#: reported>``, the chart's prefixed with the ``show_included_in_chart`` value
+#: being walked. Canonical digits only, so one position has one spelling.
+_PAGE_CURSOR = re.compile(r"([1-9][0-9]*):(0|[1-9][0-9]*)")
+_CHART_CURSOR = re.compile(r"(true|false):([1-9][0-9]*:(?:0|[1-9][0-9]*))")
+#: Where the chart walk turns from the in-chart ledgers to the others.
+_CHART_SECOND_PASS = "false:1:0"
+_VENDOR_ATTRIBUTES = (
+    "name,reference,email,tax_number,main_address,credit_days,system,"
+    "is_active,gdpr_obfuscated,deleted_at"
+)
+_LEDGER_ATTRIBUTES = "name,nominal_code,ledger_account_type,included_in_chart,is_control_account"
 _MARKER_PREFIX = "FeohLedger"
 #: What the push's pre-create lookup reads of each invoice in its window.
 _PUSH_LOOKUP_ATTRIBUTES = "vendor_reference,notes,total_amount,status,deleted_at"
@@ -830,18 +843,99 @@ class SageAccountingAdapter(OAuthErpAdapter):
                     return out
         raise ErpListingIncomplete(PROVIDER, path, ListingGap.truncated)
 
+    async def _proven_page(
+        self, path: str, params: dict, cursor: str | None
+    ) -> tuple[list[dict], str | None]:
+        """One page (:data:`_PAGE_SIZE` rows) of a streamed chart or vendor
+        listing (decisions §901), and the cursor for the next (None at the end).
+
+        v3.1 pages by ``page`` / ``items_per_page`` only: ``GET /contacts`` and
+        ``GET /ledger_accounts`` take no sort and no filter on the id (Sage's
+        published v3.1 Swagger, see the module docstring), so there is no key
+        to page by. A page-number walk misses a live row when a row before it
+        is deleted between two requests, so the walk must prove it read
+        everything, as Blackbaud's offset walk does (§896): the cursor carries
+        the next page and the ``$total`` last reported; every page but the
+        last is full; a later ``$total`` below the cursor's means a row went
+        (and one may have been skipped); the last page must end exactly at its
+        ``$total``; and ``$next`` must agree with the count about which page
+        is the last. A row created mid-walk raises the count and is read; or,
+        created among the rows already read, it pushes one of them onto the
+        next page, where that row is read again (both syncs key a pull by id),
+        and is itself first read by the next sync (nothing links to it yet).
+        One change still passes, as in §870 and §896: a deletion hidden by as
+        many creations ahead of it in Sage's order.
+
+        A first page with no ``$next`` is the whole collection in one request,
+        the end the one-shot listing has always read; nothing can shift inside
+        one response, so it needs no count.
+
+        Raises :class:`ErpListingIncomplete` ``fetch_failed`` — never an empty
+        last page — for a cursor this adapter never issued (before any
+        request), a non-200, a transport error, a body that does not parse,
+        no ``$items`` list of objects, and, on any walk of more than one page,
+        no whole-number ``$total``, a total that fell, a short page before the
+        total, more rows than counted, or a ``$next`` that contradicts the
+        count.
+        """
+        fail = ErpListingIncomplete(PROVIDER, path, ListingGap.fetch_failed)
+        page, floor = 1, 0
+        if cursor is not None:
+            match = _PAGE_CURSOR.fullmatch(cursor)
+            if match is None:
+                raise fail
+            page, floor = int(match.group(1)), int(match.group(2))
+            if page < 2 or (page - 1) * _PAGE_SIZE >= floor:
+                raise fail
+        headers = await self._headers()
+        try:
+            async with self.oauth_client(timeout=30) as client:
+                resp = await client.get(
+                    f"{_api_base()}/{path}",
+                    params={**params, "items_per_page": _PAGE_SIZE, "page": page},
+                    headers=headers,
+                )
+        except httpx.HTTPError as exc:
+            raise fail from exc
+        if resp.status_code != 200:
+            raise fail
+        try:
+            body = _json(resp)
+        except ValueError:
+            raise fail from None
+        batch = body.get("$items") if isinstance(body, dict) else None
+        if not isinstance(batch, list) or not all(isinstance(r, dict) for r in batch):
+            raise fail
+        more = bool(body.get("$next"))
+        if page == 1 and not more:
+            return batch, None
+        total = body.get("$total")
+        if not isinstance(total, int) or isinstance(total, bool) or total < floor:
+            raise fail
+        read = (page - 1) * _PAGE_SIZE + len(batch)
+        if read > total:
+            raise fail
+        if read == total:
+            if more:
+                raise fail
+            return batch, None
+        if len(batch) < _PAGE_SIZE or not more:
+            raise fail
+        return batch, f"{page + 1}:{total}"
+
     async def list_vendors(self) -> list[VendorPayload]:
         rows = await self._paged(
-            "contacts",
-            {
-                "contact_type_id": "VENDOR",
-                "attributes": (
-                    "name,reference,email,tax_number,main_address,credit_days,system,"
-                    "is_active,gdpr_obfuscated,deleted_at"
-                ),
-            },
+            "contacts", {"contact_type_id": "VENDOR", "attributes": _VENDOR_ATTRIBUTES}
         )
-        return [_contact_to_vendor(raw) for raw in rows if raw.get("id") and not raw.get("system")]
+        return _vendor_payloads(rows)
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page of 200 suppliers for the streamed sync (:meth:`_proven_page`,
+        decisions §901); ``SYNC_STREAM_MAX_PAGES`` bounds the walk at 200,000."""
+        rows, next_cursor = await self._proven_page(
+            "contacts", {"contact_type_id": "VENDOR", "attributes": _VENDOR_ATTRIBUTES}, cursor
+        )
+        return ListingPage(rows=_vendor_payloads(rows), next_cursor=next_cursor)
 
     async def list_gl_accounts(self) -> list[GLAccountPayload]:
         """The whole chart, out-of-chart ledgers included as inactive.
@@ -854,32 +948,40 @@ class SageAccountingAdapter(OAuthErpAdapter):
         dropping them read as a dead link and unlinked a row that still exists
         (docs/decisions.md §284).
         """
-        attributes = "name,nominal_code,ledger_account_type,included_in_chart,is_control_account"
-        rows: dict[str, dict] = {}
+        rows: list[dict] = []
         for in_chart in ("true", "false"):
-            for raw in await self._paged(
+            rows += await self._paged(
                 "ledger_accounts",
-                {"attributes": attributes, "show_included_in_chart": in_chart},
-            ):
-                if raw.get("id"):
-                    rows.setdefault(str(raw["id"]), raw)
-        out = []
-        for raw in rows.values():
-            code = raw.get("nominal_code")
-            if code is None:
-                continue
-            type_id = str((raw.get("ledger_account_type") or {}).get("id") or "").upper()
-            out.append(
-                GLAccountPayload(
-                    code=str(code),
-                    name=raw.get("name") or raw.get("displayed_as") or str(code),
-                    account_type=_LEDGER_TYPE_MAP.get(type_id),
-                    erp_account_id=raw.get("id"),
-                    active=raw.get("included_in_chart") is not False
-                    and raw.get("is_control_account") is not True,
-                )
+                {"attributes": _LEDGER_ATTRIBUTES, "show_included_in_chart": in_chart},
             )
-        return out
+        return _ledger_payloads(rows)
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One page of 200 ledger accounts for the streamed sync (decisions §901).
+
+        The chart is two collections (:meth:`list_gl_accounts`): every in-chart
+        page, each proven by :meth:`_proven_page`, then every out-of-chart
+        page the same way; only the end of the second ends the walk. The
+        cursor names the pass. A ledger Sage answers under both values comes
+        twice, which the chart sync joins by id as the one-shot listing does.
+        """
+        in_chart, position = "true", None
+        if cursor is not None:
+            match = _CHART_CURSOR.fullmatch(cursor)
+            if match is None:
+                raise ErpListingIncomplete(PROVIDER, "ledger_accounts", ListingGap.fetch_failed)
+            in_chart = match.group(1)
+            position = None if cursor == _CHART_SECOND_PASS else match.group(2)
+        rows, following = await self._proven_page(
+            "ledger_accounts",
+            {"attributes": _LEDGER_ATTRIBUTES, "show_included_in_chart": in_chart},
+            position,
+        )
+        if following is not None:
+            next_cursor = f"{in_chart}:{following}"
+        else:
+            next_cursor = _CHART_SECOND_PASS if in_chart == "true" else None
+        return ListingPage(rows=_ledger_payloads(rows), next_cursor=next_cursor)
 
     # list_pos: the v3.1 Accounting API has no purchase-order resource at all,
     # on any plan or region (its paths are purchase_invoices, _credit_notes,
@@ -911,6 +1013,36 @@ def _contact_inactive(raw: dict) -> bool:
         or bool(raw.get("gdpr_obfuscated"))
         or bool(raw.get("deleted_at"))
     )
+
+
+def _vendor_payloads(rows: list[dict]) -> list[VendorPayload]:
+    """Contact rows as vendors, Sage's own system contacts left out."""
+    return [_contact_to_vendor(raw) for raw in rows if raw.get("id") and not raw.get("system")]
+
+
+def _ledger_payloads(rows: list[dict]) -> list[GLAccountPayload]:
+    """Ledger rows as accounts, one per id (the first read wins)."""
+    by_id: dict[str, dict] = {}
+    for raw in rows:
+        if raw.get("id"):
+            by_id.setdefault(str(raw["id"]), raw)
+    out = []
+    for raw in by_id.values():
+        code = raw.get("nominal_code")
+        if code is None:
+            continue
+        type_id = str((raw.get("ledger_account_type") or {}).get("id") or "").upper()
+        out.append(
+            GLAccountPayload(
+                code=str(code),
+                name=raw.get("name") or raw.get("displayed_as") or str(code),
+                account_type=_LEDGER_TYPE_MAP.get(type_id),
+                erp_account_id=raw.get("id"),
+                active=raw.get("included_in_chart") is not False
+                and raw.get("is_control_account") is not True,
+            )
+        )
+    return out
 
 
 def _contact_to_vendor(raw: dict) -> VendorPayload:
