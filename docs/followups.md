@@ -675,35 +675,26 @@ production, were fixed in #856 (decisions §710).
 
 ### Surfaced by the portal-login deactivation (2026-12-09, decisions §715)
 
-- [ ] **(c) The main catalogue is 2.2 KB under its per-chunk ceiling, and
-      the gated total has 13.8 KB left.** On PR #873 the total went red at
-      499 KB because `/organization` statically imported the coded-refusal
-      registry; with the registry kept out of `/organization` and
-      `/payments` (`api/refusalCodes.ts`, guarded by
-      `refusalCodes.imports.test.ts`) and the ERP and match-rules panels made
-      lazy, it measured 467 KB (shell 207, heaviest route /admin 59,
-      /organization 48, /payments 56; main catalogue 100,217 bytes of
-      102,400). Before that it went
-      red on PR #869 (481 KB) when the Fraud Detection panel gained its
-      billing-drift group; that panel became a lazy chunk like Branding,
-      leaving 479 KB of 480 (shell 207, heaviest route now /payments 72).
-      Earlier measure, on #864 after `main` (#865) was merged in: 489,106 bytes of
-      the 491,520 (`MAX_TOTAL_KB` 480 in
-      `.github/workflows/web-bundle-budget.yml`): shell 205 KB, heaviest
-      route 76 /payments, then /organization 72, the new `workspaces` slice
-      2. The largest chunk, the main catalogue, is 99,707 bytes, 2.7 KB under
-      its 100 KB per-chunk ceiling. #864's workspace switcher first measured
-      153 bytes over; the membership store and the switcher became lazy
-      chunks and the Terms / Privacy accept step left the shell (§745). A
-      change that adds a few hundred strings, or weight to the shell or
-      /payments, fails the `bundle-budget` job. **Durable fix:** move a
-      route's copy out of the main catalogue into a route-loaded slice (the
-      `/vendors` dialogs are a candidate), as §300 did for settings and the
-      portal, and take the next trim the workflow's log names (/payments:
-      `GenerateCardsModal` and the record-payment fields are static imports;
-      then the shell); raise the ceiling only with a dated entry in that
-      log. **Trigger:** the first red `bundle-budget` run, or before the next
-      feature that adds more than a few strings.
+- [ ] **(c) The gated web bundle total has about 11 KB left.** The main
+      catalogue's per-chunk squeeze is fixed: the `/vendors` and
+      `/vendor-statements` copy moved into a route-loaded `vendors` slice in
+      all six locales (decisions §893), taking the main catalogue from about
+      101.5 KB (estimated; 0.9 KB under its 100 KB ceiling) to 92,347 bytes.
+      The gated total did not gain from it: the measurement counts one
+      catalogue of each kind, so the new slice's largest file (10,403 bytes,
+      ja) is added as the main one shrinks by about 9.2 KB. Measured locally
+      after the split: 480,180 bytes of 491,520 (11,340 left; shell 203,607,
+      heaviest route /admin 63,430, then /invoices 61,316, /payments 57,544).
+      /admin's Roles panel became an awaited import in the same change, which
+      should leave /invoices the heaviest route (about 2 KB back), not yet
+      measured. /payments' `GenerateCardsModal` has been lazy since
+      2026-12-10; `RecordPaymentFields` stays static because /exceptions
+      shares it and /payments does not set the gate. **Durable fix:** trim
+      the shell (203 KB, the largest term) and the heaviest route; another
+      route slice now buys per-chunk headroom only. Raise the ceiling only
+      with a dated entry in `.github/workflows/web-bundle-budget.yml`'s log.
+      **Trigger:** the first red `bundle-budget` run, or before a feature
+      that adds weight to the shell or the heaviest route.
 
 ### Surfaced by the #839 final verification (2026-12-08, decisions §703)
 
