@@ -1480,18 +1480,20 @@ async def test_adapter_config_skips_the_store_for_mock(monkeypatch):
 @pytest.mark.parametrize("block", sorted(_ADAPTER_CASES))
 async def test_adapter_key_is_sealed_through_the_door_and_never_read_back(realdb, block):
     loc, field, provider = _ADAPTER_CASES[block]
+    # The punch-out secret is entered with the supplier host it is for (§895).
+    bound = {"punchout": {"shared_secret_host": "supplier.example.com"}}.get(block, {})
     await _set_settings(realdb, _nest(loc, {"provider": provider}))
     async with realdb.client(key="a", role="admin") as c:
-        resp = await c.put(f"{URL}/{block}", json={"set": {field: SECRET}})
+        resp = await c.put(f"{URL}/{block}", json={"set": {field: SECRET, **bound}})
         assert resp.status_code == 200, resp.text
-        assert resp.json()[block] == [field]
+        assert resp.json()[block] == sorted([field, *bound])
         org_resp = await c.get("/api/organization")
     assert org_resp.status_code == 200
     assert SECRET not in org_resp.text
     org = await _org(realdb)
     assert SECRET not in json.dumps(org.settings)
     resolved = await provider_credentials.org_adapter_config(org, block)
-    assert resolved == {"provider": provider, field: SECRET}
+    assert resolved == {"provider": provider, field: SECRET, **bound}
     # A plaintext value left in the JSONB is never what the adapter is given.
     stray = provider_credentials.with_block_settings(
         org.settings, block, {"provider": provider, field: "stray"}
@@ -1747,3 +1749,86 @@ async def test_a_malformed_step_up_is_refused_without_echoing_the_value(realdb):
     assert "step_up" in resp.text
     assert SECRET not in resp.text
     assert await _rows(realdb) == []
+
+
+# ---------- the punch-out secret is bound to its supplier host (decisions §895) ------
+
+
+@pytest.mark.parametrize(
+    ("raw", "host"),
+    [
+        ("supplier.example.com", "supplier.example.com"),
+        ("  Supplier.Example.COM. ", "supplier.example.com"),
+        ("https://supplier.example.com/punchout?x=1", "supplier.example.com"),
+        ("http://supplier.example.com:8443/p", "supplier.example.com"),
+        ("", None),
+        ("not a host", None),
+        ("ftp://supplier.example.com", None),
+        ("javascript:alert(1)", None),
+        ("https://", None),
+    ],
+)
+def test_normalize_host(raw, host):
+    assert provider_credentials.normalize_host(raw) == host
+
+
+def test_the_punchout_secret_is_set_with_its_host_normalised():
+    to_set, to_clear = provider_credentials.validate_update(
+        "punchout",
+        {"shared_secret": SECRET, "shared_secret_host": "https://Supplier.Example.com/p"},
+        [],
+    )
+    assert to_set == {"shared_secret": SECRET, "shared_secret_host": "supplier.example.com"}
+    assert to_clear == set()
+
+
+@pytest.mark.parametrize(
+    ("set_values", "clear"),
+    [
+        # A secret with no host it may be sent to.
+        ({"shared_secret": SECRET}, []),
+        ({"shared_secret": SECRET, "shared_secret_host": "  "}, []),
+        # Re-pointing a stored secret without typing it again.
+        ({"shared_secret_host": "other.example.com"}, []),
+        ({"shared_secret": "", "shared_secret_host": "other.example.com"}, []),
+        # A host that is no host.
+        ({"shared_secret": SECRET, "shared_secret_host": "not a host"}, []),
+        # Unbinding a secret that stays stored.
+        ({}, ["shared_secret_host"]),
+    ],
+)
+def test_the_punchout_host_is_never_written_apart_from_its_secret(set_values, clear):
+    with pytest.raises(provider_credentials.CredentialPathError) as exc:
+        provider_credentials.validate_update("punchout", set_values, clear)
+    assert SECRET not in str(exc.value)
+
+
+def test_clearing_the_punchout_secret_clears_its_host():
+    _set, to_clear = provider_credentials.validate_update("punchout", {}, ["shared_secret"])
+    assert to_clear == {"shared_secret", "shared_secret_host"}
+
+
+def test_the_punchout_host_rides_with_the_secret_and_never_from_the_jsonb():
+    """`adapter_config` hands the cXML adapter the sealed host; a host typed
+    into the plain settings is stripped like a secret, so it cannot stand in
+    for (or re-point) the sealed one — and a PATCH carrying it is refused."""
+    public = {"provider": "cxml", "shared_secret_host": "attacker.example", "buyer_identity": "b"}
+    assert provider_credentials.extract_secrets("punchout", public) == {
+        "shared_secret_host": "attacker.example"
+    }
+    stripped = provider_credentials.strip_secrets("punchout", public)
+    assert stripped == {"provider": "cxml", "buyer_identity": "b"}
+    merged = provider_credentials.inject_secrets(
+        "punchout",
+        stripped,
+        {"shared_secret": SECRET, "shared_secret_host": "supplier.example.com"},
+    )
+    assert merged["shared_secret_host"] == "supplier.example.com"
+
+
+def test_a_punchout_provider_change_drops_the_host_with_the_secret():
+    # `PATCH /api/organization` drops every SECRET_FIELDS path of the block.
+    assert provider_credentials.destination_secrets_to_drop(
+        "punchout", {"provider": "cxml"}, {"provider": "mock"}
+    )
+    assert {"shared_secret", "shared_secret_host"} <= provider_credentials.SECRET_FIELDS["punchout"]
