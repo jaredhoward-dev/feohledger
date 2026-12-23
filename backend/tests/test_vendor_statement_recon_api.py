@@ -888,6 +888,159 @@ async def test_close_readiness_flags_over_threshold_clears_under(realdb):
         assert all(v["vendor_id"] != vendor_id for v in under["blocking_vendors"])
 
 
+async def _set_org_settings(realdb, key: str, **blocks) -> None:
+    org_id = realdb.info(key).org_id
+    async with realdb.control_sessionmaker()() as s:
+        org = (await s.execute(select(Organization).where(Organization.id == org_id))).scalar_one()
+        org.settings = {**(org.settings or {}), **blocks}
+        await s.commit()
+
+
+async def _open_run(c, vendor_id: str, currency: str, amount: str) -> None:
+    resp = await c.post(
+        "/api/vendor-statements",
+        json={
+            "vendor_id": vendor_id,
+            "statement_date": _TODAY.isoformat(),
+            "currency": currency,
+            "lines": [_line(f"OPEN-{currency}", amount)],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def _blocked(res: dict, vendor_id: str) -> list[dict]:
+    return [v for v in res["blocking_vendors"] if v["vendor_id"] == vendor_id]
+
+
+async def test_close_readiness_names_the_threshold_currency_and_needs_no_rate_for_it(realdb):
+    """The threshold is an amount of the reporting currency. A run already in
+    that currency is measured against the figure as given: no rate is fetched
+    (the org's FX provider here is one we have no adapter for, so any fetch
+    would leave the run unjudged)."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Home Currency Co")
+    await _set_org_settings(realdb, "a", reporting_currency="EUR", fx={"provider": "nope"})
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await _open_run(c, vendor_id, "EUR", "1000.01")
+        over = (await c.get("/api/vendor-statements/close-readiness?materiality=1000")).json()
+        exact = (await c.get("/api/vendor-statements/close-readiness?materiality=1000.01")).json()
+
+    assert over["materiality_currency"] == "EUR"
+    assert over["materiality_threshold"] == 1000.0
+    assert over["unconverted_count"] == 0
+    (row,) = _blocked(over, vendor_id)
+    assert row["materiality_threshold"] == 1000.0
+    assert row["threshold_unconverted"] is False
+    # Exactly on the threshold is not over it.
+    assert _blocked(exact, vendor_id) == []
+
+
+async def test_close_readiness_converts_the_threshold_into_a_yen_run(realdb):
+    """USD 1,000 is JPY 154,000 at the mock rate, on the whole-yen grid. A
+    JPY 5,000 balance (about USD 32) read against the bare 1,000 blocked close;
+    a JPY 154,001 balance must, and JPY 154,000 must not."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    small = await _add_vendor(mk, org_id, name="Small Yen Co")
+    edge = await _add_vendor(mk, org_id, name="Edge Yen Co")
+    big = await _add_vendor(mk, org_id, name="Big Yen Co")
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await _open_run(c, small, "JPY", "5000")
+        await _open_run(c, edge, "JPY", "154000")
+        await _open_run(c, big, "JPY", "154001")
+        res = (await c.get("/api/vendor-statements/close-readiness?materiality=1000")).json()
+
+    assert res["materiality_currency"] == "USD"
+    assert res["materiality_threshold"] == 1000.0
+    assert _blocked(res, small) == []
+    assert _blocked(res, edge) == []
+    (row,) = _blocked(res, big)
+    assert row["currency"] == "JPY"
+    assert row["unreconciled_amount"] == 154001.0
+    assert row["materiality_threshold"] == 154000.0
+    assert row["threshold_unconverted"] is False
+    assert res["unconverted_count"] == 0
+
+
+async def test_close_readiness_converts_the_threshold_into_a_three_decimal_run(realdb):
+    """USD 1,000 at 0.30777 KWD per USD is KWD 307.770, kept to the fils. A
+    KWD 900 balance (about USD 2,900) passed under the bare 1,000; it blocks.
+    One fils over the converted threshold blocks, the threshold itself does
+    not."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    under = await _add_vendor(mk, org_id, name="Edge Dinar Co")
+    over = await _add_vendor(mk, org_id, name="Fils Over Co")
+    large = await _add_vendor(mk, org_id, name="Large Dinar Co")
+    await _set_org_settings(realdb, "a", fx={"provider": "mock", "mock_rates": {"KWD": "0.30777"}})
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await _open_run(c, under, "KWD", "307.770")
+        await _open_run(c, over, "KWD", "307.771")
+        await _open_run(c, large, "KWD", "900.000")
+        res = (await c.get("/api/vendor-statements/close-readiness?materiality=1000")).json()
+
+    assert _blocked(res, under) == []
+    (row,) = _blocked(res, over)
+    assert Decimal(str(row["materiality_threshold"])) == Decimal("307.770")
+    assert Decimal(str(row["unreconciled_amount"])) == Decimal("307.771")
+    assert len(_blocked(res, large)) == 1
+    assert res["unconverted_count"] == 0
+
+
+async def test_close_readiness_does_not_judge_a_run_it_has_no_rate_for(realdb):
+    """The mock provider quotes no KWD. A KWD run with an open balance is then
+    neither passed nor compared against the bare figure: it blocks, marked
+    unconverted with no threshold, even under a threshold no balance could
+    reach. An open run with a zero balance needs no rate and does not block."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    open_vendor = await _add_vendor(mk, org_id, name="No Rate Co")
+    zero_vendor = await _add_vendor(mk, org_id, name="Zero Dinar Co")
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await _open_run(c, open_vendor, "KWD", "1.000")
+        res = (await c.get("/api/vendor-statements/close-readiness?materiality=1000000000")).json()
+        assert res["is_close_ready"] is False
+        (row,) = _blocked(res, open_vendor)
+        assert row["threshold_unconverted"] is True
+        assert row["materiality_threshold"] is None
+        assert Decimal(str(row["unreconciled_amount"])) == Decimal("1.000")
+        assert res["unconverted_count"] == 1
+
+        # An open run whose one line is for nothing: zero is under every
+        # threshold in every currency, so it passes without a rate.
+        await _open_run(c, zero_vendor, "KWD", "0")
+        listed = (await c.get(f"/api/vendor-statements?vendor_id={zero_vendor}")).json()
+        assert [r["status"] for r in listed["items"]] == ["open"]
+        res = (await c.get("/api/vendor-statements/close-readiness")).json()
+    assert _blocked(res, zero_vendor) == []
+    assert res["unconverted_count"] == 1
+
+
+async def test_close_readiness_blocks_foreign_runs_when_the_fx_provider_is_unusable(realdb):
+    """A configured FX provider we have no adapter for is no rate source (it is
+    never swapped for the mock table), so a run outside the reporting currency
+    is not judged and blocks."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Euro Co")
+    await _set_org_settings(realdb, "a", fx={"provider": "nope"})
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await _open_run(c, vendor_id, "EUR", "1.00")
+        res = (await c.get("/api/vendor-statements/close-readiness")).json()
+
+    (row,) = _blocked(res, vendor_id)
+    assert row["threshold_unconverted"] is True
+    assert row["materiality_threshold"] is None
+    assert res["unconverted_count"] == 1
+
+
 async def test_close_readiness_blocks_on_a_line_in_another_currency(realdb):
     """A `£50,000.00` line on a EUR statement, naming no invoice we hold, has
     no amount the EUR close gate can read. Counted as 0 it would let close
