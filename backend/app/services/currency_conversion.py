@@ -624,17 +624,15 @@ def payment_reporting_amount_sql(
     # An invoice with no known currency is NOT the reporting currency
     # (decisions §473): its payment amount is in a currency nobody recorded.
     invoice_leg = func.coalesce(invoice_currency_key_sql(invoice_currency) == tgt, False)
+    rungs = [(home_leg, payment_source_amount), (invoice_leg, payment_amount)]
     if payment_usd_reported_amount is None or tgt != RECORDED_FIGURE_CURRENCY:
+        # No third rung at all: the column is not even named in the SQL.
         recorded_leg = false()
     else:
         recorded_leg = and_(~home_leg, ~invoice_leg, payment_usd_reported_amount.isnot(None))
+        rungs.append((recorded_leg, payment_usd_reported_amount))
     return PaymentReportingAmountSql(
-        amount=case(
-            (home_leg, payment_source_amount),
-            (invoice_leg, payment_amount),
-            (recorded_leg, payment_usd_reported_amount),
-            else_=None,
-        ),
+        amount=case(*rungs, else_=None),
         is_expressible=or_(home_leg, invoice_leg, recorded_leg),
         is_payment_amount=and_(
             invoice_leg,
