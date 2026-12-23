@@ -415,6 +415,18 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   none** (one from before owners existed): Partner Admin's **Name the
   client's owner** (`POST /api/partner/children/{id}/owner`, the sensitive
   step-up), the same new-account or owner-invitation paths as provisioning.
+* **A partner's re-send leaves a new owner's link alone for an hour.**
+  **Send owner a new link** (`POST
+  /api/partner/children/{id}/owner-invitation/resend`) for an owner whose
+  account is new replaces the set-password link, and the earlier ones stop
+  working. If the owner's last mail went less than an hour ago, nothing is
+  sent and nothing is ended: the partner is told a link is already out and
+  when it stops working (`sent: false`). The hour is measured from the
+  membership's `invite_expires_at`, which every send writes and a first mail
+  that failed clears. Each held request is recorded with the staffer who
+  made it, `user.invitation_resend_held` in the client's trail and
+  `partner.owner_invitation_resend_held` in the partner's, so the client can
+  see repeated attempts (decisions §897).
 * **The operator** sets an owner when none of these can (no owner and no
   partner to name one, a lost account): `scripts/set_workspace_owner.py --slug --email --reason`,
   for an active member only, recorded `workspace.owner_set_by_operator` first.
