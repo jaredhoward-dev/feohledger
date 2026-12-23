@@ -1947,18 +1947,23 @@ the runbook, no acceptance record on signup).
       out of the locked leg), raising its finding in its own transaction.
       **Trigger:** turning on `llm_anomaly_enabled` for a tenant with recurring
       templates.
-- [ ] **(c) Recording a payment's US-dollar figure has a route and no screen.**
-      `PUT /api/payments/{id}/usd-reported-amount` (decisions §900) records the
-      dollar figure, rate source and rate date of a completed payment with no
-      dollar leg, and the 1099 counts it, but nothing in the web app calls it:
-      the `/tax` page counts the payments that need a figure ("No USD figure")
-      and cannot list or fix them, so a non-USD-home tenant still needs the API
-      to file. **Durable fix:** list a vendor's payments with no figure from
-      the `/tax` row, with a form (amount, source, rate date) per payment that
-      shows the recorded figure and localizes its refusal codes; show the
-      recorded figure on the payment's detail. **Trigger:** the first
-      non-USD-home tenant with US payees, and in any case before the January
-      filing season.
+- [ ] **(c) The payments that still need a US-dollar figure cannot be listed,
+      and the phone does not show the figure.** The figure is recorded from a
+      payment's History row on `/payments` (decisions §900, §906), and the
+      `/tax` page links to the completed History list, but nothing filters
+      that list to the payments the 1099 is leaving out: `/tax` gives a count
+      per vendor, and the payment payload does not say whether a payment has a
+      dollar leg (`source_amount`), so a payment that has one is offered the
+      action and refused with `payment_usd_figure_established`. The mobile
+      payment model does not carry the four `usd_reported_*` fields.
+      **Durable fix:** a server verdict per History row (the
+      `usd_figure_refusal` gate, as the other row actions carry theirs) and a
+      `needs_usd_figure` filter on `GET /api/payments`, optionally by vendor;
+      link each `/tax` row's flag to that vendor's filtered list; add the
+      fields to the mobile model and show the figure on its payment detail.
+      **Trigger:** the first non-USD-home tenant with more completed foreign
+      payments than one History page shows, and before the January filing
+      season.
 - [ ] **(c) A vendor who crosses the 1099 threshold after the year's batch was
       filed is not flagged as owing a form.** A first recorded dollar figure
       (decisions §900), or any payment recorded afterwards with a date inside
@@ -1983,8 +1988,9 @@ the runbook, no acceptance record on signup).
       figure with the FX adapter's rate for the rate date and return a warning
       the caller must acknowledge (advisory, never a stored conversion, §35),
       or refuse outside a band on figure ÷ amount; and/or a second approver
-      for a figure, with the recorder kept on the row. **Trigger:** the first
-      non-USD-home tenant filing, or the screen for it being built.
+      for a figure, with the recorder kept on the row. **Trigger:** met in
+      part: the screen exists (decisions §906) and adds no check of its own;
+      do this before the first non-USD-home tenant files.
 - [ ] **(c) One person can raise a contract's cap and then draw past the old
       one.** An `ap_manager` may PATCH `not_to_exceed` off or raise
       `spend_limit` on an active contract and then create a PO against it; both
