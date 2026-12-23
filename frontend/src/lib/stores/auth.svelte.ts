@@ -185,6 +185,12 @@ interface User {
 	// confirmed it as theirs yet (decisions §703): `layout/NoAdminNotice`
 	// offers "Confirm ownership" (`POST /api/organization/owner/confirm`).
 	owner_confirmation_needed?: boolean;
+	// The caller may start an ownership claim: the claim route's own verdict
+	// (decisions §898), so no page restates who may. The roster offers it
+	// from the owner's row; `layout/NoAdminNotice` when the workspace has no
+	// owner (`workspace_without_owner`) or no admin of its own.
+	can_claim_owner?: boolean;
+	workspace_without_owner?: boolean;
 	// Money roles held until the workspace confirms this person (a partner's
 	// team member who added them left, decisions §703). Not in `roles`
 	// meanwhile. `layout/HeldRolesNotice` names them.

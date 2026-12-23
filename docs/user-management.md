@@ -294,7 +294,15 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
 * **Claiming ownership when the owner has left.** Any active **independent**
   admin (below) who is not the owner can claim ownership from the owner's
   edit dialog (`POST /api/organization/owner/claim`, the account step-up),
-  one claim at a time. The owner is emailed at once and every day while it
+  one claim at a time. Who may claim is one rule,
+  `services/owner_claims.standing_refusal`: the route refuses on it,
+  `start_claim` re-reads it under the lock, and `GET /api/auth/me` answers it
+  as `can_claim_owner`, which is all the page reads (decisions §898). A
+  workspace with **no owner** has no row to claim from, so the notice at the
+  top of each page (`layout/NoAdminNotice`) offers **Claim ownership** there
+  (`workspace_without_owner` on `/me`), and likewise to an admin of a
+  workspace with no admin of its own whose handover went stale (below). A
+  cooldown does not hide the offer: its refusal names the date. The owner is emailed at once and every day while it
   is open, sees it at the top of every page and on the roster, and cancels it
   in one action, confirmed with their account step-up
   (`POST /api/organization/owner/claim/cancel`, `{"step_up"}`); transferring
@@ -397,7 +405,9 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   (`partner_can_name`, Partner Admin's **Name the client's owner**), or
   neither (`none`), with FeohLedger support's address in each case. It never
   says an owner "has not joined" when nobody was named. The owner sees their own
-  version, with **Restore admin access**.
+  version, with **Restore admin access**. An admin `/me` says may claim
+  ownership (`can_claim_owner`) is offered **Claim ownership** under it, the
+  roster's claim with the same account step-up (decisions §898).
 * **The no-admin emails.** When a partner's leaver leaves a client workspace
   with no independent admin (offboarding or detach), one email goes to each
   of: the owner, told how to restore their admin access (the notice's

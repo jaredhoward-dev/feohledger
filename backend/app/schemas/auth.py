@@ -179,6 +179,13 @@ class UserResponse(BaseModel):
     #: confirmed it as theirs yet (`POST /api/organization/owner/confirm`);
     #: until then they do not count as its own admin (decisions §703).
     owner_confirmation_needed: bool = False
+    #: The caller may start an ownership claim now (`POST
+    #: /api/organization/owner/claim` would not refuse who they are): the
+    #: route's own rule, `services/owner_claims.can_claim` (decisions §898).
+    #: `workspace_without_owner`: nobody owns it, so no roster row offers
+    #: the claim and the workspace notice does.
+    can_claim_owner: bool = False
+    workspace_without_owner: bool = False
     #: Money roles this person holds that count for nothing until the owner
     #: or an independent admin confirms them (a partner's leaver added them,
     #: decisions §703). Not in `roles` / `permissions` meanwhile.
