@@ -41,6 +41,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.database import get_tenant_engine
+from app.utils.dates import utc_today
 
 if TYPE_CHECKING:
     from app.models.data_subject_request import DataSubjectRequest
@@ -267,7 +268,7 @@ async def notify_extension_undelivered(db: AsyncSession, row: DataSubjectRequest
         "received": row.created_at.astimezone(UTC).date(),
         "due": term.due,
         "tell_by": term.tell_by,
-        "late": datetime.now(UTC).date() > term.tell_by,
+        "late": utc_today() > term.tell_by,
     }
 
     def _render(locale: str | None = None):
