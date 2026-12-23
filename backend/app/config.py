@@ -379,7 +379,9 @@ class Settings(BaseSettings):
     scheduled_reports_enabled: bool = False
     scheduled_reports_tick_seconds: int = 3600
     # Vendor statement reconciliation: the platform-default materiality
-    # threshold (in the run's currency) above which a vendor's leftover
+    # threshold, an amount of the ORGANISATION'S REPORTING CURRENCY (converted
+    # into each run's own currency at the current rate; a run with no rate is
+    # not judged and blocks, decisions §899), above which a vendor's leftover
     # unreconciled balance (missing-on-our-side + amount-mismatch, unresolved)
     # flags the vendor as not-close-ready on GET /api/vendor-statements/
     # close-readiness. A per-call `?materiality=` query param overrides it.

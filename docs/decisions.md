@@ -49135,3 +49135,181 @@ secret would need a per-catalog credential, which this block does not model.
 Docs: `backend/docs/erp-integration.md` (§ SYSPRO direct adapter, § Sage Business Cloud Accounting — South Africa, § Blackbaud Financial Edge NXT direct adapter) and `docs/followups.md`, where the §615 follow-up (c) now names Sage Accounting (the global v3.1 adapter) as the one listing adapter still unpaged; it had been missing from that list.
 
 **Not verified:** nothing has run against a real Sage SA company, FE NXT environment or SYSPRO host, and fake-erp's e2e was not run. Sage's pages do not name the comparison operators or define `TotalResults`, so `ID gt` and "the count of rows the filter matched" are assumed; were either wrong, the walk fails `fetch_failed` (or the request 400s) and no link is lost. SKY's paging pages (developer.blackbaud.com) refused automated reads on 2026-12-22, so its `limit` / `offset` / `count` contract is as the adapter already relied on, not re-read; SKY's row order between requests is undocumented, which is why the count proof is there. SYSPRO's COMFND documentation was not re-read; the `GT` walk is the one the PO listing already depends on.
+
+## 897. A partner's re-send leaves a new owner's set-password link alone for an hour (closes the follow-up "A partner's re-send replaces the link a new owner is about to use")
+
+**Problem.** `POST /api/partner/children/{id}/owner-invitation/resend`, for an owner whose account is new and has no password, ended every earlier set-password link (`password_reset.revoke_outstanding`) and mailed a new one, up to 5 an hour per child. A partner admin who pressed it again and again, by mistake or on purpose, could keep the owner from finishing setup: each link stopped working before it was used. Nothing was granted to anyone and the address could not be changed, so the harm was delay only (fraud round-4 N7, low). The child's trail recorded each re-send as `user.invitation_resent` with its actor, but a re-send that should not have replaced anything looked the same as one that should.
+
+**Decision.**
+
+1. **A re-send within an hour of the owner's last mail sends nothing and ends nothing** (`OWNER_LINK_FRESH_WINDOW`, one hour). It answers `200` with `sent: false` and `expires_at` of the link already out. Past the hour it replaces and revokes as before, which is what makes a mislaid link harmless. The newest link therefore always has at least an hour to be used, and at most one link an hour can be replaced.
+2. **The hour is read from the membership's `invite_expires_at`.** Every send of this owner's link writes it as "now plus the link lifetime" (provisioning, naming the owner, this re-send, the child admin's own reset), so the send time is that date less `FEOH_SET_PASSWORD_LINK_TTL_HOURS`. No new column and no migration. A date that would put the send in the future (the lifetime was shortened since) proves nothing and holds nothing back.
+3. **A first mail that failed leaves no date.** Provisioning mails the owner's link after its commit, best-effort. It used to keep `invite_expires_at` either way; it now clears it when the mail fails, so the record says no link is out and the partner's first re-send goes at once. The other writers send before they commit, so a failed send already left nothing.
+4. **The window is decided before the account's state is read.** The route mails a set-password link to a fresh account and a where-to-sign-in reminder to one that has since set a password or joined another workspace, and answers the same for both (§703). The held answer covers both alike, so `sent` tells the partner nothing about which the account is.
+5. **A held re-send is recorded under its own action, with its actor, in both trails:** `user.invitation_resend_held` in the child (`delivery: "none"`, the partner's id and name, `owner: true`) and `partner.owner_invitation_resend_held` in the partner. The existing actions keep meaning "a mail went". The child's admins and owner can see a run of held requests and who made them.
+6. **The page says which happened.** `OwnerInvitationResent.sent` drives the Partner Admin toast: the existing "a new link went" line, or "the owner was sent a link in the last hour; it works until …; nothing new was sent" (six locales).
+
+**A held re-send does not spend the mail budget.** The route keeps two budgets per child: every request spends a looser one (`OWNER_RESEND_REQUESTS_PER_HOUR`, 30 an hour), which bounds the audit rows a held re-send writes, and only a request about to mail spends the 5 an hour. With one budget, five presses inside the hour sent nothing and then refused the sixth, the first that would have delivered a link (found in review). Pinned in `test_a_resend_within_the_hour_leaves_the_owners_link_alone`.
+
+**Rejected.**
+- *Lower the budget from 5 an hour.* Any budget above one an hour still lets a link be ended minutes after it is sent, and one an hour as a 429 tells the partner nothing about the link that is out.
+- *Answer `429` or `409` inside the window.* The partner's question is "does the owner have a working link"; the honest answer is yes, with its expiry. A refusal reads as a fault and invites another try.
+- *Keep the same audit action with a `sent: false` detail.* The trail's headline would read "Invitation sent again" for a request that sent nothing.
+- *Mail a new link without revoking the earlier ones.* Several live set-password links for one account is what replace-and-revoke exists to prevent, and the owner's inbox would still fill at the partner's pace.
+- *A `last_link_sent_at` column.* A migration on every control plane for a fact `invite_expires_at` already carries, once the failed first mail stops writing it.
+- *Read the last send from the token store.* Tokens are keyed by their hash, with no per-account index of when one was minted, and a token minted for a mail that then failed would count as sent.
+
+**Not changed.** The handover branch of the same route (an existing account's `makes_owner` invitation, `membership_invitations.reissue`) still replaces its link on every re-send; it is tracked as a follow-up. The child's own admins' reset (`POST /api/admin/users/{id}/reset-password`) is their act in their workspace and is not windowed.
+
+**Where it is pinned.** `backend/tests/test_workspace_owner.py`: a re-send 59 minutes after the last link, for a fresh account and for one that has set a password (nothing mailed, the earlier token still live, the membership's date unchanged, `sent: false` with that date, a held row with the actor in both trails and no `user.invitation_resent`), then the same child past the hour (mailed, earlier token ended); a provisioning whose mail failed (no date, the first re-send mails); the existing re-send tests, aged past the hour.
+
+Docs: `backend/docs/api-surface.md` § partner; `docs/user-management.md`.
+
+## 898. `/api/auth/me` says who may claim ownership, and the no-owner notice offers the claim (#614; closes the §703 follow-up "a claim on a workspace with no owner, or with a stale handover, has no button")
+
+**Problem.** The roster offered "Claim ownership" from the owner's row, and only when the caller's own row read `independent`. Two callers the route accepts had no button: an admin of a workspace with **no owner** (there is no owner row to open), and an admin who may claim only because the handover went **stale** (§703 round 4: such an admin is not independent, so the roster's test said no). Both could claim through `POST /api/organization/owner/claim` and neither from the page. The page's test was also a second copy of the rule, already wrong once.
+
+**Decision.**
+
+1. **One rule, three readers.** `services/owner_claims.standing_refusal(db, org, membership_id=…)` answers why this member may not claim: they own the workspace, a named owner may still accept (`claim_blocked_by_handover`), they are not an eligible admin (`_claimant_eligible`, with its stale-handover branch), or a claim is open. `start_refusal` is that plus the cooldowns. The route's cheap refusals before the step-up are `start_refusal`; `start_claim` re-reads the same function under the org row lock; `GET /api/auth/me` answers `can_claim_owner = standing_refusal is None`. The codes, statuses and order of the route's refusals are unchanged.
+2. **A cooldown does not hide the offer.** `can_claim_owner` leaves the cooldowns out: they end on a date, and the route's refusal names it (`owner_claim_cooldown`, `params.until`). Hiding the button would take that answer away and leave the admin with no way to learn when. An open claim does hide it: the offer would only ever be refused, and the open claim is shown on the roster.
+3. **`/me` asks only for admins.** Every eligible claimant is an admin in force (`admin_independence.admin_standings` is what both branches of `_claimant_eligible` read), so a caller without the system `admin` role gets `false` with no read. This is a cost guard, not a second rule: it can only say no where the rule says no.
+4. **`workspace_without_owner` on `/me`** (`organizations.owner_membership_id IS NULL`) says the roster has no row to claim from. It is a fact about where the offer can be shown, not about who may claim.
+5. **Where the claim is offered.** The roster's owner row offers it when `can_claim_owner` (its `independent` test is gone, so a stale handover's admin finds it against the interim owner too). `layout/NoAdminNotice` offers it when `can_claim_owner` and the workspace has no owner or no admin of its own. In an ordinary workspace (an owner, admins of its own) the notice says nothing: the roster is where that claim lives, and a standing banner on every admin's every page would be noise. The root layout loads the notices for `can_claim_owner && workspace_without_owner` as well.
+6. **The same flow.** The notice opens `ui/AccountStepUpDialog` with operation `workspace_owner_claim` and calls `startOwnerClaim`, as the roster does; no second dialog, route or audit action. Its copy does not name an owner (there may be none): two new strings, `org.noOwner.claim` and `org.noOwner.claimed`, in all six locales; the button, title and busy label are the roster's keys.
+7. **The flag is refreshed where it can change.** The roster re-reads `/me` after a claim starts and when the claim panel reports a change (withdrawn, cancelled), and the notice after its own claim, so the offer does not outlive or trail the claim on the same page.
+
+**Rejected.**
+- *Teaching the page the stale-handover rule* (a `handover_stale` flag plus the roster's `independent`). It restates the rule in a second language, the mistake being fixed.
+- *`can_claim_owner` as the route's whole answer, cooldowns included.* See point 2.
+- *The notice wherever `can_claim_owner` is true.* True for every independent admin of every workspace with an owner; see point 5.
+- *A no-owner row on the roster.* A row that is nobody, in a table of people, for one action; the notice already speaks about the missing owner.
+- *Mobile.* `mobile/lib/models` reads `/me` by key, so the new fields change nothing there, and the phone has no ownership surface.
+
+**Where it is pinned.** `backend/tests/test_owner_claims.py`, on real databases, each beside the route's own answer: no owner (an admin is offered it, a non-admin is not, an open claim ends it); an owner (never to the owner); a held admin; a handover that is pending, then stale, for a dependent admin; a cooldown (still offered, the route answers with the date). `frontend/tests-e2e/admin/owner-claim.spec.ts`: the roster's button reads the flag; the notice offers the claim, takes the step-up and posts it.
+
+Docs: `docs/user-management.md` (Claiming ownership; the no-admin notice), `backend/docs/api-surface.md` (`/auth`).
+
+**Not verified.** The notice has no unit test (no notice has one); its e2e case was written and left to CI. The five translations have had no native reader.
+
+## 899. The vendor close-readiness threshold is an amount of the reporting currency, converted into each statement run's currency; a run with no rate is not judged and blocks (closes the §647–§652 follow-up "close-readiness applies one materiality figure in every run's own currency")
+
+**Context.** `GET /api/vendor-statements/close-readiness` compared each
+vendor's latest open statement run against one bare number
+(`FEOH_STATEMENT_RECON_MATERIALITY_DEFAULT`, or `?materiality=`) in whatever
+currency the run was in. Nothing was summed across currencies, but the figure
+stood for very different money: 1,000 was about USD 7 on a JPY statement and
+about USD 3,250 on a KWD one, so a yen supplier blocked close over small change
+and a dinar supplier passed with a material balance open. The setting's docs
+said "run currency", the response carried no currency for the threshold, and
+the web card did not show the threshold at all.
+
+**Decision.**
+
+1. **The threshold is an amount of the organisation's reporting currency**
+   (`currency_conversion.resolve_reporting_currency`, the anchor every
+   reporting rollup and the approval / CFO thresholds already use). The
+   platform default and the `?materiality=` override are both read in it. The
+   response names it: `materiality_currency` beside `materiality_threshold`.
+2. **Each run is measured against the threshold converted into the run's
+   currency**, through `currency_conversion.convert_amount` (the
+   reporting-currency path) with the org's FX adapter, in a small owner,
+   `services/statement_close_materiality.materiality_in_run_currency`. A
+   converted figure is rounded half-up to the run currency's minor unit, as
+   §840 item 2 has every rate-converted figure: whole yen, the fils for a
+   dinar. Converting the threshold, not the balance, keeps the comparison in
+   the currency the lines are stored in, so the per-line sums stay exact and
+   only one figure per currency is rounded. One fetch per currency per
+   request, and only for a currency that has a balance to judge; the adapter
+   is not built at all for a workspace whose statements are all in its
+   reporting currency.
+3. **A run in the reporting currency needs no rate** and is compared against
+   the figure exactly as given (no rounding hop, so the on-the-threshold
+   behaviour of every existing single-currency workspace is unchanged).
+4. **No rate means not judged, and not judged blocks.** A currency the
+   provider does not quote, a provider error, a non-positive rate, a
+   configured FX provider we have no adapter for (§29: never swapped for the
+   mock table), or a malformed reporting currency (which resolves to `""`,
+   §473) all yield no threshold. The vendor is listed as blocking with
+   `threshold_unconverted: true` and `materiality_threshold: null`, and the
+   response counts such vendors in `unconverted_count`, the name the
+   reporting rollups already give "no rate reached this row". The bare number
+   is never compared across currencies. The one exception is a run with
+   nothing to measure (a zero balance and no line of unknown size): zero is
+   under every non-negative threshold in every currency, so it passes without
+   a rate. A line of unknown size still blocks whatever the threshold (§647).
+5. **The rate is the current one and nothing is stored.** A statement run
+   carries no locked rate and readiness is recomputed on every read from the
+   live lines; it is a question about today's open balance, not a booked
+   figure a market move must not rewrite. Each blocking vendor row carries the
+   converted threshold (`materiality_threshold`, in the row's `currency`)
+   beside its `unreconciled_amount`, so a reader can see what the run was
+   measured against.
+6. **The web card names the currency.** Its sub-line reads the threshold
+   through `formatMoney` with `materiality_currency` ("Threshold $1,000.00"),
+   then the unreadable-line count, then how many vendors have no exchange
+   rate. When the response names no currency the threshold is not shown: a
+   bare figure there is the ambiguity this entry ends. Two short strings in
+   all six locales; no new component.
+
+**Rejected.**
+
+- *A per-currency threshold map.* It fits no existing shape: the setting is
+  one platform-wide `Decimal` env value and there is no per-org materiality
+  block to hang a map on. A map also fails closed far more often (every
+  currency a supplier bills in must be keyed in before its vendor can pass),
+  and it has to be re-keyed as rates move, where conversion needs nothing
+  from the operator.
+- *Converting each run's balance into the reporting currency instead.* Same
+  verdict away from the rounding edge, but it rounds a sum of stored lines
+  onto another currency's grid and returns an `unreconciled_amount` the
+  statement does not show. The threshold is the synthetic figure, so it is
+  the one converted.
+- *Locking a rate on the run at import.* It needs a tenant migration and
+  makes readiness depend on the day a statement happened to be uploaded,
+  while the question is asked at month end about the present balance.
+- *Passing a run when no rate is available, or falling back to the bare
+  comparison.* Both are the silent substitution §160 / §196 / §473 forbid:
+  the first lets a balance of unknown size through the period-close gate, the
+  second is the defect itself.
+- *Blocking a no-rate run that has nothing open.* There is nothing to judge;
+  blocking it would stop close on a currency name alone.
+
+**Consequences.** No migration, no new route, no new setting. A workspace
+whose statements are all in its reporting currency sees the same verdicts as
+before. A workspace with foreign-currency statements gets verdicts that follow
+the money, and one whose FX provider cannot quote a supplier's currency sees
+that supplier block close until a rate exists (or its lines are resolved).
+The endpoint now reads the organisation row and, for foreign-currency runs,
+makes one FX provider call per currency. Tests:
+`tests/test_vendor_statement_recon_api.py` (same-currency with an unusable
+provider, JPY, KWD at three places, no rate, zero balance with no rate,
+unusable provider) and `frontend/src/lib/types/vendorStatementRecon.test.ts`.
+Docs: `backend/docs/vendor-statement-reconciliation.md` § The threshold has a
+currency, `docs/environment.md`.
+
+---
+
+## 900. Pillow's ImageMath overflow is ignored until 2027-01-31, because nothing here runs it and no fixed release exists
+
+**Context.** Code scanning reports GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940,
+medium) on both backend locks: in Pillow up to 13.0.0, an `ImageMath` integer
+divide or modulo by `-1` can crash the process. 13.0.0 is the latest release
+(PyPI, checked 2026-12-23). The fix is merged upstream
+(python-pillow/Pillow#10641) and not released, and an older pin is affected too.
+
+**Decision.** A reviewed `[[IgnoredVulns]]` entry in a root `osv-scanner.toml`,
+the route §349 set out, expiring 2027-01-31. The app opens images in two places
+(`services/branding.py`, `services/image_preprocess.py`) and neither uses
+`ImageMath`; of the backend's dependencies only `qrcode` names it, in a comment.
+`backend/tests/test_osv_ignores.py` fails if anything under `app/` starts to
+use it while the entry stands, or if an entry has no reason or expiry.
+
+**Rejected.** Pinning Pillow to an unreleased commit: a source build of an
+image library in the production image, for code that never runs. Dismissing the
+alerts on GitHub: a dismissal has no expiry and nothing checks its reason.
+
+**Consequence.** On 2027-01-31 the finding returns unless Pillow has been
+upgraded and the entry removed (`docs/followups.md`). The key is `ignoreUntil`:
+osv-scanner 2.7.1 calls it deprecated for `effectiveUntil`, and CI pins 2.7.0,
+so change it together with that pin.

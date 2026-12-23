@@ -423,7 +423,7 @@
 		try {
 			const sent = await resendChildOwnerInvitation(child.id);
 			toast(
-				m('admin.partner.resendOwner.sent', {
+				m(sent.sent ? 'admin.partner.resendOwner.sent' : 'admin.partner.resendOwner.held', {
 					name: child.name,
 					date: formatDate(sent.expires_at, '—', {
 						month: 'short',
@@ -432,7 +432,7 @@
 						minute: '2-digit'
 					})
 				}),
-				'success'
+				sent.sent ? 'success' : 'info'
 			);
 		} catch (e) {
 			toast(e instanceof Error ? e.message : m('admin.partner.resendOwner.failed'), 'error');

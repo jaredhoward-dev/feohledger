@@ -5,7 +5,7 @@ name: Security
 #
 # How it runs, and why it blocks merges: this is a reusable workflow. ci.yml's
 # `security` job calls it on EVERY pull request and push to main, and the
-# `CI gate` job (the single required check on `main`) needs that job, so a red
+# `CI gate` job (a required check on `main`) needs that job, so a red
 # CodeQL or Trivy job blocks the merge. It used to carry its own
 # `pull_request` / `push` triggers and sat outside the gate, where a red
 # result was advisory in practice. Those triggers were removed rather than

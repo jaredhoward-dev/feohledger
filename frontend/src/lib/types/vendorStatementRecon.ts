@@ -1,4 +1,4 @@
-import type { MoneyAmount, MoneyString } from '#lib/utils/money.ts';
+import { formatMoney, type MoneyAmount, type MoneyString } from '#lib/utils/money.ts';
 
 // Types for the Vendor Statement Reconciliation surface. Mirrors the JSON
 // returned by the `/api/vendor-statements` endpoints (the Pydantic contract in
@@ -238,12 +238,25 @@ export interface CloseReadinessVendor {
 	 * blocked only by these shows 0.00 there.
 	 */
 	unknown_amount_line_count: number;
+	/**
+	 * The threshold this run was measured against, in the run's `currency`
+	 * (the response's figure converted at the current rate). `null` with
+	 * `threshold_unconverted` when there was no rate: the run was not judged,
+	 * so it blocks.
+	 */
+	materiality_threshold: MoneyAmount | null;
+	threshold_unconverted: boolean;
 }
 
 export interface CloseReadinessResponse {
+	/** An amount of `materiality_currency`, not of each run's own currency. */
 	materiality_threshold: MoneyAmount;
+	/** The organisation's reporting currency; `''` when it is misconfigured. */
+	materiality_currency: string;
 	blocking_vendors: CloseReadinessVendor[];
 	is_close_ready: boolean;
+	/** Blocking vendors not judged for want of a rate into their run's currency. */
+	unconverted_count: number;
 }
 
 // --- Pure display helpers -------------------------------------------------
@@ -307,6 +320,35 @@ export function unknownAmountLineTotal(
 		if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) total += Math.round(raw);
 	}
 	return total;
+}
+
+/**
+ * How many blocking vendors could not be measured against the threshold
+ * because no exchange rate reaches their statement's currency. Anything that
+ * isn't a finite positive count (a response served before the field existed)
+ * reads as zero.
+ */
+export function unconvertedThresholdTotal(
+	response: Pick<CloseReadinessResponse, 'unconverted_count'> | null | undefined
+): number {
+	const raw = response?.unconverted_count;
+	return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+}
+
+/**
+ * The close-readiness threshold with its currency, or `null` when the
+ * response names none: a bare figure would read as an amount of whatever
+ * currency the reader assumes, which is the ambiguity the field ends.
+ */
+export function closeThresholdText(
+	response:
+		| Partial<Pick<CloseReadinessResponse, 'materiality_threshold' | 'materiality_currency'>>
+		| null
+		| undefined
+): string | null {
+	const currency = response?.materiality_currency;
+	if (typeof currency !== 'string' || !currency.trim()) return null;
+	return formatMoney(response?.materiality_threshold ?? null, { currency }, '') || null;
 }
 
 /**

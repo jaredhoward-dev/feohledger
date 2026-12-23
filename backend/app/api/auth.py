@@ -390,6 +390,7 @@ async def _user_response(
         **(await _no_admin_notice(db, org, user)),
         **(await _suspended_config_notice(db, org, user)),
         **(await _owner_claim_notice(db, org, user)),
+        **(await _owner_claim_offer(db, org, user)),
         # Decides ownership disputes on /admin/ownership-disputes (§709).
         is_platform_support=await is_platform_support(db, org, user),
         # Money roles held until the workspace confirms this person (§703).
@@ -437,6 +438,24 @@ async def _owner_claim_notice(
         "owner_claim_backing_domain": view.backing_domain,
         "owner_claim_cancellable": view.backing is None and not view.owner_departed,
     }
+
+
+async def _owner_claim_offer(db: AsyncSession, org: Organization | None, user: User | None) -> dict:
+    """Whether the caller may claim this workspace's ownership (§898): the
+    claim route's own rule (``owner_claims.can_claim``), so no page restates
+    it. Asked for admins only (every eligible claimant is one,
+    ``admin_independence.admin_standings``), which spares everyone else's
+    ``/me`` the read."""
+    from app.api.deps import ROLE_ADMIN
+    from app.services.owner_claims import can_claim
+
+    membership = getattr(user, "membership", None) if user is not None else None
+    if org is None or membership is None:
+        return {}
+    out = {"workspace_without_owner": org.owner_membership_id is None, "can_claim_owner": False}
+    if any(r.name == ROLE_ADMIN and r.organization_id is None for r in user.roles):
+        out["can_claim_owner"] = await can_claim(db, org, membership_id=membership.id)
+    return out
 
 
 async def _suspended_config_notice(

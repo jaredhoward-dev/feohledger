@@ -475,9 +475,35 @@ whose unreconciled total **exceeds** the materiality threshold is a
 `blocking_vendor`; the period is `is_close_ready` only when no vendor blocks.
 
 The threshold comes from `settings.statement_recon_materiality_default` (config
-key `statement_recon_materiality_default`, default `1000.0`), overridable
-per-request via `?materiality=` (≥ 0). It's parsed through `str()` into a
-`Decimal` so the comparison stays exact.
+key `statement_recon_materiality_default`, default `1000.00`), overridable
+per-request via `?materiality=` (≥ 0). Both are `Decimal`, so the comparison
+stays exact.
+
+### The threshold has a currency (decisions §899)
+
+The figure is an amount of the organisation's **reporting currency**
+(`currency_conversion.resolve_reporting_currency`), the setting and the
+`?materiality=` override alike. It is not an amount of each run's own currency:
+read that way, 1,000 was about USD 7 on a JPY statement and about USD 3,250 on
+a KWD one. The response names it (`materiality_currency`), and each run is
+measured against the threshold **converted into the run's currency**:
+
+| Run | Threshold it is measured against |
+|-----|----------------------------------|
+| In the reporting currency | The figure as given. No rate is fetched |
+| In another currency | `convert_amount` (the reporting-currency path) at the org's FX adapter's current rate, rounded half-up to the run currency's minor unit: whole yen, three places for a dinar. One fetch per currency per request (`services/statement_close_materiality.py`) |
+| In another currency, no rate | **Not judged, so it blocks.** The vendor row carries `threshold_unconverted: true` and `materiality_threshold: null`, and the response counts such vendors in `unconverted_count` (the name the reporting rollups use). No rate means: a currency the provider does not quote, a provider error, a non-positive rate, an FX provider we have no adapter for, or a misconfigured reporting currency (`materiality_currency: ""`) |
+
+A run with nothing unresolved to measure (a zero balance and no line of unknown
+size) is under every threshold in every currency, so it passes without a rate.
+The bare figure is never compared across currencies.
+
+Each blocking vendor row also carries `materiality_threshold`, the converted
+figure in that row's `currency`, beside its `unreconciled_amount`. The rate is
+today's, not one locked on the run: readiness is a question about the present
+balance, recomputed on every read, and nothing is stored. The web card shows
+the threshold with its currency ("Threshold $1,000.00") and how many vendors
+have no exchange rate.
 
 ## Intake paths
 

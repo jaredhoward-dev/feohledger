@@ -618,31 +618,11 @@ async def start_owner_claim(
             ),
         )
     # The cheap refusals before the step-up, so nobody proves who they are
-    # for an answer that was always no; all re-checked under the lock.
-    if _caller_owns(user, org):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=coded_refusal(
-                owner_svc.WORKSPACE_OWNER_ALREADY, owner_svc.OWNER_ALREADY_MESSAGE
-            ),
-        )
-    if await claims_svc.claim_blocked_by_handover(db, org):
-        raise _handover_pending()
-    if not await claims_svc._claimant_eligible(db, org, membership.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=coded_refusal(
-                claims_svc.OWNER_CLAIM_NOT_ALLOWED, claims_svc.OWNER_CLAIM_NOT_ALLOWED_MESSAGE
-            ),
-        )
-    if await claims_svc.open_claim(db, org.id) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=coded_refusal(claims_svc.OWNER_CLAIM_OPEN, claims_svc.OWNER_CLAIM_OPEN_MESSAGE),
-        )
-    cooldown = await claims_svc.claim_cooldown_refusal(db, org, user.id)
-    if cooldown is not None:
-        raise _refused(cooldown)
+    # for an answer that was always no; the same rule is re-read under the
+    # lock (`start_claim`) and answers `/api/auth/me` `can_claim_owner`.
+    refusal = await claims_svc.start_refusal(db, org, user_id=user.id, membership_id=membership.id)
+    if refusal is not None:
+        raise _refused(refusal)
     # Before the lock: a passkey proof commits this session.
     proofs = await require_account_step_up(
         user,

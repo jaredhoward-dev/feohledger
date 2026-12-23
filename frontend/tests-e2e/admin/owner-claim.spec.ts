@@ -4,16 +4,19 @@ import { controlPsql, currentTenantSlug, expect, test } from '../fixtures/helper
 /**
  * Ownership claims (decisions §703, Ownership claim).
  *
- *   - an independent admin who is not the owner finds "Claim ownership" in
+ *   - an admin `/api/auth/me` says may claim (`can_claim_owner`, decisions
+ *     §898) finds "Claim ownership" in
  *     the owner's edit dialog (which also says in text what Owner means),
  *     confirms with the account step-up, and the open claim shows above the
  *     roster without a Cancel (only the owner cancels);
  *   - the owner sees the claim on every page and cancels it with their account
  *     step-up, and on
  *     the roster; their own row says where Transfer lives;
- *   - the claimant withdraws their own claim with one click.
+ *   - the claimant withdraws their own claim with one click;
+ *   - with no owner there is no row to claim from, so the notice at the top
+ *     of each page offers the same claim.
  *
- * The roster (and its `independent` / `is_owner` flags) is the real backend's;
+ * The roster (and its `is_owner` flags) is the real backend's;
  * the worker workspace's owner is its seeded admin, the signed-in account.
  * Who that account is to the page (`/api/auth/me`) and the claim routes are
  * answered here so the shared workspace keeps its owner; the server rules
@@ -58,16 +61,28 @@ const CLAIM = {
 };
 
 test.describe('ownership claim', () => {
+	/**
+	 * Each action here ends with the page re-reading `/api/auth/me`, which
+	 * `meAs` answers through `route.fetch()`. That re-read can still be in
+	 * flight when the last assertion resolves, and the teardown then disposes
+	 * the response under the handler. Retire the handlers first, as
+	 * `a11y/target-size.spec.ts` explains.
+	 */
+	test.afterEach(async ({ page }) => {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
+
 	test('an independent admin claims ownership from the owner’s edit dialog', async ({ page }) => {
 		const email = ownerEmail();
 		expect(email, 'the worker workspace has an owner (scripts/seed.py)').toContain('@');
-		// The page sees the signed-in admin as NOT the owner; the roster still
-		// marks them independent (the real flag), so the claim is offered on the
-		// owner's row. The owner's row is theirs in reality, so it is shown as
-		// another person's by answering `/me` with a different id.
+		// The page sees the signed-in admin as NOT the owner, and as one who
+		// may claim (`can_claim_owner`, the server's verdict), so the claim is
+		// offered on the owner's row. The owner's row is theirs in reality, so
+		// it is shown as another person's by answering `/me` with a different id.
 		await meAs(page, {
 			id: '00000000-0000-4000-8000-0000000000aa',
 			is_owner: false,
+			can_claim_owner: true,
 			has_password: true,
 			password_sign_in_closed: false,
 			mfa_enabled: false
@@ -83,27 +98,6 @@ test.describe('ownership claim', () => {
 					return route.fulfill({ status: 201, json: { claim: CLAIM } });
 				}
 				return route.fulfill({ json: { claim: open ? CLAIM : null } });
-			}
-		);
-		// The caller's own roster row must read independent for the action.
-		await page.route(
-			(url) => url.pathname === '/api/admin/users',
-			async (route) => {
-				const real = await route.fetch();
-				const body = await real.json();
-				const items = body.items as Record<string, unknown>[];
-				if (Array.isArray(items)) {
-					items.push({
-						...items[0],
-						id: '00000000-0000-4000-8000-0000000000aa',
-						email: 'e2e-claimant@example.test',
-						full_name: 'E2E Claimant',
-						is_owner: false,
-						independent: true,
-						roles: [{ id: 'r', name: 'admin' }]
-					});
-				}
-				await route.fulfill({ response: real, json: body });
 			}
 		);
 		await page.goto('/admin');
@@ -219,5 +213,40 @@ test.describe('ownership claim', () => {
 		await expect(page.getByText('Ownership claim withdrawn.')).toBeVisible();
 		await expect(pending).toHaveCount(0);
 		expect(withdrawn).toBe(true);
+	});
+
+	test('with no owner, the notice on every page offers the claim', async ({ page }) => {
+		// What `/me` tells an admin of a workspace nobody owns (decisions
+		// §898): no roster row offers the claim, so the notice does.
+		await meAs(page, {
+			is_owner: false,
+			can_claim_owner: true,
+			workspace_without_owner: true,
+			has_password: true,
+			password_sign_in_closed: false,
+			mfa_enabled: false
+		});
+		const posted: Record<string, unknown>[] = [];
+		await page.route(
+			(url) => url.pathname === CLAIM_URL,
+			async (route) => {
+				if (route.request().method() === 'POST') {
+					posted.push(route.request().postDataJSON() as Record<string, unknown>);
+					return route.fulfill({ status: 201, json: { claim: CLAIM } });
+				}
+				return route.fulfill({ json: { claim: null } });
+			}
+		);
+		await page.goto('/');
+		const notice = page.getByTestId('no-admin-notice');
+		await expect(notice.getByTestId('owner-claim-offer')).toContainText(
+			'This workspace has no owner of its own. You can claim ownership'
+		);
+		await notice.getByRole('button', { name: 'Claim ownership' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Claim ownership of this workspace' });
+		await dialog.getByLabel('Your password').fill('the-password');
+		await dialog.getByTestId('account-step-up-confirm').click();
+		await expect(page.getByText('Ownership claimed.', { exact: true })).toBeVisible();
+		expect(posted).toEqual([{ step_up: { password: 'the-password' } }]);
 	});
 });

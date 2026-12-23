@@ -71,6 +71,17 @@ async function noDispute(page: Page, patch: Record<string, unknown> = {}) {
 }
 
 test.describe('backed ownership claim', () => {
+	/**
+	 * The page re-reads `/api/auth/me`, which `meAs` answers through
+	 * `route.fetch()`, after an action. That re-read can still be in flight when
+	 * the last assertion resolves, and the teardown then disposes the response
+	 * under the handler. Retire the handlers first, as
+	 * `a11y/target-size.spec.ts` explains.
+	 */
+	test.afterEach(async ({ page }) => {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
+
 	test('the claimant backs the claim with a DNS record on the owner’s domain', async ({ page }) => {
 		await meAs(page, { id: ME, is_owner: false, has_password: true, mfa_enabled: false });
 		await noDispute(page);

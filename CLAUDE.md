@@ -478,8 +478,8 @@ below or in `## Project invariants` — this is the index.)
     other's edits (a path-scoped commit grabs whatever is in the one shared tree);
     a worktree is the only real fix. A worktree commits on its own branch, and
     that branch reaches `main` **only through a pull request**: branch protection
-    on `main` requires a PR, a green `CI gate` check, linear history and resolved
-    conversations, enforced on admins too, so a local `git merge` into `main`
+    on `main` requires a PR, green `CI gate` and `lint title` checks, linear
+    history and resolved conversations, enforced on admins too, so a local `git merge` into `main`
     cannot be pushed. Root the branch on `origin/main`, push it, open the PR
     (`gh pr create`), and let it be squash-merged once green — merging is the
     operator's call. Retiring a worktree does NOT open or merge anything, so
@@ -583,8 +583,8 @@ Worktree notes:
   those variables do **not** reach, is [`frontend/tests-e2e/README.md` § Running
   from a worktree → Ports](frontend/tests-e2e/README.md#ports-e2e_web_origin--public_api_url).
 - **All work must end up on `main`, and only a PR gets it there.** Branch
-  protection on `main` requires a pull request with the `CI gate` check green,
-  linear history and every conversation resolved; it is enforced on admins, and
+  protection on `main` requires a pull request with the `CI gate` and
+  `lint title` checks green, linear history and every conversation resolved; it is enforced on admins, and
   force-pushes and deletions are refused (`gh api
   repos/jaredhoward-dev/feohledger/branches/main/protection`; also
   `docs/soc2-readiness.md`). A local `git merge` into `main` therefore cannot
