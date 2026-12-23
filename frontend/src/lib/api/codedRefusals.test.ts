@@ -20,6 +20,14 @@ import { messages as ptBRMain } from '../i18n/locales/pt-BR';
 import { messages as ptBRRefusal } from '../i18n/locales/refusal/pt-BR';
 import { messages as jaMain } from '../i18n/locales/ja';
 import { messages as jaRefusal } from '../i18n/locales/refusal/ja';
+// The vendors slice (decisions §893): a refusal names the vendor dialog's own
+// section heading, which lives there, so each locale's dict carries it too.
+import { enVendors } from '../i18n/locales/vendors/en';
+import { messages as deVendors } from '../i18n/locales/vendors/de';
+import { messages as frVendors } from '../i18n/locales/vendors/fr';
+import { messages as esVendors } from '../i18n/locales/vendors/es';
+import { messages as ptBRVendors } from '../i18n/locales/vendors/pt-BR';
+import { messages as jaVendors } from '../i18n/locales/vendors/ja';
 import { interpolate } from '../i18n/interpolate';
 import { setActiveFormatLocale } from '../i18n/formatLocale';
 import type { MessageKey } from '../i18n/messages';
@@ -41,12 +49,12 @@ import {
 
 // The refusal sentences are a catalogue slice (i18n/catalogues.ts); the app
 // reads both through `m()`, so the tests read them together.
-const en = { ...enMain, ...enRefusal };
-const de = { ...deMain, ...deRefusal };
-const fr = { ...frMain, ...frRefusal };
-const es = { ...esMain, ...esRefusal };
-const ptBR = { ...ptBRMain, ...ptBRRefusal };
-const ja = { ...jaMain, ...jaRefusal };
+const en = { ...enMain, ...enRefusal, ...enVendors };
+const de = { ...deMain, ...deRefusal, ...deVendors };
+const fr = { ...frMain, ...frRefusal, ...frVendors };
+const es = { ...esMain, ...esRefusal, ...esVendors };
+const ptBR = { ...ptBRMain, ...ptBRRefusal, ...ptBRVendors };
+const ja = { ...jaMain, ...jaRefusal, ...jaVendors };
 /** A key of the main catalogue or the refusal slice: what these tests index. */
 type RefusalTestKey = keyof typeof en;
 
