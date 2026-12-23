@@ -398,7 +398,7 @@
   "mfaHeading": "Vérifiez votre identité",
   "mfaPromptEmail": "Saisissez le code à 6 chiffres que nous vous avons envoyé par e-mail.",
   "mfaPromptTotp": "Saisissez le code à 6 chiffres de votre application d'authentification.",
-  "mfaEnforcedNotice": "Votre organisation exige une authentification à deux facteurs. Vérifiez maintenant avec un code par e-mail, puis terminez la configuration d'une application d'authentification dans l'application web.",
+  "mfaEnforcedNotice": "Un espace de travail dont vous êtes membre exige une authentification à deux facteurs. Vérifiez maintenant avec un code par e-mail, puis terminez la configuration d'une application d'authentification dans l'application web.",
   "mfaCode": "Code",
   "mfaCodeRequired": "Obligatoire",
   "mfaCodeTooShort": "Saisissez au moins 6 chiffres",

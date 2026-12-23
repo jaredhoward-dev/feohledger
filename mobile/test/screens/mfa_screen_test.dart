@@ -146,8 +146,14 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    // The org-enforcement note shows and the email prompt is the default.
-    expect(find.textContaining('organization requires'), findsOneWidget);
+    // The enforcement note shows and the email prompt is the default. It
+    // names no workspace: the requirement is the account's, and may come
+    // from another workspace than the one signed in to (decisions §768).
+    expect(
+      find.textContaining('A workspace you belong to requires'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('organization requires'), findsNothing);
     expect(find.textContaining('emailed you'), findsWidgets);
     // No way to switch to TOTP (not offered).
     expect(find.text('Use authenticator app instead'), findsNothing);

@@ -3686,7 +3686,7 @@ export const en = {
 	'auth.mfa.subtitle.totp': 'Enter the 6-digit code from your authenticator app.',
 	'auth.mfa.subtitle.email': "We'll email a one-time code to your account address.",
 	'auth.mfa.enrollNotice':
-		"Your organization requires MFA. After verifying with email, you'll be asked to set up an authenticator app.",
+		"A workspace you belong to requires MFA. After verifying with email, you'll be asked to set up an authenticator app.",
 	'auth.mfa.verifyWithPasskey': 'Verify with passkey',
 	'auth.mfa.waitingForPasskey': 'Waiting for passkey…',
 	'auth.mfa.emailMeCode': 'Email me a code',

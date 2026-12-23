@@ -186,7 +186,10 @@ test.describe('/login/mfa — challenge UI (sessionStorage-seeded)', () => {
 		await expect(page.getByRole('button', { name: 'Use authenticator app' })).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Use email instead' })).toHaveCount(0);
 		// must_enroll + email mode surfaces the enrollment notice.
-		await expect(page.getByText(/Your organization requires MFA/)).toBeVisible();
+		// It names no workspace: the requirement is the account's, and may come
+		// from another workspace than this page's (decisions §768).
+		await expect(page.getByText(/A workspace you belong to requires MFA/)).toBeVisible();
+		await expect(page.getByText(/Your organization requires/)).toHaveCount(0);
 	});
 
 	test('a bad TOTP code surfaces the verification error and stays on the page', async ({ page }) => {

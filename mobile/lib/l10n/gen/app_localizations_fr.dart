@@ -1620,7 +1620,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get mfaEnforcedNotice =>
-      'Votre organisation exige une authentification à deux facteurs. Vérifiez maintenant avec un code par e-mail, puis terminez la configuration d\'une application d\'authentification dans l\'application web.';
+      'Un espace de travail dont vous êtes membre exige une authentification à deux facteurs. Vérifiez maintenant avec un code par e-mail, puis terminez la configuration d\'une application d\'authentification dans l\'application web.';
 
   @override
   String get mfaCode => 'Code';

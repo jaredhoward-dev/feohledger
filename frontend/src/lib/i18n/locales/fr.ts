@@ -3521,7 +3521,7 @@ export const messages = {
 	'auth.mfa.subtitle.totp': 'Saisissez le code à 6 chiffres de votre application d\'authentification.',
 	'auth.mfa.subtitle.email': 'Nous enverrons un code à usage unique à l\'adresse e-mail de votre compte.',
 	'auth.mfa.enrollNotice':
-		'Votre organisation exige le MFA. Après vérification par e-mail, il vous sera demandé de configurer une application d\'authentification.',
+		'Un espace de travail dont vous êtes membre exige le MFA. Après vérification par e-mail, il vous sera demandé de configurer une application d\'authentification.',
 	'auth.mfa.verifyWithPasskey': 'Vérifier avec une clé d\'accès',
 	'auth.mfa.waitingForPasskey': 'En attente de la clé d\'accès…',
 	'auth.mfa.emailMeCode': 'M\'envoyer un code par e-mail',

@@ -2514,7 +2514,7 @@ abstract class AppLocalizations {
   /// No description provided for @mfaEnforcedNotice.
   ///
   /// In en, this message translates to:
-  /// **'Your organization requires two-factor authentication. Verify with an email code now, then finish setting up an authenticator app in the web app.'**
+  /// **'A workspace you belong to requires two-factor authentication. Verify with an email code now, then finish setting up an authenticator app in the web app.'**
   String get mfaEnforcedNotice;
 
   /// No description provided for @mfaCode.

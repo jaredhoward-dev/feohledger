@@ -398,7 +398,7 @@
   "mfaHeading": "本人確認",
   "mfaPromptEmail": "メールで送信した6桁のコードを入力してください。",
   "mfaPromptTotp": "認証アプリの6桁のコードを入力してください。",
-  "mfaEnforcedNotice": "組織で二要素認証が必須となっています。今はメールコードで認証し、後でWebアプリで認証アプリの設定を完了してください。",
+  "mfaEnforcedNotice": "所属するワークスペースのいずれかで二要素認証が必須となっています。今はメールコードで認証し、後でWebアプリで認証アプリの設定を完了してください。",
   "mfaCode": "コード",
   "mfaCodeRequired": "必須",
   "mfaCodeTooShort": "6桁以上入力してください",
