@@ -568,12 +568,24 @@ an empty value such as `null`); a `chain` step's
 `approval_chain` is not a list (an empty or missing one is a chain with no
 levels), one of its levels or its `routing_rules` has the wrong shape, or a
 band's bound is not a finite number; or a
-level still to clear has `approver_ids` that is not a list or, except on an `all`
-level, a `required_approvals` that is not a number. Only what the approval cannot
+level still to clear has `approver_ids` that is not a list, a `parallel_mode`
+other than `any` or `all` (`null` included; a missing key is `any`) or, except on
+an `all` level, a `required_approvals` that is not a number. Only what the approval cannot
 read refuses: the editor's stricter check does not reach back to invoices that
 work. Reject stays open, and the lists and queues leave such an invoice out of
 "awaiting my decision" instead of failing. Nothing approves such a step by itself
 either (`decide_auto_approve`).
+
+The way out depends on where the value is, and `params.way_out` says so.
+`reenter`: it is in the invoice's own frozen steps, which neither correcting the
+workflow nor a rejection and a resubmit changes, so the refusal adds that the
+workflow is put right first, then the invoice deleted and entered again. Null:
+the invoice has no steps of its own yet, so correcting the workflow is enough, or
+only the chain started from sound steps is unreadable, which a rejection clears.
+Because of the first case an approval is not recalled into it: `recall-approval`
+and its verdict answer the same 409 when an approval starting again from the
+steps would be refused for one of these values on the invoice as it stands
+(`approval_chain.refuse_unapprovable_step`).
 
 **Level 0 escalates before anyone approves.** Chain state is still created
 lazily by the first approval, so a chain whose first approver never acts has no

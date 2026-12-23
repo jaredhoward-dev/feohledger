@@ -1140,9 +1140,15 @@ const BUILDERS: Record<string, Builder> = {
 	workflow_approval_invalid: (p, t) => {
 		const field = str(p, 'field');
 		if (field === null || typeof p.step !== 'number') return null;
-		return typeof p.level === 'number'
-			? t('refusal.workflowApprovalLevelInvalid', { step: p.step, level: p.level, field })
-			: t('refusal.workflowApprovalStepInvalid', { step: p.step, field });
+		const problem =
+			typeof p.level === 'number'
+				? t('refusal.workflowApprovalLevelInvalid', { step: p.step, level: p.level, field })
+				: t('refusal.workflowApprovalStepInvalid', { step: p.step, field });
+		// Only an invoice's own copy of the steps says this (decisions §885): an
+		// import, a restore or a switch-on is put right in the workflow itself.
+		return p.way_out === 'reenter'
+			? t('refusal.workflowApprovalEnterAgain', { problem })
+			: problem;
 	},
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {

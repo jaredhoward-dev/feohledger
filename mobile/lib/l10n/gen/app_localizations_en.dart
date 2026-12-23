@@ -752,6 +752,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalEnterAgain(String problem) {
+    return '$problem This invoice keeps the steps it was entered with, so correcting the workflow doesn\'t change them. Once the workflow is right, delete the invoice and enter it again.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'You are not an authorized approver for this step.';
 

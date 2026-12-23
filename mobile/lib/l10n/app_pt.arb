@@ -185,6 +185,7 @@
   "codedRefusalApprovalSeatNeededLater": "Se aprovar aqui, o nível posterior «{level}» ficará sem aprovadores suficientes, porque cada pessoa só pode aprovar um nível desta cadeia. Outra pessoa tem de aprovar este nível. Se mais ninguém puder, rejeite a fatura e peça que seja registada novamente depois de os níveis serem alterados na definição do fluxo de trabalho.",
   "codedRefusalWorkflowApprovalInvalid": "Etapa {step}: o valor de «{field}» não é válido.",
   "codedRefusalWorkflowApprovalLevelInvalid": "Etapa {step}, nível de aprovação {level}: o valor de «{field}» não é válido.",
+  "codedRefusalWorkflowApprovalEnterAgain": "{problem} Esta fatura mantém as etapas com que foi introduzida, pelo que corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, elimine a fatura e introduza-a novamente.",
   "codedRefusalApprovalNotNamedApprover": "Você não é um aprovador autorizado para esta etapa.",
   "codedRefusalApprovalMaxExceeded": "O valor da fatura {amount} excede o máximo permitido de {limit}.",
   "codedRefusalApprovalMaxMisconfigured": "A etapa de aprovação deste fluxo tem um valor máximo de fatura inutilizável. A aprovação está bloqueada até que um administrador corrija a definição do fluxo.",

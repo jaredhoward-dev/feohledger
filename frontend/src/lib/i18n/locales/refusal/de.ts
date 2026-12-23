@@ -143,6 +143,7 @@ export const messages = {
 	'refusal.workflowExperimentApproverNotMember': "Das auf diesem Workflow laufende Experiment „{name}“ nennt {n, plural, one {# Genehmiger, der kein aktives Mitglied dieses Workspace ist} other {# Genehmiger, die keine aktiven Mitglieder dieses Workspace sind}}. Stoppen oder beenden Sie zuerst das Experiment.",
 	'refusal.workflowApprovalLevelInvalid': "Schritt {step}, Genehmigungsstufe {level}: Der Wert von „{field}“ ist ungültig.",
 	'refusal.workflowApprovalStepInvalid': "Schritt {step}: Der Wert von „{field}“ ist ungültig.",
+	'refusal.workflowApprovalEnterAgain': "{problem} Diese Rechnung behält die Schritte, mit denen sie erfasst wurde. Eine Korrektur des Workflows ändert sie nicht. Sobald der Workflow stimmt, löschen Sie die Rechnung und erfassen Sie sie neu.",
 	'refusal.experimentNotStartable': "Nur ein Experiment im Entwurf kann gestartet werden (dieses ist {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Ein Vorschlag mit dem Status {status} kann nicht verworfen werden.",
 	'refusal.organizationHomeCurrencyInvalid': "Die Heimatwährung muss ein dreistelliger Währungscode wie USD oder EUR sein.",

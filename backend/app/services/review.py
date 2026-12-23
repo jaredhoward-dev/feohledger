@@ -6,7 +6,7 @@ from collections.abc import Collection, Mapping
 from decimal import Decimal
 from typing import NoReturn
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.refusals import coded_refusal
@@ -105,6 +105,12 @@ _RECALL_NO_APPROVER_MESSAGES = {
         "again, or delete the invoice and enter it again."
     ),
 }
+
+_REENTER_MESSAGE = (
+    "This invoice keeps the steps it was entered with, so correcting the workflow "
+    "doesn't change them. Once the workflow is right, delete the invoice and enter it "
+    "again."
+)
 
 _RECALL_CLAIM_MESSAGES = {
     "payment": (
@@ -504,17 +510,52 @@ async def cfo_signature_required(
 async def _refuse_unreadable(
     db: AsyncSession | None, invoice: Invoice, instance, exc: UnreadableApprovalStep
 ) -> NoReturn:
+    """Raise :func:`_unreadable_refusal`."""
+    raise await _unreadable_refusal(db, invoice, instance, exc) from exc
+
+
+async def _unreadable_refusal(
+    db: AsyncSession | None, invoice: Invoice, instance, exc: UnreadableApprovalStep
+):
     """:func:`_unreadable_step_refusal` for the steps governing ``invoice``: its
     snapshot, else the active workflow's, as :func:`resolve_approval_config`
     reads them."""
     steps = await _governing_steps(db, invoice, instance) if db is not None else None
-    raise _unreadable_step_refusal(steps, exc) from exc
+    frozen = db is not None and await _keeps_unreadable_steps(db, instance)
+    return _unreadable_step_refusal(steps, exc, frozen=frozen)
 
 
-def _unreadable_step_refusal(snapshot: object, exc: UnreadableApprovalStep):
+async def _keeps_unreadable_steps(db: AsyncSession, instance) -> bool:
+    """Whether the unreadable step is in the invoice's own frozen copy, which
+    correcting the workflow, or rejecting and resubmitting, does not change: it
+    has to be entered again (decisions §885). Not when only the chain started
+    from it is unreadable, and not for a copy this very transaction made
+    (`approve_invoice` makes one before it refuses, and the refusal takes it
+    back): then the active workflow still governs."""
+    from app.models.workflow import WorkflowInstance
+    from app.services.approval_chain import steps_are_unreadable
+
+    snapshot = getattr(instance, "steps_config_snapshot", None) if instance else None
+    if not snapshot or not steps_are_unreadable(_approval_step_of(snapshot)):
+        return False
+    # `created_at` and `now()` are both the start of their transaction.
+    return bool(
+        await db.scalar(
+            select(WorkflowInstance.created_at < func.now()).where(
+                WorkflowInstance.id == instance.id
+            )
+        )
+    )
+
+
+def _unreadable_step_refusal(
+    snapshot: object, exc: UnreadableApprovalStep, *, frozen: bool = False
+):
     """The coded 409 for a stored approval step no approval can be decided on:
     the refusal an import or a restore of the same steps gets
-    (``workflow_builder.approval_refusal``, decisions §883, §885)."""
+    (``workflow_builder.approval_refusal``, decisions §883, §885).
+    ``params.way_out`` is ``reenter`` when the value is in the invoice's own
+    ``frozen`` copy of the steps, else null."""
     from fastapi import HTTPException
 
     from app.services.workflow_builder import (
@@ -543,10 +584,12 @@ def _unreadable_step_refusal(snapshot: object, exc: UnreadableApprovalStep):
         status_code=409,
         detail=coded_refusal(
             WORKFLOW_APPROVAL_INVALID,
-            f"{where}: the value of '{exc.field}' is not valid.",
+            f"{where}: the value of '{exc.field}' is not valid."
+            + (f" {_REENTER_MESSAGE}" if frozen else ""),
             step=number,
             level=exc.level,
             field=exc.field,
+            way_out="reenter" if frozen else None,
         ),
     )
 
@@ -1797,16 +1840,23 @@ async def recall_approval_steps(db: AsyncSession, invoice_id: uuid.UUID) -> obje
 async def _recall_approver_refusal(
     db: AsyncSession, invoice: Invoice, instance, *, actor, org_settings: dict | None
 ) -> dict | None:
-    """The refusal of a recall that would leave the invoice waiting for nobody
-    because an approver it names is gone (decisions §873)."""
+    """The refusal of a recall that would leave the invoice waiting for nobody:
+    its approval step cannot be read, which the approval would refuse whoever
+    asks (decisions §885), or an approver it names is gone (§873)."""
+    from app.services.approval_chain import refuse_unapprovable_step
     from app.services.workflow_approvers import nobody_left_to_approve
 
+    approval_config = await resolve_approval_config(db, invoice, instance)
+    try:
+        refuse_unapprovable_step(invoice, approval_config, org_settings=org_settings)
+    except UnreadableApprovalStep as exc:
+        return (await _unreadable_refusal(db, invoice, instance, exc)).detail
     reason = await nobody_left_to_approve(
         db,
         invoice,
         instance,
         recaller_id=actor.id,
-        approval_config=await resolve_approval_config(db, invoice, instance),
+        approval_config=approval_config,
         org_settings=org_settings,
     )
     if reason is None:
@@ -1854,7 +1904,9 @@ async def recall_refusal(
     7. the rest of the inter-company pair
        (:func:`_intercompany_recall_refusal`) — the other side holds a copy of
        the approved figures and segregation set (§573);
-    8. nobody could approve it again (``invoice_recall_no_approver``), because
+    8. nobody could approve it again: its approval step holds a value no
+       approval can be decided on (``workflow_approval_invalid``, §885), or
+       (``invoice_recall_no_approver``)
        someone its frozen steps name can no longer approve here (§873). Last:
        its way out can be a delete, which 3 to 7 would refuse. The door holds
        the named accounts from before it locks the invoice, so nobody it

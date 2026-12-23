@@ -185,6 +185,7 @@
   "codedRefusalApprovalSeatNeededLater": "Si aprueba aquí, el nivel posterior «{level}» se quedaría sin suficientes aprobadores, porque cada persona solo puede aprobar un nivel de esta cadena. Otra persona debe aprobar este nivel. Si nadie más puede, rechace la factura y haga que se vuelva a registrar después de cambiar los niveles en la definición del flujo de trabajo.",
   "codedRefusalWorkflowApprovalInvalid": "Paso {step}: el valor de «{field}» no es válido.",
   "codedRefusalWorkflowApprovalLevelInvalid": "Paso {step}, nivel de aprobación {level}: el valor de «{field}» no es válido.",
+  "codedRefusalWorkflowApprovalEnterAgain": "{problem} Esta factura conserva los pasos con los que se introdujo, así que corregir el flujo de trabajo no los cambia. Cuando el flujo de trabajo sea correcto, elimine la factura e introdúzcala de nuevo.",
   "codedRefusalApprovalNotNamedApprover": "No es un aprobador autorizado para este paso.",
   "codedRefusalApprovalMaxExceeded": "El importe de la factura {amount} supera el máximo permitido de {limit}.",
   "codedRefusalApprovalMaxMisconfigured": "El paso de aprobación de este flujo tiene un importe máximo de factura no utilizable. La aprobación está bloqueada hasta que un administrador corrija la definición del flujo.",

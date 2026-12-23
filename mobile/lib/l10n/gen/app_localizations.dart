@@ -1234,6 +1234,12 @@ abstract class AppLocalizations {
     String field,
   );
 
+  /// Coded refusal `workflow_approval_invalid` with way_out `reenter` (backend decisions §885): the value is in the invoice's own copy of the steps. {problem} is codedRefusalWorkflowApprovalInvalid or its Level variant, a full sentence.
+  ///
+  /// In en, this message translates to:
+  /// **'{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn't change them. Once the workflow is right, delete the invoice and enter it again.'**
+  String codedRefusalWorkflowApprovalEnterAgain(String problem);
+
   /// Coded refusal `approval_not_named_approver`.
   ///
   /// In en, this message translates to:

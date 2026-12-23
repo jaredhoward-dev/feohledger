@@ -757,6 +757,11 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalEnterAgain(String problem) {
+    return '$problem Esta fatura mantém as etapas com que foi introduzida, pelo que corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, elimine a fatura e introduza-a novamente.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'Você não é um aprovador autorizado para esta etapa.';
 
@@ -6990,6 +6995,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
     String field,
   ) {
     return 'Etapa $step, nível de aprovação $level: o valor de “$field” não é válido.';
+  }
+
+  @override
+  String codedRefusalWorkflowApprovalEnterAgain(String problem) {
+    return '$problem Esta fatura mantém as etapas com que foi inserida, então corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, exclua a fatura e insira-a novamente.';
   }
 
   @override

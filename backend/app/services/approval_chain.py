@@ -1321,6 +1321,13 @@ def _stored_ids(value: object) -> list:
     return [str(x) for x in value] if isinstance(value, list | tuple) else []
 
 
+def _mode_is_readable(level: Mapping) -> bool:
+    """Whether ``level`` says how its approvers count: ``any`` (also when the
+    key is missing) or ``all``. Anything else, null included, is refused as the
+    doors that store steps refuse it, never taken for ``any`` (decisions §885)."""
+    return level.get("parallel_mode", "any") in ("any", "all")
+
+
 def started_level(config: Mapping, index: int) -> dict:
     """The configured chain level ``config`` in the shape a started chain
     stores and every level reader here expects, as entry ``index`` of the
@@ -1454,7 +1461,8 @@ def _refuse_unroutable(configured: object) -> None:
 def started_chain(instance) -> tuple[list[dict], int]:
     """The levels and current index of the chain started on ``instance``,
     ``([], 0)`` when there is none. Raises :class:`UnreadableApprovalStep` for
-    state of another shape: corrupt, never read as "no chain"."""
+    state of another shape: corrupt, never read as "no chain"; and for a level
+    still to clear that does not say how its approvers count."""
     chain = get_chain_progress(instance) if instance is not None else {}
     if not chain:
         return [], 0
@@ -1471,6 +1479,8 @@ def started_chain(instance) -> tuple[list[dict], int]:
     for idx, level in enumerate(levels):
         if not isinstance(level, dict) or not isinstance(level.get("approvals", []), list):
             raise UnreadableApprovalStep("approval_chain", _configured_number(chain, idx))
+        if idx >= current and not _mode_is_readable(level):
+            raise UnreadableApprovalStep("parallel_mode", _configured_number(chain, idx))
     return levels, current
 
 
@@ -1491,10 +1501,54 @@ def refuse_unreadable_chain(instance) -> None:
     for idx in range(current, len(levels)):
         level = levels[idx]
         number = _configured_number(get_chain_progress(instance), idx)
-        if not isinstance(level.get("approver_ids", []), list | tuple):
-            raise UnreadableApprovalStep("approver_ids", number)
-        if level.get("parallel_mode") != "all" and _exact_count(level) is None:
-            raise UnreadableApprovalStep("required_approvals", number)
+        _refuse_undecidable_level(level, level.get("approver_ids", []), number)
+
+
+def _refuse_undecidable_level(level: Mapping, approver_ids: object, number: int) -> None:
+    """Raise for a level, in the shape a started chain stores, that never
+    clears: ``approver_ids`` (as stored) is no list, or its count no number."""
+    if not isinstance(approver_ids, list | tuple):
+        raise UnreadableApprovalStep("approver_ids", number)
+    if level.get("parallel_mode") != "all" and _exact_count(level) is None:
+        raise UnreadableApprovalStep("required_approvals", number)
+
+
+def refuse_unapprovable_step(invoice, approval_config: dict, *, org_settings: dict | None) -> None:
+    """Raise :class:`UnreadableApprovalStep` when an approval of ``invoice``
+    that starts from its steps, with no chain begun, would be refused for a
+    value in them (decisions §885): what a recall leads to. A level that does
+    not apply to the invoice as it stands is not judged."""
+    refuse_unreadable_step(approval_config)
+    strategy = approval_config.get("approver_strategy")
+    if strategy == "specific":
+        specific_approver_ids(approval_config)
+    elif strategy == "chain":
+        applicable, routing = _route_chain(invoice, approval_config, org_settings=org_settings)
+        for i, level in zip(routing, applicable, strict=True):
+            _refuse_undecidable_level(started_level(level, i), level.get("approver_ids", []), i + 1)
+
+
+def steps_are_unreadable(approval_config: dict) -> bool:
+    """Whether the stored step itself holds a value no approval can be decided
+    on, in any of its levels, whatever the invoice: so starting its chain again
+    does not help."""
+    try:
+        refuse_unreadable_step(approval_config)
+        strategy = approval_config.get("approver_strategy")
+        if strategy == "specific":
+            specific_approver_ids(approval_config)
+        elif strategy == "chain":
+            configured = approval_config.get("approval_chain", [])
+            _refuse_unroutable(configured)
+            for i, level in enumerate(configured):
+                if not _mode_is_readable(level):
+                    return True
+                _refuse_undecidable_level(
+                    started_level(level, i), level.get("approver_ids", []), i + 1
+                )
+    except UnreadableApprovalStep:
+        return True
+    return False
 
 
 def _route_chain(
@@ -1502,7 +1556,8 @@ def _route_chain(
 ) -> tuple[list[dict], list[int]]:
     """The applicable level configs for ``invoice`` and their indices in the
     configured ``approval_chain``. Raises :class:`UnreadableApprovalStep` for a
-    chain that cannot be routed at all."""
+    chain that cannot be routed at all, or an applicable level that does not say
+    how its approvers count."""
     configured = approval_config.get("approval_chain", [])
     _refuse_unroutable(configured)
     applicable = resolve_applicable_levels(
@@ -1514,6 +1569,9 @@ def _route_chain(
     # `resolve_applicable_levels` returns the very objects it was given (pinned
     # by `test_route_chain_indices_track_the_configured_levels`).
     routing = [i for i, cfg in enumerate(configured) if any(cfg is a for a in applicable)]
+    for i, level in zip(routing, applicable, strict=True):
+        if not _mode_is_readable(level):
+            raise UnreadableApprovalStep("parallel_mode", i + 1)
     return applicable, routing
 
 
@@ -1948,7 +2006,7 @@ def _ways_to_clear(
         if substitutes:
             ways.append([substitutes])
         return ways
-    if required is None:
+    if required is None or not _mode_is_readable(level):
         return []
     # `any`: escalation adds its targets to the pool.
     pool = able(uid for uid in named if uid not in filled) | substitutes
@@ -2295,7 +2353,9 @@ def _level_satisfied(level: dict) -> bool:
     holder, or by their active delegate on their behalf (decisions §858), and
     a person and their delegate fill one seat between them. `any` mode:
     filled seats >= required. `all` mode: every listed approver's seat is
-    filled."""
+    filled. A level that says neither is never satisfied."""
+    if not _mode_is_readable(level):
+        return False
     filled = filled_seats(level)
     if level.get("parallel_mode") == "all":
         return all(str(uid) in filled for uid in level.get("approver_ids", []))
@@ -2666,6 +2726,9 @@ def apply_escalation(
     if current_idx >= len(levels):
         return False
     level = levels[current_idx]
+    if not _mode_is_readable(level):
+        # Nobody can approve it, whoever is added (decisions §885).
+        return False
     hours = level.get("escalation_hours")
     targets = level.get("escalation_to_user_ids") or []
     entered_at = level.get("entered_at")

@@ -185,6 +185,7 @@
   "codedRefusalApprovalSeatNeededLater": "ここで承認すると、後のレベル「{level}」の承認者が足りなくなります。このチェーンで1人が承認できるのは1つのレベルだけです。このレベルは別の人が承認する必要があります。ほかに承認できる人がいない場合は、請求書を却下し、ワークフロー定義のレベルを変更した後に再入力してもらってください。",
   "codedRefusalWorkflowApprovalInvalid": "ステップ {step}: 「{field}」の値が正しくありません。",
   "codedRefusalWorkflowApprovalLevelInvalid": "ステップ {step}、承認レベル {level}: 「{field}」の値が正しくありません。",
+  "codedRefusalWorkflowApprovalEnterAgain": "{problem}この請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、請求書を削除して登録し直してください。",
   "codedRefusalApprovalNotNamedApprover": "このステップの承認者として認められていません。",
   "codedRefusalApprovalMaxExceeded": "請求額 {amount} が上限額 {limit} を超えています。",
   "codedRefusalApprovalMaxMisconfigured": "このワークフローの承認ステップの請求書上限額が使用できない値です。管理者がワークフロー定義を修正するまで承認はできません。",

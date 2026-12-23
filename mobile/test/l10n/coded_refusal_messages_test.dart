@@ -249,6 +249,20 @@ void main() {
       de.codedRefusalWorkflowApprovalInvalid(2, 'approver_ids'),
     );
     expect(
+      localizeCodedRefusal(
+        de,
+        refusal('workflow_approval_invalid', {
+          'step': 2,
+          'level': null,
+          'field': 'approver_ids',
+          'way_out': 'reenter',
+        }),
+      ),
+      de.codedRefusalWorkflowApprovalEnterAgain(
+        de.codedRefusalWorkflowApprovalInvalid(2, 'approver_ids'),
+      ),
+    );
+    expect(
       localizeCodedRefusal(de, refusal('workflow_approval_invalid')),
       isNull,
     );

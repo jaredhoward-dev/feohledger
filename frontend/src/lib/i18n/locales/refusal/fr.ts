@@ -143,6 +143,7 @@ export const messages = {
 	'refusal.workflowExperimentApproverNotMember': "L’expérience « {name} » en cours sur ce flux de travail nomme {n, plural, one {# approbateur qui n’est pas membre actif} other {# approbateurs qui ne sont pas membres actifs}} de cet espace de travail. Arrêtez ou concluez d’abord l’expérience.",
 	'refusal.workflowApprovalLevelInvalid': "Étape {step}, niveau d’approbation {level} : la valeur de « {field} » n’est pas valide.",
 	'refusal.workflowApprovalStepInvalid': "Étape {step} : la valeur de « {field} » n’est pas valide.",
+	'refusal.workflowApprovalEnterAgain': "{problem} Cette facture garde les étapes avec lesquelles elle a été saisie ; corriger le flux de travail ne les modifie pas. Une fois le flux de travail corrigé, supprimez la facture et saisissez-la à nouveau.",
 	'refusal.experimentNotStartable': "Seule une expérience en brouillon peut être démarrée (celle-ci est au statut {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Une suggestion au statut {status} ne peut pas être écartée.",
 	'refusal.organizationHomeCurrencyInvalid': "La devise de référence doit être un code de devise à trois lettres, comme USD ou EUR.",

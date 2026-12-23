@@ -143,6 +143,7 @@ export const messages = {
 	'refusal.workflowExperimentApproverNotMember': "O experimento “{name}” em execução neste fluxo de trabalho nomeia {n, plural, one {# aprovador que não é membro ativo} other {# aprovadores que não são membros ativos}} deste espaço de trabalho. Pare ou conclua primeiro o experimento.",
 	'refusal.workflowApprovalLevelInvalid': "Etapa {step}, nível de aprovação {level}: o valor de “{field}” não é válido.",
 	'refusal.workflowApprovalStepInvalid': "Etapa {step}: o valor de “{field}” não é válido.",
+	'refusal.workflowApprovalEnterAgain': "{problem} Esta fatura mantém as etapas com que foi inserida, então corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, exclua a fatura e insira-a novamente.",
 	'refusal.experimentNotStartable': "Somente um experimento em rascunho pode ser iniciado (este está com status {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Não é possível dispensar uma sugestão com status {status}.",
 	'refusal.organizationHomeCurrencyInvalid': "A moeda local deve ser um código de moeda de três letras, como USD ou EUR.",

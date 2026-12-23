@@ -448,9 +448,13 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       final field = _str(params, 'field');
       final level = params['level'];
       if (step is! int || field == null) return null;
-      return level is int
+      final problem = level is int
           ? l.codedRefusalWorkflowApprovalLevelInvalid(step, level, field)
           : l.codedRefusalWorkflowApprovalInvalid(step, field);
+      // The invoice keeps its own copy of the steps.
+      return params['way_out'] == 'reenter'
+          ? l.codedRefusalWorkflowApprovalEnterAgain(problem)
+          : problem;
     case 'approval_not_named_approver':
       return l.codedRefusalApprovalNotNamedApprover;
     case 'approval_max_amount_misconfigured':
