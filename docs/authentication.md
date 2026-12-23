@@ -2676,7 +2676,7 @@ the ones that tripped. See [decisions.md](decisions.md) §169 and §420.
 `approval_segregation_receiver` (receiving ≠ approving, below),
 `approval_segregation_inspector` (inspecting ≠ approving, below),
 `approval_not_named_approver` (`check_level_approver`), `approval_level_reuse`
-(one approver on two chain levels), `approval_seat_needed_later` (a later chain
+(one approver's authority twice on a chain, on one level or on two), `approval_seat_needed_later` (a later chain
 level, `params.level`, could not clear without this approver, who may sign only
 one; decisions §885), `workflow_approval_invalid` (409: the invoice's stored
 approval step holds a value no approval can be decided on; decisions §885), and
