@@ -12,7 +12,9 @@ import {
 	formatExtractionConfidence,
 	isMachineRead,
 	sourceStatementFilename,
-	unknownAmountLineTotal
+	unknownAmountLineTotal,
+	unconvertedThresholdTotal,
+	closeThresholdText
 } from './vendorStatementRecon';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
 
@@ -199,5 +201,35 @@ describe('unknownAmountLineTotal', () => {
 
 	it('has an English sub-line for the close-readiness card', () => {
 		expect(EN_ALL['vendorStatements.kpi.unknownAmountLines']).toContain('{n, plural,');
+	});
+});
+
+describe('close-readiness threshold', () => {
+	beforeEach(() => setActiveFormatLocale('en-US'));
+	afterEach(() => setActiveFormatLocale(undefined));
+
+	it('names the currency the threshold is stated in', () => {
+		expect(closeThresholdText({ materiality_threshold: 1000, materiality_currency: 'USD' })).toBe('$1,000.00');
+		expect(closeThresholdText({ materiality_threshold: 150000, materiality_currency: 'JPY' })).toBe('¥150,000');
+		expect(closeThresholdText({ materiality_threshold: 307.77, materiality_currency: 'KWD' })?.replace(/\u00a0/g, ' ')).toBe('KWD 307.770');
+	});
+
+	it('shows no threshold rather than a bare figure when no currency is named', () => {
+		expect(closeThresholdText({ materiality_threshold: 1000, materiality_currency: '' })).toBeNull();
+		expect(closeThresholdText({ materiality_threshold: 1000 })).toBeNull();
+		expect(closeThresholdText(null)).toBeNull();
+	});
+
+	it('counts the vendors no exchange rate could judge', () => {
+		expect(unconvertedThresholdTotal({ unconverted_count: 2 })).toBe(2);
+		expect(unconvertedThresholdTotal({ unconverted_count: -1 })).toBe(0);
+		expect(unconvertedThresholdTotal({ unconverted_count: 'x' as never })).toBe(0);
+		expect(unconvertedThresholdTotal({} as never)).toBe(0);
+		expect(unconvertedThresholdTotal(null)).toBe(0);
+	});
+
+	it('has English wording for both sub-lines', () => {
+		expect(EN_ALL['vendorStatements.kpi.threshold']).toBe('Threshold {amount}');
+		expect(EN_ALL['vendorStatements.kpi.noRate']).toContain('{n, plural,');
 	});
 });

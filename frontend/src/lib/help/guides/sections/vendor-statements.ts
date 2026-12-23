@@ -63,7 +63,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'The {ui:vendorStatements.kpi.closeReadiness} card looks at each vendor\'s latest reconciliation. A vendor whose unresolved differences add up to more than the materiality threshold blocks the period close until they are cleared.'
+				text: 'The {ui:vendorStatements.kpi.closeReadiness} card looks at each vendor\'s latest reconciliation. A vendor whose unresolved differences add up to more than the materiality threshold blocks the period close until they are cleared. The threshold is an amount of your reporting currency, shown on the card, and is converted into each statement\'s currency at the current exchange rate. A vendor whose statement is in a currency with no exchange rate blocks the close until a rate is available.'
 			}
 		]
 	}

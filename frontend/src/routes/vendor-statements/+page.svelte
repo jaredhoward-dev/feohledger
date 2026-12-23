@@ -5,7 +5,9 @@
 		RECON_STATUSES,
 		reconStatusLabelKey,
 		RECON_STATUS_TONES,
-		unknownAmountLineTotal
+		unknownAmountLineTotal,
+		unconvertedThresholdTotal,
+		closeThresholdText
 	} from '#lib/types/vendorStatementRecon.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { appendUnique } from '#lib/utils/pagination.ts';
@@ -84,6 +86,19 @@
 	let closeReady = $state<boolean | null>(null);
 	let blockingCount = $state(0);
 	let unknownAmountLines = $state(0);
+	let unconvertedVendors = $state(0);
+	let thresholdText = $state<string | null>(null);
+	// One line under the card: the threshold in its own currency, then whatever
+	// blocks close regardless of it.
+	let closeSub = $derived(
+		[
+			thresholdText ? m('vendorStatements.kpi.threshold', { amount: thresholdText }) : null,
+			unknownAmountLines > 0 ? m('vendorStatements.kpi.unknownAmountLines', { n: unknownAmountLines }) : null,
+			unconvertedVendors > 0 ? m('vendorStatements.kpi.noRate', { n: unconvertedVendors }) : null
+		]
+			.filter(Boolean)
+			.join(' · ') || null
+	);
 
 	let hasMore = $derived(recons.length < total);
 
@@ -229,10 +244,14 @@
 			closeReady = data.is_close_ready;
 			blockingCount = data.blocking_vendors.length;
 			unknownAmountLines = unknownAmountLineTotal(data);
+			unconvertedVendors = unconvertedThresholdTotal(data);
+			thresholdText = closeThresholdText(data);
 		} catch {
 			closeReady = null;
 			blockingCount = 0;
 			unknownAmountLines = 0;
+			unconvertedVendors = 0;
+			thresholdText = null;
 		}
 	}
 
@@ -368,7 +387,7 @@
 			value={closeReady === null ? '—' : closeReady ? m('vendorStatements.kpi.ready') : m('vendorStatements.kpi.blocking', { n: blockingCount })}
 			label={m('vendorStatements.kpi.closeReadiness')}
 			highlight={closeReady === false ? 'red' : closeReady === true ? 'green' : null}
-			sub={unknownAmountLines > 0 ? m('vendorStatements.kpi.unknownAmountLines', { n: unknownAmountLines }) : null}
+			sub={closeSub}
 			reserveSub={m('vendorStatements.kpi.unknownAmountLines', { n: 99 })}
 		/>
 	</div>

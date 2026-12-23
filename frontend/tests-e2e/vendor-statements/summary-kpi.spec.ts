@@ -136,8 +136,10 @@ test('close readiness says how many lines block it with an amount we could not r
 				contentType: 'application/json',
 				body: JSON.stringify({
 					materiality_threshold: 500,
+					materiality_currency: 'EUR',
 					blocking_vendors: [blocking(1), blocking(2)],
-					is_close_ready: false
+					is_close_ready: false,
+					unconverted_count: 1
 				})
 			});
 		}
@@ -150,5 +152,7 @@ test('close readiness says how many lines block it with an amount we could not r
 		has: page.getByText('Close readiness', { exact: true })
 	});
 	await expect(card.locator('.kpi-value')).toHaveText('2 blocking');
+	await expect(card).toContainText('Threshold €500.00');
 	await expect(card).toContainText('3 lines with an amount we couldn’t read');
+	await expect(card).toContainText('1 vendor with no exchange rate');
 });
