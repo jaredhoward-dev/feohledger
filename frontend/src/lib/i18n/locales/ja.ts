@@ -128,6 +128,7 @@ export const messages = {
 	'toast.dismiss': "閉じる",
 	'toast.action.show': "表示",
 	'common.loadFailed': 'このリストを読み込めませんでした。更新して再試行してください。',
+	'common.partLoadFailed': 'ページのこの部分を読み込めませんでした。接続を確認して、もう一度お試しください。',
 	'common.empty': '項目はありません。',
 	'common.emptyFiltered': 'このフィルターに一致する項目はありません。',
 	'common.amountInvalid': '金額は 1200 や 1200.50 のような数値で入力してください',

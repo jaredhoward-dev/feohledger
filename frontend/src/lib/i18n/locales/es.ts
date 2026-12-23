@@ -124,6 +124,7 @@ export const messages = {
 	'toast.dismiss': "Descartar",
 	'toast.action.show': "Mostrar",
 	'common.loadFailed': 'No se pudo cargar esta lista. Actualiza para volver a intentarlo.',
+	'common.partLoadFailed': 'Esta parte de la página no se cargó. Compruebe su conexión e inténtelo de nuevo.',
 	'common.empty': 'No hay elementos.',
 	'common.emptyFiltered': 'Nada coincide con estos filtros.',
 	'common.amountInvalid': 'Introduce el importe como un número simple, p. ej. 1200 o 1200.50',

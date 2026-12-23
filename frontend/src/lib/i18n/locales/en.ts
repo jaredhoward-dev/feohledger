@@ -138,6 +138,7 @@ export const en = {
 	'toast.dismiss': "Dismiss",
 	'toast.action.show': "Show",
 	'common.loadFailed': 'Couldn’t load this list. Refresh to try again.',
+	'common.partLoadFailed': 'This part of the page didn’t load. Check your connection and try again.',
 	'common.empty': 'No items.',
 	'common.emptyFiltered': 'Nothing matches these filters.',
 	'common.amountInvalid': 'Enter the amount as a plain number, e.g. 1200 or 1200.50',
