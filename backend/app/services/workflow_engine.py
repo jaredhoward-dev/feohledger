@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.refusals import coded_refusal
 from app.models.invoice import Invoice, InvoiceStatus
-from app.models.workflow import WorkflowDefinition, WorkflowInstance, WorkflowStep
+from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.services.audit_dispatch import dispatch_audit
 
 # Re-exported for callers that already import the vocabulary from the engine.
@@ -234,6 +234,13 @@ MANUAL_ENTRY_EDGES: frozenset[tuple[InvoiceStatus, InvoiceStatus]] = frozenset(
 #: amount floor never approves it (decisions §697). Never cleared: figures
 #: once keyed from a document nobody read stay keyed.
 KEYED_BY_HAND_KEY = "keyed_by_hand"
+
+#: ``WorkflowInstance.state_data`` key: True on an instance created after its
+#: invoice was (:func:`ensure_workflow_instance`, decisions §891). Whatever was
+#: done to the invoice before then was recorded on no instance, so nothing
+#: approves it unattended: `/complete`'s amount floor and the extraction
+#: worker's auto-approve both leave it to a person. Never cleared.
+CREATED_LATE_KEY = "created_late"
 
 #: The audit action of the payment void's `payment_scheduled` / `paid →
 #: approved` (`POST /api/payments/{id}/void`).
@@ -817,6 +824,7 @@ async def create_workflow_instance(
     invoice: Invoice,
     *,
     experiment: bool = True,
+    late: bool = False,
     definition: WorkflowDefinition | None = None,
 ) -> WorkflowInstance:
     """Freeze the active workflow onto ``invoice``. Every path that creates an
@@ -825,6 +833,8 @@ async def create_workflow_instance(
 
     ``experiment=False`` keeps the invoice out of a running A/B experiment: one
     that is not entering the workflow now is no evidence about either arm.
+    ``late=True`` is for an invoice stored earlier without an instance: it
+    joins no experiment either, and is marked :data:`CREATED_LATE_KEY`.
     ``definition`` is :func:`definition_to_freeze`'s answer for this entity,
     when the caller asked it once for many invoices in this transaction."""
     defn = definition or await definition_to_freeze(db, invoice.organization_id, invoice.entity_id)
@@ -838,7 +848,9 @@ async def create_workflow_instance(
         from app.services.workflow_experiments_runtime import maybe_assign_experiment_variant
 
         variant_config = (
-            await maybe_assign_experiment_variant(db, invoice, defn) if experiment else None
+            await maybe_assign_experiment_variant(db, invoice, defn)
+            if experiment and not late
+            else None
         )
         if variant_config is not None:
             snapshot = variant_config
@@ -850,6 +862,7 @@ async def create_workflow_instance(
         invoice_id=invoice.id,
         current_step=0,
         state="active",
+        state_data={CREATED_LATE_KEY: True} if late else None,
         steps_config_snapshot=snapshot,
     )
     db.add(instance)
@@ -869,28 +882,32 @@ async def ensure_workflow_instance(db: AsyncSession, invoice: Invoice) -> Workfl
 
     An invoice stored before every path created one is given it by the first
     write that has to record something on it: its approval, its entry into
-    review, its rejection, its push to the ERP (decisions §891). It freezes the
-    active definition, which is what ``review.resolve_approval_config`` had
-    been answering every reader with, so nothing they were shown changes. Only
-    writers call this; a page never does.
+    review, its rejection, its push to the ERP, a failed read taken over by
+    hand (decisions §891). It freezes the active definition, which is what
+    ``review.resolve_approval_config`` had been answering every reader with, so
+    nothing they were shown changes. It is marked :data:`CREATED_LATE_KEY`, and
+    whoever the audit trail says keyed the bill by hand joins its segregation
+    set (:func:`_stamp_recorded_keyers`). Only writers call this; a page never
+    does.
 
     ``None`` when the workspace has no active definition: there is nothing to
     freeze, and an approval must not be what makes one appear."""
     instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
         return instance
-    if (
-        await resolve_active_workflow_definition(db, invoice.organization_id, invoice.entity_id)
-        is None
-    ):
-        return None
     # One per invoice: a second writer waits here, then finds the first's. The
     # invoice's row before the definition's, as every door takes them.
     await db.execute(select(Invoice.id).where(Invoice.id == invoice.id).with_for_update())
     instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
         return instance
-    instance = await create_workflow_instance(db, invoice, experiment=False)
+    await _stamp_recorded_keyers(db, invoice)
+    if (
+        await resolve_active_workflow_definition(db, invoice.organization_id, invoice.entity_id)
+        is None
+    ):
+        return None
+    instance = await create_workflow_instance(db, invoice, late=True)
     if invoice.status is InvoiceStatus.ready_for_review:
         # Already in review: the step whose age the escalation sweep reads.
         await create_workflow_step(db, instance, "approval")
@@ -955,6 +972,16 @@ async def complete_current_step(
     return step
 
 
+#: The audit actions of the doors that call :func:`record_hand_keying`.
+_KEYING_ACTIONS = frozenset({"invoice.edited", "invoice.line_items_edited"})
+
+
+def created_late(instance: WorkflowInstance | None) -> bool:
+    """True for an instance created after its invoice was
+    (:data:`CREATED_LATE_KEY`, decisions §891)."""
+    return bool(instance is not None and (instance.state_data or {}).get(CREATED_LATE_KEY))
+
+
 async def take_over_failed_read(
     db: AsyncSession,
     invoice: Invoice,
@@ -984,6 +1011,9 @@ async def take_over_failed_read(
     """
     if invoice.status is not InvoiceStatus.failed or ever_approved(invoice):
         return False
+    # Before the marker: an invoice stored without an instance had nowhere to
+    # keep it (decisions §891).
+    instance = await ensure_workflow_instance(db, invoice)
     await transition_invoice(
         db,
         invoice,
@@ -992,7 +1022,6 @@ async def take_over_failed_read(
         action_name=MANUAL_ENTRY_ACTION,
         details={"via": via},
     )
-    instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
         instance.state = "active"
         # A new dict, not an in-place update: the JSONB column does not track
@@ -1004,9 +1033,60 @@ async def take_over_failed_read(
 
 async def keyed_by_hand(db: AsyncSession, invoice: Invoice) -> bool:
     """True when this invoice's figures were keyed in by hand after its AI read
-    failed (:data:`KEYED_BY_HAND_KEY`, decisions §697)."""
+    failed (:data:`KEYED_BY_HAND_KEY`, decisions §697).
+
+    The audit trail answers where the marker cannot: a bill taken over while it
+    had no instance to carry one (decisions §891)."""
     instance = await get_workflow_instance(db, invoice.id)
-    return bool(instance is not None and (instance.state_data or {}).get(KEYED_BY_HAND_KEY))
+    if instance is not None and (instance.state_data or {}).get(KEYED_BY_HAND_KEY):
+        return True
+    taken_over = await db.scalar(
+        select(AuditLog.id)
+        .where(
+            AuditLog.correlation_id == invoice.correlation_id,
+            AuditLog.entity_id == invoice.id,
+            AuditLog.action == MANUAL_ENTRY_ACTION,
+        )
+        .limit(1)
+    )
+    return taken_over is not None
+
+
+async def _stamp_recorded_keyers(db: AsyncSession, invoice: Invoice) -> None:
+    """Add to the segregation set whoever the audit trail says keyed this bill by
+    hand while it was a draft: what :func:`record_hand_keying` stamps, for a bill
+    keyed while it had no instance to say so (decisions §891). A no-op for every
+    bill that was never taken over."""
+    rows = (
+        await db.execute(
+            select(AuditLog.action, AuditLog.actor_id, AuditLog.details)
+            .where(
+                AuditLog.correlation_id == invoice.correlation_id,
+                AuditLog.entity_id == invoice.id,
+                AuditLog.entity_type == "invoice",
+            )
+            .order_by(AuditLog.created_at)
+        )
+    ).all()
+    if not any(row.action == MANUAL_ENTRY_ACTION for row in rows):
+        return
+    from app.services.approval_chain import add_implicated_actor
+
+    keying = False
+    for action, actor_id, details in rows:
+        details = details or {}
+        if action == MANUAL_ENTRY_ACTION:
+            keying = True
+            # The bulk move keys nothing; the other two doors move the bill
+            # because their caller keyed it.
+            keyed = details.get("via") != "bulk_status"
+        else:
+            keyed = keying and action in _KEYING_ACTIONS
+        if keyed and actor_id is not None:
+            add_implicated_actor(invoice, actor_id)
+        # Once it has left draft, an edit is a reviewer's correction.
+        if keying and details.get("new_status") not in (None, InvoiceStatus.new.value):
+            keying = False
 
 
 async def record_hand_keying(
@@ -1033,10 +1113,12 @@ async def record_hand_keying(
     stamp_entry_editor`), and `/complete`'s floor never approves a bill keyed
     by hand in any case.
     """
-    await take_over_failed_read(db, invoice, actor_id=actor_id, via=via)
+    taken_over = await take_over_failed_read(db, invoice, actor_id=actor_id, via=via)
     if actor_id is None or invoice.status is not InvoiceStatus.new:
         return
-    if await keyed_by_hand(db, invoice):
+    # `taken_over` itself, not only the marker: with no active workflow there is
+    # no instance to carry one, and the keyer is a preparer all the same.
+    if taken_over or await keyed_by_hand(db, invoice):
         from app.services.approval_chain import add_implicated_actor
 
         add_implicated_actor(invoice, actor_id)

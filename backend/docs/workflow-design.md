@@ -99,7 +99,8 @@ bind and an ERP push's claim are recorded.
 
 An invoice stored without one, before that held for every path, gets it from the
 first write that needs it, through `ensure_workflow_instance`: `/complete`, an
-approval, a rejection, a resubmit, a recall, an ERP push. It freezes the active
+approval, a rejection, a resubmit, a recall, an ERP push, a failed read taken
+over by hand. It freezes the active
 workflow of the invoice's entity, outside any A/B experiment, under the
 invoice's row lock. Until then every reader is answered from that same active
 workflow (`review.resolve_approval_config`) and writes nothing, so the page's
@@ -107,6 +108,14 @@ verdict, the "awaiting my decision" queue and the notifications say what the
 approval will do. A workspace with no active workflow has nothing to freeze and
 nothing to enforce: the approval goes through on its own gates and creates no
 workflow.
+
+An instance created that way says so (`state_data.created_late`, never cleared).
+What was done to the invoice before then was recorded on no instance, so nothing
+approves it unattended: `/complete`'s amount floor and the extraction worker's
+auto-approve both leave it to a person, whichever write created the instance.
+Creating it also reads the audit trail once for who keyed the bill by hand while
+it was a draft, and adds them to `segregation_actor_ids`; `keyed_by_hand()` reads
+the same trail wherever the instance carries no marker.
 
 ## Stage 1: Upload & Extraction
 
@@ -127,7 +136,7 @@ workflow.
 
 **Extraction outcomes:**
 - **Success:** Extracted fields are written to the invoice, vendor matching links the invoice to a `Vendor`, the per-vendor correction cache overlays cached priors, RAG few-shots inform the prompt, and `services.invoice_warnings.refresh_warnings` runs to populate warnings, exceptions, and the **2/3-way PO match** (persisted on `invoice.po_match`). Before that final call, `run_extraction` appends its own findings straight onto `invoice.warnings` — arithmetic/self-correction violations (`extraction_self_correction`), a hallucinated/deactivated GL code (`gl_account_invalid`), a semantic near-duplicate (`duplicate_similar`). `refresh_warnings` recomputes every category IT owns from scratch on each call, but preserves these three upstream categories (`invoice_warnings.UPSTREAM_WARNING_TYPES`) instead of blind-overwriting `invoice.warnings` — otherwise they'd be silently erased the moment it runs (its own fully-recomputed categories are unaffected: a stale one that no longer applies is correctly dropped, not kept forever). An `InvoiceExtractionResult` row is created with the confidence score and raw output, and the invoice transitions to `ready_for_review`.
-- **Failure:** Invoice transitions to `failed`. Error details are stored in `WorkflowInstance.state_data`. The way on is **Re-extract** (`failed → pending`) or **entering it by hand** (`failed → new`, decisions §697): the first `PATCH` that changes a field, or `PUT /line-items` that moves a line, of a never-approved `failed` invoice takes it to draft (`workflow_engine.take_over_failed_read`, audited as `invoice.manual_entry_started` with `via: "edit"` / `"line_items"`; the instance is active again, marked `state_data.keyed_by_hand`, and the upload step closes as `entered_manually`), and Submit for review (`/complete`) then works as for any draft. `POST /bulk/status → new` does the same (`via: "bulk_status"`, open to an AP clerk). The edge is walked by that function alone (`MANUAL_ENTRY_EDGES`), and a once-approved `failed` (a failed ERP push) is refused it. The rule is held on the bill: while it is a draft marked keyed, every `PATCH` / `PUT /line-items` editor, of any role, is added to `segregation_actor_ids` (`workflow_engine.record_hand_keying`; the bulk move itself stamps nobody), and `/complete`'s amount floor never approves a keyed bill, whoever submits it. A read the reaper failed but which answers late writes nothing once the row has left `pending` (`extraction._still_this_read`). The `extraction_failed` exception stays open until someone resolves it.
+- **Failure:** Invoice transitions to `failed`. Error details are stored in `WorkflowInstance.state_data`. The way on is **Re-extract** (`failed → pending`) or **entering it by hand** (`failed → new`, decisions §697): the first `PATCH` that changes a field, or `PUT /line-items` that moves a line, of a never-approved `failed` invoice takes it to draft (`workflow_engine.take_over_failed_read`, audited as `invoice.manual_entry_started` with `via: "edit"` / `"line_items"`; the instance is active again, marked `state_data.keyed_by_hand`, and the upload step closes as `entered_manually`), and Submit for review (`/complete`) then works as for any draft. `POST /bulk/status → new` does the same (`via: "bulk_status"`, open to an AP clerk). The edge is walked by that function alone (`MANUAL_ENTRY_EDGES`), and a once-approved `failed` (a failed ERP push) is refused it. The rule is held on the bill: while it is a draft marked keyed, every `PATCH` / `PUT /line-items` editor, of any role, is added to `segregation_actor_ids` (`workflow_engine.record_hand_keying`; the bulk move itself stamps nobody), and `/complete`'s amount floor never approves a keyed bill, whoever submits it. An invoice stored without an instance gets one before it is marked; with no active workflow there is none to mark, and the keyer is added all the same (§891). A read the reaper failed but which answers late writes nothing once the row has left `pending` (`extraction._still_this_read`). The `extraction_failed` exception stays open until someone resolves it.
 - **Timeout:** If extraction has not completed within 5 minutes, the invoice is transitioned to `failed` with reason `extraction_timeout`.
 
 ## Stage 2: Review

@@ -1,5 +1,6 @@
 """Review service — approve, reject, and resubmit invoices."""
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Collection, Mapping
@@ -122,6 +123,53 @@ _RECALL_CLAIM_MESSAGES = {
         "recalling the approval."
     ),
 }
+
+
+#: ``session.info`` key: the lock that runs one transaction's embedding jobs one
+#: at a time, so a bulk approval never holds all of its documents in memory.
+_EMBEDDING_LOCK_KEY = "_feoh_embedding_lock"
+
+
+def _schedule_embedding(db: AsyncSession, invoice: Invoice) -> None:
+    """Queue the invoice's RAG embedding for after THIS transaction commits.
+
+    Reading the document and embedding it take as long as object storage and
+    the embedding provider do, and an approval holds the invoice, its workflow
+    instance and, when it has just given the invoice one, its workflow
+    definition (decisions §891). A refused or rolled-back approval stores
+    nothing."""
+    if not settings.rag_enabled or not invoice.file_key:
+        return
+    from app.database import in_dispatch_scope
+    from app.services.post_commit import enqueue_post_commit
+
+    if in_dispatch_scope():
+        # The job would run inline while the committing session holds the scope's
+        # one connection (`erp_send.schedule_auto_send`). No approval door runs
+        # in one; best-effort, so none is stored rather than waiting it out.
+        _log.warning("RAG embedding not queued for %s: dispatcher scope", invoice.id)
+        return
+    # The engine the approval ran on: the same tenant database.
+    bind, invoice_id = db.bind, invoice.id
+    lock = db.info.setdefault(_EMBEDDING_LOCK_KEY, asyncio.Lock())
+    enqueue_post_commit(
+        db, lambda: _store_embedding_of(bind, invoice_id, lock), name="rag-embedding"
+    )
+
+
+async def _store_embedding_of(bind, invoice_id: uuid.UUID, lock: asyncio.Lock) -> None:
+    """Read the approved invoice's document and upsert its embedding, on a
+    session of its own that holds no connection while it waits on either
+    provider. Best-effort: the approval stands whatever happens here."""
+    async with lock, AsyncSession(bind, expire_on_commit=False) as db:
+        invoice = await db.get(Invoice, invoice_id)
+        if invoice is None:
+            return
+        await db.commit()
+        file_bytes = await _fetch_invoice_bytes(invoice)
+        if file_bytes:
+            await store_embedding(db, invoice, file_bytes=file_bytes)
+            await db.commit()
 
 
 async def _fetch_invoice_bytes(invoice: Invoice) -> bytes | None:
@@ -1448,15 +1496,8 @@ async def approve_invoice(
         inspection_recorders=None if corrections else inspection_recorders,
     )
 
-    # Upsert the RAG embedding using the invoice's NOW-correct fields.
-    # Best-effort: failures (S3 unavailable, no text layer, embedding API
-    # down) log and move on — the approval itself still commits.
-    try:
-        file_bytes = await _fetch_invoice_bytes(invoice)
-        if file_bytes:
-            await store_embedding(db, invoice, file_bytes=file_bytes)
-    except Exception as exc:  # noqa: BLE001
-        _log.warning("RAG embedding storage failed for %s: %s", invoice.id, exc)
+    # Upsert the RAG embedding from the corrected fields, once this commits.
+    _schedule_embedding(db, invoice)
 
     # Multi-level chain: check if this approval satisfies the current level
     # or if more levels remain.

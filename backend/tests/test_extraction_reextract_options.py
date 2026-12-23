@@ -405,6 +405,7 @@ async def test_suppress_auto_approve_lands_the_resubmission_at_review():
     invoice = _invoice(vendor_id=uuid.uuid4(), vendor_name="Bound Supply Co")
     instance = MagicMock()
     instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    instance.state_data = None
     transition = AsyncMock()
 
     with (
@@ -439,6 +440,7 @@ async def test_land_in_draft_ends_the_read_at_new_and_never_approves():
     invoice = _invoice(vendor_id=None, vendor_name="Bound Supply Co")
     instance = MagicMock()
     instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    instance.state_data = None
     transition = AsyncMock()
     advance = AsyncMock()
     complete_step = AsyncMock()
@@ -472,6 +474,7 @@ async def test_without_land_in_draft_the_read_still_lands_at_review():
     invoice = _invoice(vendor_id=None, vendor_name="Bound Supply Co")
     instance = MagicMock()
     instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    instance.state_data = None
     transition = AsyncMock()
 
     with (
@@ -497,6 +500,7 @@ async def test_without_the_flag_auto_approve_still_fires():
     invoice = _invoice(vendor_id=uuid.uuid4(), vendor_name="Bound Supply Co")
     instance = MagicMock()
     instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    instance.state_data = None
     transition = AsyncMock()
 
     with (
@@ -526,6 +530,7 @@ async def test_a_po_match_hold_lands_the_auto_approve_at_review(reason):
     invoice.po_number = "PO-425"
     instance = MagicMock()
     instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    instance.state_data = None
     transition = AsyncMock()
     refusal = AsyncMock(return_value=reason)
     reraise = AsyncMock()
@@ -576,6 +581,7 @@ async def test_a_po_over_billing_warning_lands_the_auto_approve_at_review():
     ]
     instance = MagicMock()
     instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    instance.state_data = None
     transition = AsyncMock()
     reraise = AsyncMock()
 
@@ -608,6 +614,7 @@ async def test_no_po_match_hold_leaves_the_auto_approve_alone():
     invoice = _invoice(vendor_id=uuid.uuid4(), vendor_name="Bound Supply Co")
     instance = MagicMock()
     instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    instance.state_data = None
     transition = AsyncMock()
     refusal = AsyncMock(return_value=None)
 
@@ -683,6 +690,7 @@ async def test_a_managers_read_of_a_document_a_clerk_swapped_in_lands_at_review(
     invoice.segregation_actor_ids = [str(_CLERK)]
     instance = MagicMock()
     instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    instance.state_data = None
     transition = AsyncMock()
 
     with (
@@ -712,6 +720,7 @@ async def test_no_suppression_is_recorded_when_the_gates_did_not_fire():
     invoice.segregation_actor_ids = [str(_CLERK)]
     instance = MagicMock()
     instance.steps_config_snapshot = _AUTO_APPROVE_SNAPSHOT
+    instance.state_data = None
     transition = AsyncMock()
 
     with (

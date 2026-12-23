@@ -460,6 +460,9 @@ AUTO_APPROVE_SUPPRESSED_DOCUMENT_REPLACED = "document_replaced_during_read"
 #: ``drop_itemised_shipping`` corrected the read's header shipping (issue #804):
 #: a person confirms the figures before it is approved.
 AUTO_APPROVE_SUPPRESSED_ITEMISED_SHIPPING = "itemised_shipping_dropped"
+#: The invoice's workflow was created after it was
+#: (``workflow_engine.CREATED_LATE_KEY``, decisions §891).
+AUTO_APPROVE_SUPPRESSED_WORKFLOW_CREATED_LATE = "workflow_created_late"
 
 
 async def _locked_auto_approve_suppression(
@@ -1480,7 +1483,7 @@ async def run_extraction(
 
         # Decide target status: auto-approve, ready_for_review, or (an
         # entry-only uploader's read) back to draft
-        from app.services.workflow_engine import get_step_config
+        from app.services.workflow_engine import created_late, get_step_config
 
         target_status = InvoiceStatus.ready_for_review
         auto_approved = False
@@ -1514,6 +1517,8 @@ async def run_extraction(
         # Recorded only when the gates fired: "suppressed" means a person was
         # required where the policy alone would have approved.
         recorded_suppression = None
+        if auto_approved and suppression_reason is None and created_late(instance):
+            suppression_reason = AUTO_APPROVE_SUPPRESSED_WORKFLOW_CREATED_LATE
         if auto_approved and suppression_reason is None:
             # The reason above was read when the worker started, unlocked, and
             # the file download and the provider call sit between it and here.
