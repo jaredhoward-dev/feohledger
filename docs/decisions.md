@@ -48794,10 +48794,15 @@ form stayed there to be tried again.
   was not always true. The status stays `400`.
 - **No account-wide flag on `GET /api/auth/me`.** The page keeps offering the
   removal where this workspace does not require a factor, and learns
-  otherwise from the refusal. When it arrives, the Two-factor card replaces
-  the disable form with the localized sentence and the Passkeys card shows
-  it above the list, until the page is loaded again
-  (`isSecondFactorStillRequired`, `api/authRefusals.ts`). Where this
+  otherwise from the refusal, one answer per factor because the server's
+  rule differs by factor. A refused authenticator removal replaces the
+  Two-factor card's disable form with the localized sentence and moves focus
+  onto it. A refused passkey removal states the sentence beside that
+  passkey's Remove button, which stays, disabled and described by it, only
+  while the account still has exactly one passkey and no authenticator
+  (`isSecondFactorStillRequired`, `lastPasskeyRemovalHeld`,
+  `api/authRefusals.ts`). Neither is toasted as well; both are forgotten
+  when the set of factors changes or the page is loaded again. Where this
   workspace requires it, nothing changes: the page already says so and
   offers no form.
 - **The sentence is stated by `api/authRefusals.ts`**
