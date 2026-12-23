@@ -209,6 +209,7 @@ export const enRefusal = {
 	'refusal.usdFigureAsOfOutOfRange': "Enter a rate date from {earliest} to {latest} for this payment.",
 	'refusal.usdFigureYearFiled': "1099s for {year} have been filed, so this payment's US-dollar figure can no longer be changed. A correction now needs a corrected 1099, which can't be filed here.",
 	'refusal.usdFigureFilingInProgress': "1099s for {year} are being filed right now. Try again once the filing has finished.",
+	'refusal.usdFigureImplausible': "At a rate of {rate} on {date}, this payment comes to about {expected}, which is far from the figure you entered. Check the amount, or save it anyway if it is right.",
 	'refusal.invoiceStaleEdit': "This invoice was modified since you loaded it. Reload and reapply your changes.",
 	'refusal.invoiceStaleApproval': "This invoice was changed after you loaded it. Reload it and review the current version before approving.",
 	'refusal.invoiceRequiredFieldsMissing': "Required fields missing: {fields}",

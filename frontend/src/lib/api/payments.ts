@@ -160,6 +160,9 @@ export interface PaymentUsdFigureBody {
 	rate_source: string;
 	/** The date the rate is of, `YYYY-MM-DD`. */
 	rate_as_of: string;
+	/** `true` only to confirm the figure just refused with
+	 *  `payment_usd_figure_implausible` (decisions §908). */
+	acknowledge_implausible?: boolean;
 }
 
 /**

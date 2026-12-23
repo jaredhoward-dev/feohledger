@@ -194,6 +194,115 @@ test.describe('/payments: a completed payment’s US-dollar figure', () => {
 		await expect(error).not.toContainText('server English');
 	});
 
+	test('a figure far from the known rate is asked about, and saved only once confirmed', async ({
+		page
+	}) => {
+		let row = payment();
+		await mockHistory(page, () => row);
+		const sent: Record<string, unknown>[] = [];
+		await page.route(`**/api/payments/${PAYMENT_ID}/usd-reported-amount`, async (route) => {
+			const body = route.request().postDataJSON() as Record<string, unknown>;
+			sent.push(body);
+			if (body.acknowledge_implausible !== true) {
+				await route.fulfill({
+					status: 409,
+					contentType: 'application/json',
+					body: JSON.stringify({
+						detail: {
+							code: 'payment_usd_figure_implausible',
+							message: 'server English',
+							params: { expected_amount: '2190.00', rate: '0.73', rate_as_of: '2026-07-01' }
+						}
+					})
+				});
+				return;
+			}
+			row = payment({ ...RECORDED, usd_reported_amount: body.usd_amount });
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify(row)
+			});
+		});
+
+		await openHistory(page);
+		await usdAction(page).click();
+		const amount = page.getByTestId('usd-figure-amount');
+		const save = page.getByTestId('usd-figure-submit');
+		const error = page.getByTestId('usd-figure-error');
+		await amount.fill('21900.00');
+		await page.getByTestId('usd-figure-source').fill('Bank rate');
+		await page.getByTestId('usd-figure-as-of').fill('2026-07-01');
+		await save.click();
+
+		// The question, in place, with focus back on the button that answers it.
+		await expect(error).toContainText('$2,190.00');
+		await expect(error).toHaveRole('alert');
+		await expect(save).toHaveText('Save $21,900.00 anyway');
+		await expect(save).toBeFocused();
+		await expect(save).toHaveAccessibleDescription(/\$2,190\.00/);
+
+		// Editing withdraws it: the new figure is checked like any other.
+		await amount.fill('22000.00');
+		await expect(error).toHaveCount(0);
+		await expect(save).toHaveText('Record figure');
+		await save.click();
+		await expect(save).toHaveText('Save $22,000.00 anyway');
+		await save.click();
+
+		await expect(page.getByTestId('payment-usd-figure')).toContainText('$22,000.00');
+		expect(sent.map((b) => [b.usd_amount, b.acknowledge_implausible])).toEqual([
+			['21900.00', undefined],
+			['22000.00', undefined],
+			['22000.00', true]
+		]);
+	});
+
+	test('an edit made while the figure is being checked is never confirmed', async ({ page }) => {
+		await mockHistory(page, () => payment());
+		const sent: Record<string, unknown>[] = [];
+		let answer = () => {};
+		const held = new Promise<void>((resolve) => (answer = resolve));
+		await page.route(`**/api/payments/${PAYMENT_ID}/usd-reported-amount`, async (route) => {
+			sent.push(route.request().postDataJSON() as Record<string, unknown>);
+			await held;
+			await route.fulfill({
+				status: 409,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					detail: {
+						code: 'payment_usd_figure_implausible',
+						message: 'server English',
+						params: { expected_amount: '2190.00', rate: '0.73', rate_as_of: '2026-07-01' }
+					}
+				})
+			});
+		});
+
+		await openHistory(page);
+		await usdAction(page).click();
+		const amount = page.getByTestId('usd-figure-amount');
+		const save = page.getByTestId('usd-figure-submit');
+		await amount.fill('21900.00');
+		await page.getByTestId('usd-figure-source').fill('Bank rate');
+		await page.getByTestId('usd-figure-as-of').fill('2026-07-01');
+		await save.click();
+		await expect.poll(() => sent.length).toBe(1);
+		await expect(save).toBeDisabled();
+		await amount.fill('22000.00');
+		answer();
+
+		// The answer was about 21,900: nothing offers to confirm 22,000.
+		await expect(page.getByTestId('usd-figure-error')).toContainText('Not saved');
+		await expect(save).toHaveText('Record figure');
+		await save.click();
+		await expect(save).toHaveText('Save $22,000.00 anyway');
+		expect(sent.map((b) => [b.usd_amount, b.acknowledge_implausible])).toEqual([
+			['21900.00', undefined],
+			['22000.00', undefined]
+		]);
+	});
+
 	test('a payment in US dollars is not offered the action', async ({
 		page
 	}) => {

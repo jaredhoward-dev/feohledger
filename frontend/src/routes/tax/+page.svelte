@@ -8,6 +8,8 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import LazyDialog from '#lib/components/ui/LazyDialog.svelte';
+	import FiledMarks from '#lib/components/tax/FiledMarks.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import VendorTaxModal from '#lib/components/modals/VendorTaxModal.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
@@ -27,7 +29,8 @@
 	import { formatDate } from '#lib/utils/time.ts';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
+	import { PERM_PAYMENT_RECORD_EXTERNAL } from '#lib/types/admin.ts';
 	import { formatCount } from '#lib/utils/count.ts';
 
 	// `POST /api/tax/vendors/{id}/{w9,tin-verify}` and `POST /api/tax/1099/file`
@@ -35,6 +38,11 @@
 	// page (RBAC admits admin/ap_manager/cfo on the report/dashboard/PDF-download
 	// endpoints) but not mutate compliance state. Mirrors the backend exactly.
 	const canManage = $derived(auth.hasAnyRole('admin', 'ap_manager'));
+
+	// Recording a payment's US-dollar figure (`PUT
+	// /api/payments/{id}/usd-reported-amount`) is its own duty, which a CFO
+	// holds by default and an org can take from anyone (decisions §901).
+	const canRecordUsd = $derived(auth.can(PERM_PAYMENT_RECORD_EXTERNAL));
 
 	// Year selector — current year and the prior five (1099s are filed for
 	// completed calendar years, so people mostly look back).
@@ -54,7 +62,8 @@
 		'over_threshold',
 		'card_excluded',
 		'unmapped',
-		'unconverted'
+		'unconverted',
+		'changed_since_filing'
 	];
 	const urlYear = Number(page.url.searchParams.get('year'));
 	let year = $state(YEARS.includes(urlYear) ? urlYear : currentYear);
@@ -102,6 +111,45 @@
 	// Row-level "manage this vendor's tax bookkeeping" modal (W-9 upload/edit,
 	// TIN verify, PDF download) — admin/ap_manager only.
 	let manageRow = $state<Vendor1099Row | null>(null);
+
+	// The vendor's payments that need a US-dollar figure, for
+	// `payment.record_external`; fetched when first opened (decisions §910).
+	const usdFiguresModal = () => import('#lib/components/tax/UsdFiguresModal.svelte');
+	let usdFiguresRow = $state<Vendor1099Row | null>(null);
+
+	let usdFiguresOpener: HTMLElement | null = null;
+
+	// Over the Manage dialog when opened from it, which stays open with
+	// whatever was typed there.
+	function openUsdFigures(row: Vendor1099Row) {
+		usdFiguresOpener = document.activeElement as HTMLElement | null;
+		usdFiguresRow = row;
+	}
+
+	/** Recording a vendor's last missing figure removes the button that opened
+	 *  the list. Once that has left focus nowhere, it goes to the row's
+	 *  remaining action, or to the page when a filter dropped the row. */
+	async function settleUsdFiguresFocus(vendorId: string) {
+		await tick();
+		if (usdFiguresRow || manageRow || usdFiguresOpener?.isConnected) return;
+		const main = document.getElementById('main-content');
+		const active = document.activeElement;
+		if (active && active !== document.body && active !== main) return;
+		const action = document.querySelector<HTMLElement>(
+			`tr[data-vendor="${vendorId}"] .actions-col button`
+		);
+		(action ?? main)?.focus();
+	}
+
+	function closeUsdFigures(vendorId: string) {
+		usdFiguresRow = null;
+		void settleUsdFiguresFocus(vendorId);
+	}
+
+	async function onUsdFigureRecorded(vendorId: string) {
+		await load();
+		void settleUsdFiguresFocus(vendorId);
+	}
 
 	// E-filing is a confirm-then-act flow (arm, then confirm) mirroring
 	// `RunDetailModal`'s execute button and `payments/+page.svelte`'s void
@@ -193,6 +241,13 @@
 		return (r.unconverted_payment_count ?? 0) > 0;
 	}
 
+	// The year's filed 1099s no longer say what this vendor would be filed for:
+	// the backend's verdict, read from the stored filings (decisions §905).
+	function hasChangedSinceFiling(r: Vendor1099Row): boolean {
+		return r.changed_since_filing === true;
+	}
+	let changedSinceFiling = $derived(report?.vendor_count_changed_since_filing ?? 0);
+
 	// The reportable total's qualifiers: first the payments it is understated
 	// by (a warning — the card turns red), then the card spend it leaves out
 	// on purpose. A count, never an amount in another currency.
@@ -271,6 +326,8 @@
 					return hasUnmappedSpend(r);
 				case 'unconverted':
 					return hasUnconverted(r);
+				case 'changed_since_filing':
+					return hasChangedSinceFiling(r);
 				default:
 					return true;
 			}
@@ -297,7 +354,7 @@
 		{ label: m('tax.col.payments'), class: 'right col-payments' },
 		{ label: m('tax.col.ytdPaid'), class: 'right col-ytd' },
 		{ label: m('tax.col.cardExcluded'), class: 'right col-card' },
-		...(canManage ? [{ label: m('tax.col.actions'), class: 'actions-col' }] : [])
+		...(canManage || canRecordUsd ? [{ label: m('tax.col.actions'), class: 'actions-col' }] : [])
 	]);
 
 	// A TIN is only "verified" once `POST .../tin-verify` has stamped
@@ -333,14 +390,15 @@
 	let needsReviewCount = $derived(report?.vendor_count_needs_classification ?? 0);
 
 	// Patches one row in place after a `VendorTaxModal` mutation (W-9
-	// upload/edit, TIN verify) — avoids a full report re-fetch for a
-	// single-vendor change, and keeps the KPI/filter counts (which derive
-	// from `report.rows`) in sync since they read the same array.
+	// upload/edit, TIN verify), then reads the report again: eligibility also
+	// decides the totals, the forms required and the after-filing marks, which
+	// only the backend works out.
 	function onVendorUpdated(vendorId: string, patch: Partial<Vendor1099Row>) {
 		if (!report) return;
 		const idx = report.rows.findIndex((r) => r.vendor_id === vendorId);
 		if (idx === -1) return;
 		report.rows[idx] = { ...report.rows[idx], ...patch };
+		void load();
 	}
 
 	function openFileModal() {
@@ -484,6 +542,16 @@
 					<a href="/payments?tab=history&status=completed">{m('tax.unconvertedHow')}</a>
 				</p>
 			{/if}
+			{#if report && changedSinceFiling > 0}
+				<p class="box-note warn" data-testid="tax-changed-since-filing">
+					{m('tax.filedMarks.summary', {
+						n: changedSinceFiling,
+						year: String(report.year),
+						owed: formatCount(report.vendor_count_form_owed_after_filing ?? 0),
+						differs: formatCount(report.vendor_count_filed_amount_differs ?? 0)
+					})}
+				</p>
+			{/if}
 			{#if report && report.box_allocations.length > 0}
 				{#if !report.box_allocation_reconciled}
 					<p class="box-note warn" role="alert" data-testid="tax-box-unreconciled">
@@ -554,6 +622,12 @@
 						label: m('tax.filter.unconverted'),
 						count: chipCount(hasUnconverted),
 						alert: (report?.unconverted_payment_count ?? 0) > 0
+					},
+					{
+						key: 'changed_since_filing',
+						label: m('tax.filedMarks.chip'),
+						count: chipCount(hasChangedSinceFiling),
+						alert: changedSinceFiling > 0
 					}
 				]}
 				bind:active={rowFilter}
@@ -576,7 +650,7 @@
 		>
 			{#snippet body()}
 				{#each filteredRows as r (r.vendor_id)}
-					<tr class:row-flag={isReportable(r) && !r.w9_on_file}>
+					<tr data-vendor={r.vendor_id} class:row-flag={isReportable(r) && !r.w9_on_file}>
 						<td class="vendor">
 							<span class="vendor-name">{r.vendor_name}</span>
 							<!-- Folded under the name (see COLUMNS), so it says what it is:
@@ -637,7 +711,16 @@
 								<span class="unconverted-flag" data-testid="tax-row-unconverted"
 									>{m('tax.row.unconverted', { n: r.unconverted_payment_count })}</span
 								>
+								{#if canRecordUsd}
+									<RowAction
+										onclick={() => openUsdFigures(r)}
+										ariaLabel={m('tax.usdFigures.recordAria', { vendor: r.vendor_name })}
+									>
+										{m('tax.usdFigures.record')}
+									</RowAction>
+								{/if}
 							{/if}
+							<FiledMarks row={r} currency={reportCurrency} />
 							{#if r.box_allocations.length > 0}
 								<span class="box-split">
 									{#each r.box_allocations as b (b.box)}
@@ -673,6 +756,20 @@
 								<RowAction onclick={() => (manageRow = r)}>
 									{m('tax.action.manage')}
 								</RowAction>
+							</td>
+						{:else if canRecordUsd}
+							<!-- No Manage dialog for this reader, so the way to read or
+							     correct a recorded figure is here. A row still missing
+							     one has its own Record button beside the total. -->
+							<td class="actions-col">
+								{#if !hasUnconverted(r) && r.payment_count + r.card_payment_count > 0}
+									<RowAction
+										onclick={() => openUsdFigures(r)}
+										ariaLabel={m('tax.usdFigures.openAria', { vendor: r.vendor_name })}
+									>
+										{m('tax.usdFigures.open')}
+									</RowAction>
+								{/if}
 							</td>
 						{/if}
 					</tr>
@@ -730,13 +827,35 @@
 
 {#if manageRow}
 	{@const activeVendorId = manageRow.vendor_id}
+	{@const activeRow = report?.rows.find((r) => r.vendor_id === activeVendorId) ?? manageRow}
 	<VendorTaxModal
-		row={manageRow}
+		row={activeRow}
 		{year}
 		currency={reportCurrency}
 		onclose={() => (manageRow = null)}
 		onupdated={(patch) => onVendorUpdated(activeVendorId, patch)}
+		onusdfigures={canRecordUsd ? () => openUsdFigures(activeRow) : undefined}
 	/>
+{/if}
+
+{#if usdFiguresRow}
+	{@const figuresRow = usdFiguresRow}
+	<LazyDialog
+		load={usdFiguresModal}
+		title={m('tax.usdFigures.open')}
+		onclose={() => closeUsdFigures(figuresRow.vendor_id)}
+	>
+		{#snippet children(UsdFiguresModal)}
+			<UsdFiguresModal
+				vendorId={figuresRow.vendor_id}
+				vendorName={figuresRow.vendor_name}
+				{year}
+				yearFiled={report?.filing_in_force === true}
+				onclose={() => closeUsdFigures(figuresRow.vendor_id)}
+				onrecorded={() => onUsdFigureRecorded(figuresRow.vendor_id)}
+			/>
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 <Modal

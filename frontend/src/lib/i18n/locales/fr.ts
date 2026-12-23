@@ -1293,6 +1293,8 @@ export const messages = {
 	'payments.usdFigure.dateInvalid': "Saisissez la date du taux, aujourd’hui ou avant.",
 	'payments.usdFigure.submit': "Enregistrer le montant",
 	'payments.usdFigure.correct': "Enregistrer la correction",
+	'payments.usdFigure.confirm': "Enregistrer {amount} quand même",
+	'payments.usdFigure.changedMeanwhile': "Non enregistré : vous avez modifié le montant pendant sa vérification. Enregistrez-le à nouveau.",
 	'payments.usdFigure.failed': "Impossible d’enregistrer le montant en dollars US",
 	'payments.usdFigure.loadFailed': "Le formulaire n’a pas pu être chargé. Vérifiez votre connexion et réessayez.",
 	'payments.usdFigure.done': "Montant en dollars US enregistré",

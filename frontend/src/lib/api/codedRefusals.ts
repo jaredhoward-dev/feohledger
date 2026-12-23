@@ -89,6 +89,7 @@ import {
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
 	SIGNUP_EMAIL_HAS_WORKSPACE,
+	USD_FIGURE_IMPLAUSIBLE,
 	WORKSPACE_NAME_INVALID
 } from '#lib/api/refusalCodes.ts';
 
@@ -102,6 +103,7 @@ export {
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
 	SIGNUP_EMAIL_HAS_WORKSPACE,
+	USD_FIGURE_IMPLAUSIBLE,
 	WORKSPACE_NAME_INVALID
 };
 
@@ -1082,6 +1084,22 @@ const BUILDERS: Record<string, Builder> = {
 	),
 	payment_usd_figure_year_filed: taxYearNamed('refusal.usdFigureYearFiled'),
 	payment_usd_figure_filing_in_progress: taxYearNamed('refusal.usdFigureFilingInProgress'),
+	// The dialog branches on this one to offer the confirm (decisions §908).
+	[USD_FIGURE_IMPLAUSIBLE]: (p, t) => {
+		const amount = moneyStr(p, 'expected_amount');
+		const rate = moneyStr(p, 'rate');
+		const day = str(p, 'rate_as_of');
+		const date = day === null ? '' : formatDate(day, '');
+		if (amount === null || rate === null || !date) return null;
+		return t('refusal.usdFigureImplausible', {
+			expected: formatMoney(amount, { currency: 'USD' }),
+			// A rate, not money: its decimals as sent, in the reader's separators.
+			rate: new Intl.NumberFormat(getActiveFormatLocale(), {
+				maximumFractionDigits: 10
+			}).format(Number(rate)),
+			date
+		});
+	},
 	// `services/exception_lifecycle.py` — the SAME codes `/bulk/resolve`
 	// reports per skipped row, so the two doors agree on the names.
 	segregation_raiser: fixed('refusal.exceptionSegregationRaiser'),

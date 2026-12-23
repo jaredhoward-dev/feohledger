@@ -121,6 +121,44 @@ void main() {
       expect(ok.failureCode, isNull);
     });
 
+    test('the recorded US-dollar figure is carried and round-trips', () {
+      final recorded = Payment.fromJson({
+        'id': 'p6',
+        'invoice_id': 'inv6',
+        'amount': '3000.00',
+        'currency': 'CAD',
+        'method': 'wire',
+        'status': 'completed',
+        'created_at': '2026-07-01T12:00:00',
+        'usd_reported_amount': '2190.00',
+        'usd_reported_rate_source': 'Bank of Canada daily rate',
+        'usd_reported_as_of': '2026-07-01',
+        'usd_reported_at': '2026-12-23T10:00:00Z',
+      });
+      for (final p in [recorded, Payment.fromJson(recorded.toJson())]) {
+        expect(p.amountDisplay, '3000.00');
+        expect(p.currency, 'CAD');
+        expect(p.usdReportedAmountDisplay, '2190.00');
+        expect(p.usdReportedRateSource, 'Bank of Canada daily rate');
+        expect(p.usdReportedAsOf, '2026-07-01');
+        expect(p.usdReportedAt, DateTime.utc(2026, 12, 23, 10));
+      }
+
+      // An older backend, or a payment with none recorded.
+      final none = Payment.fromJson({
+        'id': 'p7',
+        'invoice_id': 'inv7',
+        'amount': '10.00',
+        'method': 'ach',
+        'status': 'completed',
+        'created_at': '2026-01-01T12:00:00',
+      });
+      expect(none.usdReportedAmountDisplay, isNull);
+      expect(none.usdReportedRateSource, isNull);
+      expect(none.usdReportedAsOf, isNull);
+      expect(none.usdReportedAt, isNull);
+    });
+
     test('reference is optional', () {
       final payment = Payment.fromJson({
         'id': 'p1',

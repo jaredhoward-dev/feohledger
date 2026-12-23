@@ -69,11 +69,16 @@ export const CATALOGUE_LOADERS: Record<Locale, () => Promise<Messages>> = {
 //              component renders on other routes (the vendor picker, the
 //              screening badge, the vendor modal opened from an invoice) stays
 //              in the main catalogue.
+//   tax      — /tax's marks of what changed after a year was filed
+//              (`tax.filedMarks.*`, §905) and its list of a vendor's
+//              payments that need a US-dollar figure (`tax.usdFigures.*`,
+//              §910). Loaded by /tax's `+layout.ts`.
+//              The rest of `tax.*` stays in the main catalogue.
 //
 // Every slice is lazy in EVERY locale, English included: keeping English out of
 // the entry chunk is half of what the split buys. A route-scoped slice
-// (settings, portal, marketing, audit, workspaces, vendors) is awaited by the
-// route's `+layout.ts` before it renders, so nothing ever reads it unloaded.
+// (settings, portal, marketing, audit, workspaces, vendors, tax) is awaited by
+// the route's `+layout.ts` before it renders, so nothing ever reads it unloaded.
 // A HelpTip renders on any page with no route load to wait on, so it shows the
 // term in plain words, and says its definition is loading, until help lands.
 //
@@ -145,6 +150,14 @@ export const SLICE_LOADERS: { [S in SliceName]: Record<Locale, () => Promise<Sli
 		'pt-BR': () => import('./locales/vendors/pt-BR').then((m) => m.messages),
 		ja: () => import('./locales/vendors/ja').then((m) => m.messages),
 	},
+	tax: {
+		en: () => import('./locales/tax/en').then((m) => m.enTax),
+		de: () => import('./locales/tax/de').then((m) => m.messages),
+		fr: () => import('./locales/tax/fr').then((m) => m.messages),
+		es: () => import('./locales/tax/es').then((m) => m.messages),
+		'pt-BR': () => import('./locales/tax/pt-BR').then((m) => m.messages),
+		ja: () => import('./locales/tax/ja').then((m) => m.messages),
+	},
 };
 
 /**
@@ -164,6 +177,7 @@ export const SLICE_PREFIXES: Record<SliceName, readonly string[]> = {
 	audit: ['audit.action.', 'audit.actionPattern.', 'audit.extractionReason.', 'audit.via'],
 	workspaces: ['workspaces.'],
 	vendors: ['vendors.', 'vendorStatements.'],
+	tax: ['tax.filedMarks.', 'tax.usdFigures.'],
 };
 
 /**

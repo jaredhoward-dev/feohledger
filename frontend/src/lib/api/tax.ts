@@ -6,13 +6,25 @@ import type {
 	Filing1099Response,
 	Report1099,
 	TinVerifyResponse,
-	VendorTaxProfile
+	VendorTaxProfile,
+	VendorUsdFiguresResponse
 } from '#lib/types/tax.ts';
 
 // 1099 report for a calendar year. Aggregates completed payments per
 // vendor and flags W-9 / TIN / >$600-threshold status.
 export function get1099Report(year: number): Promise<Report1099> {
 	return api.get<Report1099>(`/api/tax/1099-report?year=${encodeURIComponent(year)}`);
+}
+
+/** One vendor's completed payments of a year that state no US-dollar figure,
+ *  with any figure recorded for each. Scoped to the selected entity. */
+export function getVendorUsdFigures(
+	vendorId: string,
+	year: number
+): Promise<VendorUsdFiguresResponse> {
+	return api.get<VendorUsdFiguresResponse>(
+		`/api/tax/vendors/${vendorId}/usd-figures?year=${encodeURIComponent(year)}`
+	);
 }
 
 /** Update W-9 / tax fields on a vendor without uploading a new file — e.g.

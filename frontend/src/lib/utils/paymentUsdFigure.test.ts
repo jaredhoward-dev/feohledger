@@ -4,7 +4,8 @@ import {
 	USD_FIGURE_SOURCE_MAX,
 	canRecordUsdFigure,
 	hasRecordedUsdFigure,
-	usdFigureBody
+	usdFigureBody,
+	usdFigureConfirmBody
 } from './paymentUsdFigure';
 
 describe('canRecordUsdFigure', () => {
@@ -91,6 +92,22 @@ describe('usdFigureBody', () => {
 			expect(result).toEqual({ ok: false, errors: { asOf: 'payments.usdFigure.dateInvalid' } });
 		}
 		expect(usdFigureBody({ ...good, asOf: today }, today).ok).toBe(true);
+	});
+
+	it('confirms only the exact figure the server judged', () => {
+		const asked = usdFigureBody(good, today);
+		if (!asked.ok) throw new Error('the figure should be sendable');
+		expect(asked.body).not.toHaveProperty('acknowledge_implausible');
+		expect(usdFigureConfirmBody(good, today, null)).toBeNull();
+		expect(usdFigureConfirmBody(good, today, asked.body)).toEqual({
+			...asked.body,
+			acknowledge_implausible: true
+		});
+		// Any field edited since, the call still running or not, withdraws it.
+		for (const edit of [{ amount: '1.00' }, { source: 'Another bank' }, { asOf: '2026-01-02' }]) {
+			expect(usdFigureConfirmBody({ ...good, ...edit }, today, asked.body)).toBeNull();
+		}
+		expect(usdFigureConfirmBody({ ...good, amount: '' }, today, asked.body)).toBeNull();
 	});
 
 	it('names every field that is wrong at once', () => {

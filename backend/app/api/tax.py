@@ -27,7 +27,7 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import Row, extract, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,13 +40,16 @@ from app.api.deps import (
 )
 from app.api.refusals import coded_refusal
 from app.config import settings as app_settings
+from app.models.invoice import Invoice
 from app.models.organization import Organization
+from app.models.payment import Payment
 from app.models.tax_filing import Tax1099Filing
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.schemas.vendor import is_masked_tax_id
 from app.services.audit_dispatch import dispatch_audit
 from app.services.branding import get_brand_context
+from app.services.currency_conversion import payment_reporting_amount_sql
 from app.services.payment_usd_figure import tax_year_lock_sql
 from app.services.storage import (
     ALLOWED_CONTENT_TYPES,
@@ -56,9 +59,11 @@ from app.services.storage import (
     tax_form_type_from_key,
 )
 from app.services.tax_1099 import (
+    FORM_1099_CURRENCY,
     box_total_for_form,
     build_1099_dashboard,
     build_1099_report,
+    payment_1099_shares_sql,
     row_requires_form,
 )
 from app.services.tax_1099_filed_state import load_filed_state, mark_report
@@ -95,6 +100,7 @@ from app.tenant import (
     get_tenant_db,
 )
 from app.utils.body_limits import read_upload_or_413
+from app.utils.currency_code import iso_currency_or_none
 from app.utils.dates import utc_today
 
 logger = logging.getLogger(__name__)
@@ -252,6 +258,107 @@ async def get_1099_dashboard(
     """
     dashboard = await build_1099_dashboard(db, org_id, year, org.settings)
     return dashboard.to_dict()
+
+
+@router.get("/vendors/{vendor_id}/usd-figures", status_code=status.HTTP_200_OK)
+async def list_vendor_usd_figures(
+    vendor_id: uuid.UUID,
+    year: int = Query(..., ge=2000, le=2100),
+    db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
+    user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO)),
+    org_id: uuid.UUID = Depends(get_org_id),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """One vendor's completed payments of a tax year that state no US-dollar
+    figure of their own, each with the figure a person recorded for it, if any.
+
+    What the 1099 row counts as ``unconverted_payment_count`` is exactly the
+    payments here with ``usd_reported_amount: null``; the others are listed so
+    a recorded figure can be seen and corrected (``PUT
+    /api/payments/{id}/usd-reported-amount``, decisions §901, §910). Which
+    payments state no figure is the 1099's own rule,
+    ``payment_reporting_amount_sql`` in the form's currency, read WITHOUT the
+    recorded figure: its first two rungs.
+
+    The report is workspace-wide and that ``PUT`` is entity-scoped, so with one
+    entity selected this lists only its payments and says how many it left out:
+    ``other_entity_missing_count`` with no figure, and
+    ``other_entity_recorded_count`` with one.
+
+    A recorded figure says where it counts, by the report's own rail rule
+    (``payment_1099_shares_sql``): ``usd_on_1099`` is the part the 1099
+    reports, ``usd_paid_by_card`` the part the card processor does.
+    """
+    await ensure_in_entity_scope(
+        db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
+    )
+    await _get_vendor_or_404(db, vendor_id)
+    own_figure = payment_reporting_amount_sql(
+        reporting_currency=FORM_1099_CURRENCY,
+        payment_amount=Payment.amount,
+        payment_source_amount=Payment.source_amount,
+        payment_source_currency=Payment.source_currency,
+        invoice_currency=Invoice.currency,
+    )
+    shares = payment_1099_shares_sql()
+    found = (
+        await db.execute(
+            select(
+                Payment,
+                Invoice.invoice_number,
+                Invoice.currency,
+                shares.reportable_share.label("usd_on_1099"),
+                shares.card_share.label("usd_paid_by_card"),
+            )
+            .join(Invoice, Invoice.id == Payment.invoice_id)
+            .outerjoin(shares.lateral, true())
+            .where(
+                Invoice.organization_id == org_id,
+                Invoice.vendor_id == vendor_id,
+                Payment.status == "completed",
+                # The UTC calendar year, as `build_1099_report` buckets it.
+                extract("year", func.timezone("UTC", Payment.completed_at)) == year,
+                ~own_figure.is_expressible,
+            )
+            .order_by(Payment.completed_at, Payment.id)
+        )
+    ).all()
+
+    in_scope = [r for r in found if entity_id is None or r.Payment.entity_id == entity_id]
+    missing = sum(r.Payment.usd_reported_amount is None for r in in_scope)
+    missing_everywhere = sum(r.Payment.usd_reported_amount is None for r in found)
+    return {
+        "vendor_id": str(vendor_id),
+        "year": year,
+        "missing_count": missing,
+        "other_entity_missing_count": missing_everywhere - missing,
+        "other_entity_recorded_count": (len(found) - missing_everywhere)
+        - (len(in_scope) - missing),
+        "payments": [_usd_figure_row(r) for r in in_scope],
+    }
+
+
+def _usd_figure_row(row: Row) -> dict:
+    """Money as exact strings; the currency is null when the invoice names
+    none, never a default. The two shares are null until a figure is recorded."""
+    payment: Payment = row.Payment
+    recorded = payment.usd_reported_amount
+    as_of = payment.usd_reported_as_of
+    return {
+        "payment_id": str(payment.id),
+        "invoice_id": str(payment.invoice_id),
+        "invoice_number": row.invoice_number,
+        "amount": str(payment.amount),
+        "currency": iso_currency_or_none(row.currency),
+        "completed_at": payment.completed_at.isoformat(),
+        "reference": payment.reference,
+        "usd_reported_amount": str(recorded) if recorded is not None else None,
+        "usd_reported_rate_source": payment.usd_reported_rate_source,
+        "usd_reported_as_of": as_of.isoformat() if as_of is not None else None,
+        "usd_on_1099": f"{row.usd_on_1099:.2f}" if recorded is not None else None,
+        "usd_paid_by_card": f"{row.usd_paid_by_card:.2f}" if recorded is not None else None,
+    }
 
 
 # ---------------------------------------------------------------------------

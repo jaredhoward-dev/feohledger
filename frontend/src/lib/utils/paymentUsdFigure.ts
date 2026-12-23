@@ -32,6 +32,21 @@ export function hasRecordedUsdFigure(p: Pick<Payment, 'usd_reported_amount'>): b
 	return p.usd_reported_amount !== null && p.usd_reported_amount !== undefined;
 }
 
+/** What the dialog needs of a payment: a whole History row has it, and so
+ *  does an entry of a vendor's list on /tax. */
+export type UsdFigurePayment = Pick<
+	Payment,
+	| 'id'
+	| 'invoice_number'
+	| 'vendor_name'
+	| 'amount'
+	| 'currency'
+	| 'completed_at'
+	| 'usd_reported_amount'
+	| 'usd_reported_rate_source'
+	| 'usd_reported_as_of'
+>;
+
 export interface UsdFigureInput {
 	/** The amount field's exact text. */
 	amount: string;
@@ -73,4 +88,25 @@ export function usdFigureBody(input: UsdFigureInput, today: string): UsdFigureRe
 	}
 	if (Object.keys(errors).length > 0) return { ok: false, errors };
 	return { ok: true, body: { usd_amount: amount, rate_source: source, rate_as_of: input.asOf } };
+}
+
+/**
+ * The body that confirms a figure refused as `payment_usd_figure_implausible`,
+ * or `null` when there is nothing to confirm. `refused` is the exact body the
+ * server judged: the confirm stands only while the form still states it, so a
+ * figure edited since (even while the call was running) is never acknowledged.
+ */
+export function usdFigureConfirmBody(
+	input: UsdFigureInput,
+	today: string,
+	refused: PaymentUsdFigureBody | null
+): PaymentUsdFigureBody | null {
+	if (!refused) return null;
+	const now = usdFigureBody(input, today);
+	const same =
+		now.ok &&
+		now.body.usd_amount === refused.usd_amount &&
+		now.body.rate_source === refused.rate_source &&
+		now.body.rate_as_of === refused.rate_as_of;
+	return same ? { ...refused, acknowledge_implausible: true } : null;
 }

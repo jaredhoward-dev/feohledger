@@ -51,3 +51,8 @@ export const WORKSPACE_NAME_INVALID = 'workspace_name_invalid';
  * `settings.company` key, so the company panel puts it under that field.
  */
 export const COMPANY_FIELD_INVALID = 'organization_company_field_invalid';
+
+/** A recorded US-dollar figure far from what the payment comes to at a known
+ *  rate (`services/payment_usd_figure.py::USD_FIGURE_IMPLAUSIBLE`, decisions
+ *  §908). `UsdFigureModal` branches on it to let the person confirm the figure. */
+export const USD_FIGURE_IMPLAUSIBLE = 'payment_usd_figure_implausible';

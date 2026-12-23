@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
-	 * "USD figure" on a History row of /payments: record, or correct, the
-	 * US-dollar figure of a completed payment made in another currency, so the
+	 * "USD figure" on a History row of /payments, and each payment of a vendor's
+	 * list on /tax (`tax/UsdFiguresModal`): record, or correct, the US-dollar
+	 * figure of a completed payment made in another currency, so the
 	 * 1099 counts it (`PUT /api/payments/{id}/usd-reported-amount`,
 	 * `payment.record_external`, decisions §901).
 	 *
@@ -11,18 +12,25 @@
 	 * compared with the figure. When a figure is already recorded it is shown
 	 * and the form opens on it: saving is then a correction.
 	 *
-	 * Who sees the action and for which rows is the page's call
-	 * (`utils/paymentUsdFigure.ts::canRecordUsdFigure`). A refusal
+	 * Who sees the action and for which rows is the caller's
+	 * (`utils/paymentUsdFigure.ts::canRecordUsdFigure` on /payments). A refusal
 	 * (`payment_usd_figure_*`: a dollar leg already on the payment, a rate date
 	 * outside its window, a year already filed) is stated in place, localized by
 	 * the API client, and the dialog stays open so nothing typed is lost.
+	 *
+	 * `payment_usd_figure_implausible` (decisions §908) is a question, not a
+	 * wall: the sentence is shown, the button becomes "Save $X anyway" and
+	 * re-sends the refused figure acknowledged. The question stands only while
+	 * the fields still state the figure the server judged (`refused`): one
+	 * edited since, even while the call ran, is checked like any other.
 	 */
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Money from '#lib/components/ui/Money.svelte';
 	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import { ApiError } from '#lib/api.ts';
-	import { recordPaymentUsdFigure } from '#lib/api/payments.ts';
+	import { recordPaymentUsdFigure, type PaymentUsdFigureBody } from '#lib/api/payments.ts';
+	import { USD_FIGURE_IMPLAUSIBLE } from '#lib/api/refusalCodes.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import type { Payment } from '#lib/types/payment.ts';
@@ -32,12 +40,15 @@
 		USD_FIGURE_SOURCE_MAX,
 		hasRecordedUsdFigure,
 		usdFigureBody,
-		type UsdFigureField
+		usdFigureConfirmBody,
+		type UsdFigureField,
+		type UsdFigurePayment
 	} from '#lib/utils/paymentUsdFigure.ts';
+	import { formatMoney } from '#lib/utils/money.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 
 	type Props = {
-		payment: Payment;
+		payment: UsdFigurePayment;
 		onclose: () => void;
 		/** Fired with the payment as the server now holds it. */
 		onsaved: (payment: Payment) => void;
@@ -58,7 +69,14 @@
 	let errors = $state<Partial<Record<UsdFigureField, MessageKey>>>({});
 	let saving = $state(false);
 	let error = $state('');
+	/** The figure the server asked about, as sent, and its sentence. */
+	let refused = $state.raw<{ body: PaymentUsdFigureBody; message: string } | null>(null);
+	const confirmBody = $derived(
+		usdFigureConfirmBody({ amount, source, asOf }, maxDate, refused?.body ?? null)
+	);
+	const shownError = $derived(confirmBody && refused ? refused.message : error);
 	let form = $state<HTMLFormElement | null>(null);
+	let submitButton = $state<HTMLButtonElement | null>(null);
 	// The server's two refusals of the rate date (`services/payment_usd_figure`).
 	const RATE_DATE_REFUSALS = new Set([
 		'payment_usd_figure_as_of_future',
@@ -69,6 +87,13 @@
 	// Closing mid-call would drop the answer, a refusal included.
 	function close() {
 		if (!saving) onclose();
+	}
+
+	/** The button is disabled while saving, which drops its focus; a refusal
+	 *  gives it back. Focus in a field was never lost and is left there. */
+	async function restoreFocus() {
+		await tick();
+		if (!form?.contains(document.activeElement)) submitButton?.focus();
 	}
 
 	async function submit(e: SubmitEvent) {
@@ -82,13 +107,15 @@
 			form?.querySelector<HTMLInputElement>(`[data-field="${first}"]`)?.focus();
 			return;
 		}
+		const body = confirmBody ?? result.body;
 		errors = {};
 		error = '';
 		asOfRefusal = '';
+		refused = null;
 		saving = true;
 		let saved: Payment;
 		try {
-			saved = await recordPaymentUsdFigure(payment.id, result.body);
+			saved = await recordPaymentUsdFigure(payment.id, body);
 		} catch (err) {
 			// A refusal about the rate date goes beside that field, already in
 			// the reader's language; every other one is about the payment.
@@ -96,7 +123,16 @@
 				asOfRefusal = err.message;
 				form?.querySelector<HTMLInputElement>('[data-field="asOf"]')?.focus();
 			} else {
-				error = errorMessage(err, m('payments.usdFigure.failed'));
+				const message = errorMessage(err, m('payments.usdFigure.failed'));
+				if (err instanceof ApiError && err.code === USD_FIGURE_IMPLAUSIBLE) {
+					refused = { body, message };
+					// Edited while it was being checked: the answer is about a
+					// figure no longer here, so say only that nothing was saved.
+					if (!confirmBody) error = m('payments.usdFigure.changedMeanwhile');
+				} else {
+					error = message;
+				}
+				void restoreFocus();
 			}
 			return;
 		} finally {
@@ -135,7 +171,7 @@
 			</div>
 		{/if}
 	</dl>
-	<form bind:this={form} onsubmit={submit} novalidate>
+	<form bind:this={form} onsubmit={submit} oninput={() => (error = '')} novalidate>
 		<label>
 			<span>{m('payments.usdFigure.amount')}</span>
 			<MoneyInput
@@ -192,24 +228,38 @@
 				{errors.asOf ? m(errors.asOf) : asOfRefusal}
 			</p>
 		{/if}
-		{#if error}
-			<p class="uf-error" role="alert" data-testid="usd-figure-error">{error}</p>
+		{#if shownError}
+			<p
+				class="uf-error"
+				class:uf-ask={!!confirmBody}
+				role="alert"
+				id="{uid}-error"
+				data-testid="usd-figure-error"
+			>
+				{shownError}
+			</p>
 		{/if}
 		<div class="modal-footer">
 			<button type="button" class="btn-cancel" disabled={saving} onclick={close}>
 				{m('common.cancel')}
 			</button>
 			<button
+				bind:this={submitButton}
 				type="submit"
 				class="btn-primary"
 				data-testid="usd-figure-submit"
 				disabled={saving}
+				aria-describedby={confirmBody ? `${uid}-error` : undefined}
 			>
 				{saving
 					? m('payments.recordOutside.submitting')
-					: correcting
-						? m('payments.usdFigure.correct')
-						: m('payments.usdFigure.submit')}
+					: confirmBody
+						? m('payments.usdFigure.confirm', {
+								amount: formatMoney(confirmBody.usd_amount, { currency: 'USD' })
+							})
+						: correcting
+							? m('payments.usdFigure.correct')
+							: m('payments.usdFigure.submit')}
 			</button>
 		</div>
 	</form>
@@ -262,5 +312,12 @@
 	.uf-error {
 		margin: 0;
 		font-size: 0.85rem;
+	}
+
+	.uf-ask {
+		padding: 0.625rem 0.75rem;
+		border-radius: 6px;
+		background: var(--warning-tint);
+		color: var(--warning-on-tint);
 	}
 </style>
