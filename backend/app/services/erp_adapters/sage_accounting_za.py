@@ -1135,9 +1135,11 @@ class SageAccountingZaAdapter(ErpAdapter):
                 raise ErpListingIncomplete(PROVIDER, resource, ListingGap.fetch_failed)
             last = row_id
         total = _decimal(payload.get("TotalResults"))  # type: ignore[union-attr]
-        # Sage counts what the filter matched, so this page ends the collection
-        # once it holds that many. With no count, a short page ends it. A page
-        # shorter than asked while the count says more goes on: "a default
+        # If Sage counts what the filter matched, this page ends the collection
+        # once it holds that many; if it counts the whole collection, the walk
+        # ends on the empty page past the last ID instead (below). With no
+        # count, a short page ends it. A page shorter than asked while the
+        # count says more goes on: "a default
         # paging limit of 100 is applied to all API keys, [but] can be
         # adjusted" (DeveloperProgram.aspx), so a short page alone proves
         # nothing. The next request answers what is past it, and an empty page
@@ -1145,7 +1147,15 @@ class SageAccountingZaAdapter(ErpAdapter):
         if (total is not None and len(raw) >= total) or (total is None and len(raw) < _PAGE_SIZE):
             return raw, None
         if not raw:
-            # A count above zero with nothing on the page: no cursor can move on.
+            if after is not None:
+                # Nothing past the last ID read: the end, whether ``TotalResults``
+                # counts the filtered rows or (unconfirmed either way) the whole
+                # collection. The strictly-rising check above is what guards
+                # against a filter Sage ignored, not this count.
+                return raw, None
+            # The first page empty while the count says there are rows: there
+            # is no ID to move on from, and reading it as an empty chart would
+            # mark every linked row dead.
             raise ErpListingIncomplete(PROVIDER, resource, ListingGap.fetch_failed)
         return raw, str(last)
 

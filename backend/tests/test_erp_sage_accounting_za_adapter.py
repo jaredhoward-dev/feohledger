@@ -1623,6 +1623,38 @@ def test_a_short_page_with_more_counted_goes_on():
     ]
 
 
+def test_a_count_of_the_whole_collection_still_ends_on_the_empty_page_past_it():
+    """Unconfirmed whether ``TotalResults`` counts what ``ID gt`` matched or
+    the whole collection. If the latter, no later page reaches the count; the
+    walk must still end, on the empty page past the last ID, not fail."""
+    fake = FakeSage()
+    rows = [{"ID": i, "Name": f"S{i}"} for i in range(1, 251)]
+
+    def whole_count(request, _orig=fake.handler):
+        if request.url.path.endswith("/Supplier/Get"):
+            fake.requests.append(request)
+            body = json.loads(fake._paged(rows, request).content)
+            body["TotalResults"] = len(rows)
+            return httpx.Response(200, json=body)
+        return _orig(request)
+
+    fake.handler = whole_count
+    adapter = SageAccountingZaAdapter(CONFIG)
+    walked = _run(
+        fake,
+        lambda: read_listing_pages(
+            adapter.list_vendor_page, provider="sage_accounting_za", collection="vendors"
+        ),
+    )
+    assert [int(v.erp_vendor_id) for v in walked] == list(range(1, 251))
+    assert [r.url.params.get("$filter") for r in fake.requests] == [
+        None,
+        "ID gt 100",
+        "ID gt 200",
+        "ID gt 250",
+    ]
+
+
 def test_an_empty_page_the_count_says_is_not_empty_is_a_failed_read():
     fake = FakeSage()
 
