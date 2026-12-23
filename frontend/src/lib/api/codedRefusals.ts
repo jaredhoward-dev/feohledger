@@ -1375,6 +1375,9 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/scheduled_reports.py` — switching on a report an erasure left with
 	// nobody to send to (decisions §888).
 	scheduled_report_no_recipients: fixed('refusal.scheduledReportNoRecipients'),
+	// An erasure, an admin's or the person's own, that met a report to the
+	// person mid-send (decisions §888): nothing was erased, ask again.
+	erasure_report_being_sent: fixed('refusal.erasureReportBeingSent'),
 	// `api/privacy.py` — an extension of the time to answer a deferred erasure
 	// (decisions §867).
 	erasure_extension_not_deferred: fixed('refusal.erasureExtensionNotDeferred'),

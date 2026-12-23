@@ -390,6 +390,8 @@ const codedRefusalCodes = <String>{
   'erasure_open_records',
   'user_delete_open_records',
   'membership_leave_open_records',
+  // A report to the person is being sent, so an erasure waits (§888).
+  'erasure_report_being_sent',
 };
 
 /// The localized refusal for [detail] (a decoded error `detail`), or `null`
@@ -648,6 +650,8 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
           : l.codedRefusalUserDeleteOpenRecords(parts.join('; '));
     case 'membership_leave_open_records':
       return l.codedRefusalMembershipLeaveOpenRecords;
+    case 'erasure_report_being_sent':
+      return l.codedRefusalErasureReportBeingSent;
   }
   if (code.startsWith('external_payment_')) {
     return _forInvoice(l, params, _externalPayment(l, code, params));

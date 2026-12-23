@@ -1271,6 +1271,7 @@
   "codedRefusalSensitiveStepUpFailed": "Ce code ou cette clé d’accès n’a pas pu être vérifié. Confirmez un code actuel de votre application d’authentification ou une clé d’accès enregistrée pour continuer.",
   "codedRefusalSensitiveStepUpNoFactor": "Cette action exige un second facteur. Configurez d’abord une application d’authentification ou une clé d’accès dans votre profil — un mot de passe seul ne peut pas l’autoriser.",
   "codedRefusalSensitiveStepUpUnavailable": "Cette action exige la double authentification, qui n’est pas activée sur ce déploiement.",
+  "codedRefusalErasureReportBeingSent": "Un rapport planifié destiné à cette personne est en cours d’envoi ; rien n’a donc été effacé. Réessayez dans quelques minutes.",
   "codedRefusalOpenRecordsInvoices": "{count, plural, one {{count} facture impayée qu’elle a saisie, modifiée ou approuvée} other {{count} factures impayées qu’elle a saisies, modifiées ou approuvées}}",
   "codedRefusalOpenRecordsReceiving": "{count, plural, one {{count} réception de marchandises qu’elle a enregistrée, sur une commande encore à facturer ou à payer} other {{count} réceptions de marchandises qu’elle a enregistrées, sur des commandes encore à facturer ou à payer}}",
   "codedRefusalOpenRecordsQualityInspections": "{count, plural, one {{count} inspection qualité qu’elle a enregistrée, sur des marchandises encore à facturer ou à payer} other {{count} inspections qualité qu’elle a enregistrées, sur des marchandises encore à facturer ou à payer}}",

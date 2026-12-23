@@ -238,6 +238,7 @@ export const messages = {
 	'refusal.userDeleteOverrideBlocked': "Cette personne ne peut pas encore être supprimée malgré ses dossiers ouverts : du travail l’attend encore (une facture qui lui est attribuée, une étape d’approbation, un flux qui la nomme) ou un lot de paiement qu’elle a créé peut encore déplacer de l’argent. Réattribuez ce travail et terminez ou annulez le lot, puis réessayez.",
 	'refusal.erasureOverrideNotDeferred': "Seul un effacement en attente d’enregistrements ouverts peut être forcé, et celui-ci ne l’est pas.",
 	'refusal.scheduledReportNoRecipients': "Ce rapport n’a aucun destinataire. Ajoutez-en au moins un avant de l’activer.",
+	'refusal.erasureReportBeingSent': "Un rapport planifié destiné à cette personne est en cours d’envoi ; rien n’a donc été effacé. Réessayez dans quelques minutes.",
 	'refusal.erasureExtensionNotDeferred': "Seul le délai de réponse d’un effacement en attente d’enregistrements ouverts peut être prolongé, et celui-ci ne l’est pas.",
 	'refusal.erasureExtensionTooLate': "Le délai de réponse à cette demande ne peut plus être prolongé. La personne devait être informée d’une prolongation dans le mois suivant la demande, au plus tard le {tell_by}.",
 	'refusal.erasureExtensionAtLimit': "Le délai de réponse à cette demande est déjà prolongé jusqu’à la dernière date autorisée, le {latest}, trois mois après la réception de la demande.",
