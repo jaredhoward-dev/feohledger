@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import logging
 import uuid
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -1257,6 +1257,35 @@ def discard_signed_chain(instance: WorkflowInstance | None) -> list[dict]:
     return discarded
 
 
+def started_level(config: Mapping, index: int) -> dict:
+    """The configured chain level ``config`` in the shape a started chain
+    stores and every level reader here expects, as entry ``index`` of the
+    chain. The one place the two are related: a configured level counts
+    ``required_approvals``, a started one ``required`` (decisions §878).
+
+    Nothing is written and nothing is shared with ``config``, which is part of
+    the invoice's frozen snapshot. ``entered_at`` is left unset; only
+    :func:`init_chain_state` starts a clock. The count is copied as stored, so
+    an odd one (a definition import takes any JSON) reads the same before and
+    after the chain starts. A null list names nobody.
+    """
+    return {
+        "level": index,
+        "name": config.get("name", f"Level {index + 1}"),
+        "required": config.get("required_approvals", 1),
+        "approver_ids": list(config.get("approver_ids") or []),
+        "approvals": [],
+        "parallel_mode": config.get("parallel_mode", "any"),
+        "escalation_hours": config.get("escalation_hours"),
+        "escalation_to_user_ids": list(config.get("escalation_to_user_ids") or []),
+        # Stamped on level entry; the escalation sweeper compares this to
+        # wall-clock now to decide if the level is stale. Only the level whose
+        # `level == current_level` carries an `entered_at` worth acting on.
+        "entered_at": None,
+        "escalations": [],
+    }
+
+
 def init_chain_state(
     instance: WorkflowInstance,
     applicable_levels: list[dict],
@@ -1276,28 +1305,18 @@ def init_chain_state(
     ``routing`` records which entries of the configured ``approval_chain`` the
     levels came from (see :func:`ensure_chain_routed`). A chain built without it
     (by hand, or before it existed) is never re-routed.
+
+    Raises ``ValueError``, writing nothing, for a level whose ``approver_ids``
+    is null: started, its empty list would let anyone approve, and null is not
+    how a definition says that.
     """
     now_iso = (entered_at or datetime.now(UTC)).isoformat()
-    levels_state = []
     for i, level in enumerate(applicable_levels):
-        levels_state.append(
-            {
-                "level": i,
-                "name": level.get("name", f"Level {i + 1}"),
-                "required": level.get("required_approvals", 1),
-                "approver_ids": list(level.get("approver_ids", [])),
-                "approvals": [],
-                "parallel_mode": level.get("parallel_mode", "any"),
-                "escalation_hours": level.get("escalation_hours"),
-                "escalation_to_user_ids": list(level.get("escalation_to_user_ids", [])),
-                # Stamped on level entry; the escalation sweeper compares
-                # this to wall-clock now to decide if the level is stale.
-                # Only the level whose `level == current_level` carries an
-                # `entered_at` worth acting on.
-                "entered_at": now_iso if i == 0 else None,
-                "escalations": [],
-            }
-        )
+        if level.get("approver_ids", []) is None:
+            raise ValueError(f"approval chain level {i} has a null approver_ids")
+    levels_state = [started_level(level, i) for i, level in enumerate(applicable_levels)]
+    if levels_state:
+        levels_state[0]["entered_at"] = now_iso
 
     state = dict(instance.state_data or {})
     chain_state: dict = {
@@ -1628,7 +1647,8 @@ def chain_levels_for(
 
     The chain state on ``instance`` when it has one (its ``current_level``),
     otherwise the levels the first approval WOULD initialise
-    (:func:`_route_chain`), from 0 — so a conflict is visible before anyone has
+    (:func:`_route_chain`), from 0, in the same shape (:func:`started_level`)
+    and written nowhere — so a conflict is visible before anyone has
     approved, which is exactly when an ``all`` level naming only implicated
     people would otherwise strand the invoice with nothing to say why. ``([],
     0)`` for a step that is not a chain.
@@ -1639,7 +1659,16 @@ def chain_levels_for(
     if chain:
         return list(chain.get("levels") or []), int(chain.get("current_level", 0) or 0)
     applicable, _ = _route_chain(invoice, approval_config, org_settings=org_settings)
-    return list(applicable), 0
+    return [started_level(level, i) for i, level in enumerate(applicable)], 0
+
+
+def _required_count(level: dict) -> int | None:
+    """How many seats an ``any`` level needs, at least one; ``None`` when what
+    is stored is not a count, which :func:`_level_satisfied` can never clear."""
+    try:
+        return max(int(level.get("required", 1) or 1), 1)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def segregation_conflicts(
@@ -1718,7 +1747,8 @@ def segregation_conflicts(
                 uid for uid in approver_ids if uid not in refused and uid not in cross_level
             }
             reachable.update(substitutes)
-            if len(reachable) >= int(level.get("required", 1) or 1):
+            required = _required_count(level)
+            if required is not None and len(reachable) >= required:
                 continue
         conflicts.append(
             {
