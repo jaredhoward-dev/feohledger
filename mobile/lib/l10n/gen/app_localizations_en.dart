@@ -730,7 +730,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalLevelReuse =>
-      'You already approved an earlier level of this chain; a different approver is required.';
+      'You already approved a level of this chain; a different approver is required.';
 
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {

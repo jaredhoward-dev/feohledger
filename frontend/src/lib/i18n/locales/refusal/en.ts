@@ -24,7 +24,7 @@ export const enRefusal = {
 	'refusal.matchRuleGlAccountNotFound': "That GL account is not in the chart of accounts.",
 	'refusal.approvalSegregationReceiver': "You recorded a goods receipt this invoice is billed against, so someone else must approve it.",
 	'refusal.approvalSegregationInspector': "You recorded a quality inspection of the goods this invoice is billed against, so someone else must approve it.",
-	'refusal.approvalLevelReuse': "You already approved an earlier level of this chain; a different approver is required.",
+	'refusal.approvalLevelReuse': "You already approved a level of this chain; a different approver is required.",
 	'refusal.approvalSeatNeededLater': "Approving here would leave the later level “{level}” without enough approvers, because one person can approve only one level of this chain. Someone else has to approve this level. If nobody else can, reject the invoice and have it entered again after the levels are changed in the workflow definition.",
 	'refusal.approvalNotNamedApprover': "You are not an authorized approver for this step.",
 	'refusal.invoiceNotInReview': "This invoice is not awaiting review, so it cannot be approved or rejected.",

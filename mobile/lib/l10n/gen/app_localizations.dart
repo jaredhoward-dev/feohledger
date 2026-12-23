@@ -1206,10 +1206,10 @@ abstract class AppLocalizations {
   /// **'This invoice has a payment on record, so its vendor, remittance address and payment method cannot be changed: the payment states who was paid. A different payee needs a new invoice.'**
   String get codedRefusalInvoicePayeeHasPayments;
 
-  /// Coded refusal `approval_level_reuse`: the approver already signed an earlier chain level.
+  /// Coded refusal `approval_level_reuse`: the approver already signed a level of the chain, this one included.
   ///
   /// In en, this message translates to:
-  /// **'You already approved an earlier level of this chain; a different approver is required.'**
+  /// **'You already approved a level of this chain; a different approver is required.'**
   String get codedRefusalApprovalLevelReuse;
 
   /// Coded refusal `approval_seat_needed_later` (backend decisions §885): a later chain level cannot clear without this approver, who may sign only one level. The placeholder is the later level's name.

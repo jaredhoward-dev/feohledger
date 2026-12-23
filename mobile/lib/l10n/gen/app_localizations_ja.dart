@@ -689,7 +689,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalLevelReuse =>
-      'このチェーンの前のレベルをすでに承認しています。別の承認者が必要です。';
+      'このチェーンのレベルをすでに承認しています。別の承認者が必要です。';
 
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {

@@ -735,7 +735,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalLevelReuse =>
-      'Sie haben bereits eine frühere Stufe dieser Freigabekette freigegeben; eine andere Person muss freigeben.';
+      'Sie haben bereits eine Stufe dieser Freigabekette freigegeben; eine andere Person muss freigeben.';
 
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {
