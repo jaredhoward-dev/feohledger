@@ -20,6 +20,8 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
+import pytest
+
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.payment import Payment
 from app.models.vendor import Vendor
@@ -562,6 +564,96 @@ async def test_a_usd_figure_is_refused_where_one_is_already_established(realdb):
     assert await _usd_figure_audit_rows(realdb, "a", usd_payment) == []
 
 
+async def test_a_usd_figure_is_refused_while_a_filing_for_its_year_is_in_flight(realdb):
+    """`POST /api/tax/1099/file` holds the (workspace, tax year) lock from
+    before it builds its report until its transaction ends, across the partner
+    call. Held here on a second session exactly as the route takes it: a
+    correction then is refused at once, 409, with nothing written, where it
+    used to commit unseen between the report and the filing. Released, the
+    same request is accepted."""
+    from app.services.payment_usd_figure import tax_year_lock_sql
+
+    org_id = realdb.info("a").org_id
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Contractor", amount="3000.00", year=2026, currency="CAD"
+    )
+    payment_id = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+    corrected = {**_FIGURE, "usd_amount": "2205.50"}
+    url = f"/api/payments/{payment_id}/usd-reported-amount"
+
+    async with realdb.client(key="a", role="cfo") as c:
+        first = await c.put(url, json=_FIGURE)
+        assert first.status_code == 200, first.text
+
+        async with realdb.sessionmaker("a")() as filing:
+            await filing.execute(tax_year_lock_sql(org_id, 2026))
+            held = await c.put(url, json=corrected)
+            # The same figure again changes nothing, so it asks for no lock.
+            repeat = await c.put(url, json=_FIGURE)
+            await filing.rollback()
+
+        released = await c.put(url, json=corrected)
+
+    assert held.status_code == 409, held.text
+    assert held.json()["detail"]["code"] == "payment_usd_figure_filing_in_progress"
+    assert held.json()["detail"]["params"] == {"tax_year": 2026}
+    assert repeat.status_code == 200, repeat.text
+    assert released.status_code == 200, released.text
+    rows = await _usd_figure_audit_rows(realdb, "a", payment_id)
+    assert [r.action for r in rows] == [
+        "payment.usd_figure_recorded",
+        "payment.usd_figure_corrected",
+    ]
+
+
+def test_the_filing_door_takes_the_tax_year_lock_before_it_builds_its_report():
+    """Source-read: the lock orders nothing unless the filing takes it before
+    the report it files from, and the writer before it asks whether the year
+    was filed."""
+    import inspect
+
+    from app.api import tax
+    from app.services import payment_usd_figure
+
+    filing = inspect.getsource(tax.file_1099_batch)
+    assert filing.count("tax_year_lock_sql(org_id, body.year)") == 1
+    assert filing.index("tax_year_lock_sql(") < filing.index("build_1099_report(")
+
+    writer = inspect.getsource(payment_usd_figure.record_usd_figure)
+    assert writer.index("tax_year_lock_sql(") < writer.index("_year_has_filing(")
+
+
+@pytest.mark.parametrize(
+    ("rate_as_of", "accepted"),
+    [
+        ("2026-01-01", True),  # a yearly average dated at the start of the tax year
+        ("2026-06-01", True),  # the day of payment
+        ("2025-12-31", False),  # the year before
+        ("2019-06-01", False),
+    ],
+)
+async def test_a_usd_figure_rate_date_must_suit_the_payment(realdb, rate_as_of, accepted):
+    """The rate is of the payment's tax year (or the week before the payment):
+    a 2019 rate on a 2026 payment is refused, coded, with the window."""
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Contractor", amount="3000.00", year=2026, currency="CAD"
+    )
+    payment_id = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.put(
+            f"/api/payments/{payment_id}/usd-reported-amount",
+            json={**_FIGURE, "rate_as_of": rate_as_of},
+        )
+    if accepted:
+        assert resp.status_code == 200, resp.text
+        return
+    assert resp.status_code == 422, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "payment_usd_figure_as_of_out_of_range"
+    assert detail["params"] == {"earliest": "2026-01-01", "latest": "2027-12-31"}
+    assert await _usd_figure_audit_rows(realdb, "a", payment_id) == []
+
+
 async def test_a_recorded_usd_figure_is_not_read_by_the_home_currency_rollups(realdb):
     """The figure is for the 1099 only. The payments summary of a tenant that
     reports in dollars still leaves the CAD payment out of its dollar total."""
@@ -569,9 +661,11 @@ async def test_a_recorded_usd_figure_is_not_read_by_the_home_currency_rollups(re
         realdb, "a", name="Contractor", amount="3000.00", year=utc_today().year, currency="CAD"
     )
     payment_id = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+    # The rate's date has to suit the payment's own year, whenever this runs.
+    figure = {**_FIGURE, "rate_as_of": utc_today().isoformat()}
     async with realdb.client(key="a", role="ap_manager") as c:
         before = await c.get("/api/payments/summary")
-        recorded = await c.put(f"/api/payments/{payment_id}/usd-reported-amount", json=_FIGURE)
+        recorded = await c.put(f"/api/payments/{payment_id}/usd-reported-amount", json=figure)
         after = await c.get("/api/payments/summary")
     assert recorded.status_code == 200, recorded.text
     assert before.status_code == 200, before.text

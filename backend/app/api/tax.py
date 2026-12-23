@@ -47,6 +47,7 @@ from app.models.vendor import Vendor
 from app.schemas.vendor import is_masked_tax_id
 from app.services.audit_dispatch import dispatch_audit
 from app.services.branding import get_brand_context
+from app.services.payment_usd_figure import tax_year_lock_sql
 from app.services.storage import (
     ALLOWED_CONTENT_TYPES,
     MAX_FILE_SIZE,
@@ -596,6 +597,14 @@ async def file_1099_batch(
     prior = existing.scalar_one_or_none()
     if prior is not None:
         return _filing_response(prior, already_filed=True)
+
+    # One filing per (workspace, tax year) at a time, and no recorded dollar
+    # figure may change under it: taken BEFORE the report is built and held
+    # until this transaction ends, so what is filed is what the report read
+    # (`payment_usd_figure.tax_year_lock_sql`, decisions §900). That spans the
+    # partner call below, as this transaction already did; a second filing for
+    # the same year (the other form) waits here for the first.
+    await db.execute(tax_year_lock_sql(org_id, body.year))
 
     # The filed box amount comes from the same aggregation the report shows.
     # Built BEFORE the slot is claimed, so a batch refused for an understated

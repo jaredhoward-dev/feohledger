@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import and_, case, extract, func, or_, select, true
+from sqlalchemy import and_, case, extract, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice import Invoice
@@ -792,10 +792,12 @@ async def build_1099_report(
     # parts in the invoice's currency and a total in dollars, so its card part
     # is the same proportion of the dollar figure, rounded to the cent once;
     # the reportable part is the remainder, so the two still sum to the figure.
+    # The rounding is Postgres `round(numeric, 2)`: half away from zero, so
+    # exactly half a cent goes to the card part (50.005 -> 50.01), never
+    # banker's rounding.
     splits = rails.applies_to(Payment.amount)
     split_own = and_(splits, reported.is_payment_amount)
     split_recorded = and_(splits, reported.is_recorded_usd)
-    split = or_(split_own, split_recorded)
     card_share = case(
         (split_own, rails.card_amount),
         (split_recorded, func.round(reported.amount * rails.card_amount / Payment.amount, 2)),
@@ -803,8 +805,18 @@ async def build_1099_report(
         else_=Decimal("0"),
     )
     reportable_share = reported.amount - card_share
-    has_card_share = case((split, rails.card_amount > 0), else_=is_card)
-    has_reportable_share = case((split, rails.card_amount < rails.total_amount), else_=~is_card)
+    # The counts follow the amounts: a prorated part that rounds to $0.00 adds
+    # nothing to its side's total, so it is not counted as a payment there.
+    has_card_share = case(
+        (split_own, rails.card_amount > 0),
+        (split_recorded, card_share > 0),
+        else_=is_card,
+    )
+    has_reportable_share = case(
+        (split_own, rails.card_amount < rails.total_amount),
+        (split_recorded, reportable_share > 0),
+        else_=~is_card,
+    )
     reportable = and_(has_reportable_share, countable)
     on_card = and_(has_card_share, countable)
     # The paying invoice's GL coding is the box driver. Grouping by it as well

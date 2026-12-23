@@ -3749,7 +3749,10 @@ class RecordUsdFigureRequest(BaseModel):
     (decisions §900): the amount, where its rate came from, the rate's date."""
 
     # Exact from the wire (a string, or a whole JSON integer), never a float.
-    usd_amount: ExactMoneyInput
+    # Bounded to its column, `payments.usd_reported_amount` (`Money()`), so a
+    # figure the column cannot hold is a 422 and never reaches the database;
+    # in dollars and cents, 13 integer digits like every money input.
+    usd_amount: ExactMoneyInput = Field(..., gt=0, max_digits=15, decimal_places=2)
     rate_source: str = Field(..., min_length=1, max_length=200)
     # A calendar date only, as the schema says (`schemas/dates.IsoDate`).
     rate_as_of: IsoDate
@@ -3757,12 +3760,15 @@ class RecordUsdFigureRequest(BaseModel):
     @field_validator("usd_amount")
     @classmethod
     def _positive_whole_cents(cls, value: Decimal) -> Decimal:
+        # Finite and bounded FIRST: `quantize` raises `InvalidOperation` (not
+        # a `ValueError`, so a 500) on NaN, an infinity or a figure such as
+        # 1e30 whose cents do not fit the context's precision.
         if not value.is_finite() or value <= 0:
             raise ValueError("The US-dollar figure must be greater than zero.")
-        if value != value.quantize(Decimal("0.01")):
-            raise ValueError("The US-dollar figure is in dollars and cents.")
         if value >= Decimal("1e13"):
             raise ValueError("The US-dollar figure is too large.")
+        if value != value.quantize(Decimal("0.01")):
+            raise ValueError("The US-dollar figure is in dollars and cents.")
         return value
 
     @field_validator("rate_source")

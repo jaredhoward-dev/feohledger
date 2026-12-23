@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.refusals import ActionRefusal
@@ -27,11 +27,18 @@ from app.models.payment import Payment
 from app.models.tax_filing import Tax1099Filing
 from app.services.audit_dispatch import dispatch_audit
 from app.services.currency_conversion import RECORDED_FIGURE_CURRENCY, _row_currency
+from app.utils.currency_code import iso_currency_or_none
 
 USD_FIGURE_NOT_COMPLETED = "payment_usd_figure_not_completed"
 USD_FIGURE_ESTABLISHED = "payment_usd_figure_established"
 USD_FIGURE_AS_OF_FUTURE = "payment_usd_figure_as_of_future"
+USD_FIGURE_AS_OF_OUT_OF_RANGE = "payment_usd_figure_as_of_out_of_range"
 USD_FIGURE_YEAR_FILED = "payment_usd_figure_year_filed"
+USD_FIGURE_FILING_IN_PROGRESS = "payment_usd_figure_filing_in_progress"
+
+#: How far before the payment's completion a rate may be dated: the last rate
+#: published before a weekend or a run of public holidays.
+RATE_DATE_GRACE_BEFORE_COMPLETION = timedelta(days=7)
 
 ACTION_RECORDED = "payment.usd_figure_recorded"
 ACTION_CORRECTED = "payment.usd_figure_corrected"
@@ -72,7 +79,7 @@ def usd_figure_refusal(payment: Payment, invoice: Invoice | None) -> ActionRefus
             USD_FIGURE_NOT_COMPLETED,
             "A US-dollar figure can be recorded only for a completed payment.",
         )
-    source_currency = (payment.source_currency or "").strip().upper()
+    source_currency = iso_currency_or_none(payment.source_currency)
     if payment.source_amount is not None and source_currency == RECORDED_FIGURE_CURRENCY:
         return _refusal(
             USD_FIGURE_ESTABLISHED,
@@ -86,6 +93,56 @@ def usd_figure_refusal(payment: Payment, invoice: Invoice | None) -> ActionRefus
             basis="invoice_currency",
         )
     return None
+
+
+def rate_date_window(payment: Payment) -> tuple[date, date]:
+    """The dates a recorded figure's rate may be of, both ends included.
+
+    A 1099 figure is worked out at the rate of the day of payment or at a
+    yearly average for the payment's tax year, so the rate is of that year or
+    of the days around the payment:
+
+    * earliest: 1 January of the payment's tax year, or
+      :data:`RATE_DATE_GRACE_BEFORE_COMPLETION` before its completion,
+      whichever is earlier (a payment on 2 January at the last rate of
+      December);
+    * latest: 31 December of the year after the tax year (a yearly average is
+      published, and may be dated, after the year ends).
+
+    The caller also refuses a date that has not happened yet."""
+    year = tax_year_of(payment)
+    completed = payment.completed_at
+    if completed.tzinfo is not None:
+        completed = completed.astimezone(UTC)
+    earliest = min(date(year, 1, 1), completed.date() - RATE_DATE_GRACE_BEFORE_COMPLETION)
+    return earliest, date(year + 1, 12, 31)
+
+
+def tax_year_lock_sql(organization_id: uuid.UUID, year: int, *, shared_try: bool = False):
+    """The advisory lock that orders a 1099 filing against a recorded figure.
+
+    One key per (workspace, tax year), transaction-scoped. Two holders:
+
+    * ``POST /api/tax/1099/file`` takes it **exclusively, waiting**, before it
+      builds the report it files from, and holds it until its transaction ends
+      (so across its call to the filing partner, which that transaction already
+      spans). Every figure committed before it is in the report; none can
+      commit until the filing row has.
+    * :func:`record_usd_figure` takes it **shared, without waiting**
+      (``shared_try``): figures for different payments do not block each other,
+      and while a filing holds it the writer is refused at once
+      (:data:`USD_FIGURE_FILING_IN_PROGRESS`), never left waiting on the
+      partner with a payment row locked.
+
+    The writer holds a payment row lock when it asks and the filing locks no
+    payment row, so the two cannot deadlock. Without this the writer's plain
+    read of ``tax_1099_filings`` cannot see a filing's uncommitted claim, and a
+    correction could commit between the report being built and the filing
+    committing (decisions §900)."""
+    key = func.hashtextextended(f"tax_1099_year:{organization_id}:{year}", 0)
+    if shared_try:
+        return select(func.pg_try_advisory_xact_lock_shared(key))
+    return select(func.pg_advisory_xact_lock(key))
 
 
 def tax_year_of(payment: Payment) -> int:
@@ -140,10 +197,16 @@ async def record_usd_figure(
       the payment's tax year (any filing the partner did not reject whole): the
       forms went out on the recorded figure, and a changed one belongs on a
       corrected return, which this product does not yet file.
-    * **First figure after a filing.** Allowed. No filed form counted the
-      payment (the batch is refused while an eligible vendor holds one without
-      a figure), so nothing filed is contradicted; the audit row says a filing
-      existed.
+    * **First figure after a filing.** Allowed, and the audit row says a
+      filing existed. Usually no filed form counted the payment, since the
+      batch is refused while an eligible vendor holds one without a figure. Not
+      always: a payment recorded afterwards with a date inside the filed year,
+      or a vendor made eligible afterwards, was not there to refuse on, so a
+      first figure can carry a vendor over the threshold with no form filed.
+      Nothing flags that vendor yet (``docs/followups.md``).
+    * **A filing in flight.** Any write is refused while a filing for the
+      payment's tax year is being submitted (:func:`tax_year_lock_sql`), so the
+      filing check below reads a settled answer.
     """
     refusal = usd_figure_refusal(payment, invoice)
     if refusal is not None:
@@ -157,10 +220,28 @@ async def record_usd_figure(
             "The rate's date can't be in the future.",
             status=422,
         )
+    earliest, latest = rate_date_window(payment)
+    if not earliest <= figure.as_of <= latest:
+        return _refusal(
+            USD_FIGURE_AS_OF_OUT_OF_RANGE,
+            f"The rate's date must be between {earliest.isoformat()} and "
+            f"{latest.isoformat()} for this payment.",
+            status=422,
+            earliest=earliest.isoformat(),
+            latest=latest.isoformat(),
+        )
     if _same(payment, figure):
         return None
 
     year = tax_year_of(payment)
+    # Before the filing check, and after the caller's payment row lock (the
+    # order `tax_year_lock_sql` relies on).
+    if not (await db.execute(tax_year_lock_sql(organization_id, year, shared_try=True))).scalar():
+        return _refusal(
+            USD_FIGURE_FILING_IN_PROGRESS,
+            f"1099s for {year} are being filed right now. Try again once the filing has finished.",
+            tax_year=year,
+        )
     year_filed = await _year_has_filing(db, organization_id, year)
     correcting = payment.usd_reported_amount is not None
     if correcting and year_filed:

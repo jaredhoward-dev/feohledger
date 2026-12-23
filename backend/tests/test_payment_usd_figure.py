@@ -13,7 +13,9 @@ The route, the audit rows and the 1099 totals are in ``tests/test_tax.py``.
 
 from __future__ import annotations
 
+import importlib.util
 import re
+import uuid
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -31,6 +33,8 @@ from app.services.currency_conversion import payment_reporting_amount_sql
 from app.services.payment_usd_figure import (
     USD_FIGURE_ESTABLISHED,
     USD_FIGURE_NOT_COMPLETED,
+    rate_date_window,
+    tax_year_lock_sql,
     tax_year_of,
     usd_figure_refusal,
 )
@@ -98,6 +102,41 @@ def test_the_tax_year_is_the_utc_year_of_completion():
     late = datetime(2026, 12, 31, 22, 0, tzinfo=timezone(timedelta(hours=-5)))
     assert tax_year_of(_payment(completed_at=late)) == 2027
     assert tax_year_of(_payment(completed_at=datetime(2026, 12, 31, 23, 59))) == 2026
+
+
+@pytest.mark.parametrize(
+    ("completed_at", "window"),
+    [
+        (datetime(2026, 6, 1, tzinfo=UTC), (date(2026, 1, 1), date(2027, 12, 31))),
+        # Paid on 2 January: the last rate of December is within the week before.
+        (datetime(2026, 1, 2, tzinfo=UTC), (date(2025, 12, 26), date(2027, 12, 31))),
+        # The tax year is the UTC year, as the 1099 aggregate has it.
+        (
+            datetime(2026, 12, 31, 22, 0, tzinfo=timezone(timedelta(hours=-5))),
+            (date(2026, 12, 25), date(2028, 12, 31)),
+        ),
+    ],
+)
+def test_the_rate_date_window_follows_the_payments_completion(completed_at, window):
+    assert rate_date_window(_payment(completed_at=completed_at)) == window
+
+
+def test_the_tax_year_lock_is_one_key_per_workspace_and_year():
+    org = uuid.UUID(int=7)
+
+    def compiled(stmt):
+        return str(
+            stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+        )
+
+    filing = compiled(tax_year_lock_sql(org, 2026))
+    writer = compiled(tax_year_lock_sql(org, 2026, shared_try=True))
+    key = f"hashtextextended('tax_1099_year:{org}:2026', 0)"
+    # The filing waits for it exclusively; the writer asks shared and never waits.
+    assert f"pg_advisory_xact_lock({key})" in filing
+    assert f"pg_try_advisory_xact_lock_shared({key})" in writer
+    assert key not in compiled(tax_year_lock_sql(org, 2027))
+    assert key not in compiled(tax_year_lock_sql(uuid.UUID(int=8), 2026))
 
 
 # --- the resolver's third rung -------------------------------------------------
@@ -176,6 +215,13 @@ def test_the_request_keeps_the_figure_exact():
         {"usd_amount": "-5.00"},
         {"usd_amount": "10.005"},
         {"usd_amount": "10000000000000.00"},
+        # Each of these made `quantize` raise `InvalidOperation` (a 500) while
+        # it ran before the bound: refused as input instead.
+        {"usd_amount": "1e30"},
+        {"usd_amount": "1E+400"},
+        {"usd_amount": "NaN"},
+        {"usd_amount": "Infinity"},
+        {"usd_amount": "-Infinity"},
         {"usd_amount": 10.5},
         {"rate_source": "   "},
         {"rate_source": "x" * 201},
@@ -194,20 +240,23 @@ def _squash(sql: str) -> str:
     return re.sub(r"\s+", " ", sql).replace("( ", "(").replace(" )", ")").strip()
 
 
+def _migration_0192():
+    revision = BACKEND / "alembic/versions/0192_payment_usd_reported.py"
+    spec = importlib.util.spec_from_file_location("_mig_0192", revision)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_the_model_check_and_migration_0192_state_the_same_rule():
-    constraint = next(
-        c for c in Payment.__table__.constraints if c.name == "ck_payments_usd_reported_complete"
-    )
-    migration = (BACKEND / "alembic/versions/0192_payment_usd_reported.py").read_text()
-    in_migration = re.search(
-        r"ADD CONSTRAINT \{CONSTRAINT\} CHECK \((.*?)\);", migration, re.S
-    ).group(1)
-    assert _squash(in_migration) == _squash(str(constraint.sqltext))
-    for column in (
+    migration = _migration_0192()
+    constraint = next(c for c in Payment.__table__.constraints if c.name == migration.CONSTRAINT)
+    assert _squash(migration.CHECK) == _squash(str(constraint.sqltext))
+    assert {name for name, _ in migration.COLUMNS} == {
         "usd_reported_amount",
         "usd_reported_rate_source",
         "usd_reported_as_of",
         "usd_reported_at",
-    ):
-        assert column in Payment.__table__.c
-        assert f'("{column}", ' in migration
+    }
+    for name, _ in migration.COLUMNS:
+        assert name in Payment.__table__.c
