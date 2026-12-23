@@ -166,6 +166,34 @@ test.describe('/payments: a completed payment’s US-dollar figure', () => {
 		await expect(page.getByTestId('usd-figure-source')).toHaveValue('Bank rate');
 	});
 
+	test('a coded refusal is stated in the reader\'s language, not the server\'s', async ({ page }) => {
+		await mockHistory(page, () => payment());
+		await page.route(`**/api/payments/${PAYMENT_ID}/usd-reported-amount`, (r) =>
+			r.fulfill({
+				status: 409,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					detail: {
+						code: 'payment_usd_figure_established',
+						message: 'server English',
+						params: { basis: 'source_amount' }
+					}
+				})
+			})
+		);
+
+		await openHistory(page);
+		await usdAction(page).click();
+		await page.getByTestId('usd-figure-amount').fill('2190.00');
+		await page.getByTestId('usd-figure-source').fill('Bank rate');
+		await page.getByTestId('usd-figure-as-of').fill('2026-07-01');
+		await page.getByTestId('usd-figure-submit').click();
+
+		const error = page.getByTestId('usd-figure-error');
+		await expect(error).toContainText('the amount debited when it was sent');
+		await expect(error).not.toContainText('server English');
+	});
+
 	test('a payment in US dollars is not offered the action', async ({
 		page
 	}) => {
