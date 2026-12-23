@@ -79,6 +79,7 @@ from app.services.rate_limit import (
     resolve_client_ip,
 )
 from app.services.session_management import (
+    SUPPLIER_PORTAL,
     describe_user_agent,
     end_session,
     logout_blocklist_ttl,
@@ -243,6 +244,7 @@ async def _mint_portal_session(
             ip=resolve_client_ip(request),
             user_agent=request.headers.get("user-agent"),
             method=method,
+            organization_id=SUPPLIER_PORTAL,
         )
     return PortalTokenResponse(
         access_token=token,
