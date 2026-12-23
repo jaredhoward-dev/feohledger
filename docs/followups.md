@@ -577,18 +577,14 @@ nobody re-reads outlives the thing it describes.
       and nothing records how: it satisfies the requirement from then on.
       Likewise a password-only session opened before the requirement keeps
       working until its next renewal (30 minutes idle at most) instead of
-      ending at once. And the notice a person with no factor sees at
-      sign-in says "Your organization requires" a second factor
-      (`auth.mfa.enrollNotice`, the phone's `mfaEnforcedNotice`), on the
-      page of a workspace that may not be the one requiring it. **Durable
-      fix:** record on each factor when and from what kind of session it
-      was enrolled; when a workspace turns the requirement on, end its
-      members' password-only sessions and show its admin which members'
-      factors predate the switch, with a "ask them to enrol again"
-      action that the person completes from a mailed-code session; reword
-      the two notices to "A workspace you belong to requires". **Trigger:**
-      the first workspace that turns the requirement on with members who
-      also belong to another, or the next change to the Security panel.
+      ending at once. **Durable fix:** record on each factor when and from
+      what kind of session it was enrolled; when a workspace turns the
+      requirement on, end its members' password-only sessions and show its
+      admin which members' factors predate the switch, with a "ask them to
+      enrol again" action that the person completes from a mailed-code
+      session. **Trigger:** the first workspace that turns the requirement
+      on with members who also belong to another, or the next change to the
+      Security panel.
 
 - [ ] **(c) A person can leave, or delete their own account, as soon as
       what they approved is paid, and the workspace's screens then show no
