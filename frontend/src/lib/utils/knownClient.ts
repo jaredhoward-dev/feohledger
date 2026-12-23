@@ -18,9 +18,18 @@
  * means the shared budget, so every storage failure is swallowed.
  */
 
+import { storageGet, storageSet } from '#lib/utils/safeStorage.ts';
+
 export type KnownClientScope = 'employee' | 'portal';
 
-const STORAGE_PREFIX = 'feoh.knownClient.';
+// Literal keys, so the Cookie Notice's inventory guard sees them
+// (`src/lib/legal/storageInventory.test.ts`); both are listed on /legal/cookies.
+const EMPLOYEE_KNOWN_CLIENT_KEY = 'feoh_known_client';
+const PORTAL_KNOWN_CLIENT_KEY = 'portal_feoh_known_client';
+
+function storageKey(scope: KnownClientScope): string {
+	return scope === 'portal' ? PORTAL_KNOWN_CLIENT_KEY : EMPLOYEE_KNOWN_CLIENT_KEY;
+}
 /** Addresses remembered per scope; the oldest is dropped past this. */
 export const KNOWN_CLIENT_MAX_ADDRESSES = 5;
 
@@ -34,7 +43,7 @@ async function addressKey(email: string): Promise<string | null> {
 
 function readMap(scope: KnownClientScope): [string, string][] {
 	try {
-		const raw = localStorage.getItem(STORAGE_PREFIX + scope);
+		const raw = storageGet(storageKey(scope));
 		const parsed: unknown = raw ? JSON.parse(raw) : [];
 		return Array.isArray(parsed)
 			? parsed.filter(
@@ -73,7 +82,7 @@ export async function rememberKnownClient(
 		if (!key) return;
 		const rest = readMap(scope).filter(([k]) => k !== key);
 		const next = [[key, proof], ...rest].slice(0, KNOWN_CLIENT_MAX_ADDRESSES);
-		localStorage.setItem(STORAGE_PREFIX + scope, JSON.stringify(next));
+		storageSet(storageKey(scope), JSON.stringify(next));
 	} catch {
 		// Private mode or a full quota: the shared budget still applies.
 	}

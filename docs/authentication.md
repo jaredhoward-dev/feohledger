@@ -1175,7 +1175,9 @@ the address and the client, same 10 / 15 min), so:
 
 Only the client that proved the password holds a proof, so it hands an
 attacker nothing they lacked. The web app keeps one per address in
-`localStorage`, under a SHA-256 of the address (`frontend/src/lib/utils/knownClient.ts`).
+`localStorage` (`feoh_known_client`, and `portal_feoh_known_client` on the
+supplier portal, both listed on the Cookie Notice), under a SHA-256 of the
+address (`frontend/src/lib/utils/knownClient.ts`).
 The phone app does not send one yet; its device session (decisions §796) keeps
 it signed in without the password step.
 

@@ -15,11 +15,17 @@ function memoryStorage() {
 	};
 }
 
+// `#lib/utils/safeStorage.ts` reads `window.localStorage`.
+function stubStorage(store: object) {
+	vi.stubGlobal('localStorage', store);
+	vi.stubGlobal('window', { localStorage: store });
+}
+
 describe('known-client proof storage (decisions §892)', () => {
 	let storage: ReturnType<typeof memoryStorage>;
 	beforeEach(() => {
 		storage = memoryStorage();
-		vi.stubGlobal('localStorage', storage);
+		stubStorage(storage);
 	});
 	afterEach(() => vi.unstubAllGlobals());
 
@@ -50,7 +56,7 @@ describe('known-client proof storage (decisions §892)', () => {
 	});
 
 	it('swallows storage the browser blocks (decisions §514)', async () => {
-		vi.stubGlobal('localStorage', {
+		stubStorage({
 			getItem: () => {
 				throw new Error('blocked');
 			},
@@ -65,7 +71,7 @@ describe('known-client proof storage (decisions §892)', () => {
 	it('ignores a missing proof and a corrupt store', async () => {
 		await rememberKnownClient('employee', 'ada@example.com', null);
 		expect(await knownClientFor('employee', 'ada@example.com')).toBeUndefined();
-		localStorage.setItem('feoh.knownClient.employee', '{not json');
+		localStorage.setItem('feoh_known_client', '{not json');
 		expect(await knownClientFor('employee', 'ada@example.com')).toBeUndefined();
 	});
 });

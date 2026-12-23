@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The `userStatus` state machine of `fetchUser` / `logout`, driven against a
 // stubbed api client. `#lib/api.ts` reaches `$app/env/public` through
@@ -482,11 +482,15 @@ describe('auth.login — known-client proof (decisions §892)', () => {
 		get.mockReset();
 		post.mockReset();
 		const items = new Map<string, string>();
-		vi.stubGlobal('localStorage', {
+		const store = {
 			getItem: (k: string) => items.get(k) ?? null,
-			setItem: (k: string, v: string) => void items.set(k, v)
-		});
+			setItem: (k: string, v: string) => void items.set(k, v),
+			removeItem: (k: string) => void items.delete(k)
+		};
+		vi.stubGlobal('localStorage', store);
+		vi.stubGlobal('window', { localStorage: store }); // safeStorage reads window.localStorage
 	});
+	afterEach(() => vi.unstubAllGlobals());
 
 	it('keeps the proof a sign-in returns and sends it on the next one for that address', async () => {
 		const auth = await freshStore(null);
