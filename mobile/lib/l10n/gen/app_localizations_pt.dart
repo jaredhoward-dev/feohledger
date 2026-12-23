@@ -743,6 +743,20 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalInvalid(int step, String field) {
+    return 'Etapa $step: o valor de «$field» não é válido.';
+  }
+
+  @override
+  String codedRefusalWorkflowApprovalLevelInvalid(
+    int step,
+    int level,
+    String field,
+  ) {
+    return 'Etapa $step, nível de aprovação $level: o valor de «$field» não é válido.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'Você não é um aprovador autorizado para esta etapa.';
 
@@ -6744,6 +6758,20 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {
     return 'Se você aprovar aqui, o nível posterior “$level” ficará sem aprovadores suficientes, porque cada pessoa só pode aprovar um nível desta cadeia. Outra pessoa precisa aprovar este nível. Se ninguém mais puder, rejeite a fatura e peça que ela seja registrada novamente depois que os níveis forem alterados na definição do fluxo de trabalho.';
+  }
+
+  @override
+  String codedRefusalWorkflowApprovalInvalid(int step, String field) {
+    return 'Etapa $step: o valor de “$field” não é válido.';
+  }
+
+  @override
+  String codedRefusalWorkflowApprovalLevelInvalid(
+    int step,
+    int level,
+    String field,
+  ) {
+    return 'Etapa $step, nível de aprovação $level: o valor de “$field” não é válido.';
   }
 
   @override

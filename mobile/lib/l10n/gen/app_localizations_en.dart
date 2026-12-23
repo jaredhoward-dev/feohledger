@@ -738,6 +738,20 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalInvalid(int step, String field) {
+    return 'Step $step: the value of “$field” is not valid.';
+  }
+
+  @override
+  String codedRefusalWorkflowApprovalLevelInvalid(
+    int step,
+    int level,
+    String field,
+  ) {
+    return 'Step $step, approval level $level: the value of “$field” is not valid.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'You are not an authorized approver for this step.';
 

@@ -183,6 +183,8 @@
   "codedRefusalInvoicePayeeHasPayments": "Un paiement est enregistré pour cette facture, son fournisseur, son adresse de règlement et son mode de paiement ne peuvent donc pas être modifiés : le paiement indique qui a été payé. Un autre bénéficiaire nécessite une nouvelle facture.",
   "codedRefusalApprovalLevelReuse": "Vous avez déjà approuvé un niveau précédent de cette chaîne ; un autre approbateur est requis.",
   "codedRefusalApprovalSeatNeededLater": "Si vous approuvez ici, il ne restera pas assez d'approbateurs pour le niveau ultérieur « {level} », car une même personne ne peut approuver qu'un seul niveau de cette chaîne. Une autre personne doit approuver ce niveau. Si personne d'autre ne le peut, rejetez la facture et faites-la saisir à nouveau une fois les niveaux modifiés dans la définition du workflow.",
+  "codedRefusalWorkflowApprovalInvalid": "Étape {step} : la valeur de « {field} » n’est pas valide.",
+  "codedRefusalWorkflowApprovalLevelInvalid": "Étape {step}, niveau d’approbation {level} : la valeur de « {field} » n’est pas valide.",
   "codedRefusalApprovalNotNamedApprover": "Vous n'êtes pas un approbateur autorisé pour cette étape.",
   "codedRefusalApprovalMaxExceeded": "Le montant de la facture {amount} dépasse le maximum autorisé de {limit}.",
   "codedRefusalApprovalMaxMisconfigured": "L'étape d'approbation de ce workflow a un montant maximal de facture inutilisable. L'approbation est bloquée jusqu'à ce qu'un administrateur corrige la définition du workflow.",
