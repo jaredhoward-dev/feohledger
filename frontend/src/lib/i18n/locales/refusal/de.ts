@@ -102,6 +102,7 @@ export const messages = {
 	'refusal.vendorChangeSelfRequested': "Sie können eine Lieferantenänderung, die Sie selbst beantragt haben, nicht genehmigen.",
 	'refusal.vendorChangeSelfProvisioned': "Sie können eine Änderung nicht genehmigen, die über einen von Ihnen eingerichteten Lieferantenportal-Zugang eingereicht wurde. Eine andere Person muss sie prüfen.",
 	'refusal.vendorChangeEmailChanged': "Die E-Mail-Adresse des Lieferanten hat sich seit diesem Antrag geändert. Lehnen Sie ihn ab und bitten Sie die Person, die ihn gestellt hat, die Änderung erneut zu beantragen.",
+	'refusal.vendorChangeVendorMerged': "Dieser Antrag gehört jetzt zu einem anderen Lieferanten, weil der bisherige zusammengeführt wurde. Prüfen Sie, welchen Lieferanten er jetzt ändern würde, und entscheiden Sie dann erneut.",
 	'refusal.sanctionsAdjudicationNotFlagged': "Nur ein Lieferant mit Treffer oder Prüfbedarf kann beurteilt werden.",
 	'refusal.sanctionsAdjudicationAlreadyCleared': "Dieses Prüfergebnis ist bereits als Fehlalarm beurteilt.",
 	'refusal.sanctionsAdjudicationNoScreen': "Es gibt keine gespeicherte Prüfung zum Beurteilen. Prüfen Sie den Lieferanten zuerst erneut.",

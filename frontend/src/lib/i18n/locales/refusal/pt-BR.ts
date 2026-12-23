@@ -102,6 +102,7 @@ export const messages = {
 	'refusal.vendorChangeSelfRequested': "Você não pode aprovar uma alteração de fornecedor que você solicitou.",
 	'refusal.vendorChangeSelfProvisioned': "Você não pode aprovar uma alteração enviada por um acesso ao portal de fornecedores que você criou. Outro aprovador deve revisá-la.",
 	'refusal.vendorChangeEmailChanged': "O e-mail do fornecedor mudou desde que esta solicitação foi feita. Rejeite-a e peça a quem a fez que solicite a alteração novamente.",
+	'refusal.vendorChangeVendorMerged': "Esta solicitação passou para outro fornecedor, porque o fornecedor em que estava foi mesclado. Confira qual fornecedor ela alteraria agora e decida novamente.",
 	'refusal.sanctionsAdjudicationNotFlagged': "Somente um fornecedor cuja verificação seja uma ocorrência ou exija revisão pode ser julgado.",
 	'refusal.sanctionsAdjudicationAlreadyCleared': "Este resultado da verificação já foi julgado como falso positivo.",
 	'refusal.sanctionsAdjudicationNoScreen': "Não há verificação registrada para julgar. Verifique o fornecedor novamente primeiro.",

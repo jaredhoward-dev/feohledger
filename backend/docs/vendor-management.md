@@ -297,6 +297,30 @@ each hold a pending request of one type, the merge is refused 409
 written: picking one would decide a proposal without its reviewer. Approve or
 reject the extra requests, then merge again. Decided requests never count.
 
+**A moved change request says which vendor it was raised for** (decisions
+§889). Approving one replaces the *canonical's* details, so its reviewer has to
+know nobody asked for that vendor to change. `raised_for_vendor_id` (migration
+0191) is filled by the insert itself, for every request type and staging path,
+and no merge rewrites it: through A → B → C it stays A.
+
+- The queue, the per-vendor list and the approve / reject answers return
+  `raised_for_vendor_id` and `raised_for_vendor_name`. `/vendors/change-requests`
+  shows it on the row and in the detail when it is not `vendor_id`, and says
+  whose details approval replaces. The name is null once that vendor is deleted.
+- The `vendor.merged` audit row lists each pending request it moved in
+  `pending_change_requests` (`request_id`, `change_type`, `from_vendor_id`,
+  `raised_for_vendor_id`), and the `…_change_approved` / `…_change_rejected`
+  rows carry `raised_for_vendor_id`. Ids only, never the proposed value.
+- NULL means staged before 0191 and **unknown**, never "this vendor": an
+  earlier merge may have moved it already. A merge fills it in for such a
+  request only when no merge into its vendor has happened since it was staged.
+- Approve takes an optional `vendor_id`, the vendor the reviewer was shown; the
+  web page always sends it. If a merge has moved the request since, it answers
+  409 `vendor_change_vendor_merged` and changes nothing.
+
+Who may approve is unchanged: the requester checks read who asked, which a
+merge does not touch.
+
 ### Linking a vendor to an ERP record by hand
 
 A sync links only the records the adapter's vendor walk lists. Xero's walk

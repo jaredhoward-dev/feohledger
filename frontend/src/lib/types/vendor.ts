@@ -700,8 +700,17 @@ export type VendorChangeType = 'bank_details' | 'tax_id' | 'email';
 
 export interface VendorChangeRequest {
 	id: string;
+	/** The vendor approval would change. */
 	vendor_id: string;
 	vendor_name: string | null;
+	/**
+	 * The vendor the request was raised for: another one once a merge moved it
+	 * (read it through `raisedForMergedVendor`). `null` = not recorded, for a
+	 * request older than the record; the name alone is `null` once that vendor
+	 * has been deleted.
+	 */
+	raised_for_vendor_id?: string | null;
+	raised_for_vendor_name?: string | null;
 	change_type: string;
 	status: string;
 	/** Masked on the queue list; full value on `GET /api/vendors/{id}/change-requests`. */
@@ -724,6 +733,17 @@ export interface VendorChangeRequest {
 	 * no Approve.
 	 */
 	approve_refusal?: ActionRefusal;
+}
+
+/**
+ * True when a merge moved the request off the vendor it was raised for, so
+ * approving it changes a vendor nobody asked to change. An unrecorded origin is
+ * unknown, not moved: nothing is claimed about it.
+ */
+export function raisedForMergedVendor(
+	r: Pick<VendorChangeRequest, 'vendor_id' | 'raised_for_vendor_id'>
+): boolean {
+	return !!r.raised_for_vendor_id && r.raised_for_vendor_id !== r.vendor_id;
 }
 
 /** `GET /api/vendors/change-requests` — the paginated queue envelope. */

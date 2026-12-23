@@ -102,6 +102,7 @@ export const messages = {
 	'refusal.vendorChangeSelfRequested': "ご自身が申請した仕入先情報の変更は承認できません。",
 	'refusal.vendorChangeSelfProvisioned': "ご自身が発行したサプライヤーポータルのログインから提出された変更は承認できません。別の承認者が確認する必要があります。",
 	'refusal.vendorChangeEmailChanged': "この申請の後に取引先のメールアドレスが変更されています。申請を却下し、申請者に変更を再申請するよう依頼してください。",
+	'refusal.vendorChangeVendorMerged': "申請先の取引先が統合されたため、この申請は別の取引先に移りました。現在どの取引先が変更されるかを確認してから、もう一度判断してください。",
 	'refusal.sanctionsAdjudicationNotFlagged': "判定できるのは、スクリーニング結果がヒットまたは要確認の仕入先のみです。",
 	'refusal.sanctionsAdjudicationAlreadyCleared': "このスクリーニング結果はすでに誤検知と判定されています。",
 	'refusal.sanctionsAdjudicationNoScreen': "判定できるスクリーニング記録がありません。先に仕入先を再スクリーニングしてください。",

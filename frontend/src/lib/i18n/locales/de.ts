@@ -1579,6 +1579,8 @@ export const messages = {
 	'vendors.changeRequests.row.reject': 'Ablehnen',
 	'vendors.changeRequests.row.confirmReject': 'Ablehnung bestätigen',
 	'vendors.changeRequests.row.needsPermission': 'Freigabeberechtigung erforderlich',
+	'vendors.changeRequests.row.raisedFor': 'Beantragt für {name}, inzwischen zusammengeführt',
+	'vendors.changeRequests.row.raisedForDeleted': 'Beantragt für einen inzwischen zusammengeführten und gelöschten Lieferanten',
 	'vendors.changeRequests.empty.pending': 'Es wartet nichts auf eine Freigabe.',
 	'vendors.changeRequests.empty.filtered': 'Keine Änderungsanträge mit diesem Status.',
 	'vendors.changeRequests.empty.errored': 'Die Änderungsanträge konnten nicht geladen werden.',
@@ -1588,6 +1590,9 @@ export const messages = {
 	'vendors.changeRequests.modal.aria': 'Prüfung des Lieferanten-Änderungsantrags',
 	'vendors.changeRequests.modal.verifyHint':
 		'Rufen Sie den Lieferanten unter einer bereits hinterlegten Nummer an und bestätigen Sie diese Angaben vor der Freigabe — ein umgeleitetes Konto ist der Klassiker beim Rechnungsbetrug.',
+	'vendors.changeRequests.modal.raisedFor': 'Dieser Antrag wurde für {original} gestellt, ein Duplikat, das inzwischen mit {vendor} zusammengeführt wurde.',
+	'vendors.changeRequests.modal.raisedForDeleted': 'Dieser Antrag wurde für ein Duplikat gestellt, das inzwischen mit {vendor} zusammengeführt und gelöscht wurde.',
+	'vendors.changeRequests.modal.raisedForEffect': 'Die Freigabe ersetzt die für {vendor} hinterlegten Angaben.',
 	'vendors.changeRequests.modal.proposed': 'Vorgeschlagener Wert',
 	'vendors.changeRequests.modal.revealFailed':
 		'Der vollständige vorgeschlagene Wert konnte nicht geladen werden',

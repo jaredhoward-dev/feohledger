@@ -845,6 +845,7 @@ const BUILDERS: Record<string, Builder> = {
 	vendor_change_self_provisioned: fixed('refusal.vendorChangeSelfProvisioned'),
 	// …and its apply step: an email request staged against an address since changed (decisions §639)
 	vendor_change_email_changed: fixed('refusal.vendorChangeEmailChanged'),
+	vendor_change_vendor_merged: fixed('refusal.vendorChangeVendorMerged'),
 	// `services/sanctions_adjudication.py` — the screening queue's verdicts (decisions §477)
 	sanctions_adjudication_not_flagged: fixed('refusal.sanctionsAdjudicationNotFlagged'),
 	sanctions_adjudication_already_cleared: fixed('refusal.sanctionsAdjudicationAlreadyCleared'),

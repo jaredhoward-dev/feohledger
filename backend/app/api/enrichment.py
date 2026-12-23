@@ -738,6 +738,9 @@ async def merge_vendor_consolidation(
             # Every ERP link a duplicate gave up and where it went (§373):
             # realm + the ERP's own record key, never a vendor's tax id or bank.
             "erp_links": result.erp_links,
+            # Pending change requests that now act on the canonical, and the
+            # vendor each was raised for (§889). Ids and type, never the value.
+            "pending_change_requests": result.pending_change_requests,
         },
     )
 
