@@ -1393,9 +1393,10 @@ def test_a_row_created_after_the_rows_read_is_read(token):
     assert len(walked) == 251 and walked[-1].erp_vendor_id == "c999"
 
 
-def test_a_row_created_ahead_of_the_rows_read_repeats_one_and_misses_none(token):
-    """The row pushed over the page boundary is read twice; both syncs key a
-    pull by id."""
+def test_a_row_created_ahead_of_the_rows_read_repeats_one_and_skips_no_older_row(token):
+    """The row pushed over the page boundary is read twice (both syncs key a
+    pull by id). The new row sits on a page already read: no link can point
+    at it yet, and the next sync reads it."""
     fake = FakeSage(contacts=_contacts(250))
     created = iter([_contacts(1, start=999)[0]])
 
@@ -1406,7 +1407,7 @@ def test_a_row_created_ahead_of_the_rows_read_repeats_one_and_misses_none(token)
     walked = _walk(fake, "contacts", on_page=create)
     ids = [v.erp_vendor_id for v in walked]
     assert len(ids) == 251 and ids.count("c200") == 2
-    assert set(ids) == {f"c{i}" for i in range(1, 251)} | {"c999"}
+    assert set(ids) == {f"c{i}" for i in range(1, 251)}
 
 
 @pytest.mark.parametrize("path", ["contacts", "ledger_accounts"])

@@ -859,11 +859,12 @@ class SageAccountingAdapter(OAuthErpAdapter):
         last is full; a later ``$total`` below the cursor's means a row went
         (and one may have been skipped); the last page must end exactly at its
         ``$total``; and ``$next`` must agree with the count about which page
-        is the last. A row created mid-walk raises the count and is read, or
-        pushes a row already read onto the next page, where it is read again
-        (both syncs key a pull by id). One change still passes, as in §870 and
-        §896: a deletion hidden by as many creations ahead of it in Sage's
-        order.
+        is the last. A row created mid-walk raises the count and is read; or,
+        created among the rows already read, it pushes one of them onto the
+        next page, where that row is read again (both syncs key a pull by id),
+        and is itself first read by the next sync (nothing links to it yet).
+        One change still passes, as in §870 and §896: a deletion hidden by as
+        many creations ahead of it in Sage's order.
 
         A first page with no ``$next`` is the whole collection in one request,
         the end the one-shot listing has always read; nothing can shift inside
