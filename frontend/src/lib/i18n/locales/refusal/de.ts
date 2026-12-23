@@ -28,6 +28,7 @@ export const messages = {
 	'refusal.approvalSegregationReceiver': "Sie haben einen Wareneingang zu dieser Rechnung erfasst, daher muss jemand anderes sie freigeben.",
 	'refusal.approvalSegregationInspector': "Sie haben eine Qualitätsprüfung der Ware zu dieser Rechnung erfasst, daher muss jemand anderes sie freigeben.",
 	'refusal.approvalLevelReuse': "Sie haben bereits eine frühere Stufe dieser Freigabekette freigegeben; eine andere Person muss freigeben.",
+	'refusal.approvalSeatNeededLater': "Mit Ihrer Freigabe hier blieben für die spätere Stufe „{level}“ zu wenige Freigeber, denn jede Person kann nur eine Stufe dieser Kette freigeben. Diese Stufe muss jemand anderes freigeben. Wenn das niemand sonst kann, lehnen Sie die Rechnung ab und lassen Sie sie neu erfassen, nachdem die Stufen in der Workflow-Definition geändert wurden.",
 	'refusal.approvalNotNamedApprover': "Sie sind für diesen Schritt nicht als Freigebende(r) berechtigt.",
 	'refusal.invoiceNotInReview': "Diese Rechnung wartet nicht auf Prüfung und kann daher weder genehmigt noch abgelehnt werden.",
 	'refusal.reviewAssigneeSegregated': "Diese Person hat die Rechnung erstellt oder geändert, die berechnete Ware angenommen oder geprüft oder bereits eine Stufe ihrer Freigabekette freigegeben und darf sie daher nicht freigeben. Weisen Sie sie jemand anderem zu.",

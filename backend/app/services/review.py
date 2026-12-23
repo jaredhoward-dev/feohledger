@@ -799,7 +799,8 @@ async def review_refusals(
     * :func:`refuse_unless_in_review`;
     * :func:`_identity_gates`, :func:`_figure_gates`;
     * for a chain, :func:`_chain_level_gate` and
-      ``approval_chain.advance_approval_chain`` (level reuse) on a SCRATCH copy
+      ``approval_chain.advance_approval_chain`` (level reuse, a seat a later
+      level needs) on a SCRATCH copy
       of the workflow instance's state, so reading the verdict writes nothing.
 
     Deliberately NOT covered: the optimistic-concurrency check (it compares the
@@ -825,7 +826,11 @@ async def review_refusals(
     from app.api.deps import holds_any_permission
     from app.api.permissions import PERM_INVOICE_APPROVE
     from app.api.refusals import refusal_of, role_not_permitted
-    from app.services.approval_chain import advance_approval_chain, delegated_seat
+    from app.services.approval_chain import (
+        advance_approval_chain,
+        delegated_seat,
+        refused_at_later_levels,
+    )
 
     if not holds_any_permission(actor, {PERM_INVOICE_APPROVE}):
         return {"approve": role_not_permitted(), "reject": role_not_permitted()}
@@ -880,7 +885,19 @@ async def review_refusals(
                 inspection_recorder_ids=inspection_recorders,
                 approvers=approvers,
             )
-            advance_approval_chain(scratch, actor.id, on_behalf_of=seat)
+            advance_approval_chain(
+                scratch,
+                actor.id,
+                on_behalf_of=seat,
+                ineligible=await refused_at_later_levels(
+                    db,
+                    scratch,
+                    invoice,
+                    approval_config,
+                    receipt_recorder_ids=receipt_recorders,
+                    inspection_recorder_ids=inspection_recorders,
+                ),
+            )
     except HTTPException as exc:
         return {"approve": refusal_of(exc, fallback_code="approval_refused"), "reject": None}
     return {"approve": None, "reject": None}
@@ -1085,7 +1102,11 @@ async def approve_invoice(
     the invoice at another PO. ``sole_user`` is the batch's one
     ``approval_chain.SoleUserLookup`` for the same reason.
     """
-    from app.services.approval_chain import advance_approval_chain, delegated_seat
+    from app.services.approval_chain import (
+        advance_approval_chain,
+        delegated_seat,
+        refused_at_later_levels,
+    )
     from app.services.invoice_warnings import reraise_holds_cleared_by_an_approver
 
     # Read the approval config: the invoice's frozen snapshot, falling back —
@@ -1297,8 +1318,21 @@ async def approve_invoice(
             inspection_recorder_ids=None if corrections else inspection_recorders,
         )
         # Records the approval; refuses an approver who already signed another
-        # level (`approval_level_reuse`).
-        chain_complete = advance_approval_chain(instance, actor_id, on_behalf_of=on_behalf_of)
+        # level (`approval_level_reuse`) and one a later level cannot clear
+        # without (`approval_seat_needed_later`, decisions §885).
+        chain_complete = advance_approval_chain(
+            instance,
+            actor_id,
+            on_behalf_of=on_behalf_of,
+            ineligible=await refused_at_later_levels(
+                db,
+                instance,
+                invoice,
+                approval_config,
+                receipt_recorder_ids=None if corrections else receipt_recorders,
+                inspection_recorder_ids=None if corrections else inspection_recorders,
+            ),
+        )
         # The level approver is now an approver of the invoice: a receipt or
         # inspection hold they cleared before signing is raised again
         # (decisions §422).

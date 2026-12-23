@@ -15,7 +15,8 @@ caller's queue when, all of:
   chain level) — the same people the review notification tells;
 * the approve door would accept them on it now (``review.review_refusals``,
   the verdict the invoice modal reads), so segregation of duties, the CFO gate
-  and the chain's level-reuse rule hide what the caller could not sign.
+  and the chain's own rules (one level per person, no seat a later level needs)
+  hide what the caller could not sign.
 
 Resolved as one id set that the list, its ``/counts`` chips and the ``/ids``
 "select all" all narrow by, so the three describe one set; the list reuses the

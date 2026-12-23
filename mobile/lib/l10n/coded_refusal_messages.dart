@@ -256,6 +256,7 @@ const codedRefusalCodes = <String>{
   'approval_segregation_receiver',
   'approval_segregation_inspector',
   'approval_level_reuse',
+  'approval_seat_needed_later',
   'approval_not_named_approver',
   'approval_max_amount_exceeded',
   'approval_max_amount_misconfigured',
@@ -391,6 +392,13 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       return l.codedRefusalApprovalSegregationInspector;
     case 'approval_level_reuse':
       return l.codedRefusalApprovalLevelReuse;
+    // A later chain level cannot clear without this approver, who may sign
+    // only one; `params.level` names it (backend decisions §885).
+    case 'approval_seat_needed_later':
+      final level = _str(params, 'level');
+      return level == null
+          ? null
+          : l.codedRefusalApprovalSeatNeededLater(level);
     case 'approval_not_named_approver':
       return l.codedRefusalApprovalNotNamedApprover;
     case 'approval_max_amount_misconfigured':

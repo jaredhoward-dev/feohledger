@@ -28,6 +28,7 @@ export const messages = {
 	'refusal.approvalSegregationReceiver': "Vous avez enregistré une réception de marchandises liée à cette facture : une autre personne doit donc l'approuver.",
 	'refusal.approvalSegregationInspector': "Vous avez enregistré un contrôle qualité des marchandises liées à cette facture : une autre personne doit donc l'approuver.",
 	'refusal.approvalLevelReuse': "Vous avez déjà approuvé un niveau précédent de cette chaîne ; un autre approbateur est requis.",
+	'refusal.approvalSeatNeededLater': "Si vous approuvez ici, il ne restera pas assez d'approbateurs pour le niveau ultérieur « {level} », car une même personne ne peut approuver qu'un seul niveau de cette chaîne. Une autre personne doit approuver ce niveau. Si personne d'autre ne le peut, rejetez la facture et faites-la saisir à nouveau une fois les niveaux modifiés dans la définition du workflow.",
 	'refusal.approvalNotNamedApprover': "Vous n'êtes pas un approbateur autorisé pour cette étape.",
 	'refusal.invoiceNotInReview': "Cette facture n'est pas en attente de revue ; elle ne peut donc être ni approuvée ni rejetée.",
 	'refusal.reviewAssigneeSegregated': "Cette personne a créé ou modifié cette facture, réceptionné ou contrôlé les marchandises qu'elle facture, ou déjà approuvé un niveau de sa chaîne d'approbation : elle ne peut donc pas l'approuver. Attribuez-la à quelqu'un d'autre.",

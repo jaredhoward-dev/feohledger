@@ -738,6 +738,11 @@ class AppLocalizationsPt extends AppLocalizations {
       'Você já aprovou um nível anterior desta cadeia; é necessário um aprovador diferente.';
 
   @override
+  String codedRefusalApprovalSeatNeededLater(String level) {
+    return 'Se aprovar aqui, o nível posterior «$level» ficará sem aprovadores suficientes, porque cada pessoa só pode aprovar um nível desta cadeia. Outra pessoa tem de aprovar este nível. Se mais ninguém puder, rejeite a fatura e peça que seja registada novamente depois de os níveis serem alterados na definição do fluxo de trabalho.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'Você não é um aprovador autorizado para esta etapa.';
 
@@ -6735,6 +6740,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get codedRefusalApprovalLevelReuse =>
       'Você já aprovou um nível anterior desta cadeia; é necessário um aprovador diferente.';
+
+  @override
+  String codedRefusalApprovalSeatNeededLater(String level) {
+    return 'Se você aprovar aqui, o nível posterior “$level” ficará sem aprovadores suficientes, porque cada pessoa só pode aprovar um nível desta cadeia. Outra pessoa precisa aprovar este nível. Se ninguém mais puder, rejeite a fatura e peça que ela seja registrada novamente depois que os níveis forem alterados na definição do fluxo de trabalho.';
+  }
 
   @override
   String get codedRefusalApprovalNotNamedApprover =>

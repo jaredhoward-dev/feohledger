@@ -182,6 +182,7 @@
   "codedRefusalInvoiceAmountsHavePayments": "この請求書には支払いの記録があるため、金額と明細行を変更できません。支払いはこの請求書に対して支払われた内容を記録しています。クレジットメモまたは新しい請求書で訂正してください。",
   "codedRefusalInvoicePayeeHasPayments": "この請求書には支払いの記録があるため、仕入先、送金先住所、支払方法を変更できません。支払いは誰に支払われたかを記録しています。別の支払先には新しい請求書が必要です。",
   "codedRefusalApprovalLevelReuse": "このチェーンの前のレベルをすでに承認しています。別の承認者が必要です。",
+  "codedRefusalApprovalSeatNeededLater": "ここで承認すると、後のレベル「{level}」の承認者が足りなくなります。このチェーンで1人が承認できるのは1つのレベルだけです。このレベルは別の人が承認する必要があります。ほかに承認できる人がいない場合は、請求書を却下し、ワークフロー定義のレベルを変更した後に再入力してもらってください。",
   "codedRefusalApprovalNotNamedApprover": "このステップの承認者として認められていません。",
   "codedRefusalApprovalMaxExceeded": "請求額 {amount} が上限額 {limit} を超えています。",
   "codedRefusalApprovalMaxMisconfigured": "このワークフローの承認ステップの請求書上限額が使用できない値です。管理者がワークフロー定義を修正するまで承認はできません。",

@@ -885,6 +885,31 @@ describe('codedRefusalText', () => {
 		});
 	});
 
+	it('names the later level an approval here would strand, in all six locales (§885)', () => {
+		const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+		const texts = Object.entries(locales).map(([locale, messages]) => {
+			const text = codedRefusalText(
+				'approval_seat_needed_later',
+				{ level: ' CFO sign-off ' },
+				translator(messages, locale)
+			);
+			expect(text, locale).toBe(
+				interpolate(
+					messages['refusal.approvalSeatNeededLater'],
+					{ level: 'CFO sign-off' },
+					locale
+				)
+			);
+			expect(text, locale).toContain('CFO sign-off');
+			return text;
+		});
+		expect(new Set(texts).size).toBe(texts.length);
+		// No level to name: the server's own sentence is shown instead.
+		for (const params of [{}, { level: ' ' }, { level: 2 }]) {
+			expect(codedRefusalText('approval_seat_needed_later', params, enT)).toBeNull();
+		}
+	});
+
 	it('states a refused upload type from its list, never the raw MIME', () => {
 		expect(codedRefusalText('file_type_not_allowed', { kind: 'invoice' }, enT)).toBe(
 			EN_ALL['refusal.fileTypeNotAllowed']

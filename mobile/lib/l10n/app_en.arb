@@ -452,6 +452,15 @@
   "@codedRefusalApprovalLevelReuse": {
     "description": "Coded refusal `approval_level_reuse`: the approver already signed an earlier chain level."
   },
+  "codedRefusalApprovalSeatNeededLater": "Approving here would leave the later level “{level}” without enough approvers, because one person can approve only one level of this chain. Someone else has to approve this level. If nobody else can, reject the invoice and have it entered again after the levels are changed in the workflow definition.",
+  "@codedRefusalApprovalSeatNeededLater": {
+    "description": "Coded refusal `approval_seat_needed_later` (backend decisions §885): a later chain level cannot clear without this approver, who may sign only one level. The placeholder is the later level's name.",
+    "placeholders": {
+      "level": {
+        "type": "String"
+      }
+    }
+  },
   "codedRefusalApprovalNotNamedApprover": "You are not an authorized approver for this step.",
   "@codedRefusalApprovalNotNamedApprover": {
     "description": "Coded refusal `approval_not_named_approver`."

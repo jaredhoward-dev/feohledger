@@ -459,8 +459,8 @@ on this invoice, with no escalation able to substitute them (no
 signer of another level), can never clear. So can an `any` level (decisions
 §612) whose `required` count exceeds the seats that could still be filled —
 those already filled, every named approver's seat whose holder segregation
-does not refuse and whose authority has not signed another level of the chain
-(the approval gates refuse both), and any eligible escalation target
+does not refuse, whose authority has not signed another level of the chain and
+whom no later level needs (the approval gates refuse all three), and any eligible escalation target
 (`any`-mode escalation adds them to the pool) — when at
 least one named approver is refused; a level that is short
 with nobody refused is a configuration gap, not reported here. The verdict is
@@ -491,6 +491,37 @@ takes the invoice's lock first, re-reads the invoice under it, and ends that
 transaction before the next instance whether or not it opened a row. The refused approver's 403 keeps its code
 `approval_segregation` and adds `params.chain_conflict:
 "approval_chain_segregation_conflict"` and `params.level`.
+
+**A signature a later level needs is refused** (decisions §885). One person
+signs one level of a chain, and only a recall takes a signature back. So
+`advance_approval_chain` refuses an approver (403 `approval_seat_needed_later`,
+`params.level`, nothing recorded) when a later level could clear now and could
+not once they had signed this one. It matters most on a level that names nobody,
+which anyone who may approve can sign. `approval_chain.later_level_needing` is
+the rule; who can still fill a level is `_ways_to_clear`, which
+`segregation_conflicts` reads too:
+
+- an `all` level needs every unsigned seat, an `any` level `required` of them,
+  and an escalation target can stand in, as above;
+- someone segregation refuses on the invoice, or who has signed, is no reserve;
+- the later levels are judged together, each person counted once: two levels
+  that both rest on the same one person cannot both clear;
+- a delegate's signature uses up their own authority and the delegator's. A
+  stand-in for several people signs for one whom no later level needs, if there
+  is one;
+- a level that could not clear anyway, or that names nobody, refuses no one;
+- a later approver list that is not a list refuses everyone, and a count that
+  is not a number refuses whoever holds a seat there.
+
+The same rule keeps such a person out of the escalation targets a level takes on
+and out of the seats the conflict report counts. The review verdict, the
+"awaiting my decision" queue and the review notification run the approval's own
+gates, so they agree. When the only person who could sign this level is needed
+later, no order of signatures can complete the chain: the refusal says so before
+a signature is spent, and names the way out. Reject the invoice (always open to
+a reviewer), change the levels in the workflow definition, and have it entered
+again. On a level that names nobody, another approver joining the workspace is
+enough. Who is still active is not checked, as in the conflict report.
 
 **Level 0 escalates before anyone approves.** Chain state is still created
 lazily by the first approval, so a chain whose first approver never acts has no

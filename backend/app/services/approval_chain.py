@@ -9,7 +9,9 @@ Handles:
 from __future__ import annotations
 
 import copy
+import itertools
 import logging
+import math
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -35,6 +37,9 @@ APPROVAL_SEGREGATION = "approval_segregation"
 APPROVAL_SEGREGATION_RECEIVER = "approval_segregation_receiver"
 APPROVAL_SEGREGATION_INSPECTOR = "approval_segregation_inspector"
 APPROVAL_LEVEL_REUSE = "approval_level_reuse"
+#: The signature would use up a seat a later level cannot clear without
+#: (:func:`later_level_needing`, decisions §885). ``params.level`` names it.
+APPROVAL_SEAT_NEEDED_LATER = "approval_seat_needed_later"
 APPROVAL_NOT_NAMED_APPROVER = "approval_not_named_approver"
 #: Not a refusal of its own: the ``params.chain_conflict`` an
 #: ``approval_segregation`` refusal carries when the refused actor holds a seat
@@ -1679,6 +1684,185 @@ def _required_count(level: dict) -> int | None:
         return None
 
 
+def _exact_count(level: dict) -> int | None:
+    """How many seats an ``any`` level needs as :func:`_level_satisfied` will
+    compare it; ``None`` for a stored count that comparison cannot read (null,
+    text, ``"2"`` included), under which the level never clears."""
+    value = level.get("required", 1)
+    if not isinstance(value, int | float):
+        return None
+    try:
+        return max(math.ceil(value), 1)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _escalation_targets(level: dict) -> list[str]:
+    """Who an escalation could bring onto ``level``; none without both the
+    hours and the targets."""
+    if not level.get("escalation_hours"):
+        return []
+    return [str(x) for x in _stored_ids(level.get("escalation_to_user_ids"))]
+
+
+def _ways_to_clear(
+    level: dict, unavailable: Collection[str], required: int | None
+) -> list[list[frozenset[str]]]:
+    """Each way ``level`` could still clear, as the signatures it takes: one
+    entry per signature, the set of people any one of whom could give it. Empty
+    when it cannot clear.
+
+    ``unavailable`` is everyone the approval path would refuse on the level
+    (segregation of duties, or a signature on another level). ``required`` is
+    an ``any`` level's count as the caller reads it, ``None`` for one it cannot
+    read. The one statement of who can still fill a level, read by
+    :func:`segregation_conflicts` (each level alone) and
+    :func:`later_level_needing` (the levels together); the rules are in the
+    first's docstring. A level that names nobody is open to every approver and
+    asks for nobody in particular.
+    """
+    named = list(dict.fromkeys(str(x) for x in _stored_ids(level.get("approver_ids"))))
+    if not named:
+        return [[]]
+    filled = filled_seats(level)
+    substitutes = frozenset(
+        t for t in _escalation_targets(level) if t not in named and t not in unavailable
+    )
+    if level.get("parallel_mode") == "all":
+        # Every unsigned seat by its own holder, or an escalation target in
+        # their place.
+        ways = []
+        unsigned = [uid for uid in named if uid not in filled]
+        if not any(uid in unavailable for uid in unsigned):
+            ways.append([frozenset({uid}) for uid in unsigned])
+        if substitutes:
+            ways.append([substitutes])
+        return ways
+    if required is None:
+        return []
+    # `any`: escalation adds its targets to the pool.
+    pool = (frozenset(uid for uid in named if uid not in unavailable) | substitutes) - filled
+    missing = max(required - len(filled), 0)
+    return [[pool] * missing] if missing <= len(pool) else []
+
+
+#: How many levels with two ways to clear (an ``all`` level with an escalation)
+#: are tried both ways. Past it only the first way is tried, which can refuse a
+#: signature that would have been harmless, never accept a harmful one.
+_MAX_TWO_WAY_LEVELS = 8
+
+
+def _share_out(needs: Sequence[tuple[int, list[list[frozenset[str]]]]]) -> dict[str, int] | None:
+    """Who signs which level so that every level in ``needs`` (``(index, its
+    ways to clear)``) clears with each person signing at most once,
+    ``{person: index}``; ``None`` when that cannot be done."""
+    options, two_way = [], 0
+    for _idx, ways in needs:
+        if len(ways) > 1:
+            two_way += 1
+            if two_way > _MAX_TWO_WAY_LEVELS:
+                ways = ways[:1]
+        options.append(ways)
+    for choice in itertools.product(*options):
+        seats = [
+            (idx, people) for (idx, _), way in zip(needs, choice, strict=True) for people in way
+        ]
+        signs: dict[str, int] = {}  # person -> position in `seats`
+        if all(_seat_someone(seats, pos, signs) for pos in range(len(seats))):
+            return {person: seats[pos][0] for person, pos in signs.items()}
+    return None
+
+
+def _seat_someone(
+    seats: Sequence[tuple[int, frozenset[str]]], pos: int, signs: dict[str, int]
+) -> bool:
+    """Fill seat ``pos``, moving people between seats when that is what it
+    takes (an augmenting path). Changes ``signs`` only on success."""
+    came_from: dict[str, int] = {}  # person -> the seat that would take them
+    queue = [pos]
+    for seat in queue:
+        for person in sorted(seats[seat][1]):
+            if person in came_from:
+                continue
+            came_from[person] = seat
+            if person in signs:
+                queue.append(signs[person])
+                continue
+            # Free: hand each seat along the path its new signer.
+            holds = {taken: who for who, taken in signs.items()}
+            while True:
+                taking = came_from[person]
+                displaced = holds.get(taking)
+                signs[person] = taking
+                if taking == pos:
+                    return True
+                person = displaced
+    return False
+
+
+def later_level_needing(
+    levels: Sequence[dict],
+    current: int,
+    signers: Collection[str],
+    ineligible: Collection[str] = (),
+) -> int | None:
+    """The index of a level after ``current`` that could clear now and could
+    not once ``signers`` have signed ``current``; ``None`` when there is none
+    (decisions §885).
+
+    One person's authority signs one level of a chain, so a signature given
+    here is not there later. ``signers`` is everyone it uses up: the actor and
+    the delegator they sign for (§858). ``ineligible`` is
+    :func:`escalation_ineligible`, who can fill no later seat either.
+
+    Who can still fill a level is :func:`_ways_to_clear`, as for
+    :func:`segregation_conflicts`, but over the later levels TOGETHER: two
+    levels that each have someone left are not both clearable when it is the
+    same someone. As there, a later seat's delegate is nobody extra, and an
+    unsigned level that names nobody asks for no one in particular. A level
+    that could not clear anyway is not the signature's doing and is left out.
+
+    What cannot be read is refused rather than guessed at: a later level whose
+    approver list is not a list (whoever signs), and one whose count is not a
+    number (when a signer holds a seat on it).
+    """
+    spent = {uid for level in levels[: current + 1] for uid in signed_seats(level)}
+    using = {str(x) for x in signers} - spent
+    if not using:
+        return None
+    unavailable = {str(x) for x in ineligible} | spent
+    later: list[tuple[int, dict, int | None]] = []
+    held = False
+    for idx in range(current + 1, len(levels)):
+        level = levels[idx]
+        if not isinstance(level.get("approver_ids", []), list | tuple):
+            return idx
+        count = _exact_count(level)
+        named = {str(x) for x in level.get("approver_ids", [])}
+        if named and using & (named | set(_escalation_targets(level))):
+            held = True
+            if count is None and level.get("parallel_mode") != "all":
+                return idx
+        later.append((idx, level, count))
+    if not held:
+        return None
+
+    clearable: list[tuple[int, dict, int | None]] = []
+    shared: dict[str, int] = {}
+    for entry in later:
+        found = _share_out(
+            [(i, _ways_to_clear(lvl, unavailable, n)) for i, lvl, n in [*clearable, entry]]
+        )
+        if found is not None:
+            clearable.append(entry)
+            shared = found
+    after = [(i, _ways_to_clear(lvl, unavailable | using, n)) for i, lvl, n in clearable]
+    if _share_out(after) is not None:
+        return None
+    # Sharing the levels out took one of the signers, or it would still do.
+    return min((idx for person, idx in shared.items() if person in using), default=clearable[0][0])
+
+
 def segregation_conflicts(
     levels: Sequence[dict],
     ineligible: Collection[str],
@@ -1699,8 +1883,9 @@ def segregation_conflicts(
       the level is stranded when the seats that could still be filled number
       fewer than ``required`` (decisions §612). Those are the seats already
       filled, plus every named approver's seat whose holder ``ineligible`` does
-      not refuse and whose authority has not signed another level of the chain
-      (``advance_approval_chain`` refuses them, ``approval_level_reuse``).
+      not refuse, whose authority has not signed another level of the chain
+      and whom no later level needs (``advance_approval_chain`` refuses both,
+      ``approval_level_reuse`` and ``approval_seat_needed_later``).
       A delegate adds no seat: they fill only the seat of a delegator who
       could fill it themselves (:func:`delegated_seat`, decisions §858), so
       who is out of office never changes the report and nobody's delegation
@@ -1710,8 +1895,8 @@ def segregation_conflicts(
 
     Either way an escalation can rescue it, so a level is reported only when
     no escalation could: no ``escalation_hours`` / ``escalation_to_user_ids``,
-    or every target is ineligible, already holds a seat on the level, or
-    already approved another level — the same filter :func:`apply_escalation`
+    or every target is ineligible, already holds a seat on the level, already
+    approved another level, or is needed at a later one — the same filter :func:`apply_escalation`
     applies. (``all`` mode substitutes the targets for the unsigned seats;
     ``any`` mode adds them to the pool, so they count toward ``required``.)
 
@@ -1725,39 +1910,27 @@ def segregation_conflicts(
     conflicts: list[dict] = []
     for idx in range(max(start, 0), len(levels)):
         level = levels[idx]
-        mode = level.get("parallel_mode")
-        approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
         approved = filled_seats(level)
-        blocked = [uid for uid in approver_ids if uid not in approved and uid in refused]
+        blocked = [
+            uid
+            for uid in (str(x) for x in _stored_ids(level.get("approver_ids")))
+            if uid not in approved and uid in refused
+        ]
         if not blocked:
             continue
         cross_level = {
             uid for j, other in enumerate(levels) if j != idx for uid in signed_seats(other)
         }
-        targets = (
-            (level.get("escalation_to_user_ids") or []) if level.get("escalation_hours") else []
-        )
-        substitutes = [
-            t
-            for t in (str(x) for x in targets)
-            if t not in approver_ids and t not in refused and t not in cross_level
-        ]
-        if mode == "all":
-            if substitutes:
-                continue
-        else:
-            # `any`: the seats that could still make up the count, escalation
-            # targets included — `apply_escalation` adds them to the pool.
-            # Named seats, less any whose holder the approval gates would
-            # refuse: segregation, or their authority on another level of
-            # this chain. A delegate fills only such a seat (§858).
-            reachable = approved | {
-                uid for uid in approver_ids if uid not in refused and uid not in cross_level
-            }
-            reachable.update(substitutes)
-            required = _required_count(level)
-            if required is not None and len(reachable) >= required:
-                continue
+        # Nor can anyone a later level cannot do without (decisions §885).
+        needed_later = {
+            uid
+            for uid in {str(x) for x in _stored_ids(level.get("approver_ids"))}
+            | set(_escalation_targets(level))
+            if later_level_needing(levels, idx, {uid}, refused) is not None
+        }
+        unavailable = refused | cross_level | needed_later
+        if _ways_to_clear(level, unavailable, _required_count(level)):
+            continue
         conflicts.append(
             {
                 "level": idx,
@@ -1824,6 +1997,47 @@ def _refuse_seatless_delegate() -> NoReturn:
     )
 
 
+async def _refused_on(
+    db: AsyncSession,
+    invoice,
+    approval_config: dict,
+    receipt_recorder_ids: Collection[str] | None,
+    inspection_recorder_ids: Collection[str] | None,
+) -> set[str]:
+    """:func:`escalation_ineligible` for ``invoice``, looking up a recorder set
+    the caller does not hold (``None``)."""
+    if approval_config.get("require_segregation", True) is not False:
+        if receipt_recorder_ids is None:
+            receipt_recorder_ids = await receipt_recorders(db, invoice)
+        if inspection_recorder_ids is None:
+            inspection_recorder_ids = await inspection_recorders(db, invoice)
+    return escalation_ineligible(
+        invoice, approval_config, receipt_recorder_ids or (), inspection_recorder_ids or ()
+    )
+
+
+async def refused_at_later_levels(
+    db: AsyncSession,
+    instance,
+    invoice,
+    approval_config: dict,
+    *,
+    receipt_recorder_ids: Collection[str] | None = None,
+    inspection_recorder_ids: Collection[str] | None = None,
+) -> set[str]:
+    """The ``ineligible`` :func:`advance_approval_chain` takes: who segregation
+    of duties refuses on ``invoice``. Looks nothing up when no level after the
+    current one names anybody, since then nobody's seat can be needed there."""
+    chain = get_chain_progress(instance) if instance is not None else {}
+    levels = chain.get("levels") or []
+    current = int(chain.get("current_level", 0) or 0)
+    if not any(level.get("approver_ids") for level in levels[current + 1 :]):
+        return set()
+    return await _refused_on(
+        db, invoice, approval_config, receipt_recorder_ids, inspection_recorder_ids
+    )
+
+
 async def delegated_seat(
     db: AsyncSession,
     instance,
@@ -1864,7 +2078,8 @@ async def delegated_seat(
       choosing (decisions §606 keeps that seat for an escalation).
 
     When the actor stands in for several unsigned seats, the first in the
-    level's configured order is filled. The delegate's OWN segregation and
+    level's configured order is filled, passing over a holder a later level
+    needs (:func:`later_level_needing`) while there is another. The delegate's OWN segregation and
     limits are judged by the approval path as for any approver.
 
     ``receipt_recorder_ids`` / ``inspection_recorder_ids`` are the invoice's
@@ -1887,13 +2102,8 @@ async def delegated_seat(
     cross_level = {
         uid for j, other in enumerate(levels) if j != current for uid in signed_seats(other)
     }
-    if approval_config.get("require_segregation", True) is not False:
-        if receipt_recorder_ids is None:
-            receipt_recorder_ids = await receipt_recorders(db, invoice)
-        if inspection_recorder_ids is None:
-            inspection_recorder_ids = await inspection_recorders(db, invoice)
-    refused = escalation_ineligible(
-        invoice, approval_config, receipt_recorder_ids or (), inspection_recorder_ids or ()
+    refused = await _refused_on(
+        db, invoice, approval_config, receipt_recorder_ids, inspection_recorder_ids
     )
     open_seats = [
         uid
@@ -1908,9 +2118,13 @@ async def delegated_seat(
         if approvers is not None
         else await active_delegates(open_seats, org)
     )
-    for uid in open_seats:
-        if found.get(uid) == actor_str:
+    stands_in_for = [uid for uid in open_seats if found.get(uid) == actor_str]
+    for uid in stands_in_for:
+        # Prefer a seat whose holder no later level needs (decisions §885).
+        if later_level_needing(levels, current, {actor_str, uid}, refused) is None:
             return uid
+    if stands_in_for:
+        return stands_in_for[0]
     _refuse_seatless_delegate()
 
 
@@ -1919,8 +2133,15 @@ def advance_approval_chain(
     actor_id: uuid.UUID,
     *,
     on_behalf_of: str | None = None,
+    ineligible: Collection[str] = (),
 ) -> bool:
     """Record an approval and advance the chain.
+
+    Refuses, writing nothing, an actor who already signed another level
+    (``approval_level_reuse``) and a signature that would use up a seat a later
+    level cannot clear without (``approval_seat_needed_later``,
+    :func:`later_level_needing`). ``ineligible`` is who segregation refuses on
+    the invoice (:func:`refused_at_later_levels`): they can fill no later seat.
 
     ``on_behalf_of`` is the delegator whose seat this approval fills
     (:func:`delegated_seat`, decisions §858); it is recorded beside the
@@ -1969,6 +2190,26 @@ def advance_approval_chain(
                     "a different approver is required.",
                 ),
             )
+
+    # A signature here cannot be given again at a later level, and only a recall
+    # takes it back: refuse it while someone else can still sign this level,
+    # rather than let the later one wait for nobody (decisions §885).
+    signers = {actor_str, *([str(on_behalf_of)] if on_behalf_of else [])}
+    needed_at = later_level_needing(levels, current_idx, signers, ineligible)
+    if needed_at is not None:
+        name = str(levels[needed_at].get("name") or f"Level {needed_at + 1}")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                APPROVAL_SEAT_NEEDED_LATER,
+                f"Approving here would leave the later level \u201c{name}\u201d without enough "
+                "approvers, because one person can approve only one level of this chain. "
+                "Someone else has to approve this level. If nobody else can, reject the "
+                "invoice and have it entered again after the levels are changed in the "
+                "workflow definition.",
+                level=name,
+            ),
+        )
 
     # Record this approval
     approval = {"user_id": str(actor_id), "at": now_iso}
@@ -2032,12 +2273,13 @@ def apply_escalation(
     counts distinct approvals without consulting `approver_ids`, and `all` mode
     over an empty list is satisfied by the first approval.)
 
-    **A target who could not approve is never added.** Two refusals apply at
+    **A target who could not approve is never added.** Three refusals apply at
     approval time: segregation of duties (``check_segregation`` — the caller
     passes the payable's implicated actors as ``ineligible``, see
-    :func:`escalation_ineligible`) and the cross-level guard in
+    :func:`escalation_ineligible`) and the two cross-level guards in
     :func:`advance_approval_chain` (anyone who already approved a *different*
-    level, read here off the chain itself). Adding such a person widened
+    level, and anyone a later level cannot clear without,
+    :func:`later_level_needing`; both read here off the chain itself). Adding such a person widened
     nothing in `any` mode — and notified them to approve something they would
     be refused — while in `all` mode it SUBSTITUTED them in as a required
     approver, turning a stuck level into one nobody could ever clear; the
@@ -2088,7 +2330,13 @@ def apply_escalation(
     for idx, other in enumerate(levels):
         if idx != current_idx:
             refused.update(signed_seats(other))
-    new_targets = [uid for uid in targets if uid not in existing and str(uid) not in refused]
+    new_targets = [
+        uid
+        for uid in targets
+        if uid not in existing
+        and str(uid) not in refused
+        and later_level_needing(levels, current_idx, {str(uid)}, refused) is None
+    ]
     if not new_targets:
         # Already escalated to these users (idempotent), or every remaining
         # target is someone the approval path would refuse.

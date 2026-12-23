@@ -211,6 +211,18 @@ void main() {
       de.codedRefusalApprovalLevelReuse,
     );
     expect(
+      localizeCodedRefusal(
+        de,
+        refusal('approval_seat_needed_later', {'level': 'CFO'}),
+      ),
+      de.codedRefusalApprovalSeatNeededLater('CFO'),
+    );
+    expect(de.codedRefusalApprovalSeatNeededLater('CFO'), contains('CFO'));
+    expect(
+      localizeCodedRefusal(de, refusal('approval_seat_needed_later')),
+      isNull,
+    );
+    expect(
       localizeCodedRefusal(de, refusal('segregation_raiser')),
       de.codedRefusalExceptionSegregationRaiser,
     );
