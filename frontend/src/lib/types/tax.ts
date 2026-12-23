@@ -100,6 +100,35 @@ export interface FiledAmountDifference {
 	current_amount: string;
 }
 
+/** One entry of `GET /api/tax/vendors/{id}/usd-figures?year=`: a completed
+ *  payment that states no US-dollar figure of its own, with the figure a
+ *  person recorded for it, if any (decisions §901, §910). */
+export interface VendorUsdFigure {
+	payment_id: string;
+	invoice_id: string;
+	invoice_number: string | null;
+	/** String-Decimal in `currency`; null when the invoice names none (show the
+	 *  bare figure, never a default). */
+	amount: string;
+	currency: string | null;
+	completed_at: string;
+	reference: string | null;
+	usd_reported_amount: string | null;
+	usd_reported_rate_source: string | null;
+	usd_reported_as_of: string | null;
+}
+
+export interface VendorUsdFiguresResponse {
+	vendor_id: string;
+	year: number;
+	/** Listed payments with no recorded figure. */
+	missing_count: number;
+	/** Payments the vendor's 1099 row counts that belong to an entity other
+	 *  than the selected one, so are not listed. */
+	other_entity_missing_count: number;
+	payments: VendorUsdFigure[];
+}
+
 /** One 1099 box's share of a vendor's reportable total. Money is a
  *  string-Decimal; `box` is the stable code (`NEC-1`, `MISC-6`). */
 export interface Box1099Allocation {

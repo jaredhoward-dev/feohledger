@@ -8,6 +8,7 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import LazyDialog from '#lib/components/ui/LazyDialog.svelte';
 	import FiledMarks from '#lib/components/tax/FiledMarks.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import VendorTaxModal from '#lib/components/modals/VendorTaxModal.svelte';
@@ -28,7 +29,8 @@
 	import { formatDate } from '#lib/utils/time.ts';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
+	import { PERM_PAYMENT_RECORD_EXTERNAL } from '#lib/types/admin.ts';
 	import { formatCount } from '#lib/utils/count.ts';
 
 	// `POST /api/tax/vendors/{id}/{w9,tin-verify}` and `POST /api/tax/1099/file`
@@ -36,6 +38,11 @@
 	// page (RBAC admits admin/ap_manager/cfo on the report/dashboard/PDF-download
 	// endpoints) but not mutate compliance state. Mirrors the backend exactly.
 	const canManage = $derived(auth.hasAnyRole('admin', 'ap_manager'));
+
+	// Recording a payment's US-dollar figure (`PUT
+	// /api/payments/{id}/usd-reported-amount`) is its own duty, which a CFO
+	// holds by default and an org can take from anyone (decisions §901).
+	const canRecordUsd = $derived(auth.can(PERM_PAYMENT_RECORD_EXTERNAL));
 
 	// Year selector — current year and the prior five (1099s are filed for
 	// completed calendar years, so people mostly look back).
@@ -104,6 +111,19 @@
 	// Row-level "manage this vendor's tax bookkeeping" modal (W-9 upload/edit,
 	// TIN verify, PDF download) — admin/ap_manager only.
 	let manageRow = $state<Vendor1099Row | null>(null);
+
+	// The vendor's payments that need a US-dollar figure, for
+	// `payment.record_external`; fetched when first opened (decisions §910).
+	const usdFiguresModal = () => import('#lib/components/tax/UsdFiguresModal.svelte');
+	let usdFiguresRow = $state<Vendor1099Row | null>(null);
+
+	async function openUsdFiguresFromManage(row: Vendor1099Row) {
+		manageRow = null;
+		// Let the first dialog hand focus back to its row before the second
+		// takes it, so closing the second returns there too.
+		await tick();
+		usdFiguresRow = row;
+	}
 
 	// E-filing is a confirm-then-act flow (arm, then confirm) mirroring
 	// `RunDetailModal`'s execute button and `payments/+page.svelte`'s void
@@ -308,7 +328,7 @@
 		{ label: m('tax.col.payments'), class: 'right col-payments' },
 		{ label: m('tax.col.ytdPaid'), class: 'right col-ytd' },
 		{ label: m('tax.col.cardExcluded'), class: 'right col-card' },
-		...(canManage ? [{ label: m('tax.col.actions'), class: 'actions-col' }] : [])
+		...(canManage || canRecordUsd ? [{ label: m('tax.col.actions'), class: 'actions-col' }] : [])
 	]);
 
 	// A TIN is only "verified" once `POST .../tin-verify` has stamped
@@ -664,6 +684,14 @@
 								<span class="unconverted-flag" data-testid="tax-row-unconverted"
 									>{m('tax.row.unconverted', { n: r.unconverted_payment_count })}</span
 								>
+								{#if canRecordUsd}
+									<RowAction
+										onclick={() => (usdFiguresRow = r)}
+										ariaLabel={m('tax.usdFigures.recordAria', { vendor: r.vendor_name })}
+									>
+										{m('tax.usdFigures.record')}
+									</RowAction>
+								{/if}
 							{/if}
 							<FiledMarks row={r} currency={reportCurrency} />
 							{#if r.box_allocations.length > 0}
@@ -701,6 +729,20 @@
 								<RowAction onclick={() => (manageRow = r)}>
 									{m('tax.action.manage')}
 								</RowAction>
+							</td>
+						{:else if canRecordUsd}
+							<!-- No Manage dialog for this reader, so the way to read or
+							     correct a recorded figure is here. A row still missing
+							     one has its own Record button beside the total. -->
+							<td class="actions-col">
+								{#if !hasUnconverted(r) && r.payment_count + r.card_payment_count > 0}
+									<RowAction
+										onclick={() => (usdFiguresRow = r)}
+										ariaLabel={m('tax.usdFigures.openAria', { vendor: r.vendor_name })}
+									>
+										{m('tax.usdFigures.open')}
+									</RowAction>
+								{/if}
 							</td>
 						{/if}
 					</tr>
@@ -758,13 +800,34 @@
 
 {#if manageRow}
 	{@const activeVendorId = manageRow.vendor_id}
+	{@const activeRow = manageRow}
 	<VendorTaxModal
 		row={manageRow}
 		{year}
 		currency={reportCurrency}
 		onclose={() => (manageRow = null)}
 		onupdated={(patch) => onVendorUpdated(activeVendorId, patch)}
+		onusdfigures={canRecordUsd ? () => openUsdFiguresFromManage(activeRow) : undefined}
 	/>
+{/if}
+
+{#if usdFiguresRow}
+	{@const figuresRow = usdFiguresRow}
+	<LazyDialog
+		load={usdFiguresModal}
+		title={m('tax.usdFigures.open')}
+		onclose={() => (usdFiguresRow = null)}
+	>
+		{#snippet children(UsdFiguresModal)}
+			<UsdFiguresModal
+				vendorId={figuresRow.vendor_id}
+				vendorName={figuresRow.vendor_name}
+				{year}
+				onclose={() => (usdFiguresRow = null)}
+				onrecorded={load}
+			/>
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 <Modal

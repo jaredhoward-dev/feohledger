@@ -793,6 +793,143 @@ async def test_1099_report_reads_nothing_from_a_rejected_or_other_year_filing(re
     assert _report_row(report, vendor_id)["forms_owed_after_filing"] == ["1099-NEC"]
 
 
+# ---------------------------------------------------------------------------
+# GET /api/tax/vendors/{id}/usd-figures  (decisions §910)
+# ---------------------------------------------------------------------------
+
+
+async def test_the_usd_figure_list_is_exactly_what_the_1099_row_counts(realdb):
+    """The payments listed without a figure are the ones the report counts as
+    unconverted, by the same rule: not a dollar payment, not one with a dollar
+    leg, not another year's, not one that has not completed. An invoice naming
+    no currency is listed with none. Recording a figure keeps the payment on
+    the list, with the figure, and takes it off both counts."""
+    from sqlalchemy import select, update
+
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Contractor", amount="1500.00", year=2026, currency="USD"
+    )
+    for amount, currency, year in (
+        ("3000.00", "CAD", 2026),
+        ("400.00", "EUR", 2026),  # given a dollar leg below
+        ("500.00", "GBP", 2025),
+        ("600.00", "CHF", 2026),  # still processing, below
+    ):
+        await _add_paid_invoice(realdb, "a", vendor_id, amount=amount, currency=currency, year=year)
+    await _add_paid_invoice(realdb, "a", vendor_id, amount="70.00", currency="SEK", year=2026)
+    cad = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+    sek = await _only_payment_id(realdb, "a", vendor_id, currency="SEK")
+    eur = await _only_payment_id(realdb, "a", vendor_id, currency="EUR")
+    chf = await _only_payment_id(realdb, "a", vendor_id, currency="CHF")
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            update(Payment)
+            .where(Payment.id == eur)
+            .values(source_amount=Decimal("430.00"), source_currency="USD")
+        )
+        await s.execute(
+            update(Payment).where(Payment.id == chf).values(status="processing", completed_at=None)
+        )
+        sek_invoice = (
+            await s.execute(select(Payment.invoice_id).where(Payment.id == sek))
+        ).scalar_one()
+        await s.execute(update(Invoice).where(Invoice.id == sek_invoice).values(currency=None))
+        await s.commit()
+
+    async def _read(c):
+        listed = await c.get(f"/api/tax/vendors/{vendor_id}/usd-figures", params={"year": 2026})
+        report = await c.get("/api/tax/1099-report", params={"year": 2026})
+        assert listed.status_code == 200, listed.text
+        row = next(r for r in report.json()["rows"] if r["vendor_id"] == str(vendor_id))
+        return listed.json(), row["unconverted_payment_count"]
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        before, counted_before = await _read(c)
+        recorded = await c.put(f"/api/payments/{cad}/usd-reported-amount", json=_FIGURE)
+        after, counted_after = await _read(c)
+    assert recorded.status_code == 200, recorded.text
+
+    assert {p["payment_id"] for p in before["payments"]} == {str(cad), str(sek)}
+    assert before["missing_count"] == counted_before == 2
+    assert before["other_entity_missing_count"] == 0
+    by_id = {p["payment_id"]: p for p in before["payments"]}
+    assert by_id[str(cad)] == {
+        "payment_id": str(cad),
+        "invoice_id": by_id[str(cad)]["invoice_id"],
+        "invoice_number": "INV-CAD",
+        "amount": "3000.00",
+        "currency": "CAD",
+        "completed_at": by_id[str(cad)]["completed_at"],
+        "reference": None,
+        "usd_reported_amount": None,
+        "usd_reported_rate_source": None,
+        "usd_reported_as_of": None,
+    }
+    assert by_id[str(cad)]["completed_at"].startswith("2026-07-01")
+    assert by_id[str(sek)]["currency"] is None
+
+    assert after["missing_count"] == counted_after == 1
+    now = {p["payment_id"]: p for p in after["payments"]}
+    assert now.keys() == by_id.keys()
+    assert now[str(cad)]["usd_reported_amount"] == "2190.00"
+    assert now[str(cad)]["usd_reported_rate_source"] == "Bank of Canada daily rate"
+    assert now[str(cad)]["usd_reported_as_of"] == "2026-07-01"
+
+
+async def test_the_usd_figure_list_is_for_the_tax_roles_and_this_tenant(realdb):
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Contractor", amount="3000.00", year=2026, currency="CAD"
+    )
+    url = f"/api/tax/vendors/{vendor_id}/usd-figures"
+    async with realdb.client(key="a", role="cfo") as c:
+        assert (await c.get(url, params={"year": 2026})).json()["missing_count"] == 1
+        assert (await c.get(url)).status_code == 422
+        missing = await c.get(f"/api/tax/vendors/{uuid.uuid4()}/usd-figures", params={"year": 2026})
+        assert missing.status_code == 404
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        assert (await c.get(url, params={"year": 2026})).status_code == 403
+    async with realdb.client(key="b", role="admin") as c:
+        assert (await c.get(url, params={"year": 2026})).status_code == 404
+
+
+@pytest.mark.plan("scale")
+async def test_the_usd_figure_list_keeps_to_the_selected_entity_and_says_what_it_left_out(realdb):
+    """The PUT refuses another entity's payment, so the list does not offer it;
+    the 1099 row counts every entity's, so the difference is stated."""
+    from sqlalchemy import update
+
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Contractor", amount="1500.00", year=2026, currency="USD"
+    )
+    await _add_paid_invoice(realdb, "a", vendor_id, amount="3000.00", currency="CAD", year=2026)
+    await _add_paid_invoice(realdb, "a", vendor_id, amount="400.00", currency="EUR", year=2026)
+    cad = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+    eur = await _only_payment_id(realdb, "a", vendor_id, currency="EUR")
+    url = f"/api/tax/vendors/{vendor_id}/usd-figures"
+    async with realdb.client(key="a", role="admin") as c:
+        made = await c.post("/api/entities", json={"name": "Other", "slug": "other"})
+        assert made.status_code == 201, made.text
+        other = made.json()["id"]
+        entities = (await c.get("/api/entities")).json()
+        default = next(e["id"] for e in entities if e["is_default"])
+        async with realdb.sessionmaker("a")() as s:
+            await s.execute(
+                update(Payment).where(Payment.id == cad).values(entity_id=uuid.UUID(default))
+            )
+            await s.execute(
+                update(Payment).where(Payment.id == eur).values(entity_id=uuid.UUID(other))
+            )
+            await s.commit()
+        scoped = await c.get(url, params={"year": 2026}, headers={"X-Entity-ID": other})
+        everything = await c.get(url, params={"year": 2026})
+    assert scoped.status_code == 200, scoped.text
+    assert [p["payment_id"] for p in scoped.json()["payments"]] == [str(eur)]
+    assert scoped.json()["missing_count"] == 1
+    assert scoped.json()["other_entity_missing_count"] == 1
+    assert everything.json()["missing_count"] == 2
+    assert everything.json()["other_entity_missing_count"] == 0
+
+
 async def test_1099_report_excludes_other_year_payments(realdb):
     await _make_paid_vendor(realdb, "a", name="LastYear", amount="9000.00", year=2025)
 

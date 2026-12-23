@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
-	 * "USD figure" on a History row of /payments: record, or correct, the
-	 * US-dollar figure of a completed payment made in another currency, so the
+	 * "USD figure" on a History row of /payments, and each payment of a vendor's
+	 * list on /tax (`tax/UsdFiguresModal`): record, or correct, the US-dollar
+	 * figure of a completed payment made in another currency, so the
 	 * 1099 counts it (`PUT /api/payments/{id}/usd-reported-amount`,
 	 * `payment.record_external`, decisions §901).
 	 *
@@ -11,8 +12,8 @@
 	 * compared with the figure. When a figure is already recorded it is shown
 	 * and the form opens on it: saving is then a correction.
 	 *
-	 * Who sees the action and for which rows is the page's call
-	 * (`utils/paymentUsdFigure.ts::canRecordUsdFigure`). A refusal
+	 * Who sees the action and for which rows is the caller's
+	 * (`utils/paymentUsdFigure.ts::canRecordUsdFigure` on /payments). A refusal
 	 * (`payment_usd_figure_*`: a dollar leg already on the payment, a rate date
 	 * outside its window, a year already filed) is stated in place, localized by
 	 * the API client, and the dialog stays open so nothing typed is lost.
@@ -38,13 +39,14 @@
 		USD_FIGURE_SOURCE_MAX,
 		hasRecordedUsdFigure,
 		usdFigureBody,
-		type UsdFigureField
+		type UsdFigureField,
+		type UsdFigurePayment
 	} from '#lib/utils/paymentUsdFigure.ts';
 	import { formatMoney } from '#lib/utils/money.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 
 	type Props = {
-		payment: Payment;
+		payment: UsdFigurePayment;
 		onclose: () => void;
 		/** Fired with the payment as the server now holds it. */
 		onsaved: (payment: Payment) => void;

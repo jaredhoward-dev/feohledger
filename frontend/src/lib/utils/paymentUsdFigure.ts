@@ -32,6 +32,21 @@ export function hasRecordedUsdFigure(p: Pick<Payment, 'usd_reported_amount'>): b
 	return p.usd_reported_amount !== null && p.usd_reported_amount !== undefined;
 }
 
+/** What the dialog needs of a payment: a whole History row has it, and so
+ *  does an entry of a vendor's list on /tax. */
+export type UsdFigurePayment = Pick<
+	Payment,
+	| 'id'
+	| 'invoice_number'
+	| 'vendor_name'
+	| 'amount'
+	| 'currency'
+	| 'completed_at'
+	| 'usd_reported_amount'
+	| 'usd_reported_rate_source'
+	| 'usd_reported_as_of'
+>;
+
 export interface UsdFigureInput {
 	/** The amount field's exact text. */
 	amount: string;

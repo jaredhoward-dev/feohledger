@@ -317,7 +317,7 @@ are lazy catalogue slices — `locales/help/`, `locales/settings/` (`org.*`,
 `locales/workspaces/` (`workspaces.*`: the workspace switcher, which loads it
 itself, and `/profile`) and `locales/vendors/` (`vendors.*`,
 `vendorStatements.*`: `/vendors/**` and `/vendor-statements`, §893) and
-`locales/tax/` (`tax.filedMarks.*`: `/tax`) —
+`locales/tax/` (`tax.filedMarks.*`, `tax.usdFigures.*`: `/tax`) —
 loaded by `ensureSlices()` from those routes' `+layout.ts` (decisions §261,
 §300). A new key under a slice prefix goes in the slice; a new route or shared
 component that renders slice keys must load the slice or keep the key in main.

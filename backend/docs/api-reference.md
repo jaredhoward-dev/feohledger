@@ -751,6 +751,7 @@ applied at creation, and only an open memo is editable). Detail:
 |--------|-----------------------------------------|-------|-------------|
 | `GET`  | `/api/tax/vendors/{vendor_id}`           | admin, ap_manager, cfo | Vendor's 1099 status (W-9 received, classification, YTD totals) |
 | `POST` | `/api/tax/vendors/{vendor_id}/w9`        | admin, ap_manager | Upload signed W-9 PDF + mark vendor 1099-eligible |
+| `GET`  | `/api/tax/vendors/{vendor_id}/usd-figures` | admin, ap_manager, cfo | `?year=`. The vendor's completed payments that state no US-dollar figure of their own, with any figure recorded for each |
 | `GET`  | `/api/tax/1099/{year}`                   | admin, ap_manager, cfo | YTD 1099 summary across all eligible vendors |
 
 ## Supplier Portal set-password (public, token-gated)
