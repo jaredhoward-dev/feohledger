@@ -25,6 +25,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.pagination import MAX_OFFSET
+from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.assistant import Conversation, ConversationMessage
 from app.models.organization import Organization
@@ -43,11 +44,13 @@ from app.schemas.assistant import (
 from app.services.assistant import usage as usage_service
 from app.services.assistant.orchestrator import (
     MESSAGE_ORDER,
+    AssistantMemberGone,
     redact_stored_turn,
     run_turn,
     run_turn_streaming,
 )
 from app.services.assistant.usage import AssistantBudgetExceeded
+from app.services.memberships import MEMBERSHIP_ENDED
 from app.tenant import get_entity_id, get_tenant, get_tenant_db
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
@@ -116,6 +119,11 @@ async def chat(
         )
     except AssistantBudgetExceeded as exc:
         raise _budget_exceeded_http(exc)
+    except AssistantMemberGone:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(MEMBERSHIP_ENDED, "You are no longer a member of this workspace."),
+        ) from None
 
     return ChatResponse(
         conversation_id=conversation_id,

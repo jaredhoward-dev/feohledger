@@ -36,6 +36,7 @@ from app.services.assistant.sse import (
 )
 from app.services.assistant.tools import TOOL_SPECS, TOOLS
 from app.services.audit_dispatch import dispatch_audit
+from app.services.memberships import hold_member
 
 # Cap how much prior context we replay to the adapter.
 _HISTORY_TURNS = 20
@@ -217,12 +218,31 @@ async def _load_history(
     ]
 
 
+class AssistantMemberGone(Exception):
+    """The person was erased, or their membership ended, while the turn ran.
+    Nothing of it is kept."""
+
+
 async def _persist_turn(
+    control_db: AsyncSession,
     tenant_db: AsyncSession,
     conv: Conversation,
+    user_id: uuid.UUID,
     message: str,
     reply: AssistantReply,
 ) -> None:
+    """Write the turn's two messages and commit the tenant session.
+
+    An erasure that ran during the turn could not see this conversation, which
+    is uncommitted until here, so it would survive the erasure. The account is
+    held first (``hold_member``, until ``control_db`` ends), before anything is
+    flushed: an erasure deletes from the tenant while it holds that row, so
+    asking for it after taking a tenant lock could leave each waiting for the
+    other in two databases. The tenant commit is here, not left to the request's
+    teardown, so it always lands while the account is still held (decisions
+    §888)."""
+    if not await hold_member(control_db, user_id, conv.organization_id):
+        raise AssistantMemberGone
     tenant_db.add(
         ConversationMessage(
             id=uuid.uuid4(),
@@ -255,7 +275,7 @@ async def _persist_turn(
     )
     if conv.title is None:
         conv.title = (message[:60] + "…") if len(message) > 60 else message
-    await tenant_db.flush()
+    await tenant_db.commit()
 
 
 def _build_run_tool(
@@ -450,7 +470,8 @@ async def run_turn(
     message: str,
 ) -> tuple[AssistantReply, uuid.UUID]:
     """Execute one chat turn. Raises ``AssistantBudgetExceeded`` (→ 429) when the
-    org is over its monthly token budget.
+    org is over its monthly token budget, and ``AssistantMemberGone`` when the
+    person was erased or removed while it ran.
 
     The turn's tokens are debited in the ``finally``, however it ends, through
     ``usage.record_detached``: its own control-plane transaction, committed
@@ -477,14 +498,15 @@ async def run_turn(
             run_tool=run_tool,
         )
 
-        # Persist the user + assistant messages (tenant DB); the request's
-        # dependency commits them with the audit rows.
-        await _persist_turn(tenant_db, conv, message, reply)
+        # Persist and commit the user + assistant messages with the audit rows
+        # (tenant DB).
+        conversation_id = conv.id
+        await _persist_turn(control_db, tenant_db, conv, user_id, message, reply)
     finally:
         in_tok, out_tok = _consumed(adapter, reply)
         await usage.record_detached(org_id, user_id, in_tok, out_tok)
 
-    return reply, conv.id
+    return reply, conversation_id
 
 
 async def run_turn_streaming(
@@ -576,8 +598,7 @@ async def run_turn_streaming(
 
         # Persist, then commit (tenant first). This is the single point where
         # the turn's rows become durable; the debit is the `finally`'s.
-        await _persist_turn(tenant_db, conv, message, reply)
-        await tenant_db.commit()
+        await _persist_turn(control_db, tenant_db, conv, user_id, message, reply)
         await control_db.commit()
     except Exception as exc:  # noqa: BLE001
         # Roll BOTH back so the dependency teardown can't re-commit a half

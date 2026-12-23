@@ -124,6 +124,10 @@ async def store_embedding(
     adapter = get_embedding_adapter()
     result = await adapter.embed(text)
 
+    # The invoice as it is now, held for the write: reading and embedding the
+    # document take a while, and an approval that corrected it meanwhile must
+    # not be overwritten with the figures from before.
+    await db.refresh(invoice, with_for_update=True)
     existing = (
         await db.execute(select(InvoiceEmbedding).where(InvoiceEmbedding.invoice_id == invoice.id))
     ).scalar_one_or_none()

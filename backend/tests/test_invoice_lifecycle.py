@@ -119,7 +119,10 @@ async def test_reject_and_resubmit_loop_round_trips():
     invoice = _invoice(InvoiceStatus.ready_for_review)
     recorder = _AuditRecorder()
 
-    with patch("app.services.workflow_engine.dispatch_audit", new=recorder):
+    with (
+        patch("app.services.workflow_engine.dispatch_audit", new=recorder),
+        patch("app.services.workflow_engine.ensure_workflow_instance", new=AsyncMock()),
+    ):
         await transition_invoice(
             db=db,
             invoice=invoice,

@@ -12,6 +12,8 @@ import uuid
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.services.workflow_step_types import with_canonical_types
+
 
 def _validate_variant_config(v: dict | None) -> dict | None:
     """A variant config must be a full ``steps_config`` (same shape the workflow
@@ -49,7 +51,8 @@ def _validate_variant_config(v: dict | None) -> dict | None:
     errors = validate_builder_steps(steps)
     if errors:
         raise ValueError("invalid variant config: " + "; ".join(errors))
-    return v
+    # Stored, and frozen onto invoices, under the names the engine uses.
+    return with_canonical_types(v)
 
 
 class ExperimentCreate(BaseModel):

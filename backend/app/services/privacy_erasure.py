@@ -21,7 +21,9 @@ What is redacted vs. preserved, per subject type:
     the row id, ``organization_id``, role assignments, and every ``audit_log``
     row the user authored (the actor_id link stays — non-repudiation). Empty
     ``notification_prefs``; in the tenant, DELETE the subject's in-app
-    notifications and clear ``author_name`` on the chat messages they wrote.
+    notifications and their assistant conversations, clear ``author_name`` on
+    the chat messages they wrote, and take their address off the scheduled
+    reports' recipient lists.
     The membership's ``delegate_to_id`` / ``delegate_until`` are cleared, and
     so is every delegation in the workspace that names the person (audited
     ``auth.delegation.cleared``), whichever of the two is erased.
@@ -96,6 +98,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 from sqlalchemy import delete as sa_delete
@@ -104,7 +107,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.config import settings
-from app.models.assistant import AssistantUserUsage
+from app.models.assistant import AssistantUserUsage, Conversation
 from app.models.data_subject_request import (
     SUBJECT_USER,
     SUBJECT_VENDOR_CONTACT,
@@ -138,9 +141,11 @@ from app.services.privacy_documents import (
 )
 from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
+from app.services.scheduled_reports import remove_recipients
 from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
+from app.services.signup_verifications import forget_address
 from app.services.workspace_locks import hold_workspaces
-from app.utils.emails import email_matches
+from app.utils.emails import email_matches, is_reserved_erasure_address, normalize_email
 
 # Redaction tombstones. Distinct, recognisable, and PII-free. The id suffix
 # keeps formerly-unique columns unique after redaction (email has a UNIQUE
@@ -182,6 +187,9 @@ class ErasureResult:
         # Tenant-side content of the `user` leg.
         self.notifications_deleted: int = 0
         self.chat_names_cleared: int = 0
+        self.conversations_deleted: int = 0
+        # Scheduled reports whose recipient list named the subject.
+        self.report_recipient_entries_removed: int = 0
         # Pending vendor change requests the erasure closed, as
         # ``(request_id, vendor_id, change_type)``. The route writes one
         # ``vendor.<change_type>_change_rejected`` audit row per entry — the
@@ -1020,7 +1028,27 @@ async def _erase_user_tenant_content(
     cleared. The message bodies stay — they are the AP team's correspondence
     with a supplier about an invoice, which the supplier is also party to —
     and `author_user_id` stays, as `audit_log.actor_id` does.
+
+    Their conversations with the assistant are deleted with every message:
+    nobody else can open one, and the figures in them are copies of records
+    the workspace keeps. Their address on its scheduled reports is not here:
+    that step can refuse, so each caller runs it before its first irreversible
+    one (:func:`_take_off_reports`).
     """
+    # The messages go by the foreign key's ON DELETE CASCADE.
+    result.conversations_deleted = int(
+        (
+            await tenant_db.execute(
+                sa_delete(Conversation)
+                .where(
+                    Conversation.user_id == subject_id,
+                    Conversation.organization_id == organization_id,
+                )
+                .execution_options(synchronize_session=False)
+            )
+        ).rowcount
+        or 0
+    )
     result.notifications_deleted = int(
         (
             await tenant_db.execute(
@@ -1050,6 +1078,29 @@ async def _erase_user_tenant_content(
     result.chat_names_cleared = len(msgs)
 
 
+async def _take_off_reports(
+    tenant_db: AsyncSession | None,
+    *,
+    organization_id: uuid.UUID,
+    addresses: Collection[str],
+    actor_id: uuid.UUID | None,
+    result: ErasureResult,
+) -> None:
+    """Take ``addresses`` (what this workspace knows the person by) off its
+    scheduled reports' recipient lists (decisions §888).
+
+    Raises ``scheduled_reports.ReportBeingSent`` when one of them is being
+    sent, so it runs before anything is deleted from storage, any session is
+    ended or another workspace's hand-over is committed: the caller rolls both
+    sessions back and the whole erasure is asked for again. It is never
+    reported done with the address still listed.
+    """
+    if tenant_db is not None:
+        result.report_recipient_entries_removed = await remove_recipients(
+            tenant_db, organization_id=organization_id, addresses=addresses, actor_id=actor_id
+        )
+
+
 async def _erase_former_member(
     *,
     subject_id: uuid.UUID,
@@ -1058,6 +1109,7 @@ async def _erase_former_member(
     tenant_db: AsyncSession | None,
     result: ErasureResult,
     now: datetime,
+    actor_id: uuid.UUID | None,
 ) -> ErasureResult:
     """What ONE workspace still holds about an employee who is no longer a
     member of it (decisions §732): someone who left
@@ -1066,12 +1118,53 @@ async def _erase_former_member(
     settings and left this workspace's records of the person in place; this
     erases them by the same rules a member's erasure applies here.
 
-    The storage leg, the notifications and the chat author name in this
-    tenant, and this workspace's own control-plane rows keyed by the id: its
-    invitations of the person and its rows of the per-user assistant meter.
+    The storage leg, the notifications, the assistant conversations and the
+    chat author name in this tenant, and this workspace's own control-plane
+    rows keyed by the id: its invitations of the person and its rows of the
+    per-user assistant meter.
     The account row is neither read nor written: whoever the id is now, their
-    identity is not this workspace's. A no-op when nothing is left.
+    identity is not this workspace's. So the only address known here, to take
+    off the scheduled reports, is the one this workspace invited them at, and
+    not if a member has it now (a shared mailbox handed on); with no
+    invitation an admin removes it on the report itself. A no-op when nothing
+    is left.
     """
+    invited_at = (
+        (
+            await control_db.execute(
+                select(MembershipInvitation.email).where(
+                    MembershipInvitation.organization_id == organization_id,
+                    or_(
+                        MembershipInvitation.accepted_user_id == subject_id,
+                        MembershipInvitation.invited_user_id == subject_id,
+                    ),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    addresses = {normalize_email(a) for a in invited_at if not is_reserved_erasure_address(a)}
+    if addresses:
+        addresses -= set(
+            (
+                await control_db.execute(
+                    select(func.lower(User.email))
+                    .join(Membership, Membership.user_id == User.id)
+                    .where(
+                        Membership.organization_id == organization_id,
+                        func.lower(User.email).in_(addresses),
+                    )
+                )
+            ).scalars()
+        )
+    await _take_off_reports(
+        tenant_db,
+        organization_id=organization_id,
+        addresses=addresses,
+        actor_id=actor_id,
+        result=result,
+    )
     if tenant_db is not None:
         await _erase_documents(
             subject_type=SUBJECT_USER,
@@ -1117,6 +1210,8 @@ async def _erase_former_member(
         result.documents_deleted
         or result.notifications_deleted
         or result.chat_names_cleared
+        or result.conversations_deleted
+        or result.report_recipient_entries_removed
         or result.assistant_usage_rows_deleted
         or invitations
     )
@@ -1274,7 +1369,9 @@ async def erase_user(
     (``LastAdminLockout``), nor anyone open records still rest on
     (``segregation_holds.HeldByOpenRecords``, decisions §754): the erasure is
     deferred until those records are settled, and the workspace deactivates
-    the member meanwhile. When all that holds them is work someone else put on
+    the member meanwhile. Nor while a report that lists their address is being
+    sent (``scheduled_reports.ReportBeingSent``): that one is not recorded, the
+    request is simply made again. When all that holds them is work someone else put on
     them, it goes to the workspace's owner and the erasure proceeds (§868).
     Someone already erased, or no longer a member, is never held: nothing
     about their id changes.
@@ -1302,6 +1399,7 @@ async def erase_user(
             tenant_db=tenant_db,
             result=result,
             now=now,
+            actor_id=actor_id,
         )
     # The account row is locked before its memberships are counted, the lock
     # every write that changes how many workspaces an account is in takes
@@ -1320,6 +1418,7 @@ async def erase_user(
             tenant_db=tenant_db,
             result=result,
             now=now,
+            actor_id=actor_id,
         )
     shared = await membership_count_any_state(control_db, subject_id) > 1
 
@@ -1417,6 +1516,13 @@ async def erase_user(
         # refuse.
         to_hand_over = await refuse_while_open_records_hold(control_db, organization_id, subject_id)
     if membership_only:
+        await _take_off_reports(
+            tenant_db,
+            organization_id=organization_id,
+            addresses=[user.email],
+            actor_id=actor_id,
+            result=result,
+        )
         await hand_over_or_refuse(
             tenant_db,
             control_db,
@@ -1469,6 +1575,14 @@ async def erase_user(
     # owner's account: this workspace's owner was refused above, and an owner
     # is an active member, so nothing should reach this line owning one.
     await refuse_if_owns_any(control_db, user.id)
+    # Before the hand-over, which commits in other workspaces.
+    await _take_off_reports(
+        tenant_db,
+        organization_id=organization_id,
+        addresses=[] if tombstoned else [user.email],
+        actor_id=actor_id,
+        result=result,
+    )
     await hand_over_or_refuse(
         tenant_db,
         control_db,
@@ -1569,9 +1683,9 @@ async def erase_user(
         account_fields += 1
     # The person's own out-of-office in this workspace ends with them, as it
     # does when the membership is what goes. Nothing in flight needs it: an
-    # approval still assigned to this person, or a seat that names them, held
-    # the erasure above until it was settled (decisions §754). Not counted,
-    # so a re-run answers as the other branch's does.
+    # approval still assigned to this person, or a seat that names them, was
+    # settled or handed to the workspace's owner above (decisions §754, §868).
+    # Not counted, so a re-run answers as the other branch's does.
     membership.delegate_to_id = None
     membership.delegate_until = None
     # The role grants go too, as they do when the membership is what goes
@@ -1595,8 +1709,6 @@ async def erase_user(
             tenant_db=tenant_db,
             result=result,
         )
-    notifications_deleted = result.notifications_deleted
-    chat_names_cleared = result.chat_names_cleared
 
     # The workspace's invitations of this person (#614 Phase 3, decisions
     # §703): each holds their address and the name the inviter typed, and none
@@ -1627,6 +1739,31 @@ async def erase_user(
             MembershipInvitation.accepted_at.is_(None),
         )
     )
+    # One it ACCEPTED there stays, because rules read it by account id (who a
+    # partner brought in, which admins are independent), but no longer says who
+    # the person was. Not counted, for the same reason. Locked by id, last, the
+    # order every other writer of these rows takes (decisions §884, §888).
+    accepted_elsewhere = (
+        (
+            await control_db.execute(
+                select(MembershipInvitation)
+                .where(
+                    MembershipInvitation.accepted_user_id == subject_id,
+                    MembershipInvitation.full_name != REDACTED,
+                )
+                .order_by(MembershipInvitation.id)
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for invitation in accepted_elsewhere:
+        invitation.email = _redacted_email(subject_id)
+        invitation.full_name = REDACTED
+    # What they typed to sign up: address, name, company and IP. Not counted.
+    if not tombstoned:
+        await forget_address(control_db, user.email)
 
     # Idempotency: a prior erasure is detected by `users.erased_at`, which
     # the last run stamped (decisions §829). Deleting a leftover
@@ -1641,8 +1778,10 @@ async def erase_user(
             or result.documents_deleted
             or device_fields
             or account_fields
-            or notifications_deleted
-            or chat_names_cleared
+            or result.notifications_deleted
+            or result.chat_names_cleared
+            or result.conversations_deleted
+            or result.report_recipient_entries_removed
         )
         if not result.already_erased:
             result.record_counts = _user_record_counts(result, users=0)
@@ -1675,6 +1814,10 @@ def _user_record_counts(result: ErasureResult, *, users: int) -> dict[str, int]:
         counts["notifications_deleted"] = result.notifications_deleted
     if result.chat_names_cleared:
         counts["chat_author_names_cleared"] = result.chat_names_cleared
+    if result.conversations_deleted:
+        counts["assistant_conversations_deleted"] = result.conversations_deleted
+    if result.report_recipient_entries_removed:
+        counts["report_recipient_entries_removed"] = result.report_recipient_entries_removed
     return _with_document_counts(counts, result)
 
 

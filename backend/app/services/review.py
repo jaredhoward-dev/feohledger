@@ -1,24 +1,31 @@
 """Review service — approve, reject, and resubmit invoices."""
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Collection, Mapping
 from decimal import Decimal
+from typing import NoReturn
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.refusals import coded_refusal
 from app.config import settings
 from app.models.invoice import Invoice, InvoiceStatus
 from app.schemas.money import json_money_string
-from app.services.approval_chain import ApproverLookup, SoleUserLookup
+from app.services.approval_chain import (
+    ApproverLookup,
+    SoleUserLookup,
+    UnreadableApprovalStep,
+)
 from app.services.rag import store_embedding
 from app.services.vendor_priors import record_corrections
 from app.services.workflow_engine import (
     advance_workflow,
     complete_current_step,
     create_workflow_step,
+    ensure_workflow_instance,
     get_step_config,
     get_workflow_instance,
     transition_invoice,
@@ -100,6 +107,12 @@ _RECALL_NO_APPROVER_MESSAGES = {
     ),
 }
 
+_REENTER_MESSAGE = (
+    "This invoice keeps the steps it was entered with, so correcting the workflow "
+    "doesn't change them. Once the workflow is right, delete the invoice and enter it "
+    "again."
+)
+
 _RECALL_CLAIM_MESSAGES = {
     "payment": (
         "FeohLedger is already paying this invoice: it has a live payment. Cancel its "
@@ -110,6 +123,53 @@ _RECALL_CLAIM_MESSAGES = {
         "recalling the approval."
     ),
 }
+
+
+#: ``session.info`` key: the lock that runs one transaction's embedding jobs one
+#: at a time, so a bulk approval never holds all of its documents in memory.
+_EMBEDDING_LOCK_KEY = "_feoh_embedding_lock"
+
+
+def _schedule_embedding(db: AsyncSession, invoice: Invoice) -> None:
+    """Queue the invoice's RAG embedding for after THIS transaction commits.
+
+    Reading the document and embedding it take as long as object storage and
+    the embedding provider do, and an approval holds the invoice, its workflow
+    instance and, when it has just given the invoice one, its workflow
+    definition (decisions §891). A refused or rolled-back approval stores
+    nothing."""
+    if not settings.rag_enabled or not invoice.file_key:
+        return
+    from app.database import in_dispatch_scope
+    from app.services.post_commit import enqueue_post_commit
+
+    if in_dispatch_scope():
+        # The job would run inline while the committing session holds the scope's
+        # one connection (`erp_send.schedule_auto_send`). No approval door runs
+        # in one; best-effort, so none is stored rather than waiting it out.
+        _log.warning("RAG embedding not queued for %s: dispatcher scope", invoice.id)
+        return
+    # The engine the approval ran on: the same tenant database.
+    bind, invoice_id = db.bind, invoice.id
+    lock = db.info.setdefault(_EMBEDDING_LOCK_KEY, asyncio.Lock())
+    enqueue_post_commit(
+        db, lambda: _store_embedding_of(bind, invoice_id, lock), name="rag-embedding"
+    )
+
+
+async def _store_embedding_of(bind, invoice_id: uuid.UUID, lock: asyncio.Lock) -> None:
+    """Read the approved invoice's document and upsert its embedding, on a
+    session of its own that holds no connection while it waits on either
+    provider. Best-effort: the approval stands whatever happens here."""
+    async with lock, AsyncSession(bind, expire_on_commit=False) as db:
+        invoice = await db.get(Invoice, invoice_id)
+        if invoice is None:
+            return
+        await db.commit()
+        file_bytes = await _fetch_invoice_bytes(invoice)
+        if file_bytes:
+            await store_embedding(db, invoice, file_bytes=file_bytes)
+            await db.commit()
 
 
 async def _fetch_invoice_bytes(invoice: Invoice) -> bytes | None:
@@ -146,9 +206,9 @@ async def resolve_approval_config(
     definition as a **fail-closed** fallback.
 
     That fallback is the whole point. Not every invoice has a
-    ``WorkflowInstance``: the email-intake and PEPPOL-inbound ingest paths
-    create the row without one, and so does any legacy / directly-inserted
-    invoice. Returning ``{}`` there did not mean "no rules apply" — it meant the
+    ``WorkflowInstance``: every path that creates one makes it with its instance
+    (decisions §891), but an older or directly-inserted row may have none until
+    its next write. Returning ``{}`` there did not mean "no rules apply" — it meant the
     max-amount cap, the CFO gate, the structuring guard and the named-approver
     check were ALL skipped, so a $50,000 invoice that arrived by email cleared a
     $1,000 ``require_cfo_above`` on a lone ap_manager's approval. A money
@@ -161,17 +221,22 @@ async def resolve_approval_config(
 
     Pass ``instance`` when the caller already loaded it, to save a query.
     """
-    from app.services.workflow_engine import resolve_active_workflow_definition
-
     if instance is None:
         instance = await get_workflow_instance(db, invoice.id)
+    return _approval_step_of(await _governing_steps(db, invoice, instance))
+
+
+async def _governing_steps(db: AsyncSession, invoice: Invoice, instance) -> dict | None:
+    """The steps :func:`resolve_approval_config` reads the approval step from."""
+    from app.services.workflow_engine import resolve_active_workflow_definition
+
     snapshot = getattr(instance, "steps_config_snapshot", None) if instance else None
     if not snapshot:
         defn = await resolve_active_workflow_definition(
             db, invoice.organization_id, getattr(invoice, "entity_id", None)
         )
         snapshot = defn.steps_config if defn else None
-    return _approval_step_of(snapshot)
+    return snapshot
 
 
 def _approval_step_of(snapshot) -> dict:
@@ -187,8 +252,8 @@ async def approval_configs_by_invoice(
     caller already loaded (``instances``, keyed by invoice id; a missing key is
     an invoice with no instance). The snapshot where there is one; for the rest
     the active definition is resolved once per ``(organization, entity)``
-    rather than once per invoice, so a backlog of email-intake or PEPPOL rows
-    costs one lookup per entity."""
+    rather than once per invoice, so a backlog of older rows costs one
+    lookup per entity."""
     from app.services.workflow_engine import resolve_active_workflow_definition
 
     active: dict[tuple, dict] = {}
@@ -214,8 +279,10 @@ async def _enforce_approval_thresholds(
     *,
     org_settings: dict | None = None,
     approval_config: dict | None = None,
-) -> None:
-    """Check approval thresholds from the workflow snapshot. Raises on violation."""
+) -> bool:
+    """Check approval thresholds from the workflow snapshot. Raises on violation;
+    returns whether the CFO gate applies to the invoice, so every signature its
+    chain still needs is a CFO's (:func:`cfo_signature_required`)."""
     from fastapi import HTTPException, status
 
     config = (
@@ -224,7 +291,7 @@ async def _enforce_approval_thresholds(
         else await resolve_approval_config(db, invoice)
     )
     if not config:
-        return
+        return False
 
     # Compare on the money path with Decimal, never float — a float cast of the
     # invoice amount can misjudge a boundary amount against the CFO/max gate.
@@ -422,12 +489,9 @@ async def _enforce_approval_thresholds(
     # The gate reads `aggregate_amount`, not `amount`, so the structuring bypass
     # (split one payable into several under-threshold invoices from the same
     # vendor) can't walk under it either.
-    if (
-        window_gap
-        and "cfo" not in actor_roles
-        and not cfo_gate_applies(cfo_threshold, gate_amount)
-        and _money_gate_configured(cfo_threshold, max_amount)
-    ):
+    over_limit = cfo_gate_applies(cfo_threshold, gate_amount)
+    unpriced = window_gap and _money_gate_configured(cfo_threshold, max_amount)
+    if unpriced and not over_limit and "cfo" not in actor_roles:
         # The known aggregate clears every limit, but the window holds spend we
         # could not price, so the vendor's real total is unknown: a CFO decides.
         threshold_dec = _to_decimal(cfo_threshold)
@@ -447,7 +511,7 @@ async def _enforce_approval_thresholds(
                 **params,
             ),
         )
-    if cfo_gate_applies(cfo_threshold, gate_amount) and "cfo" not in actor_roles:
+    if over_limit and "cfo" not in actor_roles:
         threshold_dec = _to_decimal(cfo_threshold)
         if threshold_dec is not None and not threshold_dec.is_finite():
             threshold_dec = None
@@ -468,6 +532,114 @@ async def _enforce_approval_thresholds(
                 **_gate_params(threshold_dec),
             ),
         )
+    return over_limit or unpriced
+
+
+async def cfo_signature_required(
+    db: AsyncSession, invoice: Invoice, approval_config: dict, *, org_settings: dict | None
+) -> bool:
+    """Whether the CFO gate applies to ``invoice`` as it stands, asked of the
+    gate itself as a CFO would meet it. ``False`` past the maximum amount too,
+    where no role helps: that refusal is its own."""
+    from fastapi import HTTPException
+
+    if not _money_gate_configured(
+        approval_config.get("require_cfo_above"), approval_config.get("max_invoice_amount")
+    ):
+        return False
+    try:
+        return await _enforce_approval_thresholds(
+            db, invoice, {"cfo"}, org_settings=org_settings, approval_config=approval_config
+        )
+    except HTTPException:
+        return False
+
+
+async def _refuse_unreadable(
+    db: AsyncSession | None, invoice: Invoice, instance, exc: UnreadableApprovalStep
+) -> NoReturn:
+    """Raise :func:`_unreadable_refusal`."""
+    raise await _unreadable_refusal(db, invoice, instance, exc) from exc
+
+
+async def _unreadable_refusal(
+    db: AsyncSession | None, invoice: Invoice, instance, exc: UnreadableApprovalStep
+):
+    """:func:`_unreadable_step_refusal` for the steps governing ``invoice``: its
+    snapshot, else the active workflow's, as :func:`resolve_approval_config`
+    reads them."""
+    steps = await _governing_steps(db, invoice, instance) if db is not None else None
+    frozen = db is not None and await _keeps_unreadable_steps(db, instance)
+    return _unreadable_step_refusal(steps, exc, frozen=frozen)
+
+
+async def _keeps_unreadable_steps(db: AsyncSession, instance) -> bool:
+    """Whether the unreadable step is in the invoice's own frozen copy, which
+    correcting the workflow, or rejecting and resubmitting, does not change: it
+    has to be entered again (decisions §885). Not when only the chain started
+    from it is unreadable, and not for a copy this very transaction made
+    (`approve_invoice` makes one before it refuses, and the refusal takes it
+    back): then the active workflow still governs."""
+    from app.models.workflow import WorkflowInstance
+    from app.services.approval_chain import steps_are_unreadable
+
+    snapshot = getattr(instance, "steps_config_snapshot", None) if instance else None
+    if not snapshot or not steps_are_unreadable(_approval_step_of(snapshot)):
+        return False
+    # `created_at` and `now()` are both the start of their transaction.
+    return bool(
+        await db.scalar(
+            select(WorkflowInstance.created_at < func.now()).where(
+                WorkflowInstance.id == instance.id
+            )
+        )
+    )
+
+
+def _unreadable_step_refusal(
+    snapshot: object, exc: UnreadableApprovalStep, *, frozen: bool = False
+):
+    """The coded 409 for a stored approval step no approval can be decided on:
+    the refusal an import or a restore of the same steps gets
+    (``workflow_builder.approval_refusal``, decisions §883, §885).
+    ``params.way_out`` is ``reenter`` when the value is in the invoice's own
+    ``frozen`` copy of the steps, else null."""
+    from fastapi import HTTPException
+
+    from app.services.workflow_builder import (
+        WORKFLOW_APPROVAL_INVALID,
+        _shown_number,
+    )
+    from app.services.workflow_step_types import clashing_steps, resolve_step_type
+
+    steps = snapshot.get("steps") if isinstance(snapshot, dict) else None
+    # Of two under different names, the one an import names: under the old name.
+    found = (
+        clashing_steps(steps)
+        if exc.field == "type"
+        else enumerate(steps if isinstance(steps, list) else [], start=1)
+    )
+    number = next(
+        (
+            _shown_number(step, position)
+            for position, step in found
+            if isinstance(step, dict) and resolve_step_type(step.get("type")) == "approval"
+        ),
+        1,
+    )
+    where = f"Step {number}" + (f", approval level {exc.level}" if exc.level else "")
+    return HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            WORKFLOW_APPROVAL_INVALID,
+            f"{where}: the value of '{exc.field}' is not valid."
+            + (f" {_REENTER_MESSAGE}" if frozen else ""),
+            step=number,
+            level=exc.level,
+            field=exc.field,
+            way_out="reenter" if frozen else None,
+        ),
+    )
 
 
 def _money_gate_configured(*thresholds) -> bool:
@@ -544,6 +716,7 @@ async def _identity_gates(
     actor_id: uuid.UUID,
     approval_config: dict,
     *,
+    db: AsyncSession | None = None,
     instance=None,
     org_settings: dict | None = None,
     sole_user: SoleUserLookup | None = None,
@@ -573,9 +746,17 @@ async def _identity_gates(
         check_level_approver,
         check_segregation,
         implicated_actors,
+        refuse_unreadable_step,
         segregation_conflicts,
+        specific_approver_ids,
     )
 
+    # First, and whoever asks: nobody can approve a step that does not say who
+    # decides, so no other refusal would tell the reader what to do.
+    try:
+        refuse_unreadable_step(approval_config)
+    except UnreadableApprovalStep as exc:
+        await _refuse_unreadable(db, invoice, instance, exc)
     try:
         check_segregation(invoice, actor_id, approval_config)
     except HTTPException as exc:
@@ -636,9 +817,10 @@ async def _identity_gates(
     # on the endpoint only confirms the actor holds an approving role, not that
     # they are one of the named approvers.
     if approval_config.get("approver_strategy") == "specific":
-        specific_ids = approval_config.get("approver_ids") or (
-            [approval_config["approver_id"]] if approval_config.get("approver_id") else []
-        )
+        try:
+            specific_ids = specific_approver_ids(approval_config)
+        except UnreadableApprovalStep as exc:
+            await _refuse_unreadable(db, invoice, instance, exc)
         await check_level_approver(
             specific_ids, actor_id, organization_id=invoice.organization_id, approvers=approvers
         )
@@ -690,7 +872,7 @@ async def _figure_gates(
     org_settings: dict | None,
     receipt_recorders: Collection[str] | None,
     inspection_recorders: Collection[str] | None,
-) -> None:
+) -> bool:
     """The gates read AFTER any correction: receiving ≠ approving, inspecting ≠
     approving, then the max-amount and CFO money gates.
 
@@ -702,6 +884,8 @@ async def _figure_gates(
     read for the old one. Not looked up at all when the step opted out of
     segregation. Each set is resolved up front (bulk approve), or ``None`` to
     look it up here.
+
+    Returns whether the CFO gate applies (:func:`_enforce_approval_thresholds`).
     """
     from app.services.approval_chain import (
         check_inspection_segregation,
@@ -717,7 +901,7 @@ async def _figure_gates(
         if inspection_recorders is None:
             inspection_recorders = await lookup_inspection_recorders(db, invoice)
         check_inspection_segregation(actor_id, inspection_recorders, approval_config)
-    await _enforce_approval_thresholds(
+    return await _enforce_approval_thresholds(
         db,
         invoice,
         actor_roles,
@@ -733,6 +917,8 @@ async def _chain_level_gate(
     approval_config: dict,
     *,
     org_settings: dict | None,
+    db: AsyncSession,
+    workflow_instance,
     approvers: ApproverLookup | None = None,
 ) -> int:
     """Route ``instance``'s chain against the invoice as it now stands and
@@ -745,17 +931,27 @@ async def _chain_level_gate(
     level → single-level. Without the named-approver check, any actor holding
     the coarse RBAC permission could clear a level meant for a specific person
     (e.g. the named CFO), collapsing the SoD control the chain exists for.
+
+    A chain stored with a value it cannot be decided on is refused, 409
+    ``workflow_approval_invalid`` (:func:`_unreadable_step_refusal`), whoever
+    asks: such a level never clears. ``workflow_instance`` is the invoice's own
+    row, whose steps the refusal numbers; ``instance`` may be a scratch copy.
     """
     from app.services.approval_chain import (
         check_level_approver,
         ensure_chain_routed,
-        get_chain_progress,
+        refuse_unreadable_chain,
+        started_chain,
     )
 
-    ensure_chain_routed(instance, invoice, approval_config, org_settings=org_settings)
-    chain_state = get_chain_progress(instance)
-    levels = chain_state.get("levels", [])
-    current = chain_state.get("current_level", 0)
+    try:
+        # Before re-routing too: it copies a started level's approvers over.
+        refuse_unreadable_chain(instance)
+        ensure_chain_routed(instance, invoice, approval_config, org_settings=org_settings)
+        refuse_unreadable_chain(instance)
+        levels, current = started_chain(instance)
+    except UnreadableApprovalStep as exc:
+        await _refuse_unreadable(db, invoice, workflow_instance, exc)
     if current < len(levels):
         await check_level_approver(
             levels[current].get("approver_ids", []),
@@ -799,7 +995,8 @@ async def review_refusals(
     * :func:`refuse_unless_in_review`;
     * :func:`_identity_gates`, :func:`_figure_gates`;
     * for a chain, :func:`_chain_level_gate` and
-      ``approval_chain.advance_approval_chain`` (level reuse) on a SCRATCH copy
+      ``approval_chain.advance_approval_chain`` (level reuse, a seat a later
+      level needs) on a SCRATCH copy
       of the workflow instance's state, so reading the verdict writes nothing.
 
     Deliberately NOT covered: the optimistic-concurrency check (it compares the
@@ -825,7 +1022,12 @@ async def review_refusals(
     from app.api.deps import holds_any_permission
     from app.api.permissions import PERM_INVOICE_APPROVE
     from app.api.refusals import refusal_of, role_not_permitted
-    from app.services.approval_chain import advance_approval_chain, delegated_seat
+    from app.services.approval_chain import (
+        advance_approval_chain,
+        delegated_seat,
+        later_seat_signers,
+        refused_at_later_levels,
+    )
 
     if not holds_any_permission(actor, {PERM_INVOICE_APPROVE}):
         return {"approve": role_not_permitted(), "reject": role_not_permitted()}
@@ -845,12 +1047,13 @@ async def review_refusals(
             invoice,
             actor.id,
             approval_config,
+            db=db,
             instance=instance,
             org_settings=org_settings,
             sole_user=sole_user,
             approvers=approvers,
         )
-        await _figure_gates(
+        cfo_required = await _figure_gates(
             db,
             invoice,
             actor_id=actor.id,
@@ -860,15 +1063,24 @@ async def review_refusals(
             receipt_recorders=receipt_recorders,
             inspection_recorders=inspection_recorders,
         )
-        if approval_config.get("approver_strategy") == "chain" and instance:
-            scratch = SimpleNamespace(state_data=copy.deepcopy(instance.state_data or {}))
+        if approval_config.get("approver_strategy") == "chain":
+            # With no instance yet, the chain the approval would start: it
+            # creates the instance from these same steps (decisions §891).
+            scratch = SimpleNamespace(
+                state_data=copy.deepcopy(instance.state_data or {}) if instance else {}
+            )
             await _chain_level_gate(
                 scratch,
                 invoice,
                 actor.id,
                 approval_config,
                 org_settings=org_settings,
+                db=db,
+                workflow_instance=instance,
                 approvers=approvers,
+            )
+            seat_signers = await later_seat_signers(
+                scratch, invoice, cfo_required=cfo_required, approvers=approvers
             )
             seat = await delegated_seat(
                 db,
@@ -879,8 +1091,22 @@ async def review_refusals(
                 receipt_recorder_ids=receipt_recorders,
                 inspection_recorder_ids=inspection_recorders,
                 approvers=approvers,
+                seat_signers=seat_signers,
             )
-            advance_approval_chain(scratch, actor.id, on_behalf_of=seat)
+            advance_approval_chain(
+                scratch,
+                actor.id,
+                on_behalf_of=seat,
+                ineligible=await refused_at_later_levels(
+                    db,
+                    scratch,
+                    invoice,
+                    approval_config,
+                    receipt_recorder_ids=receipt_recorders,
+                    inspection_recorder_ids=inspection_recorders,
+                ),
+                seat_signers=seat_signers,
+            )
     except HTTPException as exc:
         return {"approve": refusal_of(exc, fallback_code="approval_refused"), "reject": None}
     return {"approve": None, "reject": None}
@@ -917,6 +1143,8 @@ async def review_refusals_by_invoice(
     from app.api.permissions import PERM_INVOICE_APPROVE
     from app.models.workflow import WorkflowInstance
     from app.services.approval_chain import (
+        cfo_seat_signers,
+        chain_levels_for,
         inspection_recorders_by_invoice,
         receipt_recorders_by_invoice,
     )
@@ -944,6 +1172,23 @@ async def review_refusals_by_invoice(
     approval_configs = approval_configs or {}
     if approvers is None:
         approvers = ApproverLookup()
+    # Only a CFO gets past the CFO gate to have their seat weighed against the
+    # later levels', so only their page asks who else could sign those.
+    if "cfo" in {r.name for r in actor.roles or ()}:
+        chains = (
+            chain_levels_for(
+                instances.get(inv.id), inv, approval_configs[inv.id], org_settings=org_settings
+            )[0]
+            for inv in gated
+            if approval_configs[inv.id].get("approver_strategy") == "chain"
+            and _money_gate_configured(
+                approval_configs[inv.id].get("require_cfo_above"),
+                approval_configs[inv.id].get("max_invoice_amount"),
+            )
+        )
+        levels = [level for chain in chains for level in chain]
+        if levels:
+            await cfo_seat_signers(levels, gated[0].organization_id, approvers)
     # One sole-user answer for the whole page, read only if a row is refused.
     # A page is one tenant's invoices, so one workspace: theirs.
     workspace_id = next((inv.organization_id for inv in invoices), None)
@@ -1041,9 +1286,12 @@ async def reset_signed_chain_on_change(
         approval_config = await resolve_approval_config(db, invoice, instance)
     rerouted = False
     if approval_config.get("approver_strategy") == "chain":
-        rerouted = init_chain_for_invoice(
-            instance, invoice, approval_config, org_settings=org_settings
-        )
+        try:
+            rerouted = init_chain_for_invoice(
+                instance, invoice, approval_config, org_settings=org_settings
+            )
+        except UnreadableApprovalStep as exc:
+            await _refuse_unreadable(db, invoice, instance, exc)
     await dispatch_audit(
         db,
         correlation_id=invoice.correlation_id,
@@ -1085,7 +1333,12 @@ async def approve_invoice(
     the invoice at another PO. ``sole_user`` is the batch's one
     ``approval_chain.SoleUserLookup`` for the same reason.
     """
-    from app.services.approval_chain import advance_approval_chain, delegated_seat
+    from app.services.approval_chain import (
+        advance_approval_chain,
+        delegated_seat,
+        later_seat_signers,
+        refused_at_later_levels,
+    )
     from app.services.invoice_warnings import reraise_holds_cleared_by_an_approver
 
     # Read the approval config: the invoice's frozen snapshot, falling back —
@@ -1093,7 +1346,11 @@ async def approve_invoice(
     # `resolve_approval_config`. Resolved ONCE and threaded into
     # `_enforce_approval_thresholds` below, so the segregation / named-approver
     # gates and the money gates can never read different configs.
+    # An invoice stored without an instance gets it first, or a chain would have
+    # nowhere to record its levels (decisions §891).
     instance = await get_workflow_instance(db, invoice.id)
+    if instance is None:
+        instance = await ensure_workflow_instance(db, invoice)
     approval_config: dict = await resolve_approval_config(db, invoice, instance)
 
     # Segregation of duties + the single-level named-approver gate, before any
@@ -1102,6 +1359,7 @@ async def approve_invoice(
         invoice,
         actor_id,
         approval_config,
+        db=db,
         instance=instance,
         org_settings=org_settings,
         sole_user=sole_user,
@@ -1227,7 +1485,7 @@ async def approve_invoice(
     # now-corrected invoice (`_figure_gates`, shared with `review_refusals`). A
     # correction can re-point the invoice at another PO, so batch-resolved
     # recorder sets are re-read.
-    await _figure_gates(
+    cfo_required = await _figure_gates(
         db,
         invoice,
         actor_id=actor_id,
@@ -1238,20 +1496,13 @@ async def approve_invoice(
         inspection_recorders=None if corrections else inspection_recorders,
     )
 
-    # Upsert the RAG embedding using the invoice's NOW-correct fields.
-    # Best-effort: failures (S3 unavailable, no text layer, embedding API
-    # down) log and move on — the approval itself still commits.
-    try:
-        file_bytes = await _fetch_invoice_bytes(invoice)
-        if file_bytes:
-            await store_embedding(db, invoice, file_bytes=file_bytes)
-    except Exception as exc:  # noqa: BLE001
-        _log.warning("RAG embedding storage failed for %s: %s", invoice.id, exc)
+    # Upsert the RAG embedding from the corrected fields, once this commits.
+    _schedule_embedding(db, invoice)
 
     # Multi-level chain: check if this approval satisfies the current level
     # or if more levels remain.
     on_behalf_of: str | None = None
-    if approval_config.get("approver_strategy") == "chain" and instance:
+    if approval_config.get("approver_strategy") == "chain":
         # Lock the workflow instance row to prevent concurrent approval races
         from app.models.workflow import WorkflowInstance
 
@@ -1282,8 +1533,16 @@ async def approve_invoice(
         # advance_approval_chain bumps current_level once the level is
         # satisfied — for the partial-approval audit row below.
         approved_level = await _chain_level_gate(
-            instance, invoice, actor_id, approval_config, org_settings=org_settings
+            instance,
+            invoice,
+            actor_id,
+            approval_config,
+            org_settings=org_settings,
+            db=db,
+            workflow_instance=instance,
         )
+        # Whose signature the CFO gate leaves for the later levels' seats.
+        seat_signers = await later_seat_signers(instance, invoice, cfo_required=cfo_required)
 
         # An out-of-office delegate's signature fills the delegator's seat on
         # an `all` or `any` level (decisions §858); `delegated_seat` holds the rules.
@@ -1295,10 +1554,25 @@ async def approve_invoice(
             approval_config,
             receipt_recorder_ids=None if corrections else receipt_recorders,
             inspection_recorder_ids=None if corrections else inspection_recorders,
+            seat_signers=seat_signers,
         )
         # Records the approval; refuses an approver who already signed another
-        # level (`approval_level_reuse`).
-        chain_complete = advance_approval_chain(instance, actor_id, on_behalf_of=on_behalf_of)
+        # level (`approval_level_reuse`) and one a later level cannot clear
+        # without (`approval_seat_needed_later`, decisions §885).
+        chain_complete = advance_approval_chain(
+            instance,
+            actor_id,
+            on_behalf_of=on_behalf_of,
+            ineligible=await refused_at_later_levels(
+                db,
+                instance,
+                invoice,
+                approval_config,
+                receipt_recorder_ids=None if corrections else receipt_recorders,
+                inspection_recorder_ids=None if corrections else inspection_recorders,
+            ),
+            seat_signers=seat_signers,
+        )
         # The level approver is now an approver of the invoice: a receipt or
         # inspection hold they cleared before signing is raised again
         # (decisions §422).
@@ -1607,16 +1881,23 @@ async def recall_approval_steps(db: AsyncSession, invoice_id: uuid.UUID) -> obje
 async def _recall_approver_refusal(
     db: AsyncSession, invoice: Invoice, instance, *, actor, org_settings: dict | None
 ) -> dict | None:
-    """The refusal of a recall that would leave the invoice waiting for nobody
-    because an approver it names is gone (decisions §873)."""
+    """The refusal of a recall that would leave the invoice waiting for nobody:
+    its approval step cannot be read, which the approval would refuse whoever
+    asks (decisions §885), or an approver it names is gone (§873)."""
+    from app.services.approval_chain import refuse_unapprovable_step
     from app.services.workflow_approvers import nobody_left_to_approve
 
+    approval_config = await resolve_approval_config(db, invoice, instance)
+    try:
+        refuse_unapprovable_step(invoice, approval_config, org_settings=org_settings)
+    except UnreadableApprovalStep as exc:
+        return (await _unreadable_refusal(db, invoice, instance, exc)).detail
     reason = await nobody_left_to_approve(
         db,
         invoice,
         instance,
         recaller_id=actor.id,
-        approval_config=await resolve_approval_config(db, invoice, instance),
+        approval_config=approval_config,
         org_settings=org_settings,
     )
     if reason is None:
@@ -1664,7 +1945,9 @@ async def recall_refusal(
     7. the rest of the inter-company pair
        (:func:`_intercompany_recall_refusal`) — the other side holds a copy of
        the approved figures and segregation set (§573);
-    8. nobody could approve it again (``invoice_recall_no_approver``), because
+    8. nobody could approve it again: its approval step holds a value no
+       approval can be decided on (``workflow_approval_invalid``, §885), or
+       (``invoice_recall_no_approver``)
        someone its frozen steps name can no longer approve here (§873). Last:
        its way out can be a delete, which 3 to 7 would refuse. The door holds
        the named accounts from before it locks the invoice, so nobody it
@@ -1877,17 +2160,20 @@ async def segregated_from_approving(db: AsyncSession, invoice: Invoice) -> froze
     """
     from app.services.approval_chain import (
         approver_ids,
-        get_chain_progress,
         implicated_actors,
         inspection_recorders,
         receipt_recorders,
+        started_chain,
     )
 
     instance = await get_workflow_instance(db, invoice.id)
     refused: set[str] = set()
-    chain = get_chain_progress(instance) if instance is not None else {}
-    levels = chain.get("levels") or []
-    if isinstance(levels, list) and chain.get("current_level", 0) < len(levels):
+    try:
+        levels, current = started_chain(instance)
+        in_progress = current < len(levels)
+    except UnreadableApprovalStep:
+        in_progress = True
+    if in_progress:
         refused |= approver_ids(invoice, instance)
 
     approval_config = await resolve_approval_config(db, invoice, instance)
@@ -1972,9 +2258,8 @@ async def assign_reviewer(
     # Mirror the assignment onto the open approval step, when there is one.
     #
     # A missing WorkflowInstance must NOT short-circuit the rest of this
-    # function. It used to `return` here, so an invoice with no instance — the
-    # email-intake and PEPPOL-inbound ingest paths create one without, and so
-    # does any legacy row — had its assignee written with **no
+    # function. It used to `return` here, so an invoice with no instance (an
+    # older row, before decisions §891) had its assignee written with **no
     # `invoice.assigned_for_review` audit row and no notification**. The
     # reviewer was never told, and no email / Slack / Teams approval token was
     # ever minted (that happens inside `notify_event`), so the invoice sat

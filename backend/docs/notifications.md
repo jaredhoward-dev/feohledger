@@ -104,6 +104,7 @@ transaction.
 | `payment_run_cfo_approved` | a CFO signs off such a run (`POST /api/payments/runs/{id}/approve`) — `payment_run_notices.notify_run_cfo_approved`, after the sign-off's commit | the run's creator (`initiated_by`), who can now have it executed. Same facts and link as above |
 | `partner_linked` | a partner links this workspace as one of its clients: attached with this workspace's link code (`POST /api/partner/children`) or provisioned under the partner (`POST /api/partner/children/provision`) — `partner_link_notices.notify_partner_linked`, after the link's commit, decisions §679 | this workspace's admins. Names the partner and this workspace (each shortened to 100 characters), says what the partner can and cannot do and how to undo it; opens Settings → Join a partner, which shows "Managed by <partner>". Email in the recipient's locale (six) |
 | `erasure_deferred` | a person's own account deletion (`POST /api/auth/account/erasure`) is deferred by this workspace's open records — `erasure_deferral_notices.notify_erasure_deferred`, after the deferral's commit, on this workspace's own database, once per request (made again while it waits, it updates the standing deferral and sends nothing), decisions §866 | this workspace's admins, except the person themselves. The received date, how many open records hold it and of how many kinds, and the date an answer is due (received + one calendar month); counts in the locale's plural form, dates in its long form; counts and dates only. `entity_type` `privacy_request`, `entity_id` the deferred request; opens `/admin/privacy`, where the deferral's kinds, links and override are. Email in the recipient's locale (six) |
+| `erasure_extension_undelivered` | SES reports a permanent bounce or a complaint about the email telling a person that the time to answer their own erasure request was extended, and that takes the request's `extension_emailed_at` back — `erasure_deferral_notices.notify_extension_undelivered`, called by `email_delivery_events.apply_undelivered` in the same transaction (row locked, the notices in a savepoint), so once per cleared stamp whatever SES sends again; a notice that fails leaves the clearing. Off with SES events (`FEOH_SES_EVENTS_SECRET` empty, the default). Decisions §887 | this workspace's admins, except the person themselves; nobody when the request was answered or the person's account is erased. The received date, the date the answer is now due, and the day the person must be told by (worded as past once it is); dates only, not the reason. `entity_type` `privacy_request`, `entity_id` the request; opens `/admin/privacy`, whose row shows the reason and asks for the same. Email in the recipient's locale (six) |
 
 `ap_manager` recipients are resolved against the control plane via
 `notification_dispatch.resolve_role_user_ids(org_id, "ap_manager")`.
@@ -111,8 +112,10 @@ transaction.
 **Not an event:** the email telling a person that a workspace extended the time
 to answer their own erasure request (decisions §874). It is owed to them, so no
 preference gates it, it has no in-app row (they may no longer be able to sign
-in), and the request records whether it was sent. It is in the account's locale
-like the others. See [privacy.md](privacy.md) § Deferred while open records
+in), and the request records whether it was sent. A permanent bounce or a
+complaint reported by SES takes that record back (decisions §880) and notifies
+the admins (`erasure_extension_undelivered` above); it is the only email whose
+delivery is followed. It is in the account's locale like the others. See [privacy.md](privacy.md) § Deferred while open records
 still name the person.
 
 For `invoice_paid` and `invoice_rejected`, the same chokepoint **also** emails
@@ -463,7 +466,8 @@ Shape:
   "payment_run_awaiting_cfo": { "email": true, "in_app": true },
   "payment_run_cfo_approved": { "email": true, "in_app": true },
   "partner_linked":           { "email": true, "in_app": true },
-  "erasure_deferred":         { "email": true, "in_app": true }
+  "erasure_deferred":         { "email": true, "in_app": true },
+  "erasure_extension_undelivered": { "email": true, "in_app": true }
 }
 ```
 
@@ -576,6 +580,40 @@ workspace-lookup mail already pairs every name with its sign-in link. Stored
 names are bounded too (`services/workspace_names`, below in
 `docs/self-service-signup.md`). Guard: `tests/test_email_text.py` builds every
 one of those mails with a hostile name.
+
+**A sentence someone typed goes through `email_text.free_text_for_email`**, which
+keeps every word and only defangs. Both filters print `[.]` for the dots of a
+domain in any script (`правда。рф`, `例え。jp`) and of a bare IPv4 address
+(`1.2.3.4/login`), and neither the length cut nor a second pass brings one back
+(decisions §881). In a sentence `。` counts as a domain's dot only between Latin
+letters, after `www`, or before a real top-level domain, so Japanese and Chinese
+text keeps its full stops; amounts, dates and three-part versions are untouched.
+Four numbers of 0 to 255 are read as an address even when they are a version
+(`10.0.0.1`). The domains come from
+`app/assets/iana/tlds-alpha-by-domain.txt`, an unedited copy of IANA's list whose
+first line carries its version; `app/utils/top_level_domains.py` says how to
+refresh it, and nothing fetches it at run time.
+
+**Every other piece of typed text in a mail goes through the same filters**
+(decisions §882), in subjects and in both parts, in every locale:
+
+| Text | Filter |
+|---|---|
+| A person's name (greetings, sign-in code, resets, signup) | `name_for_email` |
+| An invoice or contract number | `reference_for_email`: exactly as typed, with only a link's dots and `://` bracketed (`INV-7 (www[.]acme[.]com)`). `INV-2026.12.001` and `№ 5` are unchanged; a number that is four groups of 0 to 255 prints as `10[.]0[.]0[.]1` |
+| A supplier's name | `vendor_name_for_email`: every word kept, a web address in it defanged |
+| A reason, or a reviewer's message to a supplier | `free_text_for_email` with `MAX_REASON_LENGTH`: every word kept |
+| A workflow email step's body, a scheduled report's rows | `lines_for_email`: line breaks, spacing and length kept |
+
+The app shows typed text as typed, except the workflow simulation, whose email
+step previews the subject the mail would carry. So a `RenderedNotification` carries both
+copies: `title` / `body_text` are the in-app row (and the push line), and a sender
+of mail uses `mail_subject`, `mail_text` and `body_html`. The last two rows of the
+table are an admin's own words, filtered because their recipients can be anyone:
+`to_addresses` and a schedule's `recipients` are free-form addresses, and both
+carry what suppliers typed. A new mail that prints typed text any other way
+fails `tests/test_email_names_static.py`, whose exemptions each state a reason;
+`tests/test_email_typed_text.py` builds the mails with hostile values.
 
 ## Localized email
 

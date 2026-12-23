@@ -459,6 +459,7 @@ row itself, so it holds in both dispatch modes whoever dispatched the read:
 | `segregation_actors` | `Invoice.segregation_actor_ids` is non-empty — a clerk edited, attached, replaced or removed the file, or re-extracted it; a recurring template's author / editors; an inter-company mirror's source set. Unconditional, even when the reader is in the set. |
 | `uploaded_by_another_user` | `uploaded_by_id` is set and is not the actor asking for the read. A clerk replacing the file on their **own** upload is never stamped (they are already the uploader), so this is what stops a manager's re-extract approving that swap. |
 | `document_replaced_during_read` | `file_key` changed between the download and the decision — the approval would attach a file the figures were not read from. |
+| `workflow_created_late` | The invoice was stored without a workflow instance and given one later (`state_data.created_late`, decisions §891). Read from its instance, not from the row. |
 
 The first look is unlocked and the provider call sits between it and the
 decision, while a `pending` invoice is still inside a clerk's entry window. So
@@ -1369,7 +1370,7 @@ Configured via `FEOH_EMBEDDING_PROVIDER`, `FEOH_EMBEDDING_API_KEY`, `FEOH_EMBEDD
 
 ### Write path — embed on correction
 
-When `services.review.approve_invoice` commits (with or without corrections), it fetches the invoice file from S3, extracts the text layer via PyMuPDF, embeds it, and upserts into `invoice_embeddings` with the invoice's NOW-correct field values. Best-effort — failures log and are swallowed so they never block the approval.
+Once an approval commits (with or without corrections), a post-commit job (`review._schedule_embedding`) fetches the invoice file from S3, extracts the text layer via PyMuPDF, embeds it, and upserts into `invoice_embeddings` with the field values the approval committed. It runs on a session of its own that holds no connection while it waits on storage or the embedding provider, and one document at a time per bulk approval; the approval's locks are gone before it starts (decisions §891). A refused or rolled-back approval stores nothing. Best-effort — a failure is logged by class name, never retried, and does not touch the approval.
 
 ### Read path — few-shot at extraction time
 

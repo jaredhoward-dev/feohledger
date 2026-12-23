@@ -43,8 +43,11 @@ export const DSAR_COUNTED_SECTIONS = [
 	'legal_acceptances',
 	'assistant_usage',
 	'ownership_disputes',
+	'ownership_claims',
 	'audit_events',
 	'notifications',
+	'assistant_conversations',
+	'assistant_messages',
 	'expense_reports',
 	'expenses',
 	'related_invoices',
@@ -56,6 +59,7 @@ export const DSAR_COUNTED_SECTIONS = [
 	'vendor_change_requests',
 	'sanctions_checks',
 	'sanctions_adjudications',
+	'privacy_requests',
 	'documents'
 ] as const;
 export type DsarCountedSection = (typeof DSAR_COUNTED_SECTIONS)[number];
@@ -68,8 +72,11 @@ export const DSAR_COUNT_LABEL_KEYS: Record<DsarCountedSection, MessageKey> = {
 	legal_acceptances: 'admin.privacy.count.legalAcceptances',
 	assistant_usage: 'admin.privacy.count.assistantUsage',
 	ownership_disputes: 'admin.privacy.count.ownershipDisputes',
+	ownership_claims: 'admin.privacy.count.ownershipClaims',
 	audit_events: 'admin.privacy.count.auditEvents',
 	notifications: 'admin.privacy.count.notifications',
+	assistant_conversations: 'admin.privacy.count.assistantConversations',
+	assistant_messages: 'admin.privacy.count.assistantMessages',
 	expense_reports: 'admin.privacy.count.expenseReports',
 	expenses: 'admin.privacy.count.expenses',
 	related_invoices: 'admin.privacy.count.invoices',
@@ -81,6 +88,7 @@ export const DSAR_COUNT_LABEL_KEYS: Record<DsarCountedSection, MessageKey> = {
 	vendor_change_requests: 'admin.privacy.count.vendorChangeRequests',
 	sanctions_checks: 'admin.privacy.count.sanctionsChecks',
 	sanctions_adjudications: 'admin.privacy.count.sanctionsAdjudications',
+	privacy_requests: 'admin.privacy.count.privacyRequests',
 	documents: 'admin.privacy.count.documents'
 };
 

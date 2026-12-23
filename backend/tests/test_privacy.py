@@ -1986,8 +1986,8 @@ async def test_erasure_user_clears_notifications_chat_name_prefs_and_out_of_offi
 ):
     """Employee erasure deletes their in-app notifications, clears the display
     name on chat messages they wrote (the body stays), empties their
-    notification preferences — and KEEPS an open delegation, which in-flight
-    approval routing reads."""
+    notification preferences and ends their own out-of-office (decisions
+    §754)."""
     from datetime import UTC, datetime, timedelta
 
     from app.models.notification import Notification
@@ -2085,8 +2085,8 @@ async def test_erasure_user_clears_notifications_chat_name_prefs_and_out_of_offi
         async with ctrl_mk() as s:
             assert await _membership_settings(s, target_id, "notification_prefs") == {}
             # Their own out-of-office ends with them (decisions §754): nothing
-            # in flight is left for it to route, since an approval still
-            # waiting on them would have held the erasure.
+            # in flight is left for it to route: an approval still waiting on
+            # them holds the erasure or goes to the owner first (§868).
             assert await _membership_settings(s, target_id, "delegate_to_id") is None
             assert await _membership_settings(s, target_id, "delegate_until") is None
     finally:

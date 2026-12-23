@@ -320,6 +320,21 @@ async def test_a_snapshot_that_does_not_say_so_is_never_a_candidate(realdb, disp
     assert await _status(realdb, inv_id) == InvoiceStatus.approved
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_a_snapshot_under_the_steps_old_type_name_is_swept_the_same(
+    realdb, dispatched, enabled
+):
+    """`erp_push` is `erp_export` (decisions §883), its off switch included."""
+    await _write_erp(realdb, LIVE_ERP)
+    steps = _snapshot(enabled=enabled)["steps"]
+    old = [{**s, "type": "erp_push"} if s["type"] == "erp_export" else s for s in steps]
+    await _seed_approved(realdb, approved_at=_ago(minutes=10), snapshot={"steps": old})
+
+    result = await sweep.run_auto_send_sweep_once()
+
+    assert result.invoices_sent == len(dispatched) == (1 if enabled else 0)
+
+
 async def test_a_tenant_on_the_mock_erp_is_not_swept(realdb, dispatched):
     await _write_erp(realdb, MOCK_ERP)
     inv_id = await _seed_approved(realdb, approved_at=_ago(minutes=10))

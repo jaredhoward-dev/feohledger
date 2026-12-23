@@ -203,6 +203,22 @@ async def reissue(db: AsyncSession, invitation: MembershipInvitation) -> str:
     return token
 
 
+async def pending_unlocked(
+    db: AsyncSession, organization_id: uuid.UUID, invitation_ids: Iterable[uuid.UUID]
+) -> list[MembershipInvitation]:
+    """This workspace's pending invitations among ``invitation_ids``, not
+    locked: to say whom they name, and what an edit would need. Nothing is
+    changed on what this returns (:func:`pending_in` reads it again, locked,
+    after the accounts and the workspace; decisions §884)."""
+    return list(
+        (
+            await db.execute(
+                pending_query(organization_id).where(MembershipInvitation.id.in_(invitation_ids))
+            )
+        ).scalars()
+    )
+
+
 async def pending_in(
     db: AsyncSession, organization_id: uuid.UUID, invitation_id: uuid.UUID
 ) -> MembershipInvitation | None:
@@ -212,7 +228,7 @@ async def pending_in(
     ``_live()`` filter is re-evaluated once the lock is granted, so an
     invitation accepted meanwhile comes back as None (404) instead of being
     edited or withdrawn after it already granted (money-path review of #614
-    Phase 3)."""
+    Phase 3). Read afresh even when the session loaded it before."""
     return (
         await db.execute(
             select(MembershipInvitation)
@@ -222,6 +238,7 @@ async def pending_in(
                 _live(),
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
 
@@ -385,8 +402,25 @@ async def accept(
     # delete, deactivation, leave, SCIM), then a partner invitation's
     # workspace row shared, as a detach holds it FOR UPDATE while it withdraws
     # and ends (so a membership accepted during a detach is one the detach
-    # sees), then the invitation itself.
-    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    # sees), then the invitation itself. The inviter's account goes with the
+    # person's own, by id: the membership names them, and its foreign key would
+    # ask for that row after the workspace's (decisions §884). One statement a
+    # row, since only the person's own needs the stronger mode. A deleted
+    # inviter is no longer named, so there is nothing to miss.
+    inviter_id = (
+        await db.execute(
+            select(MembershipInvitation.invited_by_id).where(
+                MembershipInvitation.token_hash == hash_token(token)
+            )
+        )
+    ).scalar_one_or_none()
+    for account_id in sorted({user.id, inviter_id or user.id}):
+        shared = account_id != user.id
+        await db.execute(
+            select(User.id)
+            .where(User.id == account_id)
+            .with_for_update(read=shared, key_share=shared)
+        )
     peek = (
         await db.execute(
             select(

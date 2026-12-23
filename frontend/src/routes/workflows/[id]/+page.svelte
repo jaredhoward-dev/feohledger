@@ -8,6 +8,7 @@
 		approversNamedUnseen,
 		renumberSteps,
 		stepToMend,
+		withHiddenValuesReset,
 		withoutApprover
 	} from '#lib/utils/workflowSteps.ts';
 	import { revealElement } from '#lib/utils/revealElement.ts';
@@ -267,6 +268,7 @@
 
 	async function handleSave() {
 		if (!workflow) return;
+		steps = withHiddenValuesReset(steps);
 		if (unreadableMoneyThresholds()) {
 			toast(m('common.amountInvalid'), 'error');
 			return;

@@ -594,11 +594,8 @@ class MultiPOSplitResolver(ExceptionResolver):
 
 
 async def _approval_thresholds(db: AsyncSession, invoice: Invoice) -> dict:
-    """Workflow-snapshot approval config for this invoice, or {} — used to honour
+    """The approval config the approve door reads for this invoice — used to honour
     the CFO/maximum gate without a mutation (shared shape with the PO resolvers)."""
-    from app.services.workflow_engine import get_step_config, get_workflow_instance
+    from app.services.review import resolve_approval_config
 
-    instance = await get_workflow_instance(db, invoice.id)
-    if not instance or not instance.steps_config_snapshot:
-        return {}
-    return get_step_config(instance.steps_config_snapshot, "approval") or {}
+    return await resolve_approval_config(db, invoice)

@@ -181,7 +181,9 @@ async def _sign_in(account, *, method="password+mfa:totp", user_agent=UA, **mint
         method=method,
         **mint,
     )
-    await register_session(account.id, jti, method=method, user_agent=user_agent, ip=IP)
+    await register_session(
+        account.id, jti, method=method, user_agent=user_agent, ip=IP, organization_id=ORG_ID
+    )
     return token, jti
 
 
@@ -326,7 +328,9 @@ async def test_a_legacy_token_takes_its_deadline_from_sign_in(fake_redis, policy
     monkeypatch.setattr(time, "time", lambda: signed_in_at)
     account = _account()
     jti = str(uuid.uuid4())
-    await register_session(account.id, jti, method="password+mfa:totp", user_agent=UA)
+    await register_session(
+        account.id, jti, method="password+mfa:totp", user_agent=UA, organization_id=ORG_ID
+    )
     signed_in = fake_redis.zsets[f"active_jtis:{account.id}"][0][0]
     legacy = jwt_hs256.encode(
         {

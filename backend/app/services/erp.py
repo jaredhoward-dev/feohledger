@@ -43,6 +43,7 @@ from app.services.gl_chart import resolve_erp_account_ids
 from app.services.vendor_erp_links import vendor_erp_ids
 from app.services.workflow_engine import (
     complete_workflow,
+    ensure_workflow_instance,
     get_invoice_for_update,
     get_workflow_instance,
     transition_invoice,
@@ -502,8 +503,14 @@ async def reset_erp_push_budget(db: AsyncSession, invoice_id: uuid.UUID) -> None
     already be in the ERP, and the next attempt must still read them. Also
     the last push's owner claim (:data:`PUSH_OWNER_KEY`, §812), which names a
     job, not anything in the ERP.
+
+    An invoice stored without a workflow instance gets it here: the claim and
+    the outcome of an attempt are recorded there and nowhere else, so without
+    one a second job could not see the first (decisions §891).
     """
     instance = await get_workflow_instance(db, invoice_id)
+    if instance is None and (invoice := await db.get(Invoice, invoice_id)) is not None:
+        instance = await ensure_workflow_instance(db, invoice)
     if instance:
         # The last failure's refusal code describes that push only: a new one
         # drops it, so a failure that records none cannot inherit it (§587).

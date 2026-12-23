@@ -260,6 +260,19 @@ the web import modal (`ImportCsvModal.svelte`, shared by `/vendors` and
 | `gl_codes_outside_chart` | invoices | its own body | § Choosing the right status. |
 | `csv_invoice_number_matches_*` | invoices | see below | § Near-duplicate invoice numbers. |
 
+## Every row carries its workflow
+
+Each imported invoice gets a `WorkflowInstance` in the import's transaction, as
+on every other create path (decisions §891): the active workflow of the entity
+the rows land under, frozen on the row, so its approval follows the levels and
+limits in force when it was imported. A `new` or `rejected` row can be assigned
+to a running A/B experiment like any new invoice. A `done` or `paid` row is
+history: its instance is `completed` from the start and it joins no experiment.
+
+The workflow is read once and stays share-locked from the end of the import
+until it commits, so saving an edit to that workflow waits for the import. A
+workflow that imported rows carry can't be deleted, as with any invoice.
+
 ## Live rows are checked for warnings on import
 
 Every row the import lands at `new` or `rejected` — the two importable statuses
@@ -454,10 +467,10 @@ A direct caller of `import_vendors_csv` / `import_invoices_csv` that omits
   see § Live rows are checked for warnings on import.)
 - **No ERP sync.** Imported invoices stay local until they flow through
   the ERP-export step like any other invoice.
-- **No workflow instance.** Terminal-status imports (`done`, `paid`)
-  skip the workflow engine — which is exactly why in-flight statuses are
-  no longer importable (they'd bypass the approval controls). Land open AP
-  as `new` and let it flow through the normal pipeline.
+- **No approval of history.** A `done` or `paid` row records what happened
+  elsewhere and is never approved here, which is exactly why in-flight
+  statuses are not importable. Land open AP as `new` and let it flow
+  through the normal pipeline.
 
 ## Preparing a customer's export
 

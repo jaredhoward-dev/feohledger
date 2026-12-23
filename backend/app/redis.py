@@ -135,6 +135,12 @@ async def track_session(
     meta_key = _session_meta_key(user_id)
     now = time.time()
 
+    # The record before the set: a reader takes the set first, so a session it
+    # finds there always has its record. The other way round, a sign-in in
+    # progress would look like a session that names no workspace, which
+    # `session_management` ends (docs/decisions.md §890).
+    if meta is not None:
+        await r.hset(meta_key, jti, meta)
     # ZADD — score = issue time so ZRANGE returns oldest-first.
     await r.zadd(key, {jti: now})
     # Extend the set's TTL to cover this session. Refreshed on every login,
@@ -142,7 +148,6 @@ async def track_session(
     # automatically — but never shortened (`_extend_ttl`).
     await _extend_ttl(r, key, ttl_seconds)
     if meta is not None:
-        await r.hset(meta_key, jti, meta)
         await _extend_ttl(r, meta_key, ttl_seconds)
 
     evicted: list[str] = []

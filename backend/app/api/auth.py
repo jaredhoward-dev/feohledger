@@ -95,7 +95,7 @@ from app.services.email_adapters import (
     get_email_adapter,
     is_supported_locale,
 )
-from app.services.email_text import name_on_one_line
+from app.services.email_text import name_for_email, name_on_one_line
 from app.services.memberships import (
     active_memberships,
     bind_membership,
@@ -522,11 +522,12 @@ async def _no_admin_notice(
 
 async def _send_email_otp(user: User, code: str) -> None:
     """Best-effort delivery — log + raise back if the adapter blows up."""
+    greeting = name_for_email(user.full_name, fallback="there")
     msg = EmailMessage(
         to=user.email,
         subject="Your sign-in code",
         body_text=(
-            f"Hi {user.full_name},\n\n"
+            f"Hi {greeting},\n\n"
             f"Your sign-in code is: {code}\n\n"
             f"It expires in {settings.mfa_email_otp_ttl_seconds // 60} minutes. "
             "If you didn't try to sign in, ignore this email and consider "
@@ -1254,6 +1255,7 @@ def _password_reset_url(
 def _password_reset_message(*, to: str, full_name: str, reset_url: str) -> EmailMessage:
     """The forgot-password email: the link is declared, so it renders as the
     button, and the preheader never carries it."""
+    full_name = name_for_email(full_name, fallback="there")
     return EmailMessage(
         to=to,
         subject="Reset your FeohLedger password",

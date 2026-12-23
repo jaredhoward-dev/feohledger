@@ -733,6 +733,7 @@ async def test_boot_allows_mock_provider_without_return_secret(monkeypatch):
     monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
     monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
+    monkeypatch.setattr(settings, "signup_verification_purge_enabled", False)
 
     async with lifespan(object()):
         pass
@@ -752,6 +753,7 @@ async def test_boot_allows_live_provider_with_return_secret(monkeypatch):
     monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
     monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
+    monkeypatch.setattr(settings, "signup_verification_purge_enabled", False)
 
     async with lifespan(object()):
         pass

@@ -11,13 +11,19 @@ It counts DISTINCT addresses, not attempts: one sorted-set member per
 retrying the same create, or a person pressing SSO sign-in again, spends
 nothing more and never reaches the limit on its own.
 
-It is reserved atomically BEFORE the lookup (:func:`reserve`): a MULTI that
-adds the address's member and counts, so a parallel burst cannot all pass a
-check before any spends, and a database commit in between (a step-up's) does
-not release it. A reservation the answer did not depend on (the address was
-free, or held in this workspace) is given back with
-:meth:`Reservation.release`; one that met an account elsewhere is kept, and
-is the spend.
+It is reserved atomically BEFORE the lookup (:func:`reserve`), so a parallel
+burst cannot all pass a check before any spends, and a database commit in
+between (a step-up's) does not give it back. What a request reserves is its
+OWN entry, beside any other request's for the same address: giving it back
+(:meth:`Reservation.release`, when the answer did not depend on an account
+elsewhere) removes that entry and nothing else, so no request can take back
+what another one spent. One that met an account elsewhere is kept
+(:meth:`Reservation.keep`), and is the spend (decisions §884).
+
+A request that ends without either (a crash) stays counted until the window
+passes. Entries still open count too, so a burst that reserves its last places
+at the same instant can be refused for a moment although some of them will be
+given back: the refusal is the same for every address.
 """
 
 from __future__ import annotations
@@ -39,70 +45,109 @@ LIMIT = 20
 WINDOW_SECONDS = 3600
 
 
+#: The entry of an address that has been spent. Any other suffix is one
+#: request's own, still open.
+_KEPT = "kept"
+
+
 def _key(org_id: uuid.UUID) -> str:
     return f"{AUTH_FAILURE_PREFIX}{SCOPE}:{auth_identity_key(str(org_id))}"
 
 
-def _member(org_id: uuid.UUID, email: str) -> str:
+def _address(org_id: uuid.UUID, email: str) -> str:
     return auth_identity_key(str(org_id), email)
+
+
+def _entry(address: str, suffix: str) -> str:
+    return f"{address}:{suffix}"
+
+
+def _parse(member: str | bytes) -> tuple[str, bool]:
+    """An entry's address, and whether it is a spend. An entry with no suffix
+    was written before entries had one, and was a spend or about to be."""
+    text = member.decode() if isinstance(member, bytes) else member
+    address, _, suffix = text.partition(":")
+    return address, suffix in ("", _KEPT)
 
 
 @dataclass
 class Reservation:
-    """One address's place in the budget, held from before the lookup."""
+    """One request's place in the budget, held from before the lookup."""
 
     org_id: uuid.UUID
-    member: str
-    fresh: bool
+    address: str
+    #: This request's own entry; empty when the limiter is off.
+    entry: str = ""
     kept: bool = False
 
-    def keep(self) -> None:
-        """The answer depended on an account elsewhere: this is the spend."""
+    async def keep(self) -> None:
+        """The answer depended on an account elsewhere: this is the spend.
+        Written at once, as the address's one spent entry."""
+        if self.kept:
+            return
+        # First, so a failed write below leaves this request's entry standing
+        # and `release` does not remove it.
         self.kept = True
+        if self.entry:
+            await _write_spend(self.org_id, self.address, replacing=self.entry)
 
     async def release(self) -> None:
-        """Give the place back unless kept. Only a reservation this request
-        made is released: a repeat of an address already counted keeps its
-        earlier spend."""
-        if self.kept or not self.fresh or not settings.rate_limit_enabled:
+        """Give this request's place back unless kept. Only its own entry goes:
+        another request's, and a spend, stay."""
+        if self.kept or not self.entry:
             return
         r = await rate_limit.get_redis()
-        await r.zrem(_key(self.org_id), self.member)
+        await r.zrem(_key(self.org_id), self.entry)
 
 
 async def reserve(org_id: uuid.UUID, email: str, *, limit: int | None = None) -> Reservation:
     """Reserve ``email``'s place in ``org_id``'s budget, or raise
     ``RateLimitExceeded`` when it would be one distinct address too many. An
-    address already counted in the window is never refused."""
-    member = _member(org_id, email)
+    address already spent in the window is never refused; one another request
+    has only reserved is no such pass, or two requests for the same address
+    would carry each other over the limit."""
+    address = _address(org_id, email)
     if not settings.rate_limit_enabled:
-        return Reservation(org_id, member, fresh=False)
+        return Reservation(org_id, address)
     key = _key(org_id)
+    entry = _entry(address, uuid.uuid4().hex)
     now = time.time()
     r = await rate_limit.get_redis()
+    # One MULTI: each request reads the set as it was right after its own entry
+    # joined it, so of two at the last place exactly one sees it taken.
     async with r.pipeline(transaction=True) as pipe:
         pipe.zremrangebyscore(key, 0, now - WINDOW_SECONDS)
-        pipe.zadd(key, {member: now})
-        pipe.zcard(key)
+        pipe.zadd(key, {entry: now})
+        pipe.zrange(key, 0, -1, withscores=True)
         pipe.expire(key, WINDOW_SECONDS)
-        _, added, count, _ = await pipe.execute()
-    fresh = bool(added)
-    if fresh and count > (limit or LIMIT):
-        await r.zrem(key, member)
-        oldest = await r.zrange(key, 0, 0, withscores=True)
-        retry_after = int(oldest[0][1] + WINDOW_SECONDS - now) + 1 if oldest else WINDOW_SECONDS
+        _, _, entries, _ = await pipe.execute()
+    counted: set[str] = set()
+    spent: set[str] = set()
+    for member, _score in entries:
+        held, is_spend = _parse(member)
+        counted.add(held)
+        if is_spend:
+            spent.add(held)
+    if len(counted) > (limit or LIMIT) and address not in spent:
+        await r.zrem(key, entry)
+        retry_after = int(float(entries[0][1]) + WINDOW_SECONDS - now) + 1
         raise RateLimitExceeded(max(retry_after, 1))
-    return Reservation(org_id, member, fresh=fresh)
+    return Reservation(org_id, address, entry)
 
 
 async def spend(org_id: uuid.UUID, email: str) -> None:
     """Count ``email`` without a reservation (a race the database refused
     after the lookup). Idempotent per address."""
-    if not settings.rate_limit_enabled:
-        return
+    if settings.rate_limit_enabled:
+        await _write_spend(org_id, _address(org_id, email))
+
+
+async def _write_spend(org_id: uuid.UUID, address: str, *, replacing: str = "") -> None:
     key = _key(org_id)
     r = await rate_limit.get_redis()
     async with r.pipeline(transaction=True) as pipe:
-        pipe.zadd(key, {_member(org_id, email): time.time()})
+        pipe.zadd(key, {_entry(address, _KEPT): time.time()})
+        if replacing:
+            pipe.zrem(key, replacing)
         pipe.expire(key, WINDOW_SECONDS)
         await pipe.execute()

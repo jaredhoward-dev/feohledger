@@ -231,6 +231,8 @@ export const messages = {
 	'profile.notifications.event.partnerLinked':
 		"Ein Partner verwaltet jetzt diesen Arbeitsbereich",
 	'profile.notifications.event.erasureDeferred': 'Die Löschung einer Person wartet auf offene Datensätze',
+	'profile.notifications.event.erasureExtensionUndelivered':
+		'Eine E-Mail zur Fristverlängerung hat eine Person nicht erreicht',
 	'profile.notifications.inAppFor': 'In-App-Benachrichtigungen für „{event}“',
 	'profile.notifications.emailFor': 'E-Mail-Benachrichtigungen für „{event}“',
 

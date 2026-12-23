@@ -15,7 +15,8 @@ of our rails holds it or the ERP may hold its bill. Pinned here:
 * re-approval re-runs the chain and the CFO gate;
 * `POST /bulk/status` does not offer a back door;
 * a recall is refused when an approver its steps name is gone and nobody else
-  could approve the invoice again (decisions §873).
+  could approve the invoice again (decisions §873);
+* so is one whose steps no approval can be decided on (decisions §885).
 
 Requires the dev Postgres (`pnpm db:up`).
 """
@@ -649,6 +650,7 @@ _PARITY_SCENARIOS = {
     "approver_gone": {
         "approval_config": {**_SEGREGATED, "approver_strategy": "specific", "approver_ids": [_GONE]}
     },
+    "steps_unreadable": {"approval_config": {"approver_strategy": "Chain"}},
 }
 
 
@@ -698,6 +700,7 @@ async def test_the_recall_verdict_matches_what_the_door_answers(realdb, role):
             "invoice_recall_mirror_progressed",
             "invoice_recall_is_mirror",
             "invoice_recall_no_approver",
+            "workflow_approval_invalid",
         }, seen
 
 
@@ -1382,3 +1385,58 @@ async def test_a_recall_waits_for_a_membership_that_is_ending(realdb):
         assert resp.json()["detail"]["params"] == {"reason": "departed"}
     finally:
         await _drop(realdb, uid)
+
+
+# ── Steps no approval can be decided on (decisions §885) ────────────────────
+
+
+@pytest.mark.parametrize(
+    "config, field, level",
+    [
+        ({"approver_strategy": None}, "approver_strategy", None),
+        ({"approver_strategy": "manual", "max_invoice_amount": "abc"}, "max_invoice_amount", None),
+        ({"approver_strategy": "specific", "approver_ids": None}, "approver_ids", None),
+        ({"approver_strategy": "chain", "approval_chain": "abc"}, "approval_chain", None),
+        (_chain(_level(), _level(mode="ALL")), "parallel_mode", 2),
+        (_chain(_level(), {"approver_ids": 0}), "approver_ids", 2),
+        (_chain(_level(required="2")), "required_approvals", 1),
+        # Numbered as configured: the first level does not apply.
+        (_chain(_level(min_amount=99_000), _level(required=None)), "required_approvals", 2),
+    ],
+)
+async def test_an_approval_nobody_could_give_again_is_not_recalled(realdb, config, field, level):
+    invoice_id = await _invoice(realdb, approval_config=config)
+    verdict = (await _verdict(realdb, "ap_manager", invoice_id))["recall_approval"]
+    resp = await _recall(realdb, "ap_manager", invoice_id)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == verdict
+    assert verdict["code"] == "workflow_approval_invalid"
+    assert verdict["params"] == {"step": 2, "level": level, "field": field, "way_out": "reenter"}
+    row = await _row(realdb, invoice_id)
+    assert row.status == InvoiceStatus.approved
+    assert not row.segregation_actor_ids
+    assert await _audit(realdb, invoice_id, RECALL) == []
+    # The way out it names is open.
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        assert (await c.delete(f"/api/invoices/{invoice_id}")).status_code == 204
+
+
+async def test_a_value_the_next_approval_never_reads_does_not_stop_a_recall(realdb):
+    for config in (
+        _chain(_level(), _level(mode="ALL", min_amount=99_000)),
+        _chain(_level(mode="all", required=None)),
+        {"approver_strategy": "manual", "approval_chain": "abc"},
+    ):
+        invoice_id = await _invoice(realdb, approval_config=config)
+        assert (await _recall(realdb, "ap_manager", invoice_id)).status_code == 200
+        assert (await _approve(realdb, "admin", invoice_id)).status_code == 200
+
+
+async def test_a_chain_that_only_went_wrong_after_it_started_can_be_recalled(realdb):
+    """The recall clears it, and the next approval starts from the steps."""
+    chain = {"levels": [_level(mode="ALL")], "current_level": 0}
+    invoice_id = await _invoice(
+        realdb, approval_config=_chain(_level()), state_data={"approval_levels": chain}
+    )
+    assert (await _recall(realdb, "ap_manager", invoice_id)).status_code == 200
+    assert (await _approve(realdb, "admin", invoice_id)).status_code == 200

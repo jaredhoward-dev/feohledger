@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -59,6 +60,11 @@ from app.schemas.recurring_invoice import (
 from app.services import recurring_invoices as svc
 from app.services.audit_dispatch import dispatch_audit
 from app.services.gl_chart import gl_code_off_chart, refuse_gl_codes_outside_chart
+from app.services.invoice_warnings import (
+    AnomalyAnswer,
+    AnomalyAnswerOutdated,
+    llm_anomaly_enabled,
+)
 from app.services.segregation_holds import KIND_RECURRING_TEMPLATES
 from app.tenant import (
     apply_entity_scope,
@@ -645,34 +651,102 @@ async def _generate_or_refuse(
     period_key: str,
     user: User,
     org: Organization,
+    anomaly_answer: AnomalyAnswer | None,
 ) -> Invoice | None:
     """``svc.generate_one`` for a person, answering a raised generation with a
-    coded 503 instead of a bare 500, after recording it on the template."""
+    coded 503 instead of a bare 500, after recording it on the template.
+    ``AnomalyAnswerOutdated`` passes through: :func:`_generating` asks again."""
     template_id = template.id
     try:
         return await svc.generate_one(
-            db, template, run_on=run_on, actor_id=user.id, org_settings=org.settings
-        )
-    except Exception as exc:  # noqa: BLE001 — answered and recorded, never swallowed
-        error_class = exc.__class__.__name__
-        await db.rollback()
-        await svc.record_manual_generation_failure(
             db,
-            template_id,
+            template,
+            run_on=run_on,
+            actor_id=user.id,
+            org_settings=org.settings,
+            anomaly_answer=anomaly_answer,
+        )
+    except AnomalyAnswerOutdated as exc:
+        raise AnomalyAnswerOutdated(period_key) from exc
+    except Exception as exc:  # noqa: BLE001 — answered and recorded, never swallowed
+        raise await _generation_refused(
+            db, template_id, period_key=period_key, user=user, exc=exc
+        ) from exc
+
+
+async def _generation_refused(
+    db: AsyncSession, template_id: uuid.UUID, *, period_key: str, user: User, exc: Exception
+) -> HTTPException:
+    """Roll the attempt back, record it on the template, build the coded 503."""
+    error_class = exc.__class__.__name__
+    await db.rollback()
+    await svc.record_manual_generation_failure(
+        db,
+        template_id,
+        period_key=period_key,
+        error_class=error_class,
+        actor_id=user.id,
+    )
+    return HTTPException(
+        status_code=503,
+        detail=coded_refusal(
+            RECURRING_GENERATION_FAILED,
+            f"The invoice for {period_key} could not be generated ({error_class}). "
+            "Nothing was created; the failure is recorded on the template.",
             period_key=period_key,
             error_class=error_class,
-            actor_id=user.id,
-        )
-        raise HTTPException(
-            status_code=503,
-            detail=coded_refusal(
-                RECURRING_GENERATION_FAILED,
-                f"The invoice for {period_key} could not be generated ({error_class}). "
-                "Nothing was created; the failure is recorded on the template.",
-                period_key=period_key,
-                error_class=error_class,
-            ),
-        ) from exc
+        ),
+    )
+
+
+async def _generating[T](
+    db: AsyncSession,
+    template_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    *,
+    user: User,
+    org: Organization,
+    run_on_of: Callable[[RecurringInvoiceTemplate], date | None],
+    act: Callable[[AnomalyAnswer | None], Awaitable[T]],
+) -> T:
+    """Run ``act``, which locks the template and generates, with the LLM anomaly
+    rule already asked (decisions §886): the model is never called under the
+    template's row lock.
+
+    ``run_on_of`` says from an unlocked read which period ``act`` would raise,
+    or None when it will refuse; ``act`` decides again under the lock. A
+    template that changed while the model answered is asked about again,
+    ``svc.ANOMALY_ASK_ATTEMPTS`` times in all, then refused as any failed
+    generation is. With the rule off, ``act`` runs at once.
+    """
+    if not llm_anomaly_enabled(org.settings):
+        return await act(None)
+    attempt = 1
+    while True:
+        template = await _get_scoped(db, template_id, entity_id)
+        run_on = run_on_of(template)
+        answer = None
+        if run_on is not None:
+            period_key = svc.period_key_for(template.cadence, run_on)
+            try:
+                answer = await svc.ask_anomaly_ahead(
+                    db, template, run_on=run_on, org_settings=org.settings
+                )
+            except Exception as exc:  # noqa: BLE001 — answered and recorded, as inline
+                raise await _generation_refused(
+                    db, template_id, period_key=period_key, user=user, exc=exc
+                ) from exc
+        # Expires the unlocked copy, so `act` reads the row it locks.
+        await db.rollback()
+        try:
+            return await act(answer)
+        except AnomalyAnswerOutdated as exc:
+            await db.rollback()
+            if attempt >= svc.ANOMALY_ASK_ATTEMPTS:
+                raise await _generation_refused(
+                    db, template_id, period_key=exc.args[0], user=user, exc=exc
+                ) from exc
+            attempt += 1
 
 
 @router.post("/{template_id}/pause", response_model=RecurringTemplateResponse)
@@ -703,14 +777,56 @@ async def resume_template(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
     org: Organization = Depends(get_tenant),
 ):
+    backfill = body is not None and body.backfill_failed_period
+
+    async def resume(anomaly_answer: AnomalyAnswer | None) -> RecurringTemplateResponse:
+        return await _resume_locked(
+            db,
+            template_id,
+            entity_id,
+            backfill=backfill,
+            user=user,
+            org_id=org_id,
+            org=org,
+            anomaly_answer=anomaly_answer,
+        )
+
+    if not backfill:
+        return await resume(None)
+    return await _generating(
+        db, template_id, entity_id, user=user, org=org, run_on_of=_backfill_run_on, act=resume
+    )
+
+
+def _backfill_run_on(template: RecurringInvoiceTemplate) -> date | None:
+    """The run date a back-filling ``resume`` would raise, if it would."""
+    failed = svc.failed_period_run_on(template) if template.status == STATUS_PAUSED else None
+    if failed is None or svc.past_end_date(template, failed[1]):
+        return None
+    return failed[1]
+
+
+async def _resume_locked(
+    db: AsyncSession,
+    template_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    *,
+    backfill: bool,
+    user: User,
+    org_id: uuid.UUID,
+    org: Organization,
+    anomaly_answer: AnomalyAnswer | None,
+) -> RecurringTemplateResponse:
     # Locked first, in the sweep's order (template row, then any invoice
     # INSERT), since a back-filling resume generates.
     template = await _get_scoped(db, template_id, entity_id, for_update=True)
     if template.status != STATUS_PAUSED:
         raise HTTPException(status_code=409, detail="Only a paused template can be resumed")
     backfilled: str | None = None
-    if body is not None and body.backfill_failed_period:
-        backfilled = await _backfill_failed_period(db, template, user=user, org=org)
+    if backfill:
+        backfilled = await _backfill_failed_period(
+            db, template, user=user, org=org, anomaly_answer=anomaly_answer
+        )
     template.status = STATUS_ACTIVE
     # Re-anchor from today so resuming never back-fires every historic period
     # the template slept through.
@@ -736,7 +852,12 @@ async def resume_template(
 
 
 async def _backfill_failed_period(
-    db: AsyncSession, template: RecurringInvoiceTemplate, *, user: User, org: Organization
+    db: AsyncSession,
+    template: RecurringInvoiceTemplate,
+    *,
+    user: User,
+    org: Organization,
+    anomaly_answer: AnomalyAnswer | None,
 ) -> str:
     """Raise the period a ``generation_failed`` streak was stuck on, before
     ``resume`` re-anchors the cursor from today (which would skip it for good).
@@ -773,7 +894,13 @@ async def _backfill_failed_period(
     ).scalar_one_or_none()
     if existing is None:
         await _generate_or_refuse(
-            db, template, run_on=run_on, period_key=period_key, user=user, org=org
+            db,
+            template,
+            run_on=run_on,
+            period_key=period_key,
+            user=user,
+            org=org,
+            anomaly_answer=anomaly_answer,
         )
     return period_key
 
@@ -810,6 +937,38 @@ async def generate_now(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
     org: Organization = Depends(get_tenant),
 ):
+    async def generate(anomaly_answer: AnomalyAnswer | None) -> Response:
+        return await _generate_now_locked(
+            db, template_id, entity_id, user=user, org=org, anomaly_answer=anomaly_answer
+        )
+
+    return await _generating(
+        db, template_id, entity_id, user=user, org=org, run_on_of=_current_run_on, act=generate
+    )
+
+
+def _current_run_on(template: RecurringInvoiceTemplate) -> date | None:
+    """The run date ``generate-now`` would raise today, if it would."""
+    if template.status == STATUS_ENDED:
+        return None
+    run_on = svc.current_due_run_on(
+        template.cadence,
+        template.day_of_period,
+        today=utc_today(),
+        start_date=template.start_date,
+    )
+    return None if svc.past_end_date(template, run_on) else run_on
+
+
+async def _generate_now_locked(
+    db: AsyncSession,
+    template_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    *,
+    user: User,
+    org: Organization,
+    anomaly_answer: AnomalyAnswer | None,
+) -> Response:
     # Locked, and before anything else, in the sweep's order: template row, then
     # the invoice INSERT. Read unlocked, a generate-now racing the sweep waited on
     # the sweep's uncommitted unique-index entry while the sweep could wait on its
@@ -874,7 +1033,13 @@ async def generate_now(
         )
 
     invoice = await _generate_or_refuse(
-        db, template, run_on=run_on, period_key=period_key, user=user, org=org
+        db,
+        template,
+        run_on=run_on,
+        period_key=period_key,
+        user=user,
+        org=org,
+        anomaly_answer=anomaly_answer,
     )
     if invoice is None:
         raise HTTPException(status_code=422, detail="Template could not generate an invoice")

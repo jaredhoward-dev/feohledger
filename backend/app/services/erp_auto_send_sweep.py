@@ -141,6 +141,7 @@ from app.models.workflow import AuditLog, WorkflowInstance
 from app.services import erp, erp_send
 from app.services.erp_dispatch import dispatch_erp
 from app.services.sweep_health import SWEEP_ERP_AUTO_SEND, run_sweep_loop
+from app.services.workflow_step_types import spellings_of
 
 logger = logging.getLogger(__name__)
 
@@ -151,8 +152,14 @@ AUTO_SEND_ANSWERS = ("invoice.erp_submitted", erp_send.AUTO_SEND_REFUSED_ACTION)
 
 #: Snapshot pre-filters (JSONB containment). Exact for every workflow with one
 #: ``erp_export`` step, which is every workflow the builder can save.
-_FLAG_ON = {"steps": [{"type": "erp_export", "config": {"auto_send_on_approval": True}}]}
-_STEP_DISABLED = {"steps": [{"type": "erp_export", "enabled": False}]}
+#: One per name the step can be stored under.
+_FLAG_ON = [
+    {"steps": [{"type": name, "config": {"auto_send_on_approval": True}}]}
+    for name in spellings_of("erp_export")
+]
+_STEP_DISABLED = [
+    {"steps": [{"type": name, "enabled": False}]} for name in spellings_of("erp_export")
+]
 
 
 @dataclass
@@ -259,8 +266,8 @@ def _candidates_query(
         Invoice.status == InvoiceStatus.approved,
         exists().where(
             WorkflowInstance.invoice_id == Invoice.id,
-            snapshot.contains(_FLAG_ON),
-            not_(snapshot.contains(_STEP_DISABLED)),
+            or_(*(snapshot.contains(marker) for marker in _FLAG_ON)),
+            not_(or_(*(snapshot.contains(marker) for marker in _STEP_DISABLED))),
         ),
     )
     if invoice_id is not None:

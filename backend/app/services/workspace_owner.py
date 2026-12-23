@@ -296,12 +296,13 @@ async def owned_workspace_ids(db: AsyncSession, user_id: uuid.UUID) -> list[uuid
     )
 
 
-async def _new_homes(
+async def new_homes(
     db: AsyncSession, org_id: uuid.UUID, user_ids: Collection[uuid.UUID]
-) -> set[uuid.UUID]:
-    """The workspaces those of ``user_ids`` whose home is ``org_id`` are
-    re-homed to if their membership here is deleted: the re-homing's foreign
-    key locks those rows, so they are held with the rest (decisions §872)."""
+) -> dict[uuid.UUID, uuid.UUID]:
+    """The workspace each of ``user_ids`` whose home is ``org_id`` is re-homed
+    to if their membership here is deleted, by account: the re-homing's foreign
+    key locks those rows, so they are held with the rest (decisions §872). An
+    account that keeps its home, or has nowhere else, is not in it."""
     from app.services.memberships import home_after_leaving
 
     leaving = await db.execute(
@@ -310,8 +311,8 @@ async def _new_homes(
         .where(User.id.in_(user_ids), Membership.organization_id == org_id)
         .order_by(User.id)
     )
-    homes = [await home_after_leaving(db, user, row) for user, row in leaving.all()]
-    return {home for home in homes if home is not None}
+    homes = {user.id: await home_after_leaving(db, user, row) for user, row in leaving.all()}
+    return {user_id: home for user_id, home in homes.items() if home is not None}
 
 
 async def guard_owner(
@@ -347,7 +348,8 @@ async def guard_owner(
         return
     if ends_membership and not workspaces_held:
         ids = [target_user_id]
-        await hold_workspaces(db, org_id, leaving=ids, also=await _new_homes(db, org_id, ids))
+        homes = await new_homes(db, org_id, ids)
+        await hold_workspaces(db, org_id, leaving=ids, also=homes.values())
     else:
         await _lock_ownership(db, org_id)
     self_target = actor_user_id == target_user_id
@@ -380,16 +382,18 @@ async def guard_owner_not_in(
     user_ids: Iterable[uuid.UUID],
     *,
     ends_membership: bool = True,
+    exclusive: bool = False,
 ) -> None:
     """Refuse a write that removes every one of ``user_ids`` when the owner is
     among them (a batch, an IdP group change): the whole write is refused.
     ``ends_membership`` as in :func:`guard_owner`; a group change only takes a
-    role."""
+    role. ``exclusive`` as in ``workspace_locks.hold_workspaces``."""
     ids = set(user_ids)
     if not ids:
         return
     if ends_membership:
-        await hold_workspaces(db, org_id, leaving=ids, also=await _new_homes(db, org_id, ids))
+        homes = await new_homes(db, org_id, ids)
+        await hold_workspaces(db, org_id, leaving=ids, also=homes.values(), exclusive=exclusive)
     else:
         await _lock_ownership(db, org_id)
     owner = await owner_user_id(db, org_id)

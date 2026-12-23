@@ -15,7 +15,8 @@ caller's queue when, all of:
   chain level) — the same people the review notification tells;
 * the approve door would accept them on it now (``review.review_refusals``,
   the verdict the invoice modal reads), so segregation of duties, the CFO gate
-  and the chain's level-reuse rule hide what the caller could not sign.
+  and the chain's own rules (one level per person, no seat a later level needs)
+  hide what the caller could not sign.
 
 Resolved as one id set that the list, its ``/counts`` chips and the ``/ids``
 "select all" all narrow by, so the three describe one set; the list reuses the
@@ -64,7 +65,7 @@ async def awaiting_decision(
     from app.api.deps import holds_any_permission
     from app.api.permissions import PERM_INVOICE_APPROVE
     from app.models.workflow import WorkflowInstance
-    from app.services.approval_chain import ApproverLookup, chain_levels_for
+    from app.services.approval_chain import ApproverLookup, _stored_ids, chain_levels_for
     from app.services.review import approval_configs_by_invoice, review_refusals_by_invoice
     from app.services.review_notifications import awaiting_seats
     from app.tenant import apply_entity_scope
@@ -112,12 +113,10 @@ async def awaiting_decision(
     for inv in invoices:
         config = configs[inv.id]
         if config.get("approver_strategy") == "specific":
-            named.update(str(x) for x in config.get("approver_ids") or [])
-            if config.get("approver_id"):
-                named.add(str(config["approver_id"]))
+            named.update(awaiting_seats(None, inv, config, org_settings) or [])
         levels, _ = chain_levels_for(instances.get(inv.id), inv, config, org_settings=org_settings)
         for level in levels:
-            named.update(str(x) for x in level.get("approver_ids") or [])
+            named.update(_stored_ids(level.get("approver_ids")))
     approvers = ApproverLookup()
     # Delegates in the workspace the actor acts in: the one these invoices are in.
     workspace_id = actor.workspace_id

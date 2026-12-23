@@ -50,7 +50,13 @@ from app.api.admin import (
     _step_up_gated_roles,
 )
 from app.api.auth import require_sensitive_step_up
-from app.api.deps import ALL_ROLES, ROLE_ADMIN, require_roles
+from app.api.deps import (
+    ALL_ROLES,
+    ROLE_ADMIN,
+    holds_any_role,
+    require_roles,
+    require_still_in_force,
+)
 from app.api.organization import _resolve_brand
 from app.api.refusals import EMAIL_CHECK_THROTTLED_DETAIL, coded_refusal
 from app.api.set_password_links import (
@@ -80,7 +86,6 @@ from app.services.memberships import (
     list_members,
     load_member,
     membership_count_any_state,
-    membership_in,
 )
 from app.services.partner_capability import child_limit_reached, effective_child_limit
 from app.services.partner_link_notices import (
@@ -90,6 +95,12 @@ from app.services.partner_link_notices import (
 from app.services.partner_link_token import verify_link_code
 from app.services.rate_limit import RateLimitExceeded, check_rate_limit
 from app.services.tenant_provisioning import AccountUnavailable, provision_tenant
+from app.services.workspace_locks import (
+    AddressKeepsChanging,
+    hold_client_and_partner,
+    hold_invitation_rows,
+    hold_people,
+)
 from app.services.workspace_names import require_workspace_name
 from app.services.workspace_owner import split_owner_memberships
 from app.tenant import get_tenant, lock_organization
@@ -212,6 +223,34 @@ async def require_partner_capability(
     return org
 
 
+async def _require_partner_admin_still(db: AsyncSession, user: User, partner_id: uuid.UUID) -> None:
+    """The caller is still an admin of a workspace that is still a partner,
+    asked again once the accounts and the workspace are locked (§884)."""
+    await require_still_in_force(db, user, lambda u: holds_any_role(u, {ROLE_ADMIN}))
+    is_partner = await db.execute(
+        select(Organization.is_partner).where(Organization.id == partner_id)
+    )
+    if not is_partner.scalar_one_or_none():
+        raise _partner_required()
+
+
+def _address_taken_meanwhile() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="That address was just added somewhere else. Try again.",
+    )
+
+
+def _partner_required() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=coded_refusal(
+            PARTNER_CAPABILITY_REQUIRED,
+            "This workspace is not set up as a partner.",
+        ),
+    )
+
+
 def _require_partner(org: Organization) -> None:
     """The coded 403 unless ``org`` holds the capability. Attach and provision
     call it again on the row re-read under its lock: the dependency's read is
@@ -220,13 +259,7 @@ def _require_partner(org: Organization) -> None:
     is one the revoke either waited for and counted, or never saw because it
     committed first and this re-read sees ``is_partner`` false (decisions §578)."""
     if not org.is_partner:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=coded_refusal(
-                PARTNER_CAPABILITY_REQUIRED,
-                "This workspace is not set up as a partner.",
-            ),
-        )
+        raise _partner_required()
 
 
 def _require_child_slot(org: Organization) -> None:
@@ -631,13 +664,24 @@ async def _vet_owner_address(
     owner_account = await membership_invitations.account_for_email(db, owner_email)
     if owner_account is None:
         await reservation.release()
-    elif owner_account.id == caller.id:
+    else:
+        await reservation.keep()  # the spend, whatever the checks below answer
+        await _refuse_own_people(db, partner.id, caller.id, owner_account)
+    return owner_account
+
+
+async def _refuse_own_people(
+    db: AsyncSession, partner_id: uuid.UUID, caller_id: uuid.UUID, owner_account: User
+) -> None:
+    """422 when the account named as a client's owner is the caller's or a
+    member's of the partner's own workspace."""
+    if owner_account.id == caller_id:
         # The same account by another spelling of the address.
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=coded_refusal(PARTNER_OWNER_EMAIL_IS_CALLER, PARTNER_OWNER_EMAIL_IS_CALLER_MSG),
         )
-    elif await _member_of(db, owner_account.id, partner.id):
+    if await _member_of(db, owner_account.id, partner_id):
         # A member of the partner's own workspace (any membership row,
         # deactivated included). Tells the caller nothing their own roster
         # does not, and the reservation is spent like any existing account's.
@@ -645,8 +689,6 @@ async def _vet_owner_address(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=coded_refusal(PARTNER_OWNER_EMAIL_IS_STAFF, PARTNER_OWNER_EMAIL_IS_STAFF_MSG),
         )
-    # Otherwise the reservation stands: it is the spend.
-    return owner_account
 
 
 async def _provision_step_up(
@@ -756,8 +798,22 @@ async def provision_child(
     # same lock) cannot commit between this check and the parent link below
     # (decisions §578). Held across provisioning: the new tenant is born
     # parented, or not at all.
+    #
+    # The accounts the handover's rows name come first (§884). Provisioning
+    # locks the caller's again on its own session, so a removal of the caller
+    # that waited for this partner's row while holding theirs would be a wait
+    # across two sessions, which Postgres cannot see.
+    if owner_account is not None:
+        named = await hold_people(db, user.id, owner_account.id)
+        if owner_account.id not in named:  # deleted since it was looked up
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="That address changed just now. Try again.",
+            )
     org = await lock_organization(db, org)
-    _require_partner(org)
+    await _require_partner_admin_still(db, user, org.id)
+    if owner_account is not None:
+        await _refuse_own_people(db, org.id, user.id, owner_account)
     # The cap again, on the locked row: two provisions at the last slot
     # serialize here, and the second sees the first's increment.
     _require_child_slot(org)
@@ -1048,6 +1104,37 @@ PARTNER_OWNER_ALREADY_JOINED = "partner_owner_already_joined"
 PARTNER_OWNER_ALREADY_JOINED_MSG = "This workspace's owner has already joined."
 
 
+def _owner_already_joined() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=coded_refusal(PARTNER_OWNER_ALREADY_JOINED, PARTNER_OWNER_ALREADY_JOINED_MSG),
+    )
+
+
+async def _hold_child_for_owner(
+    db: AsyncSession, *, user: User, partner_id: uuid.UUID, child: Organization, email: str
+) -> User | None:
+    """The caller's account and whichever one uses ``email``, then ``child``'s
+    row ``FOR UPDATE``, re-read in place (every ownership write holds it), with
+    the partner's in id order. The address's account as it now is, or None."""
+    child_id = child.id
+
+    async def hold_rows() -> None:
+        await hold_client_and_partner(db, client_id=child_id, partner_id=partner_id, exclusive=True)
+        await lock_organization(db, child)
+
+    try:
+        account, _locks = await hold_invitation_rows(
+            db,
+            sender_id=user.id,
+            email=email,
+            hold_workspace=hold_rows,
+        )
+    except AddressKeepsChanging:
+        raise _address_taken_meanwhile() from None
+    return account
+
+
 class OwnerInvitationResent(BaseModel):
     child_id: uuid.UUID
     #: When the new link stops working.
@@ -1095,7 +1182,19 @@ async def resend_child_owner_invitation(
 
     if child.owner_handover_email:
         email = child.owner_handover_email
-        account = await membership_invitations.account_for_email(db, email)
+        # The accounts a fresh invitation names, then the workspace, then the
+        # invitation: the order an acceptance takes them in (§884).
+        account = await _hold_child_for_owner(
+            db, user=user, partner_id=org.id, child=child, email=email
+        )
+        await _require_partner_admin_still(db, user, partner_id)
+        if child.parent_org_id != partner_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Child tenant not found"
+            )
+        if child.owner_handover_email != email:
+            # Accepted, or ended by the workspace, while this waited.
+            raise _owner_already_joined()
         if account is None:
             # No account uses the address any more (renamed or erased): an
             # invitation could never be accepted. The workspace's own admins,
@@ -1166,12 +1265,7 @@ async def resend_child_owner_invitation(
                 )
             ).first()
         if owner is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=coded_refusal(
-                    PARTNER_OWNER_ALREADY_JOINED, PARTNER_OWNER_ALREADY_JOINED_MSG
-                ),
-            )
+            raise _owner_already_joined()
         membership, account = owner
         email = account.email
         # A set-password link, and the end of every earlier one, is only for
@@ -1342,7 +1436,7 @@ async def name_child_owner(
     owner_email = normalize_email(body.owner_email)
     owner_account = await _vet_owner_address(db, partner=org, caller=user, owner_email=owner_email)
     require_link_base(child.slug, child.settings)
-    # Before the row lock: a passkey proof commits this session (§678).
+    # Before any lock: a passkey proof commits this session (§678).
     proof = await require_sensitive_step_up(
         user,
         body.step_up,
@@ -1351,9 +1445,20 @@ async def name_child_owner(
         host=host,
     )
     partner_id, partner_name = org.id, org.name
+    # The accounts the invitation names, by id, then the workspace (§884).
     # Every ownership write holds the workspace row; re-checked under it, so
-    # two partner admins naming at once, or a claim, cannot both land.
-    child = await lock_organization(db, child)
+    # two partner admins naming at once, or a claim, cannot both land. The
+    # caller and the named account are judged again too: either may have
+    # changed since.
+    had_account = owner_account is not None
+    owner_account = await _hold_child_for_owner(
+        db, user=user, partner_id=partner_id, child=child, email=owner_email
+    )
+    await _require_partner_admin_still(db, user, partner_id)
+    if owner_account is not None:
+        if not had_account:
+            await email_budget.spend(partner_id, owner_email)
+        await _refuse_own_people(db, partner_id, user.id, owner_account)
     if child.parent_org_id != partner_id or not workspace_owner.owner_nameable_by_partner(child):
         raise _owner_not_nameable()
     owner_name = body.owner_name or f"{child.name} Admin"
@@ -1405,10 +1510,7 @@ async def name_child_owner(
         except IntegrityError:
             # The address was taken by a concurrent add: refused, nothing kept.
             await db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="That address was just added somewhere else. Try again.",
-            ) from None
+            raise _address_taken_meanwhile() from None
         db.add(UserRole(membership_id=membership.id, role_id=admin_role.id))
         # The partner's choice, as on provisioning: not the client's own
         # until confirmed.
@@ -1782,6 +1884,53 @@ class InviteChildMemberResponse(BaseModel):
     expires_at: datetime
 
 
+async def _member_to_invite(
+    db: AsyncSession, partner_id: uuid.UUID, child_id: uuid.UUID, user_id: uuid.UUID
+) -> User:
+    """The partner's own active member ``user_id``, who may be invited into
+    the child: 404 or a coded 409 otherwise. Read afresh on every call, never
+    from what the session loaded earlier."""
+    from app.models.membership import Membership
+
+    member = await load_member(db, user_id, partner_id)
+    if member is not None:
+        await db.refresh(member, attribute_names=["is_active", "email", "full_name"])
+    if member is None or not member.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    in_child = (
+        await db.execute(
+            select(Membership.is_active).where(
+                Membership.user_id == user_id, Membership.organization_id == child_id
+            )
+        )
+    ).scalar_one_or_none()
+    if in_child:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                PARTNER_MEMBER_ALREADY_IN_CHILD,
+                "This person is already a member of that workspace. Their roles there are "
+                "changed by that workspace's admin.",
+            ),
+        )
+    # Someone that workspace removed itself (its admin, SCIM or IdP) is its
+    # call to bring back, not the partner's (fraudster review L6). Someone
+    # whose access ended with a detach or their removal by the partner can be
+    # invited again, and acceptance brings them back (admin review B3).
+    if await partner_staff.ended_by_workspace(db, child_id=child_id, user_id=user_id) or (
+        in_child is not None
+        and not await partner_staff.ended_by_partner(db, child_id=child_id, user_id=user_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                PARTNER_MEMBER_REMOVED_BY_WORKSPACE,
+                "That workspace removed this person itself, so only its admin can add them back.",
+            ),
+        )
+    return member
+
+
 @router.post(
     "/children/{child_id}/members",
     response_model=InviteChildMemberResponse,
@@ -1814,34 +1963,7 @@ async def invite_child_member(
     would (decisions §678). Audited on both trails, PII-free.
     """
     child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
-    member = await load_member(db, body.user_id, org.id)
-    if member is None or not member.is_active:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    existing = await membership_in(db, member.id, child.id, active_only=False, load_roles=False)
-    if existing is not None and existing.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=coded_refusal(
-                PARTNER_MEMBER_ALREADY_IN_CHILD,
-                "This person is already a member of that workspace. Their roles there are "
-                "changed by that workspace's admin.",
-            ),
-        )
-    # Someone that workspace removed itself (its admin, SCIM or IdP) is its
-    # call to bring back, not the partner's (fraudster review L6). Someone
-    # whose access ended with a detach or their removal by the partner can be
-    # invited again, and acceptance brings them back (admin review B3).
-    if await partner_staff.ended_by_workspace(db, child_id=child.id, user_id=member.id) or (
-        existing is not None
-        and not await partner_staff.ended_by_partner(db, child_id=child.id, user_id=member.id)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=coded_refusal(
-                PARTNER_MEMBER_REMOVED_BY_WORKSPACE,
-                "That workspace removed this person itself, so only its admin can add them back.",
-            ),
-        )
+    member = await _member_to_invite(db, org.id, child.id, body.user_id)
 
     names = sorted(set(body.role_names))
     unknown = [n for n in names if n not in ALL_ROLES]
@@ -1876,6 +1998,23 @@ async def invite_child_member(
         user, body.step_up, _step_up_gated_roles(roles), db=db, host=host
     )
     require_link_base(child.slug, child.settings)
+
+    # The accounts the invitation names, by id, then the client's row and ours,
+    # all as its foreign keys would take them, but in the order a removal does
+    # (§884).
+    # After the step-up, whose commit would release them; then what was decided
+    # without them is decided again.
+    await hold_people(db, user.id, member.id)
+    await hold_client_and_partner(db, client_id=child.id, partner_id=org.id, exclusive=False)
+    still_ours = await db.execute(
+        select(Organization.id).where(
+            Organization.id == child.id, Organization.parent_org_id == org.id
+        )
+    )
+    if still_ours.first() is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Child tenant not found")
+    await _require_partner_admin_still(db, user, org.id)
+    member = await _member_to_invite(db, org.id, child.id, member.id)
 
     invitation, token = await membership_invitations.issue(
         db,

@@ -302,6 +302,34 @@ async def membership_in(
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
+async def hold_member(db: AsyncSession, user_id: uuid.UUID, organization_id: uuid.UUID) -> bool:
+    """Is the account still in the workspace, and not erased? True holds it so
+    until ``db`` ends: every erasure and removal takes the account row ``FOR
+    UPDATE`` first, which ``FOR KEY SHARE`` waits for and then keeps out.
+
+    For work that began while the person was a member and writes something
+    about them at its end (an assistant turn): commit that write before
+    ``db``, and an erasure either sees it or has already refused it
+    (decisions §888). Columns only: the caller's loaded rows are older.
+    """
+    account = (
+        await db.execute(
+            select(User.id, User.erased_at)
+            .where(User.id == user_id)
+            .with_for_update(read=True, key_share=True)
+        )
+    ).one_or_none()
+    if account is None or account.erased_at is not None:
+        return False
+    return (
+        await db.execute(
+            select(Membership.id).where(
+                Membership.user_id == user_id, Membership.organization_id == organization_id
+            )
+        )
+    ).first() is not None
+
+
 #: The coded 409 a settings write answers when the session's membership was
 #: ended between authentication and the write.
 MEMBERSHIP_ENDED = "membership_ended"

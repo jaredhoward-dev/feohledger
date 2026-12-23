@@ -32,7 +32,11 @@
 		VendorChangeRequestCounts,
 		VendorChangeRequestPage
 	} from '#lib/types/vendor.ts';
-	import { maskedProposalSummary, revealedProposalFields } from '#lib/types/vendor.ts';
+	import {
+		maskedProposalSummary,
+		raisedForMergedVendor,
+		revealedProposalFields
+	} from '#lib/types/vendor.ts';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import FilterChips from '#lib/components/ui/FilterChips.svelte';
@@ -53,6 +57,7 @@
 	import { errorMessage } from '#lib/utils/apiError.ts';
 
 	const PAGE_SIZE = 20;
+	const VENDOR_MERGED = 'vendor_change_vendor_merged';
 
 	// RBAC. Wait for `auth.user` to resolve before redirecting so we don't bounce
 	// before /me lands (same race the api-keys / billing / audit pages document).
@@ -362,6 +367,9 @@
 			// request is still pending, so "already resolved" would be wrong.
 			// The coded message is already localized and says to reject it.
 			if (err.code === 'vendor_change_email_changed') return err.message;
+			// A merge moved the request to another vendor after this page loaded.
+			// Still pending too; the coded message says to look again.
+			if (err.code === VENDOR_MERGED) return err.message;
 			// Already resolved by someone else; the row on screen is stale.
 			if (err.status === 409) return m('vendors.changeRequests.toast.resolved');
 		}
@@ -378,7 +386,10 @@
 	async function decide(r: VendorChangeRequest, decision: 'approve' | 'reject') {
 		busyId = r.id;
 		try {
-			const body: { review_note?: string; supplier_message?: string } = {};
+			const body: { vendor_id?: string; review_note?: string; supplier_message?: string } = {};
+			// The vendor this reviewer was shown. A merge since then means approval
+			// would change another one, and the server refuses it.
+			if (decision === 'approve') body.vendor_id = r.vendor_id;
 			if (reviewNote.trim()) body.review_note = reviewNote.trim();
 			if (supplierMessage.trim()) body.supplier_message = supplierMessage.trim();
 			const updated = await api.post<VendorChangeRequest>(
@@ -400,6 +411,8 @@
 			// A 409 means the row we are showing is stale — re-read so the queue
 			// stops offering a decision that can no longer be made.
 			if (err instanceof ApiError && err.status === 409) {
+				// The open detail names the vendor the request has left.
+				if (err.code === VENDOR_MERGED) closeDetail();
 				load().catch(() => {});
 				loadCounts().catch(() => {});
 			}
@@ -531,6 +544,15 @@
 						>
 							{r.vendor_name ?? '—'}
 						</RowLink>
+						{#if raisedForMergedVendor(r)}
+							<!-- On the row, not only in the detail: Approve is on the
+							     row too, and it changes the vendor named above. -->
+							<div class="raised-for" data-testid="raised-for">
+								{r.raised_for_vendor_name
+									? m('vendors.changeRequests.row.raisedFor', { name: r.raised_for_vendor_name })
+									: m('vendors.changeRequests.row.raisedForDeleted')}
+							</div>
+						{/if}
 					</td>
 					<td>{typeLabel(r.change_type)}</td>
 					<td class="mono muted">{maskedProposalSummary(r.change_type, r.proposed_value) ?? '—'}</td>
@@ -604,6 +626,21 @@
 >
 	{#if selected}
 		<h2>{selected.vendor_name ?? '—'}</h2>
+
+		{#if raisedForMergedVendor(selected)}
+			{@const vendor = selected.vendor_name ?? '—'}
+			<p class="warn-block" data-testid="raised-for-detail">
+				{selected.raised_for_vendor_name
+					? m('vendors.changeRequests.modal.raisedFor', {
+							original: selected.raised_for_vendor_name,
+							vendor
+						})
+					: m('vendors.changeRequests.modal.raisedForDeleted', { vendor })}
+				{#if selected.status === 'pending'}
+					{m('vendors.changeRequests.modal.raisedForEffect', { vendor })}
+				{/if}
+			</p>
+		{/if}
 
 		<dl class="meta">
 			<div>
@@ -912,6 +949,18 @@
 		word-break: break-word;
 	}
 
+	.raised-for {
+		white-space: normal;
+		margin-top: 2px;
+		font-size: 0.78rem;
+		font-weight: 400;
+		color: var(--warning-on-tint);
+		overflow-wrap: anywhere;
+	}
+	.warn-block {
+		overflow-wrap: anywhere;
+	}
+	.warn-block,
 	.sod-block {
 		margin: 0 0 12px;
 		font-size: 0.82rem;

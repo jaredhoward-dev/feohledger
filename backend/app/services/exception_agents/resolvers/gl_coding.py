@@ -296,11 +296,9 @@ class GLCodingResolver(ExceptionResolver):
         from app.services.exception_agents.resolvers.amount_mismatch import (
             NotApprovable as _NotApprovable,
         )
-        from app.services.review import approve_invoice
+        from app.services.review import approve_invoice, resolve_approval_config
         from app.services.workflow_engine import (
             get_invoice_for_update,
-            get_step_config,
-            get_workflow_instance,
         )
 
         locked = await get_invoice_for_update(db, invoice.id)
@@ -333,11 +331,8 @@ class GLCodingResolver(ExceptionResolver):
             raise _NotApprovable(locked.status)
 
         # CFO / maximum gate — never self-approve past a threshold (mirrors the
-        # PO resolvers). Read the workflow snapshot's approval config.
-        approval_config: dict = {}
-        instance = await get_workflow_instance(db, locked.id)
-        if instance and instance.steps_config_snapshot:
-            approval_config = get_step_config(instance.steps_config_snapshot, "approval") or {}
+        # PO resolvers), by the approval config the approve door reads.
+        approval_config = await resolve_approval_config(db, locked)
         amount = Decimal(str(locked.amount)).quantize(input_step(locked.currency))
         # Both thresholds are bare numbers denominated in the org's REPORTING
         # currency, so the invoice amount is expressed there (at the rate locked

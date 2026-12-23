@@ -19,7 +19,9 @@ of its own against the workspace's tenant database, so nothing the caller
 holds is touched. Counts and dates only: no name or address of the person.
 
 The person is emailed when an admin extends the time to answer the request
-they made (:func:`email_erasure_extended`, decisions §874).
+they made (:func:`email_erasure_extended`, decisions §874). When that email
+bounces, the admins are told to tell them (:func:`notify_extension_undelivered`,
+decisions §887).
 
 Also the home of the due date itself (:func:`answer_term`, decisions §867):
 one month from receipt, or the extension an admin recorded on the request.
@@ -39,6 +41,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.database import get_tenant_engine
+from app.utils.dates import utc_today
 
 if TYPE_CHECKING:
     from app.models.data_subject_request import DataSubjectRequest
@@ -55,6 +58,10 @@ EXTENDED_ANSWER_MONTHS = 3
 #: about an extension. Past it the email is not known to be sent, and they are
 #: asked to tell the person: told twice is better than not at all.
 EXTENSION_EMAIL_TIMEOUT_SECONDS = 20
+#: How long reading whom to tell of a bounced extension email may take. Well
+#: inside the 4 seconds ``api/email_events`` has for the whole event, so a slow
+#: read costs the notice and not the clearing of the stamp.
+UNDELIVERED_NOTICE_TIMEOUT_SECONDS = 1.5
 
 
 def _months_after(received: datetime | date, months: int) -> date:
@@ -124,7 +131,8 @@ def carried_out_elsewhere(row: DataSubjectRequest, *, account_erased: bool) -> b
 
 def asked_by_the_person(row: DataSubjectRequest) -> bool:
     """Whether the person made this request themselves, so its dates and an
-    extension's reason are theirs to be told. False for a workspace's own."""
+    extension's reason are theirs to be told. False for a workspace's own,
+    which they learn of only from an export of their data (decisions §879)."""
     return row.subject_id is not None and row.requested_by == row.subject_id
 
 
@@ -229,6 +237,78 @@ async def notify_erasure_deferred(
         return 0
 
 
+async def notify_extension_undelivered(db: AsyncSession, row: DataSubjectRequest) -> int:
+    """Notify the workspace's admins that the email about the extension on
+    ``row`` did not get through, so telling the person is theirs to do
+    (decisions §887); how many were notified. Never raises for a failure of
+    the notice itself.
+
+    Call it in the transaction that takes ``extension_emailed_at`` back, with
+    ``row`` locked: the notices commit with the clearing, so there is one per
+    cleared stamp, however often the event is delivered. It writes in a
+    savepoint, so a notice that fails leaves the clearing as it was. The emails
+    and pushes go out after the commit.
+
+    Nobody is told of a request that is over: answered since, or the person's
+    account already erased. The person is never a recipient.
+    """
+    from app.api.deps import ROLE_ADMIN
+    from app.database import control_session_factory
+    from app.models.notification import EVENT_ERASURE_EXTENSION_UNDELIVERED
+    from app.models.user import User
+    from app.services.notification_dispatch import notify_event, resolve_role_user_ids
+    from app.services.notification_templates import render_erasure_extension_undelivered
+
+    term = answer_term(row)
+    if term is None:
+        return 0
+    # Read before the savepoint: one that rolls back can expire the row.
+    organization_id, request_id, subject_id = row.organization_id, row.id, row.subject_id
+    params = {
+        "received": row.created_at.astimezone(UTC).date(),
+        "due": term.due,
+        "tell_by": term.tell_by,
+        "late": utc_today() > term.tell_by,
+    }
+
+    def _render(locale: str | None = None):
+        return render_erasure_extension_undelivered(**params, locale=locale)
+
+    try:
+        async with db.begin_nested():
+            # Only control-plane reads happen under the timeout, on sessions of
+            # their own: cancelling one never touches the caller's connection.
+            async with asyncio.timeout(UNDELIVERED_NOTICE_TIMEOUT_SECONDS):
+                async with control_session_factory() as control:
+                    person = await control.get(User, subject_id)
+                erased = person is not None and person.erased_at is not None
+                if carried_out_elsewhere(row, account_erased=erased):
+                    return 0
+                recipients = [
+                    uid
+                    for uid in await resolve_role_user_ids(organization_id, ROLE_ADMIN)
+                    if uid != subject_id
+                ]
+                return await notify_event(
+                    db,
+                    correlation_id=uuid.uuid4(),
+                    organization_id=organization_id,
+                    event_type=EVENT_ERASURE_EXTENSION_UNDELIVERED,
+                    entity_id=request_id,
+                    entity_type="privacy_request",
+                    recipient_user_ids=recipients,
+                    rendered=_render(),
+                    localized=_render,
+                )
+    except Exception as exc:  # noqa: BLE001 — the page still says so; the clearing must stand
+        logger.error(
+            "extension-undelivered notice failed for request=%s: %s",
+            request_id,
+            type(exc).__name__,
+        )
+        return 0
+
+
 async def email_erasure_extended(
     *,
     organization_id: uuid.UUID,
@@ -243,7 +323,9 @@ async def email_erasure_extended(
     Call it after the extension recorded at ``extended_at`` has committed. It
     runs on sessions of its own, and none is open while the mail goes out. A
     row extended again since is left to the later call, so an older email never
-    marks a newer date as told.
+    marks a newer date as told. The mail service's id for the message is stored
+    with the stamp, so a later bounce can take the stamp back
+    (``services/email_delivery_events``, decisions §880).
     A deactivated account is still mailed, since it cannot sign in to read its
     card; an erased one, or one with no address to write to, is not.
     """
@@ -252,6 +334,7 @@ async def email_erasure_extended(
     from app.models.organization import Organization
     from app.models.user import User
     from app.services.email_adapters import EmailMessage, get_email_adapter
+    from app.services.email_delivery_events import erasure_extension_tags
     from app.services.notification_templates import render_erasure_extended
     from app.utils.emails import is_header_safe, is_reserved_erasure_address
     from app.utils.tenant_urls import tenant_base_url
@@ -295,7 +378,7 @@ async def email_erasure_extended(
             locale=person.locale,
         )
         async with asyncio.timeout(EXTENSION_EMAIL_TIMEOUT_SECONDS):
-            await get_email_adapter().send(
+            message_id = await get_email_adapter().send(
                 EmailMessage(
                     to=address,
                     subject=title,
@@ -303,6 +386,11 @@ async def email_erasure_extended(
                     body_html=html,
                     brand=brand,
                     locale=person.locale,
+                    event_tags=erasure_extension_tags(
+                        organization_id=organization_id,
+                        request_id=request_id,
+                        extended_at=extended_at,
+                    ),
                 )
             )
         sent_at = datetime.now(UTC)
@@ -310,7 +398,7 @@ async def email_erasure_extended(
             stamped = await db.execute(
                 update(DataSubjectRequest)
                 .where(*in_force)
-                .values(extension_emailed_at=sent_at)
+                .values(extension_emailed_at=sent_at, extension_email_message_id=message_id)
                 .execution_options(synchronize_session=False)
             )
             await db.commit()

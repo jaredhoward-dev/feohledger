@@ -495,6 +495,12 @@ ALTERNATE_AUTH: dict[tuple[str, str], AlternateGate] = {
         "(+ timestamp tolerance); dedupe is on the provider event id.",
         symbols=("parse_webhook", "is_event_already_processed"),
     ),
+    ("POST", "/email-events/ses"): AlternateGate(
+        "The header value the owner's EventBridge connection sends "
+        "(FEOH_SES_EVENTS_SECRET, constant time, empty refuses everything; decisions "
+        "§880), then dedupe on the EventBridge event id.",
+        symbols=("verify_shared_header_token", "is_event_already_processed"),
+    ),
     # --- signed single-use action tokens ------------------------------------
     ("GET", "/invoices/email-action/{token}"): AlternateGate(
         "The signed single-action token in the URL IS the credential — no JWT, "

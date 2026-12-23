@@ -232,6 +232,8 @@ export const messages = {
 	'profile.notifications.event.partnerLinked':
 		"Un socio gestiona ahora este espacio de trabajo",
 	'profile.notifications.event.erasureDeferred': 'La supresión de una persona espera registros abiertos',
+	'profile.notifications.event.erasureExtensionUndelivered':
+		'Un correo sobre una ampliación del plazo no llegó a una persona',
 	'profile.notifications.inAppFor': 'Notificaciones en la aplicación para «{event}»',
 	'profile.notifications.emailFor': 'Notificaciones por correo electrónico para «{event}»',
 
