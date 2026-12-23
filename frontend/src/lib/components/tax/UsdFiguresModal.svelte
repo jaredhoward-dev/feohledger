@@ -6,7 +6,7 @@
 	 * this list; closing it returns focus to that button. Loaded by /tax when
 	 * first opened. The caller gates on `payment.record_external`.
 	 */
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import UsdFigureModal from '#lib/components/payments/UsdFigureModal.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
@@ -21,31 +21,42 @@
 	import { errorMessage } from '#lib/utils/apiError.ts';
 	import { formatMoney } from '#lib/utils/money.ts';
 	import { formatDate } from '#lib/utils/time.ts';
-	import { asFormPayment, withSaved } from './usdFigures.ts';
+	import { asFormPayment, recordedFigureKey, withSaved } from './usdFigures.ts';
 
 	type Props = {
 		vendorId: string;
 		vendorName: string;
 		year: number;
+		/** The report's `filing_in_force`. The server then refuses to change a
+		 *  recorded figure (`payment_usd_figure_year_filed`) and still takes a
+		 *  first one. */
+		yearFiled: boolean;
 		onclose: () => void;
 		/** A figure was recorded: the report's totals are out of date. */
 		onrecorded: () => void;
 	};
-	let { vendorId, vendorName, year, onclose, onrecorded }: Props = $props();
+	let { vendorId, vendorName, year, yearFiled, onclose, onrecorded }: Props = $props();
 
 	let rows = $state<VendorUsdFigure[] | null>(null);
 	let otherEntityMissing = $state(0);
+	let otherEntityRecorded = $state(0);
+	let list = $state<HTMLElement | undefined>(undefined);
 	let loadError = $state<string | null>(null);
 	/** The payment whose form is open over the list. */
 	let editing = $state<VendorUsdFigure | null>(null);
+
+	async function read() {
+		const res = await getVendorUsdFigures(vendorId, year);
+		rows = res.payments;
+		otherEntityMissing = res.other_entity_missing_count;
+		otherEntityRecorded = res.other_entity_recorded_count;
+	}
 
 	async function load() {
 		loadError = null;
 		rows = null;
 		try {
-			const res = await getVendorUsdFigures(vendorId, year);
-			rows = res.payments;
-			otherEntityMissing = res.other_entity_missing_count;
+			await read();
 		} catch (err) {
 			// The report lists every entity's vendors; this list is the selected
 			// entity's, and answers an out-of-scope vendor as not found.
@@ -58,11 +69,22 @@
 	// Mounted per vendor and year, so it loads once.
 	untrack(() => void load());
 
-	function onSaved(payment: Payment) {
+	async function onSaved(payment: Payment) {
 		if (rows) rows = withSaved(rows, payment);
 		editing = null;
 		toast(m('payments.usdFigure.done'), 'success');
 		onrecorded();
+		// In a filed year the payment's button went with its first figure, so
+		// focus goes to the payment itself, not out of the dialog.
+		await tick();
+		const entry = list?.querySelector<HTMLElement>(`[data-payment="${payment.id}"]`);
+		if (entry && !entry.querySelector('button')) entry.focus();
+		try {
+			await read();
+		} catch {
+			// The figure is saved and shown; only where it counts is not known,
+			// and the entry says no more than that.
+		}
 	}
 
 	function invoiceLabel(row: VendorUsdFigure): string {
@@ -85,15 +107,26 @@
 			<p class="modal-hint" data-testid="usd-figures-other-entities">
 				{m('tax.usdFigures.otherEntities', { n: otherEntityMissing })}
 			</p>
-		{:else if rows.length === 0}
+		{/if}
+		{#if otherEntityRecorded > 0}
+			<p class="modal-hint" data-testid="usd-figures-other-entities-recorded">
+				{m('tax.usdFigures.otherEntitiesRecorded', { n: otherEntityRecorded })}
+			</p>
+		{/if}
+		{#if yearFiled && rows.length > 0}
+			<p class="modal-hint" data-testid="usd-figures-year-filed">
+				{m('tax.usdFigures.yearFiled', { year })}
+			</p>
+		{/if}
+		{#if rows.length === 0 && otherEntityMissing === 0 && otherEntityRecorded === 0}
 			<p class="modal-hint" data-testid="usd-figures-empty">
 				{m('tax.usdFigures.empty', { year })}
 			</p>
 		{/if}
 		{#if rows.length > 0}
-			<ul>
+			<ul bind:this={list}>
 				{#each rows as row (row.payment_id)}
-					<li data-testid="usd-figure-row">
+					<li data-testid="usd-figure-row" data-payment={row.payment_id} tabindex="-1">
 						<div class="head">
 							<div class="facts">
 								<strong>{invoiceLabel(row)}</strong>
@@ -102,26 +135,30 @@
 									{m('tax.usdFigures.paidOn', { date: formatDate(row.completed_at) })}
 								</span>
 							</div>
-							<RowAction
-								onclick={() => (editing = row)}
-								ariaLabel={m(
-									row.usd_reported_amount === null
-										? 'tax.usdFigures.recordOneAria'
-										: 'tax.usdFigures.changeAria',
-									{ invoice: invoiceLabel(row) }
-								)}
-							>
-								{row.usd_reported_amount === null
-									? m('tax.usdFigures.record')
-									: m('tax.usdFigures.change')}
-							</RowAction>
+							{#if row.usd_reported_amount === null || !yearFiled}
+								<RowAction
+									onclick={() => (editing = row)}
+									ariaLabel={m(
+										row.usd_reported_amount === null
+											? 'tax.usdFigures.recordOneAria'
+											: 'tax.usdFigures.changeAria',
+										{ invoice: invoiceLabel(row) }
+									)}
+								>
+									{row.usd_reported_amount === null
+										? m('tax.usdFigures.record')
+										: m('tax.usdFigures.change')}
+								</RowAction>
+							{/if}
 						</div>
 						{#if row.usd_reported_amount === null}
 							<p class="figure missing">{m('tax.usdFigures.missing')}</p>
 						{:else}
 							<p class="figure" data-testid="usd-figure-recorded">
-								{m('tax.usdFigures.recorded', {
+								{m(recordedFigureKey(row), {
 									amount: formatMoney(row.usd_reported_amount, { currency: 'USD' }),
+									onForm: formatMoney(row.usd_on_1099, { currency: 'USD' }),
+									card: formatMoney(row.usd_paid_by_card, { currency: 'USD' }),
 									source: row.usd_reported_rate_source ?? '—',
 									date: formatDate(row.usd_reported_as_of)
 								})}

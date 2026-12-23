@@ -117,12 +117,38 @@
 	const usdFiguresModal = () => import('#lib/components/tax/UsdFiguresModal.svelte');
 	let usdFiguresRow = $state<Vendor1099Row | null>(null);
 
-	async function openUsdFiguresFromManage(row: Vendor1099Row) {
-		manageRow = null;
-		// Let the first dialog hand focus back to its row before the second
-		// takes it, so closing the second returns there too.
-		await tick();
+	let usdFiguresOpener: HTMLElement | null = null;
+
+	// Over the Manage dialog when opened from it, which stays open with
+	// whatever was typed there.
+	function openUsdFigures(row: Vendor1099Row) {
+		usdFiguresOpener = document.activeElement as HTMLElement | null;
 		usdFiguresRow = row;
+	}
+
+	/** Recording a vendor's last missing figure removes the button that opened
+	 *  the list. Once that has left focus nowhere, it goes to the row's
+	 *  remaining action, or to the page when a filter dropped the row. */
+	async function settleUsdFiguresFocus(vendorId: string) {
+		await tick();
+		if (usdFiguresRow || manageRow || usdFiguresOpener?.isConnected) return;
+		const main = document.getElementById('main-content');
+		const active = document.activeElement;
+		if (active && active !== document.body && active !== main) return;
+		const action = document.querySelector<HTMLElement>(
+			`tr[data-vendor="${vendorId}"] .actions-col button`
+		);
+		(action ?? main)?.focus();
+	}
+
+	function closeUsdFigures(vendorId: string) {
+		usdFiguresRow = null;
+		void settleUsdFiguresFocus(vendorId);
+	}
+
+	async function onUsdFigureRecorded(vendorId: string) {
+		await load();
+		void settleUsdFiguresFocus(vendorId);
 	}
 
 	// E-filing is a confirm-then-act flow (arm, then confirm) mirroring
@@ -364,14 +390,15 @@
 	let needsReviewCount = $derived(report?.vendor_count_needs_classification ?? 0);
 
 	// Patches one row in place after a `VendorTaxModal` mutation (W-9
-	// upload/edit, TIN verify) — avoids a full report re-fetch for a
-	// single-vendor change, and keeps the KPI/filter counts (which derive
-	// from `report.rows`) in sync since they read the same array.
+	// upload/edit, TIN verify), then reads the report again: eligibility also
+	// decides the totals, the forms required and the after-filing marks, which
+	// only the backend works out.
 	function onVendorUpdated(vendorId: string, patch: Partial<Vendor1099Row>) {
 		if (!report) return;
 		const idx = report.rows.findIndex((r) => r.vendor_id === vendorId);
 		if (idx === -1) return;
 		report.rows[idx] = { ...report.rows[idx], ...patch };
+		void load();
 	}
 
 	function openFileModal() {
@@ -623,7 +650,7 @@
 		>
 			{#snippet body()}
 				{#each filteredRows as r (r.vendor_id)}
-					<tr class:row-flag={isReportable(r) && !r.w9_on_file}>
+					<tr data-vendor={r.vendor_id} class:row-flag={isReportable(r) && !r.w9_on_file}>
 						<td class="vendor">
 							<span class="vendor-name">{r.vendor_name}</span>
 							<!-- Folded under the name (see COLUMNS), so it says what it is:
@@ -686,7 +713,7 @@
 								>
 								{#if canRecordUsd}
 									<RowAction
-										onclick={() => (usdFiguresRow = r)}
+										onclick={() => openUsdFigures(r)}
 										ariaLabel={m('tax.usdFigures.recordAria', { vendor: r.vendor_name })}
 									>
 										{m('tax.usdFigures.record')}
@@ -737,7 +764,7 @@
 							<td class="actions-col">
 								{#if !hasUnconverted(r) && r.payment_count + r.card_payment_count > 0}
 									<RowAction
-										onclick={() => (usdFiguresRow = r)}
+										onclick={() => openUsdFigures(r)}
 										ariaLabel={m('tax.usdFigures.openAria', { vendor: r.vendor_name })}
 									>
 										{m('tax.usdFigures.open')}
@@ -800,14 +827,14 @@
 
 {#if manageRow}
 	{@const activeVendorId = manageRow.vendor_id}
-	{@const activeRow = manageRow}
+	{@const activeRow = report?.rows.find((r) => r.vendor_id === activeVendorId) ?? manageRow}
 	<VendorTaxModal
-		row={manageRow}
+		row={activeRow}
 		{year}
 		currency={reportCurrency}
 		onclose={() => (manageRow = null)}
 		onupdated={(patch) => onVendorUpdated(activeVendorId, patch)}
-		onusdfigures={canRecordUsd ? () => openUsdFiguresFromManage(activeRow) : undefined}
+		onusdfigures={canRecordUsd ? () => openUsdFigures(activeRow) : undefined}
 	/>
 {/if}
 
@@ -816,15 +843,16 @@
 	<LazyDialog
 		load={usdFiguresModal}
 		title={m('tax.usdFigures.open')}
-		onclose={() => (usdFiguresRow = null)}
+		onclose={() => closeUsdFigures(figuresRow.vendor_id)}
 	>
 		{#snippet children(UsdFiguresModal)}
 			<UsdFiguresModal
 				vendorId={figuresRow.vendor_id}
 				vendorName={figuresRow.vendor_name}
 				{year}
-				onclose={() => (usdFiguresRow = null)}
-				onrecorded={load}
+				yearFiled={report?.filing_in_force === true}
+				onclose={() => closeUsdFigures(figuresRow.vendor_id)}
+				onrecorded={() => onUsdFigureRecorded(figuresRow.vendor_id)}
 			/>
 		{/snippet}
 	</LazyDialog>

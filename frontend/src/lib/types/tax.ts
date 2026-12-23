@@ -116,6 +116,11 @@ export interface VendorUsdFigure {
 	usd_reported_amount: string | null;
 	usd_reported_rate_source: string | null;
 	usd_reported_as_of: string | null;
+	/** Where the recorded figure counts, by the report's own rail rule: the part
+	 *  the 1099 reports and the part the card processor does. Both null until a
+	 *  figure is recorded. */
+	usd_on_1099: string | null;
+	usd_paid_by_card: string | null;
 }
 
 export interface VendorUsdFiguresResponse {
@@ -126,6 +131,8 @@ export interface VendorUsdFiguresResponse {
 	/** Payments the vendor's 1099 row counts that belong to an entity other
 	 *  than the selected one, so are not listed. */
 	other_entity_missing_count: number;
+	/** The same, for payments that already have a recorded figure. */
+	other_entity_recorded_count: number;
 	payments: VendorUsdFigure[];
 }
 
