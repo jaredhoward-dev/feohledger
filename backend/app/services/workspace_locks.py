@@ -19,17 +19,32 @@ name it) is only ever added under that same lock.
 
 Deleting a workspace takes the same rows in the same order (decisions §877):
 :func:`hold_for_deletion`.
+
+A row that names people (an invitation, a membership with its inviter) needs
+their accounts through its foreign keys, so whoever writes one holds them first
+too (decisions §884): :func:`hold_people`, or :func:`hold_invitation_rows` when
+the person is named by an address.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
 from app.models.organization import Organization
+from app.models.user import User
+from app.utils.emails import email_matches
+
+#: How many times :func:`hold_for_deletion` and :func:`hold_invitation_rows`
+#: start again when an account they need appeared after the accounts were locked.
+LOCK_ATTEMPTS = 3
+
+
+class AddressKeepsChanging(Exception):
+    """An account with the address appeared after every attempt's locks."""
 
 
 async def hold_workspaces(
@@ -120,11 +135,6 @@ async def hold_closing_workspace(
     await lock_workspace_delegations(db, organization_id)
 
 
-#: How many times :func:`hold_for_deletion` starts again before giving up on a
-#: workspace people keep joining.
-LOCK_ATTEMPTS = 3
-
-
 class AccountsChanged(Exception):
     """Someone joined the workspace each time its accounts were being locked."""
 
@@ -171,3 +181,56 @@ async def hold_for_deletion(
         except AccountsChanged:
             continue
     raise AccountsChanged
+
+
+async def hold_people(
+    db: AsyncSession, *account_ids: uuid.UUID, email: str | None = None
+) -> frozenset[uuid.UUID]:
+    """Lock the accounts a new row will name ``FOR KEY SHARE``, in one
+    statement in id order, until ``db`` commits (decisions §884). The ids held:
+    an account that is gone is not among them.
+
+    Before the workspace's row, and again after anything that commits ``db``
+    (a passkey step-up). ``KEY SHARE`` is what the foreign keys take, so
+    nothing is raised later; it waits only for a removal, an erasure or an
+    acceptance (``FOR UPDATE``), never for a sign-in.
+
+    ``email`` adds whichever account uses that address. It is matched inside
+    the statement, not looked up first, so an address with no account runs
+    exactly the same query (decisions §703)."""
+    named = User.id.in_(account_ids)
+    if email is not None:
+        named = or_(named, email_matches(User.email, email))
+    locked = await db.execute(
+        select(User.id).where(named).order_by(User.id).with_for_update(read=True, key_share=True)
+    )
+    return frozenset(locked.scalars())
+
+
+async def hold_invitation_rows(
+    db: AsyncSession,
+    *,
+    sender_id: uuid.UUID,
+    email: str,
+    hold_workspace: Callable[[], Awaitable[object]],
+) -> tuple[User | None, AsyncSessionTransaction]:
+    """The sender's account and whichever one uses ``email``, then the
+    workspace (``hold_workspace``): the account, or None for a new address,
+    and the savepoint the locks were taken in (decisions §884).
+
+    An account that appeared between the two locks is not held. Locking it now
+    would be after the workspace, so the savepoint is rolled back, which gives
+    the locks up, and both are taken again. A caller whose own insert loses the
+    address the same way rolls the returned savepoint back and calls again;
+    otherwise its commit ends it."""
+    from app.services.membership_invitations import account_for_email
+
+    for _ in range(LOCK_ATTEMPTS):
+        savepoint = await db.begin_nested()
+        held = await hold_people(db, sender_id, email=email)
+        await hold_workspace()
+        account = await account_for_email(db, email)
+        if account is None or account.id in held:
+            return account, savepoint
+        await savepoint.rollback()
+    raise AddressKeepsChanging()
