@@ -30,6 +30,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import sqlalchemy as sa
 from sqlalchemy import delete, select, update
@@ -47,6 +48,12 @@ COLUMN_OVERRIDES: dict[tuple[str, str], object] = {
     ("gl_account_erp_links", "erp_link_confirmed_by"): None,
     ("gl_account_erp_links", "erp_link_confirmed_at"): None,
     ("gl_account_erp_links", "erp_link_candidates"): None,
+    # A recorded US-dollar figure is whole or absent
+    # (`ck_payments_usd_reported_complete`): the rate source carries the
+    # marker, so the other three are set with it.
+    ("payments", "usd_reported_amount"): Decimal("1.00"),
+    ("payments", "usd_reported_as_of"): date(2026, 1, 1),
+    ("payments", "usd_reported_at"): datetime(2026, 1, 1, tzinfo=UTC),
 }
 
 #: Short string columns the marker does not fit in, by column name.
