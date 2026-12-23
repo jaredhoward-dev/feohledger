@@ -104,6 +104,7 @@ transaction.
 | `payment_run_cfo_approved` | a CFO signs off such a run (`POST /api/payments/runs/{id}/approve`) — `payment_run_notices.notify_run_cfo_approved`, after the sign-off's commit | the run's creator (`initiated_by`), who can now have it executed. Same facts and link as above |
 | `partner_linked` | a partner links this workspace as one of its clients: attached with this workspace's link code (`POST /api/partner/children`) or provisioned under the partner (`POST /api/partner/children/provision`) — `partner_link_notices.notify_partner_linked`, after the link's commit, decisions §679 | this workspace's admins. Names the partner and this workspace (each shortened to 100 characters), says what the partner can and cannot do and how to undo it; opens Settings → Join a partner, which shows "Managed by <partner>". Email in the recipient's locale (six) |
 | `erasure_deferred` | a person's own account deletion (`POST /api/auth/account/erasure`) is deferred by this workspace's open records — `erasure_deferral_notices.notify_erasure_deferred`, after the deferral's commit, on this workspace's own database, once per request (made again while it waits, it updates the standing deferral and sends nothing), decisions §866 | this workspace's admins, except the person themselves. The received date, how many open records hold it and of how many kinds, and the date an answer is due (received + one calendar month); counts in the locale's plural form, dates in its long form; counts and dates only. `entity_type` `privacy_request`, `entity_id` the deferred request; opens `/admin/privacy`, where the deferral's kinds, links and override are. Email in the recipient's locale (six) |
+| `erasure_extension_undelivered` | SES reports a permanent bounce or a complaint about the email telling a person that the time to answer their own erasure request was extended, and that takes the request's `extension_emailed_at` back — `erasure_deferral_notices.notify_extension_undelivered`, called by `email_delivery_events.apply_undelivered` in the same transaction (row locked, the notices in a savepoint), so once per cleared stamp whatever SES sends again; a notice that fails leaves the clearing. Off with SES events (`FEOH_SES_EVENTS_SECRET` empty, the default). Decisions §887 | this workspace's admins, except the person themselves; nobody when the request was answered or the person's account is erased. The received date, the date the answer is now due, and the day the person must be told by (worded as past once it is); dates only, not the reason. `entity_type` `privacy_request`, `entity_id` the request; opens `/admin/privacy`, whose row shows the reason and asks for the same. Email in the recipient's locale (six) |
 
 `ap_manager` recipients are resolved against the control plane via
 `notification_dispatch.resolve_role_user_ids(org_id, "ap_manager")`.
@@ -112,8 +113,9 @@ transaction.
 to answer their own erasure request (decisions §874). It is owed to them, so no
 preference gates it, it has no in-app row (they may no longer be able to sign
 in), and the request records whether it was sent. A permanent bounce or a
-complaint reported by SES takes that record back (decisions §880); it is the only
-email whose delivery is followed. It is in the account's locale like the others. See [privacy.md](privacy.md) § Deferred while open records
+complaint reported by SES takes that record back (decisions §880) and notifies
+the admins (`erasure_extension_undelivered` above); it is the only email whose
+delivery is followed. It is in the account's locale like the others. See [privacy.md](privacy.md) § Deferred while open records
 still name the person.
 
 For `invoice_paid` and `invoice_rejected`, the same chokepoint **also** emails
@@ -464,7 +466,8 @@ Shape:
   "payment_run_awaiting_cfo": { "email": true, "in_app": true },
   "payment_run_cfo_approved": { "email": true, "in_app": true },
   "partner_linked":           { "email": true, "in_app": true },
-  "erasure_deferred":         { "email": true, "in_app": true }
+  "erasure_deferred":         { "email": true, "in_app": true },
+  "erasure_extension_undelivered": { "email": true, "in_app": true }
 }
 ```
 

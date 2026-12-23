@@ -599,6 +599,30 @@ def render_erasure_deferred(
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
 
 
+def render_erasure_extension_undelivered(
+    *, received: date, due: date, tell_by: date, late: bool, locale: str | None = None
+) -> RenderedNotification:
+    """Tell a workspace's admins that the email about an extension may not have
+    reached the person, so they have to tell them (decisions §887).
+
+    ``late`` is whether ``tell_by`` has passed: the last day to tell them is
+    then stated as past, not as time left. Dates only: no name or address, and
+    not the reason either, which Privacy shows beside the request.
+    """
+    from app.services.email_adapters.email_catalogue import translate
+
+    key = "notif.erasure_extension_undelivered"
+    title = translate(f"{key}.title", locale)
+    body = translate(
+        f"{key}.body_late" if late else f"{key}.body",
+        locale,
+        received=long_date(received, locale),
+        due=long_date(due, locale),
+        tell_by=long_date(tell_by, locale),
+    )
+    return RenderedNotification(title=title, body_text=body, body_html=_html(body))
+
+
 def render_erasure_extended(
     *, org, base_url: str | None, received: date, due: date, reason: str, locale: str | None
 ) -> tuple[str, str, str, object]:

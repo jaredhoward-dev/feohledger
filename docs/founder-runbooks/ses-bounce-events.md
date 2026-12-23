@@ -97,7 +97,8 @@ Everything is in the FeohLedger account, in the region SES sends from (`FEOH_AWS
 9. **Prove it end to end** in a test workspace:
    - Give a test member the address `bounce@simulator.amazonses.com`, with an open invoice of theirs so their own account deletion is deferred. Ask for the deletion as them, then extend it as an admin.
    - The Privacy page first says "Emailed to the person". Within a few minutes, after a reload, it says the email is not confirmed as sent, and the audit log has "Extension email to a person did not reach them".
-   - Repeat with `complaint@simulator.amazonses.com` (same result) and `ooto@simulator.amazonses.com` (stays "Emailed").
+   - Each admin of the workspace has one new notification, "Tell a person yourself: an extension email did not get through", and it opens the Privacy page (decisions §887). An admin who turned it off in their profile gets none.
+   - Repeat with `complaint@simulator.amazonses.com` (same result, one notification each again) and `ooto@simulator.amazonses.com` (stays "Emailed").
    - If nothing changes, look at the rule's `FailedInvocations` metric and the dead-letter queue, then the API log for "SES events rejected". That line means the key differs, or is not set. The API answers `204` to a wrong key, so EventBridge counts it as delivered and does not retry.
 
 **To switch off:** empty both settings and deploy. **To rotate the key:** change the connection and the sops value together. Events that arrive between the two are dropped.

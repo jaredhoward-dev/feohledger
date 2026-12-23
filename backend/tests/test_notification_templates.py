@@ -129,6 +129,27 @@ def test_every_event_renders():
             ).body_text
             assert "2026年1月31日" in ja and "2026年2月28日" in ja
             continue
+        if event_type == "erasure_extension_undelivered":
+            # Dates only (decisions §887), in every locale's own words.
+            from app.services.notification_templates import render_erasure_extension_undelivered
+
+            seen = set()
+            for locale in ("en", "de", "fr", "es", "pt-BR", "ja"):
+                for late in (False, True):
+                    rendered = render_erasure_extension_undelivered(
+                        received=date(2026, 1, 31),
+                        due=date(2026, 4, 30),
+                        tell_by=date(2026, 2, 28),
+                        late=late,
+                        locale=locale,
+                    )
+                    text = rendered.title + rendered.body_text
+                    assert "{" not in text and "2026-0" not in text
+                    assert all(day in rendered.body_text for day in ("31", "30", "28"))
+                    seen.add(rendered.body_text)
+            # Each locale has its own translation, and says a passed day as past.
+            assert len(seen) == 12
+            continue
         if event_type == "partner_linked":
             # A partner now manages the workspace (decisions §679): both names,
             # in every locale, escaped in HTML, shortened to fit the title.

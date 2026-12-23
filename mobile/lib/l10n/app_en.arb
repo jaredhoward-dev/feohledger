@@ -5193,6 +5193,10 @@
   "@notificationEventPaymentRunCfoApproved": {
     "description": "Notification event label: a CFO signed off the reader's payment run."
   },
+  "notificationEventErasureExtensionUndelivered": "An extension email did not reach a person",
+  "@notificationEventErasureExtensionUndelivered": {
+    "description": "Notification event label: the email telling a person that the time to answer their erasure request was extended bounced or was reported as spam, so an administrator must tell them."
+  },
   "adminUsersRolesRequired": "Choose at least one role.",
   "@adminUsersRolesRequired": {
     "description": "Create-user form and edit-roles sheet: shown under the role checkboxes while none is ticked (Create / Apply stays disabled), and the localized `user_roles_required` refusal (invite or role edit)."

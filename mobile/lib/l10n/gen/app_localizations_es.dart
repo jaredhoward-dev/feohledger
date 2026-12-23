@@ -5614,6 +5614,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'El director financiero aprobó su lote de pago';
 
   @override
+  String get notificationEventErasureExtensionUndelivered =>
+      'Un correo sobre una ampliación del plazo no llegó a una persona';
+
+  @override
   String get adminUsersRolesRequired => 'Elija al menos un rol.';
 
   @override

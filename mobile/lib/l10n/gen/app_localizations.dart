@@ -7924,6 +7924,12 @@ abstract class AppLocalizations {
   /// **'CFO approved your payment run'**
   String get notificationEventPaymentRunCfoApproved;
 
+  /// Notification event label: the email telling a person that the time to answer their erasure request was extended bounced or was reported as spam, so an administrator must tell them.
+  ///
+  /// In en, this message translates to:
+  /// **'An extension email did not reach a person'**
+  String get notificationEventErasureExtensionUndelivered;
+
   /// Create-user form and edit-roles sheet: shown under the role checkboxes while none is ticked (Create / Apply stays disabled), and the localized `user_roles_required` refusal (invite or role edit).
   ///
   /// In en, this message translates to:

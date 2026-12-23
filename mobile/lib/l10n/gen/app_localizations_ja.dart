@@ -5348,6 +5348,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get notificationEventPaymentRunCfoApproved => 'CFO が支払いバッチを承認しました';
 
   @override
+  String get notificationEventErasureExtensionUndelivered =>
+      '期限延長のメールがご本人に届きませんでした';
+
+  @override
   String get adminUsersRolesRequired => 'ロールを1つ以上選択してください。';
 
   @override

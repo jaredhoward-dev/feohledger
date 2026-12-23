@@ -262,6 +262,8 @@ export const en = {
 	'profile.notifications.event.partnerLinked':
 		"A partner now manages this workspace",
 	'profile.notifications.event.erasureDeferred': "A person's erasure is waiting on open records",
+	'profile.notifications.event.erasureExtensionUndelivered':
+		'An extension email did not reach a person',
 	'profile.notifications.inAppFor': 'In-app notifications for {event}',
 	'profile.notifications.emailFor': 'Email notifications for {event}',
 

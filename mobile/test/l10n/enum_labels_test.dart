@@ -68,6 +68,15 @@ void main() {
     );
   });
 
+  test('the undelivered extension email notice has its own name, translated', () {
+    // Backend decisions §887.
+    const event = 'erasure_extension_undelivered';
+    expect(notificationEventLabel(en, event),
+        'An extension email did not reach a person');
+    expect(notificationEventLabel(ja, event),
+        isNot(notificationEventLabel(en, event)));
+  });
+
   test('a payment failure code is stated, an unknown one as "other", none as '
       'nothing', () {
     expect(paymentFailureLabel(en, null), isNull);

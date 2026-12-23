@@ -5623,6 +5623,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'CFO hat Ihren Zahlungslauf freigegeben';
 
   @override
+  String get notificationEventErasureExtensionUndelivered =>
+      'Eine E-Mail zur Fristverlängerung hat eine Person nicht erreicht';
+
+  @override
   String get adminUsersRolesRequired => 'Wählen Sie mindestens eine Rolle.';
 
   @override

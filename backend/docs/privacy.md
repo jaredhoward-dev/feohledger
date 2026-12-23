@@ -709,7 +709,15 @@ so the response already says how it went.
     clears a newer extension.
   - The clearing and its `privacy.erasure.extension_email_undelivered` audit
     row (`reason` `bounce` or `complaint`, `emailed_at`, `due`; no address)
-    commit together. Nobody is notified: the page shows it when next opened.
+    commit together.
+  - In the same transaction each of the workspace's admins gets an
+    `erasure_extension_undelivered` notification (decisions §887), in-app and
+    by email, each by their own preference: tell the person yourself, with the
+    reason, by the last day of the first month (said as past once it is). It
+    carries dates only and opens `/admin/privacy`, where the reason is. One per
+    cleared stamp. The person is never a recipient, and nobody is told of a
+    request already answered or of an account already erased. A notice that
+    fails is logged by exception class and the stamp stays cleared.
   - An event that arrives before the message id is stored gets a `503`, and
     EventBridge sends it again.
   - SES publishes events on a best-effort basis, and some providers (Gmail)
