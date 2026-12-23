@@ -1850,6 +1850,7 @@ export const messages = {
 	'admin.partner.ownerPending': "Proprietário convidado, ainda não entrou",
 	'admin.partner.row.resendOwner': "Enviar novo link ao proprietário",
 	'admin.partner.resendOwner.sent': "Um novo link foi enviado ao proprietário de {name}. Ele vale até {date}; os links anteriores não funcionam mais.",
+	'admin.partner.resendOwner.held': "O proprietário de {name} recebeu um link na última hora. Ele vale até {date}; nada novo foi enviado.",
 	'admin.partner.resendOwner.failed': "Não foi possível enviar o link.",
 	'admin.partner.ownerMissing': "Sem proprietário",
 	'admin.partner.row.nameOwner': "Indicar o proprietário do cliente",
