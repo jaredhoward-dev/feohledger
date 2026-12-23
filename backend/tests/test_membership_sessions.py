@@ -227,18 +227,17 @@ async def test_a_removed_member_with_no_other_workspace_signs_in_like_an_unknown
 @pytest.mark.asyncio
 async def test_membership_revocation_spares_the_other_workspaces_sessions(session_redis):
     """`revoke_membership_sessions` ends the sessions tagged with that
-    workspace (and any untagged legacy one), never another workspace's."""
+    workspace, never another workspace's."""
     from app.redis import get_session_meta, is_token_blocked
     from app.services.session_management import register_session, revoke_membership_sessions
 
     user_id, org_a, org_b = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     await register_session(user_id, "jti-a", organization_id=org_a)
     await register_session(user_id, "jti-b", organization_id=org_b)
-    await register_session(user_id, "jti-legacy")
 
     revoked = await revoke_membership_sessions(user_id, org_b)
 
-    assert sorted(revoked) == ["jti-b", "jti-legacy"]
+    assert revoked == ["jti-b"]
     assert await is_token_blocked("jti-b")
     assert not await is_token_blocked("jti-a")
     assert "jti-a" in await get_session_meta(user_id)
@@ -307,9 +306,147 @@ async def test_the_session_cap_counts_per_membership(session_redis, monkeypatch)
     assert await register_session(user_id, "b3", organization_id=org_b) == ["b1"]
     assert await is_token_blocked("b1")
     assert sorted(await get_session_meta(user_id)) == ["a1", "a2", "b2", "b3"]
-    # A session recorded with no workspace competes only with its own kind.
-    assert await register_session(user_id, "legacy") == []
     assert not await is_token_blocked("a1")
+
+
+# ---------------------------------------------------------------------------
+# No employee session without a workspace (decisions §890)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("named", [{}, {"organization_id": None}, {"organization_id": "acme"}])
+async def test_a_session_cannot_be_recorded_without_its_workspace(session_redis, named):
+    from app.redis import get_active_sessions
+    from app.services.session_management import register_session
+
+    user_id = uuid.uuid4()
+    with pytest.raises(TypeError):
+        await register_session(user_id, "jti", **named)
+    assert await get_active_sessions(user_id) == []
+
+
+async def _stray(user_id, jti: str, meta: str | None) -> None:
+    """A tracked session `register_session` could not have written."""
+    from app.redis import track_session
+
+    await track_session(user_id, jti, ttl_seconds=1800, max_sessions=0, meta=meta)
+
+
+#: Recorded before the workspace was, damaged, and lost altogether.
+STRAY_RECORDS = ['{"method":"password","ip":"1.1.1.1"}', "{not json", None]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meta", STRAY_RECORDS)
+@pytest.mark.parametrize(
+    "door", ["list", "revoke_one", "revoke_others", "revoke_membership", "sign_in"]
+)
+async def test_a_session_with_no_workspace_is_ended_by_whatever_meets_it(session_redis, door, meta):
+    """Never listed as some workspace's, never left live and out of sight; the
+    sessions that do name a workspace are untouched by it."""
+    from app.redis import get_active_sessions, is_token_blocked
+    from app.services import session_management as sm
+
+    user_id, org_a, org_b = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    await sm.register_session(user_id, "a", organization_id=org_a)
+    await sm.register_session(user_id, "b", organization_id=org_b)
+    await _stray(user_id, "stray", meta)
+
+    left = ["a", "b"]
+    if door == "list":
+        assert [s.jti for s in await sm.list_sessions(user_id, org_a)] == ["a"]
+    elif door == "revoke_one":
+        assert await sm.revoke_one_session(user_id, "stray", org_a) is False
+    elif door == "revoke_others":
+        assert await sm.revoke_other_sessions(user_id, "a", org_a) == []
+    elif door == "revoke_membership":
+        assert await sm.revoke_membership_sessions(user_id, org_b) == ["b"]
+        left = ["a"]
+    else:
+        assert await sm.register_session(user_id, "a2", organization_id=org_a) == []
+        left = ["a", "b", "a2"]
+
+    assert await is_token_blocked("stray")
+    assert await get_active_sessions(user_id) == left
+    assert not await is_token_blocked("a")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meta", STRAY_RECORDS)
+@pytest.mark.parametrize("door", ["account_sign_out", "revoke_user"])
+async def test_the_account_wide_endings_still_end_a_session_with_no_workspace(
+    session_redis, door, meta
+):
+    from app.redis import is_token_blocked
+    from app.services import session_management as sm
+
+    user_id, org_a = uuid.uuid4(), uuid.uuid4()
+    await sm.register_session(user_id, "a", organization_id=org_a)
+    await _stray(user_id, "stray", meta)
+    if door == "account_sign_out":
+        assert await sm.revoke_other_account_sessions(user_id, "a") == {"stray": None}
+    else:
+        assert sorted(await sm.revoke_user_sessions(user_id)) == ["a", "stray"]
+    assert await is_token_blocked("stray")
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_in_progress_is_never_taken_for_a_session_with_no_workspace(
+    session_redis, monkeypatch
+):
+    """The record is written before the session is tracked, so a list that runs
+    in between finds neither a stray to end nor a session to show."""
+    from app.redis import is_token_blocked
+    from app.services import session_management as sm
+
+    user_id, org = uuid.uuid4(), uuid.uuid4()
+    zadd, hset = session_redis.zadd, session_redis.hset
+
+    async def _zadd(*args):
+        added = await zadd(*args)
+        await sm.list_sessions(user_id, org)
+        return added
+
+    async def _hset(*args):
+        await sm.list_sessions(user_id, org)
+        return await hset(*args)
+
+    monkeypatch.setattr(session_redis, "zadd", _zadd)
+    monkeypatch.setattr(session_redis, "hset", _hset)
+    await sm.register_session(user_id, "new", organization_id=org)
+
+    assert not await is_token_blocked("new")
+    assert [s.jti for s in await sm.list_sessions(user_id, org)] == ["new"]
+
+
+@pytest.mark.asyncio
+async def test_a_suppliers_sessions_name_no_workspace_and_are_capped_together(
+    session_redis, monkeypatch
+):
+    from app.config import settings
+    from app.redis import get_active_sessions, get_session_meta
+    from app.services.session_management import SUPPLIER_PORTAL, register_session
+
+    monkeypatch.setattr(settings, "max_concurrent_sessions", 2)
+    supplier = uuid.uuid4()
+    for jti in ("s1", "s2"):
+        assert await register_session(supplier, jti, organization_id=SUPPLIER_PORTAL) == []
+    assert await register_session(supplier, "s3", organization_id=SUPPLIER_PORTAL) == ["s1"]
+    assert await get_active_sessions(supplier) == ["s2", "s3"]
+    assert all('"org"' not in raw for raw in (await get_session_meta(supplier)).values())
+
+
+def test_only_the_supplier_portal_opts_out_of_naming_a_workspace():
+    from pathlib import Path
+
+    app = Path(__file__).resolve().parents[1] / "app"
+    users = {
+        str(p.relative_to(app))
+        for p in app.rglob("*.py")
+        if "organization_id=SUPPLIER_PORTAL" in p.read_text() or "SessionScope" in p.read_text()
+    }
+    assert users == {"api/portal_auth.py", "services/session_management.py"}
 
 
 @pytest.mark.asyncio

@@ -8,6 +8,7 @@ off the real Redis instance so they run in CI without docker-compose.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import uuid
 from unittest.mock import patch
@@ -17,6 +18,9 @@ import pytest
 # ---------------------------------------------------------------------------
 # FakeRedis — minimal sorted-set + string surface the session helpers need.
 # ---------------------------------------------------------------------------
+
+#: The workspace every session here is signed in to, unless a test names its own.
+ORG = uuid.uuid4()
 
 
 class FakeRedis:
@@ -259,13 +263,17 @@ def test_register_session_blocklists_evicted(fake_redis):
     key = f"active_jtis:{user_id}"
     for i, jti in enumerate(seeded):
         fake_redis.zsets.setdefault(key, []).append((time.time() - (100 - i), jti))
+        meta = fake_redis.hashes.setdefault(f"session_meta:{user_id}", {})
+        meta[jti] = json.dumps({"org": str(ORG)}).encode()
     fake_redis.zsets[key].sort(key=lambda x: x[0])
 
     with patch("app.services.session_management.settings") as fake:
         fake.max_concurrent_sessions = 5
         fake.access_token_expire_minutes = 30
         new_jti = str(uuid.uuid4())
-        evicted = asyncio.run(session_management.register_session(user_id, new_jti))
+        evicted = asyncio.run(
+            session_management.register_session(user_id, new_jti, organization_id=ORG)
+        )
 
     assert evicted == [seeded[0]]
     # Evicted JTI must be on the blocklist, not just gone from the set.
@@ -283,7 +291,7 @@ def test_register_session_override_via_settings(fake_redis):
         fake.max_concurrent_sessions = 2
         fake.access_token_expire_minutes = 30
         for jti in jtis:
-            asyncio.run(session_management.register_session(user_id, jti))
+            asyncio.run(session_management.register_session(user_id, jti, organization_id=ORG))
             # Nudge the clock forward between iterations
             time.sleep(0.001)
 
@@ -305,7 +313,9 @@ def test_register_session_disabled_when_cap_is_zero(fake_redis):
         fake.max_concurrent_sessions = 0
         fake.access_token_expire_minutes = 30
         for _ in range(10):
-            asyncio.run(session_management.register_session(user_id, str(uuid.uuid4())))
+            asyncio.run(
+                session_management.register_session(user_id, str(uuid.uuid4()), organization_id=ORG)
+            )
 
     assert len(fake_redis.zsets[f"active_jtis:{user_id}"]) == 10
     # No blocklist entries since nothing was evicted.
@@ -458,6 +468,7 @@ def test_register_session_stores_metadata(fake_redis):
                     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/124.0 Safari/537.36"
                 ),
                 method="password",
+                organization_id=ORG,
             )
         )
         sessions = asyncio.run(session_management.list_sessions(user_id))
@@ -480,7 +491,11 @@ def test_register_session_clips_oversized_ip(fake_redis):
     with patch("app.services.session_management.settings") as fake:
         fake.max_concurrent_sessions = 5
         fake.access_token_expire_minutes = 30
-        asyncio.run(session_management.register_session(user_id, str(uuid.uuid4()), ip="9" * 5000))
+        asyncio.run(
+            session_management.register_session(
+                user_id, str(uuid.uuid4()), organization_id=ORG, ip="9" * 5000
+            )
+        )
         sessions = asyncio.run(session_management.list_sessions(user_id))
 
     assert len(sessions[0].ip) == 64
@@ -562,7 +577,9 @@ def test_list_sessions_uses_the_ttl_recorded_at_sign_in(fake_redis):
     with patch("app.services.session_management.settings") as fake:
         fake.max_concurrent_sessions = 0
         fake.access_token_expire_minutes = 60  # minted under a 60-minute token
-        asyncio.run(session_management.register_session(user_id, jti, ip="1.1.1.1"))
+        asyncio.run(
+            session_management.register_session(user_id, jti, organization_id=ORG, ip="1.1.1.1")
+        )
 
     # Backdate 40 minutes: past a 10-minute lifetime, well inside the 60 it holds.
     key = f"active_jtis:{user_id}"
@@ -650,7 +667,9 @@ def test_revoke_blocklists_past_the_tokens_own_expiry(fake_redis):
     with patch("app.services.session_management.settings") as fake:
         fake.max_concurrent_sessions = 0
         fake.access_token_expire_minutes = 60  # a 60-minute token
-        asyncio.run(session_management.register_session(user_id, doomed, ip="1.1.1.1"))
+        asyncio.run(
+            session_management.register_session(user_id, doomed, organization_id=ORG, ip="1.1.1.1")
+        )
 
     with patch("app.services.session_management.settings") as fake:
         fake.access_token_expire_minutes = 10  # operator shortened it since
@@ -670,8 +689,8 @@ def test_revoke_others_blocklists_past_the_tokens_own_expiry(fake_redis):
     with patch("app.services.session_management.settings") as fake:
         fake.max_concurrent_sessions = 0
         fake.access_token_expire_minutes = 60
-        asyncio.run(session_management.register_session(user_id, doomed))
-        asyncio.run(session_management.register_session(user_id, mine))
+        asyncio.run(session_management.register_session(user_id, doomed, organization_id=ORG))
+        asyncio.run(session_management.register_session(user_id, mine, organization_id=ORG))
 
     with patch("app.services.session_management.settings") as fake:
         fake.access_token_expire_minutes = 10
@@ -761,9 +780,13 @@ def test_eviction_and_logout_clear_session_metadata(fake_redis):
     with patch("app.services.session_management.settings") as fake:
         fake.max_concurrent_sessions = 1
         fake.access_token_expire_minutes = 30
-        asyncio.run(session_management.register_session(user_id, first, ip="1.1.1.1"))
+        asyncio.run(
+            session_management.register_session(user_id, first, organization_id=ORG, ip="1.1.1.1")
+        )
         time.sleep(0.002)
-        asyncio.run(session_management.register_session(user_id, second, ip="2.2.2.2"))
+        asyncio.run(
+            session_management.register_session(user_id, second, organization_id=ORG, ip="2.2.2.2")
+        )
 
     meta_key = f"session_meta:{user_id}"
     assert list(fake_redis.hashes[meta_key]) == [second]
@@ -781,7 +804,9 @@ def test_revoke_user_sessions_clears_metadata(fake_redis):
         fake.access_token_expire_minutes = 30
         for _ in range(3):
             asyncio.run(
-                session_management.register_session(user_id, str(uuid.uuid4()), ip="1.1.1.1")
+                session_management.register_session(
+                    user_id, str(uuid.uuid4()), organization_id=ORG, ip="1.1.1.1"
+                )
             )
         asyncio.run(session_management.revoke_user_sessions(user_id))
 

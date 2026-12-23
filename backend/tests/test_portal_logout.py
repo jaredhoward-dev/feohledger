@@ -150,11 +150,11 @@ async def test_portal_password_change_revokes_other_sessions_but_not_the_callers
     mine = create_vendor_access_token(vu.id, vu.vendor_id)
     mine_jti = decode_token(mine)["jti"]
     others = [str(uuid.uuid4()), str(uuid.uuid4())]
-    from app.services.session_management import register_session
+    from app.services.session_management import SUPPLIER_PORTAL, register_session
 
-    await register_session(vu.id, mine_jti, method="password")
+    await register_session(vu.id, mine_jti, method="password", organization_id=SUPPLIER_PORTAL)
     for jti in others:
-        await register_session(vu.id, jti, method="password")
+        await register_session(vu.id, jti, method="password", organization_id=SUPPLIER_PORTAL)
 
     resp = await portal_change_password(
         body=PortalChangePasswordRequest(
@@ -212,7 +212,7 @@ async def test_portal_password_change_rejects_a_wrong_current_password(portal_re
     """Negative control — a failed change must revoke nothing and audit no change."""
     from app.api.portal_auth import portal_change_password
     from app.schemas.portal import PortalChangePasswordRequest
-    from app.services.session_management import register_session
+    from app.services.session_management import SUPPLIER_PORTAL, register_session
 
     audits: list[dict] = []
 
@@ -223,7 +223,7 @@ async def test_portal_password_change_rejects_a_wrong_current_password(portal_re
 
     vu = _vendor_user()
     other = str(uuid.uuid4())
-    await register_session(vu.id, other, method="password")
+    await register_session(vu.id, other, method="password", organization_id=SUPPLIER_PORTAL)
 
     with pytest.raises(HTTPException) as exc:
         await portal_change_password(
