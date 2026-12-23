@@ -276,7 +276,7 @@ book the requisition, its approval cap and its budget draw in an invented one.
 
 | Endpoint | Auth | Notes |
 |----------|------|-------|
-| `POST /catalogs/{id}/punchout/start` | admin / ap_manager / **ap_clerk** | Buyers shop, so a clerk may start. 422 coded refusal (`detail = {code, message, params}`, `api/refusals.punchout_start_refusal_detail`): `catalog_not_punchout` / `no_punchout_url` / `punchout_not_configured` / `punchout_provider_not_configured` / `punchout_secret_host_unbound` / `punchout_secret_host_mismatch` (decisions §895) — fails closed. |
+| `POST /catalogs/{id}/punchout/start` | admin / ap_manager / **ap_clerk** | Buyers shop, so a clerk may start. 422 coded refusal (`detail = {code, message, params}`, `api/refusals.punchout_start_refusal_detail`): `catalog_not_punchout` / `no_punchout_url` / `punchout_not_configured` / `punchout_provider_not_configured` / `punchout_secret_host_unbound` / `punchout_secret_host_mismatch` (decisions §895) — fails closed. The web app states each in the reader's language (`frontend/src/lib/api/codedRefusals.ts`). |
 | `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart. |
 | `POST /catalogs/punchout/sessions/{id}/convert` | admin / ap_manager / ap_clerk | Returned cart → requisition. **Idempotent + row-locked** (`SELECT … FOR UPDATE` on the session; a session already carrying `converted_requisition_id` returns its existing requisition with `created=false`). Reuses `requisition_service` primitives (`line_total` / `recompute_total` / `next_requisition_number`) — never duplicated. |
 | `POST /catalogs/punchout/return/{slug}` | **PUBLIC-by-design** | The supplier cart return. No JWT. |

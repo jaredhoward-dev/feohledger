@@ -615,4 +615,11 @@ export const messages = {
 	'refusal.expensePreapprovalSegregation': "この事前承認を申請したのはあなたなので、別の人が判断する必要があります。",
 	'refusal.exceptionNotErpPaidReport': "この例外には、記録できる ERP 報告の支払いがありません。",
 	'refusal.adminPasswordResetSelf': "ここでは自分のパスワードをリセットできません。プロフィールから変更してください。",
+	// Why a punch-out session could not start (`api/refusals.PUNCHOUT_START_MESSAGES`, decisions §895).
+	'refusal.punchoutNotPunchout': "このカタログはパンチアウトカタログではありません。",
+	'refusal.punchoutNoUrl': "このパンチアウトカタログには、使用できるサプライヤー URL がありません。",
+	'refusal.punchoutNotConfigured': "このワークスペースではパンチアウトが設定されていません。サプライヤーの共有シークレットがありません。",
+	'refusal.punchoutProviderUnavailable': "このワークスペースに設定されたパンチアウトプロバイダーは利用できません。",
+	'refusal.punchoutSecretHostUnbound': "サプライヤーの共有シークレットがホストなしで保存されています。管理者がホストを指定して再入力する必要があります。",
+	'refusal.punchoutSecretHostMismatch': "このカタログのサプライヤー URL は、共有シークレットの入力先ホスト上にないため、シークレットは送信されませんでした。URL を修正するか、管理者に新しいホスト用のシークレットを入力してもらってください。",
 } satisfies RefusalMessages;

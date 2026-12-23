@@ -1747,6 +1747,15 @@ const BUILDERS: Record<string, Builder> = {
 	workspace_close_incomplete: fixed('refusal.workspaceCloseIncomplete'),
 	// A credential block whose stored value will not open (decisions §464).
 	credential_block_unopenable: fixed('refusal.credentialBlockUnopenable'),
+	// Why a punch-out session could not start (`POST /catalogs/{id}/punchout/start`,
+	// `api/refusals.py` PUNCHOUT_START_MESSAGES, decisions §895). No params: neither
+	// host refusal names the host or the URL.
+	catalog_not_punchout: fixed('refusal.punchoutNotPunchout'),
+	no_punchout_url: fixed('refusal.punchoutNoUrl'),
+	punchout_not_configured: fixed('refusal.punchoutNotConfigured'),
+	punchout_provider_not_configured: fixed('refusal.punchoutProviderUnavailable'),
+	punchout_secret_host_unbound: fixed('refusal.punchoutSecretHostUnbound'),
+	punchout_secret_host_mismatch: fixed('refusal.punchoutSecretHostMismatch'),
 	// A Lithic card webhook secret without its `whsec_` prefix (decisions §562).
 	card_webhook_secret_format: fixed('refusal.cardWebhookSecretFormat'),
 	// A CSV invoice row whose number is the same payable as another once
