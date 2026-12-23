@@ -939,7 +939,7 @@ def normalize_host(value: str) -> str | None:
         return None
     # Credentials or an escaped character in the authority are two more
     # spellings where parsers disagree on the host; a supplier URL needs neither.
-    if "@" in parts.netloc or "%" in parts.netloc:
+    if parts.username is not None or parts.password is not None or "%" in parts.netloc:
         return None
     host = host.rstrip(".")
     return host if _HOST_CHARS.fullmatch(host) else None
