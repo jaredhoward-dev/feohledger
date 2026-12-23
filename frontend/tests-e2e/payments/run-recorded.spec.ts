@@ -7,13 +7,12 @@ type TenantCreds = Parameters<typeof signInAndWait>[1];
  * /payments — what a run says about its settled payments reaching the books,
  * and what the History tab's one date column means (#797, decisions §777).
  *
- * Runs tab: `payments_recorded` (settled payments whose invoice reached
- * `paid` / `done`) beside `payments_completed` renders "Recorded in accounting
- * system" when they match, "n of m payments recorded" while some are stranded,
- * and nothing on a run with no settled payment. The retry row action follows
- * the SERVER's `actions.sync_erp` verdict alone — a fully recorded run keeps
- * it (§583: an invoice's `paid` lands before the accounting-system write-back,
- * so nothing stored proves that write).
+ * Runs tab: `payments_recorded` (settled payments the accounting system
+ * confirmed, decisions §909) beside `payments_recordable` renders "Recorded in
+ * accounting system" when they match, "n of m payments recorded" otherwise,
+ * naming any whose outcome is not known, and nothing on a run with no settled
+ * payment or no known outcome. The retry row action follows the SERVER's
+ * `actions.sync_erp` verdict alone, so a fully recorded run keeps it (§583).
  *
  * History tab: the Date column is the PAID day for a settled payment
  * (`completed_at`), the created day — marked as such — for one still in
@@ -26,10 +25,18 @@ const RUN_A = 'a1f777ed-0000-4000-8000-000000000001';
 const RUN_B = 'b2f777ed-0000-4000-8000-000000000002';
 const RUN_C = 'c3f777ed-0000-4000-8000-000000000003';
 const RUN_D = 'd4f777ed-0000-4000-8000-000000000004';
+const RUN_E = 'e5f777ed-0000-4000-8000-000000000005';
+const RUN_F = 'f6f777ed-0000-4000-8000-000000000006';
 
 /** `recorded` is `null` for a tenant with no accounting system configured;
  *  `recordable` is the settled payments FeohLedger itself made. */
-function run(id: string, completed: number, recorded: number | null, recordable = completed) {
+function run(
+	id: string,
+	completed: number,
+	recorded: number | null,
+	recordable = completed,
+	unknown = 0
+) {
 	return {
 		id,
 		status: completed > 0 ? 'completed' : 'draft',
@@ -41,6 +48,7 @@ function run(id: string, completed: number, recorded: number | null, recordable 
 		payments_completed: completed,
 		payments_recordable: recordable,
 		payments_recorded: recorded,
+		payments_record_unknown: unknown,
 		actions: {
 			sync_erp:
 				completed > 0
@@ -64,8 +72,15 @@ async function openRuns(page: Page, who: TenantCreds) {
 		(url) => url.pathname === RUNS_LIST_PATH,
 		(route) =>
 			json(route, {
-				items: [run(RUN_A, 2, 2), run(RUN_B, 3, 1), run(RUN_C, 0, 0), run(RUN_D, 2, null, 2)],
-				total: 4,
+				items: [
+					run(RUN_A, 2, 2),
+					run(RUN_B, 3, 1),
+					run(RUN_C, 0, 0),
+					run(RUN_D, 2, null, 2),
+					run(RUN_E, 4, 2, 4, 1),
+					run(RUN_F, 2, 0, 2, 2)
+				],
+				total: 6,
 				page: 1,
 				page_size: 100
 			})
@@ -121,6 +136,63 @@ test.describe('/payments Runs — the recorded state of a run', () => {
 		const row = rowFor(page, RUN_D);
 		await expect(row).toBeVisible();
 		await expect(row.getByTestId('run-recorded')).toHaveCount(0);
+	});
+
+	test('a payment whose outcome is not known is named, never counted as recorded', async ({
+		page,
+		tenantAdmin
+	}) => {
+		await openRuns(page, tenantAdmin);
+		await expect(rowFor(page, RUN_E).getByTestId('run-recorded')).toHaveText(
+			'2 of 4 payments recorded, 1 not known'
+		);
+		// Every payment settled before outcomes were stored: no claim either way,
+		// and the retry, which would find out, is still offered.
+		const old = rowFor(page, RUN_F);
+		await expect(old).toBeVisible();
+		await expect(old.getByTestId('run-recorded')).toHaveCount(0);
+		await expect(old.getByRole('button', { name: /Retry recording/ })).toBeVisible();
+	});
+
+	test('the run dialog says what its row says', async ({ page, tenantAdmin }) => {
+		await openRuns(page, tenantAdmin);
+		await page.route(
+			(url) => url.pathname === `/api/payments/runs/${RUN_B}`,
+			(route) =>
+				json(route, {
+					...run(RUN_B, 3, 1),
+					initiated_by: null,
+					requires_cfo_approval: false,
+					cfo_approved_by: null,
+					cfo_approved_at: null,
+					actions: {},
+					payments: []
+				})
+		);
+		await rowFor(page, RUN_B).getByRole('button', { name: /^View payment run/ }).click();
+		await expect(page.getByTestId('run-detail-recorded')).toHaveText('1 of 3 payments recorded');
+	});
+
+	test('two badges wrap inside the fixed Status column', async ({ page, tenantAdmin }) => {
+		await signInAndWait(page, tenantAdmin);
+		await page.route(
+			(url) => url.pathname === RUNS_LIST_PATH,
+			(route) =>
+				json(route, {
+					items: [{ ...run(RUN_C, 0, 0), requires_cfo_approval: true, cfo_approved_at: null }],
+					total: 1,
+					page: 1,
+					page_size: 100
+				})
+		);
+		await page.goto('/payments?tab=runs');
+		const badge = rowFor(page, RUN_C).locator('.badge.needs-cfo');
+		await expect(badge).toBeVisible();
+		// The Spanish label, the widest shipped, whatever locale the page is in:
+		// this pins the layout, and layout-stability.spec.ts the translations.
+		await badge.evaluate((el) => (el.textContent = 'Requiere director financiero'));
+		const cell = badge.locator('xpath=ancestor::td');
+		expect(await cell.evaluate((td) => td.scrollWidth - td.clientWidth)).toBeLessThanOrEqual(0);
 	});
 });
 

@@ -416,12 +416,15 @@ grid page instead of hand-rolling `<div class="grid-container"><table>`:
 Under a payment run's status badge, a muted `settled-line`
 (`data-testid="run-recorded"`) says what reached the customer's accounting
 system: "Recorded in accounting system" when every recordable payment is
-recorded, else "n of m payments recorded" (`payments_recorded` /
-`payments_recordable` off the run list; `backend/docs/payments.md` § Runs Tab).
+recorded, else "n of m payments recorded", with ", k not known" for payments
+whose outcome was never stored. The run dialog shows the same line. Both go
+through `utils/runRecorded.ts` (`backend/docs/payments.md` § Runs Tab).
 It renders nothing when the server reports `payments_recorded: null` — the
-tenant's adapter does not write payments back, so no claim is made — or when
-nothing is recordable. The retry row action keeps following the server's
-`actions.sync_erp` verdict (decisions §777, which amends §675).
+tenant's adapter does not write payments back, so no claim is made — when
+nothing is recordable, or when no payment's outcome is known. The retry row
+action keeps following the server's `actions.sync_erp` verdict, never this line
+(decisions §909). The badges above it sit in a wrapping flex row
+(`.run-badges`): two of them are wider than the fixed column in Spanish.
 
 The History tab has ONE date column, "Date": a `completed` payment's paid day
 (`completed_at`), otherwise its created day with a qualifier on a second line

@@ -17,6 +17,7 @@
 	} from '#lib/types/payment.ts';
 	import { paymentStore } from '#lib/stores/payments.svelte.ts';
 	import { appendUnique } from '#lib/utils/pagination.ts';
+	import { runRecordedCount, runRecordedMessage, type RunRecordedCounts } from '#lib/utils/runRecorded.ts';
 	import { api, ApiError } from '#lib/api.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
@@ -1540,34 +1541,16 @@
 	// the endpoint raises from): a run with at least one settled payment. The
 	// page used to offer it on every run that was not `draft` / `cancelled`,
 	// so a `failed` run, or one still `executing`, got a button that could
-	// only 409.
+	// only 409. A fully recorded run keeps it: the retry is idempotent, and the
+	// recorded line beside it is a display fact that never gates it (§583, §909).
 	function canSyncRunErp(run: RunItem): boolean {
 		return isAllowed(run.actions?.sync_erp);
 	}
 
-	/** The retry stays offered wherever the server would accept it, a fully
-	 *  recorded run included: an invoice's `paid` lands BEFORE the write-back
-	 *  to the accounting system, so nothing stored proves that write for every
-	 *  leg, and the retry is idempotent (§583, §675, §777). The row beside it
-	 *  now says what IS recorded, so a healthy run no longer reads as a
-	 *  problem — that, not the button, was the gap (#797).
-	 */
-	/** How many of the run's recordable payments reached the books, clamped. */
-	function runRecordedCount(run: RunItem): number {
-		return Math.min(run.payments_recordable ?? 0, run.payments_recorded ?? 0);
-	}
-
-	/** What the row says about its settled payments reaching the books —
-	 *  nothing when the tenant has no accounting system (`payments_recorded`
-	 *  is `null`: there is nothing to have recorded into) or when no settled
-	 *  payment is FeohLedger's to record (`payments_recordable` is 0). */
+	/** What the row says about its settled payments reaching the books. */
 	function runRecordedLabel(run: RunItem): string | null {
-		if (run.payments_recorded == null) return null;
-		const recordable = run.payments_recordable ?? 0;
-		if (recordable === 0) return null;
-		const recorded = runRecordedCount(run);
-		if (recorded === recordable) return m('payments.runs.recorded.all');
-		return m('payments.runs.recorded.some', { recorded, total: recordable });
+		const message = runRecordedMessage(run);
+		return message && m(message.key, message.params);
 	}
 
 	function openErpSync(run: RunItem) {
@@ -1620,7 +1603,7 @@
 	}
 
 	// Runs
-	interface RunItem {
+	interface RunItem extends RunRecordedCounts {
 		id: string;
 		status: string;
 		total_amount: number | null;
@@ -1641,13 +1624,6 @@
 		requires_cfo_approval?: boolean;
 		cfo_approved_at?: string | null;
 		payments_completed?: number;
-		/** `PaymentRunResponse` (decisions §777): `payments_recordable` is the
-		 *  settled payments FeohLedger itself made (one recorded as paid outside
-		 *  it is excluded); `payments_recorded` is how many of those have their
-		 *  invoice at `paid` / `done`, `null` when the tenant has no accounting
-		 *  system configured — then the row makes no claim. */
-		payments_recordable?: number;
-		payments_recorded?: number | null;
 		/** The CALLER's verdict on the row action, from
 		 *  `schemas/payment.py::PaymentRunListItem`: `actions.sync_erp` is
 		 *  `null` when `POST /runs/{id}/sync-erp` would accept, else the coded
@@ -3353,10 +3329,12 @@
 							</RowLink>
 						</td>
 						<td>
-							<Badge tone={runStatusTone(run.status)} variant={run.status}>{runRowLabel(run)}</Badge>
-							{#if run.status === 'draft' && run.requires_cfo_approval && !run.cfo_approved_at}
-								<Badge tone="warning" variant="needs-cfo">{m('payments.runs.needsCfo')}</Badge>
-							{/if}
+							<div class="run-badges">
+								<Badge tone={runStatusTone(run.status)} variant={run.status}>{runRowLabel(run)}</Badge>
+								{#if run.status === 'draft' && run.requires_cfo_approval && !run.cfo_approved_at}
+									<Badge tone="warning" variant="needs-cfo">{m('payments.runs.needsCfo')}</Badge>
+								{/if}
+							</div>
 							{#if runRecordedLabel(run)}
 								<span
 									class="settled-line"
@@ -4501,6 +4479,14 @@
 		display: block;
 		font-size: 0.75rem;
 		color: var(--text-muted);
+	}
+
+	/* A draft that needs a CFO carries two badges, wider together than the
+	   fixed Status column in Spanish: they wrap, the column never grows. */
+	.run-badges {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
 	}
 
 	/* Why a payment failed or is held: a coded, localised line under its
