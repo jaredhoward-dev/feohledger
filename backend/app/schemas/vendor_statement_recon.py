@@ -194,7 +194,7 @@ class CloseReadinessVendor(BaseModel):
     # ``materiality_currency`` at the current rate and rounded to
     # ``currency``'s minor unit. ``None`` with ``threshold_unconverted`` when
     # no rate was available: the run could not be judged, so it blocks
-    # (decisions §900).
+    # (decisions §899).
     materiality_threshold: MoneyAmount | None = None
     threshold_unconverted: bool = False
 

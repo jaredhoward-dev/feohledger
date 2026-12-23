@@ -479,7 +479,7 @@ key `statement_recon_materiality_default`, default `1000.00`), overridable
 per-request via `?materiality=` (≥ 0). Both are `Decimal`, so the comparison
 stays exact.
 
-### The threshold has a currency (decisions §900)
+### The threshold has a currency (decisions §899)
 
 The figure is an amount of the organisation's **reporting currency**
 (`currency_conversion.resolve_reporting_currency`), the setting and the

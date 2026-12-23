@@ -5,7 +5,7 @@ vendor's latest statement run is in the supplier's currency. This module states
 the first in the second through ``currency_conversion.convert_amount``, the
 reporting-currency path, so the reconciliation engine
 (``services/vendor_statement_recon``) stays pure and free of the FX stack
-(decisions §900).
+(decisions §899).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ async def materiality_in_run_currency(
     provider, a currency the provider does not quote, a provider error, a
     non-positive rate, a blank or malformed threshold currency. The caller
     treats ``None`` as "not judged" and blocks; the bare figure is never
-    compared across currencies (decisions §900).
+    compared across currencies (decisions §899).
     """
     if not threshold_currency or not run_currency:
         return None

@@ -758,7 +758,7 @@ async def close_readiness(
     )
     # The figure is an amount of the organisation's REPORTING currency, the
     # setting and the `?materiality=` override alike, and each run is judged
-    # against it converted into the run's own currency (decisions §900). A
+    # against it converted into the run's own currency (decisions §899). A
     # malformed reporting currency resolves to "" (a currency nothing is
     # denominated in), so no run can be judged against it and each one with an
     # open balance blocks.
