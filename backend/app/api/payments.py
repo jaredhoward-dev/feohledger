@@ -4321,44 +4321,32 @@ async def _active_run_payment_statuses(
 
 async def _run_recorded_counts(
     db: AsyncSession, run_ids: list[uuid.UUID], *, realm: str
-) -> dict[uuid.UUID, tuple[int, int]]:
-    """Per run, ``(recorded, recordable)`` — in ONE grouped query — for a
-    tenant whose accounting-system adapter writes payments back (the caller
-    has established that; decisions §777, amending §675).
+) -> dict[uuid.UUID, tuple[int, int, int]]:
+    """Per run, ``(recorded, recordable, unknown)`` — in ONE grouped query — for
+    a tenant whose accounting-system adapter writes payments back (the caller
+    has established that; §909, replacing §777's reading of failure flags).
 
     ``recordable``: the run's ACTIVE settled (`completed`) payments FeohLedger
     itself made whose invoice has a bill in the connected company to attach
     the payment to — the same test ``erp_payment_writeback.bill_for_writeback``
     applies (an `erp_reference` that is not `UNKNOWN`, posted in ``realm``).
-    A payment recorded as paid OUTSIDE FeohLedger (`provider ==
-    EXTERNAL_PAYMENT_PROVIDER`) is excluded: the sync-back never pushes it.
-    A direct-schedule invoice with no bill is excluded: there is nothing in
-    the books for the payment to reach.
+    Asked live, not read off a stored `not_needed`: a payment settled while the
+    ERP was disconnected is due again once it is back. A payment recorded as
+    paid OUTSIDE FeohLedger is excluded: the sync-back never pushes it.
 
-    ``recorded``: those whose invoice is `paid` / `done` AND carries no open or
-    escalated `erp_reconciliation` flag of the three kinds the write-back
-    leaves behind when it did NOT reach the books — refused or failed
-    (`erp_payment_writeback_failed`), the sync leg itself failed
-    (`erp_sync_back_failed`), or deferred behind a suspended credential
-    (`erp_payment_writeback_deferred`). `paid` alone is not evidence: it is
-    committed before the write-back is attempted (§675); the absence of the
-    flag the write-back raises on failure is the stored signal that it did.
+    ``recorded``: those whose write-back stored `written`. A voided payment is
+    not `completed`, so a run never claims one, whatever the ERP void did.
+
+    ``unknown``: those with no outcome stored although the invoice is `paid` /
+    `done` (settled before migration 0194, or being written now). An invoice
+    not yet `paid` is no unknown: its write-back has not started.
     Same superseded-attempt exclusion as ``_active_run_payment_statuses``.
     """
     from app.models.workflow import WorkflowInstance
+    from app.services.erp_writeback_outcome import WRITTEN
     from app.services.external_payment import EXTERNAL_PAYMENT_PROVIDER
-    from app.services.invoice_warning_catalog import ERP_UNNAMED_SUFFIX, EXCEPTION_PREFIX
-    from app.services.payment_erp_sync import ERP_SYNC_FAILURE_EXCEPTION_TYPE
 
-    # Stored as `description_code`: the catalogue's `exception.` namespace, and
-    # the `_unnamed` twin a tenant whose ERP has no product name gets.
-    not_in_books_codes = tuple(
-        EXCEPTION_PREFIX + name + suffix
-        for name in NOT_IN_BOOKS_FLAG_CODES
-        for suffix in ("", ERP_UNNAMED_SUFFIX)
-    )
-
-    counts: dict[uuid.UUID, tuple[int, int]] = {rid: (0, 0) for rid in run_ids}
+    counts: dict[uuid.UUID, tuple[int, int, int]] = {rid: (0, 0, 0) for rid in run_ids}
     if not run_ids:
         return counts
     superseded_q = select(Payment.retry_of_payment_id).where(
@@ -4375,46 +4363,29 @@ async def _run_recorded_counts(
             WorkflowInstance.state_data["erp_realm"].as_string() == realm,
         )
     )
-    not_in_books = exists(
-        select(1).where(
-            APException.invoice_id == Invoice.id,
-            APException.exception_type == ERP_SYNC_FAILURE_EXCEPTION_TYPE,
-            APException.status.in_(("open", "escalated")),
-            APException.description_code.in_(not_in_books_codes),
-        )
-    )
-    recordable_count = func.count().filter(has_bill)
-    recorded_count = func.count().filter(
-        has_bill,
-        Invoice.status.in_([s.value for s in SETTLED_STATUSES]),
-        not_(not_in_books),
-    )
     rows = await db.execute(
-        select(Payment.payment_run_id, recorded_count, recordable_count)
+        select(
+            Payment.payment_run_id,
+            func.count().filter(Payment.erp_writeback_outcome == WRITTEN),
+            func.count(),
+            func.count().filter(
+                Payment.erp_writeback_outcome.is_(None),
+                Invoice.status.in_([s.value for s in SETTLED_STATUSES]),
+            ),
+        )
         .join(Invoice, Payment.invoice_id == Invoice.id)
         .where(
             Payment.payment_run_id.in_(run_ids),
             Payment.id.notin_(superseded_q),
             Payment.status == PaymentStatus.completed.value,
             or_(Payment.provider.is_(None), Payment.provider != EXTERNAL_PAYMENT_PROVIDER),
+            has_bill,
         )
         .group_by(Payment.payment_run_id)
     )
-    for pay_run_id, recorded, recordable in rows.all():
-        counts[pay_run_id] = (int(recorded), int(recordable))
+    for pay_run_id, recorded, recordable, unknown in rows.all():
+        counts[pay_run_id] = (int(recorded), int(recordable), int(unknown))
     return counts
-
-
-# The `erp_reconciliation` flags (bare catalogue names) that say a settled
-# payment did NOT reach the accounting system although its invoice reads
-# `paid` (decisions §675, §777): the write-back refused or failed, the sync
-# leg failed, or the write-back is deferred behind a suspended credential.
-# `_run_recorded_counts` reads them as stored `description_code`s.
-NOT_IN_BOOKS_FLAG_CODES: tuple[str, ...] = (
-    "erp_payment_writeback_failed",
-    "erp_sync_back_failed",
-    "erp_payment_writeback_deferred",
-)
 
 
 async def _accounting_system_realm(org: Organization) -> str | None:
@@ -4505,7 +4476,7 @@ async def list_payment_runs(
     # Whether "recorded in accounting system" can be true of anything here —
     # an adapter that writes payments back, a connected company, a live
     # credential (`_accounting_system_realm`). Otherwise `payments_recorded`
-    # is reported as unknown (`None`), never as a count (decisions §675, §777).
+    # is reported as `None`, no claim, never as a count (decisions §675, §909).
     realm = await _accounting_system_realm(org)
     recorded = await _run_recorded_counts(db, run_ids, realm=realm) if realm is not None else {}
 
@@ -4536,7 +4507,8 @@ async def list_payment_runs(
                     pending=rollup.pending,
                     held=rollup.held,
                     recorded=recorded[run.id][0] if run.id in recorded else None,
-                    recordable=recorded.get(run.id, (0, 0))[1],
+                    recordable=recorded.get(run.id, (0, 0, 0))[1],
+                    record_unknown=recorded.get(run.id, (0, 0, 0))[2],
                     currency=currencies.get(run.id),
                 ).model_dump(),
                 # What `POST /runs/{id}/sync-erp` would answer the caller: its
@@ -4856,6 +4828,10 @@ async def get_payment_run(
             "invoice_amount": str(inv.amount)
             if inv is not None and inv.amount is not None
             else None,
+            # What became of its write-back to the ERP and, where it was not
+            # written, the coded reason (§909). `None`: not known.
+            "erp_writeback_outcome": p.erp_writeback_outcome,
+            "erp_writeback_code": p.erp_writeback_code,
         }
         for p, inv in rows
     ]
@@ -4867,6 +4843,13 @@ async def get_payment_run(
     rollup = rollup_payment_statuses(p.status for p in active)
     effective_status = derive_run_status(run.status, rollup)
     retryable_failures = count_retryable_failures(active)
+    # The list row's own figures, so the dialog and the row cannot disagree.
+    realm = await _accounting_system_realm(org)
+    recorded, recordable, record_unknown = (
+        (await _run_recorded_counts(db, [run.id], realm=realm))[run.id]
+        if realm is not None
+        else (None, 0, 0)
+    )
 
     return {
         "id": str(run.id),
@@ -4901,6 +4884,9 @@ async def get_payment_run(
         "payments_in_flight": rollup.in_flight,
         "payments_pending": rollup.pending,
         "payments_held": rollup.held,
+        "payments_recordable": recordable,
+        "payments_recorded": recorded,
+        "payments_record_unknown": record_unknown,
         # Failures `/runs/{id}/retry-failed` will ACTUALLY re-attempt — what
         # the retry button gates on. A failure we can't prove never reached the
         # processor (`is_retry_safe`) is excluded: the endpoint would only skip

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import { runRecordedMessage, type RunRecordedCounts } from '#lib/utils/runRecorded.ts';
 	import { api } from '#lib/api.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
@@ -126,7 +127,7 @@
 		invoice_amount?: string | null;
 	}
 
-	interface RunDetail {
+	interface RunDetail extends RunRecordedCounts {
 		id: string;
 		status: string;
 		total_amount: string;
@@ -198,6 +199,9 @@
 	}
 
 	let run = $state<RunDetail | null>(null);
+	/** What the run says about its payments reaching the books: the Runs row's
+	 *  own line, from the same figures. */
+	const recordedMessage = $derived(run && runRecordedMessage(run));
 	let loading = $state(true);
 
 	// One download for the whole run's remittance advice: a zip of each sent
@@ -717,6 +721,10 @@
 				{#if run.executed_at}
 					<dt>{m('paymentRuns.runDetail.executed')}</dt>
 					<dd>{fmtDate(run.executed_at)}</dd>
+				{/if}
+				{#if recordedMessage}
+					<dt>{m('paymentRuns.runDetail.recorded')}</dt>
+					<dd data-testid="run-detail-recorded">{m(recordedMessage.key, recordedMessage.params)}</dd>
 				{/if}
 			</dl>
 

@@ -1,12 +1,13 @@
-"""`GET /api/payments/runs/` says what reached the accounting system
-(`payments_recorded` / `payments_recordable`, decisions §777 amending §675).
+"""A payment run says what reached the accounting system (`payments_recorded` /
+`payments_recordable` / `payments_record_unknown`), on the list and in the
+dialog, counted from the write-back outcome each payment stores (decisions §909,
+replacing §777's reading of failure flags).
 
-A settled payment is RECORDED only on evidence: its invoice is `paid` / `done`
-AND no open `erp_reconciliation` flag says the write-back failed, the sync leg
-failed or the write-back is deferred. It is RECORDABLE only when FeohLedger made
-it and its invoice has a bill in the connected company. `payments_recorded` is
-`None` — no claim — for a tenant whose adapter does not write payments back,
-with no connected company, or whose credential is suspended."""
+Only a stored `written` counts as recorded. NULL is unknown and counted apart.
+A payment is recordable only when FeohLedger made it and its invoice has a bill
+in the connected company. `payments_recorded` is `None`, no claim, for a tenant
+whose adapter does not write payments back, with no connected company, or whose
+credential is suspended."""
 
 import uuid
 from datetime import UTC, datetime
@@ -23,7 +24,6 @@ from app.models.workspace_config_write import WorkspaceConfigWrite
 from app.services import config_suspension
 from app.services.erp_status_sync import erp_finding
 from app.services.external_payment import EXTERNAL_PAYMENT_PROVIDER
-from app.services.invoice_warning_catalog import exception_finding
 from app.services.payment_erp_sync import ERP_SYNC_FAILURE_EXCEPTION_TYPE
 from tests.test_config_suspension import _written_by
 
@@ -76,13 +76,15 @@ async def _seed_run(realdb) -> uuid.UUID:
     """One run. Active settled legs FeohLedger made, each with a bill in the
     connected company unless noted:
 
-    - A: invoice `paid`, no flag                          -> recorded
-    - B: invoice `payment_scheduled` (stranded)           -> recordable only
-    - R: invoice `paid`, OPEN write-back-refused flag     -> recordable only
-    - T: invoice `paid`, ESCALATED sync-leg-failed flag   -> recordable only
-    - S: invoice `paid`, RESOLVED write-back flag         -> recorded
-    - N: invoice `paid`, NO bill (direct schedule)        -> neither
-    - E: invoice `paid`, paid OUTSIDE FeohLedger          -> neither
+    - A: outcome `written`                                 -> recorded
+    - B: invoice `payment_scheduled`, no outcome (held)    -> recordable only
+    - R: outcome `failed`                                  -> recordable only
+    - T: outcome `not_needed` (the ERP was disconnected)   -> recordable only
+    - S: outcome `written`, an open failure flag beside it -> recorded
+    - U: invoice `paid`, no outcome (before 0194)          -> unknown
+    - N: invoice `paid`, NO bill (direct schedule)         -> neither
+    - E: invoice `paid`, paid OUTSIDE FeohLedger           -> neither
+    - V: outcome `written`, then voided                    -> neither
     Plus X (completed, superseded by the processing retry Y) and D (processing),
     which are not settled active legs at all.
     """
@@ -124,31 +126,36 @@ async def _seed_run(realdb) -> uuid.UUID:
         inv_r = invoice(InvoiceStatus.paid)
         inv_t = invoice(InvoiceStatus.paid)
         inv_s = invoice(InvoiceStatus.paid)
+        inv_u = invoice(InvoiceStatus.paid)
+        inv_v = invoice(InvoiceStatus.approved)
         inv_n = invoice(InvoiceStatus.paid, bill=False)
         inv_e = invoice(InvoiceStatus.paid)
         inv_x = invoice(InvoiceStatus.paid)
         inv_d = invoice(InvoiceStatus.payment_scheduled)
         await s.flush()
 
-        def flag(inv, finding, status):
-            s.add(
-                APException(
-                    invoice_id=inv.id,
-                    organization_id=info.org_id,
-                    exception_type=ERP_SYNC_FAILURE_EXCEPTION_TYPE,
-                    severity="error",
-                    description=finding["message"],
-                    description_code=finding["code"],
-                    description_params=finding["params"],
-                    status=status,
-                )
+        # A retry that failed after the write landed: its flag is a person's to
+        # clear, and says nothing about the payment already on the bill.
+        finding = erp_finding("erp_payment_writeback_failed", "quickbooks_online")
+        s.add(
+            APException(
+                invoice_id=inv_s.id,
+                organization_id=info.org_id,
+                exception_type=ERP_SYNC_FAILURE_EXCEPTION_TYPE,
+                severity="error",
+                description=finding["message"],
+                description_code=finding["code"],
+                description_params=finding["params"],
+                status="open",
             )
+        )
 
-        # The same codes production stores (`erp_payment_writeback.py`,
-        # `payment_erp_sync._flag_sync_failure`), built the same way.
-        flag(inv_r, erp_finding("erp_payment_writeback_failed", "quickbooks_online"), "open")
-        flag(inv_t, exception_finding("erp_sync_back_failed"), "escalated")
-        flag(inv_s, erp_finding("erp_payment_writeback_failed", "quickbooks_online"), "resolved")
+        def outcome(value, code=None):
+            return {
+                "erp_writeback_outcome": value,
+                "erp_writeback_code": code,
+                "erp_writeback_at": SETTLED_AT,
+            }
 
         def payment(inv, status, **extra):
             return Payment(
@@ -170,11 +177,13 @@ async def _seed_run(realdb) -> uuid.UUID:
         x = payment(inv_x, "failed", completed_at=SETTLED_AT)
         s.add_all(
             [
-                payment(inv_a, "completed"),
+                payment(inv_a, "completed", **outcome("written")),
                 payment(inv_b, "completed"),
-                payment(inv_r, "completed"),
-                payment(inv_t, "completed"),
-                payment(inv_s, "completed"),
+                payment(inv_r, "completed", **outcome("failed", "payment_account_not_mapped")),
+                payment(inv_t, "completed", **outcome("not_needed", "no_erp")),
+                payment(inv_s, "completed", **outcome("written")),
+                payment(inv_u, "completed"),
+                payment(inv_v, "voided", **outcome("written")),
                 payment(inv_n, "completed"),
                 payment(inv_e, "completed", provider=EXTERNAL_PAYMENT_PROVIDER),
                 x,
@@ -196,19 +205,50 @@ async def _run_item(realdb, run_id: uuid.UUID) -> dict:
     return items[0]
 
 
-async def test_recorded_needs_a_paid_bill_and_no_open_not_in_books_flag(realdb):
+async def test_only_a_stored_write_counts_as_recorded(realdb):
     await _set_erp(realdb, _quickbooks())
     run_id = await _seed_run(realdb)
     item = await _run_item(realdb, run_id)
-    # Recordable: A, B, R, T, S — settled, FeohLedger-made, with a bill. N has
-    # no bill, E was paid outside FeohLedger, X is superseded, Y/D not settled.
-    assert item["payments_recordable"] == 5
-    # Recorded: A and S only. B is not `paid`; R's write-back was refused and
-    # T's sync leg failed — both flags still open — so `paid` alone does not
-    # count them (§675). S's flag was resolved.
+    # A, B, R, T, S, U: settled, FeohLedger-made, with a bill.
+    assert item["payments_recordable"] == 6
+    # A and S. `paid` alone is no evidence (§675), and V was voided.
     assert item["payments_recorded"] == 2
+    # U only: B's invoice is not `paid`, so its write-back has not started.
+    assert item["payments_record_unknown"] == 1
     # The outcome tallies still count every settled active leg.
-    assert item["payments_completed"] == 7
+    assert item["payments_completed"] == 8
+
+
+async def test_the_dialog_and_the_row_carry_the_same_figures(realdb):
+    await _set_erp(realdb, _quickbooks())
+    run_id = await _seed_run(realdb)
+    item = await _run_item(realdb, run_id)
+    async with realdb.client(key="a") as c:
+        detail = (await c.get(f"/api/payments/runs/{run_id}")).json()
+    for key in ("payments_recordable", "payments_recorded", "payments_record_unknown"):
+        assert detail[key] == item[key], key
+    legs = {(p["erp_writeback_outcome"], p["erp_writeback_code"]) for p in detail["payments"]}
+    assert {("written", None), ("failed", "payment_account_not_mapped"), (None, None)} <= legs
+
+
+async def test_the_counts_are_one_query_for_any_number_of_runs(realdb):
+    from sqlalchemy import event
+
+    from app.api.payments import _run_recorded_counts
+
+    run_ids = [await _seed_run(realdb) for _ in range(3)]
+    async with realdb.sessionmaker("a")() as s:
+        connection = (await s.connection()).sync_connection
+        statements: list[str] = []
+
+        def count(_conn, _cur, statement, *_):
+            statements.append(statement)
+
+        event.listen(connection, "before_cursor_execute", count)
+        counts = await _run_recorded_counts(s, run_ids, realm=REALM)
+        event.remove(connection, "before_cursor_execute", count)
+    assert counts == {run_id: (2, 6, 1) for run_id in run_ids}
+    assert len(statements) == 1
 
 
 async def test_no_accounting_system_means_no_claim(realdb):

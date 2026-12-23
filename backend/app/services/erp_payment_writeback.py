@@ -45,6 +45,8 @@ Rules this module owns:
 * **Reserve -> call -> record, for the payment write too** (§584): a
   pending-write record is committed before ``post_payment`` and cleared with
   the recorded outcome; the sweep finishes one left behind.
+* **The outcome is stored on the payment, for display** (§909,
+  ``erp_writeback_outcome``). Nothing here reads it: a retry always asks the ERP.
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice import Invoice
 from app.models.payment import Payment
+from app.services import erp_writeback_outcome
 from app.services.audit_dispatch import dispatch_audit
 from app.services.erp_adapters.base import (
     DiscountCreditPayload,
@@ -152,6 +155,18 @@ def bill_for_writeback(state_data: dict | None, erp_config: dict | None) -> str 
     if state.get("erp_realm") != realm:
         return None
     return str(bill_id)
+
+
+def _unwritable_bill_code(state_data: dict | None) -> str:
+    """Why :func:`bill_for_writeback` found no bill, as the stored outcome's
+    code (§909)."""
+    state = state_data or {}
+    bill_id = state.get("erp_reference")
+    if not bill_id or state.get("erp_realm") == MOCK_BILL_REALM:
+        return erp_writeback_outcome.NO_BILL
+    if bill_id == "UNKNOWN":
+        return erp_writeback_outcome.BILL_UNIDENTIFIED
+    return erp_writeback_outcome.BILL_OUT_OF_REACH
 
 
 async def build_payment_payload(
@@ -304,9 +319,14 @@ async def write_back_payment(
     capabilities only, and the write is DEFERRED (:func:`_defer_write`).
     """
     if not reports_status_back(adapter):
+        # Nothing is read or stored here: a caller asks this first, and stores
+        # the reason itself (``ERP_TAKES_NO_PAYMENTS``).
         return SKIPPED
     bill_id = bill_for_writeback(state_data, erp_config)
     if bill_id is None:
+        await erp_writeback_outcome.record_not_needed(
+            db, payment.id, _unwritable_bill_code(state_data)
+        )
         return SKIPPED
     from sqlalchemy import select
 
@@ -371,6 +391,16 @@ async def write_back_payment(
         result = await adapter.post_payment(payload)
     except Exception as exc:  # noqa: BLE001 — an adapter bug is a failed write-back
         result = ErpPostResult(success=False, message=f"write-back error: {exc.__class__.__name__}")
+    # Before the credit and the bookkeeping below: what the ERP just said about
+    # the payment holds whatever becomes of those.
+    if result.success:
+        await erp_writeback_outcome.record_written(db, payment_key)
+    else:
+        await erp_writeback_outcome.record_failed(
+            db,
+            payment_key,
+            result.refusal_code or (ERP_POST_FAILED if result.not_posted else WRITE_UNCONFIRMED),
+        )
     if result.success and credit_payload is not None:
         # Only after our payment stands on the bill: the credit is capped by
         # what the bill still has open AFTER it (the adapter refuses more).
@@ -551,7 +581,7 @@ async def write_back_payment(
                 payment_id=payment.id,
                 payment_run_id=payment.payment_run_id,
                 bill_id=bill_id,
-                failure=refusal["code"] if refusal else "erp_post_failed",
+                failure=refusal["code"] if refusal else ERP_POST_FAILED,
                 refusal=refusal,
                 retryable=result.retryable,
                 # A string, not a bool: the dedupe compares the JSON text.
@@ -665,6 +695,7 @@ async def write_back_settled_payment(org_id: uuid.UUID, payment_id: uuid.UUID) -
         # pending-write record is what the sweep resumes once it is confirmed.
         found = await _org_erp(org_id)
         if found is None:
+            await _record_settled_unwritten(org_id, payment_id, failed=False)
             return SKIPPED
         org, erp_config, adapter, suspended = found
         factory = async_sessionmaker(get_tenant_engine(org.db_name), expire_on_commit=False)
@@ -689,7 +720,47 @@ async def write_back_settled_payment(org_id: uuid.UUID, payment_id: uuid.UUID) -
             payment_id,
             exc.__class__.__name__,
         )
+        await _record_settled_unwritten(org_id, payment_id, failed=True)
         return FAILED
+
+
+async def _record_settled_unwritten(
+    org_id: uuid.UUID, payment_id: uuid.UUID, *, failed: bool
+) -> None:
+    """:func:`write_back_settled_payment` never reached the write: store why
+    (§909), read off the public configuration. ``failed``: it broke on the way
+    (the ERP credentials would not open, the adapter would not build), else
+    nothing takes the payment. Never raises."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.database import control_session_factory, get_tenant_engine
+    from app.models.organization import Organization
+    from app.services.provider_credentials import block_settings
+
+    try:
+        async with control_session_factory() as ctrl:
+            org = await ctrl.get(Organization, org_id)
+        if org is None:
+            return
+        async with async_sessionmaker(get_tenant_engine(org.db_name))() as db:
+            if failed:
+                await erp_writeback_outcome.record_unsent(
+                    db, payment_id, erp_writeback_outcome.SYNC_BACK_FAILED
+                )
+                return
+            await erp_writeback_outcome.record_not_needed(
+                db,
+                payment_id,
+                erp_writeback_outcome.ERP_TAKES_NO_PAYMENTS
+                if block_settings(org.settings, "erp")
+                else erp_writeback_outcome.NO_ERP,
+            )
+    except Exception as exc:  # noqa: BLE001 — a display fact, after the commit
+        logger.warning(
+            "[payment-writeback] could not store why payment %s was not written: %s",
+            payment_id,
+            exc.__class__.__name__,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -764,6 +835,8 @@ WRITE_UNCONFIRMED = "unconfirmed"
 #: ``erp_report["failure"]`` when a pending write names another bill than the
 #: one its invoice points at now: kept, never retried there (decisions §588).
 WRITE_BILL_CHANGED = "bill_changed"
+#: ``erp_report["failure"]`` of a refusal the ERP gave no code for.
+ERP_POST_FAILED = "erp_post_failed"
 
 
 def _credit_marker(payload: DiscountCreditPayload, credit_id: str | None) -> dict:
@@ -1130,6 +1203,11 @@ async def _reserve_write(
         )
     ):
         await db.commit()
+        if status == "completed" and record is not None:
+            if record.get("exhausted"):
+                await erp_writeback_outcome.record_failed(db, payment_id, RETRIES_EXHAUSTED)
+            elif not _claim_live(record, now):
+                await erp_writeback_outcome.record_failed(db, payment_id, WRITE_BILL_CHANGED)
         return None
     attempts = int((record or {}).get("attempts") or 0)
     if attempts >= MAX_WRITE_ATTEMPTS:
@@ -1172,6 +1250,7 @@ async def _reserve_write(
             dedupe_on=("outcome", "failure"),
         )
         await db.commit()
+        await erp_writeback_outcome.record_failed(db, payment_id, RETRIES_EXHAUSTED)
         return None
     token = uuid.uuid4().hex
     until = (now + timedelta(seconds=CREDIT_CLAIM_SECONDS)).isoformat()
@@ -1223,6 +1302,9 @@ async def _defer_write(
         )
         await _open_deferred_flag(db, organization_id=invoice.organization_id, erp_type=erp_type)
     await db.commit()
+    await erp_writeback_outcome.record_unsent(
+        db, payment_id, erp_writeback_outcome.CREDENTIAL_SUSPENDED
+    )
     return DEFERRED
 
 
@@ -1539,6 +1621,7 @@ async def _resume_one_write(
                 dedupe_on=("outcome", "failure"),
             )
         await db.commit()
+        await erp_writeback_outcome.record_failed(db, payment_id, WRITE_BILL_CHANGED)
         return True
     state = dict(instance.state_data or {})
     await db.commit()
@@ -2020,6 +2103,7 @@ async def void_written_payment(org_id: uuid.UUID, payment_id: uuid.UUID) -> str:
             correlation = invoice.correlation_id or payment.correlation_id or invoice.id
             invoice_id = invoice.id
             run_id = payment.payment_run_id
+            writeback_seen_at = payment.erp_writeback_at
             # What an earlier attempt recorded of our discount credit (§577):
             # the id a previous void stored before deleting anything, or the
             # one an unapplied credit's write-back stored.
@@ -2112,6 +2196,15 @@ async def void_written_payment(org_id: uuid.UUID, payment_id: uuid.UUID) -> str:
                 result = credit
             else:
                 result = await adapter.void_payment(payload)
+                # A failed void stores nothing: the ERP still holds the payment,
+                # so ``written`` stays true of it (§909).
+                if result.success:
+                    await erp_writeback_outcome.record_voided(
+                        db,
+                        payment_id,
+                        seen_at=writeback_seen_at,
+                        found=bool(result.erp_document_id),
+                    )
             invoice = await db.get(Invoice, invoice_id)
             if credit is not None and credit.success and credit.erp_document_id:
                 await dispatch_audit(

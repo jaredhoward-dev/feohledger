@@ -192,9 +192,9 @@ count, and execution date.
 
 Beside its status, a run says what reached the customer's books:
 **"Recorded in accounting system"** when every *recordable* payment is
-recorded, else **"n of m payments recorded"** (decisions §777, which amends
-§675). On `PaymentRunResponse`, both counts derive on read
-(`_run_recorded_counts`, one grouped query per page):
+recorded, else **"n of m payments recorded"**, and the run dialog says the same
+from the same figures. Counted from the outcome each payment stores (decisions
+§909), in one grouped query per page (`_run_recorded_counts`):
 
 - `payments_recordable` — the run's settled (`completed`, active) payments
   FeohLedger itself made whose invoice has a bill in the connected company to
@@ -203,13 +203,14 @@ recorded, else **"n of m payments recorded"** (decisions §777, which amends
   recorded as paid *outside* FeohLedger (`provider == "external"`, never
   pushed) and a direct-schedule invoice with no bill (nothing in the books to
   reach).
-- `payments_recorded` — those whose invoice is `paid` / `done` **and** carries
-  no open or escalated `erp_reconciliation` flag of the kinds the write-back
-  leaves when it did not reach the books: `erp_payment_writeback_failed`,
-  `erp_sync_back_failed`, `erp_payment_writeback_deferred`
-  (`NOT_IN_BOOKS_FLAG_CODES`). `paid` alone is not evidence — it is committed
-  before the write-back is attempted; the absence of the flag the write-back
-  raises on failure is the stored signal that it succeeded.
+- `payments_recorded` — those whose `erp_writeback_outcome` is `written`.
+  `paid` alone is not evidence: it is committed before the write-back is
+  attempted. A voided payment is not `completed`, so it is in neither count.
+- `payments_record_unknown` — those with no outcome stored although the invoice
+  is `paid` (settled before migration 0194, or being written now). Never
+  counted as recorded, and named: "n of m payments recorded, k not known". A run
+  where none is known says nothing; "Retry recording" asks the ERP and stores
+  the answer.
 - `payments_recorded` is **`null`** — the row makes no claim — whenever
   "recorded in accounting system" can be true of nothing here
   (`_accounting_system_realm`): no `settings.erp` block; an adapter that does
@@ -227,13 +228,33 @@ the sync pass commits `paid` before it writes the payment back to the ERP, so
 a refused or failed write-back (ERP down, `payment_account_not_mapped`, a
 dropped discount-credit claim) leaves the invoice `paid` with the bill still
 open there, and this retry is how it is finished. The pass is idempotent on
-the payment id, so a retry on a healthy run is a no-op. The "n of m payments
-recorded" line beside the status is NOT a stored per-leg confirmation (§675
-rejected that column): it reads the write-back's own failure flags — a leg
-counts as recorded only while its invoice is `paid` and no open
-`erp_reconciliation` flag says the write-back failed, the sync leg failed or
-the write-back is deferred — and it is withheld (`null`) for a tenant whose
-adapter does not write payments back at all (§777).
+the payment id, so a retry on a healthy run is a no-op. The recorded line never
+gates it.
+
+**The stored outcome** (`payments.erp_writeback_outcome`, `_code`, `_at`;
+written only by `services/erp_writeback_outcome`):
+
+| Outcome | Means | `erp_writeback_code` |
+|---|---|---|
+| `written` | The ERP answered that our payment is on the bill | none |
+| `not_needed` | Nothing to write to | `recorded_outside`, `no_erp`, `erp_takes_no_payments`, `no_bill`, `bill_unidentified` (pushed, but the ERP gave no id), `bill_out_of_reach` (in a company this connection does not reach) |
+| `failed` | Not written, or not known to be | The refusal's own code; else `erp_post_failed`, `unconfirmed` (it may be there), `retries_exhausted`, `bill_changed`; or, with nothing sent, `payment_sync_back_failed`, `credential_suspended` |
+| `voided` | Written, then voided in the ERP (or found gone by the void) | none |
+| NULL | Not known | none |
+
+- **Display only.** No payment, transition or retry reads it
+  (`test_only_the_writer_and_the_run_display_read_the_columns`).
+- A success replaces anything. A failure never replaces `written`, except the
+  ERP's own `bill_payment_voided`: someone voided that payment there. A leg that
+  sent nothing (`not_needed`, or the two unsent codes) never replaces what an
+  attempt found.
+- A payment not yet settled, or whose invoice is not `paid` yet (a short
+  settlement, an uncharged card), stores nothing: its write-back is to come.
+- **A void** changes the outcome only once the ERP void finishes. Until then,
+  or if the ERP refuses it, a voided payment still says `written`, because the
+  ERP still shows it; no run counts it.
+- `written` is what the last write-back saw. A payment someone removes in the
+  ERP afterwards is learned at the next retry.
 
 `GET /runs/{id}/remittance` (admin, AP manager, CFO) downloads every sent
 payment's remittance advice (completed or in flight; superseded retry attempts
