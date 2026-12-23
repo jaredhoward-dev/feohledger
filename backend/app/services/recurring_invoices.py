@@ -708,19 +708,21 @@ async def _gl_code_for_generation(
     ]
 
 
-def _bill_figures(template: RecurringInvoiceTemplate, run_on: date, invoice_number: str) -> dict:
+def _bill_figures(
+    template: RecurringInvoiceTemplate, run_on: date, invoice_number: str
+) -> SimpleNamespace:
     """The generated invoice's own figures, in one place so the anomaly model
     is asked about exactly the bill :func:`generate_one` then writes."""
-    return {
-        "invoice_number": invoice_number,
-        "vendor_name": template.vendor_name,
-        "vendor_id": template.vendor_id,
-        "description": template.description,
-        "amount": template.amount,
-        "currency": template.currency,
-        "invoice_date": run_on,
-        "po_number": template.po_number,
-    }
+    return SimpleNamespace(
+        invoice_number=invoice_number,
+        vendor_name=template.vendor_name,
+        vendor_id=template.vendor_id,
+        description=template.description,
+        amount=template.amount,
+        currency=template.currency,
+        invoice_date=run_on,
+        po_number=template.po_number,
+    )
 
 
 #: How many times one generation asks the anomaly model before giving up on a
@@ -772,7 +774,7 @@ async def ask_anomaly_ahead(
                 # What `generate_one` leaves unset on the invoice.
                 payment_method=None,
                 remit_to_address=None,
-                **_bill_figures(template, run_on, _generated_invoice_number(period_key)),
+                **vars(_bill_figures(template, run_on, _generated_invoice_number(period_key))),
             )
             facts = await anomaly_facts(db, bill, vendor)
     await db.rollback()
@@ -901,11 +903,22 @@ async def generate_one(
         if asked.rpartition("-")[0] == invoice_number.rpartition("-")[0]:
             invoice_number = asked
 
+    figures = _bill_figures(template, run_on, invoice_number)
     invoice = Invoice(
         organization_id=template.organization_id,
         entity_id=template.entity_id,
         correlation_id=correlation_id,
-        **_bill_figures(template, run_on, invoice_number),
+        # Named one by one, as every construction site is (guarded for `currency`).
+        # One left out here differs from what the model was asked about, which
+        # `refresh_warnings` refuses as outdated.
+        invoice_number=figures.invoice_number,
+        vendor_name=figures.vendor_name,
+        vendor_id=figures.vendor_id,
+        description=figures.description,
+        amount=figures.amount,
+        currency=figures.currency,
+        invoice_date=figures.invoice_date,
+        po_number=figures.po_number,
         payment_terms=template.payment_terms,
         gl_account=gl_account,
         warnings=gl_warnings,
