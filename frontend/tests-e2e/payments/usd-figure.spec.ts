@@ -166,7 +166,7 @@ test.describe('/payments: a completed payment’s US-dollar figure', () => {
 		await expect(page.getByTestId('usd-figure-source')).toHaveValue('Bank rate');
 	});
 
-	test('a coded refusal is stated in the reader\'s language, not the server\'s', async ({ page }) => {
+	test('a coded refusal is localized in the dialog', async ({ page }) => {
 		await mockHistory(page, () => payment());
 		await page.route(`**/api/payments/${PAYMENT_ID}/usd-reported-amount`, (r) =>
 			r.fulfill({
