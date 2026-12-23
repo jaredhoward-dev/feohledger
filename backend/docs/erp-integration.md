@@ -4582,7 +4582,23 @@ skip or repeat rows. **`$filter` and `$orderby` work on integers and dates
 only** — "Filter and Orderby will not work for string values of any kind"
 (`https://accounting.sageone.co.za/Marketing/DeveloperProgram.aspx`) — so no
 lookup here ever filters on a name, a reference or a document number. The
-supplier, account and purchase-order listings read up to
+supplier and account syncs page by ID (decisions §896): `list_vendor_page` /
+`list_gl_account_page` read 100 rows a call under `$orderby=ID`, each page
+after the first filtered `ID gt <last ID read>` (cursor: that ID), so the
+streamed walk reaches `SYNC_STREAM_MAX_PAGES` x 100 = 100,000 rows, and a row
+deleted between two requests cannot slide a live row past a `$skip` boundary
+(the syncs would read it as gone). A page ends the walk when it holds as many
+rows as Sage's `TotalResults` counted (or, with no count, when it is short);
+a short page that the count says is not the last goes on, since Sage lets a
+key's paging limit be changed. A non-200, a transport error or 401, a body
+without a `Results` list, a row that is not an object or has no positive
+integer `ID`, IDs that do not rise past the cursor (the filter ignored), an
+empty page the count says is not empty, or a cursor the adapter never issued
+(refused before any request) raises `ErpListingIncomplete` `fetch_failed`,
+never an empty last page. The `gt` operator is not named in Sage's pages (only
+"a subset of the OData protocol" on integers and dates); were it ignored, the
+walk fails `fetch_failed` and no link is lost. The one-shot listings and the
+purchase-order listing still read `$skip` pages up to
 `SYNC_LISTING_MAX_ROWS` and raise `ErpListingIncomplete` on a failed page (a
 transport error or a 401 included) or past it; an inactive supplier or account
 is emitted `active=False`, not dropped. `Supplier/Get` "excludes records where
