@@ -10,7 +10,7 @@ rate came from and the date the rate is of. The person states the figure, and
 the row and the trail say who and when.
 
 The stated figure is compared with what the workspace's FX provider says the
-payment came to on the rate's date (decisions §907). The comparison is advice:
+payment came to on the rate's date (decisions §908). The comparison is advice:
 a figure far from it is refused until the person says it is right, and what the
 provider's rate gives is never recorded as the payment's figure (§35).
 
@@ -56,7 +56,7 @@ USD_FIGURE_IMPLAUSIBLE = "payment_usd_figure_implausible"
 #: another source, or a yearly average, moves a figure by a few percent; a
 #: slipped decimal, an amount left in its own currency or a rate applied upside
 #: down moves it by more, unless the currency is worth nearly a dollar.
-#: Reasoning and what it misses: decisions §907.
+#: Reasoning and what it misses: decisions §908.
 PLAUSIBLE_SHARE = Decimal("0.10")
 #: A cent either way is always plausible: on a payment of a few cents, rounding
 #: alone passes :data:`PLAUSIBLE_SHARE`.
@@ -329,7 +329,7 @@ async def record_usd_figure(
     * **Implausible.** A figure outside :data:`PLAUSIBLE_SHARE` of what ``rate``
       gives is refused unless ``acknowledge_implausible``; the audit row then
       says so, with the provider's figure. With no rate it is recorded, and the
-      audit row says no comparison was made (decisions §907).
+      audit row says no comparison was made (decisions §908).
     * **Correction.** A different figure replaces the recorded one, with the
       figure it replaced on the audit row. Refused once a 1099 filing exists for
       the payment's tax year (any filing the partner did not reject whole): the

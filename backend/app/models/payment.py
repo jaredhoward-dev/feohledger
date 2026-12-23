@@ -323,7 +323,7 @@ class Payment(Base, EntityMixin, TimestampMixin):
     usd_reported_as_of: Mapped[date | None] = mapped_column(Date)
     usd_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Who stated the figure now on the row: set when it is recorded and again
-    # on each correction (decisions §907, migration 0193). No FK: a
+    # on each correction (decisions §908, migration 0193). No FK: a
     # control-plane id. NULL beside a figure recorded before 0193, whose
     # recorder is on the audit row, so it is outside the CHECK above.
     usd_reported_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))

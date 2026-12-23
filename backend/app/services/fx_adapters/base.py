@@ -70,7 +70,7 @@ class FXAdapter(Protocol):
         payment. `as_of` is the moment the provider says the rate is of.
         Raise `FXRateDateUnavailable` when the provider cannot speak for that
         day: a current or static rate passed off as the day's would be a
-        fabricated comparison (decisions §907).
+        fabricated comparison (decisions §908).
         """
         ...
 

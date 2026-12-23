@@ -3762,7 +3762,7 @@ class RecordUsdFigureRequest(BaseModel):
     # A calendar date only, as the schema says (`schemas/dates.IsoDate`).
     rate_as_of: IsoDate
     # "The figure is right": records one the FX provider's rate for the date
-    # makes look wrong (decisions §907). A JSON boolean only.
+    # makes look wrong (decisions §908). A JSON boolean only.
     acknowledge_implausible: StrictBool = False
 
     @field_validator("usd_amount")
@@ -3809,7 +3809,7 @@ async def record_payment_usd_figure(
     of; the figure recorded is always theirs (§35). One far from what the
     workspace's FX provider's rate for that date gives is refused, 409
     `payment_usd_figure_implausible`, until sent again with
-    `acknowledge_implausible: true` (§907). `PUT`: the same figure
+    `acknowledge_implausible: true` (§908). `PUT`: the same figure
     again is a no-op with no second audit row, a different one is a correction
     audited with the figure it replaced, and a correction is refused once 1099s
     for the payment's tax year have been filed. Rules and refusal codes:

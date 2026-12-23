@@ -316,7 +316,7 @@ class PaymentResponse(BaseModel):
     usd_reported_rate_source: str | None = None
     usd_reported_as_of: str | None = None
     usd_reported_at: str | None = None
-    # Who stated that figure (decisions §907). `None` beside a figure recorded
+    # Who stated that figure (decisions §908). `None` beside a figure recorded
     # before migration 0193.
     usd_reported_by_user_id: str | None = None
 

@@ -275,7 +275,7 @@ class MyAdapter:
 
 Registered: `mock`, `openexchangerates`. Wise / Tipalti slot in via the same pattern.
 
-`get_rate_on` is the rate of a past UTC day, for checking a figure a person states (`services/payment_usd_figure`, decisions §907), never for pricing a payment. An adapter that cannot speak for the day raises `FXRateDateUnavailable` and never substitutes a current rate: `mock` answers only for days named in `settings.fx.mock_rates_by_date`, `openexchangerates` reads `historical/<day>.json`.
+`get_rate_on` is the rate of a past UTC day, for checking a figure a person states (`services/payment_usd_figure`, decisions §908), never for pricing a payment. An adapter that cannot speak for the day raises `FXRateDateUnavailable` and never substitutes a current rate: `mock` answers only for days named in `settings.fx.mock_rates_by_date`, `openexchangerates` reads `historical/<day>.json`.
 
 An FX provider with no registered adapter raises `UnknownFxProviderError` (absent/empty still resolves to `mock` — the local-first default). This is the sharpest of the three fail-closed dispatchers: the rate is locked onto the Payment row once and never re-fetched, so the old `mock` fallback wrote a plausible-but-wrong figure off a hardcoded table that then drove the real outflow and `realized_fx_gain_loss_for_settlement`. The international leg now fails the payment with `failure_reason="fx_provider_unsupported"`; expenses refuse the attach / leave the report figure NULL so the CFO gate fails closed; the CFO dashboard reports `available: false`. See `../docs/decisions.md` §29.
 

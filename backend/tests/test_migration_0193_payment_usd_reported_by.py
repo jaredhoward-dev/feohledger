@@ -1,5 +1,5 @@
 """Migration 0193 against a real tenant: the recorder column, a
-re-run, the downgrade, and a no-op on the control plane (decisions §907).
+re-run, the downgrade, and a no-op on the control plane (decisions §908).
 
 The realdb harness builds a tenant with ``create_all``, so the column exists
 there without the revision ever running. Always left upgraded so later tests

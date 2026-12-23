@@ -2,7 +2,7 @@
 
 Why
 ---
-``docs/decisions.md`` §907. Migration 0192 gave ``payments`` the figure a
+``docs/decisions.md`` §908. Migration 0192 gave ``payments`` the figure a
 person records for the 1099, and left who recorded it to the audit row, which
 is written off the request in ``FEOH_AUDIT_MODE=lambda``.
 ``usd_reported_by_user_id`` holds the person whose figure is on the row, set

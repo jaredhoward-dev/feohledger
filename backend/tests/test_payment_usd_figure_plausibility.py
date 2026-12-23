@@ -1,5 +1,5 @@
 """A stated US-dollar figure is checked against the FX provider's rate for its
-date, and the payment keeps who stated it (decisions §907).
+date, and the payment keeps who stated it (decisions §908).
 
 The first half is the comparison itself, with no database. The second half
 drives ``PUT /api/payments/{id}/usd-reported-amount`` against real Postgres
