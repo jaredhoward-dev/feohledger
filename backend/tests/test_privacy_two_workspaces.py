@@ -777,9 +777,18 @@ async def test_the_account_is_erased_only_once_the_person_has_left_every_other_w
     assert blocked.status_code == 409, blocked.text
     detail = blocked.json()["detail"]
     assert detail["code"] == "account_erasure_blocked"
-    assert [(b["kind"], b["slug"], b["name"]) for b in detail["params"]["blockers"]] == [
-        ("workspace_member", f["a"].slug, org_names["a"])
-    ]
+    # The whole of `params` here, of the step-up refusal and of the success
+    # below: `frontend/tests-e2e/auth/account-privacy.spec.ts` stubs these
+    # answers, so a changed field changes that stub too.
+    (blocker,) = detail["params"]["blockers"]
+    assert f["a"].slug in blocker.pop("sign_in_url")
+    assert blocker == {
+        "kind": "workspace_member",
+        "name": org_names["a"],
+        "slug": f["a"].slug,
+        "is_owner": False,
+    }
+    assert detail["params"]["deferrals"] == []
     async with realdb.control_sessionmaker()() as s:
         assert (await s.get(User, uid)).email == f["email"]
 
@@ -791,9 +800,23 @@ async def test_the_account_is_erased_only_once_the_person_has_left_every_other_w
     # Now the step-up is what stands in the way, and then nothing does.
     unproven = await _erase_my_account(realdb, "b", token_b, password=None)
     assert unproven.status_code == 403, unproven.text
-    assert unproven.json()["detail"]["code"] == "account_step_up_required"
+    unproven_detail = unproven.json()["detail"]
+    assert unproven_detail.pop("message")
+    assert unproven_detail == {
+        "code": "account_step_up_required",
+        "params": {},
+        "needs": ["password"],
+    }
     done = await _erase_my_account(realdb, "b", token_b)
     assert done.status_code == 200, done.text
+    assert set(done.json()) == {
+        "status",
+        "completed_at",
+        "passkeys_deleted",
+        "sessions_revoked",
+        "documents_failed",
+        "orphaned_objects_failed",
+    }
     assert done.json()["status"] == "completed"
     assert done.json()["passkeys_deleted"] == 1
 
@@ -921,7 +944,9 @@ async def test_both_self_service_routes_ask_for_the_second_factor_when_one_is_en
         assert (user.mfa_enabled, user.mfa_secret) == (False, None)
 
 
-async def test_account_erasure_needs_confirm_and_never_orphans_a_workspace(realdb, session_redis):
+async def test_account_erasure_needs_confirm_and_never_orphans_a_workspace(
+    realdb, session_redis, org_names
+):
     """The seeded admin of a is its last admin (and may be its owner): their
     own request is refused with what holds the account, and nothing changes."""
     admin_id = realdb.info("a").users["admin"]
@@ -935,7 +960,12 @@ async def test_account_erasure_needs_confirm_and_never_orphans_a_workspace(reald
     async with _no_owner(realdb, "a"):
         resp = await _erase_my_account(realdb, "a", token)
     assert resp.status_code == 409, resp.text
-    assert [b["kind"] for b in resp.json()["detail"]["params"]["blockers"]] == ["last_admin"]
+    assert resp.json()["detail"]["params"] == {
+        "blockers": [
+            {"kind": "last_admin", "name": org_names["a"], "slug": realdb.info("a").slug},
+        ],
+        "deferrals": [],
+    }
 
     # As the workspace's owner, that is what holds the account instead.
     async with realdb.control_sessionmaker()() as s:
@@ -950,7 +980,12 @@ async def test_account_erasure_needs_confirm_and_never_orphans_a_workspace(reald
     async with _no_owner(realdb, "a", owner=own):
         resp = await _erase_my_account(realdb, "a", token)
     assert resp.status_code == 409, resp.text
-    assert [b["kind"] for b in resp.json()["detail"]["params"]["blockers"]] == ["workspace_owner"]
+    assert resp.json()["detail"]["params"] == {
+        "blockers": [
+            {"kind": "workspace_owner", "name": org_names["a"], "slug": realdb.info("a").slug},
+        ],
+        "deferrals": [],
+    }
     async with realdb.control_sessionmaker()() as s:
         user = await s.get(User, admin_id)
         assert user.is_active is True and user.email == realdb.email("a")
@@ -995,7 +1030,7 @@ async def test_a_workspace_rejoined_between_the_check_and_the_lock_refuses_with_
     assert raced.status_code == 409, raced.text
     detail = raced.json()["detail"]
     assert detail["code"] == "account_erasure_blocked"
-    assert detail["params"]["blockers"] == []
+    assert detail["params"] == {"blockers": [], "deferrals": []}
 
     # Nothing was erased, and the session that asked still works.
     async with realdb.control_sessionmaker()() as s:

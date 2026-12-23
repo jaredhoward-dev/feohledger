@@ -19,7 +19,9 @@
 /// receipt (the procurement receipt form), saving the invoice edit sheet
 /// on an invoice with a payment row (backend decisions §863), and creating a user or granting a
 /// role (the admin user editor: no role chosen, and the second-factor gate,
-/// backend decisions §677, §678). Only those
+/// backend decisions §677, §678). The erase, delete and leave refusals open
+/// records cause (backend decisions §754) are mapped ahead of any phone screen
+/// that calls those routes. Only those
 /// codes are mapped here; the web registry
 /// covers the surfaces mobile does not ship (credit memos, expense reports,
 /// the invoice stale-edit prompt).
@@ -196,6 +198,40 @@ String? _forInvoice(AppLocalizations l, Map params, String? sentence) {
       : l.codedRefusalExternalPaymentForInvoice(invoice, sentence);
 }
 
+/// The kinds of open record in `params.holds` (`{kind: count}`) that still name
+/// a person, each stated with its count, in the server's order
+/// (backend `services/segregation_holds.KINDS`). A kind this build does not
+/// know, or a count that is not a positive whole number, is left out. Mirrors
+/// the web `openRecordParts`.
+List<String> _openRecordParts(AppLocalizations l, Map params) {
+  final holds = params['holds'];
+  if (holds is! Map) return const [];
+  final sentences = <String, String Function(int)>{
+    'open_invoices': l.codedRefusalOpenRecordsInvoices,
+    'open_receiving': l.codedRefusalOpenRecordsReceiving,
+    'open_quality_inspections': l.codedRefusalOpenRecordsQualityInspections,
+    'open_exceptions': l.codedRefusalOpenRecordsExceptions,
+    'open_approvals': l.codedRefusalOpenRecordsApprovals,
+    'open_approval_steps': l.codedRefusalOpenRecordsApprovalSteps,
+    'workflow_approver': l.codedRefusalOpenRecordsWorkflowApprover,
+    'open_payment_runs': l.codedRefusalOpenRecordsPaymentRuns,
+    'open_expenses': l.codedRefusalOpenRecordsExpenses,
+    'open_expense_preapprovals': l.codedRefusalOpenRecordsExpensePreapprovals,
+    'open_requisitions': l.codedRefusalOpenRecordsRequisitions,
+    'open_vendor_changes': l.codedRefusalOpenRecordsVendorChanges,
+    'open_vendor_reviews': l.codedRefusalOpenRecordsVendorReviews,
+    'open_portal_logins': l.codedRefusalOpenRecordsPortalLogins,
+    'recurring_templates': l.codedRefusalOpenRecordsRecurringTemplates,
+    'open_intake_requests': l.codedRefusalOpenRecordsIntakeRequests,
+  };
+  final parts = <String>[];
+  for (final MapEntry(key: kind, value: sentence) in sentences.entries) {
+    final count = holds[kind];
+    if (count is int && count > 0) parts.add(sentence(count));
+  }
+  return parts;
+}
+
 String? _externalPayment(AppLocalizations l, String code, Map params) {
   switch (code) {
     case 'external_payment_not_payable':
@@ -349,6 +385,11 @@ const codedRefusalCodes = <String>{
   'sensitive_step_up_failed',
   'sensitive_step_up_no_factor',
   'sensitive_step_up_unavailable',
+  // Open records still name the person, so they cannot be erased, deleted or
+  // leave yet (`api/refusals.py`, backend decisions §754).
+  'erasure_open_records',
+  'user_delete_open_records',
+  'membership_leave_open_records',
 };
 
 /// The localized refusal for [detail] (a decoded error `detail`), or `null`
@@ -591,6 +632,22 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       return l.codedRefusalSensitiveStepUpNoFactor;
     case 'sensitive_step_up_unavailable':
       return l.codedRefusalSensitiveStepUpUnavailable;
+    // `params.holds` lists what still names the person. The way out holds
+    // whatever they are, so with no kind this build knows the sentence is
+    // stated without the list rather than left in English. Joined with
+    // semicolons: several kinds carry commas of their own.
+    case 'erasure_open_records':
+      final parts = _openRecordParts(l, params);
+      return parts.isEmpty
+          ? l.codedRefusalErasureOpenRecordsNoList
+          : l.codedRefusalErasureOpenRecords(parts.join('; '));
+    case 'user_delete_open_records':
+      final parts = _openRecordParts(l, params);
+      return parts.isEmpty
+          ? l.codedRefusalUserDeleteOpenRecordsNoList
+          : l.codedRefusalUserDeleteOpenRecords(parts.join('; '));
+    case 'membership_leave_open_records':
+      return l.codedRefusalMembershipLeaveOpenRecords;
   }
   if (code.startsWith('external_payment_')) {
     return _forInvoice(l, params, _externalPayment(l, code, params));

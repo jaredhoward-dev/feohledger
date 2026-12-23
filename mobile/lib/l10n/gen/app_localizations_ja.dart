@@ -5387,6 +5387,188 @@ class AppLocalizationsJa extends AppLocalizations {
       'この操作には二要素認証が必要ですが、この環境では有効になっていません。';
 
   @override
+  String codedRefusalOpenRecordsInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人が入力・変更・承認した未払いの請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsReceiving(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人が記録した、未請求または未払いの発注の入荷 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsQualityInspections(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人が記録した、未請求または未払いの品物の品質検査 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人の操作で発生した未解決の支払保留 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsApprovals(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人の対応を待っている請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsApprovalSteps(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人の承認ステップがある請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsWorkflowApprover(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人をステップまたは実験で指名している承認ワークフロー $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsPaymentRuns(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人が作成した未完了の支払バッチ $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsExpenses(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人の経費精算書、または本人が明細を入力した経費精算書のうち決定待ちのもの $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsExpensePreapprovals(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人の事前承認申請のうち決定待ちのもの $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsRequisitions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人が申請または編集した未承認の購買依頼 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsVendorChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人が申請し、2 人目の確認を待っている仕入先の銀行・税務情報の変更 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsVendorReviews(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '2 人目の確認を待っている制裁審査 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsPortalLogins(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人が設定した有効な仕入先ポータルのログイン $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsRecurringTemplates(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人が作成または編集した、終了していない定期請求書テンプレート $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsIntakeRequests(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '本人が申請または編集した、まだ購買依頼に変換できる受付リクエスト $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalErasureOpenRecords(String parts) {
+    return 'この方はまだ消去できません。未完了の記録に名前が残っています：$parts。今すぐ無効化するとアクセスは止まります。記録が完了してから消去してください。';
+  }
+
+  @override
+  String get codedRefusalErasureOpenRecordsNoList =>
+      'この方はまだ消去できません。未完了の記録に名前が残っています。今すぐ無効化するとアクセスは止まります。記録が完了してから消去してください。';
+
+  @override
+  String codedRefusalUserDeleteOpenRecords(String parts) {
+    return 'この方はまだ削除できません。未完了の記録に名前が残っています：$parts。代わりに無効化してください。アクセスは止まり、履歴は残ります。記録が完了してから削除してください。';
+  }
+
+  @override
+  String get codedRefusalUserDeleteOpenRecordsNoList =>
+      'この方はまだ削除できません。未完了の記録に名前が残っています。代わりに無効化してください。アクセスは止まり、履歴は残ります。記録が完了してから削除してください。';
+
+  @override
+  String get codedRefusalMembershipLeaveOpenRecords =>
+      'まだこのワークスペースを退出できません。未完了の記録（未払いの請求書、承認、支払バッチ、2 人目の確認待ちの審査）にあなたの名前が残っており、ご自身の記録の保留をご自身で解除することはできません。管理者に依頼してください。管理者は今すぐあなたを無効化してアクセスを止めるか、記録される理由を添えてワークスペースから削除できます。そうでなければ、記録が完了してから退出してください。';
+
+  @override
   String get updateAvailableTitle => '新しいバージョンがあります';
 
   @override
