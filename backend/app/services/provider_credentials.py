@@ -105,6 +105,13 @@ _ADAPTER_DEFAULT_PROVIDER: dict[str, Callable[[], str]] = {
     "punchout": lambda: _app_setting("punchout_provider"),
 }
 
+
+def live_default_providers() -> dict[str, str]:
+    """The adapter blocks whose process default is a live provider, and its name."""
+    names = {block: default().strip() for block, default in _ADAPTER_DEFAULT_PROVIDER.items()}
+    return {block: name for block, name in names.items() if name and name.lower() != "mock"}
+
+
 # What decides WHERE an adapter block's secret is sent: the provider, and the
 # host for an adapter whose host is configurable.
 _DESTINATION_KEYS: dict[str, tuple[str, ...]] = {

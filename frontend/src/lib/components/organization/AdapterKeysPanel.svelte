@@ -172,7 +172,7 @@
 	onretry={load}
 >
 	{#each ADAPTER_KEY_BLOCKS as b (b.block)}
-		{@const state = adapterKeyState(b, settings)}
+		{@const state = adapterKeyState(b, settings, status?.default_providers)}
 		{@const form = forms[b.block]}
 		{@const id = `${uid}-${b.block}`}
 		{@const isStored = stored(b.block).includes(b.secret.path)}
