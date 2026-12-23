@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.refusals import coded_refusal
 from app.models.invoice import Invoice
 from app.models.workflow import WorkflowInstance
-from app.services.workflow_step_types import spellings_of
+from app.services.workflow_step_types import spellings_of, unreadable_field
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,28 @@ def specific_approver_ids(config: Mapping) -> list[str]:
     if legacy and not ids:
         return [str(legacy)]
     raise UnreadableApprovalStep("approver_ids")
+
+
+#: What decides who an approval step asks for (``ApprovalStepConfig``).
+_STRATEGIES = ("manual", "specific", "auto", "chain")
+
+
+def refuse_unreadable_step(config: Mapping) -> None:
+    """Raise :class:`UnreadableApprovalStep` when an approval step does not say
+    who decides: a config that is no object, two steps under different type
+    names (``workflow_step_types.step_config`` marks both), a strategy that is
+    none of the four, or a chain stored as something that is no list. Read as
+    "manual", or as no chain, each would open the step to every approver
+    (decisions §885). A missing key keeps its default, as at the doors that
+    store steps, and an empty chain is a chain with no levels."""
+    marked = unreadable_field(config)
+    if marked is not None:
+        raise UnreadableApprovalStep(marked)
+    strategy = config.get("approver_strategy", "manual")
+    if strategy not in _STRATEGIES:
+        raise UnreadableApprovalStep("approver_strategy")
+    if strategy == "chain" and not isinstance(config.get("approval_chain", []), list | tuple):
+        raise UnreadableApprovalStep("approval_chain")
 
 
 def implicated_actors(invoice: Invoice) -> set[str]:
@@ -1413,7 +1435,8 @@ def init_chain_for_invoice(
 def _refuse_unroutable(configured: object) -> None:
     """Raise for a configured chain :func:`resolve_applicable_levels` cannot
     read: no list, a level that is no object, rules that are no list of
-    objects, a bound that is not a number to compare with."""
+    objects, a bound that is not a finite number: an infinite one would leave
+    the level out of every invoice's chain, or in it, whatever was meant."""
     if not isinstance(configured, list | tuple):
         raise UnreadableApprovalStep("approval_chain")
     for number, level in enumerate(configured, start=1):
@@ -1424,7 +1447,7 @@ def _refuse_unroutable(configured: object) -> None:
             raise UnreadableApprovalStep("routing_rules", number)
         for bound in ("min_amount", "max_amount"):
             value = _to_decimal(level.get(bound))
-            if value is not None and value.is_nan():
+            if value is not None and not value.is_finite():
                 raise UnreadableApprovalStep(bound, number)
 
 
@@ -1480,7 +1503,7 @@ def _route_chain(
     """The applicable level configs for ``invoice`` and their indices in the
     configured ``approval_chain``. Raises :class:`UnreadableApprovalStep` for a
     chain that cannot be routed at all."""
-    configured = approval_config.get("approval_chain") or []
+    configured = approval_config.get("approval_chain", [])
     _refuse_unroutable(configured)
     applicable = resolve_applicable_levels(
         configured,
@@ -1754,14 +1777,14 @@ async def cfo_seat_signers(
 async def later_seat_signers(
     instance, invoice, *, cfo_required: bool, approvers: ApproverLookup | None = None
 ) -> dict[str, str] | None:
-    """:func:`cfo_seat_signers` for the levels after the current one, when the
-    CFO gate applies (``cfo_required``); ``None`` when it does not, or no later
-    level names anybody, and holders sign for themselves."""
-    levels, current = started_chain(instance)
-    later = [level for level in levels[current + 1 :] if level.get("approver_ids")]
-    if not cfo_required or not later:
+    """:func:`cfo_seat_signers` for the current level and those after it, when
+    the CFO gate applies (``cfo_required``); ``None`` when it does not, and
+    holders sign for themselves."""
+    if not cfo_required:
         return None
-    return await cfo_seat_signers(later, getattr(invoice, "organization_id", None), approvers)
+    levels, current = started_chain(instance)
+    organization_id = getattr(invoice, "organization_id", None)
+    return await cfo_seat_signers(levels[current:], organization_id, approvers)
 
 
 async def _resolve_authorized_approvers(
@@ -1894,7 +1917,9 @@ def _ways_to_clear(
     when it cannot clear.
 
     ``unavailable`` is everyone the approval path would refuse on the level
-    (segregation of duties, or a signature on another level); ``signers`` is
+    (segregation of duties, or a signature on another level); whoever has signed
+    this one, or was signed for, is added here, since a level counts each person
+    once. ``signers`` is
     :func:`_signer_of`'s. ``required`` is an ``any`` level's count as the caller
     reads it, ``None`` for one it cannot read. The one statement of who can
     still fill a level, read by :func:`segregation_conflicts` (each level alone)
@@ -1906,6 +1931,7 @@ def _ways_to_clear(
     if not named:
         return [[]]
     filled = filled_seats(level)
+    unavailable = {*unavailable, *signed_seats(level)}
 
     def able(holders: Iterable[str]) -> frozenset[str]:
         found = (_signer_of(uid, unavailable, signers) for uid in holders)
@@ -1925,7 +1951,7 @@ def _ways_to_clear(
     if required is None:
         return []
     # `any`: escalation adds its targets to the pool.
-    pool = (able(uid for uid in named if uid not in filled) | substitutes) - signed_seats(level)
+    pool = able(uid for uid in named if uid not in filled) | substitutes
     missing = max(required - len(filled), 0)
     return [[pool] * missing] if missing <= len(pool) else []
 
@@ -2002,10 +2028,17 @@ def later_level_needing(
     signers: Collection[str],
     ineligible: Collection[str] = (),
     seat_signers: Mapping[str, str] | None = None,
+    *,
+    fills: str | None = None,
 ) -> int | None:
     """The index of a level after ``current`` that could clear now and could
     not once ``signers`` have signed ``current``; ``None`` when there is none
     (decisions §885).
+
+    ``fills`` is the seat on ``current`` the signature fills. With it, what
+    ``current`` itself still needs is counted too: when it and the later levels
+    could all clear now, and the signature leaves too few people for them
+    together, the first later level that goes short is returned.
 
     One person's authority signs one level of a chain, so a signature given
     here is not there later. ``signers`` is everyone it uses up: the actor and
@@ -2049,12 +2082,14 @@ def later_level_needing(
             if count is None and level.get("parallel_mode") != "all":
                 return idx
         later.append((idx, level, count))
-    if held is None:
+    if not any(level.get("approver_ids") for _, level, _ in later):
         return None
 
     def ways(entry: tuple[int, dict, int | None], refused: set[str]) -> tuple[int, list]:
         return entry[0], _ways_to_clear(entry[1], refused, entry[2], seat_signers)
 
+    here = (current, levels[current], _exact_count(levels[current]))
+    here_after = (current, _with_seat_filled(levels[current], fills), here[2])
     tried = [0]
     try:
         clearable: list[tuple[int, dict, int | None]] = []
@@ -2064,12 +2099,46 @@ def later_level_needing(
             if found is not None:
                 clearable.append(entry)
                 shared = found
-        if _share_out([ways(e, unavailable | using) for e in clearable], tried) is not None:
+        if _share_out([ways(e, unavailable | using) for e in clearable], tried) is None:
+            # Sharing the levels out took one of the signers, or it would still do.
+            return min((idx for person, idx in shared.items() if person in using), default=held)
+        if fills is None:
             return None
+        together = _sharing_people([here, *later], using, lambda e: ways(e, unavailable)[1])
+        if here not in together:
+            return None
+        if _share_out([ways(e, unavailable) for e in together], tried) is None:
+            return None
+        left = [ways(here_after, unavailable | using)]
+        for entry in together:
+            if entry is here:
+                continue
+            if _share_out(left, tried) is None:
+                return None
+            left.append(ways(entry, unavailable | using))
+            if _share_out(left, tried) is None:
+                return entry[0]
+        return None
     except _TooManyChoices:
-        return held
-    # Sharing the levels out took one of the signers, or it would still do.
-    return min((idx for person, idx in shared.items() if person in using), default=held)
+        named_later = (idx for idx, level, _ in later if level.get("approver_ids"))
+        return held if held is not None else next(named_later)
+
+
+def _with_seat_filled(level: dict, seat: str | None) -> dict:
+    """``level`` as a signature filling ``seat`` would leave it."""
+    return {**level, "approvals": [*(level.get("approvals") or []), {"user_id": seat}]}
+
+
+def _clears_after(
+    level: dict,
+    seat: str,
+    unavailable: Collection[str],
+    seat_signers: Mapping[str, str] | None,
+) -> bool:
+    """Whether ``level`` alone could still clear once ``seat`` is filled."""
+    after = _with_seat_filled(level, seat)
+    ways = _ways_to_clear(after, unavailable, _exact_count(level), seat_signers)
+    return _share_out([(0, ways)]) is not None
 
 
 def _sharing_people(entries: list, using: Collection[str], ways_of) -> list:
@@ -2085,6 +2154,14 @@ def _sharing_people(entries: list, using: Collection[str], ways_of) -> list:
             kept.append(entry)
             reach |= people
     return sorted(kept, key=lambda e: e[0])
+
+
+def _seat_it_would_fill(level: dict, uid: str) -> str | None:
+    """The seat ``uid`` would sign on ``level`` as themselves. ``None`` for a
+    target an ``all`` level has not taken on: escalating replaces the seats
+    still open, so what the level needs after it is not what it needs now."""
+    named = {str(x) for x in _stored_ids(level.get("approver_ids"))}
+    return uid if uid in named or level.get("parallel_mode") != "all" else None
 
 
 def segregation_conflicts(
@@ -2156,7 +2233,15 @@ def segregation_conflicts(
             uid
             for uid in {str(x) for x in _stored_ids(level.get("approver_ids"))}
             | set(_escalation_targets(level))
-            if later_level_needing(levels, idx, {uid}, refused, seat_signers) is not None
+            if later_level_needing(
+                levels,
+                idx,
+                {uid},
+                refused,
+                seat_signers,
+                fills=_seat_it_would_fill(level, uid),
+            )
+            is not None
         }
         unavailable = refused | cross_level | needed_later
         if _ways_to_clear(level, unavailable, _required_count(level), seat_signers):
@@ -2215,6 +2300,24 @@ def _level_satisfied(level: dict) -> bool:
     if level.get("parallel_mode") == "all":
         return all(str(uid) in filled for uid in level.get("approver_ids", []))
     return len(filled) >= level.get("required", 1)
+
+
+def refuse_repeat_signature(level: dict, people: Collection[str]) -> None:
+    """403 ``approval_level_reuse`` when a signature on ``level`` already holds
+    the authority of one of ``people``, theirs or given for them: a level counts
+    each person once, whatever seat they would fill next (decisions §858)."""
+    if signed_seats(level) & set(people):
+        _refuse_level_reuse()
+
+
+def _refuse_level_reuse() -> NoReturn:
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=coded_refusal(
+            APPROVAL_LEVEL_REUSE,
+            "You already approved a level of this chain; a different approver is required.",
+        ),
+    )
 
 
 def _refuse_seatless_delegate() -> NoReturn:
@@ -2297,8 +2400,10 @@ async def delegated_seat(
 
     * an actor who holds their own seat on the level fills that seat only,
       never a delegator's beside it;
-    * an actor who has already signed the level fills nothing more, so one
-      delegate standing in for two people cannot clear both seats;
+    * an actor who has already signed the level, or was signed for on it, fills
+      nothing more, however they came by a second seat, and the seat of someone
+      who has signed for another is not filled for them: a level counts each
+      person once (:func:`refuse_repeat_signature`);
     * a delegator whose authority already signed another level of the chain
       (themselves or through a delegate) is not filled — the cross-level rule
       ``advance_approval_chain`` applies to the actor applies to the seat;
@@ -2310,8 +2415,10 @@ async def delegated_seat(
 
     When the actor stands in for several unsigned seats, the first in the
     level's configured order is filled, passing over a holder a later level
-    needs (:func:`later_level_needing`) while there is another. The delegate's OWN segregation and
-    limits are judged by the approval path as for any approver.
+    needs (:func:`later_level_needing`), and one who could sign for themselves
+    where another seat has nobody but the actor (the CFO gate), while there is
+    another. The delegate's OWN segregation and limits are judged by the
+    approval path as for any approver.
 
     ``receipt_recorder_ids`` / ``inspection_recorder_ids`` are the invoice's
     recorder sets when the caller already holds them; ``None`` looks them up,
@@ -2326,10 +2433,11 @@ async def delegated_seat(
     approver_ids = [str(x) for x in (level.get("approver_ids") or [])]
     actor_str = str(actor_id)
     if not approver_ids or actor_str in approver_ids:
+        refuse_repeat_signature(level, {actor_str})
         return None
-    if any(str(a.get("user_id")) == actor_str for a in level.get("approvals") or []):
+    signed_here = signed_seats(level)
+    if actor_str in signed_here:
         _refuse_seatless_delegate()
-    filled = filled_seats(level)
     cross_level = {
         uid for j, other in enumerate(levels) if j != current for uid in signed_seats(other)
     }
@@ -2339,7 +2447,7 @@ async def delegated_seat(
     open_seats = [
         uid
         for uid in approver_ids
-        if uid not in filled and uid not in cross_level and uid not in refused
+        if uid not in signed_here and uid not in cross_level and uid not in refused
     ]
     if not open_seats:
         _refuse_seatless_delegate()
@@ -2350,13 +2458,20 @@ async def delegated_seat(
         else await active_delegates(open_seats, org)
     )
     stands_in_for = [uid for uid in open_seats if found.get(uid) == actor_str]
-    for uid in stands_in_for:
-        # Prefer a seat whose holder no later level needs (decisions §885).
-        signers = {actor_str, uid}
-        if later_level_needing(levels, current, signers, refused, seat_signers) is None:
+    spare = [
+        uid
+        for uid in stands_in_for
+        # Prefer a seat whose holder no later level needs (decisions §885)...
+        if later_level_needing(levels, current, {actor_str, uid}, refused, seat_signers, fills=uid)
+        is None
+    ]
+    # ... and that leaves this level able to clear.
+    unavailable = refused | cross_level | {actor_str}
+    for uid in spare:
+        if _clears_after(level, uid, unavailable, seat_signers):
             return uid
     if stands_in_for:
-        return stands_in_for[0]
+        return (spare or stands_in_for)[0]
     _refuse_seatless_delegate()
 
 
@@ -2370,7 +2485,7 @@ def advance_approval_chain(
 ) -> bool:
     """Record an approval and advance the chain.
 
-    Refuses, writing nothing, an actor who already signed another level
+    Refuses, writing nothing, an actor whose authority already signed any level
     (``approval_level_reuse``) and a signature that would use up a seat a later
     level cannot clear without (``approval_seat_needed_later``,
     :func:`later_level_needing`). ``ineligible`` is who segregation refuses on
@@ -2416,20 +2531,23 @@ def advance_approval_chain(
         # `signed_seats`: a seat a delegate filled for this actor counts as
         # their signature on that level (decisions §858).
         if actor_str in signed_seats(lvl):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=coded_refusal(
-                    APPROVAL_LEVEL_REUSE,
-                    "You already approved an earlier level of this chain; "
-                    "a different approver is required.",
-                ),
-            )
+            _refuse_level_reuse()
+
+    # Nor twice on this level: it counts each person once.
+    signers = {actor_str, *([str(on_behalf_of)] if on_behalf_of else [])}
+    refuse_repeat_signature(current_level, signers)
 
     # A signature here cannot be given again at a later level, and only a recall
     # takes it back: refuse it while someone else can still sign this level,
     # rather than let the later one wait for nobody (decisions §885).
-    signers = {actor_str, *([str(on_behalf_of)] if on_behalf_of else [])}
-    needed_at = later_level_needing(levels, current_idx, signers, ineligible, seat_signers)
+    needed_at = later_level_needing(
+        levels,
+        current_idx,
+        signers,
+        ineligible,
+        seat_signers,
+        fills=str(on_behalf_of) if on_behalf_of else actor_str,
+    )
     if needed_at is not None:
         name = str(levels[needed_at].get("name") or f"Level {needed_at + 1}")
         raise HTTPException(
@@ -2515,6 +2633,8 @@ def apply_escalation(
     :func:`advance_approval_chain` (anyone who already approved a *different*
     level, and anyone a later level cannot clear without,
     :func:`later_level_needing`; both read here off the chain itself). Nor is
+    anyone who has signed this level or was signed for on it, since it counts
+    each person once (:func:`refuse_repeat_signature`). Nor is
     one whose signature the CFO gate would refuse (``seat_signers``,
     :func:`cfo_seat_signers`). In `all` mode every target taken on must then
     sign, so each is judged together with those already taken on, in the
@@ -2567,18 +2687,40 @@ def apply_escalation(
 
     existing = set(approver_ids)
     refused = {str(uid) for uid in ineligible}
-    for idx, other in enumerate(levels):
-        if idx != current_idx:
-            refused.update(signed_seats(other))
+    for any_level in levels:
+        refused.update(signed_seats(any_level))
     all_must_sign = level.get("parallel_mode") == "all"
+
+    def taken_on(uid: str, beside: set[str]) -> set[str] | None:
+        """Everyone ``uid``'s signature would use up together with ``beside``;
+        ``None`` for somebody the approval would refuse."""
+        signer = _signer_of(uid, refused, seat_signers)
+        if signer is None or signer in beside:
+            return None
+        signing = beside | {uid, signer}
+        fills = _seat_it_would_fill(level, uid)
+        needed_at = later_level_needing(
+            levels, current_idx, signing, refused, seat_signers, fills=fills
+        )
+        return signing if needed_at is None else None
+
+    open_seats = {str(uid) for uid in approver_ids} - filled_seats(level)
+    if (
+        all_must_sign
+        and open_seats <= {str(uid) for uid in targets}
+        and all(taken_on(uid, set()) for uid in open_seats)
+    ):
+        # The targets who could be taken on hold the seats already. Another
+        # round would hand them to a target left out for a later level, and the
+        # round after that would hand them back.
+        return False
     new_targets: list = []
     joint: set[str] = set()
     for uid in targets:
-        signer = _signer_of(str(uid), refused, seat_signers)
-        if uid in existing or uid in new_targets or signer is None or signer in joint:
+        if uid in existing or uid in new_targets:
             continue
-        signing = joint | {str(uid), signer}
-        if later_level_needing(levels, current_idx, signing, refused, seat_signers) is not None:
+        signing = taken_on(str(uid), joint)
+        if signing is None:
             continue
         new_targets.append(uid)
         if all_must_sign:

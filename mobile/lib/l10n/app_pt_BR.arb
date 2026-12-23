@@ -181,7 +181,7 @@
   "codedRefusalInvoiceCurrencyHasPayments": "Esta fatura tem um pagamento registrado, portanto sua moeda não pode ser alterada: o pagamento registra o que foi pago na moeda atual da fatura.",
   "codedRefusalInvoiceAmountsHavePayments": "Esta fatura tem um pagamento registrado, portanto seus valores e itens de linha não podem ser alterados: o pagamento registra o que foi pago por ela. Corrija-a com uma nota de crédito ou uma nova fatura.",
   "codedRefusalInvoicePayeeHasPayments": "Esta fatura tem um pagamento registrado, portanto seu fornecedor, endereço de remessa e forma de pagamento não podem ser alterados: o pagamento registra quem foi pago. Um beneficiário diferente exige uma nova fatura.",
-  "codedRefusalApprovalLevelReuse": "Você já aprovou um nível anterior desta cadeia; é necessário um aprovador diferente.",
+  "codedRefusalApprovalLevelReuse": "Você já aprovou um nível desta cadeia; é necessário um aprovador diferente.",
   "codedRefusalApprovalSeatNeededLater": "Se você aprovar aqui, o nível posterior “{level}” ficará sem aprovadores suficientes, porque cada pessoa só pode aprovar um nível desta cadeia. Outra pessoa precisa aprovar este nível. Se ninguém mais puder, rejeite a fatura e peça que ela seja registrada novamente depois que os níveis forem alterados na definição do fluxo de trabalho.",
   "codedRefusalWorkflowApprovalInvalid": "Etapa {step}: o valor de “{field}” não é válido.",
   "codedRefusalWorkflowApprovalLevelInvalid": "Etapa {step}, nível de aprovação {level}: o valor de “{field}” não é válido.",

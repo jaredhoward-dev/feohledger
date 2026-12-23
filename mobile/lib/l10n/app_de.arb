@@ -181,7 +181,7 @@
   "codedRefusalInvoiceCurrencyHasPayments": "Für diese Rechnung ist eine Zahlung erfasst, daher kann ihre Währung nicht geändert werden: Die Zahlung hält fest, was in der aktuellen Währung der Rechnung gezahlt wurde.",
   "codedRefusalInvoiceAmountsHavePayments": "Für diese Rechnung ist eine Zahlung erfasst, daher können ihre Beträge und Positionen nicht geändert werden: Die Zahlung hält fest, was für sie gezahlt wurde. Korrigieren Sie sie mit einer Gutschrift oder einer neuen Rechnung.",
   "codedRefusalInvoicePayeeHasPayments": "Für diese Rechnung ist eine Zahlung erfasst, daher können Lieferant, Zahlungsanschrift und Zahlungsart nicht geändert werden: Die Zahlung hält fest, wer bezahlt wurde. Ein anderer Zahlungsempfänger erfordert eine neue Rechnung.",
-  "codedRefusalApprovalLevelReuse": "Sie haben bereits eine frühere Stufe dieser Freigabekette freigegeben; eine andere Person muss freigeben.",
+  "codedRefusalApprovalLevelReuse": "Sie haben bereits eine Stufe dieser Freigabekette freigegeben; eine andere Person muss freigeben.",
   "codedRefusalApprovalSeatNeededLater": "Mit Ihrer Freigabe hier blieben für die spätere Stufe „{level}“ zu wenige Freigeber, denn jede Person kann nur eine Stufe dieser Kette freigeben. Diese Stufe muss jemand anderes freigeben. Wenn das niemand sonst kann, lehnen Sie die Rechnung ab und lassen Sie sie neu erfassen, nachdem die Stufen in der Workflow-Definition geändert wurden.",
   "codedRefusalWorkflowApprovalInvalid": "Schritt {step}: Der Wert von „{field}“ ist ungültig.",
   "codedRefusalWorkflowApprovalLevelInvalid": "Schritt {step}, Genehmigungsstufe {level}: Der Wert von „{field}“ ist ungültig.",

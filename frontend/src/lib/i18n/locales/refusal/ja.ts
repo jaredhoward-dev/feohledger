@@ -27,7 +27,7 @@ export const messages = {
 	'refusal.matchRuleGlAccountNotFound': "その勘定科目は勘定科目表にありません。",
 	'refusal.approvalSegregationReceiver': "あなたはこの請求書に対応する入荷を記録したため、別の人が承認する必要があります。",
 	'refusal.approvalSegregationInspector': "あなたはこの請求書に対応する商品の品質検査を記録したため、別の人が承認する必要があります。",
-	'refusal.approvalLevelReuse': "このチェーンの前のレベルをすでに承認しています。別の承認者が必要です。",
+	'refusal.approvalLevelReuse': "このチェーンのレベルをすでに承認しています。別の承認者が必要です。",
 	'refusal.approvalSeatNeededLater': "ここで承認すると、後のレベル「{level}」の承認者が足りなくなります。このチェーンで1人が承認できるのは1つのレベルだけです。このレベルは別の人が承認する必要があります。ほかに承認できる人がいない場合は、請求書を却下し、ワークフロー定義のレベルを変更した後に再入力してもらってください。",
 	'refusal.approvalNotNamedApprover': "このステップの承認者として認められていません。",
 	'refusal.invoiceNotInReview': "この請求書はレビュー待ちではないため、承認も却下もできません。",

@@ -8,18 +8,22 @@ import copy
 import random
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import delete, event, select
 
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.workflow import WorkflowInstance
 from app.services.approval_chain import (
+    APPROVAL_LEVEL_REUSE,
     APPROVAL_NOT_NAMED_APPROVER,
     APPROVAL_SEAT_NEEDED_LATER,
     UnreadableApprovalStep,
     _level_satisfied,
+    advance_approval_chain,
     apply_escalation,
     chain_state_of,
     later_level_needing,
@@ -28,11 +32,13 @@ from app.services.approval_chain import (
 )
 from app.services.approval_chain_conflict import find_conflicts, surface_segregation_conflict
 from app.services.approval_escalation import _escalate_tenant
-from app.services.review import resolve_approval_config
-from app.services.workflow_builder import WORKFLOW_APPROVAL_INVALID
+from app.services.extraction import decide_auto_approve
+from app.services.review import _chain_level_gate, resolve_approval_config
+from app.services.workflow_builder import WORKFLOW_APPROVAL_INVALID, step_problems
+from app.services.workflow_step_types import step_config
 from tests.test_approval_seat_needed_later import A, B, C, D, _chain, _instance, _lvl, _started
 from tests.test_delegation_all_mode_chain import _approve as _approve_as
-from tests.test_delegation_all_mode_chain import _away, people  # noqa: F401
+from tests.test_delegation_all_mode_chain import _away, _invoice_with_all_level, people  # noqa: F401
 from tests.test_review_actions_parity import _assert_parity, _invoice, _verdict
 
 OVERDUE = timedelta(hours=48)
@@ -209,6 +215,119 @@ def test_an_escalation_never_leaves_a_chain_nobody_can_finish():
     assert escalated > 100
 
 
+# --- a level counts each person once ----------------------------------------
+
+
+@pytest.mark.parametrize("mode, required", [("all", 1), ("any", 2)])
+def test_an_escalation_passes_over_whoever_the_level_already_counts(mode, required):
+    """Whether they signed, or somebody signed for them."""
+    for signer, holder in ((D, A), (A, D)):
+        instance = _instance(_lvl(A, B, mode=mode, required=required, targets=[D, C]))
+        levels = chain_state_of(instance.state_data)["levels"]
+        levels[0]["approvals"] = [{"user_id": signer, "on_behalf_of": holder}]
+        assert apply_escalation(instance, now=datetime.now(UTC) + OVERDUE)
+        ids = chain_state_of(instance.state_data)["levels"][0]["approver_ids"]
+        assert D not in ids and C in ids
+
+
+def test_the_conflict_report_does_not_count_a_signer_as_a_rescue():
+    level = _started(_lvl(A, B, mode="all", targets=[D]))
+    assert segregation_conflicts(level, {B}) == []
+    level[0]["approvals"] = [{"user_id": D, "on_behalf_of": A}]
+    assert [c["blocked_user_ids"] for c in segregation_conflicts(level, {B})] == [[B]]
+
+
+@pytest.mark.parametrize("mode, required", [("all", 1), ("any", 2)])
+def test_an_escalation_keeps_a_cfo_beside_a_target_whose_only_signer_has_signed(mode, required):
+    """C is the only CFO who could sign for the target D, and has signed."""
+    instance = _instance(_lvl(C, B, mode=mode, required=required, targets=[D]))
+    levels = chain_state_of(instance.state_data)["levels"]
+    levels[0]["approvals"] = [{"user_id": C}]
+    signers = {C: C, B: B, D: C}
+    late = datetime.now(UTC) + OVERDUE
+    assert apply_escalation(instance, now=late, seat_signers=signers) is False
+    assert advance_approval_chain(instance, uuid.UUID(B), seat_signers=signers) is True
+
+
+def test_an_escalated_all_level_is_not_handed_back_and_forth():
+    """Level 2 can spare B or C. The next sweep must not swap them."""
+    instance = _instance(_lvl(A, mode="all", targets=[B, C]), _lvl(B, C))
+    for hours, changed in ((48, True), (96, False), (144, False)):
+        now = datetime.now(UTC) + timedelta(hours=hours)
+        assert apply_escalation(instance, now=now) is changed
+        assert chain_state_of(instance.state_data)["levels"][0]["approver_ids"] == [B]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own_seat_first", [False, True])
+@pytest.mark.parametrize("mode, required", [("all", 1), ("any", 2)])
+async def test_a_level_counts_each_person_once_across_an_escalation(
+    realdb,
+    people,  # noqa: F811
+    mode,
+    required,
+    own_seat_first,
+):
+    """Their second signature on the level is refused, and the other approver
+    completes it."""
+    d = people["d"]
+    x = await people["make"]("xavier", **_away(d))
+    y = await people["make"]("yara")
+    invoice_id = await _invoice_with_all_level(
+        realdb,
+        [x["user_id"], y["user_id"]],
+        uploaded_by=uuid.uuid4(),
+        parallel_mode=mode,
+        required=required,
+    )
+    b = realdb.info("b")
+    async with realdb.sessionmaker("b")() as s:
+        instance = await s.scalar(
+            select(WorkflowInstance).where(WorkflowInstance.invoice_id == invoice_id)
+        )
+        steps = copy.deepcopy(instance.steps_config_snapshot)
+        steps["steps"][0]["config"]["approval_chain"][0].update(
+            escalation_hours=1, escalation_to_user_ids=[str(d)]
+        )
+        instance.steps_config_snapshot = steps
+        await s.commit()
+
+    async def escalate():
+        await _escalate_tenant(b.db_name, datetime.now(UTC) + OVERDUE, org_id=b.org_id)
+
+    if own_seat_first:
+        await escalate()
+        assert (await _approve_as(realdb, people["d_token"], invoice_id)).status_code == 200
+        if mode == "all":  # the escalation replaced both approvers
+            async with realdb.sessionmaker("b")() as s:
+                assert (await s.get(Invoice, invoice_id)).status == InvoiceStatus.approved
+            return
+    else:
+        assert (await _approve_as(realdb, people["d_token"], invoice_id)).status_code == 200
+        await escalate()
+    resp = await _approve_as(realdb, people["d_token"], invoice_id)
+    assert resp.status_code == 403, resp.text
+    code = resp.json()["detail"]["code"]
+    assert code == (APPROVAL_LEVEL_REUSE if own_seat_first else APPROVAL_NOT_NAMED_APPROVER)
+    async with realdb.sessionmaker("b")() as s:
+        assert (await s.get(Invoice, invoice_id)).status == InvoiceStatus.ready_for_review
+    # The other approver still can, and that completes it.
+    assert (await _approve_as(realdb, y["token"], invoice_id)).status_code == 200
+    async with realdb.sessionmaker("b")() as s:
+        assert (await s.get(Invoice, invoice_id)).status == InvoiceStatus.approved
+
+
+# --- what the level itself still needs, beside the later ones ---------------
+
+
+def test_a_signature_for_another_is_refused_when_it_leaves_one_person_for_two_levels():
+    levels = _started(_lvl(A, C, mode="all"), _lvl(B, C))
+    # B for A: C would then be the only one left for both levels.
+    assert later_level_needing(levels, 0, {B, A}, fills=A) == 1
+    # A for themselves leaves C here and B there.
+    assert later_level_needing(levels, 0, {A}, fills=A) is None
+
+
 # --- very many choices ------------------------------------------------------
 
 
@@ -302,8 +421,6 @@ async def test_a_chain_a_cfo_stand_in_can_finish_is_not_refused(realdb, people):
         }
     away = await people["make"]("away", **_away(cfo_two["user_id"]))
     cfo = b.users["cfo"]
-
-    from tests.test_delegation_all_mode_chain import _invoice_with_all_level
 
     invoice_id = await _invoice_with_all_level(
         realdb,
@@ -437,10 +554,10 @@ def test_the_older_single_approver_does_not_excuse_an_unreadable_list():
         specific_approver_ids({"approver_ids": "abc", "approver_id": A})
 
 
-async def _assert_refused_everywhere(realdb, invoice_id, field, level):
+async def _assert_refused_everywhere(realdb, invoice_id, field, level, *, step=1):
     verdict = await _verdict(realdb, "ap_manager", invoice_id)
     assert verdict["approve"]["code"] == WORKFLOW_APPROVAL_INVALID, verdict
-    assert verdict["approve"]["params"] == {"step": 1, "level": level, "field": field}
+    assert verdict["approve"]["params"] == {"step": step, "level": level, "field": field}
     assert verdict["reject"] is None
     resp = await _post(realdb, "ap_manager", invoice_id)
     assert resp.status_code == 409, resp.text
@@ -492,6 +609,10 @@ async def test_a_named_approver_step_with_an_unreadable_list_opens_to_nobody(rea
         (["abc"], "approval_chain", 1),
         ([{"routing_rules": "abc"}], "routing_rules", 1),
         ([{"min_amount": "NaN"}], "min_amount", 1),
+        ([{"approver_ids": []}, {"min_amount": "Infinity"}], "min_amount", 2),
+        ([{"max_amount": "-Infinity"}], "max_amount", 1),
+        (None, "approval_chain", None),
+        ({}, "approval_chain", None),
     ],
 )
 async def test_a_stored_chain_that_cannot_be_read_is_refused_not_an_error(
@@ -529,6 +650,105 @@ async def test_a_started_chain_that_cannot_be_read_is_refused_not_an_error(
         instance.state_data = {"approval_levels": chain if state != "abc" else state}
         await s.commit()
     await _assert_refused_everywhere(realdb, invoice_id, field, level)
+
+
+async def _restep(realdb, invoice_id, steps) -> None:
+    async with realdb.sessionmaker("a")() as s:
+        instance = await s.scalar(
+            select(WorkflowInstance).where(WorkflowInstance.invoice_id == invoice_id)
+        )
+        instance.steps_config_snapshot = {"steps": steps}
+        await s.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strategy", ["Chain", None, "", 0, ["chain"]])
+async def test_a_strategy_that_is_none_of_the_four_opens_the_step_to_nobody(realdb, strategy):
+    config = {"approver_strategy": strategy, "approver_ids": [A], "auto_approve_below": "1000000"}
+    invoice_id = await _invoice(realdb, approval_config=config)
+    await _assert_refused_everywhere(realdb, invoice_id, "approver_strategy", None)
+    assert not _auto_approves(config)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config", [[], "", None, "x", ["x"], 0])
+async def test_a_config_that_is_no_object_opens_the_step_to_nobody(realdb, config):
+    invoice_id = await _invoice(realdb, approval_config={})
+    step = {"number": 1, "type": "approval", "name": "Approve", "config": config}
+    await _restep(realdb, invoice_id, [step])
+    await _assert_refused_everywhere(realdb, invoice_id, "config", None)
+    assert not _auto_approves(step_config({"steps": [step]}, "approval"))
+    # The other kinds do nothing on their own, and raise nothing.
+    for kind in ("extraction", "erp_export"):
+        assert step_config({"steps": [{**step, "type": kind}]}, kind) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_missing_key_and_an_empty_chain_keep_their_meaning(realdb):
+    """What the doors that store steps accept, the approval does too."""
+    configs = [{}, {"approver_strategy": "chain"}, {**_chain(), "approval_chain": []}]
+    configs += [{"approver_strategy": s} for s in ("manual", "auto", "specific")]
+    for config in configs:
+        step = {"number": 1, "type": "approval", "name": "Approve", "config": config}
+        assert step_problems([step]) == []
+        invoice_id = await _invoice(realdb, approval_config=config)
+        assert (await _verdict(realdb, "ap_manager", invoice_id))["approve"] is None, config
+    no_config = await _invoice(realdb, approval_config={})
+    await _restep(realdb, no_config, [{"number": 1, "type": "approval", "name": "Approve"}])
+    assert (await _verdict(realdb, "ap_manager", no_config))["approve"] is None
+
+
+def _auto_approves(config: dict) -> bool:
+    return decide_auto_approve(
+        {"auto_approve_enabled": True, "auto_approve_threshold": 0.5},
+        config,
+        overall_confidence=0.99,
+        amount=100,
+    )
+
+
+@pytest.mark.asyncio
+async def test_steps_under_two_names_are_refused_by_the_step_an_import_names(realdb):
+    invoice_id = await _invoice(realdb, approval_config={})
+    step = {"name": "Approve", "enabled": True, "config": {"approver_strategy": "manual"}}
+    steps = [
+        {**step, "number": 1, "type": "extraction", "config": {}},
+        {**step, "number": 2, "type": "approval"},
+        {**step, "number": 3, "type": "review"},
+    ]
+    await _restep(realdb, invoice_id, steps)
+    await _assert_refused_everywhere(realdb, invoice_id, "type", None, step=3)
+    assert not _auto_approves(step_config({"steps": steps}, "approval"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("snapshot", [None, {}])
+async def test_the_refusal_numbers_the_step_that_governs_without_a_snapshot(monkeypatch, snapshot):
+    """No frozen steps: the active workflow decides, and is what is numbered."""
+    levels = [{"approver_ids": "abc"}]
+    config = {"approver_strategy": "chain", "approval_chain": levels}
+    steps = [
+        {"number": 1, "type": "extraction", "config": {}},
+        {"number": 4, "type": "approval", "config": config},
+    ]
+
+    async def active(*_args):
+        return SimpleNamespace(steps_config={"steps": steps})
+
+    monkeypatch.setattr("app.services.workflow_engine.resolve_active_workflow_definition", active)
+    invoice = Invoice(amount=10, currency="USD", organization_id=uuid.uuid4())
+    instance = SimpleNamespace(state_data={}, steps_config_snapshot=snapshot)
+    with pytest.raises(HTTPException) as caught:
+        await _chain_level_gate(
+            instance,
+            invoice,
+            uuid.uuid4(),
+            config,
+            org_settings=None,
+            db=object(),
+            workflow_instance=instance,
+        )
+    assert caught.value.detail["params"] == {"step": 4, "level": 1, "field": "approver_ids"}
 
 
 @pytest.mark.asyncio

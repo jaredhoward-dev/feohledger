@@ -27,7 +27,7 @@ export const messages = {
 	'refusal.matchRuleGlAccountNotFound': "Esa cuenta contable no está en el plan de cuentas.",
 	'refusal.approvalSegregationReceiver': "Usted registró una recepción de mercancías vinculada a esta factura, así que otra persona debe aprobarla.",
 	'refusal.approvalSegregationInspector': "Usted registró una inspección de calidad de la mercancía vinculada a esta factura, así que otra persona debe aprobarla.",
-	'refusal.approvalLevelReuse': "Ya aprobó un nivel anterior de esta cadena; se requiere un aprobador distinto.",
+	'refusal.approvalLevelReuse': "Ya aprobó un nivel de esta cadena; se requiere un aprobador distinto.",
 	'refusal.approvalSeatNeededLater': "Si aprueba aquí, el nivel posterior «{level}» se quedaría sin suficientes aprobadores, porque cada persona solo puede aprobar un nivel de esta cadena. Otra persona debe aprobar este nivel. Si nadie más puede, rechace la factura y haga que se vuelva a registrar después de cambiar los niveles en la definición del flujo de trabajo.",
 	'refusal.approvalNotNamedApprover': "No es un aprobador autorizado para este paso.",
 	'refusal.invoiceNotInReview': "Esta factura no está pendiente de revisión, por lo que no se puede aprobar ni rechazar.",

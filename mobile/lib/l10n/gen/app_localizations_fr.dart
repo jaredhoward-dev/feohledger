@@ -739,7 +739,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalLevelReuse =>
-      'Vous avez déjà approuvé un niveau précédent de cette chaîne ; un autre approbateur est requis.';
+      'Vous avez déjà approuvé un niveau de cette chaîne ; un autre approbateur est requis.';
 
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {

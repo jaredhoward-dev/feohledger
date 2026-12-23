@@ -448,9 +448,9 @@
   "@codedRefusalInvoicePayeeHasPayments": {
     "description": "Coded refusal `invoice_payee_has_payments`: changing the vendor, remittance address or payment method of an invoice that has a payment row (backend decisions \u00a7857)."
   },
-  "codedRefusalApprovalLevelReuse": "You already approved an earlier level of this chain; a different approver is required.",
+  "codedRefusalApprovalLevelReuse": "You already approved a level of this chain; a different approver is required.",
   "@codedRefusalApprovalLevelReuse": {
-    "description": "Coded refusal `approval_level_reuse`: the approver already signed an earlier chain level."
+    "description": "Coded refusal `approval_level_reuse`: the approver already signed a level of the chain, this one included."
   },
   "codedRefusalApprovalSeatNeededLater": "Approving here would leave the later level “{level}” without enough approvers, because one person can approve only one level of this chain. Someone else has to approve this level. If nobody else can, reject the invoice and have it entered again after the levels are changed in the workflow definition.",
   "@codedRefusalApprovalSeatNeededLater": {

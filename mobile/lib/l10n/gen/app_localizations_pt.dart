@@ -735,7 +735,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get codedRefusalApprovalLevelReuse =>
-      'Você já aprovou um nível anterior desta cadeia; é necessário um aprovador diferente.';
+      'Você já aprovou um nível desta cadeia; é necessário um aprovador diferente.';
 
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {
@@ -6971,7 +6971,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get codedRefusalApprovalLevelReuse =>
-      'Você já aprovou um nível anterior desta cadeia; é necessário um aprovador diferente.';
+      'Você já aprovou um nível desta cadeia; é necessário um aprovador diferente.';
 
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {
