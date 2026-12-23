@@ -510,18 +510,40 @@ the rule; who can still fill a level is `_ways_to_clear`, which
   stand-in for several people signs for one whom no later level needs, if there
   is one;
 - a level that could not clear anyway, or that names nobody, refuses no one;
-- a later approver list that is not a list refuses everyone, and a count that
-  is not a number refuses whoever holds a seat there.
+- when the CFO gate (`require_cfo_above`) applies to the invoice, a later seat
+  counts only if its holder has the `cfo` role, or their active delegate has: the
+  gate reads the signer's roles (`approval_chain.cfo_seat_signers`). A departed
+  or roleless holder is nobody there;
+- a chain with too many ways to share its people out to try them all
+  (`_MAX_CHOICES`) refuses whoever holds a later seat, never the reverse.
 
 The same rule keeps such a person out of the escalation targets a level takes on
-and out of the seats the conflict report counts. The review verdict, the
+and out of the seats the conflict report counts. On an `all` level every target
+taken on must then sign, so the targets are judged together, in the configured
+order: a later level that can spare either of two people, but not both, keeps the
+second. The review verdict, the
 "awaiting my decision" queue and the review notification run the approval's own
 gates, so they agree. When the only person who could sign this level is needed
 later, no order of signatures can complete the chain: the refusal says so before
 a signature is spent, and names the way out. Reject the invoice (always open to
 a reviewer), change the levels in the workflow definition, and have it entered
 again. On a level that names nobody, another approver joining the workspace is
-enough. Who is still active is not checked, as in the conflict report.
+enough. Who is still active is checked only under the CFO gate.
+
+**A stored step no approval can be decided on is refused, not an error**
+(decisions §885). Saving, importing and restoring check the step (above), but an
+invoice can carry one frozen earlier. The approval, its verdict, bulk approve and
+an edit that restarts a signed chain answer 409 `workflow_approval_invalid` with
+the same `step` / `level` / `field`, whoever asks, when: a `specific` step's
+`approver_ids` is not a list (`[]` or a missing key still opens the step to every
+approver, and the older single `approver_id` still names one person, also beside
+an empty value such as `null`); the chain, one of its levels or its
+`routing_rules` has the wrong shape, or a band's bound is not a number; or a
+level still to clear has `approver_ids` that is not a list or, except on an `all`
+level, a `required_approvals` that is not a number. Only what the approval cannot
+read refuses: the editor's stricter check does not reach back to invoices that
+work. Reject stays open, and the lists and queues leave such an invoice out of
+"awaiting my decision" instead of failing.
 
 **Level 0 escalates before anyone approves.** Chain state is still created
 lazily by the first approval, so a chain whose first approver never acts has no

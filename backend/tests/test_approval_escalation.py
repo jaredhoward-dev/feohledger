@@ -139,7 +139,9 @@ def _patch_tenant(session):
         # The per-instance DB prep (invoice + approval-config read, lazy chain
         # init) is covered against real Postgres below; these fakes model only
         # the orchestration around `apply_escalation`.
-        patch.object(approval_escalation, "_prepare_for_escalation", AsyncMock(return_value=set())),
+        patch.object(
+            approval_escalation, "_prepare_for_escalation", AsyncMock(return_value=(set(), None))
+        ),
     )
 
 
@@ -183,7 +185,7 @@ async def test_escalate_tenant_isolates_one_bad_instance_so_the_tail_still_escal
     session = _FakeTenantSession([good_a, bad, good_b])
     engine, patches = _patch_tenant(session)
 
-    def _apply(inst, *, now, ineligible=()):
+    def _apply(inst, *, now, ineligible=(), seat_signers=None):
         if inst is bad:
             raise ValueError("malformed approval_levels")
         return True
