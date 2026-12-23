@@ -757,6 +757,11 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalEnterAgain(String problem) {
+    return '$problem Diese Rechnung behält die Schritte, mit denen sie erfasst wurde. Eine Korrektur des Workflows ändert sie nicht. Sobald der Workflow stimmt, löschen Sie die Rechnung und erfassen Sie sie neu.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'Sie sind für diesen Schritt nicht als Freigebende(r) berechtigt.';
 

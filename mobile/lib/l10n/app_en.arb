@@ -488,6 +488,15 @@
       }
     }
   },
+  "codedRefusalWorkflowApprovalEnterAgain": "{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn't change them. Once the workflow is right, delete the invoice and enter it again.",
+  "@codedRefusalWorkflowApprovalEnterAgain": {
+    "description": "Coded refusal `workflow_approval_invalid` with way_out `reenter` (backend decisions §885): the value is in the invoice's own copy of the steps. {problem} is codedRefusalWorkflowApprovalInvalid or its Level variant, a full sentence.",
+    "placeholders": {
+      "problem": {
+        "type": "String"
+      }
+    }
+  },
   "codedRefusalApprovalNotNamedApprover": "You are not an authorized approver for this step.",
   "@codedRefusalApprovalNotNamedApprover": {
     "description": "Coded refusal `approval_not_named_approver`."

@@ -761,6 +761,11 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalEnterAgain(String problem) {
+    return '$problem Cette facture garde les étapes avec lesquelles elle a été saisie ; corriger le flux de travail ne les modifie pas. Une fois le flux de travail corrigé, supprimez la facture et saisissez-la à nouveau.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'Vous n\'êtes pas un approbateur autorisé pour cette étape.';
 

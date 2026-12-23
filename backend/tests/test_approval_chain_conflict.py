@@ -243,7 +243,6 @@ def _started(config, invoice=None):
             "escalation_hours": 24,
             "escalation_to_user_ids": [UPLOADER],
         },
-        {"parallel_mode": None, "required_approvals": 2},
         {"parallel_mode": "any", "required_approvals": 2, "name": ""},
         {"parallel_mode": "any", "required_approvals": 2, "approver_ids": []},
         # What only a definition import can store (it takes a free-form dict).

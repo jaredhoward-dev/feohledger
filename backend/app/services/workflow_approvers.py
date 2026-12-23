@@ -206,16 +206,17 @@ async def nobody_left_to_approve(
     routing rule, since the corrected invoice may not route to it; and a chain
     only segregation strands, which stays a recall that opens an
     ``approval_chain_conflict`` (§606).
+
+    The caller has asked ``approval_chain.refuse_unapprovable_step`` first, so
+    the steps can be read.
     """
     from app.services.approval_chain import (
-        UnreadableApprovalStep,
         _route_chain,
         active_approvers,
         active_delegates,
         escalation_ineligible,
         inspection_recorders,
         receipt_recorders,
-        refuse_unreadable_step,
         segregation_conflicts,
         specific_approver_ids,
         started_level,
@@ -223,17 +224,10 @@ async def nobody_left_to_approve(
 
     strategy = approval_config.get("approver_strategy")
     levels: list[dict] = []
-    applicable: list[dict] = []
-    try:
-        refuse_unreadable_step(approval_config)
-        if strategy == "specific":
-            named = set(specific_approver_ids(approval_config))
-        elif strategy == "chain":
-            applicable, _ = _route_chain(invoice, approval_config, org_settings=org_settings)
-    except UnreadableApprovalStep:
-        # Nobody can approve it, whoever is still here; the approval says why.
-        return None
-    if strategy == "chain":
+    if strategy == "specific":
+        named = set(specific_approver_ids(approval_config))
+    elif strategy == "chain":
+        applicable, _ = _route_chain(invoice, approval_config, org_settings=org_settings)
         levels = [
             started_level(level, i)
             for i, level in enumerate(applicable)
@@ -245,7 +239,7 @@ async def nobody_left_to_approve(
             for key in ("approver_ids", "escalation_to_user_ids")
             for uid in level[key]
         }
-    elif strategy != "specific":
+    else:
         return None
     if not named:
         return None

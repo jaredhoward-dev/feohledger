@@ -757,6 +757,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalEnterAgain(String problem) {
+    return '$problem Esta factura conserva los pasos con los que se introdujo, así que corregir el flujo de trabajo no los cambia. Cuando el flujo de trabajo sea correcto, elimine la factura e introdúzcala de nuevo.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'No es un aprobador autorizado para este paso.';
 

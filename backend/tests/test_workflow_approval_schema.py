@@ -97,11 +97,11 @@ async def _import(c, *steps):
     return await c.post("/api/workflows/import", json={"definition": _document(*steps)})
 
 
-def _refused(resp, status: int, *, level: int | None, field: str) -> dict:
+def _refused(resp, status: int, *, level: int | None, field: str, **more) -> dict:
     assert resp.status_code == status, resp.text
     detail = resp.json()["detail"]
     assert detail["code"] == CODE
-    assert detail["params"] == {"step": 2, "level": level, "field": field}
+    assert detail["params"] == {"step": 2, "level": level, "field": field, **more}
     assert field in detail["message"]
     assert SECRET not in resp.text
     return detail
@@ -182,7 +182,7 @@ async def test_an_invoice_on_a_level_stored_before_the_check_still_fails_closed(
     invoice_id = await _invoice_on(realdb, await _stored(realdb, config), config)
     async with realdb.client(key="a", role="ap_manager") as c:
         resp = await c.post(f"/api/invoices/{invoice_id}/approve", json={})
-    _refused(resp, 409, level=1, field=next(iter(bad)))
+    _refused(resp, 409, level=1, field=next(iter(bad)), way_out="reenter")
     async with realdb.sessionmaker("a")() as s:
         assert (await s.get(Invoice, invoice_id)).status == InvoiceStatus.ready_for_review
 
@@ -418,7 +418,7 @@ async def test_two_approval_steps_under_different_names_approve_nothing(realdb, 
     resp = await _approve(realdb, invoice_id)
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "workflow_approval_invalid"
-    assert resp.json()["detail"]["params"] == {"step": aliased, "level": None, "field": "type"}
+    assert resp.json()["detail"]["params"] == {**params, "way_out": "reenter"}
     await _not_approved(realdb, invoice_id)
 
 

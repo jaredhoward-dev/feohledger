@@ -140,6 +140,7 @@ export const enRefusal = {
 	'refusal.workflowExperimentApproverNotMember': "The experiment “{name}” running on this workflow names {n, plural, one {# approver who is not an active member} other {# approvers who are not active members}} of this workspace. Stop or conclude the experiment first.",
 	'refusal.workflowApprovalLevelInvalid': "Step {step}, approval level {level}: the value of “{field}” is not valid.",
 	'refusal.workflowApprovalStepInvalid': "Step {step}: the value of “{field}” is not valid.",
+	'refusal.workflowApprovalEnterAgain': "{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn't change them. Once the workflow is right, delete the invoice and enter it again.",
 	'refusal.experimentNotStartable': "Only a draft experiment can be started (this one is {status}).",
 	'refusal.workflowSuggestionNotDismissable': "A suggestion that is {status} cannot be dismissed.",
 	'refusal.organizationHomeCurrencyInvalid': "The home currency must be a three-letter currency code such as USD or EUR.",

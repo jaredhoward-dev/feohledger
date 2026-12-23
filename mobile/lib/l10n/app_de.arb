@@ -185,6 +185,7 @@
   "codedRefusalApprovalSeatNeededLater": "Mit Ihrer Freigabe hier blieben für die spätere Stufe „{level}“ zu wenige Freigeber, denn jede Person kann nur eine Stufe dieser Kette freigeben. Diese Stufe muss jemand anderes freigeben. Wenn das niemand sonst kann, lehnen Sie die Rechnung ab und lassen Sie sie neu erfassen, nachdem die Stufen in der Workflow-Definition geändert wurden.",
   "codedRefusalWorkflowApprovalInvalid": "Schritt {step}: Der Wert von „{field}“ ist ungültig.",
   "codedRefusalWorkflowApprovalLevelInvalid": "Schritt {step}, Genehmigungsstufe {level}: Der Wert von „{field}“ ist ungültig.",
+  "codedRefusalWorkflowApprovalEnterAgain": "{problem} Diese Rechnung behält die Schritte, mit denen sie erfasst wurde. Eine Korrektur des Workflows ändert sie nicht. Sobald der Workflow stimmt, löschen Sie die Rechnung und erfassen Sie sie neu.",
   "codedRefusalApprovalNotNamedApprover": "Sie sind für diesen Schritt nicht als Freigebende(r) berechtigt.",
   "codedRefusalApprovalMaxExceeded": "Der Rechnungsbetrag {amount} übersteigt den zulässigen Höchstbetrag {limit}.",
   "codedRefusalApprovalMaxMisconfigured": "Der Freigabeschritt dieses Workflows hat einen unbrauchbaren maximalen Rechnungsbetrag. Die Freigabe ist gesperrt, bis ein Admin die Workflow-Definition korrigiert.",

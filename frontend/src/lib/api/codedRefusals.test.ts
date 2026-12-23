@@ -712,6 +712,16 @@ describe('codedRefusalText', () => {
 			}
 			const inStep = codedRefusalText(code, { step: 7, level: null, field: 'approver_ids' }, t);
 			for (const part of ['7', 'approver_ids']) expect(inStep, loc).toContain(part);
+			// An invoice that keeps its own copy of the steps is entered again (§885).
+			const frozen = { step: 7, level: null, field: 'approver_ids', way_out: 'reenter' };
+			const again = codedRefusalText(code, frozen, t);
+			expect(again, loc).toBe(
+				(catalogue as typeof en)['refusal.workflowApprovalEnterAgain'].replace(
+					'{problem}',
+					inStep as string
+				)
+			);
+			expect(codedRefusalText(code, { ...frozen, way_out: null }, t), loc).toBe(inStep);
 		}
 		expect(codedRefusalText(code, { level: 1, field: 'approver_ids' }, enT)).toBeNull();
 		expect(codedRefusalText(code, { step: 1, level: 1 }, enT)).toBeNull();

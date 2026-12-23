@@ -2679,7 +2679,9 @@ the ones that tripped. See [decisions.md](decisions.md) §169 and §420.
 (one approver's authority twice on a chain, on one level or on two), `approval_seat_needed_later` (a later chain
 level, `params.level`, could not clear without this approver, who may sign only
 one; decisions §885), `workflow_approval_invalid` (409: the invoice's stored
-approval step holds a value no approval can be decided on; decisions §885), and
+approval step holds a value no approval can be decided on, with
+`params.way_out: "reenter"` when it is in the invoice's own frozen steps, so the
+invoice has to be entered again; the recall answers it too; decisions §885), and
 the money gates in
 `services/review._enforce_approval_thresholds` — `approval_cfo_required`,
 `approval_max_amount_exceeded` and `approval_max_amount_misconfigured`, whose

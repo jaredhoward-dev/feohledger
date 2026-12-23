@@ -711,6 +711,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalEnterAgain(String problem) {
+    return '$problemこの請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、請求書を削除して登録し直してください。';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover => 'このステップの承認者として認められていません。';
 
   @override

@@ -8,6 +8,7 @@ import copy
 import random
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -16,7 +17,7 @@ from sqlalchemy import delete, event, select
 
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
-from app.models.workflow import WorkflowInstance
+from app.models.workflow import WorkflowDefinition, WorkflowInstance
 from app.services.approval_chain import (
     APPROVAL_LEVEL_REUSE,
     APPROVAL_NOT_NAMED_APPROVER,
@@ -25,6 +26,7 @@ from app.services.approval_chain import (
     _level_satisfied,
     advance_approval_chain,
     apply_escalation,
+    chain_levels_for,
     chain_state_of,
     later_level_needing,
     segregation_conflicts,
@@ -34,11 +36,13 @@ from app.services.approval_chain_conflict import find_conflicts, surface_segrega
 from app.services.approval_escalation import _escalate_tenant
 from app.services.extraction import decide_auto_approve
 from app.services.review import _chain_level_gate, resolve_approval_config
+from app.services.review_notifications import awaiting_seats
 from app.services.workflow_builder import WORKFLOW_APPROVAL_INVALID, step_problems
 from app.services.workflow_step_types import step_config
 from tests.test_approval_seat_needed_later import A, B, C, D, _chain, _instance, _lvl, _started
 from tests.test_delegation_all_mode_chain import _approve as _approve_as
 from tests.test_delegation_all_mode_chain import _away, _invoice_with_all_level, people  # noqa: F401
+from tests.test_invoice_workflow_instance import _active, _stored
 from tests.test_review_actions_parity import _assert_parity, _invoice, _verdict
 
 OVERDUE = timedelta(hours=48)
@@ -554,10 +558,17 @@ def test_the_older_single_approver_does_not_excuse_an_unreadable_list():
         specific_approver_ids({"approver_ids": "abc", "approver_id": A})
 
 
-async def _assert_refused_everywhere(realdb, invoice_id, field, level, *, step=1):
+async def _assert_refused_everywhere(
+    realdb, invoice_id, field, level, *, step=1, way_out="reenter"
+):
     verdict = await _verdict(realdb, "ap_manager", invoice_id)
     assert verdict["approve"]["code"] == WORKFLOW_APPROVAL_INVALID, verdict
-    assert verdict["approve"]["params"] == {"step": step, "level": level, "field": field}
+    assert verdict["approve"]["params"] == {
+        "step": step,
+        "level": level,
+        "field": field,
+        "way_out": way_out,
+    }
     assert verdict["reject"] is None
     resp = await _post(realdb, "ap_manager", invoice_id)
     assert resp.status_code == 409, resp.text
@@ -613,6 +624,9 @@ async def test_a_named_approver_step_with_an_unreadable_list_opens_to_nobody(rea
         ([{"max_amount": "-Infinity"}], "max_amount", 1),
         (None, "approval_chain", None),
         ({}, "approval_chain", None),
+        ([{"parallel_mode": "ALL"}], "parallel_mode", 1),
+        ([{"approver_ids": []}, {"parallel_mode": None}], "parallel_mode", 2),
+        ([{"min_amount": 9000}, {"parallel_mode": ["all"]}], "parallel_mode", 2),
     ],
 )
 async def test_a_stored_chain_that_cannot_be_read_is_refused_not_an_error(
@@ -633,6 +647,8 @@ async def test_a_stored_chain_that_cannot_be_read_is_refused_not_an_error(
         ([{"approver_ids": "abc", "required": 1, "level": 0}], "approver_ids", 1),
         (["abc"], "approval_chain", 1),
         ("abc", "approval_chain", None),
+        ([{"approver_ids": [], "parallel_mode": "ALL"}], "parallel_mode", 1),
+        ([{"approver_ids": [], "parallel_mode": None}], "parallel_mode", 1),
     ],
 )
 async def test_a_started_chain_that_cannot_be_read_is_refused_not_an_error(
@@ -649,7 +665,8 @@ async def test_a_started_chain_that_cannot_be_read_is_refused_not_an_error(
         chain = {"levels": state, "current_level": 0, "routing": [1]}
         instance.state_data = {"approval_levels": chain if state != "abc" else state}
         await s.commit()
-    await _assert_refused_everywhere(realdb, invoice_id, field, level)
+    # Its steps are sound: rejecting it clears the chain, so no way out is named.
+    await _assert_refused_everywhere(realdb, invoice_id, field, level, way_out=None)
 
 
 async def _restep(realdb, invoice_id, steps) -> None:
@@ -748,7 +765,12 @@ async def test_the_refusal_numbers_the_step_that_governs_without_a_snapshot(monk
             db=object(),
             workflow_instance=instance,
         )
-    assert caught.value.detail["params"] == {"step": 4, "level": 1, "field": "approver_ids"}
+    assert caught.value.detail["params"] == {
+        "step": 4,
+        "level": 1,
+        "field": "approver_ids",
+        "way_out": None,
+    }
 
 
 @pytest.mark.asyncio
@@ -797,3 +819,106 @@ async def test_an_error_that_is_no_stored_value_is_not_dressed_as_a_refusal(real
     invoice_id = await _invoice(realdb, approval_config=_chain(_lvl()))
     with pytest.raises(ValueError, match="a bug"):
         await _post(realdb, "ap_manager", invoice_id)
+
+
+def _with_mode(mode, **extra) -> dict:
+    return {**_lvl(A, B), "parallel_mode": mode, **extra}
+
+
+@pytest.mark.parametrize("mode", ["ALL", "", None, 0, ["all"]])
+def test_every_reader_of_a_level_treats_an_unknown_mode_as_unreadable(mode):
+    """No reader takes it for `any`: the level is not satisfied by a signature,
+    no escalation rewrites it, nobody is awaited on it, and the conflict report
+    leaves it to the approval's own refusal."""
+    level = {**_started(_lvl(A, B))[0], "parallel_mode": mode}
+    level["approvals"] = [{"user_id": A}]
+    assert _level_satisfied(level) is False
+    level |= {
+        "approvals": [],
+        "escalation_hours": 1,
+        "escalation_to_user_ids": [C],
+        "entered_at": (datetime.now(UTC) - OVERDUE).isoformat(),
+    }
+    instance = SimpleNamespace(
+        state_data={"approval_levels": {"levels": [level], "current_level": 0}}
+    )
+    before = copy.deepcopy(instance.state_data)
+    assert apply_escalation(instance) is False
+    assert instance.state_data == before
+    config = {"approver_strategy": "chain", "approval_chain": [_with_mode(mode)]}
+    invoice = SimpleNamespace(
+        amount=Decimal("10"), currency="USD", exchange_rate=None, reporting_amount=None
+    )
+    for read in (instance, None):  # started, and not yet
+        assert chain_levels_for(read, invoice, config, org_settings=None) == ([], 0)
+        assert awaiting_seats(read, invoice, config, None) is None
+    # The doors that store steps refuse the same values.
+    step = {"number": 1, "type": "approval", "name": "A", "enabled": True, "config": config}
+    assert [p.field for p in step_problems([step])] == ["parallel_mode"]
+
+
+def test_a_level_without_a_mode_is_still_any():
+    level = _started(_lvl(A, B))[0]
+    del level["parallel_mode"]
+    level["approvals"] = [{"user_id": A}]
+    assert _level_satisfied(level) is True
+
+
+@pytest.mark.asyncio
+async def test_a_mode_nothing_still_reads_refuses_nobody(realdb):
+    """On a level that does not apply to the invoice, or one already cleared."""
+    invoice_id = await _invoice(
+        realdb,
+        approval_config={
+            "approver_strategy": "chain",
+            "approval_chain": [{"min_amount": 9000, "parallel_mode": "ALL"}, {}],
+        },
+    )
+    assert (await _post(realdb, "ap_manager", invoice_id)).status_code == 200
+    invoice_id = await _invoice(realdb, approval_config=_chain(_lvl(), _lvl()))
+    levels = _started(_lvl(), _lvl())
+    levels[0] |= {"parallel_mode": "ALL", "approvals": [{"user_id": A}]}
+    async with realdb.sessionmaker("a")() as s:
+        instance = await s.scalar(
+            select(WorkflowInstance).where(WorkflowInstance.invoice_id == invoice_id)
+        )
+        instance.state_data = {"approval_levels": {"levels": levels, "current_level": 1}}
+        await s.commit()
+    assert (await _post(realdb, "ap_manager", invoice_id)).status_code == 200
+
+
+UNREADABLE = {"approver_strategy": "chain", "approval_chain": [{"parallel_mode": "ALL"}]}
+
+
+@pytest.mark.asyncio
+async def test_the_way_out_the_refusal_names_is_the_one_there_is(realdb):
+    """The steps are the invoice's own: a rejection and a resubmit keep them,
+    and deleting the invoice is allowed."""
+    invoice_id = await _invoice(realdb, approval_config=UNREADABLE)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(f"/api/invoices/{invoice_id}/reject", json={"reason": "x"})
+        assert resp.status_code == 200, resp.text
+        resp = await c.post(f"/api/invoices/{invoice_id}/resubmit")
+        assert resp.status_code == 200, resp.text
+    async with realdb.sessionmaker("a")() as s:
+        (await s.get(Invoice, invoice_id)).status = InvoiceStatus.ready_for_review
+        await s.commit()
+    await _assert_refused_everywhere(realdb, invoice_id, "parallel_mode", 1)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.delete(f"/api/invoices/{invoice_id}")
+    assert resp.status_code == 204, resp.text
+
+
+@pytest.mark.asyncio
+async def test_an_invoice_without_steps_of_its_own_is_not_told_to_be_entered_again(realdb):
+    """The active workflow governs it, so correcting that is enough. The
+    approval, which would freeze the steps first, says the same as the page."""
+    steps = {"steps": [{"number": 1, "type": "approval", "enabled": True, "config": UNREADABLE}]}
+    definition_id = await _active(realdb, steps)
+    invoice_id = await _stored(realdb)
+    await _assert_refused_everywhere(realdb, invoice_id, "parallel_mode", 1, way_out=None)
+    async with realdb.sessionmaker("a")() as s:
+        definition = await s.get(WorkflowDefinition, definition_id)
+        definition.steps_config = {"steps": [{**steps["steps"][0], "config": _chain(_lvl())}]}
+        await s.commit()
+    assert (await _post(realdb, "ap_manager", invoice_id)).status_code == 200
