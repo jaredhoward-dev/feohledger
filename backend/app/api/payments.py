@@ -56,6 +56,7 @@ from app.models.payment import (
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.models.virtual_card import CardRebate, VirtualCard
+from app.schemas.dates import IsoDate
 from app.schemas.money import ExactMoneyInput
 from app.schemas.payment import (
     RECORD_ONLY_PAYMENT_METHODS,
@@ -3750,7 +3751,8 @@ class RecordUsdFigureRequest(BaseModel):
     # Exact from the wire (a string, or a whole JSON integer), never a float.
     usd_amount: ExactMoneyInput
     rate_source: str = Field(..., min_length=1, max_length=200)
-    rate_as_of: date
+    # A calendar date only, as the schema says (`schemas/dates.IsoDate`).
+    rate_as_of: IsoDate
 
     @field_validator("usd_amount")
     @classmethod
