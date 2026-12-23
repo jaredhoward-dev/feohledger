@@ -2024,11 +2024,6 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by rounds 64–65 (2026-12-04, round PR #798, decisions §668–§677)
 
-- [ ] **(c) Uploaders can't see the email-intake address.** The address
-      carries a token that lets anyone holding it submit invoices, so it stays
-      admin-only (§670). **Durable fix:** a security call (CISO / Security
-      Analyst) on exposing it, or on a per-user intake address. **Trigger:**
-      that decision.
 - [ ] **(c) Approving or rejecting from Slack / Teams needs a verified chat
       identity.** §668 made chat messages read-only alerts because no verified
       chat-user-to-user mapping exists. **Durable fix:** a signed-in "Link my
