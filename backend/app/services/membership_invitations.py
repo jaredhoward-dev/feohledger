@@ -203,6 +203,22 @@ async def reissue(db: AsyncSession, invitation: MembershipInvitation) -> str:
     return token
 
 
+async def pending_unlocked(
+    db: AsyncSession, organization_id: uuid.UUID, invitation_ids: Iterable[uuid.UUID]
+) -> list[MembershipInvitation]:
+    """This workspace's pending invitations among ``invitation_ids``, not
+    locked: to say whom they name, and what an edit would need. Nothing is
+    changed on what this returns (:func:`pending_in` reads it again, locked,
+    after the accounts and the workspace; decisions §884)."""
+    return list(
+        (
+            await db.execute(
+                pending_query(organization_id).where(MembershipInvitation.id.in_(invitation_ids))
+            )
+        ).scalars()
+    )
+
+
 async def pending_in(
     db: AsyncSession, organization_id: uuid.UUID, invitation_id: uuid.UUID
 ) -> MembershipInvitation | None:
@@ -212,7 +228,7 @@ async def pending_in(
     ``_live()`` filter is re-evaluated once the lock is granted, so an
     invitation accepted meanwhile comes back as None (404) instead of being
     edited or withdrawn after it already granted (money-path review of #614
-    Phase 3)."""
+    Phase 3). Read afresh even when the session loaded it before."""
     return (
         await db.execute(
             select(MembershipInvitation)
@@ -222,6 +238,7 @@ async def pending_in(
                 _live(),
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
 

@@ -10,7 +10,11 @@ from sqlalchemy import delete, func, literal, select, text, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.auth import require_account_step_up, require_sensitive_step_up
+from app.api.auth import (
+    SENSITIVE_STEP_UP_REQUIRED_DETAIL,
+    require_account_step_up,
+    require_sensitive_step_up,
+)
 from app.api.deps import (
     ALL_ROLES,
     ROLE_ADMIN,
@@ -263,6 +267,50 @@ async def _pending_invitation(
     workspace rather than a member (the admin user endpoints address both by
     the same id space, so an invitation is managed like the row it looks like)."""
     return await membership_invitations.pending_in(db, org_id, row_id)
+
+
+async def _hold_invitation(
+    db: AsyncSession, invitation: MembershipInvitation, *, current_user: User, org_id: uuid.UUID
+) -> MembershipInvitation:
+    """Lock what a change to a pending invitation needs, in the order an
+    acceptance and a removal use, and read it again (decisions §884): the
+    accounts it names and the caller's, by id; the workspace; the invitation
+    last. After the step-up, whose commit (a passkey's) would release them.
+
+    404 when it was accepted, withdrawn or deleted meanwhile; the caller is
+    judged again too. The workspace ``FOR UPDATE`` when it is an owner's
+    invitation, whose withdrawal writes who the workspace waits for."""
+    from app.tenant import lock_organization
+
+    invitation_id = invitation.id
+    await hold_people(db, *_invitation_accounts(invitation, current_user))
+    if invitation.makes_owner:
+        await lock_organization(db, await _load_org(db, org_id))
+    else:
+        await _lock_org_row(db, org_id)
+    await require_still_in_force(
+        db, current_user, lambda u: holds_any_permission(u, {PERM_USER_MANAGE})
+    )
+    held = await _pending_invitation(db, org_id, invitation_id)
+    if held is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return held
+
+
+def _invitation_accounts(invitation: MembershipInvitation, caller: User) -> set[uuid.UUID]:
+    named = {caller.id, invitation.invited_by_id, invitation.invited_user_id}
+    return {account_id for account_id in named if account_id is not None}
+
+
+async def _unlocked_invitation(
+    db: AsyncSession, org_id: uuid.UUID, row_id: uuid.UUID
+) -> MembershipInvitation:
+    """The pending invitation behind roster row ``row_id``, or 404. Not locked:
+    :func:`_hold_invitation` does that."""
+    found = await membership_invitations.pending_unlocked(db, org_id, [row_id])
+    if not found:
+        raise HTTPException(status_code=404, detail="User not found")
+    return found[0]
 
 
 async def _partner_names(
@@ -1468,9 +1516,7 @@ async def update_user(
     target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation is a roster row too (decisions §703).
-        invitation = await _pending_invitation(db, org_id, user_id)
-        if invitation is None:
-            raise HTTPException(status_code=404, detail="User not found")
+        invitation = await _unlocked_invitation(db, org_id, user_id)
         return await _update_invitation(
             db, invitation, body, current_user=current_user, org_id=org_id, host=host
         )
@@ -1763,6 +1809,23 @@ async def _update_invitation(
             db=db,
             host=host,
         )
+
+    # Nothing was locked until here. What was decided is decided again on the
+    # invitation as it now is: someone may have accepted, edited or withdrawn
+    # it since.
+    invitation = await _hold_invitation(db, invitation, current_user=current_user, org_id=org_id)
+    roles = await membership_invitations.invited_roles(db, invitation)
+    if body.email is not None or body.is_active is not None or body.role_names is not None:
+        _authorize_target_mutation(current_user, _InvitedTarget(invitation, roles))
+    if body.role_names is None:
+        new_roles = roles
+    else:
+        _authorize_role_grant(current_user, new_roles)
+        if step_up_proof is None and (
+            _step_up_gated_roles(new_roles) - _step_up_gated_roles(roles)
+        ):
+            # A gated role it held was taken off meanwhile, so this adds one.
+            raise HTTPException(status_code=403, detail=SENSITIVE_STEP_UP_REQUIRED_DETAIL)
 
     new_email = normalize_email(body.email) if body.email is not None else None
     if new_email is not None and new_email != invitation.email:
@@ -2539,9 +2602,12 @@ async def _delete_one_user(
     target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation is withdrawn (decisions §703).
-        invitation = await _pending_invitation(db, org_id, user_id)
-        if invitation is None:
-            raise HTTPException(status_code=404, detail="User not found")
+        invitation = await _hold_invitation(
+            db,
+            await _unlocked_invitation(db, org_id, user_id),
+            current_user=current_user,
+            org_id=org_id,
+        )
         try:
             await _withdraw_invitation(db, invitation, current_user=current_user, org_id=org_id)
         except HTTPException:
@@ -2792,13 +2858,27 @@ async def bulk_delete_users(
         .scalars()
         .all()
     )
-    for member_id in member_ids:
-        await _lock_account(db, member_id)
+    # And the accounts the batch's pending invitations name, in the same id
+    # order (decisions §884): a member being removed in the stronger mode.
+    invitations = await membership_invitations.pending_unlocked(db, org_id, named - set(member_ids))
+    also_named = {a for i in invitations for a in _invitation_accounts(i, current_user)}
+    invitation_ids = sorted(i.id for i in invitations)
+    owner_invited = any(i.makes_owner for i in invitations)
+    for account_id in sorted({*member_ids, *also_named}):
+        if account_id in member_ids:
+            await _lock_account(db, account_id)
+        else:
+            await hold_people(db, account_id)
     try:
-        await workspace_owner.guard_owner_not_in(db, org_id, named)
+        # The strongest lock on the workspace the batch will need, at once.
+        await workspace_owner.guard_owner_not_in(db, org_id, named, exclusive=owner_invited)
     except workspace_owner.WorkspaceOwnerProtected as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.detail()) from None
-    for invitation_id in sorted(named - set(member_ids)):
+    if invitation_ids:
+        await require_still_in_force(
+            db, current_user, lambda u: holds_any_permission(u, {PERM_USER_MANAGE})
+        )
+    for invitation_id in invitation_ids:
         invitation = await _pending_invitation(db, org_id, invitation_id)
         if invitation is not None:
             await _refuse_owner_invitation(db, invitation, current_user)
@@ -2831,7 +2911,13 @@ async def bulk_delete_users(
         # the single delete above). A pending invitation is withdrawn.
         target = await load_listed_member(db, user_uuid, org_id, active_only=False)
         if not target:
-            invitation = await _pending_invitation(db, org_id, user_uuid)
+            # Only one whose accounts and row the loop above took: any other
+            # has appeared since, and would be locked out of order.
+            invitation = (
+                await _pending_invitation(db, org_id, user_uuid)
+                if user_uuid in invitation_ids
+                else None
+            )
             if invitation is None:
                 failed.append(BulkDeleteFailure(user_id=raw_id, reason="not_found"))
                 continue

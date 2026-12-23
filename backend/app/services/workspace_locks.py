@@ -53,6 +53,7 @@ async def hold_workspaces(
     *,
     leaving: Collection[uuid.UUID] = (),
     also: Collection[uuid.UUID] = (),
+    exclusive: bool = False,
 ) -> frozenset[uuid.UUID]:
     """Lock ``organization_id``'s row, those of the client workspaces the
     ``leaving`` accounts reached through it, and ``also``, until ``db``
@@ -63,7 +64,9 @@ async def hold_workspaces(
     among them that is ``FOR UPDATE`` (``partner_staff.end_memberships`` and
     every settings writer); otherwise ``FOR NO KEY UPDATE``, the owner and
     last-admin guards' own mode, which every transfer of ownership waits for
-    and an insert that references the workspace does not.
+    and an insert that references the workspace does not. ``exclusive`` asks
+    for ``FOR UPDATE`` whoever is leaving, for a caller that will write who
+    owns the workspace.
 
     The delegation locks of the workspaces whose memberships end follow, in
     the same order: ending a membership takes them (``models/membership``,
@@ -78,7 +81,7 @@ async def hold_workspaces(
         select(Organization.id)
         .where(Organization.id.in_(held))
         .order_by(Organization.id)
-        .with_for_update(key_share=not clients)
+        .with_for_update(key_share=not (clients or exclusive))
     )
     for ending_in in sorted({organization_id, *clients}):
         await lock_workspace_delegations(db, ending_in)
