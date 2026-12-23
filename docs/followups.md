@@ -361,31 +361,41 @@ nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
 
+### Surfaced by the provider keys panel and the after-filing marks (2026-12-23, PR #902)
+
+- [ ] **(c) A sanctions provider that fails mid-run errors the run instead of
+      holding the payment.** `compliance.check_payment_compliance` turns an
+      unknown provider into a `hold`, but any other failure of
+      `adapter.screen_vendor` (an outage, a refused key, a reply the adapter
+      cannot read) is raised through `execute_payment_run` and the card issue
+      path. No money goes out, but the person gets an error and no
+      `payment_compliance_hold` says which payment waits or why. **Durable
+      fix:** catch a provider failure where the unknown provider is caught and
+      return the same `hold` with its own finding code, logging the exception
+      class only; decide whether an outage holds one payment or stops the run.
+      **Trigger:** before any workspace is switched off the `mock` provider.
+- [ ] **(c) A 1099 batch the partner rejected whole cannot be sent again from
+      `/tax`.** `POST /api/tax/1099/file` answers `already_filed` for any stored
+      filing under its key, and the default key is `org:year:form`, so a
+      `rejected` one uses the key up; the page sends no key of its own. The
+      report treats that filing as not in force, so the two disagree. Found by
+      reading, not reproduced. **Durable fix:** a filing with status `rejected`
+      does not answer for the default key (a new attempt is a new row, the old
+      one kept), with a test that a rejected batch can be re-sent and an
+      accepted one cannot. **Trigger:** before the first live filing partner.
+
 ### Punch-out: what a buyer is told when a cart is refused (2026-12-23)
 
-- [ ] **(c) A refused punch-out cart tells the buyer nothing, and
-      convert's two refusals are English only.** The supplier's cart
-      return (`POST /api/catalogs/punchout/return/{slug}`) is public and
-      answers 204 on every path, so `invalid_cart_currency`,
-      `invalid_cart_line` and `mixed_cart_currency`
-      (`catalog_service.apply_returned_cart`, decisions §650) reach only
-      the server log: the session stays `pending` and the buyer reads
-      "Awaiting cart" and "No cart returned yet" for a cart that did come
-      back and was refused. Separately,
-      `POST /api/catalogs/punchout/sessions/{id}/convert` answers two 422s
-      as a plain English `detail` (a session that is not `returned`, with
-      the raw status value in the sentence, and a session whose cart
-      states no currency), which the punch-out dialog toasts as sent in
-      every locale. **Durable fix:** record the PII-free refusal code on
-      the session when a matched, pending session's cart is refused (a
-      tenant column, every tenant migrated), return it on
-      `GET /api/catalogs/punchout/sessions/{id}`, and have the dialog say
-      in the reader's language why the cart was not accepted and what to
-      change at the supplier; the public route keeps its silent 204. Make
-      convert's two refusals `coded_refusal`s (status as a param, labelled
-      by `catalogs.punchout.status.*`) with `codedRefusals.ts` entries in
-      all six locales. **Trigger:** the first customer on a live cXML or
-      OCI supplier, or the next change to the punch-out dialog.
+- [ ] **(c) A punch-out cart that is not verified gives the buyer no reason.**
+      A signed return refused for a waiting session is stated in the punch-out
+      panel (`cart_refusal`). A return with a bad or missing signature, an
+      oversized body, or a cookie that does not match is still dropped with
+      the silent 204, so the panel keeps saying no cart has returned. It
+      cannot be recorded on the session: the delivery is not verified.
+      **Durable fix:** a count of dropped returns by reason for the operator
+      (log metric), and an administrator-facing check that the supplier signs
+      its returns. **Trigger:** the first tenant with a live (`cxml`)
+      punch-out supplier.
 
 ### Surfaced by the round of 2026-12-12 (PR #869)
 
@@ -672,26 +682,27 @@ production, were fixed in #856 (decisions §710).
 
 ### Surfaced by the portal-login deactivation (2026-12-09, decisions §715)
 
-- [ ] **(c) The gated web bundle total has about 11 KB left.** The main
-      catalogue's per-chunk squeeze is fixed: the `/vendors` and
-      `/vendor-statements` copy moved into a route-loaded `vendors` slice in
-      all six locales (decisions §893), taking the main catalogue from about
-      101.5 KB (estimated; 0.9 KB under its 100 KB ceiling) to 92,347 bytes.
-      The gated total did not gain from it: the measurement counts one
-      catalogue of each kind, so the new slice's largest file (10,403 bytes,
-      ja) is added as the main one shrinks by about 9.2 KB. Measured locally
-      after the split: 480,180 bytes of 491,520 (11,340 left; shell 203,607,
-      heaviest route /admin 63,430, then /invoices 61,316, /payments 57,544).
-      /admin's Roles panel became an awaited import in the same change, which
-      should leave /invoices the heaviest route (about 2 KB back), not yet
-      measured. /payments' `GenerateCardsModal` has been lazy since
-      2026-12-10; `RecordPaymentFields` stays static because /exceptions
-      shares it and /payments does not set the gate. **Durable fix:** trim
-      the shell (203 KB, the largest term) and the heaviest route; another
-      route slice now buys per-chunk headroom only. Raise the ceiling only
-      with a dated entry in `.github/workflows/web-bundle-budget.yml`'s log.
-      **Trigger:** the first red `bundle-budget` run, or before a feature
-      that adds weight to the shell or the heaviest route.
+- [ ] **(c) The gated web bundle total has about 25 KB left, and half the
+      shell is English copy.** Measured locally 2026-12-23, before the other
+      changes of the same PR: 466,088 bytes of 491,520 (25,432 left; was
+      478,912), shell 194,769 (was 204,362), heaviest route /payments 58,584,
+      then /organization 55,220, /expenses 53,421, /invoices 50,732 (was
+      61,261), /admin 37,552 (was 61,815). The English help copy, the bell's
+      rows and four /invoices dialogs are now fetched when needed.
+      **What is left in the shell:** the English main catalogue is a static
+      import (most of an 84 KB chunk), so a reader in any other language
+      downloads English and their own. **Durable fix:** either load English
+      main lazily and have the root layout await the reader's catalogue
+      (needs a decision: the prerendered public pages hydrate in English, and
+      `m()` must have text before the first render), or keep moving route
+      copy into slices. A route slice does lower the gated total: its English
+      leaves the shell as well as its largest locale leaving the main
+      catalogue; §893's "net 1.2 KB the wrong way" counted only the second.
+      For the route term, /payments sets the gate and /organization is 3 KB
+      behind it. Raise the ceiling only with a dated entry in
+      `.github/workflows/web-bundle-budget.yml`'s log. **Trigger:** the next
+      red `bundle-budget` run, or before a feature that adds weight to the
+      shell or the heaviest route.
 
 ### Surfaced by the #839 final verification (2026-12-08, decisions §703)
 
@@ -2013,20 +2024,29 @@ the runbook, no acceptance record on signup).
       neither is inferred from `result`. **Trigger:** the first filing season
       with a back-dated payment or a late figure; before corrected returns are
       sold.
-- [ ] **(c) A recorded US-dollar figure has no plausibility check and no second
-      person.** `PUT /api/payments/{id}/usd-reported-amount` takes the figure
-      as stated: $10.00 typed for EUR 10,000 is accepted and keeps a vendor
-      under the threshold, and the person who paid may record it (decisions
-      §901). The stated source and the audit row are the only controls, and
-      with `FEOH_AUDIT_MODE=lambda` that audit row, written off the request,
-      is the only record of who set the figure and what it replaced: the
-      payment row holds neither. **Durable fix:** at write time compare the
-      figure with the FX adapter's rate for the rate date and return a warning
-      the caller must acknowledge (advisory, never a stored conversion, §35),
-      or refuse outside a band on figure ÷ amount; and/or a second approver
-      for a figure, with the recorder kept on the row. **Trigger:** met in
-      part: the screen exists (decisions §907) and adds no check of its own;
-      do this before the first non-USD-home tenant files.
+- [ ] **(c) One person can record a US-dollar figure and confirm it past the
+      plausibility check.** A figure more than 10% from the FX provider's rate
+      for its date is refused until the same person sends
+      `acknowledge_implausible: true` (decisions §908), and the payer may
+      record it (§901). The payment names who stated it and the audit row says
+      it was confirmed over the check, but nobody else has to agree. With no FX
+      provider configured (the `mock` default) or no rate for the date, no
+      comparison is made at all; the audit row says so. **Owner's call:**
+      (1) confirm or change the 10% band (`payment_usd_figure.PLAUSIBLE_SHARE`);
+      (2) whether a second person approves a figure, every one or only one
+      confirmed over the check. **Durable fix (if wanted):** a pending figure
+      the 1099 does not count until someone other than
+      `usd_reported_by_user_id` approves it, with a way through for a
+      one-person workspace. **Trigger:** the first non-USD-home tenant filing,
+      or a SOC 2 review of who may change what a 1099 reports.
+- [ ] **(c) The sub-processor register says Open Exchange Rates receives only a
+      currency pair; it now also receives a calendar date.** The check on a
+      recorded US-dollar figure (decisions §908) asks it for one past day's
+      rates (`historical/<day>.json`), a rate date with no amount, payment or
+      person attached. `docs/sub-processors.md` and `/legal/sub-processors`
+      still say "the currency pair". **Durable fix:** say "a currency pair, or
+      a rate date" in both. **Trigger:** the next edit of either, and before a
+      tenant configures the provider.
 - [ ] **(c) One person can raise a contract's cap and then draw past the old
       one.** An `ap_manager` may PATCH `not_to_exceed` off or raise
       `spend_limit` on an active contract and then create a PO against it; both
@@ -2038,13 +2058,26 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by round 62 (2026-12-04, round PR #798, decisions §658–§662)
 
-- [ ] **(c) The seven newly sealed adapter keys have no settings panel.** The
-      sanctions, enrichment, financing, FX, QMS, PEPPOL and punch-out secrets
-      are written only through `PUT /api/organization/credentials/{block}`
-      (§659); the organisation page shows their status but offers no form.
-      **Durable fix:** a credentials panel per block on the settings page,
-      reusing the ERP / payments credential form. **Trigger:** the first
-      tenant configuring one of those providers without operator help.
+- [ ] **(c) Which provider a single-key adapter block uses is still set only
+      through the API.** The keys of the sanctions, enrichment, FX, PEPPOL and
+      punch-out blocks (§659) are now entered, replaced and removed on
+      Organization → Provider keys, but `settings.<block>.provider`, the PEPPOL
+      `gateway_url` and sender id, and enrichment's `base_url` have no form:
+      they are `PATCH /api/organization` keys. The panel offers a key only once
+      the block names a provider, because changing the provider drops the
+      stored key. Left out on purpose: `PATCH` replaces a top-level block
+      whole, so a form on `compliance` or `enrichment` could write back stale
+      AML or price-variance thresholds, and the three live sanctions adapters
+      have never run against a live account (they refuse a reply they cannot
+      read). **Also:** enrichment, PEPPOL and punch-out fall
+      back to a `FEOH_*_PROVIDER` process default the page cannot see, so on a
+      deployment that sets one, a workspace naming no provider reads as "no
+      provider is turned on". **Durable fix:** an audited per-block writer for
+      the provider and its host (the shape of `PUT /api/commerce/settings`)
+      that also reports the resolved provider, then a provider picker in
+      `AdapterKeysPanel`; sanctions only after its adapter is checked against a
+      live account. **Trigger:** the
+      first tenant choosing one of those providers without operator help.
 
 ### Surfaced by round 63 (2026-12-04, round PR #798, decisions §664–§667, §678)
 
@@ -2067,11 +2100,17 @@ the runbook, no acceptance record on signup).
       **Durable fix:** a product call on preferring the card (rebates), and a
       vendor `preferred_rail` field if the data model should hold one.
       **Trigger:** that decision.
-- [ ] **(c) Many date and boolean request fields still accept loose values.**
-      §676 moved eight operations onto `IsoDate` and strict booleans; about 14
-      other date query parameters and many boolean fields still coerce.
-      **Durable fix:** move them as the live-app scan baseline names them.
-      **Trigger:** the scan's first run.
+- [ ] **(c) Fourteen request-body fields still accept a loose date or boolean.**
+      Every date parameter and every other JSON body date and boolean outside
+      `/api/v1` is strict (§676). `tests/test_strict_request_types.py`
+      § `LOOSE_BODY_FIELDS` names the rest. Seven are contained:
+      `device_session` (login, MFA verify), `paid_on` (three record-payment
+      bodies), `W9UpdateRequest`'s date and flag. Seven are workflow step
+      settings, which the editor sends back from the stored definition, so a
+      loose value already stored would make that workflow unsaveable.
+      **Durable fix:** move the seven contained ones; for the step settings,
+      normalise stored definitions in a migration first, then use
+      `StrictBool`. **Trigger:** the next change to those schemas.
 - [ ] **(c) Undocumented 400 / 404 / 409 refusals aren't declared on their
       routes.** §676 documents every 422. **Durable fix:** a guard that each
       coded refusal a route raises is declared in its `responses=`.
@@ -2082,12 +2121,6 @@ the runbook, no acceptance record on signup).
       scan's expected statuses or seed the scan tenant on a plan with every
       feature. **Trigger:** adopting the scan standard (blocked on the
       templates repo's live-app scan PR).
-- [ ] **(c) A run can't say how much of it the ERP has recorded.** §675
-      dropped the "Synced to ERP n/m" indicator: an invoice reaches `paid`
-      before its write-back, so `paid` is not proof. **Durable fix:** store a
-      per-payment write-back outcome (written, or not needed and why) from
-      `write_back_payment` and the skip paths in `_sync_one_leg`, then count
-      that. **Trigger:** an operator asking which run legs reached the ERP.
 ### Surfaced by the #797 re-check (2026-12-06, PR #824)
 
 ### Surfaced by issue #787 (2026-12-01, decisions §638)

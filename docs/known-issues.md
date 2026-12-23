@@ -5,11 +5,9 @@ names the root cause, the evidence, blast radius, and a recommended fix
 approach — this is a staging area for real problems, not a place to let them
 go stale. See root `CLAUDE.md` guard rail 6 (no dangling deferred findings).
 
-**Three entries are open**: what the open-records hold does not reach when an
+**Two entries are open**: what the open-records hold does not reach when an
 address is re-added after its account is gone (found 2026-12-10 and narrowed
-the same day by decisions §754, directly below), the Spanish payment-runs Status cell that overflows with two
-badges (found 2026-12-08),
-and the `payments/` local-e2e flake near the bottom. An out-of-office
+the same day by decisions §754, directly below), and the `payments/` local-e2e flake near the bottom. An out-of-office
 delegation that could not stand in on an `all`-mode level, found 2026-11-24,
 was struck on 2026-12-19 (decisions §858) and sits struck in place. (This line said "three"
 and named the legal-contents smooth-scroll race, struck on 2026-11-28, in
@@ -168,26 +166,17 @@ customer with more than one approver relies on segregation of duties with
 recurring invoices or void-and-reissue in regular use, or the next change to
 `api/admin._delete_member`.
 
-## The Spanish payment-runs Status cell overflows with two badges
+## ~~The Spanish payment-runs Status cell overflows with two badges~~ — FIXED 2026-12-23
 
-**Found:** 2026-12-08, running `frontend/tests-e2e/reactivity/layout-stability.spec.ts`
-"/payments runs (es)" locally on PR #839. **Not caused by that PR:** it changes
-neither `/payments`, the `Badge` component, the `payments.runs.*` strings nor
-any table CSS (`git diff origin/main...HEAD` over those paths is empty), so the
-same case fails on `main`. Reproduced on the branch at 7814/8014: three rows
-report `td "Borrador Requiere director financiero" 238px in 220px`.
+**Resolved 2026-12-23:** the cell's badges sit in a wrapping flex row
+(`.run-badges` in `routes/payments/+page.svelte`), so the second one goes onto
+its own line and the column keeps its fixed 220px in every locale. Pinned by
+`tests-e2e/payments/run-recorded.spec.ts` ("two badges wrap inside the fixed
+Status column") beside `reactivity/layout-stability.spec.ts`, which found it.
 
-**Diagnosis.** A draft run that needs CFO sign-off renders two badges in the
-Status cell (`routes/payments/+page.svelte`, the `runRowLabel` badge, then
-`payments.runs.needsCfo`) on one line. In Spanish, "Borrador" plus "Requiere
-director financiero" is 238px, wider than the fixed 220px Status column; in
-English it fits. The spec seeds such a run, so it measures the widest case.
-
-**Fix.** Let the cell wrap its badges onto two lines (a flex-wrap container
-with a gap) or give the CFO badge a shorter Spanish label, and keep the column
-width fixed so the table still does not move as data lands. Check the other
-four overflow locales at the same time.
-
+**Found:** 2026-12-08, running `layout-stability.spec.ts` "/payments runs (es)".
+A draft run that needs CFO sign-off renders two badges on one line; "Borrador"
+plus "Requiere director financiero" is 238px, wider than the column.
 
 ## ~~Merge.dev's vendor listing calls an endpoint Merge does not publish~~ — FIXED 2026-10-26
 
