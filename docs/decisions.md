@@ -49287,3 +49287,29 @@ provider, JPY, KWD at three places, no rate, zero balance with no rate,
 unusable provider) and `frontend/src/lib/types/vendorStatementRecon.test.ts`.
 Docs: `backend/docs/vendor-statement-reconciliation.md` § The threshold has a
 currency, `docs/environment.md`.
+
+---
+
+## 900. Pillow's ImageMath overflow is ignored until 2027-01-31, because nothing here runs it and no fixed release exists
+
+**Context.** Code scanning reports GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940,
+medium) on both backend locks: in Pillow up to 13.0.0, an `ImageMath` integer
+divide or modulo by `-1` can crash the process. 13.0.0 is the latest release
+(PyPI, checked 2026-12-23). The fix is merged upstream
+(python-pillow/Pillow#10641) and not released, and an older pin is affected too.
+
+**Decision.** A reviewed `[[IgnoredVulns]]` entry in a root `osv-scanner.toml`,
+the route §349 set out, expiring 2027-01-31. The app opens images in two places
+(`services/branding.py`, `services/image_preprocess.py`) and neither uses
+`ImageMath`; of the backend's dependencies only `qrcode` names it, in a comment.
+`backend/tests/test_osv_ignores.py` fails if anything under `app/` starts to
+use it while the entry stands, or if an entry has no reason or expiry.
+
+**Rejected.** Pinning Pillow to an unreleased commit: a source build of an
+image library in the production image, for code that never runs. Dismissing the
+alerts on GitHub: a dismissal has no expiry and nothing checks its reason.
+
+**Consequence.** On 2027-01-31 the finding returns unless Pillow has been
+upgraded and the entry removed (`docs/followups.md`). The key is `ignoreUntil`:
+osv-scanner 2.7.1 calls it deprecated for `effectiveUntil`, and CI pins 2.7.0,
+so change it together with that pin.
