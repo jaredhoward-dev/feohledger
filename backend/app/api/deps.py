@@ -3,7 +3,7 @@
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -409,6 +409,39 @@ def require_roles(*allowed: str):
         )
 
     return checker
+
+
+async def require_still_in_force(
+    db: AsyncSession, user: User, holds: Callable[[User], bool]
+) -> None:
+    """Judge the caller again after waiting for a lock (decisions §884): the
+    request was authorized before it, and a removal or a role change may have
+    committed since. The same 401 and 403 the request would now start with."""
+    from app.api.permissions import effective_permissions
+    from app.models.membership import Membership
+
+    membership = (
+        await db.execute(
+            select(Membership)
+            .join(User, User.id == Membership.user_id)
+            .where(
+                Membership.id == user.membership.id,
+                Membership.is_active.is_(True),
+                User.is_active.is_(True),
+            )
+            .options(selectinload(Membership.roles))
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if membership is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    user.membership = membership
+    user.effective_permissions = effective_permissions(user.roles)
+    if not holds(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your role does not permit this action.",
+        )
 
 
 def require_permission(*needed: str):

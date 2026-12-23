@@ -59,7 +59,6 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/api/admin.py": {
         "_lock_account": (1, LOCK, "the account row lock before a membership count changes"),
-        "_lock_org_for_adds": (1, LOCK, "the caller's own account row, before the workspace's"),
         "delete_role": (
             2,
             LOCK,
@@ -78,6 +77,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/api/deps.py": {
         "get_authenticated_user": (1, SELF, "the session's own account"),
+        "require_still_in_force": (1, SELF, "whether the caller's own account is still active"),
     },
     "app/api/memberships.py": {
         "leave_workspace": (1, LOCK, "the caller's own account row lock"),
@@ -129,7 +129,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "_erased_with_a_membership": (1, MEMBERS, "ids only: which of its members are erased"),
     },
     "app/services/membership_invitations.py": {
-        "accept": (1, LOCK, "the accepting account's row lock"),
+        "accept": (1, LOCK, "the accepting account's row lock, and the inviter's"),
         "inviter_label": (
             1,
             NOTICE,
@@ -217,6 +217,9 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/services/workspace_closure.py": {
         "_rehome_shared_accounts": (2, MEMBERS, "accounts homed in the closing workspace"),
+    },
+    "app/services/workspace_locks.py": {
+        "hold_people": (1, LOCK, "row locks on the accounts a new row names, ids only"),
     },
     "app/services/workspace_owner.py": {
         "new_homes": (2, LOCK, "which workspace row to lock; no name is read"),

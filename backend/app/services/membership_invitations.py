@@ -385,8 +385,25 @@ async def accept(
     # delete, deactivation, leave, SCIM), then a partner invitation's
     # workspace row shared, as a detach holds it FOR UPDATE while it withdraws
     # and ends (so a membership accepted during a detach is one the detach
-    # sees), then the invitation itself.
-    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    # sees), then the invitation itself. The inviter's account goes with the
+    # person's own, by id: the membership names them, and its foreign key would
+    # ask for that row after the workspace's (decisions §884). One statement a
+    # row, since only the person's own needs the stronger mode. A deleted
+    # inviter is no longer named, so there is nothing to miss.
+    inviter_id = (
+        await db.execute(
+            select(MembershipInvitation.invited_by_id).where(
+                MembershipInvitation.token_hash == hash_token(token)
+            )
+        )
+    ).scalar_one_or_none()
+    for account_id in sorted({user.id, inviter_id or user.id}):
+        shared = account_id != user.id
+        await db.execute(
+            select(User.id)
+            .where(User.id == account_id)
+            .with_for_update(read=shared, key_share=shared)
+        )
     peek = (
         await db.execute(
             select(
