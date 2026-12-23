@@ -354,6 +354,7 @@ async def write_back_payment(
     # that one by its recorded id and amount, never books a second (§579).
     recorded = _pending_record(await _state_data(db, invoice.id), payment.id)
     write_token: str | None = None
+    seen_at = await erp_writeback_outcome.read_seen_at(db, payment_key)
     try:
         payload = await build_payment_payload(
             db, payment=payment, invoice=invoice, bill_id=bill_id, erp_config=erp_config
@@ -400,6 +401,7 @@ async def write_back_payment(
             db,
             payment_key,
             result.refusal_code or (ERP_POST_FAILED if result.not_posted else WRITE_UNCONFIRMED),
+            seen_at=seen_at,
         )
     if result.success and credit_payload is not None:
         # Only after our payment stands on the bill: the credit is capped by

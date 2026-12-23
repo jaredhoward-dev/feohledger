@@ -263,6 +263,38 @@ async def test_the_erp_saying_our_payment_was_voided_there_replaces_written(real
     assert await _stored(realdb, pay_id) == ("failed", "bill_payment_voided")
 
 
+@pytest.mark.parametrize("code", ["bill_not_in_erp", "payment_exceeds_balance"])
+async def test_a_payment_no_longer_on_its_bill_replaces_written(realdb, code):
+    """The ERP was asked for our payment and has none on this bill."""
+    await _configure(realdb)
+    run_id, _, pay_id = await _seed(realdb)
+    await _sync(realdb, run_id, FakeQbo())
+    await _sync(realdb, run_id, FakeQbo(erp_refusal("quickbooks_online", code)))
+    assert await _stored(realdb, pay_id) == ("failed", code)
+
+
+async def test_a_missing_answer_never_undoes_a_write_recorded_since(realdb):
+    await _configure(realdb)
+    run_id, _, pay_id = await _seed(realdb)
+    await _sync(realdb, run_id, FakeQbo())
+    async with realdb.sessionmaker("a")() as s:
+        before = await outcomes.read_seen_at(s, pay_id)
+        await outcomes.record_written(s, pay_id)
+        assert not await outcomes.record_failed(s, pay_id, "bill_not_in_erp", seen_at=before)
+    assert await _stored(realdb, pay_id) == ("written", None)
+
+
+@pytest.mark.parametrize("name", ["xero", "quickbooks_online", "netsuite"])
+def test_an_adapter_looks_for_our_payment_before_it_reads_the_balance(name):
+    """What lets `payment_exceeds_balance` mean "ours is not on the bill"."""
+    path = Path(outcomes.__file__).parent / "erp_adapters" / f"{name}.py"
+    source = path.read_text()
+    start = source.index("async def post_payment(")
+    body = source[start : source.index("async def ", start + 10)]
+    lookup = re.search(r"await self\._our_(bill_payment|payments|payment)\(", body)
+    assert lookup and lookup.start() < body.index("PAYMENT_EXCEEDS_BALANCE)")
+
+
 async def test_a_payment_settled_with_no_erp_is_written_once_there_is_one(realdb):
     """`not_needed` was true when it was stored; it refuses nothing later."""
     await _set_erp(realdb, {})

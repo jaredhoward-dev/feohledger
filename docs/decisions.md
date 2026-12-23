@@ -48932,9 +48932,12 @@ so did a write whose outcome was never recorded.
   (`payments_record_unknown`): "2 of 4 payments recorded, 1 not known". A run
   where none is known makes no claim, so a run settled before this release loses
   its "Recorded in accounting system" line until "Retry recording" asks the ERP.
-- **What replaces what.** A success replaces anything. A failure never replaces
-  `written`, except `bill_payment_voided`, which is the ERP's news about that
-  very payment. A leg that sent nothing never replaces what an attempt found.
+- **What replaces what.** A success replaces anything. A failure does not
+  replace `written` unless it is the ERP's news about that very payment:
+  `bill_payment_voided`, or `bill_not_in_erp` / `payment_exceeds_balance`, which
+  an adapter answers only after it looked for our payment on the bill and found
+  none. Those two apply only while `erp_writeback_at` is what it was before the
+  ERP was asked. A leg that sent nothing never replaces what an attempt found.
 - **`recordable` stays a live test** of the bill and the connected company, not
   the stored `not_needed`: a payment settled while the ERP was disconnected is
   due again once it is back.
