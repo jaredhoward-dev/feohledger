@@ -94,7 +94,7 @@
 			(mod) => mod.default,
 			() => {
 				usdFigureTarget = null;
-				toast(m('payments.usdFigure.failed'), 'error');
+				toast(m('payments.usdFigure.loadFailed'), 'error');
 				return null;
 			}
 		);

@@ -1292,6 +1292,7 @@ export const messages = {
 	'payments.usdFigure.submit': "Registrar valor",
 	'payments.usdFigure.correct': "Salvar correção",
 	'payments.usdFigure.failed': "Não foi possível registrar o valor em dólares",
+	'payments.usdFigure.loadFailed': "Não foi possível carregar o formulário. Verifique sua conexão e tente novamente.",
 	'payments.usdFigure.done': "Valor em dólares registrado",
 	'payments.erpSync.title': "Repetir o registro no sistema contábil",
 	'payments.erpSync.warning': "Isto repete o registro, no seu sistema contábil, de cada pagamento liquidado desta execução e libera as faturas paradas em “Pagamento agendado”. Não movimenta dinheiro — apenas informa dinheiro que já foi movimentado — e repetir é seguro. Fica no registro de auditoria.",

@@ -1290,6 +1290,7 @@ export const messages = {
 	'payments.usdFigure.submit': "Registrar importe",
 	'payments.usdFigure.correct': "Guardar corrección",
 	'payments.usdFigure.failed': "No se pudo registrar el importe en dólares",
+	'payments.usdFigure.loadFailed': "No se pudo cargar el formulario. Compruebe su conexión e inténtelo de nuevo.",
 	'payments.usdFigure.done': "Importe en dólares registrado",
 	'payments.erpSync.title': "Reintentar el registro en el sistema contable",
 	'payments.erpSync.warning': "Esto reintenta registrar en su sistema contable cada pago liquidado de esta ejecución y libera las facturas detenidas en «Pago programado». No mueve dinero — solo informa dinero que ya se movió — y repetirlo es seguro. Queda en el registro de auditoría.",

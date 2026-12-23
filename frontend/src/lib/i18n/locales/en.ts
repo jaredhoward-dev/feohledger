@@ -1378,6 +1378,7 @@ export const en = {
 	'payments.usdFigure.submit': "Record figure",
 	'payments.usdFigure.correct': "Save correction",
 	'payments.usdFigure.failed': "Could not record the US-dollar figure",
+	'payments.usdFigure.loadFailed': "The form could not be loaded. Check your connection and try again.",
 	'payments.usdFigure.done': "US-dollar figure recorded",
 	'payments.erpSync.title': "Retry recording in accounting system",
 	'payments.erpSync.warning': "This retries recording every settled payment in this run in your accounting system, releasing invoices stranded at Payment scheduled. It moves no money — it only reports money that already moved — and running it again is safe. Audit-logged.",

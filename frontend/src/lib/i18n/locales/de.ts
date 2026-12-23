@@ -1290,6 +1290,7 @@ export const messages = {
 	'payments.usdFigure.submit': "Betrag erfassen",
 	'payments.usdFigure.correct': "Korrektur speichern",
 	'payments.usdFigure.failed': "Der US-Dollar-Betrag konnte nicht erfasst werden",
+	'payments.usdFigure.loadFailed': "Das Formular konnte nicht geladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
 	'payments.usdFigure.done': "US-Dollar-Betrag erfasst",
 	'payments.erpSync.title': "Verbuchung im Buchhaltungssystem wiederholen",
 	'payments.erpSync.warning': "Dies wiederholt die Verbuchung jeder abgewickelten Zahlung dieses Zahlungslaufs in Ihrem Buchhaltungssystem und gibt Rechnungen frei, die bei „Zahlung geplant“ hängen. Es wird kein Geld bewegt — nur bereits bewegtes Geld gemeldet —, und ein erneuter Lauf ist unbedenklich. Wird im Audit-Protokoll erfasst.",

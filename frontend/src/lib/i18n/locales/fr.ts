@@ -1291,6 +1291,7 @@ export const messages = {
 	'payments.usdFigure.submit': "Enregistrer le montant",
 	'payments.usdFigure.correct': "Enregistrer la correction",
 	'payments.usdFigure.failed': "Impossible d’enregistrer le montant en dollars US",
+	'payments.usdFigure.loadFailed': "Le formulaire n’a pas pu être chargé. Vérifiez votre connexion et réessayez.",
 	'payments.usdFigure.done': "Montant en dollars US enregistré",
 	'payments.erpSync.title': "Relancer l’enregistrement dans le système comptable",
 	'payments.erpSync.warning': "Ceci relance l’enregistrement dans votre système comptable de chaque paiement réglé de ce lot et libère les factures bloquées à « Paiement planifié ». Aucun argent ne bouge — seul l’argent déjà transféré est signalé — et une relance est sans risque. Journalisé pour l’audit.",

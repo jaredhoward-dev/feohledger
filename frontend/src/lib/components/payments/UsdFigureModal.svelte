@@ -21,6 +21,7 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Money from '#lib/components/ui/Money.svelte';
 	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
+	import { ApiError } from '#lib/api.ts';
 	import { recordPaymentUsdFigure } from '#lib/api/payments.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
@@ -58,6 +59,12 @@
 	let saving = $state(false);
 	let error = $state('');
 	let form = $state<HTMLFormElement | null>(null);
+	// The server's two refusals of the rate date (`services/payment_usd_figure`).
+	const RATE_DATE_REFUSALS = new Set([
+		'payment_usd_figure_as_of_future',
+		'payment_usd_figure_as_of_out_of_range'
+	]);
+	let asOfRefusal = $state('');
 
 	// Closing mid-call would drop the answer, a refusal included.
 	function close() {
@@ -77,12 +84,20 @@
 		}
 		errors = {};
 		error = '';
+		asOfRefusal = '';
 		saving = true;
 		let saved: Payment;
 		try {
 			saved = await recordPaymentUsdFigure(payment.id, result.body);
 		} catch (err) {
-			error = errorMessage(err, m('payments.usdFigure.failed'));
+			// A refusal about the rate date goes beside that field, already in
+			// the reader's language; every other one is about the payment.
+			if (err instanceof ApiError && RATE_DATE_REFUSALS.has(err.code ?? '')) {
+				asOfRefusal = err.message;
+				form?.querySelector<HTMLInputElement>('[data-field="asOf"]')?.focus();
+			} else {
+				error = errorMessage(err, m('payments.usdFigure.failed'));
+			}
 			return;
 		} finally {
 			saving = false;
@@ -160,17 +175,22 @@
 			<input
 				type="date"
 				bind:value={asOf}
-				oninput={() => (errors.asOf = undefined)}
+				oninput={() => {
+					errors.asOf = undefined;
+					asOfRefusal = '';
+				}}
 				max={maxDate}
 				required
-				aria-invalid={errors.asOf ? 'true' : undefined}
-				aria-describedby={errors.asOf ? `${uid}-date-note` : undefined}
+				aria-invalid={errors.asOf || asOfRefusal ? 'true' : undefined}
+				aria-describedby={errors.asOf || asOfRefusal ? `${uid}-date-note` : undefined}
 				data-field="asOf"
 				data-testid="usd-figure-as-of"
 			/>
 		</label>
-		{#if errors.asOf}
-			<p class="uf-field-note uf-bad" id="{uid}-date-note">{m(errors.asOf)}</p>
+		{#if errors.asOf || asOfRefusal}
+			<p class="uf-field-note uf-bad" id="{uid}-date-note" data-testid="usd-figure-as-of-error">
+				{errors.asOf ? m(errors.asOf) : asOfRefusal}
+			</p>
 		{/if}
 		{#if error}
 			<p class="uf-error" role="alert" data-testid="usd-figure-error">{error}</p>

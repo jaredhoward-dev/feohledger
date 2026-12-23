@@ -1279,6 +1279,7 @@ export const messages = {
 	'payments.usdFigure.submit': "金額を記録",
 	'payments.usdFigure.correct': "訂正を保存",
 	'payments.usdFigure.failed': "米ドル額を記録できませんでした",
+	'payments.usdFigure.loadFailed': "フォームを読み込めませんでした。接続を確認して、もう一度お試しください。",
 	'payments.usdFigure.done': "米ドル額を記録しました",
 	'payments.erpSync.title': "会計システムへの記録を再実行",
 	'payments.erpSync.warning': "この実行に含まれる決済済みのすべての支払いについて、会計システムへの記録を再試行し、「支払予定」で止まっている請求書を解放します。資金は移動せず、すでに移動した資金を報告するだけなので、再実行しても安全です。監査ログに記録されます。",
