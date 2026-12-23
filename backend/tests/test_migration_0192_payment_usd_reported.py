@@ -16,6 +16,13 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 REVISION = Path(__file__).resolve().parents[1] / "alembic/versions/0192_payment_usd_reported.py"
 
+_TYPES = {
+    "usd_reported_amount": "numeric",
+    "usd_reported_rate_source": "varchar",
+    "usd_reported_as_of": "date",
+    "usd_reported_at": "timestamptz",
+}
+_ABSENT = {column: f"NULL::{kind}" for column, kind in _TYPES.items()}
 _WHOLE = {
     "usd_reported_amount": "12.50::numeric",
     "usd_reported_rate_source": "'ECB'::varchar",
@@ -46,9 +53,9 @@ def test_the_model_states_the_migrations_check():
 
 @pytest.mark.asyncio
 async def test_only_a_whole_or_absent_figure_passes(realdb):
-    rows = {"whole": (_WHOLE, True), "absent": (dict.fromkeys(_WHOLE, "NULL"), True)}
+    rows = {"whole": (_WHOLE, True), "absent": (_ABSENT, True)}
     for column in _WHOLE:
-        rows[f"no {column}"] = ({**_WHOLE, column: "NULL"}, False)
+        rows[f"no {column}"] = ({**_WHOLE, column: _ABSENT[column]}, False)
     rows["zero"] = ({**_WHOLE, "usd_reported_amount": "0::numeric"}, False)
 
     engine = create_async_engine(realdb.control_db_url())
