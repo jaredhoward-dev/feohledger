@@ -1,0 +1,219 @@
+name: pr-mergeable
+
+# Says out loud when `ci.yml` has not run on a PR.
+#
+# `ci.yml` triggers on `pull_request`, which runs against the merge ref
+# (`refs/pull/N/merge`). GitHub cannot build one for a PR that conflicts with
+# its base, so no CI run is created: not queued, not failed, nothing. The
+# `pull_request_target` workflows (labeler, pr-title-lint) still go green, so
+# the PR looks tested when nothing tested it.
+#
+# Two ways in, two triggers:
+#   - `pull_request_target`: the PR changed. It needs no merge ref, so it runs
+#     on a conflicting PR too, and fails this check directly.
+#   - `push` to main: the PR did not change, its base moved, which fires no PR
+#     event. Sweeps every open PR into main and posts a check-run of the same
+#     name to its head commit, so the answer stays current.
+#
+# A pass means both that the PR is mergeable AND that ci.yml has a run for the
+# head commit. Mergeable alone is not enough: a stacked PR moved onto main when
+# its base merges is mergeable, and ci.yml does not start on a base change.
+#
+# This check is advisory. `CI gate` is the required check, and it is absent on
+# such a PR, which already blocks the merge.
+#
+# Neither job checks out code or runs anything from the PR, and no PR text
+# (title, body, branch name) reaches a script: only its number, its head SHA
+# and whether its base is main. Without a working tree `gh` cannot infer the
+# repository, so every call names it. The scripts stay inline for the same
+# reason; backend/tests/test_pr_mergeable_workflow.py runs them from this file
+# against a fake `gh`.
+
+on:
+  # zizmor: ignore[dangerous-triggers] -- needed so a conflicting PR (no merge ref, no `pull_request` run) is reported at all; no checkout, no PR text reaches the script, token is read-only.
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  push:
+    branches: [main]
+
+# Each job names its own scopes; the workflow grants none.
+permissions: {}
+
+# One sweep at a time, the newest: keyed on the commit, two quick merges would
+# sweep side by side and the older could post its stale answer last.
+concurrency:
+  group: pr-mergeable-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  pr:
+    name: CI ran on this PR
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5 # polls for up to 1 min
+    permissions:
+      actions: read # list ci.yml's runs
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      INTO_MAIN: ${{ github.event.pull_request.base.ref == 'main' }}
+    steps:
+      - name: Say whether ci.yml has a run for this commit
+        run: |
+          if [ "$INTO_MAIN" != "true" ]; then
+            echo "::error::This PR does not target main, and ci.yml runs only on PRs into main, so CI HAS NOT RUN on it. Once it targets main, push a commit (or close and reopen it) to start CI: changing the base does not."
+            exit 1
+          fi
+          # `mergeable` is computed asynchronously and reads UNKNOWN until
+          # GitHub finishes, and a run takes a moment to be created; polling is
+          # the way to wait for both. A failing `gh` is a different fact from
+          # either and is reported as itself (its own message is in the log).
+          state=UNKNOWN
+          runs=0
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if ! state=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json mergeable --jq .mergeable); then
+              echo "::error::Could not read PR #${PR} from the API, so whether ci.yml ran is unknown. This is not a conflict: gh itself failed."
+              exit 1
+            fi
+            if [ "$state" = "CONFLICTING" ]; then break; fi
+            if [ "$state" = "MERGEABLE" ]; then
+              if ! runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${HEAD_SHA}&per_page=1" --jq .total_count); then
+                echo "::error::Could not list ci.yml's runs, so whether it ran on PR #${PR} is unknown: gh itself failed."
+                exit 1
+              fi
+              if [ "$runs" -gt 0 ]; then break; fi
+            fi
+            echo "mergeable=${state}, ci.yml runs=${runs} (attempt ${attempt}); waiting"
+            sleep 6
+          done
+          echo "mergeable=${state}, ci.yml runs=${runs}"
+          case "$state" in
+            MERGEABLE)
+              if [ "$runs" -gt 0 ]; then
+                echo "ci.yml has a run for this commit. Read CI gate for its result."
+                exit 0
+              fi
+              echo "::error::This PR is mergeable but ci.yml has no run for its head commit after 60s. Re-run this check; if there is still none, push a commit or close and reopen the PR to start CI."
+              ;;
+            CONFLICTING)
+              echo "::error::This PR conflicts with main, so GitHub cannot build a merge ref and ci.yml CANNOT RUN on it. Green checks here are not CI. Merge origin/main into the branch (for a Dependabot PR, comment '@dependabot rebase'), then confirm ci.yml started."
+              ;;
+            *)
+              echo "::error::GitHub did not say within 60s whether this PR is mergeable, so whether ci.yml can run is unknown. Re-run this check; until ci.yml is seen to have started, treat the PR as untested."
+              ;;
+          esac
+          exit 1
+
+  base-moved:
+    name: Re-check open PRs after main moved
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15 # stops waiting on slow PRs after 7 min
+    # `checks: write` is the only scope that posts to a PR's checks list, the
+    # list that misleads when ci.yml is absent. Scorecard's Token-Permissions
+    # check may flag it. Nothing untrusted runs under it: push to main only, no
+    # checkout, an inline script from main.
+    permissions:
+      actions: read # list ci.yml's runs
+      checks: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      WAIT_BUDGET_SECONDS: "420"
+    steps:
+      - name: Post a current check-run to every open PR into main
+        run: |
+          # `gh pr list` stops at 30 unless told otherwise. Asking for
+          # `mergeable` here starts GitHub computing it for every PR at once,
+          # so the loop below mostly finds the answer ready.
+          if ! open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main --limit 1000 --json number,mergeable --jq '.[].number'); then
+            echo "::error::Could not list open PRs, so none of them was re-checked."
+            exit 1
+          fi
+          if [ -z "$open" ]; then
+            echo "No open PRs into main."
+            exit 0
+          fi
+          failed=0
+          posted=0
+          for number in $open; do
+            state=UNKNOWN
+            sha=
+            runs=0
+            unread=
+            for attempt in 1 2 3 4 5; do
+              # The head is read with the state, so the answer is posted to the
+              # commit it is about even if the PR was pushed since the listing.
+              if ! answer=$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json mergeable,headRefOid --jq '"\(.mergeable) \(.headRefOid)"'); then
+                unread="the PR"
+                break
+              fi
+              read -r state sha <<< "$answer"
+              if [ "$state" = "CONFLICTING" ]; then break; fi
+              if [ "$state" = "MERGEABLE" ]; then
+                if ! runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}&per_page=1" --jq .total_count); then
+                  unread="its ci.yml runs"
+                  break
+                fi
+                if [ "$runs" -gt 0 ]; then break; fi
+              fi
+              # A few PRs stuck on UNKNOWN must not use up the job's time
+              # before the rest are reached.
+              if [ "$attempt" -eq 5 ] || [ "$SECONDS" -ge "$WAIT_BUDGET_SECONDS" ]; then break; fi
+              sleep 6
+            done
+            if [ -n "$unread" ]; then
+              echo "::warning::PR #${number}: could not read ${unread} from the API; its check was not updated."
+              failed=$((failed + 1))
+              continue
+            fi
+            case "$state" in
+              CONFLICTING)
+                conclusion=failure
+                title="Conflicts with main, so ci.yml cannot run"
+                summary="GitHub cannot build a merge ref for this PR, so \`ci.yml\` cannot run on it. Any CI result shown here is from before the conflict; other green checks are not CI. Merge \`main\` into the branch and push."
+                ;;
+              MERGEABLE)
+                if [ "$runs" -gt 0 ]; then
+                  conclusion=success
+                  title="Mergeable, and ci.yml has a run for this commit"
+                  summary="Read \`CI gate\` for the result. Re-checked on every push to \`main\`."
+                else
+                  conclusion=failure
+                  title="ci.yml has no run for this commit"
+                  summary="This PR is mergeable now, but \`ci.yml\` has no run for its head commit: it conflicted when it was last pushed, or its base was changed to \`main\` afterwards. Push a commit, or close and reopen the PR, to start CI."
+                fi
+                ;;
+              *)
+                # Neither a pass nor a conflict. Posted rather than skipped, so
+                # an earlier pass does not stand for an answer nobody has.
+                conclusion=neutral
+                title="Unknown: GitHub has not said whether this PR is mergeable"
+                summary="Whether \`ci.yml\` can run on this PR is unknown. Treat it as untested unless \`CI gate\` is on this commit. Re-checked on the next push to \`main\`."
+                echo "::warning::PR #${number}: mergeability still unknown."
+                ;;
+            esac
+            if gh api "repos/${GITHUB_REPOSITORY}/check-runs" \
+              -f "name=CI ran on this PR" \
+              -f "head_sha=${sha}" \
+              -f status=completed \
+              -f "conclusion=${conclusion}" \
+              -f "output[title]=${title}" \
+              -f "output[summary]=${summary}" >/dev/null; then
+              posted=$((posted + 1))
+              echo "PR #${number}: mergeable=${state}, ci.yml runs=${runs} -> ${conclusion}"
+            else
+              echo "::warning::PR #${number}: could not post the check-run to ${sha}."
+              failed=$((failed + 1))
+            fi
+          done
+          echo "Posted ${posted}, failed ${failed}."
+          # One PR's API hiccup must not fail the sweep. Nothing posted at all
+          # is a broken workflow (a lost scope, a changed API), and a green job
+          # would hide it.
+          if [ "$posted" -eq 0 ]; then
+            echo "::error::No PR could be re-checked (${failed} failed), so nothing says when ci.yml has not run until this is fixed."
+            exit 1
+          fi
