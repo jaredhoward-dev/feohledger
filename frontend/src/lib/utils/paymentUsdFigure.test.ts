@@ -93,6 +93,15 @@ describe('usdFigureBody', () => {
 		expect(usdFigureBody({ ...good, asOf: today }, today).ok).toBe(true);
 	});
 
+	it('acknowledges an implausible figure only when it was confirmed', () => {
+		const asked = usdFigureBody(good, today);
+		expect(asked.ok && 'acknowledge_implausible' in asked.body).toBe(false);
+		const confirmed = usdFigureBody(good, today, true);
+		expect(confirmed.ok && confirmed.body.acknowledge_implausible).toBe(true);
+		// A confirm never excuses a field the server cannot take.
+		expect(usdFigureBody({ ...good, amount: '' }, today, true).ok).toBe(false);
+	});
+
 	it('names every field that is wrong at once', () => {
 		const result = usdFigureBody({ amount: '', source: '', asOf: '' }, today);
 		expect(result.ok).toBe(false);

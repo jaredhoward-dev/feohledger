@@ -1279,6 +1279,7 @@ export const messages = {
 	'payments.usdFigure.dateInvalid': "レートの日付を入力してください(今日以前)。",
 	'payments.usdFigure.submit': "金額を記録",
 	'payments.usdFigure.correct': "訂正を保存",
+	'payments.usdFigure.confirm': "それでも {amount} を保存",
 	'payments.usdFigure.failed': "米ドル額を記録できませんでした",
 	'payments.usdFigure.loadFailed': "フォームを読み込めませんでした。接続を確認して、もう一度お試しください。",
 	'payments.usdFigure.done': "米ドル額を記録しました",

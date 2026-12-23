@@ -1290,6 +1290,7 @@ export const messages = {
 	'payments.usdFigure.dateInvalid': "Introduzca la fecha del tipo de cambio, hoy o anterior.",
 	'payments.usdFigure.submit': "Registrar importe",
 	'payments.usdFigure.correct': "Guardar corrección",
+	'payments.usdFigure.confirm': "Guardar {amount} de todos modos",
 	'payments.usdFigure.failed': "No se pudo registrar el importe en dólares",
 	'payments.usdFigure.loadFailed': "No se pudo cargar el formulario. Compruebe su conexión e inténtelo de nuevo.",
 	'payments.usdFigure.done': "Importe en dólares registrado",

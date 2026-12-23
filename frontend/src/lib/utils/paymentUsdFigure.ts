@@ -57,8 +57,14 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
  * reader's calendar day (`localToday()`): the server refuses a rate dated
  * after tomorrow (UTC), which a local "today or earlier" always satisfies.
  * The rate date's window around the payment is the server's to state.
+ * `confirmed` adds the acknowledgement of a `payment_usd_figure_implausible`
+ * refusal; it is absent otherwise, so a figure is always checked first.
  */
-export function usdFigureBody(input: UsdFigureInput, today: string): UsdFigureResult {
+export function usdFigureBody(
+	input: UsdFigureInput,
+	today: string,
+	confirmed = false
+): UsdFigureResult {
 	const errors: Partial<Record<UsdFigureField, MessageKey>> = {};
 	const amount = input.amount.trim();
 	if (!AMOUNT.test(amount) || /^[0.]+$/.test(amount)) {
@@ -72,5 +78,13 @@ export function usdFigureBody(input: UsdFigureInput, today: string): UsdFigureRe
 		errors.asOf = 'payments.usdFigure.dateInvalid';
 	}
 	if (Object.keys(errors).length > 0) return { ok: false, errors };
-	return { ok: true, body: { usd_amount: amount, rate_source: source, rate_as_of: input.asOf } };
+	return {
+		ok: true,
+		body: {
+			usd_amount: amount,
+			rate_source: source,
+			rate_as_of: input.asOf,
+			...(confirmed ? { acknowledge_implausible: true } : {})
+		}
+	};
 }

@@ -211,6 +211,7 @@ export const messages = {
 	'refusal.usdFigureAsOfOutOfRange': "Informe para este pagamento uma data da taxa entre {earliest} e {latest}.",
 	'refusal.usdFigureYearFiled': "Os 1099 de {year} já foram enviados, então o valor em dólares deste pagamento não pode mais ser alterado. Uma correção agora exige um 1099 retificado, que não pode ser enviado aqui.",
 	'refusal.usdFigureFilingInProgress': "Os 1099 de {year} estão sendo enviados agora. Tente novamente quando o envio terminar.",
+	'refusal.usdFigureImplausible': "À taxa de {rate} em {date}, este pagamento equivale a cerca de {expected}, longe do valor informado. Confira o valor ou salve mesmo assim se estiver correto.",
 	'refusal.invoiceStaleEdit': "Esta fatura foi modificada depois que você a carregou. Recarregue e reaplique suas alterações.",
 	'refusal.invoiceStaleApproval': "Esta fatura foi alterada depois que você a carregou. Recarregue-a e revise a versão atual antes de aprová-la.",
 	'refusal.invoiceRequiredFieldsMissing': "Campos obrigatórios ausentes: {fields}",

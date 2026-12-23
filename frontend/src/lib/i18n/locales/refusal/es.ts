@@ -211,6 +211,7 @@ export const messages = {
 	'refusal.usdFigureAsOfOutOfRange': "Indique para este pago una fecha del tipo de cambio entre el {earliest} y el {latest}.",
 	'refusal.usdFigureYearFiled': "Los 1099 de {year} ya se presentaron, por lo que el importe en dólares de este pago ya no se puede cambiar. Una corrección requiere ahora un 1099 corregido, que no se puede presentar aquí.",
 	'refusal.usdFigureFilingInProgress': "Los 1099 de {year} se están presentando en este momento. Inténtelo de nuevo cuando termine la presentación.",
+	'refusal.usdFigureImplausible': "Con un tipo de cambio de {rate} del {date}, este pago equivale a unos {expected}, muy lejos del importe introducido. Revise el importe o guárdelo de todos modos si es correcto.",
 	'refusal.invoiceStaleEdit': "Esta factura se modificó después de que la cargara. Vuelva a cargarla y aplique de nuevo sus cambios.",
 	'refusal.invoiceStaleApproval': "Esta factura se modificó después de que la cargara. Vuelva a cargarla y revise la versión actual antes de aprobarla.",
 	'refusal.invoiceRequiredFieldsMissing': "Faltan campos obligatorios: {fields}",

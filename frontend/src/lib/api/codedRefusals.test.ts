@@ -1951,11 +1951,16 @@ describe('recording a payment’s US-dollar figure (`services/payment_usd_figure
 		payment_usd_figure_as_of_future: {},
 		payment_usd_figure_as_of_out_of_range: { earliest: '2026-01-01', latest: '2027-12-31' },
 		payment_usd_figure_year_filed: { tax_year: 2026 },
-		payment_usd_figure_filing_in_progress: { tax_year: 2026 }
+		payment_usd_figure_filing_in_progress: { tax_year: 2026 },
+		payment_usd_figure_implausible: {
+			expected_amount: '2190.00',
+			rate: '0.7312',
+			rate_as_of: '2026-07-01'
+		}
 	};
 
 	it('states every code the service defines — the reverse of the literal pin', () => {
-		expect(codes).toHaveLength(6);
+		expect(codes).toHaveLength(7);
 		expect(codes.slice().sort()).toEqual(Object.keys(PARAMS).sort());
 		for (const code of codes) {
 			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
@@ -1963,7 +1968,7 @@ describe('recording a payment’s US-dollar figure (`services/payment_usd_figure
 		// Every `_refusal(` in the service names one of those constants: a code
 		// added as a literal would not be read above.
 		const called = [...source.matchAll(/return _refusal\(\s*([^,\s)]+)/g)].map((x) => x[1]);
-		expect(called).toHaveLength(7);
+		expect(called).toHaveLength(8);
 		for (const arg of called) expect(arg).toMatch(/^USD_FIGURE_[A-Z_]+$/);
 	});
 
@@ -1987,6 +1992,19 @@ describe('recording a payment’s US-dollar figure (`services/payment_usd_figure
 				codedRefusalText(code, PARAMS[code], translator(en, 'en'))
 			);
 			for (const text of said) expect(english).not.toContain(text);
+		}
+	});
+
+	it('names the expected dollars, the rate and its date, or leaves it to the server', () => {
+		const say = (params: Record<string, unknown>) =>
+			codedRefusalText('payment_usd_figure_implausible', params, translator(en, 'en'));
+		const whole = PARAMS.payment_usd_figure_implausible;
+		const said = say(whole);
+		expect(said).toContain('$2,190.00');
+		expect(said).toContain('0.7312');
+		expect(said).toContain('Jul 1, 2026');
+		for (const missing of Object.keys(whole)) {
+			expect(say({ ...whole, [missing]: undefined }), missing).toBeNull();
 		}
 	});
 

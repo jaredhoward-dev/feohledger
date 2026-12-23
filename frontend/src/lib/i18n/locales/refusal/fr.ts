@@ -211,6 +211,7 @@ export const messages = {
 	'refusal.usdFigureAsOfOutOfRange': "Saisissez pour ce paiement une date de taux comprise entre le {earliest} et le {latest}.",
 	'refusal.usdFigureYearFiled': "Les 1099 de {year} ont été déclarés : le montant en dollars US de ce paiement ne peut plus être modifié. Une correction exige désormais un 1099 rectificatif, qui ne peut pas être déposé ici.",
 	'refusal.usdFigureFilingInProgress': "Les 1099 de {year} sont en cours de déclaration. Réessayez une fois la déclaration terminée.",
+	'refusal.usdFigureImplausible': "Au taux de {rate} du {date}, ce paiement représente environ {expected}, loin du montant saisi. Vérifiez le montant, ou enregistrez-le quand même s’il est exact.",
 	'refusal.invoiceStaleEdit': "Cette facture a été modifiée depuis son chargement. Rechargez-la et réappliquez vos modifications.",
 	'refusal.invoiceStaleApproval': "Cette facture a été modifiée après son chargement. Rechargez-la et vérifiez la version actuelle avant de l’approuver.",
 	'refusal.invoiceRequiredFieldsMissing': "Champs obligatoires manquants : {fields}",

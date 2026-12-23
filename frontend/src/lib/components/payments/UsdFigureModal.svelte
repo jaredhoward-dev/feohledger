@@ -16,13 +16,19 @@
 	 * (`payment_usd_figure_*`: a dollar leg already on the payment, a rate date
 	 * outside its window, a year already filed) is stated in place, localized by
 	 * the API client, and the dialog stays open so nothing typed is lost.
+	 *
+	 * `payment_usd_figure_implausible` (decisions §908) is a question, not a
+	 * wall: the sentence is shown, the button becomes "Save $X anyway" and
+	 * re-sends the same figure acknowledged. Any edit withdraws the question, so
+	 * a changed figure is checked again.
 	 */
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Money from '#lib/components/ui/Money.svelte';
 	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import { ApiError } from '#lib/api.ts';
 	import { recordPaymentUsdFigure } from '#lib/api/payments.ts';
+	import { USD_FIGURE_IMPLAUSIBLE } from '#lib/api/refusalCodes.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import type { Payment } from '#lib/types/payment.ts';
@@ -34,6 +40,7 @@
 		usdFigureBody,
 		type UsdFigureField
 	} from '#lib/utils/paymentUsdFigure.ts';
+	import { formatMoney } from '#lib/utils/money.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 
 	type Props = {
@@ -58,7 +65,10 @@
 	let errors = $state<Partial<Record<UsdFigureField, MessageKey>>>({});
 	let saving = $state(false);
 	let error = $state('');
+	/** The server asked whether this exact figure is right. */
+	let implausible = $state(false);
 	let form = $state<HTMLFormElement | null>(null);
+	let submitButton = $state<HTMLButtonElement | null>(null);
 	// The server's two refusals of the rate date (`services/payment_usd_figure`).
 	const RATE_DATE_REFUSALS = new Set([
 		'payment_usd_figure_as_of_future',
@@ -71,10 +81,24 @@
 		if (!saving) onclose();
 	}
 
+	// Runs for every field: `input` bubbles to the form.
+	function withdrawConfirm() {
+		if (!implausible) return;
+		implausible = false;
+		error = '';
+	}
+
+	/** The button is disabled while saving, which drops its focus; a refusal
+	 *  gives it back. Focus in a field was never lost and is left there. */
+	async function restoreFocus() {
+		await tick();
+		if (!form?.contains(document.activeElement)) submitButton?.focus();
+	}
+
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		if (saving) return;
-		const result = usdFigureBody({ amount, source, asOf }, maxDate);
+		const result = usdFigureBody({ amount, source, asOf }, maxDate, implausible);
 		if (!result.ok) {
 			errors = result.errors;
 			// Field errors sit beside their inputs; focus lands on the first.
@@ -85,6 +109,7 @@
 		errors = {};
 		error = '';
 		asOfRefusal = '';
+		implausible = false;
 		saving = true;
 		let saved: Payment;
 		try {
@@ -96,7 +121,9 @@
 				asOfRefusal = err.message;
 				form?.querySelector<HTMLInputElement>('[data-field="asOf"]')?.focus();
 			} else {
+				implausible = err instanceof ApiError && err.code === USD_FIGURE_IMPLAUSIBLE;
 				error = errorMessage(err, m('payments.usdFigure.failed'));
+				void restoreFocus();
 			}
 			return;
 		} finally {
@@ -135,7 +162,7 @@
 			</div>
 		{/if}
 	</dl>
-	<form bind:this={form} onsubmit={submit} novalidate>
+	<form bind:this={form} onsubmit={submit} oninput={withdrawConfirm} novalidate>
 		<label>
 			<span>{m('payments.usdFigure.amount')}</span>
 			<MoneyInput
@@ -193,23 +220,37 @@
 			</p>
 		{/if}
 		{#if error}
-			<p class="uf-error" role="alert" data-testid="usd-figure-error">{error}</p>
+			<p
+				class="uf-error"
+				class:uf-ask={implausible}
+				role="alert"
+				id="{uid}-error"
+				data-testid="usd-figure-error"
+			>
+				{error}
+			</p>
 		{/if}
 		<div class="modal-footer">
 			<button type="button" class="btn-cancel" disabled={saving} onclick={close}>
 				{m('common.cancel')}
 			</button>
 			<button
+				bind:this={submitButton}
 				type="submit"
 				class="btn-primary"
 				data-testid="usd-figure-submit"
 				disabled={saving}
+				aria-describedby={implausible ? `${uid}-error` : undefined}
 			>
 				{saving
 					? m('payments.recordOutside.submitting')
-					: correcting
-						? m('payments.usdFigure.correct')
-						: m('payments.usdFigure.submit')}
+					: implausible
+						? m('payments.usdFigure.confirm', {
+								amount: formatMoney(amount, { currency: 'USD' })
+							})
+						: correcting
+							? m('payments.usdFigure.correct')
+							: m('payments.usdFigure.submit')}
 			</button>
 		</div>
 	</form>
@@ -262,5 +303,12 @@
 	.uf-error {
 		margin: 0;
 		font-size: 0.85rem;
+	}
+
+	.uf-ask {
+		padding: 0.625rem 0.75rem;
+		border-radius: 6px;
+		background: var(--warning-tint);
+		color: var(--warning-on-tint);
 	}
 </style>

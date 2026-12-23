@@ -211,6 +211,7 @@ export const messages = {
 	'refusal.usdFigureAsOfOutOfRange': "Geben Sie für diese Zahlung ein Kursdatum vom {earliest} bis zum {latest} ein.",
 	'refusal.usdFigureYearFiled': "Die 1099 für {year} wurden eingereicht, daher kann der US-Dollar-Betrag dieser Zahlung nicht mehr geändert werden. Eine Korrektur erfordert jetzt ein berichtigtes 1099, das hier nicht eingereicht werden kann.",
 	'refusal.usdFigureFilingInProgress': "Die 1099 für {year} werden gerade eingereicht. Versuchen Sie es erneut, sobald die Einreichung abgeschlossen ist.",
+	'refusal.usdFigureImplausible': "Bei einem Kurs von {rate} am {date} ergibt diese Zahlung etwa {expected}, weit entfernt vom eingegebenen Betrag. Prüfen Sie den Betrag oder speichern Sie ihn trotzdem, wenn er stimmt.",
 	'refusal.invoiceStaleEdit': "Diese Rechnung wurde geändert, seit Sie sie geladen haben. Laden Sie sie neu und übernehmen Sie Ihre Änderungen erneut.",
 	'refusal.invoiceStaleApproval': "Diese Rechnung wurde geändert, nachdem Sie sie geladen haben. Laden Sie sie neu und prüfen Sie die aktuelle Fassung, bevor Sie sie genehmigen.",
 	'refusal.invoiceRequiredFieldsMissing': "Pflichtfelder fehlen: {fields}",

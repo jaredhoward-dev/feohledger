@@ -211,6 +211,7 @@ export const messages = {
 	'refusal.usdFigureAsOfOutOfRange': "この支払いのレートの日付は {earliest} から {latest} の間で入力してください。",
 	'refusal.usdFigureYearFiled': "{year} 年の 1099 は申告済みのため、この支払いの米ドル額は変更できません。訂正には訂正版 1099 が必要ですが、ここでは申告できません。",
 	'refusal.usdFigureFilingInProgress': "{year} 年の 1099 を現在申告中です。申告が完了してからもう一度お試しください。",
+	'refusal.usdFigureImplausible': "{date} のレート {rate} では、この支払いは約 {expected} となり、入力した金額と大きく異なります。金額を確認するか、正しければそのまま保存してください。",
 	'refusal.invoiceStaleEdit': "この請求書は読み込み後に変更されています。再読み込みして変更をもう一度適用してください。",
 	'refusal.invoiceStaleApproval': "この請求書は読み込み後に変更されています。再読み込みし、最新の内容を確認してから承認してください。",
 	'refusal.invoiceRequiredFieldsMissing': "必須項目が入力されていません：{fields}",
