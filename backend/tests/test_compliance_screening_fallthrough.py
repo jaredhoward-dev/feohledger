@@ -748,6 +748,43 @@ async def test_an_unreadable_screen_holds_the_payment_before_the_rail(realdb):
     )
 
 
+async def test_a_screen_that_raises_holds_the_payment_before_the_rail(realdb):
+    """A provider outage mid-run: the payment waits for review, the rail is
+    never asked, and the run does not fail with it."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    invoice_id = await _seed_approved_invoice(mk, org_id, number="CSF-003", amount="500.00")
+    rail = _rail_spy()
+    screen = MagicMock(provider_name="complyadvantage")
+    screen.screen_vendor = AsyncMock(side_effect=TimeoutError())
+
+    with (
+        patch.object(compliance_service, "get_sanctions_adapter", return_value=screen),
+        patch("app.api.payments.get_payment_adapter", return_value=rail),
+    ):
+        async with realdb.client(key=TENANT, role="admin") as admin_client:
+            async with realdb.client(key=TENANT, role="ap_manager") as mgr_client:
+                await _create_and_execute_run(admin_client, mgr_client, invoice_id)
+
+    screen.screen_vendor.assert_awaited()
+    rail.create_payment.assert_not_called()
+    async with mk() as s:
+        payment = (
+            await s.execute(select(Payment).where(Payment.invoice_id == invoice_id))
+        ).scalar_one()
+        assert payment.status == "pending_compliance"
+        assert payment.submitted_at is None
+        hold = (
+            await s.execute(
+                select(APException).where(
+                    APException.invoice_id == invoice_id,
+                    APException.exception_type == "payment_compliance_hold",
+                )
+            )
+        ).scalar_one()
+        assert hold.status == "open"
+
+
 async def test_releasing_a_still_unreadable_hold_re_runs_the_gate_and_stays_held(realdb):
     """`/compliance/release` re-runs the SAME compliance-then-adapter path, never
     a bypass — so while the adapter is still unreadable the payment stays held,

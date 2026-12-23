@@ -2297,6 +2297,9 @@ async def test_a_pending_write_for_another_bill_is_kept_and_flagged_not_retried(
     )
     # The invoice points at bill 501 now; the record names 499.
     assert await _resume_writes(realdb, adapter) == 1
+    # Read before the run sync below, which records the same outcome.
+    [payment] = await _rows(realdb, Payment, id=pay_id)
+    assert (payment.erp_writeback_outcome, payment.erp_writeback_code) == ("failed", "bill_changed")
     assert await _rerun(realdb, pay_id, adapter) == erp_payment_writeback.SKIPPED
     adapter.post_payment.assert_not_awaited()
     assert (await _write_rec(realdb, inv_id, pay_id))["bill_id"] == "499"

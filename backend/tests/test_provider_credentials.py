@@ -1845,3 +1845,12 @@ def test_only_a_live_process_default_is_reported(monkeypatch):
     assert provider_credentials.live_default_providers() == {}
     monkeypatch.setattr(settings, "peppol_provider", "as4_gateway")
     assert provider_credentials.live_default_providers() == {"peppol": "as4_gateway"}
+
+
+@pytest.mark.asyncio
+async def test_the_status_route_names_a_live_process_default(realdb, monkeypatch):
+    monkeypatch.setattr(settings, "peppol_provider", "as4_gateway")
+    async with realdb.client(key="a", role="admin") as c:
+        status = await c.get(URL)
+    assert status.status_code == 200, status.text
+    assert status.json()["default_providers"] == {"peppol": "as4_gateway"}
