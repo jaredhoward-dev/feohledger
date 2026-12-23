@@ -366,67 +366,171 @@ resource "aws_cloudwatch_metric_alarm" "frontend_5xx" {
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
-# The missing-asset alarm watches the 404 rate, not the 4xx rate.
+# ── Missing-asset alarm ──────────────────────────────────────────────────────
 #
-# What it exists to catch is a publish that left a referenced file out. A
-# missing file under /_app/ or /marketing/, or a listed root file, reaches S3
-# and gets S3's 404 (the bucket policy grants CloudFront s3:ListBucket for
-# exactly that). Since decisions §711 the router also answers an unknown path
-# on the APEX with a 404 of its own (a workspace host's routes still never
-# 404), and those count here too: a crawler working through a stale index, or
-# a scanner probing the apex for paths it does not have, raises this rate
-# without any publish having gone wrong. That is a known source of noise,
-# tracked in docs/followups.md with its durable fix (alarm on 404s under
-# /_app/ only, from the access logs). A disallowed method is a different status:
-# the distribution allows only GET and HEAD, so CloudFront answers any POST with
-# 403 before the origin is involved.
+# What it exists to catch is a publish that left a referenced file out: a
+# page that loads asks for /_app/immutable/<hash>.js chunks the bucket does not
+# have, and S3 answers 404 (the bucket policy grants CloudFront s3:ListBucket
+# for exactly that). It counts 404s whose path is under /_app/ and nothing
+# else (docs/decisions.md §894).
 #
-# That difference is why 4xxErrorRate was the wrong metric. On 2026-10-31 the
-# old 4xx alarm fired for ten minutes on a single vulnerability scanner POSTing
-# WordPress and login paths: every one of those requests was a 403, no deploy
-# had happened, and every real request got a 200. A minimum-request floor would
-# not have helped, because the scanner was most of the traffic in that window.
-# 404ErrorRate counts only the missing-file answer.
+# Why not CloudFront's distribution-wide 404ErrorRate, which this replaced:
+# since §711 the router answers any unknown path on the APEX with a 404 of its
+# own, so a crawler working through a stale index or a scanner probing the apex
+# for paths it does not have raised that rate with no publish having gone
+# wrong. The rate could not tell the two apart; the access log can, because it
+# names the path. Before that, the 4xx rate was wrong for the same reason one
+# step earlier: on 2026-10-31 a scanner POSTing WordPress and login paths, every
+# one a 403 (the distribution allows only GET and HEAD), fired it for ten
+# minutes with no deploy and every real request a 200.
 #
-# 404ErrorRate is one of CloudFront's "additional metrics", published only for a
-# distribution with a monitoring subscription. Without one the metric has no
-# data, and treat_missing_data = "notBreaching" would leave the alarm silently
-# blind, so the subscription lives here beside the alarm. Cost: the
-# subscription publishes up to 8 metrics (cache hit rate, origin latency, and
-# the 401/403/404/502/503/504 error rates), each billed as a CloudWatch custom
-# metric at $0.30/month for the first 10,000 metrics, so at most $2.40/month for
-# this one distribution, flat regardless of traffic (CloudWatch pricing page and
-# the CloudFront developer guide, checked 2026-10-30).
+# So the distribution's access logs also go to a CloudWatch Logs group, beside
+# the S3 copy above: a second delivery from the same source (CloudFront allows
+# one delivery source per distribution and several deliveries from it). The
+# group keeps only the fields the alarm and a reader of it need: no client
+# IP, user agent, query string or cookie, so it is not a second copy of who
+# visited. The S3 copy keeps every field, as before.
 #
-# CloudFront's control plane is global, so the subscription takes the default
-# provider like the distribution itself.
+# The group's name has no slashes: CloudFront's guide limits a CloudWatch
+# Logs destination's log group name to [\w-]. Kept 14 days like the API log
+# (api_logs.tf): enough to read back the incident behind an alarm. Encrypted
+# under the app key, whose policy lets CloudWatch Logs use it for this group
+# alone (kms.tf).
+#
+# Cost, at list price (re-check the CloudWatch pricing page before relying on
+# it): vended logs delivered to CloudWatch Logs are billed per GB ingested
+# ($0.50/GB in the first tier). A trimmed JSON line is about 300 bytes, so a
+# million requests a month is about 0.3 GB, roughly $0.15, plus one standard
+# alarm ($0.10). The monitoring subscription the old alarm needed (up to
+# ~$2.40/month) is gone with it.
 
-resource "aws_cloudfront_monitoring_subscription" "frontend" {
-  distribution_id = aws_cloudfront_distribution.frontend.id
+locals {
+  frontend_access_log_group_name = "${var.project}-${var.environment}-frontend-access"
+  frontend_access_log_group_arn  = "arn:aws:logs:us-east-1:${data.aws_caller_identity.current.account_id}:log-group:${local.frontend_access_log_group_name}"
+}
 
-  monitoring_subscription {
-    realtime_metrics_subscription_config {
-      realtime_metrics_subscription_status = "Enabled"
+resource "aws_cloudwatch_log_group" "frontend_access" {
+  provider          = aws.us_east_1
+  name              = local.frontend_access_log_group_name
+  retention_in_days = 14
+  kms_key_id        = aws_kms_key.app.arn
+}
+
+# Log delivery writes as delivery.logs.amazonaws.com, which needs this grant on
+# the group. AWS would create the same policy itself at CreateDelivery if the
+# applying principal may PutResourcePolicy; declaring it keeps it in
+# Terraform's hands and in review. The shape is AWS's own (CloudWatch Logs
+# guide, "Logs sent to CloudWatch Logs"), scoped to this one group.
+data "aws_iam_policy_document" "frontend_access_delivery" {
+  statement {
+    sid       = "AWSLogDeliveryWrite"
+    effect    = "Allow"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${local.frontend_access_log_group_arn}:log-stream:*"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["delivery.logs.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:logs:us-east-1:${data.aws_caller_identity.current.account_id}:*"]
     }
   }
 }
 
-resource "aws_cloudwatch_metric_alarm" "frontend_404" {
-  alarm_name          = "${var.project}-${var.environment}-frontend-404"
-  alarm_description   = "More than 10% of SPA requests were 404s for 15 minutes — a publish may have left assets out (deploy/README.md § Frontend rollback). Workspace routes never 404 and disallowed-method requests are 403s; unknown paths on the apex are 404s by design (decisions §711), so a crawler or scanner there can also trip this."
-  namespace           = "AWS/CloudFront"
-  metric_name         = "404ErrorRate"
-  dimensions          = { DistributionId = aws_cloudfront_distribution.frontend.id, Region = "Global" }
-  statistic           = "Average"
+resource "aws_cloudwatch_log_resource_policy" "frontend_access_delivery" {
+  provider        = aws.us_east_1
+  resource_arn    = aws_cloudwatch_log_group.frontend_access.arn
+  policy_document = data.aws_iam_policy_document.frontend_access_delivery.json
+}
+
+resource "aws_cloudwatch_log_delivery_destination" "frontend_cloudwatch" {
+  provider      = aws.us_east_1
+  name          = "${var.project}-${var.environment}-frontend-cwl"
+  output_format = "json"
+
+  delivery_destination_configuration {
+    destination_resource_arn = aws_cloudwatch_log_group.frontend_access.arn
+  }
+}
+
+resource "aws_cloudwatch_log_delivery" "frontend_cloudwatch" {
+  provider                 = aws.us_east_1
+  delivery_source_name     = aws_cloudwatch_log_delivery_source.frontend.name
+  delivery_destination_arn = aws_cloudwatch_log_delivery_destination.frontend_cloudwatch.arn
+
+  # What the metric filter reads (cs-uri-stem, sc-status), and what a person
+  # answering the alarm needs to find the page and the release behind it: the
+  # host, the referring page, and the request id CloudFront support asks for.
+  record_fields = [
+    "date",
+    "time",
+    "x-host-header",
+    "cs-method",
+    "cs-uri-stem",
+    "sc-status",
+    "cs(Referer)",
+    "x-edge-result-type",
+    "x-edge-request-id",
+  ]
+
+  # After the S3 delivery on the same source: CloudWatch Logs refuses a
+  # second CreateDelivery on one source while another is in flight, and
+  # Terraform would otherwise create the two in parallel.
+  depends_on = [
+    aws_cloudwatch_log_resource_policy.frontend_access_delivery,
+    aws_cloudwatch_log_delivery.frontend,
+  ]
+}
+
+# CloudFront's JSON output writes every value as a string (its guide's example
+# log quotes even the numbers), so the status is compared as "404". The
+# wildcard is a prefix match on the path. Property names with a hyphen are
+# valid selectors as they are.
+resource "aws_cloudwatch_log_metric_filter" "frontend_missing_asset" {
+  provider       = aws.us_east_1
+  name           = "${var.project}-${var.environment}-frontend-missing-asset"
+  log_group_name = aws_cloudwatch_log_group.frontend_access.name
+  pattern        = "{ ($.sc-status = \"404\") && ($.cs-uri-stem = \"/_app/*\") }"
+
+  metric_transformation {
+    namespace = "${var.project}/${var.environment}/frontend"
+    name      = "MissingAsset404s"
+    value     = "1"
+    unit      = "Count"
+  }
+}
+
+# One page load of a broken build asks for several chunks, so more than 5 in
+# each of two 5-minute periods is a release missing files for whoever is using
+# it, not one stale tab asking for a chunk a 30-day prune removed (deploy/
+# publish-frontend.sh step 5).
+#
+# No ok_actions, as for the sweep alerts (api_logs.tf): the metric only exists
+# while matching lines arrive, so the alarm returns to OK once they stop,
+# whether the release was fixed or the visitors left; an "OK" email would read
+# as fixed.
+resource "aws_cloudwatch_metric_alarm" "frontend_missing_asset" {
+  alarm_name          = "${var.project}-${var.environment}-frontend-missing-asset"
+  alarm_description   = "More than 5 requests under /_app/ got a 404 in each of two 5-minute periods: a publish may have left assets out (deploy/README.md § Frontend rollback). Read the lines in CloudWatch Logs, group ${local.frontend_access_log_group_name}, for the paths and the pages asking for them. Unknown paths elsewhere on the apex are 404s by design (decisions §711) and do not count. infra/README.md § Frontend on CloudFront."
+  namespace           = one(aws_cloudwatch_log_metric_filter.frontend_missing_asset.metric_transformation).namespace
+  metric_name         = one(aws_cloudwatch_log_metric_filter.frontend_missing_asset.metric_transformation).name
+  statistic           = "Sum"
   period              = 300
-  evaluation_periods  = 3
-  threshold           = 10
+  evaluation_periods  = 2
+  threshold           = 5
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
-
-  depends_on = [aws_cloudfront_monitoring_subscription.frontend]
 }
 
 # ── Deploy-role permission ───────────────────────────────────────────────────

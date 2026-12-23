@@ -1143,11 +1143,52 @@ Four properties make this safe to put in front of a login form:
   (`frontend/src/lib/api/codedRefusals.ts`); a client that reads `detail` as
   text keeps the English `message`.
 
-**Accepted trade-off:** because the bucket is keyed on the identity, someone who
-knows an address can burn that account's *password* budget and delay a
-legitimate sign-in. It is a rolling window (never a sticky lock), it self-heals,
-and it does not touch the SSO or passkey paths — the same call every mainstream
-implementation makes, and strictly better than leaving the spray unbounded.
+**A client that has signed in before keeps its own budget** (decisions §892).
+Because the shared bucket is keyed on the address, anyone who knows it could
+spend it, and since one account signs in to every workspace it belongs to,
+that refused the person on all of them. The passkey and the mailed code are no
+way around it: both are second factors, reached only through the password step.
+So the password step (`/auth/login`, `/portal/auth/login`) answers a
+**known-client proof** (`known_client`, on the token and on the MFA challenge
+alike) once the password checks out, and the client sends it back on its next
+`LoginRequest` / `PortalLoginRequest` for that address. A valid proof moves that
+request's attempts to a budget of the client's own (`<scope>_client`, keyed on
+the address and the client, same 10 / 15 min), so:
+
+- wrong passwords from anywhere else spend only the shared budget, and the
+  owner's browser still signs in, then clears its second factor as usual;
+- the owner's own typos still meet the same limit, in their own bucket;
+- a client with no proof, a stale one or a forged one gets the shared budget,
+  exactly as before. A proof is an HMAC under a key derived from
+  `FEOH_SECRET_KEY`, bound to the scope, the (tenant-scoped, on the portal)
+  address and the account's stored password hash, valid 90 days
+  (`KNOWN_CLIENT_TTL_SECONDS`). Changing or resetting the password ends every
+  proof of the old one, so someone who once knew it keeps no extra budgets.
+  Rotating the secret key forgets every client; they fall back to the shared
+  budget.
+- A request with no proof is checked against the shared budget before the
+  account lookup, as always. One carrying something shaped like a proof is
+  checked just after the lookup (which runs for every address alike), because
+  the proof's check needs the stored hash. A valid proof exists only for an
+  account whose password was proven, so it tells its holder nothing new about
+  whether the address has an account.
+
+Only the client that proved the password holds a proof, so it hands an
+attacker nothing they lacked. The web app keeps one per address in
+`localStorage` (`feoh_known_client`, and `portal_feoh_known_client` on the
+supplier portal, both listed on the Cookie Notice), under a SHA-256 of the
+address (`frontend/src/lib/utils/knownClient.ts`).
+The phone app does not send one yet; its device session (decisions §796) keeps
+it signed in without the password step.
+
+**The mailed sign-in code keeps its own budgets** and needs none from this:
+it is only sent behind a challenge token the password step issued, its sends
+are capped per account (below) and its guesses by the `/mfa/verify` budget.
+
+**Remaining trade-off:** a client that has never signed in to the address (a
+new browser, cleared storage) still meets the shared budget, so someone who
+knows the address can delay that first sign-in for up to 15 minutes. It is a
+rolling window (never a sticky lock), it self-heals, and it does not touch SSO.
 
 Both axes honour the `FEOH_RATE_LIMIT_ENABLED` master switch (CI's e2e job turns
 it off — every shard's workers log in from one loopback address).

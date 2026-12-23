@@ -1,6 +1,7 @@
 # Customer-managed KMS key used for at-rest encryption of:
 #   - RDS (backend DB)
-#   - the API's CloudWatch log group (api_logs.tf)
+#   - the API's CloudWatch log group (api_logs.tf) and the frontend's
+#     access-log group (frontend.tf)
 #   - S3 objects in the invoice-files and audit-log buckets
 #   - SQS queues that carry audit events
 #
@@ -31,13 +32,14 @@ data "aws_iam_policy_document" "app_key" {
     resources = ["*"]
   }
 
-  # CloudWatch Logs encrypts the API's log group (api_logs.tf) under this key,
-  # and does so as the service, so the key policy must name it. Narrowed by
-  # the encryption context to that one group: the service cannot use the key
-  # for any other log group in the account (AWS's "Encrypt log data in
-  # CloudWatch Logs using AWS KMS" guide gives this exact shape).
+  # CloudWatch Logs encrypts the API's log group (api_logs.tf) and the
+  # frontend's access-log group (frontend.tf) under this key, and does so as
+  # the service, so the key policy must name it. Narrowed by the encryption
+  # context to those two groups: the service cannot use the key for any other
+  # log group in the account (AWS's "Encrypt log data in CloudWatch Logs using
+  # AWS KMS" guide gives this exact shape).
   statement {
-    sid    = "AllowCloudWatchLogsForTheApiLogGroup"
+    sid    = "AllowCloudWatchLogsForTheAppLogGroups"
     effect = "Allow"
     principals {
       type        = "Service"
@@ -54,7 +56,7 @@ data "aws_iam_policy_document" "app_key" {
     condition {
       test     = "ArnEquals"
       variable = "kms:EncryptionContext:aws:logs:arn"
-      values   = [local.api_log_group_arn]
+      values   = [local.api_log_group_arn, local.frontend_access_log_group_arn]
     }
   }
 }

@@ -329,10 +329,12 @@ async def test_noop_when_the_limiter_is_disabled(fake_redis, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _login_body(email="ada@example.com", password="wrong-password"):
+def _login_body(email="ada@example.com", password="wrong-password", known_client=None):
     body = MagicMock()
     body.email = email
     body.password = password
+    body.known_client = known_client
+    body.device_session = False
     return body
 
 
@@ -458,6 +460,203 @@ async def test_successful_login_clears_the_budget(fake_redis, monkeypatch):
                 _login_body(), _fake_request(ip=f"198.51.100.{i}"), db=_db_returning(user)
             )
         assert exc.value.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# Known-client proof (decisions §892): someone else's wrong passwords must not
+# refuse a client that has proven the password before
+# ---------------------------------------------------------------------------
+
+
+HASH = "$2b$12$fake"  # what `_user()` / `_vendor_user()` store
+
+
+def test_known_client_proof_round_trips_for_its_own_identity_only():
+    from app.services.rate_limit import auth_identity_key, known_client_id, mint_known_client
+
+    ada = auth_identity_key("ada@example.com")
+    bob = auth_identity_key("bob@example.com")
+    proof = mint_known_client("auth_login", ada, HASH)
+
+    assert known_client_id("auth_login", ada, proof, HASH)
+    # Bound to the identity and the scope: worthless for another address, and
+    # an employee proof is worthless on a supplier portal (and vice versa).
+    assert known_client_id("auth_login", bob, proof, HASH) is None
+    assert known_client_id("portal_login", ada, proof, HASH) is None
+    # And to the stored hash: a changed or reset password ends every proof of
+    # the old one, and an address with no account/password has none.
+    assert known_client_id("auth_login", ada, proof, "$2b$12$other") is None
+    assert known_client_id("auth_login", ada, proof, None) is None
+
+
+@pytest.mark.parametrize(
+    "proof",
+    [
+        None,
+        "",
+        "x",
+        "a.b.c",
+        "a.9999999999.deadbeef",
+        "a.+9999999999.deadbeef",
+        "a.\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669\u0669.deadbeef",
+        42,
+        MagicMock(),
+        "a" * 500,
+        "a.b.c.d",
+        # A non-ASCII MAC would make hmac.compare_digest raise, a 500 only an
+        # address with a password could reach (an account-existence oracle).
+        "AAAAAAAAAAAAAAAA.9999999999.\u00e9",
+        "AAAAAAAAAAAAAAAA.9999999999." + "\u00e9" * 32,
+        "\u00e9" * 16 + ".9999999999." + "0" * 32,
+        "AAAAAAAAAAAAAAAA.9999999999." + "0" * 31,
+        "AAAAAAAAAAAAAAAA.9999999999." + "G" * 32,
+    ],
+)
+def test_a_bad_proof_is_never_an_error_only_the_shared_budget(proof):
+    from app.services.rate_limit import auth_identity_key, login_failure_bucket
+
+    ada = auth_identity_key("ada@example.com")
+    assert login_failure_bucket("auth_login", ada, proof, HASH) == ("auth_login", ada)
+
+
+def test_a_tampered_or_expired_proof_is_refused(monkeypatch):
+    from app.services import rate_limit
+    from app.services.rate_limit import auth_identity_key, known_client_id, mint_known_client
+
+    ada = auth_identity_key("ada@example.com")
+    client_id, expires, mac = mint_known_client("auth_login", ada, HASH).split(".")
+    # A later expiry under the old MAC is a forgery.
+    forged = f"{client_id}.{int(expires) + 1}.{mac}"
+    assert known_client_id("auth_login", ada, forged, HASH) is None
+    assert known_client_id("auth_login", ada, f"{client_id}x.{expires}.{mac}", HASH) is None
+
+    monkeypatch.setattr(rate_limit.time, "time", lambda: int(expires) + 1)
+    assert known_client_id("auth_login", ada, f"{client_id}.{expires}.{mac}", HASH) is None
+
+
+def test_a_valid_proof_selects_a_budget_of_that_client_alone():
+    from app.services.rate_limit import (
+        auth_identity_key,
+        login_failure_bucket,
+        mint_known_client,
+    )
+
+    ada = auth_identity_key("ada@example.com")
+    first = login_failure_bucket(
+        "auth_login", ada, mint_known_client("auth_login", ada, HASH), HASH
+    )
+    second = login_failure_bucket(
+        "auth_login", ada, mint_known_client("auth_login", ada, HASH), HASH
+    )
+    assert first[0] == second[0] == "auth_login_client"
+    assert first[1] != ada and second[1] != ada
+    assert first != second, "each client its own budget"
+
+
+@pytest.mark.asyncio
+async def test_login_returns_a_known_client_proof_and_it_survives_a_spray(fake_redis, monkeypatch):
+    """The follow-up's case: failed attempts by anyone, from anywhere, spend the
+    address's budget. The owner's browser, which signed in before, still signs
+    in — and its own wrong guesses still meet the same limit."""
+    from app.api import auth as auth_api
+    from app.services.rate_limit import LOGIN_FAILURE_LIMIT, auth_identity_key, known_client_id
+
+    monkeypatch.setattr(auth_api, "dispatch_auth_audit", AsyncMock())
+    monkeypatch.setattr(auth_api, "register_session", AsyncMock())
+    monkeypatch.setattr(auth_api, "_load_user_org", AsyncMock(return_value=None))
+    monkeypatch.setattr(auth_api.settings, "mfa_enabled", False)
+    user = _user()
+
+    monkeypatch.setattr("app.utils.passwords.pwd_context.verify", lambda *_a, **_k: True)
+    first = await auth_api.login(_login_body(), _fake_request(), db=_db_returning(user))
+    proof = first.known_client
+    assert known_client_id("auth_login", auth_identity_key("ada@example.com"), proof, HASH)
+
+    # Someone else spends the address's budget.
+    monkeypatch.setattr("app.utils.passwords.pwd_context.verify", lambda *_a, **_k: False)
+    for i in range(LOGIN_FAILURE_LIMIT):
+        with pytest.raises(HTTPException):
+            await auth_api.login(
+                _login_body(), _fake_request(ip=f"198.51.100.{i}"), db=_db_returning(user)
+            )
+    with pytest.raises(HTTPException) as exc:
+        await auth_api.login(_login_body(), _fake_request(), db=_db_returning(user))
+    assert exc.value.status_code == 429, "a client with no proof is still refused"
+
+    # The owner's client: its own typos count against its own budget...
+    for i in range(LOGIN_FAILURE_LIMIT - 1):
+        with pytest.raises(HTTPException) as exc:
+            await auth_api.login(
+                _login_body(known_client=proof),
+                _fake_request(ip=f"192.0.2.{i}"),
+                db=_db_returning(user),
+            )
+        assert exc.value.status_code == 401
+
+    # ...and the right password signs it in while the address's budget is spent.
+    monkeypatch.setattr("app.utils.passwords.pwd_context.verify", lambda *_a, **_k: True)
+    token = await auth_api.login(
+        _login_body(known_client=proof), _fake_request(), db=_db_returning(user)
+    )
+    assert token.access_token
+
+
+@pytest.mark.asyncio
+async def test_a_known_clients_own_budget_still_runs_out(fake_redis, monkeypatch):
+    """A proof is not a pass: whoever holds it meets the same limit."""
+    from app.api import auth as auth_api
+    from app.services.rate_limit import LOGIN_FAILURE_LIMIT, auth_identity_key, mint_known_client
+
+    monkeypatch.setattr(auth_api, "dispatch_auth_audit", AsyncMock())
+    monkeypatch.setattr("app.utils.passwords.pwd_context.verify", lambda *_a, **_k: False)
+    user = _user()
+    proof = mint_known_client("auth_login", auth_identity_key("ada@example.com"), HASH)
+
+    for i in range(LOGIN_FAILURE_LIMIT):
+        with pytest.raises(HTTPException) as exc:
+            await auth_api.login(
+                _login_body(known_client=proof),
+                _fake_request(ip=f"192.0.2.{i}"),
+                db=_db_returning(user),
+            )
+        assert exc.value.status_code == 401
+    with pytest.raises(HTTPException) as exc:
+        await auth_api.login(
+            _login_body(known_client=proof),
+            _fake_request(ip="192.0.2.200"),
+            db=_db_returning(user),
+        )
+    assert exc.value.status_code == 429
+    # And it never spent the shared budget: a proof-less client still has all of it.
+    with pytest.raises(HTTPException) as exc:
+        await auth_api.login(_login_body(), _fake_request(ip="192.0.2.201"), db=_db_returning(user))
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_a_proof_of_a_changed_password_meets_the_shared_budget(fake_redis, monkeypatch):
+    """Someone who once knew the password must not keep the proofs they minted
+    as extra budgets after it is changed or reset."""
+    from app.api import auth as auth_api
+    from app.services.rate_limit import LOGIN_FAILURE_LIMIT, auth_identity_key, mint_known_client
+
+    monkeypatch.setattr(auth_api, "dispatch_auth_audit", AsyncMock())
+    monkeypatch.setattr("app.utils.passwords.pwd_context.verify", lambda *_a, **_k: False)
+    user = _user(password_hash="$2b$12$reset")
+    stale = mint_known_client("auth_login", auth_identity_key("ada@example.com"), HASH)
+
+    for i in range(LOGIN_FAILURE_LIMIT):
+        with pytest.raises(HTTPException):
+            await auth_api.login(
+                _login_body(), _fake_request(ip=f"198.51.100.{i}"), db=_db_returning(user)
+            )
+    with pytest.raises(HTTPException) as exc:
+        await auth_api.login(
+            _login_body(known_client=stale),
+            _fake_request(ip="192.0.2.1"),
+            db=_db_returning(user),
+        )
+    assert exc.value.status_code == 429
 
 
 # ---------------------------------------------------------------------------
@@ -772,3 +971,61 @@ async def test_portal_mfa_verify_throttles_totp_guessing(fake_redis, monkeypatch
             db=_portal_db(vu),
         )
     assert exc.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_portal_known_client_signs_in_while_the_address_budget_is_spent(
+    fake_redis, monkeypatch
+):
+    """The supplier portal shares the shape, so it shares the fix (decisions §892)."""
+    from app.api import portal_auth
+    from app.schemas.portal import PortalLoginRequest
+    from app.services.rate_limit import LOGIN_FAILURE_LIMIT, auth_identity_key, known_client_id
+
+    monkeypatch.setattr(portal_auth, "dispatch_auth_audit", AsyncMock())
+    monkeypatch.setattr(portal_auth, "upgrade_password_hash", AsyncMock())
+    monkeypatch.setattr(portal_auth, "_audit_portal_login_success", AsyncMock())
+    monkeypatch.setattr(portal_auth.settings, "mfa_enabled", False)
+
+    async def _mint(vu, request, *, method):  # noqa: ARG001
+        return portal_auth.PortalTokenResponse(access_token="tok")
+
+    monkeypatch.setattr(portal_auth, "_mint_portal_session", _mint)
+    vu = _vendor_user()
+
+    monkeypatch.setattr("app.utils.passwords.pwd_context.verify", lambda *_a, **_k: True)
+    first = await portal_auth.portal_login(
+        body=PortalLoginRequest(email=vu.email, password="right"),
+        request=_fake_request(),
+        slug="acme",
+        db=_portal_db(vu),
+    )
+    proof = first.known_client
+    acme, techflow = auth_identity_key("acme", vu.email), auth_identity_key("techflow", vu.email)
+    assert known_client_id("portal_login", acme, proof, HASH)
+    assert known_client_id("portal_login", techflow, proof, HASH) is None
+
+    monkeypatch.setattr("app.utils.passwords.pwd_context.verify", lambda *_a, **_k: False)
+    wrong = PortalLoginRequest(email=vu.email, password="wrong-password")
+    for i in range(LOGIN_FAILURE_LIMIT):
+        with pytest.raises(HTTPException):
+            await portal_auth.portal_login(
+                body=wrong,
+                request=_fake_request(ip=f"198.51.100.{i}"),
+                slug="acme",
+                db=_portal_db(vu),
+            )
+    with pytest.raises(HTTPException) as exc:
+        await portal_auth.portal_login(
+            body=wrong, request=_fake_request(), slug="acme", db=_portal_db(vu)
+        )
+    assert exc.value.status_code == 429
+
+    monkeypatch.setattr("app.utils.passwords.pwd_context.verify", lambda *_a, **_k: True)
+    session = await portal_auth.portal_login(
+        body=PortalLoginRequest(email=vu.email, password="right", known_client=proof),
+        request=_fake_request(),
+        slug="acme",
+        db=_portal_db(vu),
+    )
+    assert session.access_token == "tok"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { en } from '#lib/i18n/locales/en.ts';
+import { EN_ALL as en } from '#lib/i18n/allMessages.ts';
 
 /**
  * Source-scan guard: `/vendors/screening` carries no hardcoded user-facing

@@ -155,7 +155,7 @@ async def test_start_on_non_punchout_catalog_422(realdb):
         ).json()["id"]
         resp = await c.post(f"/api/catalogs/{cid}/punchout/start")
     assert resp.status_code == 422
-    assert resp.json()["detail"] == "catalog_not_punchout"
+    assert resp.json()["detail"]["code"] == "catalog_not_punchout"
 
 
 @pytest.mark.parametrize("stored_url", [None, "javascript:alert(1)", "file:///etc/passwd"])
@@ -182,7 +182,159 @@ async def test_start_punchout_without_url_422(realdb, stored_url):
     async with realdb.client(key="a", role="ap_clerk") as c:
         resp = await c.post(f"/api/catalogs/{cid}/punchout/start")
     assert resp.status_code == 422
-    assert resp.json()["detail"] == "no_punchout_url"
+    assert resp.json()["detail"]["code"] == "no_punchout_url"
+
+
+# ---------------------------------------------------------------------------
+# the cXML shared secret is sent only to its supplier host (decisions §895)
+# ---------------------------------------------------------------------------
+
+_SUPPLIER_SECRET = "cxml-shared-secret-must-never-echo"
+
+
+async def _use_cxml(realdb, key="a"):
+    from app.models.organization import Organization
+
+    async with realdb.control_sessionmaker()() as s:
+        org = (
+            await s.execute(select(Organization).where(Organization.id == realdb.info(key).org_id))
+        ).scalar_one()
+        org.settings = {**(org.settings or {}), "punchout": {"provider": "cxml"}}
+        await s.commit()
+
+
+async def _store_unbound_secret(realdb, key="a"):
+    """A secret sealed before §895 (migration 0163's move, or a save then):
+    no host beside it. Written past `validate_update`, which now refuses it."""
+    from app.services.provider_credentials import update_secrets
+
+    async with realdb.control_sessionmaker()() as s:
+        await update_secrets(
+            s, realdb.info(key).org_id, "punchout", {"shared_secret": _SUPPLIER_SECRET}, set()
+        )
+        await s.commit()
+
+
+async def _session_count(realdb, key="a") -> int:
+    async with realdb.sessionmaker(key)() as s:
+        return (await s.execute(select(func.count()).select_from(PunchoutSession))).scalar_one()
+
+
+async def test_cxml_start_sends_the_secret_to_the_host_it_was_entered_for(realdb):
+    await _use_cxml(realdb)
+    await realdb.store_provider_secrets(
+        "a",
+        "punchout",
+        {"shared_secret": _SUPPLIER_SECRET, "shared_secret_host": "https://Supplier.Example/"},
+    )
+    cid = await _make_punchout_catalog(realdb, url="https://supplier.example:8443/punchout")
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.post(f"/api/catalogs/{cid}/punchout/start")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provider"] == "cxml"
+    assert resp.json()["start_url"].startswith("https://supplier.example:8443/punchout?")
+    assert _SUPPLIER_SECRET not in resp.text
+
+
+async def test_cxml_start_refuses_a_catalog_url_on_another_host(realdb):
+    await _use_cxml(realdb)
+    await realdb.store_provider_secrets(
+        "a",
+        "punchout",
+        {"shared_secret": _SUPPLIER_SECRET, "shared_secret_host": "supplier.example"},
+    )
+    # A catalog manager points the catalog somewhere the admin never typed the
+    # secret for — a look-alike host, and a subdomain, are both other hosts.
+    for url in ("https://supplier.example.evil.test/p", "https://shop.supplier.example/p"):
+        cid = await _make_punchout_catalog(realdb, url=url)
+        async with realdb.client(key="a", role="ap_clerk") as c:
+            resp = await c.post(f"/api/catalogs/{cid}/punchout/start")
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert detail["code"] == "punchout_secret_host_mismatch"
+        assert detail["message"]
+        assert _SUPPLIER_SECRET not in resp.text
+        assert "evil" not in resp.text and "shop." not in resp.text
+    assert await _session_count(realdb) == 0, "a session was started for a refused host"
+
+
+async def test_cxml_start_refuses_a_secret_stored_without_a_host(realdb):
+    """Fail closed: a secret sealed with no host is never sent — the catalog's
+    current URL is exactly what cannot be trusted to supply it — and the
+    refusal says to enter the secret again, with its host."""
+    await _use_cxml(realdb)
+    await _store_unbound_secret(realdb)
+    cid = await _make_punchout_catalog(realdb)
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.post(f"/api/catalogs/{cid}/punchout/start")
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "punchout_secret_host_unbound"
+    assert _SUPPLIER_SECRET not in resp.text
+    assert await _session_count(realdb) == 0
+
+
+async def test_a_punchout_url_change_is_audited_with_both_hosts(realdb):
+    cid = await _make_punchout_catalog(realdb, url="https://supplier.example/punchout")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.patch(
+            f"/api/catalogs/{cid}", json={"punchout_url": "https://elsewhere.example/p?token=x"}
+        )
+    assert resp.status_code == 200, resp.text
+    async with realdb.sessionmaker("a")() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.action.in_(("catalog.created", "catalog.updated")),
+                        AuditLog.entity_id == uuid.UUID(cid),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    by_action = {r.action: r.details for r in rows}
+    assert by_action["catalog.created"]["punchout_url_host"] == "supplier.example"
+    updated = by_action["catalog.updated"]
+    assert "punchout_url" in updated["fields"]
+    assert updated["punchout_url_host"] == {"from": "supplier.example", "to": "elsewhere.example"}
+    # Host only: a query string can carry a supplier token.
+    assert "token" not in json.dumps(updated)
+
+
+def _cxml_ctx(url: str):
+    from app.services.punchout_adapters import PunchoutSetupContext
+
+    return PunchoutSetupContext(
+        catalog_name="Supplier",
+        punchout_url=url,
+        buyer_cookie="poc_test",
+        return_url="https://api.example/return",
+        buyer_identity=None,
+    )
+
+
+def test_the_process_level_secret_is_bound_to_its_configured_host(monkeypatch):
+    """`FEOH_PUNCHOUT_SHARED_SECRET` is no exemption: with no
+    `FEOH_PUNCHOUT_SHARED_SECRET_HOST` it is never sent, and with one it is
+    sent only there. An org secret's host never stands in for it."""
+    from app.config import settings
+    from app.services.punchout_adapters import PunchoutError
+    from app.services.punchout_adapters.cxml_adapter import CxmlPunchoutAdapter
+
+    monkeypatch.setattr(settings, "punchout_shared_secret", _SUPPLIER_SECRET)
+    monkeypatch.setattr(settings, "punchout_shared_secret_host", "")
+    adapter = CxmlPunchoutAdapter({"shared_secret_host": "supplier.example"})
+    with pytest.raises(PunchoutError) as exc:
+        adapter.build_setup_request(_cxml_ctx("https://supplier.example/p"))
+    assert exc.value.code == "punchout_secret_host_unbound"
+
+    monkeypatch.setattr(settings, "punchout_shared_secret_host", "supplier.example")
+    adapter = CxmlPunchoutAdapter({})
+    assert adapter.build_setup_request(_cxml_ctx("https://supplier.example/p")).start_url
+    with pytest.raises(PunchoutError) as exc:
+        adapter.build_setup_request(_cxml_ctx("https://other.example/p"))
+    assert exc.value.code == "punchout_secret_host_mismatch"
 
 
 # ---------------------------------------------------------------------------

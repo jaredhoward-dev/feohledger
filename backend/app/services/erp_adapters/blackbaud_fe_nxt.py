@@ -176,6 +176,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -197,6 +198,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     PoListing,
     PoPayload,
     PoSkipReason,
@@ -271,6 +273,9 @@ _MAX_PAGES = 10
 _LOOKUP_PAGE_SIZE = 500
 _LOOKUP_MAX_PAGES = 4
 CHART_RESOLVE_MAX_PAGES = sync_listing_pages(_PAGE_SIZE)
+#: A streamed listing's cursor (decisions §896): the offset of the next page
+#: and the ``count`` the page before reported, which no later page may undercut.
+_OFFSET_CURSOR = re.compile(r"([1-9][0-9]*):(0|[1-9][0-9]*)")
 #: A push linking at most this many distinct ``id:`` accounts reads each one
 #: (``GET /accounts/{id}``) instead of walking the chart (decisions §494). The
 #: walk's cost depends on where the ids sit in a chart that can hold thousands
@@ -439,6 +444,52 @@ def _decimal_or_none(raw: object) -> Decimal | None:
     except (InvalidOperation, ValueError):
         return None
     return value if value.is_finite() else None  # "NaN" / "Infinity" are no total
+
+
+def _vendor_payloads(rows: list[dict]) -> list[VendorPayload]:
+    """ListVendors rows as payloads; a row with no ``vendor_id`` is skipped."""
+    vendors = []
+    for raw in rows:
+        vendor_id = raw.get("vendor_id")
+        if vendor_id is None:
+            continue
+        terms = (raw.get("payment_defaults") or {}).get("payment_terms")
+        vendors.append(
+            VendorPayload(
+                erp_vendor_id=str(vendor_id),
+                name=str(raw.get("vendor_name") or vendor_id),
+                code=raw.get("ui_defined_id") or None,
+                payment_terms=str(terms) if terms else None,
+                # Inactive and OnHold are emitted, not dropped (§284): the
+                # sync creates no payee for one and marks a linked vendor
+                # inactive, so FeohLedger never pays around FE NXT's hold.
+                active=raw.get("vendor_status") not in _UNPAYABLE_VENDOR_STATUSES,
+            )
+        )
+    return vendors
+
+
+def _account_payloads(rows: list[dict]) -> list[GLAccountPayload]:
+    """ListAccounts rows as payloads (see ``list_gl_accounts``)."""
+    accounts = []
+    for raw in rows:
+        number = raw.get("account_number")
+        if not number:
+            continue
+        account_id = raw.get("account_id")
+        accounts.append(
+            GLAccountPayload(
+                code=str(number),
+                name=str(raw.get("description") or number),
+                erp_account_id=(
+                    gl_link_id(account_id)
+                    if account_id is not None and not isinstance(account_id, bool)
+                    else ""
+                ),
+                active=not raw.get("prevent_data_entry"),
+            )
+        )
+    return accounts
 
 
 def _json(resp: httpx.Response) -> Any:
@@ -1274,30 +1325,83 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
             raise ErpListingIncomplete(PROVIDER, collection, gap)
         return found.rows
 
+    async def _offset_page(
+        self, path: str, collection: str, cursor: str | None
+    ) -> tuple[list[dict], str | None]:
+        """One page (:data:`_PAGE_SIZE` rows) of a streamed chart or vendor
+        listing (decisions §896), and the cursor for the next (None at the end).
+
+        SKY's ListVendors and ListAccounts page by ``limit`` / ``offset`` and
+        answer ``{"count", "value"}`` (the SKY API reference,
+        https://developer.sky.blackbaud.com/api, Accounts Payable and General
+        Ledger); neither offers a filter on the id to page by key. An offset
+        walk misses a live row when a row before it is deleted between two
+        requests, so the walk must prove it read everything: the cursor carries
+        the next offset and the ``count`` last reported; every page but the
+        last is full; a later ``count`` below the cursor's means a row went
+        (and one may have been skipped); and the last page must end exactly
+        at its ``count``. A row created mid-walk raises the count and is read
+        or lies past the end of a walk already proven. One change still
+        passes, as for Intacct's offset walk (§870): a deletion hidden by as
+        many creations ahead of it in SKY's order.
+
+        Raises :class:`ErpListingIncomplete` ``fetch_failed`` — never an empty
+        last page — for a cursor this adapter never issued (before any
+        request), a non-200, a transport error, a body that does not parse,
+        no ``value`` list of objects, no whole-number ``count``, a count that
+        fell, a short page before the count, or more rows than counted.
+        :class:`ErpCallBudgetExhausted` when the call budget refuses the page.
+        """
+        offset, floor = 0, 0
+        if cursor is not None:
+            match = _OFFSET_CURSOR.fullmatch(cursor)
+            if match is None:
+                raise ErpListingIncomplete(PROVIDER, collection, ListingGap.fetch_failed)
+            offset, floor = int(match.group(1)), int(match.group(2))
+            if offset % _PAGE_SIZE or offset >= floor:
+                raise ErpListingIncomplete(PROVIDER, collection, ListingGap.fetch_failed)
+        fail = ErpListingIncomplete(PROVIDER, collection, ListingGap.fetch_failed)
+        headers = await self._headers()
+        try:
+            async with self._client(timeout=30, enforce=True) as client:
+                resp = await client.get(
+                    f"{self._base()}{path}",
+                    params={"limit": str(_PAGE_SIZE), "offset": str(offset)},
+                    headers=headers,
+                )
+        except httpx.HTTPError as exc:
+            raise fail from exc
+        if resp.status_code != 200:
+            raise fail
+        try:
+            body = _json(resp)
+        except ValueError:
+            raise fail from None
+        batch = body.get("value") if isinstance(body, dict) else None
+        count = body.get("count") if isinstance(body, dict) else None
+        if (
+            not isinstance(batch, list)
+            or not all(isinstance(r, dict) for r in batch)
+            or not isinstance(count, int)
+            or isinstance(count, bool)
+            or count < floor
+        ):
+            raise fail
+        read = offset + len(batch)
+        if read > count:
+            raise fail
+        if read == count:
+            return batch, None
+        if len(batch) < _PAGE_SIZE:
+            raise fail
+        return batch, f"{read}:{count}"
+
     async def list_vendors(self) -> list[VendorPayload]:
         """Every vendor, or :class:`ErpListingIncomplete`; never a partial list.
 
         ``active`` is False for ``vendor_status`` ``Inactive`` and ``OnHold``.
         """
-        vendors = []
-        for raw in await self._sync_rows(f"{AP}/vendors", "vendors"):
-            vendor_id = raw.get("vendor_id")
-            if vendor_id is None:
-                continue
-            terms = (raw.get("payment_defaults") or {}).get("payment_terms")
-            vendors.append(
-                VendorPayload(
-                    erp_vendor_id=str(vendor_id),
-                    name=str(raw.get("vendor_name") or vendor_id),
-                    code=raw.get("ui_defined_id") or None,
-                    payment_terms=str(terms) if terms else None,
-                    # Inactive and OnHold are emitted, not dropped (§284): the
-                    # sync creates no payee for one and marks a linked vendor
-                    # inactive, so FeohLedger never pays around FE NXT's hold.
-                    active=raw.get("vendor_status") not in _UNPAYABLE_VENDOR_STATUSES,
-                )
-            )
-        return vendors
+        return _vendor_payloads(await self._sync_rows(f"{AP}/vendors", "vendors"))
 
     async def list_gl_accounts(self) -> list[GLAccountPayload]:
         """The chart, linked by ``account_id`` (``id:<id>``, decisions §494).
@@ -1314,25 +1418,18 @@ class BlackbaudFeNxtAdapter(OAuthErpAdapter):
         is emitted ``active=False``, not dropped: it still exists, so a row
         linked to it is not a dead link (§284).
         """
-        accounts = []
-        for raw in await self._sync_rows(f"{GL}/accounts", "accounts"):
-            number = raw.get("account_number")
-            if not number:
-                continue
-            account_id = raw.get("account_id")
-            accounts.append(
-                GLAccountPayload(
-                    code=str(number),
-                    name=str(raw.get("description") or number),
-                    erp_account_id=(
-                        gl_link_id(account_id)
-                        if account_id is not None and not isinstance(account_id, bool)
-                        else ""
-                    ),
-                    active=not raw.get("prevent_data_entry"),
-                )
-            )
-        return accounts
+        return _account_payloads(await self._sync_rows(f"{GL}/accounts", "accounts"))
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page of 100 vendors for the streamed sync (:meth:`_offset_page`,
+        decisions §896); ``SYNC_STREAM_MAX_PAGES`` bounds the walk at 100,000."""
+        rows, next_cursor = await self._offset_page(f"{AP}/vendors", "vendors", cursor)
+        return ListingPage(rows=_vendor_payloads(rows), next_cursor=next_cursor)
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One page of 100 accounts: :meth:`list_vendor_page` for the chart."""
+        rows, next_cursor = await self._offset_page(f"{GL}/accounts", "accounts", cursor)
+        return ListingPage(rows=_account_payloads(rows), next_cursor=next_cursor)
 
     async def list_pos(self) -> list[PoPayload]:
         return (await self.list_pos_report()).pos

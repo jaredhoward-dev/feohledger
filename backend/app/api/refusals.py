@@ -594,6 +594,41 @@ def credential_block_unopenable_detail(block: str) -> dict:
     )
 
 
+#: Why a punch-out session could not start (`POST /api/catalogs/{id}/punchout/start`,
+#: 422): `services/punchout_adapters.PunchoutError`'s PII-free code, with the
+#: English sentence beside it. Two of them bind the cXML shared secret to the
+#: supplier host it was entered for (decisions §895): a secret stored with no
+#: host is re-entered with one, and a catalog URL on another host is refused.
+#: Neither names the host or the URL.
+PUNCHOUT_SECRET_HOST_UNBOUND = "punchout_secret_host_unbound"
+PUNCHOUT_SECRET_HOST_MISMATCH = "punchout_secret_host_mismatch"
+PUNCHOUT_START_MESSAGES: dict[str, str] = {
+    "catalog_not_punchout": "This catalog is not a punch-out catalog.",
+    "no_punchout_url": "This punch-out catalog has no usable supplier URL.",
+    "punchout_not_configured": (
+        "Punch-out is not set up for this workspace: the supplier's shared secret is missing."
+    ),
+    "punchout_provider_not_configured": (
+        "The punch-out provider configured for this workspace is not available."
+    ),
+    PUNCHOUT_SECRET_HOST_UNBOUND: (
+        "The supplier's shared secret was saved without the supplier host it may be sent to. "
+        "An administrator must enter the secret again, with its host."
+    ),
+    PUNCHOUT_SECRET_HOST_MISMATCH: (
+        "This catalog's supplier URL is not on the host the shared secret was entered for, "
+        "so the secret was not sent. Correct the catalog URL, or have an administrator enter "
+        "the secret for the new host."
+    ),
+}
+
+
+def punchout_start_refusal_detail(code: str) -> dict:
+    return coded_refusal(
+        code, PUNCHOUT_START_MESSAGES.get(code, "The punch-out session could not be started.")
+    )
+
+
 #: The workspace holds something a self-service closure must not destroy. A
 #: 409 whose `params.blockers` lists the stable codes
 #: (`services/workspace_closure.BLOCKERS`), so the page can say what each one
