@@ -294,6 +294,8 @@ export const enAudit = {
 	'audit.action.payment.retried': "Payment retried",
 	'audit.action.payment.settled_amount_changed': "Settled amount changed",
 	'audit.action.payment.settlement_accepted': "Settlement accepted",
+	'audit.action.payment.usd_figure_corrected': "US-dollar figure of a payment corrected",
+	'audit.action.payment.usd_figure_recorded': "US-dollar figure recorded for a payment",
 	'audit.action.payment.void_card_cancel_retried': "Card cancellation retried after void",
 	'audit.action.payment.voided': "Payment voided",
 	'audit.action.payment_run.cancelled': "Payment run cancelled",

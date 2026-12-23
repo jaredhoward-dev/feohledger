@@ -291,6 +291,8 @@ export const messages = {
 	'audit.action.payment.retried': "Pago reintentado",
 	'audit.action.payment.settled_amount_changed': "Importe liquidado modificado",
 	'audit.action.payment.settlement_accepted': "Liquidación aceptada",
+	'audit.action.payment.usd_figure_corrected': "Importe en USD de un pago corregido",
+	'audit.action.payment.usd_figure_recorded': "Importe en USD de un pago registrado",
 	'audit.action.payment.void_card_cancel_retried': "Cancelación de tarjeta reintentada tras anulación",
 	'audit.action.payment.voided': "Pago anulado",
 	'audit.action.payment_run.cancelled': "Lote de pagos cancelado",

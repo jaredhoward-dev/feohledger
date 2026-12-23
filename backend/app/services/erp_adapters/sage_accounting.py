@@ -868,7 +868,8 @@ class SageAccountingAdapter(OAuthErpAdapter):
 
         A first page with no ``$next`` is the whole collection in one request,
         the end the one-shot listing has always read; nothing can shift inside
-        one response, so it needs no count.
+        one response, so it needs no count. When Sage does send a ``$total``
+        there, it must equal the rows on the page.
 
         Raises :class:`ErpListingIncomplete` ``fetch_failed`` — never an empty
         last page — for a cursor this adapter never issued (before any
@@ -907,9 +908,13 @@ class SageAccountingAdapter(OAuthErpAdapter):
         if not isinstance(batch, list) or not all(isinstance(r, dict) for r in batch):
             raise fail
         more = bool(body.get("$next"))
-        if page == 1 and not more:
-            return batch, None
         total = body.get("$total")
+        if page == 1 and not more:
+            # One request, so nothing shifted; but a count Sage did send must
+            # still agree, or a first page cut short reads as the whole list.
+            if isinstance(total, int) and not isinstance(total, bool) and total != len(batch):
+                raise fail
+            return batch, None
         if not isinstance(total, int) or isinstance(total, bool) or total < floor:
             raise fail
         read = (page - 1) * _PAGE_SIZE + len(batch)

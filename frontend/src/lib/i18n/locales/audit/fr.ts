@@ -291,6 +291,8 @@ export const messages = {
 	'audit.action.payment.retried': "Paiement relancé",
 	'audit.action.payment.settled_amount_changed': "Montant réglé modifié",
 	'audit.action.payment.settlement_accepted': "Règlement accepté",
+	'audit.action.payment.usd_figure_corrected': "Montant en USD d'un paiement corrigé",
+	'audit.action.payment.usd_figure_recorded': "Montant en USD d'un paiement enregistré",
 	'audit.action.payment.void_card_cancel_retried': "Annulation de carte relancée après annulation",
 	'audit.action.payment.voided': "Paiement annulé",
 	'audit.action.payment_run.cancelled': "Campagne de paiement annulée",

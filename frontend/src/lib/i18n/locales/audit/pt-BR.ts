@@ -291,6 +291,8 @@ export const messages = {
 	'audit.action.payment.retried': "Pagamento repetido",
 	'audit.action.payment.settled_amount_changed': "Valor liquidado alterado",
 	'audit.action.payment.settlement_accepted': "Liquidação aceita",
+	'audit.action.payment.usd_figure_corrected': "Valor em USD de um pagamento corrigido",
+	'audit.action.payment.usd_figure_recorded': "Valor em USD de um pagamento registrado",
 	'audit.action.payment.void_card_cancel_retried': "Cancelamento do cartão repetido após estorno",
 	'audit.action.payment.voided': "Pagamento estornado",
 	'audit.action.payment_run.cancelled': "Lote de pagamentos cancelado",

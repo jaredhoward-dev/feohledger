@@ -41,6 +41,12 @@ branch_labels = None
 depends_on = None
 
 CONSTRAINT = "ck_payments_usd_reported_complete"
+CHECK = (
+    "(usd_reported_amount IS NULL AND usd_reported_rate_source IS NULL "
+    "AND usd_reported_as_of IS NULL AND usd_reported_at IS NULL) "
+    "OR (usd_reported_amount > 0 AND usd_reported_rate_source IS NOT NULL "
+    "AND usd_reported_as_of IS NOT NULL AND usd_reported_at IS NOT NULL)"
+)
 COLUMNS = (
     ("usd_reported_amount", "numeric(18, 3)"),
     ("usd_reported_rate_source", "varchar(200)"),
@@ -63,29 +69,33 @@ def _has_table(name: str) -> bool:
     )
 
 
+def _has_constraint() -> bool:
+    return (
+        op.get_bind()
+        .execute(
+            text(
+                "SELECT 1 FROM pg_constraint WHERE conname = :n "
+                "AND conrelid = 'public.payments'::regclass"
+            ),
+            {"n": CONSTRAINT},
+        )
+        .scalar()
+        is not None
+    )
+
+
 def upgrade() -> None:
     if not _has_table("payments"):
         return
     for name, sql_type in COLUMNS:
         op.execute(f"ALTER TABLE payments ADD COLUMN IF NOT EXISTS {name} {sql_type}")
+    if not _has_constraint():
+        op.execute(f"ALTER TABLE payments ADD CONSTRAINT {CONSTRAINT} CHECK ({CHECK}) NOT VALID")
+    # Validates a constraint a re-run finds already valid as a no-op, and one a
+    # crashed run left NOT VALID as the fix.
     op.execute(
-        f"""
-        DO $$
-        BEGIN
-            IF NOT EXISTS (
-                SELECT 1 FROM pg_constraint
-                WHERE conname = '{CONSTRAINT}'
-                  AND conrelid = 'public.payments'::regclass
-            ) THEN
-                ALTER TABLE payments ADD CONSTRAINT {CONSTRAINT} CHECK (
-                    (usd_reported_amount IS NULL AND usd_reported_rate_source IS NULL
-                     AND usd_reported_as_of IS NULL AND usd_reported_at IS NULL)
-                    OR (usd_reported_amount > 0 AND usd_reported_rate_source IS NOT NULL
-                        AND usd_reported_as_of IS NOT NULL AND usd_reported_at IS NOT NULL)
-                );
-            END IF;
-        END$$;
-        """
+        "-- squawk-ignore constraint-missing-not-valid\n"
+        f"ALTER TABLE payments VALIDATE CONSTRAINT {CONSTRAINT}"
     )
 
 

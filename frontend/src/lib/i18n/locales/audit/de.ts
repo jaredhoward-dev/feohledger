@@ -291,6 +291,8 @@ export const messages = {
 	'audit.action.payment.retried': "Zahlung wiederholt",
 	'audit.action.payment.settled_amount_changed': "Abgerechneter Betrag geändert",
 	'audit.action.payment.settlement_accepted': "Abrechnung akzeptiert",
+	'audit.action.payment.usd_figure_corrected': "US-Dollar-Betrag einer Zahlung korrigiert",
+	'audit.action.payment.usd_figure_recorded': "US-Dollar-Betrag einer Zahlung erfasst",
 	'audit.action.payment.void_card_cancel_retried': "Kartenstornierung nach Stornierung wiederholt",
 	'audit.action.payment.voided': "Zahlung storniert",
 	'audit.action.payment_run.cancelled': "Zahlungslauf storniert",

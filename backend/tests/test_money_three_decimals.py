@@ -66,9 +66,18 @@ def test_excess_places_ignores_trailing_zeros():
     assert not excess_places(None, "USD")
 
 
+#: Money columns a later migration added, already `Numeric(18, 3)` when created,
+#: so 0183 (which widened the ones that existed then) does not list them. A new
+#: money column is named here with its migration.
+MONEY_COLUMNS_SINCE_0183: dict[str, set[str]] = {
+    "payments": {"usd_reported_amount"},  # 0192 (decisions §900)
+}
+
+
 def test_every_money_column_is_eighteen_three():
     """No `Numeric(15, 2)` money column survives: a new one would round a fils
-    amount away again. Migration 0183 lists exactly these columns."""
+    amount away again. Migration 0183 lists the columns it widened, and
+    `MONEY_COLUMNS_SINCE_0183` the ones created since."""
     import importlib.util
     from pathlib import Path
 
@@ -85,7 +94,10 @@ def test_every_money_column_is_eighteen_three():
             assert (col.type.precision, col.type.scale) != (15, 2), f"{table.name}.{col.name}"
             if (col.type.precision, col.type.scale) == MONEY_NUMERIC:
                 found.setdefault(table.name, set()).add(col.name)
-    assert found == {t: set(cols) for t, cols in mig.MONEY_COLUMNS.items()}
+    expected = {t: set(cols) for t, cols in mig.MONEY_COLUMNS.items()}
+    for table, cols in MONEY_COLUMNS_SINCE_0183.items():
+        expected.setdefault(table, set()).update(cols)
+    assert found == expected
 
 
 def test_every_statement_money_column_is_twenty_one_three():

@@ -291,6 +291,8 @@ export const messages = {
 	'audit.action.payment.retried': "支払を再試行",
 	'audit.action.payment.settled_amount_changed': "決済金額を変更",
 	'audit.action.payment.settlement_accepted': "決済を承認",
+	'audit.action.payment.usd_figure_corrected': "支払の米ドル額を訂正",
+	'audit.action.payment.usd_figure_recorded': "支払の米ドル額を記録",
 	'audit.action.payment.void_card_cancel_retried': "無効化後のカード取消を再試行",
 	'audit.action.payment.voided': "支払を無効化",
 	'audit.action.payment_run.cancelled': "支払実行を取消",

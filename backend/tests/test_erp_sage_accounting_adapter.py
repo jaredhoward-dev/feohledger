@@ -1420,6 +1420,19 @@ def test_a_first_page_with_no_next_is_the_whole_collection_without_a_total(token
     assert len(_walk(fake, path)) == 3
 
 
+@pytest.mark.parametrize("path", ["contacts", "ledger_accounts"])
+def test_a_first_page_with_no_next_and_a_larger_total_is_a_failed_read(token, path):
+    """A first page cut short (200 rows of a counted 450, no `$next`) is not
+    the whole collection: the absence rules must not run on it."""
+    fake = FakeSage()
+    rows = _contacts(200) if path == "contacts" else _ledgers(200)
+    fake.forced = {1: _resp(200, {"$total": 450, "$next": None, "$items": rows})}
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _walk(fake, path)
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 0
+
+
 def _second_pages() -> list:
     more = "/contacts?page=3"
     return [

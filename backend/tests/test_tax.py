@@ -397,8 +397,12 @@ async def test_a_recorded_usd_figure_is_what_the_1099_counts_for_a_cad_payment(r
         assert row["unconverted_payment_count"] == 0
         assert row["over_threshold"] is True
 
-        if filed.status_code == 409:
-            assert filed.json()["detail"]["code"] != "tax_1099_batch_unconverted"
+        # Whatever else the batch answers, it is no longer refused for a
+        # payment without a dollar figure, and it does not fail.
+        assert filed.status_code < 500, filed.text
+        detail = filed.json().get("detail") if filed.status_code >= 400 else None
+        code = detail.get("code") if isinstance(detail, dict) else None
+        assert code != "tax_1099_batch_unconverted", filed.text
 
         rows = await _usd_figure_audit_rows(realdb, "a", payment_id)
         assert [r.action for r in rows] == ["payment.usd_figure_recorded"]
