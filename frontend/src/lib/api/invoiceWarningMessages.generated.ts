@@ -364,6 +364,8 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.compliance_review_required': 'exceptions.description.complianceReviewRequired',
 	// vendor screening returned review_required (see audit row) via {provider}
 	'exception.compliance_review_required_unlisted': 'exceptions.description.complianceReviewRequiredUnlisted',
+	// sanctions screening got no usable answer from '{provider}'
+	'exception.compliance_screening_failed': 'exceptions.description.complianceScreeningFailed',
 	// vendor screening returned an unrecognised result '{result}' via {provider}; treating as review_required
 	'exception.compliance_unrecognised_result': 'exceptions.description.complianceUnrecognisedResult',
 	// vendor screening returned an adverse-media (negative news) hit via {provider}; AP review required
@@ -582,6 +584,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.compliance_provider_unavailable': { provider: 'text' },
 	'exception.compliance_review_required': { matchedList: 'text', provider: 'text' },
 	'exception.compliance_review_required_unlisted': { provider: 'text' },
+	'exception.compliance_screening_failed': { provider: 'text' },
 	'exception.compliance_unrecognised_result': { result: 'text', provider: 'text' },
 	'exception.compliance_adverse_media': { provider: 'text' },
 	'exception.compliance_adverse_media_unnamed_provider': {},

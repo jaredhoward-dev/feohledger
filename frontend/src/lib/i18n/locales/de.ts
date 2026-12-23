@@ -879,6 +879,7 @@ export const messages = {
 	'exceptions.description.complianceProviderUnavailable': "Sanktionsprüfung konnte nicht ausgeführt werden: kein Adapter für den konfigurierten Anbieter „{provider}“",
 	'exceptions.description.complianceReviewRequired': "Lieferantenprüfung über {provider} erfordert eine Überprüfung ({matchedList})",
 	'exceptions.description.complianceReviewRequiredUnlisted': "Lieferantenprüfung über {provider} erfordert eine Überprüfung (siehe Prüfprotokoll)",
+	'exceptions.description.complianceScreeningFailed': "Die Sanktionsprüfung hat von {provider} keine verwertbare Antwort erhalten",
 	'exceptions.description.complianceUnrecognisedResult': "Lieferantenprüfung über {provider} lieferte ein unbekanntes Ergebnis „{result}“; wird als prüfungsbedürftig behandelt",
 	'exceptions.description.complianceAdverseMedia': "Lieferantenprüfung über {provider} ergab negative Medienberichte; Prüfung durch die Kreditorenbuchhaltung erforderlich",
 	'exceptions.description.complianceAdverseMediaUnnamedProvider': "Lieferantenprüfung ergab negative Medienberichte; Prüfung durch die Kreditorenbuchhaltung erforderlich",

@@ -392,6 +392,7 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
     'provider': 'text',
   },
   'exception.compliance_review_required_unlisted': {'provider': 'text'},
+  'exception.compliance_screening_failed': {'provider': 'text'},
   'exception.compliance_unrecognised_result': {
     'result': 'text',
     'provider': 'text',
@@ -1523,6 +1524,11 @@ String? _localizeWarningCode(
       final provider = _text(p['provider'], currency);
       if (provider == null) return null;
       return l.exceptionDescriptionComplianceReviewRequiredUnlisted(provider);
+    // sanctions screening got no usable answer from '{provider}'
+    case 'exception.compliance_screening_failed':
+      final provider = _text(p['provider'], currency);
+      if (provider == null) return null;
+      return l.exceptionDescriptionComplianceScreeningFailed(provider);
     // vendor screening returned an unrecognised result '{result}' via {provider}; treating as review_required
     case 'exception.compliance_unrecognised_result':
       final provider = _text(p['provider'], currency);

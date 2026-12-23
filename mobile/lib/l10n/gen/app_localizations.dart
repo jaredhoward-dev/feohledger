@@ -6139,6 +6139,12 @@ abstract class AppLocalizations {
   /// **'Vendor screening via {provider} requires review (see the screening record)'**
   String exceptionDescriptionComplianceReviewRequiredUnlisted(String provider);
 
+  /// No description provided for @exceptionDescriptionComplianceScreeningFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Sanctions screening got no usable answer from {provider}'**
+  String exceptionDescriptionComplianceScreeningFailed(String provider);
+
   /// No description provided for @exceptionDescriptionComplianceUnrecognisedResult.
   ///
   /// In en, this message translates to:

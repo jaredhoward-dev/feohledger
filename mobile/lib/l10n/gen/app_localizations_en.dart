@@ -4235,6 +4235,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return 'Sanctions screening got no usable answer from $provider';
+  }
+
+  @override
   String exceptionDescriptionComplianceUnrecognisedResult(
     String provider,
     String result,

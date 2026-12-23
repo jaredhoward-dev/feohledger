@@ -967,6 +967,7 @@
   "exceptionDescriptionComplianceProviderUnavailable": "Le contrôle des sanctions n’a pas pu s’exécuter : aucun adaptateur pour le fournisseur configuré « {provider} »",
   "exceptionDescriptionComplianceReviewRequired": "Le contrôle du fournisseur via {provider} nécessite un examen ({matchedList})",
   "exceptionDescriptionComplianceReviewRequiredUnlisted": "Le contrôle du fournisseur via {provider} nécessite un examen (voir l’enregistrement du contrôle)",
+  "exceptionDescriptionComplianceScreeningFailed": "Le contrôle des sanctions n’a reçu aucune réponse exploitable de {provider}",
   "exceptionDescriptionComplianceUnrecognisedResult": "Le contrôle du fournisseur via {provider} a renvoyé un résultat inconnu « {result} » ; traité comme nécessitant un examen",
   "exceptionDescriptionComplianceAdverseMedia": "Le contrôle du fournisseur via {provider} a relevé des informations défavorables dans les médias ; examen par la comptabilité fournisseurs requis",
   "exceptionDescriptionComplianceAdverseMediaUnnamedProvider": "Le contrôle du fournisseur a relevé des informations défavorables dans les médias ; examen par la comptabilité fournisseurs requis",

@@ -4063,6 +4063,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return '制裁スクリーニングで $provider から有効な回答を得られませんでした';
+  }
+
+  @override
   String exceptionDescriptionComplianceUnrecognisedResult(
     String provider,
     String result,

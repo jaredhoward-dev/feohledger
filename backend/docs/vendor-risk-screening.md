@@ -431,7 +431,14 @@ The ComplyAdvantage, Dow Jones and Refinitiv adapters clear a vendor only on an
 explicit empty list of hits (and, for ComplyAdvantage, a `total_hits` of 0).
 A 200 whose list is missing, null or another type raises
 `UnrecognisedScreeningResponse`, which travels like any other provider failure:
-no `clear` is recorded and no payment goes out. None of the three has run
+no `clear` is recorded and no payment goes out.
+
+**A provider that fails holds the payment.** Whatever `screen_vendor` raises (an
+outage, a refused key, an unreadable reply), `check_payment_compliance` returns
+`hold` with the finding `exception.compliance_screening_failed`: a run opens
+`payment_compliance_hold` and goes on to its next payment, and a card batch
+skips that invoice. The log line carries the exception's type, never its text.
+ None of the three has run
 against a live account, so their response shapes are still unconfirmed.
 
 ## Env vars

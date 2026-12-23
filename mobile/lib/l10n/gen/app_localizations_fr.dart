@@ -4268,6 +4268,11 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return 'Le contrôle des sanctions n’a reçu aucune réponse exploitable de $provider';
+  }
+
+  @override
   String exceptionDescriptionComplianceUnrecognisedResult(
     String provider,
     String result,

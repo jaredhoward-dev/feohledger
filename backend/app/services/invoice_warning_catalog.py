@@ -1363,6 +1363,12 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         {"provider": "text"},
     ),
     WarningSpec(
+        EXCEPTION_PREFIX + "compliance_screening_failed",
+        COMPLIANCE_HOLD_TYPE,
+        "sanctions screening got no usable answer from '{provider}'",
+        {"provider": "text"},
+    ),
+    WarningSpec(
         EXCEPTION_PREFIX + "compliance_unrecognised_result",
         COMPLIANCE_HOLD_TYPE,
         "vendor screening returned an unrecognised result '{result}' via {provider}; "

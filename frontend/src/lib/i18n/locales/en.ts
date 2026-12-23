@@ -964,6 +964,7 @@ export const en = {
 	'exceptions.description.complianceProviderUnavailable': "Sanctions screening could not run: no adapter for the configured provider “{provider}”",
 	'exceptions.description.complianceReviewRequired': "Vendor screening via {provider} requires review ({matchedList})",
 	'exceptions.description.complianceReviewRequiredUnlisted': "Vendor screening via {provider} requires review (see the screening record)",
+	'exceptions.description.complianceScreeningFailed': "Sanctions screening got no usable answer from {provider}",
 	'exceptions.description.complianceUnrecognisedResult': "Vendor screening via {provider} returned an unrecognised result “{result}”; treated as requiring review",
 	'exceptions.description.complianceAdverseMedia': "Vendor screening via {provider} found adverse media (negative news); AP review required",
 	'exceptions.description.complianceAdverseMediaUnnamedProvider': "Vendor screening found adverse media (negative news); AP review required",

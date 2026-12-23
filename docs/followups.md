@@ -363,17 +363,6 @@ nobody re-reads outlives the thing it describes.
 
 ### Surfaced by the provider keys panel and the after-filing marks (2026-12-23, PR #902)
 
-- [ ] **(c) A sanctions provider that fails mid-run errors the run instead of
-      holding the payment.** `compliance.check_payment_compliance` turns an
-      unknown provider into a `hold`, but any other failure of
-      `adapter.screen_vendor` (an outage, a refused key, a reply the adapter
-      cannot read) is raised through `execute_payment_run` and the card issue
-      path. No money goes out, but the person gets an error and no
-      `payment_compliance_hold` says which payment waits or why. **Durable
-      fix:** catch a provider failure where the unknown provider is caught and
-      return the same `hold` with its own finding code, logging the exception
-      class only; decide whether an outage holds one payment or stops the run.
-      **Trigger:** before any workspace is switched off the `mock` provider.
 - [ ] **(c) A 1099 batch the partner rejected whole cannot be sent again from
       `/tax`.** `POST /api/tax/1099/file` answers `already_filed` for any stored
       filing under its key, and the default key is `org:year:form`, so a

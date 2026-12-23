@@ -881,6 +881,7 @@ export const messages = {
 	'exceptions.description.complianceProviderUnavailable': "No se pudo ejecutar la verificación de sanciones: no hay adaptador para el proveedor configurado «{provider}»",
 	'exceptions.description.complianceReviewRequired': "La verificación del proveedor mediante {provider} requiere revisión ({matchedList})",
 	'exceptions.description.complianceReviewRequiredUnlisted': "La verificación del proveedor mediante {provider} requiere revisión (consulte el registro de verificación)",
+	'exceptions.description.complianceScreeningFailed': "La verificación de sanciones no recibió una respuesta utilizable de {provider}",
 	'exceptions.description.complianceUnrecognisedResult': "La verificación del proveedor mediante {provider} devolvió un resultado no reconocido «{result}»; se trata como pendiente de revisión",
 	'exceptions.description.complianceAdverseMedia': "La verificación del proveedor mediante {provider} encontró noticias adversas; se requiere revisión de cuentas por pagar",
 	'exceptions.description.complianceAdverseMediaUnnamedProvider': "La verificación del proveedor encontró noticias adversas; se requiere revisión de cuentas por pagar",

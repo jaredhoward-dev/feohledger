@@ -4260,6 +4260,11 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return 'A verificação de sanções não recebeu uma resposta utilizável de $provider';
+  }
+
+  @override
   String exceptionDescriptionComplianceUnrecognisedResult(
     String provider,
     String result,
@@ -10255,6 +10260,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String exceptionDescriptionComplianceReviewRequiredUnlisted(String provider) {
     return 'A verificação do fornecedor via $provider exige revisão (consulte o registro da verificação)';
+  }
+
+  @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return 'A verificação de sanções não recebeu uma resposta utilizável de $provider';
   }
 
   @override

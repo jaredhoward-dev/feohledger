@@ -874,6 +874,7 @@ export const messages = {
 	'exceptions.description.complianceProviderUnavailable': "制裁スクリーニングを実行できませんでした: 設定されたプロバイダー「{provider}」のアダプターがありません",
 	'exceptions.description.complianceReviewRequired': "{provider} による仕入先スクリーニングで確認が必要です（{matchedList}）",
 	'exceptions.description.complianceReviewRequiredUnlisted': "{provider} による仕入先スクリーニングで確認が必要です（スクリーニング記録を参照）",
+	'exceptions.description.complianceScreeningFailed': "制裁スクリーニングで {provider} から有効な回答を得られませんでした",
 	'exceptions.description.complianceUnrecognisedResult': "{provider} による仕入先スクリーニングが不明な結果「{result}」を返しました。確認が必要なものとして扱います",
 	'exceptions.description.complianceAdverseMedia': "{provider} による仕入先スクリーニングで否定的な報道が見つかりました。買掛金担当の確認が必要です",
 	'exceptions.description.complianceAdverseMediaUnnamedProvider': "仕入先スクリーニングで否定的な報道が見つかりました。買掛金担当の確認が必要です",

@@ -967,6 +967,7 @@
   "exceptionDescriptionComplianceProviderUnavailable": "Sanktionsprüfung konnte nicht ausgeführt werden: kein Adapter für den konfigurierten Anbieter „{provider}“",
   "exceptionDescriptionComplianceReviewRequired": "Lieferantenprüfung über {provider} erfordert eine Überprüfung ({matchedList})",
   "exceptionDescriptionComplianceReviewRequiredUnlisted": "Lieferantenprüfung über {provider} erfordert eine Überprüfung (siehe Prüfprotokoll)",
+  "exceptionDescriptionComplianceScreeningFailed": "Die Sanktionsprüfung hat von {provider} keine verwertbare Antwort erhalten",
   "exceptionDescriptionComplianceUnrecognisedResult": "Lieferantenprüfung über {provider} lieferte ein unbekanntes Ergebnis „{result}“; wird als prüfungsbedürftig behandelt",
   "exceptionDescriptionComplianceAdverseMedia": "Lieferantenprüfung über {provider} ergab negative Medienberichte; Prüfung durch die Kreditorenbuchhaltung erforderlich",
   "exceptionDescriptionComplianceAdverseMediaUnnamedProvider": "Lieferantenprüfung ergab negative Medienberichte; Prüfung durch die Kreditorenbuchhaltung erforderlich",
