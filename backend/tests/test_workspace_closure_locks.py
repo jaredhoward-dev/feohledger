@@ -12,9 +12,11 @@ from __future__ import annotations
 import asyncio
 import uuid
 from contextlib import asynccontextmanager, contextmanager
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from app.api import memberships as memberships_api
@@ -487,6 +489,52 @@ async def _lives_in_b(realdb, uid) -> bool:
     return home == b and member_of == [b]
 
 
+@pytest.mark.parametrize(
+    "body", [{"full_name": "Restored"}, {"email": "restored@example.test"}], ids=["name", "email"]
+)
+async def test_a_change_that_waited_for_an_erasure_writes_nothing(
+    realdb, trial, session_redis, body
+):
+    """An erased account keeps its row: personal data must not come back on it."""
+    tombstone = {"full_name": "Erased", "email": f"erased-{uuid.uuid4().hex}@erased.invalid"}
+    async with _member(realdb, home="t") as lee:
+
+        async def _change():
+            async with realdb.client(key="t", role="admin") as c:
+                return await c.patch(f"/api/admin/users/{lee['user_id']}", json=body)
+
+        async with realdb.control_sessionmaker()() as erasure:
+            await erasure.execute(
+                update(User)
+                .where(User.id == lee["user_id"])
+                .values(**tombstone, erased_at=datetime.now(UTC), is_active=False)
+            )
+            change = asyncio.create_task(_change())
+            await _someone_waits_for_a_lock(realdb)
+            await erasure.commit()
+        assert (await change).status_code == 404
+        async with realdb.control_sessionmaker()() as s:
+            user = await s.get(User, lee["user_id"])
+            assert {"full_name": user.full_name, "email": user.email} == tombstone
+
+
+async def test_people_who_keep_joining_a_removal_get_the_operator_a_plain_answer(
+    realdb, trial, monkeypatch
+):
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            tenant_deletion,
+            "hold_for_deletion",
+            AsyncMock(side_effect=workspace_locks.AccountsChanged),
+        )
+        with pytest.raises(tenant_deletion.TenantDeletionError, match="run the deletion again"):
+            await tenant_deletion.delete_tenant(trial["slug"])
+    assert await _org_exists(realdb, trial["result"].organization_id)
+    # And running it again does finish it.
+    await tenant_deletion.delete_tenant(trial["slug"])
+    assert not await _org_exists(realdb, trial["result"].organization_id)
+
+
 async def test_a_join_during_the_sweep_keeps_the_account(realdb, trial):
     """The database is gone by then, so refusing is no answer: the account
     moves to where it now belongs, and the confirmation says it was kept."""
@@ -530,8 +578,10 @@ async def test_a_removal_that_fails_after_a_join_is_finished_by_a_re_run(realdb,
 async def test_an_account_shared_before_the_removal_starts_refuses_it(realdb, trial):
     """Before anything is destroyed the operator is still told."""
     async with _member(realdb, home="t", also="b"):
-        with pytest.raises(SharedAccountError):
+        # Both: the operator's tool prints one, the app-wide handler maps the other.
+        with pytest.raises(SharedAccountError) as refused:
             await tenant_deletion.delete_tenant(trial["slug"])
+        assert isinstance(refused.value, tenant_deletion.TenantDeletionError)
         trial["swept"].assert_not_awaited()
         assert await _database_exists(trial["result"].db_name)
 

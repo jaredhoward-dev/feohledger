@@ -38,8 +38,8 @@ seconds between the two steps, on a tenant whose termination is already
 under way, and ends with the API answering the slug as an unknown tenant.
 
 **An account another workspace uses is never deleted** (decisions §877). A
-workspace that has one when the deletion starts is refused, so the operator sees
-who first. Someone can still join another workspace while the database is dropped
+workspace that has one when the deletion starts is refused, so the operator
+decides first. Someone can still join another workspace while the database is dropped
 and the documents are swept, which can take minutes, and refusing then would
 leave a workspace nobody can use or remove. So the control-plane step locks the
 accounts, moves those out the way leaving does, and deletes the rest in the same
@@ -102,13 +102,17 @@ from app.services.tenant_provisioning import (
     _assert_safe_db_name,
     _drop_postgres_database,
 )
-from app.services.workspace_locks import hold_for_deletion
+from app.services.workspace_locks import AccountsChanged, hold_for_deletion
 
 logger = logging.getLogger(__name__)
 
 
 class TenantDeletionError(RuntimeError):
     """A deletion that must not proceed — unknown slug, or a parent org."""
+
+
+class SharedAccountsHomedHere(TenantDeletionError, SharedAccountError):
+    """Accounts homed in the workspace belong to other workspaces too."""
 
 
 class TenantNotFound(TenantDeletionError):
@@ -439,7 +443,7 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
     # (`rehome_shared_accounts`, §877). Removing
     # such a person from this workspace first re-homes their account to one
     # they still belong to (`memberships.remove_membership`, §703); deleting
-    # the workspace does not do it silently, so the operator sees who first.
+    # the workspace does not do it silently, so the operator is told first.
     database_exists = bool(
         (
             await session.execute(
@@ -466,7 +470,7 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
 
 
 async def _refuse_shared_accounts(session, org_id: uuid.UUID, slug: str) -> None:
-    """Raise :class:`SharedAccountError` when an account homed in the workspace
+    """Raise :class:`SharedAccountsHomedHere` when an account homed in the workspace
     also belongs to another one."""
     shared = (
         await session.execute(
@@ -479,7 +483,10 @@ async def _refuse_shared_accounts(session, org_id: uuid.UUID, slug: str) -> None
         )
     ).scalar_one()
     if shared:
-        raise SharedAccountError(f"{shared} account(s) homed in {slug} belong to other workspaces")
+        raise SharedAccountsHomedHere(
+            f"{shared} account(s) homed in {slug} belong to other workspaces. "
+            "Remove those people from it first; their accounts move to where they still belong."
+        )
 
 
 def _count_sql_for(table: str):
@@ -591,7 +598,13 @@ async def delete_tenant(
             async with session.begin():
                 # Whoever joined another workspace since the plan was read
                 # keeps their account (decisions §877).
-                homes = await hold_for_deletion(session, plan.organization_id)
+                try:
+                    homes = await hold_for_deletion(session, plan.organization_id)
+                except AccountsChanged:
+                    raise TenantDeletionError(
+                        f"people kept joining {slug!r} while its accounts were being locked. "
+                        "Its database and documents are gone; run the deletion again to finish."
+                    ) from None
                 await rehome_shared_accounts(session, plan.organization_id, homes)
                 accounts_kept = len(homes)
                 deleted = await _delete_control_rows(session, plan)
