@@ -48607,7 +48607,7 @@ Docs: `backend/docs/erp-integration.md` (§ SYSPRO direct adapter, § Sage Busin
 
 **Not verified:** nothing has run against a real Sage SA company, FE NXT environment or SYSPRO host, and fake-erp's e2e was not run. Sage's pages do not name the comparison operators or define `TotalResults`, so `ID gt` and "the count of rows the filter matched" are assumed; were either wrong, the walk fails `fetch_failed` (or the request 400s) and no link is lost. SKY's paging pages (developer.blackbaud.com) refused automated reads on 2026-12-22, so its `limit` / `offset` / `count` contract is as the adapter already relied on, not re-read; SKY's row order between requests is undocumented, which is why the count proof is there. SYSPRO's COMFND documentation was not re-read; the `GT` walk is the one the PO listing already depends on.
 
-## 900. A completed payment's US-dollar figure is recorded by a person, on its own columns, and only the 1099 reads it (closes the §655 follow-up (c))
+## 901. A completed payment's US-dollar figure is recorded by a person, on its own columns, and only the 1099 reads it (closes the §655 follow-up (c))
 
 **Problem.** Since §655 a 1099 counts only a payment with a dollar figure on record, and both filing doors refuse while a 1099-eligible vendor holds one without. The resolver (`currency_conversion.payment_reporting_amount_sql`) had two rungs: `source_amount` when `source_currency` is USD, and the payment's own `amount` when its invoice is in USD. `source_amount` is written only at international prepare, so a CAD-home tenant that paid a US contractor in CAD had a completed payment no rung could state, no way to give it a figure, and a year's e-file refused. Converting on the read is what §35 forbids: a filed total would move with the rate.
 
@@ -48640,7 +48640,7 @@ Docs: `backend/docs/erp-integration.md` (§ SYSPRO direct adapter, § Sage Busin
 
 **Still owed.** The web screen; a flag on a vendor who crosses the threshold in a year already filed; a plausibility check or second person on the figure (all three in `docs/followups.md`); corrected returns (1099 corrections) are not built, which is why a post-filing correction is refused rather than routed.
 
-## 901. Sage Accounting pages its chart and vendor syncs by `page`, each page proven against Sage's `$total` (narrows the §615 follow-up (c))
+## 902. Sage Accounting pages its chart and vendor syncs by `page`, each page proven against Sage's `$total` (narrows the §615 follow-up (c))
 
 **Problem.** Sage Accounting (the global v3.1 adapter) still served its whole bounded listing as one page, so a supplier list or chart past `SYNC_LISTING_MAX_ROWS` (10,000) raised `ErpListingIncomplete` `truncated` and the sync answered 502 every time (§896 named it as the one listing adapter left). Removing the bound alone would not do: v3.1 pages by `page` / `items_per_page`, and a row deleted between two requests moves every later row up one, so the live row that slides onto a page already read is never read, which the syncs read as a dead link (§284, §287).
 
@@ -48670,7 +48670,7 @@ Docs: `backend/docs/erp-integration.md` (§ Sage Business Cloud Accounting, the 
 
 **Not verified:** nothing has run against a real Sage business, and fake-erp's e2e was not run. `$total` is not in the Swagger, which describes a list response as a bare array of the resource; the adapter has read the `$items` / `$next` envelope since it was built, and the contact fields were verified against a live UK business (§481), but `$total` as "the rows matching the request's filters" is our reading of Sage's pagination guide, which developer.sage.com does not serve to automated reads, so it was not re-read on 2026-12-23. Were `$total` absent or a different count, a list over 200 rows fails `fetch_failed` (the coded 502) and no link is lost; a list that fits one page is unaffected. That 200 is the largest `items_per_page` Sage honours is the adapter's existing reading; a lower cap would show as a short page before the total and fail the same way. Sage's row order between requests is undocumented, which is why the count proof is there.
 
-## 902. The `page` maximum on `/api/v1/invoices` is announced after all, dated by its release
+## 903. The `page` maximum on `/api/v1/invoices` is announced after all, dated by its release
 
 **Context.** §664 gave `page` on `GET /api/v1/invoices` a maximum of
 1,000,000 (`pagination.MAX_PAGE`) and held that it needed no changelog entry
@@ -48701,7 +48701,7 @@ the bound on v1 only: it restores the `500`. Rewording the 2026-12-03 cursor
 entry, which says `page`'s answers "have not changed": that was true of the
 release it describes, and a dated note is not edited afterwards.
 
-## 903. The sign-in enrolment notice says "A workspace you belong to requires", on every workspace's page (narrows the §768 follow-up)
+## 904. The sign-in enrolment notice says "A workspace you belong to requires", on every workspace's page (narrows the §768 follow-up)
 
 **Context.** Since §768 a second factor is required of an account wherever
 any workspace it belongs to requires one, and the sign-in challenge answers

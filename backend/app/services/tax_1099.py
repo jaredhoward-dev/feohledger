@@ -747,7 +747,7 @@ async def build_1099_report(
     payment's outflow into USD — the rate-locked ``source_amount`` when the
     payment carries a USD leg, otherwise ``amount`` when the invoice is already
     in USD, otherwise the dollar figure a person recorded for it
-    (``services/payment_usd_figure``, decisions §900) — and a payment
+    (``services/payment_usd_figure``, decisions §901) — and a payment
     no rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
     counted on ``unconverted_payment_count`` instead. Nothing is converted at
     read time; a rate fetched on a read would make a filed historical total
@@ -774,7 +774,7 @@ async def build_1099_report(
         payment_source_currency=Payment.source_currency,
         invoice_currency=Invoice.currency,
         # The dollar figure a person recorded for a payment with none
-        # (decisions §900): the resolver's last rung, and this is its one reader.
+        # (decisions §901): the resolver's last rung, and this is its one reader.
         payment_usd_reported_amount=Payment.usd_reported_amount,
     )
     countable = reported.is_expressible
@@ -788,7 +788,7 @@ async def build_1099_report(
     # its `method` says, which for a split one is NULL: reportable, whole.
     rails = rail_breakdown_sums_sql(Payment.rail_breakdown)
     #
-    # A split payment counted at a RECORDED dollar figure (decisions §900) has
+    # A split payment counted at a RECORDED dollar figure (decisions §901) has
     # parts in the invoice's currency and a total in dollars, so its card part
     # is the same proportion of the dollar figure, rounded to the cent once;
     # the reportable part is the remainder, so the two still sum to the figure.

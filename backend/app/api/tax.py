@@ -601,7 +601,7 @@ async def file_1099_batch(
     # One filing per (workspace, tax year) at a time, and no recorded dollar
     # figure may change under it: taken BEFORE the report is built and held
     # until this transaction ends, so what is filed is what the report read
-    # (`payment_usd_figure.tax_year_lock_sql`, decisions §900). That spans the
+    # (`payment_usd_figure.tax_year_lock_sql`, decisions §901). That spans the
     # partner call below, as this transaction already did; a second filing for
     # the same year (the other form) waits here for the first.
     await db.execute(tax_year_lock_sql(org_id, body.year))

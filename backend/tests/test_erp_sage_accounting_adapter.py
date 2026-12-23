@@ -1231,7 +1231,7 @@ def test_one_bill_in_two_windows_is_counted_once(token):
     assert found is not None and found.document_id == "pi-old"
 
 
-# -- streamed chart and vendor listings (decisions §901) ----------------------
+# -- streamed chart and vendor listings (decisions §902) ----------------------
 
 
 class FakeSage:

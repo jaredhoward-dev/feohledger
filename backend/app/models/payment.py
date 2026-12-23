@@ -159,7 +159,7 @@ class Payment(Base, EntityMixin, TimestampMixin):
         ),
         # A recorded US-dollar figure is whole or absent: a positive amount
         # with its rate source, the date its rate is of and when it was
-        # recorded, or none of the four (decisions §900, migration 0192).
+        # recorded, or none of the four (decisions §901, migration 0192).
         CheckConstraint(
             "(usd_reported_amount IS NULL AND usd_reported_rate_source IS NULL "
             "AND usd_reported_as_of IS NULL AND usd_reported_at IS NULL) "
@@ -310,7 +310,7 @@ class Payment(Base, EntityMixin, TimestampMixin):
     fx_locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # The US-dollar figure a person RECORDED for a completed payment that moved
-    # no dollars and carries no dollar leg (decisions §900): what the 1099 counts
+    # no dollars and carries no dollar leg (decisions §901): what the 1099 counts
     # for it, read as the last rung of
     # `currency_conversion.payment_reporting_amount_sql`. Not the rate-locked
     # leg above, which is what the bank debited at international prepare; this

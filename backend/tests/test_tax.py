@@ -316,7 +316,7 @@ async def test_a_1099_with_an_unconverted_payment_is_not_filed_or_rendered(reald
 
 
 # ---------------------------------------------------------------------------
-# PUT /api/payments/{id}/usd-reported-amount  (decisions §900)
+# PUT /api/payments/{id}/usd-reported-amount  (decisions §901)
 # ---------------------------------------------------------------------------
 
 

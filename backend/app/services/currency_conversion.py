@@ -517,7 +517,7 @@ class PaymentReportingAmountSql:
     #: rate, and none is fetched on a read.
     is_payment_amount: ColumnElement[bool]
     #: The figure is the US-dollar figure a person recorded for the payment
-    #: (rung 3, decisions §900): stated in dollars while the payment's own
+    #: (rung 3, decisions §901): stated in dollars while the payment's own
     #: amount, and any rail parts, are in the invoice's currency. Always false
     #: when the caller passed no recorded figure or reports in another currency.
     is_recorded_usd: ColumnElement[bool]
@@ -556,7 +556,7 @@ def card_currency_sql(reporting_currency: str) -> ColumnElement[str]:
 
 
 #: The one currency a recorded reporting figure is ever stated in: the
-#: ``payments.usd_reported_*`` columns hold US dollars by name (decisions §900).
+#: ``payments.usd_reported_*`` columns hold US dollars by name (decisions §901).
 RECORDED_FIGURE_CURRENCY = "USD"
 
 
@@ -592,7 +592,7 @@ def payment_reporting_amount_sql(
 
     3. ``payment_usd_reported_amount`` when the caller passes it AND the
        reporting currency is USD: the dollar figure a person recorded for a
-       completed payment neither rung above can state (decisions §900), with
+       completed payment neither rung above can state (decisions §901), with
        its rate source and date on the row and its author on the audit trail.
        It is last, so a payment the first two rungs resolve reads exactly as
        before whatever is recorded on it (the writer refuses to record one

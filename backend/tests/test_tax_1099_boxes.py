@@ -609,7 +609,7 @@ async def _row_for(realdb, vid) -> dict:
 
 async def test_a_split_payment_at_a_recorded_dollar_figure_is_prorated(realdb):
     """CAD 1,000.00 paid as card 333.33 + check 666.67, recorded at $731.00
-    (decisions §900): the card part is the same proportion of the dollar
+    (decisions §901): the card part is the same proportion of the dollar
     figure, rounded to the cent once (731.00 x 333.33 / 1000.00 = 243.66423),
     and the reportable part is the remainder, so they sum to the figure."""
     mk = realdb.sessionmaker("a")

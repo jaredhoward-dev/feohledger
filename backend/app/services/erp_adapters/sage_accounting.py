@@ -223,7 +223,7 @@ _LEDGER_TYPE_MAP = {
 
 _PAGE_SIZE = 200  # Sage's maximum items_per_page
 _PAGE_CAP = 10
-#: Streamed-listing cursors (decisions §901): ``<next page>:<$total last
+#: Streamed-listing cursors (decisions §902): ``<next page>:<$total last
 #: reported>``, the chart's prefixed with the ``show_included_in_chart`` value
 #: being walked. Canonical digits only, so one position has one spelling.
 _PAGE_CURSOR = re.compile(r"([1-9][0-9]*):(0|[1-9][0-9]*)")
@@ -847,7 +847,7 @@ class SageAccountingAdapter(OAuthErpAdapter):
         self, path: str, params: dict, cursor: str | None
     ) -> tuple[list[dict], str | None]:
         """One page (:data:`_PAGE_SIZE` rows) of a streamed chart or vendor
-        listing (decisions §901), and the cursor for the next (None at the end).
+        listing (decisions §902), and the cursor for the next (None at the end).
 
         v3.1 pages by ``page`` / ``items_per_page`` only: ``GET /contacts`` and
         ``GET /ledger_accounts`` take no sort and no filter on the id (Sage's
@@ -936,7 +936,7 @@ class SageAccountingAdapter(OAuthErpAdapter):
 
     async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
         """One page of 200 suppliers for the streamed sync (:meth:`_proven_page`,
-        decisions §901); ``SYNC_STREAM_MAX_PAGES`` bounds the walk at 200,000."""
+        decisions §902); ``SYNC_STREAM_MAX_PAGES`` bounds the walk at 200,000."""
         rows, next_cursor = await self._proven_page(
             "contacts", {"contact_type_id": "VENDOR", "attributes": _VENDOR_ATTRIBUTES}, cursor
         )
@@ -962,7 +962,7 @@ class SageAccountingAdapter(OAuthErpAdapter):
         return _ledger_payloads(rows)
 
     async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
-        """One page of 200 ledger accounts for the streamed sync (decisions §901).
+        """One page of 200 ledger accounts for the streamed sync (decisions §902).
 
         The chart is two collections (:meth:`list_gl_accounts`): every in-chart
         page, each proven by :meth:`_proven_page`, then every out-of-chart
