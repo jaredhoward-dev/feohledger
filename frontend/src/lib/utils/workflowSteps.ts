@@ -1,4 +1,5 @@
 import type { ConditionStepConfig, WorkflowStep } from '#lib/types/workflow.ts';
+import { isMoneyInput } from '#lib/utils/moneyInput.ts';
 
 /**
  * Renumber a workflow's steps 1..n in their new order, keeping every
@@ -84,4 +85,69 @@ export function stepToMend(steps: WorkflowStep[], activeIds: ReadonlySet<string>
 	const names = steps.findIndex((s) => approversNamed(s).some((id) => !activeIds.has(id)));
 	if (names !== -1) return names;
 	return Math.max(0, steps.findIndex((s) => s.type === 'approval'));
+}
+
+/** An account id as the server takes one: lower case, with hyphens. */
+const ACCOUNT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+const isAccountId = (v: unknown): boolean => typeof v === 'string' && ACCOUNT_ID.test(v);
+const isCount = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 1;
+const isBound = (v: unknown): boolean =>
+	v === null || ((typeof v === 'string' || typeof v === 'number') && isMoneyInput(String(v)));
+
+/** Whether the server would take each value of a chain level. A key that is
+ *  not there is the server's default, so it is fine. */
+function levelIsSound(level: unknown): boolean {
+	if (level === null || typeof level !== 'object' || Array.isArray(level)) return false;
+	const l = level as Record<string, unknown>;
+	const ids = (v: unknown) => Array.isArray(v) && v.every(isAccountId);
+	const checks: Record<string, (v: unknown) => boolean> = {
+		min_amount: isBound,
+		max_amount: isBound,
+		approver_ids: ids,
+		escalation_to_user_ids: ids,
+		required_approvals: isCount,
+		escalation_hours: (v) => v === null || isCount(v),
+		parallel_mode: (v) => v === 'any' || v === 'all',
+		routing_rules: Array.isArray,
+	};
+	return Object.entries(checks).every(([key, ok]) => l[key] === undefined || ok(l[key]));
+}
+
+/**
+ * `steps` with each unusable value the editor has no control for put back to
+ * its default (decisions §883).
+ *
+ * The server refuses a save holding one, and nothing on the screen could mend
+ * it: the count of a level where everyone must approve, the approver list or
+ * the chain of an assignment that is not the one selected. None of them is
+ * read in that mode, so resetting it changes nobody's approval. A usable value
+ * is kept, so switching back still finds it, and a bad value the editor DOES
+ * show is left for the reader to correct.
+ */
+export function withHiddenValuesReset(steps: WorkflowStep[]): WorkflowStep[] {
+	return steps.map((s) => {
+		if (s.type !== 'approval') return s;
+		const cfg = { ...(s.config as unknown as Record<string, unknown>) };
+		if (cfg.approver_strategy !== 'specific' && cfg.approver_ids !== undefined) {
+			cfg.approver_ids = Array.isArray(cfg.approver_ids) ? cfg.approver_ids.filter(isAccountId) : [];
+		}
+		if (cfg.approver_strategy !== 'chain') {
+			if (
+				cfg.approval_chain !== undefined &&
+				!(Array.isArray(cfg.approval_chain) && cfg.approval_chain.every(levelIsSound))
+			) {
+				cfg.approval_chain = [];
+			}
+		} else if (Array.isArray(cfg.approval_chain)) {
+			cfg.approval_chain = cfg.approval_chain.map((level) =>
+				level?.parallel_mode === 'all' &&
+				level.required_approvals !== undefined &&
+				!isCount(level.required_approvals)
+					? { ...level, required_approvals: 1 }
+					: level
+			);
+		}
+		return { ...s, config: cfg as unknown as WorkflowStep['config'] };
+	});
 }

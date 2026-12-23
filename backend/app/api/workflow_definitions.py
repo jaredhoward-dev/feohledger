@@ -38,8 +38,14 @@ from app.schemas.workflow import (
 from app.services.audit_dispatch import dispatch_audit
 from app.services.segregation_holds import KIND_WORKFLOW_APPROVER
 from app.services.workflow_approvers import naming_approvers
-from app.services.workflow_builder import refuse_stored_approval_problems
+from app.services.workflow_builder import refuse_stored_step_problems
 from app.services.workflow_engine import DEFAULT_STEPS_CONFIG
+from app.services.workflow_step_types import (
+    resolve_step_type,
+    step_config,
+    step_enabled,
+    with_canonical_types,
+)
 from app.services.workflow_versions import snapshot_version
 from app.tenant import (
     apply_entity_scope,
@@ -185,17 +191,15 @@ async def get_active_steps(
     from app.services.workflow_engine import get_or_create_workflow_definition
 
     defn = await get_or_create_workflow_definition(db, org_id, entity_id)
-    steps = defn.steps_config.get("steps", [])
-    result: dict = {}
-    for step in steps:
-        step_type = step["type"]
-        result[step_type] = step.get("enabled", True)
-        if step_type == "approval" and step.get("enabled", True):
-            cfg = step.get("config", {})
-            result["approval_config"] = {
-                "approver_strategy": cfg.get("approver_strategy", "manual"),
-                "approver_ids": cfg.get("approver_ids", []),
-            }
+    # The engine's own reading of each kind of step, not the raw rows.
+    kinds = [resolve_step_type(step.get("type")) for step in defn.steps_config.get("steps", [])]
+    result: dict = {kind: step_enabled(defn.steps_config, kind) for kind in kinds}
+    if result.get("approval"):
+        cfg = step_config(defn.steps_config, "approval")
+        result["approval_config"] = {
+            "approver_strategy": cfg.get("approver_strategy", "manual"),
+            "approver_ids": cfg.get("approver_ids", []),
+        }
     return result
 
 
@@ -443,22 +447,22 @@ async def import_workflow(
     import often comes from another workspace, for its approvers to be chosen
     in this one.
     """
-    from app.services.workflow_builder import approval_refusal, validate_builder_steps
+    from app.services.workflow_builder import step_refusal, validate_builder_steps
 
     export = body.definition
     steps = (export.steps_config or {}).get("steps")
     if not isinstance(steps, list) or not steps:
         raise HTTPException(status_code=422, detail="Definition has no steps")
 
-    errors = validate_builder_steps(steps)
+    errors = validate_builder_steps(steps, complete=True)
     if errors:
-        refusal = approval_refusal(steps) or {"message": "Invalid workflow"}
+        refusal = step_refusal(steps, complete=True) or {"message": "Invalid workflow"}
         raise HTTPException(status_code=422, detail={**refusal, "errors": errors})
 
     defn = WorkflowDefinition(
         name=body.name or export.name,
         description=export.description,
-        steps_config={"steps": steps},
+        steps_config=with_canonical_types({"steps": steps}),
         is_active=False,
         is_default=False,
         organization_id=org_id,
@@ -544,7 +548,7 @@ async def update_workflow(
     async with naming_approvers(org_id, new_steps_config, *stored) as approvers:
         defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
         if body.is_active and not defn.is_active:
-            refuse_stored_approval_problems(new_steps_config or defn.steps_config)
+            refuse_stored_step_problems(new_steps_config or defn.steps_config)
             approvers.refuse_in_force(new_steps_config or defn.steps_config)
             for name, *arms in await _running_arms(db, workflow_id):
                 approvers.refuse_in_force(arms, experiment=name)
@@ -782,7 +786,7 @@ async def restore_version(
     if not version:
         raise HTTPException(status_code=404, detail="Version not found")
 
-    refuse_stored_approval_problems(version.steps_config)
+    refuse_stored_step_problems(version.steps_config)
     async with naming_approvers(org_id, version.steps_config) as approvers:
         defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
         approvers.refuse_added(version.steps_config, before=defn.steps_config)
@@ -794,7 +798,7 @@ async def restore_version(
             actor_id=user.id,
             note=f"Auto-saved before restoring version {version.version_number}",
         )
-        defn.steps_config = version.steps_config
+        defn.steps_config = with_canonical_types(version.steps_config)
 
         await dispatch_audit(
             db,

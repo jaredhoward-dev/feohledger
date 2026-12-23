@@ -10,6 +10,7 @@ from pydantic import (
     BaseModel,
     Field,
     StrictBool,
+    StrictInt,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -17,12 +18,13 @@ from pydantic import (
 
 from app.api.pagination import PageMeta
 from app.schemas.audit import tenant_visible_details
+from app.services.workflow_step_types import with_canonical_types
 
 # ---------- workflow definition schemas ----------
 
 
 class ExtractionStepConfig(BaseModel):
-    auto_approve_enabled: bool = False
+    auto_approve_enabled: StrictBool = False
     auto_approve_threshold: float = Field(default=0.95, ge=0.0, le=1.0)
 
 
@@ -131,9 +133,9 @@ class ErpExportStepConfig(BaseModel):
     # Off unless set: every save runs a step through this model and stores the
     # dump, so a True default would arm the push for anyone who saved a
     # workflow the builder showed with the switch off (decisions §304).
-    auto_send_on_approval: bool = False
-    include_line_items: bool = True  # include line item details in the payload
-    include_attachments: bool = False  # include PDF file URL in the payload
+    auto_send_on_approval: StrictBool = False
+    include_line_items: StrictBool = True  # include line item details in the payload
+    include_attachments: StrictBool = False  # include PDF file URL in the payload
 
 
 # ---------- no-code builder step config shapes ----------
@@ -205,7 +207,7 @@ class DelayStepConfig(BaseModel):
 # `dict` fallback instead — the Union's own typing was never actually enforced
 # on that write path. `"done"` has no config shape of its own and is
 # deliberately absent (falls through to the Union's own resolution → `dict`).
-_STEP_CONFIG_MODELS: dict[str, type[BaseModel]] = {
+STEP_CONFIG_MODELS: dict[str, type[BaseModel]] = {
     "extraction": ExtractionStepConfig,
     "approval": ApprovalStepConfig,
     "erp_export": ErpExportStepConfig,
@@ -218,7 +220,7 @@ _STEP_CONFIG_MODELS: dict[str, type[BaseModel]] = {
 
 
 class WorkflowStepConfig(BaseModel):
-    number: int
+    number: StrictInt
     # extraction | approval | erp_export | done (canonical) +
     # condition | parallel | webhook | email | delay (builder)
     type: Literal[
@@ -233,7 +235,7 @@ class WorkflowStepConfig(BaseModel):
         "delay",
     ]
     name: str
-    enabled: bool = True
+    enabled: StrictBool = True
     config: (
         ExtractionStepConfig
         | ApprovalStepConfig
@@ -256,7 +258,7 @@ class WorkflowStepConfig(BaseModel):
         through to the Union's own resolution unchanged."""
         if not isinstance(data, dict):
             return data
-        model_cls = _STEP_CONFIG_MODELS.get(data.get("type"))
+        model_cls = STEP_CONFIG_MODELS.get(data.get("type"))
         raw_config = data.get("config")
         if model_cls is not None and isinstance(raw_config, dict):
             data = {**data, "config": model_cls.model_validate(raw_config)}
@@ -292,7 +294,8 @@ class WorkflowDefinitionResponse(BaseModel):
             id=str(defn.id),
             name=defn.name,
             description=defn.description,
-            steps_config=defn.steps_config,
+            # The editor and the app know a step by its canonical name only.
+            steps_config=with_canonical_types(defn.steps_config),
             is_active=defn.is_active,
             is_default=defn.is_default,
             created_at=defn.created_at.isoformat() if defn.created_at else "",

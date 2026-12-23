@@ -339,13 +339,161 @@ async def test_the_adaptive_threshold_is_not_applied_onto_a_bad_level(realdb):
 
 
 # ---------------------------------------------------------------------------
+# A step under its old name, and a step's own fields
+# ---------------------------------------------------------------------------
+
+_CAPPED = {"approver_strategy": "manual", "approver_ids": [], "max_invoice_amount": "10"}
+
+
+async def _approve(realdb, invoice_id):
+    async with realdb.client(key="a", role="ap_manager") as c:
+        return await c.post(f"/api/invoices/{invoice_id}/approve", json={})
+
+
+async def _not_approved(realdb, invoice_id) -> None:
+    async with realdb.sessionmaker("a")() as s:
+        assert (await s.get(Invoice, invoice_id)).status == InvoiceStatus.ready_for_review
+
+
+@pytest.mark.parametrize("name", ["approval", "review"])
+async def test_the_cap_of_an_imported_step_holds_whatever_its_type_was_called(realdb, name):
+    """Over the cap: refused. Without it the same invoice is approved, so it is
+    the cap that refuses. Stored under the name the engine and editor use."""
+    for cap, status in (("10", 422), ("1000", 200)):
+        async with realdb.client(key="a", role="admin") as c:
+            step = {**_step(**{**_CAPPED, "max_invoice_amount": cap}), "type": name}
+            made = await _import(c, step)
+            assert made.status_code == 201, made.text
+            stored = made.json()["steps_config"]
+            assert stored == {"steps": [{**step, "type": "approval"}]}
+            url = f"/api/workflows/{made.json()['id']}"
+            assert (await c.patch(url, json={"is_active": True})).status_code == 200
+        invoice_id = await _invoice_on(realdb, uuid.UUID(made.json()["id"]), stored)
+        resp = await _approve(realdb, invoice_id)
+        assert resp.status_code == status, resp.text
+
+
+@pytest.mark.parametrize(
+    ("config", "status"),
+    [
+        (_CAPPED, 422),
+        ({"approver_strategy": "manual", "require_cfo_above": "10"}, 403),
+        ({"approver_strategy": "specific", "approver_ids": [SOMEONE]}, 403),
+        ({"approver_strategy": "chain", "approval_chain": [{"approver_ids": [SOMEONE]}]}, 403),
+        ({"approver_strategy": "manual"}, 200),
+    ],
+)
+async def test_every_gate_holds_on_a_stored_step_under_its_old_name(realdb, config, status):
+    """A definition and a frozen snapshot written before the import renamed it."""
+    steps = {"steps": [{**_step(), "type": "review", "config": config}]}
+    invoice_id = await _invoice_on(realdb, await _stored(realdb, steps), steps)
+    resp = await _approve(realdb, invoice_id)
+    assert resp.status_code == status, resp.text
+    if status != 200:
+        await _not_approved(realdb, invoice_id)
+
+
+@pytest.mark.parametrize("order", [("approval", "review"), ("review", "approval")])
+async def test_two_approval_steps_under_different_names_approve_nothing(realdb, order):
+    """Whichever comes first is lax here, so picking either would be a guess.
+    Refused at each door; stored ones refuse the approval."""
+    lax, strict = (
+        {**_step(**{**_CAPPED, "max_invoice_amount": cap}), "number": n, "type": name}
+        for n, (name, cap) in enumerate(zip(order, (None, "10"), strict=True), start=1)
+    )
+    steps = {"steps": [lax, strict]}
+    definition = await _stored(realdb, steps)
+    aliased = order.index("review") + 1
+    async with realdb.client(key="a", role="admin") as c:
+        for resp, status in (
+            (await _import(c, lax, strict), 422),
+            (await c.patch(f"/api/workflows/{definition}", json={"is_active": True}), 409),
+        ):
+            assert resp.status_code == status, resp.text
+            params = {"step": aliased, "level": None, "field": "type"}
+            assert resp.json()["detail"]["params"] == params
+        # Not renamed for the editor, which could not then tell them apart.
+        assert (await c.get(f"/api/workflows/{definition}")).json()["steps_config"] == steps
+    invoice_id = await _invoice_on(realdb, definition, steps)
+    assert (await _approve(realdb, invoice_id)).status_code == 422
+    await _not_approved(realdb, invoice_id)
+
+
+async def test_an_import_refuses_what_create_does_about_the_step_itself(realdb):
+    no_name = _step()
+    del no_name["name"]
+    cases = [
+        ({**_step(), "enabled": None}, "enabled"),
+        ({**_step(), "enabled": "false"}, "enabled"),
+        ({**_step(), "name": None}, "name"),
+        (no_name, "name"),
+        ({**_step(), "config": None}, "config"),
+        ({**_step(), "config": []}, "config"),
+        ({**_step(), "number": "2"}, "number"),
+        (
+            {**_step(), "type": "extraction", "config": {"auto_approve_enabled": "false"}},
+            "auto_approve_enabled",
+        ),
+        (
+            {**_step(), "type": "erp_push", "config": {"auto_send_on_approval": "no"}},
+            "auto_send_on_approval",
+        ),
+    ]
+    async with realdb.client(key="a", role="admin") as c:
+        for step, field in cases:
+            resp = await _import(c, step)
+            assert resp.status_code == 422, (step, resp.text)
+            assert resp.json()["detail"]["params"]["field"] == field
+            if step["type"] != "erp_push":
+                created = await c.post("/api/workflows", json={"name": "w", "steps": [step]})
+                assert created.status_code == 422, (step, created.text)
+
+
+async def test_a_workflow_stored_under_old_names_reads_and_restores_under_the_new(realdb):
+    old = {
+        "steps": [
+            {"number": 1, "type": "upload", "name": "Read", "enabled": False, "config": {}},
+            {**_step(), "type": "review"},
+            {"number": 3, "type": "erp_push", "name": "Send", "enabled": True, "config": {}},
+        ]
+    }
+    new_types = ["extraction", "approval", "erp_export"]
+    definition = await _stored(realdb, old, active=True)
+    async with realdb.sessionmaker("a")() as s:
+        version = WorkflowVersion(
+            organization_id=realdb.info("a").org_id,
+            definition_id=definition,
+            version_number=1,
+            steps_config=old,
+        )
+        s.add(version)
+        await s.commit()
+        version_id = version.id
+    async with realdb.client(key="a", role="admin") as c:
+        url = f"/api/workflows/{definition}"
+        shown = (await c.get(url)).json()["steps_config"]["steps"]
+        assert [step["type"] for step in shown] == new_types
+        active = (await c.get("/api/workflows/active/steps")).json()
+        assert active == {
+            "extraction": False,
+            "approval": True,
+            "erp_export": True,
+            "approval_config": {"approver_strategy": "specific", "approver_ids": [SOMEONE]},
+        }
+        assert (await c.post(f"{url}/restore/{version_id}")).status_code == 200
+    async with realdb.sessionmaker("a")() as s:
+        stored = (await s.get(WorkflowDefinition, definition)).steps_config["steps"]
+        assert [step["type"] for step in stored] == new_types
+
+
+# ---------------------------------------------------------------------------
 # No database
 # ---------------------------------------------------------------------------
 
 
 def test_the_steps_this_app_writes_itself_pass():
     from app.services.tenant_provisioning import PROVISIONED_STEPS_CONFIG
-    from app.services.workflow_builder import approval_problems
+    from app.services.workflow_builder import step_problems
     from app.services.workflow_engine import DEFAULT_STEPS_CONFIG
     from app.services.workflow_templates import list_templates
 
@@ -353,7 +501,35 @@ def test_the_steps_this_app_writes_itself_pass():
     configs += [template["steps_config"] for template in list_templates()]
     assert len(configs) > 2
     for config in configs:
-        assert approval_problems(config["steps"]) == []
+        assert step_problems(config["steps"]) == []
+
+
+def test_only_false_switches_approval_off():
+    from app.services.workflow_engine import _check_step_enabled
+
+    def on(kind, value):
+        return _check_step_enabled({"steps": [{"type": kind, "enabled": value}]}, kind)
+
+    assert [on("approval", v) for v in (True, None, 0, "", False)] == [True] * 4 + [False]
+    assert [on("extraction", v) for v in (True, None, False)] == [True, False, False]
+
+
+@pytest.mark.parametrize("name", ["erp_export", "erp_push"])
+def test_the_send_on_approval_switch_is_read_under_either_name(name):
+    from app.services.erp_send import auto_send_configured
+
+    on = {"type": name, "enabled": True, "config": {"auto_send_on_approval": True}}
+    assert auto_send_configured({"steps": [on]})
+    assert not auto_send_configured({"steps": [{**on, "enabled": False}]})
+    other = {"erp_export": "erp_push", "erp_push": "erp_export"}[name]
+    assert not auto_send_configured({"steps": [on, {**on, "type": other}]})
+
+
+def test_the_adaptive_threshold_is_read_under_the_old_name():
+    from app.api.adaptive_workflows import _approval_auto_below
+
+    steps = [{"type": "review", "config": {"auto_approve_below": "250.00"}}]
+    assert _approval_auto_below({"steps": steps}) == Decimal("250.00")
 
 
 def test_what_the_schema_dumps_it_reads_back():
@@ -384,9 +560,9 @@ _WRITERS = {
     ("api/workflow_definitions.py", "create_workflow_from_template"): "constant, pinned above",
     ("api/workflow_definitions.py", "import_workflow"): "validate_builder_steps",
     ("api/workflow_definitions.py", "_apply_update"): "request model",
-    ("api/workflow_definitions.py", "restore_version"): "refuse_stored_approval_problems",
+    ("api/workflow_definitions.py", "restore_version"): "refuse_stored_step_problems",
     ("api/adaptive_workflows.py", "apply_threshold_recommendation"): (
-        "refuse_stored_approval_problems"
+        "refuse_stored_step_problems"
     ),
     ("services/approval_handover.py", "_move_workflows"): "swaps one account id for another",
     ("services/workflow_engine.py", "get_or_create_workflow_definition"): "constant, pinned above",

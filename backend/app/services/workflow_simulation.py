@@ -25,6 +25,7 @@ from app.services.workflow_builder import (
     execute_custom_step,
     resolve_parallel,
 )
+from app.services.workflow_step_types import resolve_step_type
 
 # Hard ceiling on visited steps — protects against a condition goto cycle.
 _MAX_VISITS = 200
@@ -38,7 +39,7 @@ _TERMINAL_BY_LAST_TYPE = {
 
 def _describe_static(step: dict) -> tuple[str, str]:
     """outcome, detail for the non-builder canonical step types."""
-    step_type = step.get("type")
+    step_type = resolve_step_type(step.get("type"))
     name = step.get("name") or step_type
     if step_type == "extraction":
         cfg = step.get("config") or {}
@@ -101,7 +102,7 @@ async def simulate(steps_config: dict, ctx: dict) -> dict:
             break
 
         step = ordered[idx]
-        step_type = step.get("type")
+        step_type = resolve_step_type(step.get("type"))
         step_number = step["number"]
         name = step.get("name") or step_type
 

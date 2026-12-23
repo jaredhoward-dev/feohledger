@@ -23,6 +23,8 @@ from app.services.workflow_step_types import (
     canonical_step_index,
     is_known_step_type,  # noqa: F401
     resolve_step_type,
+    step_config,
+    step_enabled,
 )
 
 _log = logging.getLogger(__name__)
@@ -146,20 +148,10 @@ DEFAULT_STEPS_CONFIG = {
 }
 
 
-def _check_step_enabled(steps_config: dict, step_type: str) -> bool:
-    """Check if a step type is enabled in a steps_config dict."""
-    for step in steps_config.get("steps", []):
-        if step.get("type") == step_type:
-            return step.get("enabled", True)
-    return True  # enabled by default if not configured
-
-
-def get_step_config(steps_config: dict, step_type: str) -> dict:
-    """Return the config dict for a specific step type, or empty dict."""
-    for step in steps_config.get("steps", []):
-        if step.get("type") == step_type:
-            return step.get("config", {})
-    return {}
+# One reader for a step under its canonical name or an old alias, whichever the
+# caller and the row use (decisions §883).
+_check_step_enabled = step_enabled
+get_step_config = step_config
 
 
 async def is_step_enabled(

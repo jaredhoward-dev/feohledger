@@ -5,6 +5,7 @@ import {
 	approversNamedUnseen,
 	renumberSteps,
 	stepToMend,
+	withHiddenValuesReset,
 	withoutApprover,
 } from './workflowSteps.ts';
 
@@ -119,5 +120,53 @@ describe('names an editor has no control for (decisions §873)', () => {
 		});
 		expect(withoutApprover(config, 'a').approver_id).toBeNull();
 		expect(withoutApprover(config, 'manual')).toEqual(config);
+	});
+});
+
+describe('unusable values the editor hides (decisions §883)', () => {
+	const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+	const reset = (config: unknown) =>
+		withHiddenValuesReset([
+			{ ...step(1, 'A'), type: 'approval', config: config as WorkflowStep['config'] },
+		])[0].config;
+
+	it('resets a count nobody reads, and only that one', () => {
+		const chain = (parallel_mode: string, required_approvals: unknown) => ({
+			approver_strategy: 'chain',
+			approval_chain: [{ parallel_mode, required_approvals, approver_ids: [ID] }],
+		});
+		for (const bad of [null, 0, '2', true]) {
+			expect(reset(chain('all', bad))).toEqual(chain('all', 1));
+			// On screen for an `any` level: left for the reader to correct.
+			expect(reset(chain('any', bad))).toEqual(chain('any', bad));
+		}
+		expect(reset(chain('all', 3))).toEqual(chain('all', 3));
+	});
+
+	it('resets an approver list only while another assignment is selected', () => {
+		const listed = (approver_strategy: string, approver_ids: unknown) => ({
+			approver_strategy,
+			approver_ids,
+		});
+		expect(reset(listed('manual', null))).toEqual(listed('manual', []));
+		expect(reset(listed('chain', [ID, 'someone', 7]))).toEqual(listed('chain', [ID]));
+		expect(reset(listed('manual', [ID]))).toEqual(listed('manual', [ID]));
+		expect(reset(listed('specific', ['someone']))).toEqual(listed('specific', ['someone']));
+	});
+
+	it('drops a hidden chain with an unusable level, and keeps a usable one', () => {
+		const kept = (approval_chain: unknown) => ({ approver_strategy: 'manual', approval_chain });
+		const sound = [
+			{ name: 'L1', min_amount: '0', max_amount: 5000, approver_ids: [ID], escalation_hours: null },
+		];
+		expect(reset(kept(sound))).toEqual(kept(sound));
+		for (const bad of [null, [null], [{ approver_ids: null }], [{ min_amount: 'lots' }]]) {
+			expect(reset(kept(bad))).toEqual(kept([]));
+		}
+	});
+
+	it('leaves other steps alone', () => {
+		const other = [condition(1, null, null)];
+		expect(withHiddenValuesReset(other)).toEqual(other);
 	});
 });

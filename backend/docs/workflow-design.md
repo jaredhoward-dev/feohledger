@@ -261,11 +261,11 @@ rather than formatting a value that would raise); an unusable
 send the invoice to a human. `NaN`/`Infinity` count as unusable everywhere, for
 the reasons in `finite_money_threshold`'s docstring.
 
-**An approval step is held to one schema at every door that stores it**
-(decisions §883). `schemas/workflow.ApprovalStepConfig`, with
-`ApprovalLevelConfig` for each chain level, is the rule: create and edit take it
-as their request model, and `workflow_builder.approval_problems` asks the same
-model about steps that arrive as free-form JSON (`POST /api/workflows/import`,
+**A step is held to one schema at every door that stores it** (decisions §883).
+`schemas/workflow.WorkflowStepConfig`, with `ApprovalStepConfig` for an approval
+step and `ApprovalLevelConfig` for each chain level, is the rule: create and edit
+take it as their request model, and `workflow_builder.step_problems` asks the same
+models about steps that arrive as free-form JSON (`POST /api/workflows/import`,
 an experiment's arms) or from storage. It is strict where the runtime is: a
 count or an escalation time is a whole number of at least 1, never `true` or
 `"2"`; an approver is an account id in lower case with hyphens, because the
@@ -280,9 +280,11 @@ only when `"specific"` would read it.
 | An experiment's arms, saved | 422, FastAPI's list |
 | Restore a version, switch a workflow on, start an experiment, apply the adaptive threshold | 409 `workflow_approval_invalid`, when the stored steps hold such a value |
 
-An import is stored exactly as it came once it passes: nothing is converted, and
-a key this version does not know is kept. Files this app exported still import,
-the older ones with fields missing included. The `extraction` step's
+An import is stored as it came once it passes, except that a step under an old
+type name gets the canonical one (see `STEP_TYPE_ALIASES` below): no value is converted,
+and a key this version does not know is kept. A field missing
+from a step's `config` takes its default; a step with no `number` or `name` is
+refused, as create refuses it. The `extraction` step's
 `auto_approve_threshold` has its own check (`_validate_extraction`).
 
 Nothing already stored is rewritten, neither a definition nor an invoice's
@@ -853,7 +855,21 @@ Represents the workflow template. The `steps_config` JSONB column defines the st
 }
 ```
 
-Step types `extraction`, `approval`, `erp_export`, `done` are canonical. Legacy aliases `upload`, `review`, `erp_push` are still accepted (`STEP_TYPE_ALIASES`) for backwards compatibility but new configs should use the canonical names.
+Step types `extraction`, `approval`, `erp_export`, `done` are canonical. Legacy aliases `upload`, `review`, `erp_push` are still accepted (`STEP_TYPE_ALIASES`) and mean the same step everywhere (decisions §883): import,
+restore, the adaptive threshold and an experiment's arms store the canonical
+name, responses show it, and the engine reads a row or frozen snapshot that
+still has the old one. Nothing compares a raw `type` with a pipeline name; it
+asks `workflow_step_types` (`step_config`, `step_enabled`, `steps_of`), and
+`tests/test_workflow_step_types.py` scans `app/` for code that does not.
+
+The first step of a kind decides. Two of one kind under *different* names are
+refused at every door above (`workflow_approval_invalid`, field `type`), since
+either could be the one meant. Where such a pair is already stored, neither is
+picked: an approval refuses every invoice (its cap reads as unreadable), AI
+reading does not approve on its own, and nothing is sent to the ERP on approval.
+
+A null `enabled` on a stored approval step reads as on. Only `false` switches
+approval off.
 
 Seeded per tenant at organization creation. Configurable for custom approval chains.
 
