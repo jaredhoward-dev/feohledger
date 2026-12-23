@@ -48606,3 +48606,130 @@ secret would need a per-catalog credential, which this block does not model.
 Docs: `backend/docs/erp-integration.md` (§ SYSPRO direct adapter, § Sage Business Cloud Accounting — South Africa, § Blackbaud Financial Edge NXT direct adapter) and `docs/followups.md`, where the §615 follow-up (c) now names Sage Accounting (the global v3.1 adapter) as the one listing adapter still unpaged; it had been missing from that list.
 
 **Not verified:** nothing has run against a real Sage SA company, FE NXT environment or SYSPRO host, and fake-erp's e2e was not run. Sage's pages do not name the comparison operators or define `TotalResults`, so `ID gt` and "the count of rows the filter matched" are assumed; were either wrong, the walk fails `fetch_failed` (or the request 400s) and no link is lost. SKY's paging pages (developer.blackbaud.com) refused automated reads on 2026-12-22, so its `limit` / `offset` / `count` contract is as the adapter already relied on, not re-read; SKY's row order between requests is undocumented, which is why the count proof is there. SYSPRO's COMFND documentation was not re-read; the `GT` walk is the one the PO listing already depends on.
+
+## 900. A completed payment's US-dollar figure is recorded by a person, on its own columns, and only the 1099 reads it (closes the §655 follow-up (c))
+
+**Problem.** Since §655 a 1099 counts only a payment with a dollar figure on record, and both filing doors refuse while a 1099-eligible vendor holds one without. The resolver (`currency_conversion.payment_reporting_amount_sql`) had two rungs: `source_amount` when `source_currency` is USD, and the payment's own `amount` when its invoice is in USD. `source_amount` is written only at international prepare, so a CAD-home tenant that paid a US contractor in CAD had a completed payment no rung could state, no way to give it a figure, and a year's e-file refused. Converting on the read is what §35 forbids: a filed total would move with the rate.
+
+**Decision.** A person records the figure, once, with where its rate came from; the 1099 reads it as a third rung.
+
+- **Its own columns, not `source_amount`.** `payments` gets `usd_reported_amount` (`Money()`, `numeric(18, 3)`), `usd_reported_rate_source` (text, 200), `usd_reported_as_of` (the date the rate is of) and `usd_reported_at` (migration 0192, tenant; nullable, no backfill). `ck_payments_usd_reported_complete` keeps the four all NULL or all set with a positive amount. `source_amount` / `source_currency` / `fx_rate` keep their one meaning, the leg the bank debited at a rate locked when the payment was sent; settlement checks, the home-currency rollups and the bank reconciliation read them as cash, and a figure typed in months later is not cash.
+- **Who recorded it is on the audit row, not the payment.** `Payment` holds no user id today, and a new one is a personal-data column the export and erasure paths would each have to learn. The append-only audit row already names the actor and outlives a correction.
+- **Third rung, last, dollars only.** `payment_reporting_amount_sql` takes an optional `payment_usd_reported_amount`. The rung applies only when the caller passes it and the reporting currency is USD, and only when neither earlier rung resolves, so no payment that already resolved reads differently. `is_recorded_usd` says the figure came from it.
+- **Only the 1099 passes it.** The other callers of the resolver (dashboard, CFO analytics, cash flow, payments summary, compliance thresholds, vendor risk) do not, even for a tenant whose reporting currency is USD. They state what left the bank; this is a figure for a US tax form, at a rate the person chose from those the form's instructions allow. `tests/test_payment_usd_figure.py` pins the one reader and the one writer by source.
+- **The route.** `PUT /api/payments/{id}/usd-reported-amount`, body `{usd_amount, rate_source, rate_as_of}`, in `services/payment_usd_figure.py`. The payment is locked `FOR UPDATE`. Refusals are coded: 409 `payment_usd_figure_not_completed` (only `completed`, with a `completed_at`, which is what places it in a tax year); 409 `payment_usd_figure_established` (`params.basis`: a dollar leg or a dollar invoice already states it, and a second answer beside it would never be read); 422 `payment_usd_figure_as_of_future`. The amount is an exact decimal string, positive, whole cents.
+- **Permission: `payment.record_external`.** The existing duty of stating, for the books, what a payment already made amounts to; admin, ap_manager and cfo hold it by default. Not `payment.execute` (nothing moves) and not a new permission (the catalog reads every permission as a splittable sensitive duty, and no tenant has asked to split this one).
+- **No segregation rule.** Whoever executed or recorded the payment may record its figure. The figure moves no money and cannot release a payment or an approval; the smallest tenants have one person who pays and files, and a refusal would leave them unable to file at all. The control is the audit row: actor, figure, stated source, rate date.
+- **Repeat and correction.** The same figure, source and date again is a no-op: 200, no second audit row. A different one is a correction: `payment.usd_figure_corrected`, with the amount, source, rate date and time it replaced under `previous`. The first is `payment.usd_figure_recorded`. Both carry the payment's own amount and currency, the tax year and whether a filing existed.
+- **After a filing, a correction is refused; a first figure is not.** Once a `tax_1099_filings` row exists for the payment's tax year (UTC year of `completed_at`, the aggregate's rule) in any status but `rejected`, a correction answers 409 `payment_usd_figure_year_filed`. `pending` counts: a batch in flight was built on the figure. The forms went out on the recorded figure, and changing it belongs on a corrected return, which is not built. A first figure is accepted: the batch is refused while an eligible vendor holds a payment without one, so no filed form counted it, and the audit row records that a filing existed.
+- **A payment split across rails (§396) counted at a recorded figure** has parts in the invoice's currency and a total in dollars. Its card part is the same proportion of the dollar figure, rounded to the cent once; the reportable part is the remainder, so the two sum to the figure.
+- **An invoice with no known currency (§473) may be given a figure.** Neither rung resolves it, and its currency cannot be set once it has a payment, so refusing would hold the year for good. The audit row records the currency as unknown.
+
+**Rejected.**
+- Writing the figure into `source_amount` / `source_currency`: every reader of the locked leg would take a typed-in figure for cash debited, and a correction would rewrite what looks like a bank record.
+- Fetching a rate for `completed_at` on the server: a rate source is a choice the filer makes (spot on the day, or a yearly average), a provider's historical rate can be restated, and §35 already refused conversion without a locked rate.
+- Storing a rate and deriving the amount: the form takes an amount; a stored rate times a three-place amount invites a rounding argument the figure itself does not have.
+- Letting the dollar-reporting rollups read the figure: a spend tile would then mix cash at locked rates with tax figures at chosen ones.
+- A new `tax.record_usd_figure` permission: one more sensitive permission for the grant guards to reason about, with no duty to split it from.
+- Refusing the payment's executor: strands the one-person workspace and protects nothing that moves.
+- Allowing a correction after a filing with a louder audit row: the product would then show a 1099 total that differs from what was filed, with no corrected return to carry the difference.
+- Refusing a first figure after a filing: the vendor's payment would stay uncounted with no way to bring it into a later corrected filing.
+
+**Still owed.** The web screen (`docs/followups.md`); corrected returns (1099 corrections) are not built, which is why a post-filing correction is refused rather than routed.
+
+## 901. Sage Accounting pages its chart and vendor syncs by `page`, each page proven against Sage's `$total` (narrows the §615 follow-up (c))
+
+**Problem.** Sage Accounting (the global v3.1 adapter) still served its whole bounded listing as one page, so a supplier list or chart past `SYNC_LISTING_MAX_ROWS` (10,000) raised `ErpListingIncomplete` `truncated` and the sync answered 502 every time (§896 named it as the one listing adapter left). Removing the bound alone would not do: v3.1 pages by `page` / `items_per_page`, and a row deleted between two requests moves every later row up one, so the live row that slides onto a page already read is never read, which the syncs read as a dead link (§284, §287).
+
+**Decision.** The adapter overrides `list_vendor_page` and `list_gl_account_page`, so the syncs walk it through `read_listing_pages` (§610), 200 rows a page (Sage's maximum `items_per_page`, as the adapter already asked). v3.1 offers no key to page by: `GET /contacts` and `GET /ledger_accounts` take no sort and no filter on the id (Sage's published v3.1 Swagger as vendored in https://github.com/nook-io/python-sage/blob/HEAD/openapi.json, parameters re-read 2026-12-23; `ledger_accounts` has only `sort_order_from_user_setting`, which is a user's display order). So the walk proves it read everything, as Blackbaud's offset walk does (§896).
+
+- **The cursor is `<next page>:<$total last reported>`.** Every page but the last is full; a later `$total` below the cursor's means a row went before the page and one may have slid past it; the last page must end exactly at its `$total`, and more rows than counted is refused too. `$next`, which the one-shot listing has always ended on, must agree with the count: a page the count says is the last that names a next page, or one the count says is not the last with none, is refused.
+- **A first page with no `$next` needs no count.** It is the whole collection in one request, where nothing can shift, and it is the end the one-shot listing already reads. So a business whose list fits one page syncs exactly as before, whatever `$total` holds; the count binds only a walk of more than one page.
+- **The chart is two passes.** `list_gl_accounts` reads `ledger_accounts` once per `show_included_in_chart` value (§284); the paged walk reads every in-chart page, then every out-of-chart page, each pass proven on its own, and the cursor names the pass (`true:<page>:<total>`, then `false:1:0`, then `false:<page>:<total>`). Only the end of the second pass ends the walk. A ledger Sage answers under both values comes twice, and the chart sync joins by id as the one-shot listing does.
+- `fetch_failed`, never an empty last page: a non-200 (a 429 included), a transport error, a body that does not parse, no `$items` list of objects, and on a walk of more than one page no whole-number `$total`, a total that fell, a short page before the total, more rows than counted, or a `$next` that contradicts the count. A cursor the adapter never issued (not canonical digits, a page below 2, a page at or past its own total, a pass that is not `true` / `false`) is refused before any request.
+- **A row created mid-walk** raises the count. Created after the rows read, it is read. Created among them, it pushes a row already read onto the next page, where that row is read twice (both syncs key a pull by id; the vendor sync's `pulled_names` counts that one row's name twice, so the name reads as not unique for this run and its by-name rules wait for the next), and the new row is first read by the next sync; nothing links to it yet, so nothing is unlinked.
+- **One change still passes,** as in §870 and §896: a deletion hidden by as many creations ahead of it in Sage's order, and a live row can then be missed.
+- The payload mapping is shared with the one-shot listings (`_vendor_payloads`, `_ledger_payloads`), so a page maps exactly as the whole listing does. The one-shot `list_vendors` / `list_gl_accounts` are unchanged, bound and all. `SYNC_STREAM_MAX_PAGES` bounds a walk at 200,000 rows.
+- fake-erp is unchanged: its Sage collections answer everything on page one with no `$next`, which the page methods read as the whole collection.
+
+**Rejected.**
+- Page-number paging without a proof: the skipped row on a mid-walk delete.
+- Paging by a key: v3.1 has no sort or id filter on either list. `updated_or_created_since` narrows by time, not by key, and gives no order.
+- Trusting `$next` alone to end a multi-page walk: it says nothing about a row that went.
+- Requiring `$total` on a one-page listing: nothing can shift inside one response, and it would turn every working sync into a 502 were our reading of `$total` wrong.
+- Falling back to the unproven one-shot walk when `$total` is missing: that is the gap this closes, served silently.
+- Deduplicating a repeated row inside the adapter: a cursor walk holds no state between pages, and both syncs already key a pull by id.
+- Giving the one-shot listings the same proof: their callers and tests read `$next` alone, and the syncs no longer use them.
+
+**Where it is pinned.** `backend/tests/test_erp_sage_accounting_adapter.py`: the vendor walk equals the one-shot listing over three pages of 200; the chart walk reads both passes (three pages, then two) and equals the one-shot listing; the chart cursor names the pass; 10,001 suppliers walked where the one-shot listing is `truncated`; an empty collection for both; a full last page ending on its total; a row deleted mid-walk failing both walks with one page applied; a row created after the rows read is read; a row created among them repeats one row and skips no older one; a first page with no `$next` and no `$total` is whole for both; twenty unusable second pages for both page methods, each `fetch_failed` with the first page applied; an unusable out-of-chart page failing the chart walk; ten vendor cursors and eight chart cursors never issued sending nothing.
+
+Docs: `backend/docs/erp-integration.md` (§ Sage Business Cloud Accounting, the `list_vendor_page` / `list_gl_account_page` row) and `docs/followups.md`, where the §615 follow-up (c) drops its Sage Accounting item, lists the adapter among those that page, and gains the `$total` confirmation below.
+
+**Not verified:** nothing has run against a real Sage business, and fake-erp's e2e was not run. `$total` is not in the Swagger, which describes a list response as a bare array of the resource; the adapter has read the `$items` / `$next` envelope since it was built, and the contact fields were verified against a live UK business (§481), but `$total` as "the rows matching the request's filters" is our reading of Sage's pagination guide, which developer.sage.com does not serve to automated reads, so it was not re-read on 2026-12-23. Were `$total` absent or a different count, a list over 200 rows fails `fetch_failed` (the coded 502) and no link is lost; a list that fits one page is unaffected. That 200 is the largest `items_per_page` Sage honours is the adapter's existing reading; a lower cap would show as a short page before the total and fail the same way. Sage's row order between requests is undocumented, which is why the count proof is there.
+
+## 902. The `page` maximum on `/api/v1/invoices` is announced after all, dated by its release
+
+**Context.** §664 gave `page` on `GET /api/v1/invoices` a maximum of
+1,000,000 (`pagination.MAX_PAGE`) and held that it needed no changelog entry
+because "no request that worked before is refused". That was wrong for one
+range: a `page` above the bound whose offset still fit in int64 used to answer
+`200` with an empty `data` list and now answers `422`. Only the far larger
+numbers were the `500` §664 set out to remove. A client that finds the end of
+the list by asking for a very high page changed from an empty answer to an
+error, and `public-api-diff` (§685) reports a new `maximum` as an ERR.
+
+**Decision.** `PUBLIC_API_CHANGES` gains `2026-12-06-invoice-list-page-maximum`,
+titled as breaking, saying what a larger `page` now receives, what it received
+before, and to stop on a null `next_cursor` or an empty `data`. It says plainly
+that the change was not announced when it shipped. The bound itself stays: it
+is what keeps an unbounded integer out of the OFFSET. The entry carries the
+date of the first release holding the bound (v0.10.0, 2026-12-06; the commit
+merged on 2026-12-04), not the day the code was written, since that is the day
+an integrator's request first changed. It covers one route: the published spec
+has no other operation with a `page` parameter, and
+`tests/test_public_api_changelog.py` reads both the number and that fact from
+the spec, so a changed bound or a second paged v1 route fails there.
+`PublicApiChange` gets no `breaking` field: one entry does not justify a new
+key in `info.x-changelog`, so the title carries the word.
+
+*Rejected.* Leaving it unannounced as an operator call (the follow-up's other
+option): the contract's own policy calls a narrowed bound breaking. Lifting
+the bound on v1 only: it restores the `500`. Rewording the 2026-12-03 cursor
+entry, which says `page`'s answers "have not changed": that was true of the
+release it describes, and a dated note is not edited afterwards.
+
+## 903. The sign-in enrolment notice says "A workspace you belong to requires", on every workspace's page (narrows the §768 follow-up)
+
+**Context.** Since §768 a second factor is required of an account wherever
+any workspace it belongs to requires one, and the sign-in challenge answers
+`must_enroll: true` on every one of that account's workspaces' pages. The
+notice shown with it (web `auth.mfa.enrollNotice`, the phone's
+`mfaEnforcedNotice`) still said "Your organization requires", which is false
+on the page of a workspace that does not require it, and sends the person to
+the wrong admin with their question.
+
+**Decision.** Both notices read "A workspace you belong to requires …" in
+all six locales, on every page, the requiring workspace's own included.
+
+- **No specific wording where it happens to be true.** `must_enroll` is the
+  account's answer (`account_requires_second_factor`), and the challenge
+  response carries nothing saying whether this page's workspace is one of
+  those that ask. Telling the two cases apart needs a field whose absence, on
+  a `must_enroll` challenge, says "another workspace of yours requires it":
+  that is a fact about a workspace the page is not in, which §768 decided no
+  response names. The neutral sentence is true in both cases.
+- **The profile page keeps "Your organization requires MFA"**
+  (`profile.mfa.requiredNoDisable`, `profile.mfa.requiredEnroll`). Those
+  lines are shown on `mfa_required_by_org`, which is this workspace's own
+  setting, read by a session already in it, so the sentence is true whenever
+  it appears.
+
+**Rejected.** A `required_here` flag on the challenge (the leak above, for
+one word of copy). Dropping the reason and saying only "Set up an
+authenticator app after verifying" (the person is being made to do
+something, and is owed that it is a requirement and not a suggestion).
+
+**Left as it is.** The profile page shows nothing, and offers to turn the
+last factor off, when the requirement comes only from another workspace; the
+server refuses the removal with its own message. That is the rest of the
+§768 follow-up's ground, not this one's.

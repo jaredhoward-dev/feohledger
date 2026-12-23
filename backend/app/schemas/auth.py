@@ -103,7 +103,7 @@ class MFAChallengeResponse(BaseModel):
     mfa_required: bool = True
     mfa_challenge_token: str
     methods: list[str]  # ["totp", "email"] — what the user can submit
-    must_enroll: bool = False  # True when org enforces MFA but user isn't enrolled
+    must_enroll: bool = False  # a second factor is required of the account, and it has none
     known_client: str | None = None  # as on `TokenResponse` (decisions §892)
 
 
