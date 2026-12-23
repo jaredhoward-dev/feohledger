@@ -7,4 +7,4 @@ import { ensureSlices } from '#lib/i18n/store.svelte.ts';
 // so the workspaces slice as well. SvelteKit awaits this before rendering, so
 // all three are in the reader's language on the first frame; `slices.test.ts`
 // fails if a slice key is rendered from a route that does not load its slice.
-export const load = () => ensureSlices('help', 'settings', 'workspaces');
+export const load = () => ensureSlices('help', 'settings', 'workspaces', 'vendors');
