@@ -922,6 +922,11 @@ def normalize_host(value: str) -> str | None:
     value = value.strip()
     if not value or any(c.isspace() for c in value):
         return None
+    # A backslash is a path separator to a WHATWG URL parser (browsers, many
+    # HTTP clients) but not to urlsplit: "https://evil.example\@good.example/"
+    # would read as good.example here and connect to evil.example there.
+    if "\\" in value:
+        return None
     if "://" not in value:
         value = f"https://{value}"
     try:
@@ -931,6 +936,10 @@ def normalize_host(value: str) -> str | None:
     except ValueError:
         return None
     if parts.scheme.lower() not in ("http", "https") or not host:
+        return None
+    # Credentials or an escaped character in the authority are two more
+    # spellings where parsers disagree on the host; a supplier URL needs neither.
+    if "@" in parts.netloc or "%" in parts.netloc:
         return None
     host = host.rstrip(".")
     return host if _HOST_CHARS.fullmatch(host) else None

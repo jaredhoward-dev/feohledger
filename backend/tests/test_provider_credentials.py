@@ -1766,6 +1766,11 @@ async def test_a_malformed_step_up_is_refused_without_echoing_the_value(realdb):
         ("ftp://supplier.example.com", None),
         ("javascript:alert(1)", None),
         ("https://", None),
+        # Spellings where urlsplit and a WHATWG parser name different hosts.
+        ("https://evil.example\\@supplier.example.com/x", None),
+        ("https://user@supplier.example.com/x", None),
+        ("https://evil.example%2f@supplier.example.com/", None),
+        ("https://supplier%2Eexample.com/", None),
     ],
 )
 def test_normalize_host(raw, host):
