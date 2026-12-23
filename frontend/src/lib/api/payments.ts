@@ -151,6 +151,33 @@ export function recordPaymentOutside(body: RecordPaymentOutsideBody): Promise<Pa
 	return api.post<Payment>('/api/payments/record-outside', body);
 }
 
+/** Body of `PUT /api/payments/{id}/usd-reported-amount`
+ *  (`RecordUsdFigureRequest`). */
+export interface PaymentUsdFigureBody {
+	/** Exact decimal string in dollars and cents, greater than zero. */
+	usd_amount: string;
+	/** Where the rate came from, as the person states it (1 to 200 characters). */
+	rate_source: string;
+	/** The date the rate is of, `YYYY-MM-DD`. */
+	rate_as_of: string;
+}
+
+/**
+ * Record, or correct, the US-dollar figure of a completed payment made in
+ * another currency with no dollar leg, so the 1099 counts it
+ * (`payment.record_external`, decisions §900). Moves no money. The same body
+ * again answers 200 and changes nothing; a different one replaces the recorded
+ * figure. Refusals arrive coded (`payment_usd_figure_*`) and are localized by
+ * `api/codedRefusals.ts`. See `backend/docs/tax-1099.md` § Recording a
+ * payment's US-dollar figure.
+ */
+export function recordPaymentUsdFigure(
+	paymentId: string,
+	body: PaymentUsdFigureBody
+): Promise<Payment> {
+	return api.put<Payment>(`/api/payments/${paymentId}/usd-reported-amount`, body);
+}
+
 /** What `POST /api/payments/runs/{id}/record-outside` returns. */
 export interface RecordRunOutsideResult {
 	id: string;
