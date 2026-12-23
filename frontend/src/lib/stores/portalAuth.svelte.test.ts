@@ -157,3 +157,50 @@ describe('portalAuth.forgetEndedSession / openApp — a session ended without a 
 		expect(goto).not.toHaveBeenCalled();
 	});
 });
+
+describe('portalAuth.login — known-client proof (decisions §892)', () => {
+	beforeEach(() => {
+		get.mockReset();
+		post.mockReset();
+		const items = new Map<string, string>();
+		vi.stubGlobal('localStorage', {
+			getItem: (k: string) => items.get(k) ?? null,
+			setItem: (k: string, v: string) => void items.set(k, v)
+		});
+	});
+
+	it('keeps the proof a sign-in returns and sends it on the next one for that address', async () => {
+		const portalAuth = await freshStore();
+		post.mockResolvedValueOnce({
+			access_token: 't1',
+			token_type: 'bearer',
+			known_client: 'proof-1'
+		});
+		get.mockResolvedValueOnce(SUPPLIER);
+		await portalAuth.login('supplier@portal.test', 'pw');
+		expect(post.mock.calls[0][1]).toMatchObject({ known_client: undefined });
+
+		post.mockResolvedValueOnce({ access_token: 't2', token_type: 'bearer' });
+		get.mockResolvedValueOnce(SUPPLIER);
+		await portalAuth.login('Supplier@Portal.test', 'pw');
+		expect(post.mock.calls[1][1]).toMatchObject({ known_client: 'proof-1' });
+
+		post.mockResolvedValueOnce({ access_token: 't3', token_type: 'bearer' });
+		get.mockResolvedValueOnce({ ...SUPPLIER, email: 'other@portal.test' });
+		await portalAuth.login('other@portal.test', 'pw');
+		expect(post.mock.calls[2][1]).toMatchObject({ known_client: undefined });
+	});
+
+	it('keeps the proof an MFA challenge returns too', async () => {
+		const portalAuth = await freshStore();
+		post.mockResolvedValueOnce({ mfa_challenge_token: 'ch', known_client: 'proof-2' });
+		expect(await portalAuth.login('supplier@portal.test', 'pw')).toEqual({
+			kind: 'mfa',
+			challenge: 'ch'
+		});
+		post.mockResolvedValueOnce({ access_token: 't2', token_type: 'bearer' });
+		get.mockResolvedValueOnce(SUPPLIER);
+		await portalAuth.login('supplier@portal.test', 'pw');
+		expect(post.mock.calls[1][1]).toMatchObject({ known_client: 'proof-2' });
+	});
+});
