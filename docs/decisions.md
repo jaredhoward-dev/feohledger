@@ -48324,3 +48324,150 @@ Docs: `backend/docs/privacy.md`, `backend/docs/background-sweeps.md`, `backend/d
 Docs: `backend/docs/privacy.md` § A former member, § Deferred while open records still name the person and § `GET /api/privacy/requests`; `docs/user-management.md`.
 
 **Not verified.** The five translations have had no native reader. Leaving and an IdP's removal read the same rule but have no test of their own here.
+
+## 877. Deleting a workspace locks its accounts first, by id, then the workspace (closes the §872 follow-up (c); follows §306, §713)
+
+**Problem.** A closure locked the workspace's `organizations` row, then its memberships, then the accounts homed in it. A leave, an erasure, a delete and a deactivation lock the account first (§872). A member leaving while the owner closed the workspace waited on it while it waited on them, and Postgres aborted one: reproduced, the closure was refused as `records_unverifiable` with nothing deleted. Three more waits ran the wrong way in the same code: the delegation lock was asked for after the membership rows, the workspace a shared account moves to was locked last, through its foreign key, and an account homed elsewhere lost its membership here with no lock on it, though every other write that changes how many workspaces an account is in takes one.
+
+**Decision.**
+1. **The order of §872.** Every account homed in the workspace or with a membership in it, ended or not, in one statement by id; then the workspace row, with the rows of the workspaces its shared accounts move to, by id; then the delegation lock; then the memberships and subscriptions (`services/workspace_locks.hold_accounts_of`, `hold_closing_workspace`).
+2. **Someone who joins in between is found, never locked late.** The accounts are read again once the workspace row is held, after which nobody can join, since a new account, membership or home references that row. If anyone is new, both sets of locks are given up (a savepoint) and taken again from the first account, three times at most, then refused as `records_unverifiable`. An active newcomer is then the ordinary `other_users` refusal.
+3. **Where a shared account goes is chosen once,** before the workspace rows are locked, and passed to the re-homing. A second choice could name a workspace that is not held.
+4. **The new home is locked `FOR KEY SHARE`,** one statement a row in id order, not the one statement of §872. A statement has one mode, and `FOR UPDATE` would stop every insert that references a workspace other people are working in until the closure ends. `KEY SHARE` is all the foreign key takes, so nothing is raised later.
+5. **An operator's removal** (`delete_tenant` on its own transaction) reached the accounts and the organisation last. It takes the same two steps before its control-plane deletes.
+6. **Adding a user** locked the workspace and then, through `invited_by_id`, the admin adding them, whose own removal goes the other way. It locks that admin's account `FOR KEY SHARE` first.
+
+The lock timeout, the refusals, the closure's advisory lock, the resume of a half-finished closure and the accounts whose runtime state is forgotten are unchanged.
+
+**Rejected.**
+- *Lock a newcomer's account under the workspace's lock.* It is the wrong order again, for the one person most likely to be acting.
+- *Refuse at the first change.* Simple, but the owner is told the records could not be checked when the reason is a new colleague.
+- *`FOR NO KEY UPDATE` on the accounts, raised at the delete.* It would let more through, but raising a held lock is itself a deadlock, and here after the database is dropped.
+
+**Cost.** While a closure runs, a former member homed in another workspace is locked too: their sign-in there can wait for it. A settings change in a workspace that a shared account moves to waits as well, from the start of the closure rather than from its deletion step.
+
+**Where it is pinned.** `backend/tests/test_workspace_closure_locks.py`, on real Postgres: a leave and a closure at once both finish; while a closure, an operator's removal or an added user waits for an account, the workspace and its memberships are free; every account and the new home are held to the end, and the new home stays usable; an account that stays locked refuses; an active newcomer refuses, a deactivated one is deleted with the rest, and a workspace people keep joining is refused after three attempts.
+
+Docs: `backend/docs/services-map.md`, `backend/docs/privacy.md`.
+
+**Not verified.** Only the leave was run against a closure end to end; an erasure and an admin's delete take the same locks by the same functions. Two closures at once with accounts in each other's workspaces were reasoned through, not run.
+
+## 878. A chain nobody has signed is judged in the shape a started one has (completes §606, §612; closes the follow-up on required approvals before a chain starts)
+
+**Problem.** A configured chain level calls its count `required_approvals`; the state the first approval writes calls it `required`. `chain_levels_for` handed over the configured levels as they were while no state existed, and `segregation_conflicts` read `required`, found none and took one. So an `any` level needing two of two, with one of them barred by segregation, was not reported until someone had signed: not by the escalation sweep, not after a recall (which clears the chain), and not in the barred approver's own refusal. An `all` level was unaffected, since it does not read the count.
+
+**Decision.**
+
+1. **One function relates the two shapes.** `approval_chain.started_level` turns a configured level into a started one. `init_chain_state` writes what it returns, `chain_levels_for` returns it when there is no state, and the recall's check (`workflow_approvers.nobody_left_to_approve`, §873) uses it in place of its own mapping. That check answers as before.
+2. **Reading writes nothing.** The levels returned are copies: no state on the instance, and no list shared with the frozen snapshot. A chain nobody started has no `entered_at`, so no escalation clock.
+3. **An odd stored count is copied, not repaired.** A definition import takes any JSON, so null, `0` or `"2"` can be stored. The report reads them as it did for a started chain (one, one, two), before and after the start alike. Text that is no number used to raise once a chain had started. It now counts as a level that cannot clear, which is what it is, so it neither fails the page nor goes unreported.
+4. **A null approver list still never starts.** It used to fail as a side effect of copying it. Sharing one tolerant function would have turned it into an empty list, which anyone may approve, so `init_chain_state` refuses it outright.
+
+Who may approve, and how many must, is unchanged. An invoice already stranded this way gets its `approval_chain_conflict` row at the next escalation sweep.
+
+**Rejected.**
+- *Read either key in `segregation_conflicts`.* It fixes one reader and leaves two shapes for the next one to meet.
+- *Start the chain when it is first read.* It would fix routing before the first approver's corrections, which decide it, and a read would write.
+- *Repair odd counts when the chain starts.* A null or text count makes the approval fail today. Reading it as a number there would let approvals through that are now refused; the import is the place to refuse it.
+
+**Where it is pinned.** `backend/tests/test_approval_chain_conflict.py`: the same levels and verdict just before and just after a start, across modes, counts, escalations and odd values; the barred approver's refusal, the exception and the sweep (on a real database) all naming an `any` level before the first approval; no report when enough seats remain; nothing written or shared; the null list.
+
+Docs: `backend/docs/workflow-design.md`, `docs/authentication.md`.
+
+## 879. A person's data export lists the privacy requests about them (closes the §867 follow-up (c) on the export; builds on §794, §874)
+
+**Problem.** The `data_subject_requests` rows about a person were in no export: not what was asked, when, how it ended, nor an extension with the reason Art. 12(3) owes them (§867). They are records about the subject, and Art. 15 covers them.
+
+**Decision.**
+
+1. **Where.** A `privacy_requests` section in all three workspace bundles (employee, portal login, vendor contact), inline and in the download, newest first. It matches this tenant's own rows on subject type, id and organization, so another workspace's requests about the same person are never in it. A vendor contact's export does not carry the requests about that vendor's portal logins: each login is its own subject.
+2. **What.** The request, status, when received and answered, the date in force while it waits (`answer_term`), what holds it as counts per kind, and an extension's date, reason, when it was recorded and when it was emailed. `requested_in_app_by_subject` says whether the person made it themselves. `false` means the workspace recorded it, which includes one the person sent by email.
+3. **The export lists itself.** `POST /api/privacy/dsar` now writes its request row before it reads the bundle, in the same transaction. Before, the row came after, so the inline view would have listed one request fewer than the download made from it. A bundle that cannot be built rolls the row back.
+4. **Staff ids are left out,** as every employee id is (Art. 15(4)): who recorded a request and who extended it.
+5. **A staff note is marked, not quoted** (`PRIVACY_REQUEST_NOTE_WITHHELD`): an erasure's note, an override's reason (§859), an unmasked export's justification. This is §794's treatment without §794's ground. Those notes are withheld to prevent payment fraud; these are about how a request was handled, and no exemption plainly covers them, so the marker claims none and says whom to ask. The admin can read the note in the request history and release it. A note on a request the person made themselves is returned as written, since nobody else wrote it.
+6. **An extension's reason is included on a workspace's own request too.** Its form told the admin that the person is shown neither the date nor the reason. That would now be untrue, so it says they are not told, but a copy of their data includes both (six locales).
+7. **The person's own export does not gain the section.** `POST /api/auth/account/export` opens no tenant database (§731), and these are tenant rows. Its notice now names privacy requests among the things to ask each workspace for.
+
+**Rejected.**
+- *Leaving the export in hand out of its own list.* The download, read later, would omit a request it could see, and the two would still have to agree on which.
+- *Reading each workspace's requests into the person's own export.* One session would read other workspaces' databases, which §698 forbids.
+- *Reusing the fraud-control marker.* It would state a legal basis that does not apply.
+- *Dropping a withheld note silently.* As §794: the controller could not tell a note exists.
+
+**Where it is pinned.** `backend/tests/test_privacy_requests_export.py`, on real databases: every subject kind, the inline section equal to the download's, the export itself listed with its own times; dates, holds, extensions and a closed request; staff ids and staff notes absent; the row cap and `truncated_sections`; a former member and an erased portal login; no row left by a failed export. `test_privacy_two_workspaces.py`: another workspace's extension reason absent, and neither in the person's own export. `frontend/src/lib/types/privacy.test.ts` (the section list and its labels) and `frontend/tests-e2e/admin/privacy.spec.ts` (the form's new sentence).
+
+Docs: `backend/docs/privacy.md` § Privacy requests about the subject; `docs/ropa.md`.
+
+**Not verified.** The vitest and Playwright cases were not run locally. No counsel has read whether a handling note may be withheld (item 5), and no native speaker has read the five translations.
+
+## 880. An extension email that bounces, or is reported as spam, no longer reads as sent; SES events arrive through EventBridge, off until switched on (closes the §874 follow-up on bounces)
+
+**Problem.** `extension_emailed_at` (§874) is set when the mail service accepts the email telling a person that the time to answer their erasure request was extended. Nothing took bounces in, so an admin read "Emailed to the person" for someone who was never told, and GDPR Art. 12(3) puts telling them on the workspace.
+
+**Decision.**
+
+1. **A send returns the provider's message id.** `EmailAdapter.send` returns it, or None: SES gives one, SMTP and console do not. The extension email stores it beside the stamp (`extension_email_message_id`, tenant migration `0190_dsr_extension_message_id`).
+2. **Events come from EventBridge, authenticated by a shared header.** An SES configuration set publishes to EventBridge, whose API destination posts to `POST /api/email-events/ses` with `X-Feoh-Email-Events-Key`. The header is compared in constant time (`verify_shared_header_token`) before the body is read.
+   - *Weaker than a signature:* the header does not bind the body and carries no time. What limits a forged or replayed event is the dedupe on the EventBridge event id and point 4: it must name the SES message id stored on that request, and all it can do is ask an admin to tell someone again.
+   - *What it avoids:* SNS puts the certificate URL and the subscription URL in the message, so the server would fetch addresses a request chose. This route makes no outbound call and has no confirmation step.
+   - *It keeps the address in AWS:* the rule's input transformer passes on only the event id, the kind, the bounce type, the message id and our tags. An SNS signature covers the whole message, so it cannot be trimmed.
+3. **The message carries where to look.** The event names no workspace, so four SES message tags carry the kind, the workspace id, the request id and the extension's moment. Opaque ids, no scan of tenants, no control-plane table. The tags are not signed, because they are only a pointer: point 4 decides.
+4. **Only the extension that message told.** Under a row lock, the extension's moment and the stored message id must both match. An older email's bounce never clears a newer extension's stamp.
+5. **What counts as not told: a permanent bounce, and a complaint.** A complaint means the message did arrive, but as spam, so it may never have been read, and by default SES then suppresses the address, so our next email will not arrive either. A wrong "not told" costs an admin one message; a wrong "told" leaves the person uninformed. A transient or undetermined bounce (a full mailbox, an out-of-office reply) changes nothing.
+6. **The clearing and its audit row commit together:** `privacy.erasure.extension_email_undelivered`, with the reason, when it was emailed and the due date, no actor and no address. The page then shows its existing "not confirmed as sent, tell them yourself".
+7. **An event that beats its own message id is asked for again.** While no id is stored and the extension is under 15 minutes old, the answer is a bodyless `503` with the claim released; EventBridge retries 5xx for up to 24 hours. A failure of ours is answered the same way, within 4 seconds, because EventBridge gives up on a request after 5. Every refusal and every other decision is a `204`.
+8. **Off by default, twice.** With `FEOH_SES_CONFIGURATION_SET` empty the SES call is what it was. With `FEOH_SES_EVENTS_SECRET` empty every delivery is refused. A deployed env refuses to boot on a secret under 32 characters. Only a message with tags names the configuration set, so no other email's recipient or subject is published. Nothing here needs an AWS account locally.
+
+**Sign-off.** The CISO or the Security Analyst approves this before either setting is set in production: it is a new public route authenticated by a static secret, and a new AWS service that sees a recipient's address.
+
+**Sources** (AWS documentation, checked 2026-12-22).
+- Tags are published only through a configuration set, and the event shapes: https://docs.aws.amazon.com/ses/latest/dg/event-publishing-retrieving-sns-examples.html
+- SES to EventBridge, best effort and possibly out of order: https://docs.aws.amazon.com/ses/latest/dg/monitoring-eventbridge.html
+- EventBridge API destinations (5-second limit, which codes are retried, 24 hours / 185 attempts, `Retry-After`): https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-api-destinations.html
+- Input transformation: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-transform-target-input.html
+- SNS signature steps, the option not taken: https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message-verify-message-signature.html
+- Tag characters and length: https://docs.aws.amazon.com/ses/latest/APIReference/API_MessageTag.html
+- `SendEmail` parameters and errors: https://docs.aws.amazon.com/ses/latest/APIReference/API_SendEmail.html
+- Suppression list: https://docs.aws.amazon.com/ses/latest/dg/sending-email-suppression-list.html
+
+**Rejected.**
+- *SNS with message signatures.* Stronger proof of the body, at the price of a certificate fetch, a URL allowlist and a subscription handshake on a public route, with the person's address in every delivery.
+- *A control-plane row per message.* A second database to write between the send and the stamp, holding which workspace wrote to someone, for what the tags already say.
+- *Following every email.* It would publish every recipient and subject to EventBridge with nothing here to act on it.
+- *Leaving a complaint alone because the message arrived.* Point 5.
+- *Sending again after a bounce.* The address does not work.
+
+**Where it is pinned.** `backend/tests/test_ses_events.py`, on real databases: a bounce and a complaint each clear the stamp and audit once; the trimmed event suffices; a replay; fifteen events that change nothing (transient, another message, request, workspace or extension, malformed); an older email against a newer extension; the race; a failure and a hang after the stamp is cleared, rolled back and then redelivered; no key, a wrong key and no secret, with the body unread; the size cap; the SES call with and without the configuration set. `test_migration_0190_dsr_extension_message_id.py`, `test_webhook_contract.py` (the route is in the inventory), `test_rbac.py`.
+
+Docs: `backend/docs/privacy.md`, `backend/docs/notifications.md`, `backend/docs/api-surface.md`, `backend/docs/database.md`, `backend/docs/adapter-patterns.md`, `docs/environment.md`, `docs/secrets-rotation.md`, `docs/sub-processors.md`, both `CLAUDE.md` files.
+
+**Not verified.** No event has come from AWS: the event shapes, tags and retry behaviour are read from the documentation, and the input template has not been run. A process killed between claiming an event and committing (at most 4 seconds) leaves the claim behind, and the redelivery is then dropped. SES may send no event at all, and Gmail reports no complaints, so a stamp still means "accepted". The five translations of the audit label have had no native reader.
+
+## 881. An email's typed text carries no link in any script and no bare IP address (closes the §874 follow-up (c); extends §703, §809)
+
+**Problem.** `email_text.free_text_for_email` (§874) defanged Latin domains only. `правда。рф`, `例え。jp` and `1.2.3.4/login` went out as typed, and some mail clients turn them into links in mail sent from our address. `name_for_email` had two of the same gaps, and names come from outside the workspace: a bare IPv4 address, and a domain whose label begins or ends with a combining vowel sign (`उदाहरण.भारत`), which `\w` does not count as part of a word.
+
+**Decision.**
+
+1. **One defanger for both filters** (`email_text._defang`). They still differ in one thing: a name has no sentences, so every dot look-alike in it is a dot. In a sentence `。` is a full stop, so it is a domain's dot only between Latin letters (as before), after `www`, or when the label after it is a real top-level domain: ASCII, `xn--` or its own script, any case.
+2. **An ASCII dot stays broader than the list.** Any two letters after it are enough, known domain or not, as before.
+3. **Text run straight on.** A plain-letter domain ends where plain letters end (`例え。jpをご確認`), and a Cyrillic or Hindi one where Han, kana or Hangul begins. A Han, kana or Hangul domain counts only as a whole word: `。みんなで` and `。中国的` are how sentences start.
+4. **IPv4.** Four numbers of 0 to 255 in a row, joined by any dot, with or without port, path or userinfo. `10.0.0.1` as a version string is defanged too, because a mail client cannot tell; the reader sees `10[.]0[.]0[.]1`. Dates, `1.2.3`, decimals and amounts with a group over 255 (`1.234.567.890`) are untouched.
+5. **The list is IANA's own file, unedited** (`app/assets/iana/tlds-alpha-by-domain.txt`, version 2026122200, fetched 2026-12-22 from https://data.iana.org/TLD/tlds-alpha-by-domain.txt). No installed package carries one. `app/utils/top_level_domains.py` reads it, decodes the `xn--` names, and says how to refresh it. Nothing reads the network at run time. A stale copy misses only a newer domain after a look-alike dot outside Latin text.
+6. **The cut cannot make a link.** Cutting `правда。рфпожалуйста` after `рф` would. The filter and the cut repeat until neither changes the text, which also makes the free-text filter idempotent (`[://]` used to gain a bracket on a second pass).
+7. **Styled letters.** The mathematical alphabets (`𝐞𝐯𝐢𝐥`) are folded to plain ones in free text, as full-width letters already were.
+
+**Accepted cost.** A Japanese sentence that begins with a word that is exactly a top-level domain gets a bracketed dot: `しました。AI による` prints `しました[.]AI による`. It has the same shape as `例え。jp`, and no word is lost.
+
+**Left as is.** A Han, kana or Hangul domain with a sentence run on after a look-alike dot; an IPv6 address with no scheme (with one, `://` is defanged); `mailto:` to a name without a dot; phone numbers.
+
+**Rejected.**
+- *Adding `tldextract`, `tld` or another public-suffix package.* They answer where a registrable domain starts, which is not asked here, and one 10 KB file needs no dependency.
+- *The Public Suffix List.* It adds suffixes such as `co.uk`, whose last label is already in IANA's list.
+- *Using the list for ASCII dots too.* It would loosen a filter that is stricter today.
+
+**Where it is pinned.** `backend/tests/test_email_text.py`: each covered form, the counter-cases, names, every cut length, a second pass, 100,000-character hostile inputs, the list itself. `backend/tests/test_erasure_extension_email.py`: both parts of the real email.
+
+Docs: `backend/docs/notifications.md`, `backend/docs/privacy.md`.
+
+**Not verified.** No mail client was opened: which of these forms each one links is assumed, not measured.
