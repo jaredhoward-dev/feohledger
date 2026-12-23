@@ -124,7 +124,8 @@ def carried_out_elsewhere(row: DataSubjectRequest, *, account_erased: bool) -> b
 
 def asked_by_the_person(row: DataSubjectRequest) -> bool:
     """Whether the person made this request themselves, so its dates and an
-    extension's reason are theirs to be told. False for a workspace's own."""
+    extension's reason are theirs to be told. False for a workspace's own,
+    which they learn of only from an export of their data (decisions §879)."""
     return row.subject_id is not None and row.requested_by == row.subject_id
 
 

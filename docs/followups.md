@@ -2353,7 +2353,7 @@ as oversights.
 
 ## (b) Operator steps on merged code
 
-- [ ] **(b) SES bounce and complaint events are built but off (decisions §880).** Until they are on, an extension email that bounces still reads as sent. **Steps:** CISO / Security Analyst sign-off, then the owner steps in the PR body (a configuration set, the VM role's permission to use it, an EventBridge connection, API destination and two rules, two settings). **Trigger:** the sign-off, or the first bounced extension email.
+- [ ] **(b) SES bounce and complaint events are built but off (decisions §880).** Until they are on, an extension email that bounces still reads as sent. **Steps:** CISO / Security Analyst sign-off, then `docs/founder-runbooks/ses-bounce-events.md` (a configuration set, the VM role's permission to use it, an EventBridge connection, API destination and two rules, two settings). **Trigger:** the sign-off, or the first bounced extension email.
 
 - [ ] **(b) Move each card tenant onto its per-tenant webhook URL (decisions
       §830).** The per-tenant route `POST /api/cards/webhook/{tenant_slug}/{provider}`

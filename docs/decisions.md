@@ -48385,7 +48385,7 @@ Docs: `backend/docs/workflow-design.md`, `docs/authentication.md`.
 3. **The export lists itself.** `POST /api/privacy/dsar` now writes its request row before it reads the bundle, in the same transaction. Before, the row came after, so the inline view would have listed one request fewer than the download made from it. A bundle that cannot be built rolls the row back.
 4. **Staff ids are left out,** as every employee id is (Art. 15(4)): who recorded a request and who extended it.
 5. **A staff note is marked, not quoted** (`PRIVACY_REQUEST_NOTE_WITHHELD`): an erasure's note, an override's reason (§859), an unmasked export's justification. This is §794's treatment without §794's ground. Those notes are withheld to prevent payment fraud; these are about how a request was handled, and no exemption plainly covers them, so the marker claims none and says whom to ask. The admin can read the note in the request history and release it. A note on a request the person made themselves is returned as written, since nobody else wrote it.
-6. **An extension's reason is included on a workspace's own request too.** Its form told the admin that the person is shown neither the date nor the reason. That would now be untrue, so it says they are not told, but a copy of their data includes both (six locales).
+6. **An extension's reason is included on a workspace's own request too.** Its form told the admin that the person is shown neither the date nor the reason. That would now be untrue, so it says they are not told, but a copy of their data includes both (six locales). No reason was written under the old wording outside development: extensions (§867) had not been released when this landed.
 7. **The person's own export does not gain the section.** `POST /api/auth/account/export` opens no tenant database (§731), and these are tenant rows. Its notice now names privacy requests among the things to ask each workspace for.
 
 **Rejected.**
@@ -48459,7 +48459,7 @@ Docs: `backend/docs/privacy.md`, `backend/docs/notifications.md`, `backend/docs/
 
 **Accepted cost.** A Japanese sentence that begins with a word that is exactly a top-level domain gets a bracketed dot: `しました。AI による` prints `しました[.]AI による`. It has the same shape as `例え。jp`, and no word is lost.
 
-**Left as is.** A Han, kana or Hangul domain with a sentence run on after a look-alike dot; an IPv6 address with no scheme (with one, `://` is defanged); `mailto:` to a name without a dot; phone numbers.
+**Left as is.** A Han, kana or Hangul domain with a sentence run on after a look-alike dot; an IPv6 address with no scheme (with one, `://` is defanged); an IPv4 address in short, hexadecimal or single-number form (`127.1`, `0x7f.0.0.1`, `2130706433`); `mailto:` to a name without a dot; phone numbers.
 
 **Rejected.**
 - *Adding `tldextract`, `tld` or another public-suffix package.* They answer where a registrable domain starts, which is not asked here, and one 10 KB file needs no dependency.

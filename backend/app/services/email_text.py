@@ -34,8 +34,9 @@ userinfo or an unspaced script's text around it, and four numbers of 0 to 255
 joined by dots. A version string of that shape (``10.0.0.1``) is defanged too,
 since a mail client cannot tell. Left alone: ``。`` before a Chinese, Japanese or
 Korean top-level domain with more of the sentence run on (``。みんなで``), an
-IPv6 address with no scheme (with one, its ``://`` is defanged), ``mailto:`` to a
-name without a dot, and phone numbers.
+IPv6 address with no scheme (with one, its ``://`` is defanged), an IPv4 address
+in short, hexadecimal or single-number form (``127.1``), ``mailto:`` to a name
+without a dot, and phone numbers.
 
 :func:`name_on_one_line` is the lighter filter for a name shown as plain text
 on one of the app's own screens before the reader is inside the workspace
