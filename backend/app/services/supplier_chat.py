@@ -254,14 +254,14 @@ async def notify_supplier_of_ap_message(
     # outside that workspace (decisions §809). The invoice number is typed text
     # too (§882).
     from app.services.email_text import (
-        name_for_email,
         org_name_for_email,
         reference_for_email,
+        vendor_name_for_email,
         workspace_label_for_email,
     )
 
     org_name = workspace_label_for_email(org_name_for_email(org), base)
-    vendor_name = name_for_email(vendor.name, fallback="there")
+    vendor_name = vendor_name_for_email(vendor.name, fallback="there")
     inv_ref = reference_for_email(invoice.invoice_number or invoice.id)
 
     # The direct portal-link email targets the Vendor's generic contact address

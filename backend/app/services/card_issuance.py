@@ -899,8 +899,8 @@ async def notify_vendor_of_card(
 
     from app.services.email_text import (
         as_email_name,
-        name_for_email,
         reference_for_email,
+        vendor_name_for_email,
         workspace_label_for_email,
     )
 
@@ -912,7 +912,7 @@ async def notify_vendor_of_card(
     org_name = workspace_label_for_email(
         as_email_name(org_name, fallback="Your customer"), public_url_template
     )
-    vendor_name = name_for_email(vendor.name, fallback="there")
+    vendor_name = vendor_name_for_email(vendor.name, fallback="there")
     invoice_ref = reference_for_email(invoice.invoice_number or invoice.id)
     subject = f"{org_name} sent you a virtual card payment"
     body_text = (

@@ -82,6 +82,19 @@ def outbox(monkeypatch):
         ("10.0.0.1", "10[.]0[.]0[.]1"),
         # Never dropped, since people match on it.
         ("www.evil.test", "www[.]evil[.]test"),
+        # Nor in part, nor rewritten: only a link's dots and `://` change.
+        ("INV-001/www.2026", "INV-001/www[.]2026"),
+        ("INV-7 (www.acme.com)", "INV-7 (www[.]acme[.]com)"),
+        ("INV-7 https://acme.com/7", "INV-7 https[://]acme[.]com/7"),
+        ("№ 5", "№ 5"),
+        ("M²-①", "M²-①"),
+        ("ＩＮＶ-７", "ＩＮＶ-７"),
+        ("A<1>", "A<1>"),
+        # Full-width digits still make an address, as do styled letters a domain.
+        ("１.２.３.４", "１[.]２[.]３[.]４"),
+        ("ｅｖｉｌ.ｃｏｍ", "ｅｖｉｌ[.]ｃｏｍ"),
+        # A line break or a hidden character cannot be shown: a space.
+        ("INV-7\r\nBcc: x", "INV-7 Bcc: x"),
         ("", ""),
         (None, ""),
     ],
@@ -100,6 +113,10 @@ def test_the_longest_number_a_column_holds_is_not_cut():
 def test_a_supplier_called_by_its_web_address_is_still_named():
     assert vendor_name_for_email("www.acme.test") == "www[.]acme[.]test"
     assert vendor_name_for_email("Booking.com") == "Booking[.]com"
+    assert vendor_name_for_email("Acme (www.acme.test) Ltd") == "Acme (www[.]acme[.]test) Ltd"
+    assert vendor_name_for_email("№ 1 Foods") == "№ 1 Foods"
+    longest = ("Ab.cd " * 43)[:255].strip()
+    assert vendor_name_for_email(longest).replace("[.]", ".") == longest
     assert vendor_name_for_email("Smith & Co. Ltd") == "Smith & Co. Ltd"
 
 
@@ -351,6 +368,71 @@ async def test_the_card_and_chat_mails_filter_the_invoice_number(monkeypatch, ou
     for message in (card, chat):
         _no_link(message.subject, message.body_text, message.body_html)
         assert "INV-7" in message.body_text and "INV-7" in message.body_html
+
+
+async def test_a_numbers_brackets_are_escaped_in_the_html_and_the_name_is_whole(
+    monkeypatch, outbox
+):
+    from app.services import card_issuance, card_reveal, supplier_chat
+
+    async def _token(_db, _card):
+        return "tok"
+
+    monkeypatch.setattr(card_reveal, "mint_reveal_token", _token)
+    monkeypatch.setattr(supplier_chat.settings, "notifications_enabled", True)
+    monkeypatch.setattr(supplier_chat, "tenant_base_url", lambda *_: "https://acme.app.test")
+    number = "<img src=x>7 (www.evil.test)"
+    vendor = SimpleNamespace(id="v", name="Globex (www.evil.test) Ltd", email="v@example.test")
+    invoice = SimpleNamespace(vendor_id="v", invoice_number=number, id="i", currency="USD")
+    await card_issuance.notify_vendor_of_card(
+        _VendorDb(vendor),
+        card=SimpleNamespace(id="c", amount_limit=Decimal("10.00")),
+        invoice=invoice,
+        org_name="Acme",
+        public_url_template="https://acme.app.test",
+    )
+    await supplier_chat.notify_supplier_of_ap_message(
+        None,
+        org=SimpleNamespace(id="o", name="Acme", slug="acme", settings={}),
+        invoice=invoice,
+        vendor=vendor,
+    )
+    parts = [(m.body_text, m.body_html) for m in outbox.sent]
+    for out in (
+        render(EVENT_INVOICE_PAID, InvoiceContext(invoice_number=number, vendor_name=vendor.name)),
+        render_contract_renewal(
+            contract_number=number, vendor_name=vendor.name, end_date=date(2027, 1, 1), days_until=3
+        ),
+        render_erp_bill_flagged(exception_type="duplicate", invoice_number=number),
+    ):
+        parts.append((out.mail_text, out.body_html))
+    assert len(parts) == 5
+    for text, html in parts:
+        _no_link(text, html)
+        assert "<img src=x>7 (www[.]evil[.]test)" in text
+        assert "<img src=x>" not in html
+        assert "&lt;img src=x&gt;7 (www[.]evil[.]test)" in html
+    for text, html in parts[:4]:
+        assert "Globex (www[.]evil[.]test) Ltd" in text
+        assert "Globex (www[.]evil[.]test) Ltd" in html
+
+
+async def test_the_workflow_preview_shows_the_subject_the_mail_would_carry(outbox):
+    """The one place the app shows the filtered copy: it previews the mail."""
+    from app.services.workflow_builder import execute_custom_step
+
+    config = {
+        "to": "custom",
+        "to_addresses": ["outside@example.test"],
+        "subject": "Paid {invoice_number}",
+    }
+    step = {"type": "email", "config": config}
+    preview = await execute_custom_step(step, {"invoice_number": NUMBER}, dry_run=True)
+    assert outbox.sent == []
+    await execute_custom_step(step, {"invoice_number": NUMBER}, dry_run=False)
+    (message,) = outbox.sent
+    assert f"'{message.subject}'" in preview["detail"]
+    _no_link(preview["detail"])
 
 
 async def test_the_sign_in_code_and_reset_mails_filter_the_persons_name(monkeypatch):
