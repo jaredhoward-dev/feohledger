@@ -223,6 +223,32 @@ void main() {
       isNull,
     );
     expect(
+      localizeCodedRefusal(
+        de,
+        refusal('workflow_approval_invalid', {
+          'step': 2,
+          'level': 3,
+          'field': 'approver_ids',
+        }),
+      ),
+      de.codedRefusalWorkflowApprovalLevelInvalid(2, 3, 'approver_ids'),
+    );
+    expect(
+      localizeCodedRefusal(
+        de,
+        refusal('workflow_approval_invalid', {
+          'step': 2,
+          'level': null,
+          'field': 'approver_ids',
+        }),
+      ),
+      de.codedRefusalWorkflowApprovalInvalid(2, 'approver_ids'),
+    );
+    expect(
+      localizeCodedRefusal(de, refusal('workflow_approval_invalid')),
+      isNull,
+    );
+    expect(
       localizeCodedRefusal(de, refusal('segregation_raiser')),
       de.codedRefusalExceptionSegregationRaiser,
     );

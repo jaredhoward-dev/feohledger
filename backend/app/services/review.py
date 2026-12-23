@@ -12,7 +12,11 @@ from app.api.refusals import coded_refusal
 from app.config import settings
 from app.models.invoice import Invoice, InvoiceStatus
 from app.schemas.money import json_money_string
-from app.services.approval_chain import ApproverLookup, SoleUserLookup
+from app.services.approval_chain import (
+    ApproverLookup,
+    SoleUserLookup,
+    UnreadableApprovalStep,
+)
 from app.services.rag import store_embedding
 from app.services.vendor_priors import record_corrections
 from app.services.workflow_engine import (
@@ -161,17 +165,22 @@ async def resolve_approval_config(
 
     Pass ``instance`` when the caller already loaded it, to save a query.
     """
-    from app.services.workflow_engine import resolve_active_workflow_definition
-
     if instance is None:
         instance = await get_workflow_instance(db, invoice.id)
+    return _approval_step_of(await _governing_steps(db, invoice, instance))
+
+
+async def _governing_steps(db: AsyncSession, invoice: Invoice, instance) -> dict | None:
+    """The steps :func:`resolve_approval_config` reads the approval step from."""
+    from app.services.workflow_engine import resolve_active_workflow_definition
+
     snapshot = getattr(instance, "steps_config_snapshot", None) if instance else None
     if not snapshot:
         defn = await resolve_active_workflow_definition(
             db, invoice.organization_id, getattr(invoice, "entity_id", None)
         )
         snapshot = defn.steps_config if defn else None
-    return _approval_step_of(snapshot)
+    return snapshot
 
 
 def _approval_step_of(snapshot) -> dict:
@@ -214,8 +223,10 @@ async def _enforce_approval_thresholds(
     *,
     org_settings: dict | None = None,
     approval_config: dict | None = None,
-) -> None:
-    """Check approval thresholds from the workflow snapshot. Raises on violation."""
+) -> bool:
+    """Check approval thresholds from the workflow snapshot. Raises on violation;
+    returns whether the CFO gate applies to the invoice, so every signature its
+    chain still needs is a CFO's (:func:`cfo_signature_required`)."""
     from fastapi import HTTPException, status
 
     config = (
@@ -224,7 +235,7 @@ async def _enforce_approval_thresholds(
         else await resolve_approval_config(db, invoice)
     )
     if not config:
-        return
+        return False
 
     # Compare on the money path with Decimal, never float — a float cast of the
     # invoice amount can misjudge a boundary amount against the CFO/max gate.
@@ -422,12 +433,9 @@ async def _enforce_approval_thresholds(
     # The gate reads `aggregate_amount`, not `amount`, so the structuring bypass
     # (split one payable into several under-threshold invoices from the same
     # vendor) can't walk under it either.
-    if (
-        window_gap
-        and "cfo" not in actor_roles
-        and not cfo_gate_applies(cfo_threshold, gate_amount)
-        and _money_gate_configured(cfo_threshold, max_amount)
-    ):
+    over_limit = cfo_gate_applies(cfo_threshold, gate_amount)
+    unpriced = window_gap and _money_gate_configured(cfo_threshold, max_amount)
+    if unpriced and not over_limit and "cfo" not in actor_roles:
         # The known aggregate clears every limit, but the window holds spend we
         # could not price, so the vendor's real total is unknown: a CFO decides.
         threshold_dec = _to_decimal(cfo_threshold)
@@ -447,7 +455,7 @@ async def _enforce_approval_thresholds(
                 **params,
             ),
         )
-    if cfo_gate_applies(cfo_threshold, gate_amount) and "cfo" not in actor_roles:
+    if over_limit and "cfo" not in actor_roles:
         threshold_dec = _to_decimal(cfo_threshold)
         if threshold_dec is not None and not threshold_dec.is_finite():
             threshold_dec = None
@@ -468,6 +476,63 @@ async def _enforce_approval_thresholds(
                 **_gate_params(threshold_dec),
             ),
         )
+    return over_limit or unpriced
+
+
+async def cfo_signature_required(
+    db: AsyncSession, invoice: Invoice, approval_config: dict, *, org_settings: dict | None
+) -> bool:
+    """Whether the CFO gate applies to ``invoice`` as it stands, asked of the
+    gate itself as a CFO would meet it. ``False`` past the maximum amount too,
+    where no role helps: that refusal is its own."""
+    from fastapi import HTTPException
+
+    if not _money_gate_configured(
+        approval_config.get("require_cfo_above"), approval_config.get("max_invoice_amount")
+    ):
+        return False
+    try:
+        return await _enforce_approval_thresholds(
+            db, invoice, {"cfo"}, org_settings=org_settings, approval_config=approval_config
+        )
+    except HTTPException:
+        return False
+
+
+def _unreadable_step_refusal(snapshot: object, exc: UnreadableApprovalStep):
+    """The coded 409 for a stored approval step no approval can be decided on:
+    the refusal an import or a restore of the same steps gets
+    (``workflow_builder.approval_refusal``, decisions §883, §885)."""
+    from fastapi import HTTPException
+
+    from app.services.workflow_builder import (
+        WORKFLOW_APPROVAL_INVALID,
+        _shown_number,
+        is_known_step_type,
+        resolve_step_type,
+    )
+
+    steps = snapshot.get("steps") if isinstance(snapshot, dict) else None
+    number = 1
+    for position, step in enumerate(steps if isinstance(steps, list) else [], start=1):
+        if (
+            isinstance(step, dict)
+            and is_known_step_type(step.get("type"))
+            and resolve_step_type(step["type"]) == "approval"
+        ):
+            number = _shown_number(step, position)
+            break
+    where = f"Step {number}" + (f", approval level {exc.level}" if exc.level else "")
+    return HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            WORKFLOW_APPROVAL_INVALID,
+            f"{where}: the value of '{exc.field}' is not valid.",
+            step=number,
+            level=exc.level,
+            field=exc.field,
+        ),
+    )
 
 
 def _money_gate_configured(*thresholds) -> bool:
@@ -544,6 +609,7 @@ async def _identity_gates(
     actor_id: uuid.UUID,
     approval_config: dict,
     *,
+    db: AsyncSession | None = None,
     instance=None,
     org_settings: dict | None = None,
     sole_user: SoleUserLookup | None = None,
@@ -574,6 +640,7 @@ async def _identity_gates(
         check_segregation,
         implicated_actors,
         segregation_conflicts,
+        specific_approver_ids,
     )
 
     try:
@@ -636,9 +703,11 @@ async def _identity_gates(
     # on the endpoint only confirms the actor holds an approving role, not that
     # they are one of the named approvers.
     if approval_config.get("approver_strategy") == "specific":
-        specific_ids = approval_config.get("approver_ids") or (
-            [approval_config["approver_id"]] if approval_config.get("approver_id") else []
-        )
+        try:
+            specific_ids = specific_approver_ids(approval_config)
+        except UnreadableApprovalStep as exc:
+            snapshot = await _governing_steps(db, invoice, instance) if db is not None else None
+            raise _unreadable_step_refusal(snapshot, exc) from exc
         await check_level_approver(
             specific_ids, actor_id, organization_id=invoice.organization_id, approvers=approvers
         )
@@ -690,7 +759,7 @@ async def _figure_gates(
     org_settings: dict | None,
     receipt_recorders: Collection[str] | None,
     inspection_recorders: Collection[str] | None,
-) -> None:
+) -> bool:
     """The gates read AFTER any correction: receiving ≠ approving, inspecting ≠
     approving, then the max-amount and CFO money gates.
 
@@ -702,6 +771,8 @@ async def _figure_gates(
     read for the old one. Not looked up at all when the step opted out of
     segregation. Each set is resolved up front (bulk approve), or ``None`` to
     look it up here.
+
+    Returns whether the CFO gate applies (:func:`_enforce_approval_thresholds`).
     """
     from app.services.approval_chain import (
         check_inspection_segregation,
@@ -717,7 +788,7 @@ async def _figure_gates(
         if inspection_recorders is None:
             inspection_recorders = await lookup_inspection_recorders(db, invoice)
         check_inspection_segregation(actor_id, inspection_recorders, approval_config)
-    await _enforce_approval_thresholds(
+    return await _enforce_approval_thresholds(
         db,
         invoice,
         actor_roles,
@@ -733,6 +804,7 @@ async def _chain_level_gate(
     approval_config: dict,
     *,
     org_settings: dict | None,
+    snapshot: object,
     approvers: ApproverLookup | None = None,
 ) -> int:
     """Route ``instance``'s chain against the invoice as it now stands and
@@ -745,17 +817,26 @@ async def _chain_level_gate(
     level → single-level. Without the named-approver check, any actor holding
     the coarse RBAC permission could clear a level meant for a specific person
     (e.g. the named CFO), collapsing the SoD control the chain exists for.
+
+    A chain stored with a value it cannot be decided on is refused, 409
+    ``workflow_approval_invalid`` (:func:`_unreadable_step_refusal`), whoever
+    asks: such a level never clears.
     """
     from app.services.approval_chain import (
         check_level_approver,
         ensure_chain_routed,
-        get_chain_progress,
+        refuse_unreadable_chain,
+        started_chain,
     )
 
-    ensure_chain_routed(instance, invoice, approval_config, org_settings=org_settings)
-    chain_state = get_chain_progress(instance)
-    levels = chain_state.get("levels", [])
-    current = chain_state.get("current_level", 0)
+    try:
+        # Before re-routing too: it copies a started level's approvers over.
+        refuse_unreadable_chain(instance)
+        ensure_chain_routed(instance, invoice, approval_config, org_settings=org_settings)
+        refuse_unreadable_chain(instance)
+        levels, current = started_chain(instance)
+    except UnreadableApprovalStep as exc:
+        raise _unreadable_step_refusal(snapshot, exc) from exc
     if current < len(levels):
         await check_level_approver(
             levels[current].get("approver_ids", []),
@@ -829,6 +910,7 @@ async def review_refusals(
     from app.services.approval_chain import (
         advance_approval_chain,
         delegated_seat,
+        later_seat_signers,
         refused_at_later_levels,
     )
 
@@ -850,12 +932,13 @@ async def review_refusals(
             invoice,
             actor.id,
             approval_config,
+            db=db,
             instance=instance,
             org_settings=org_settings,
             sole_user=sole_user,
             approvers=approvers,
         )
-        await _figure_gates(
+        cfo_required = await _figure_gates(
             db,
             invoice,
             actor_id=actor.id,
@@ -873,7 +956,11 @@ async def review_refusals(
                 actor.id,
                 approval_config,
                 org_settings=org_settings,
+                snapshot=instance.steps_config_snapshot,
                 approvers=approvers,
+            )
+            seat_signers = await later_seat_signers(
+                scratch, invoice, cfo_required=cfo_required, approvers=approvers
             )
             seat = await delegated_seat(
                 db,
@@ -884,6 +971,7 @@ async def review_refusals(
                 receipt_recorder_ids=receipt_recorders,
                 inspection_recorder_ids=inspection_recorders,
                 approvers=approvers,
+                seat_signers=seat_signers,
             )
             advance_approval_chain(
                 scratch,
@@ -897,6 +985,7 @@ async def review_refusals(
                     receipt_recorder_ids=receipt_recorders,
                     inspection_recorder_ids=inspection_recorders,
                 ),
+                seat_signers=seat_signers,
             )
     except HTTPException as exc:
         return {"approve": refusal_of(exc, fallback_code="approval_refused"), "reject": None}
@@ -934,6 +1023,8 @@ async def review_refusals_by_invoice(
     from app.api.permissions import PERM_INVOICE_APPROVE
     from app.models.workflow import WorkflowInstance
     from app.services.approval_chain import (
+        cfo_seat_signers,
+        chain_levels_for,
         inspection_recorders_by_invoice,
         receipt_recorders_by_invoice,
     )
@@ -961,6 +1052,23 @@ async def review_refusals_by_invoice(
     approval_configs = approval_configs or {}
     if approvers is None:
         approvers = ApproverLookup()
+    # Only a CFO gets past the CFO gate to have their seat weighed against the
+    # later levels', so only their page asks who else could sign those.
+    if "cfo" in {r.name for r in actor.roles or ()}:
+        levels = [
+            level
+            for inv in gated
+            if approval_configs[inv.id].get("approver_strategy") == "chain"
+            and _money_gate_configured(
+                approval_configs[inv.id].get("require_cfo_above"),
+                approval_configs[inv.id].get("max_invoice_amount"),
+            )
+            for level in chain_levels_for(
+                instances.get(inv.id), inv, approval_configs[inv.id], org_settings=org_settings
+            )[0][1:]
+        ]
+        if levels:
+            await cfo_seat_signers(levels, gated[0].organization_id, approvers)
     # One sole-user answer for the whole page, read only if a row is refused.
     # A page is one tenant's invoices, so one workspace: theirs.
     workspace_id = next((inv.organization_id for inv in invoices), None)
@@ -1058,9 +1166,12 @@ async def reset_signed_chain_on_change(
         approval_config = await resolve_approval_config(db, invoice, instance)
     rerouted = False
     if approval_config.get("approver_strategy") == "chain":
-        rerouted = init_chain_for_invoice(
-            instance, invoice, approval_config, org_settings=org_settings
-        )
+        try:
+            rerouted = init_chain_for_invoice(
+                instance, invoice, approval_config, org_settings=org_settings
+            )
+        except UnreadableApprovalStep as exc:
+            raise _unreadable_step_refusal(instance.steps_config_snapshot, exc) from exc
     await dispatch_audit(
         db,
         correlation_id=invoice.correlation_id,
@@ -1105,6 +1216,7 @@ async def approve_invoice(
     from app.services.approval_chain import (
         advance_approval_chain,
         delegated_seat,
+        later_seat_signers,
         refused_at_later_levels,
     )
     from app.services.invoice_warnings import reraise_holds_cleared_by_an_approver
@@ -1123,6 +1235,7 @@ async def approve_invoice(
         invoice,
         actor_id,
         approval_config,
+        db=db,
         instance=instance,
         org_settings=org_settings,
         sole_user=sole_user,
@@ -1248,7 +1361,7 @@ async def approve_invoice(
     # now-corrected invoice (`_figure_gates`, shared with `review_refusals`). A
     # correction can re-point the invoice at another PO, so batch-resolved
     # recorder sets are re-read.
-    await _figure_gates(
+    cfo_required = await _figure_gates(
         db,
         invoice,
         actor_id=actor_id,
@@ -1303,8 +1416,15 @@ async def approve_invoice(
         # advance_approval_chain bumps current_level once the level is
         # satisfied — for the partial-approval audit row below.
         approved_level = await _chain_level_gate(
-            instance, invoice, actor_id, approval_config, org_settings=org_settings
+            instance,
+            invoice,
+            actor_id,
+            approval_config,
+            org_settings=org_settings,
+            snapshot=instance.steps_config_snapshot,
         )
+        # Whose signature the CFO gate leaves for the later levels' seats.
+        seat_signers = await later_seat_signers(instance, invoice, cfo_required=cfo_required)
 
         # An out-of-office delegate's signature fills the delegator's seat on
         # an `all` or `any` level (decisions §858); `delegated_seat` holds the rules.
@@ -1316,6 +1436,7 @@ async def approve_invoice(
             approval_config,
             receipt_recorder_ids=None if corrections else receipt_recorders,
             inspection_recorder_ids=None if corrections else inspection_recorders,
+            seat_signers=seat_signers,
         )
         # Records the approval; refuses an approver who already signed another
         # level (`approval_level_reuse`) and one a later level cannot clear
@@ -1332,6 +1453,7 @@ async def approve_invoice(
                 receipt_recorder_ids=None if corrections else receipt_recorders,
                 inspection_recorder_ids=None if corrections else inspection_recorders,
             ),
+            seat_signers=seat_signers,
         )
         # The level approver is now an approver of the invoice: a receipt or
         # inspection hold they cleared before signing is raised again
@@ -1911,17 +2033,20 @@ async def segregated_from_approving(db: AsyncSession, invoice: Invoice) -> froze
     """
     from app.services.approval_chain import (
         approver_ids,
-        get_chain_progress,
         implicated_actors,
         inspection_recorders,
         receipt_recorders,
+        started_chain,
     )
 
     instance = await get_workflow_instance(db, invoice.id)
     refused: set[str] = set()
-    chain = get_chain_progress(instance) if instance is not None else {}
-    levels = chain.get("levels") or []
-    if isinstance(levels, list) and chain.get("current_level", 0) < len(levels):
+    try:
+        levels, current = started_chain(instance)
+        in_progress = current < len(levels)
+    except UnreadableApprovalStep:
+        in_progress = True
+    if in_progress:
         refused |= approver_ids(invoice, instance)
 
     approval_config = await resolve_approval_config(db, invoice, instance)

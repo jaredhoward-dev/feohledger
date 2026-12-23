@@ -743,6 +743,20 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalInvalid(int step, String field) {
+    return 'Schritt $step: Der Wert von „$field“ ist ungültig.';
+  }
+
+  @override
+  String codedRefusalWorkflowApprovalLevelInvalid(
+    int step,
+    int level,
+    String field,
+  ) {
+    return 'Schritt $step, Genehmigungsstufe $level: Der Wert von „$field“ ist ungültig.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'Sie sind für diesen Schritt nicht als Freigebende(r) berechtigt.';
 

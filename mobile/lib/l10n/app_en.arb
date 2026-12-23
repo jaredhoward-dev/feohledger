@@ -461,6 +461,33 @@
       }
     }
   },
+  "codedRefusalWorkflowApprovalInvalid": "Step {step}: the value of “{field}” is not valid.",
+  "@codedRefusalWorkflowApprovalInvalid": {
+    "description": "Coded refusal `workflow_approval_invalid` (backend decisions §883, §885): the invoice's stored approval step holds a value no approval can be decided on. `step` counts from 1; `field` is the setting's stored name.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      },
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "codedRefusalWorkflowApprovalLevelInvalid": "Step {step}, approval level {level}: the value of “{field}” is not valid.",
+  "@codedRefusalWorkflowApprovalLevelInvalid": {
+    "description": "As codedRefusalWorkflowApprovalInvalid, for one level of the step's approval chain. `level` counts from 1.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      },
+      "level": {
+        "type": "int"
+      },
+      "field": {
+        "type": "String"
+      }
+    }
+  },
   "codedRefusalApprovalNotNamedApprover": "You are not an authorized approver for this step.",
   "@codedRefusalApprovalNotNamedApprover": {
     "description": "Coded refusal `approval_not_named_approver`."

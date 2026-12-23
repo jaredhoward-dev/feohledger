@@ -34,14 +34,17 @@ from app.models.workflow import WorkflowInstance, WorkflowStep
 from app.services.approval_chain import (
     CHAIN_SNAPSHOT_MARKER,
     CHAIN_STATE_KEY,
+    _stored_ids,
     active_approvers,
     active_delegates,
     apply_escalation,
+    cfo_seat_signers,
     escalation_ineligible,
     get_chain_progress,
     init_chain_for_invoice,
     inspection_recorders,
     receipt_recorders,
+    started_chain,
 )
 from app.services.audit_dispatch import dispatch_audit
 from app.services.sweep_health import SWEEP_APPROVAL_ESCALATION, run_sweep_loop
@@ -155,8 +158,10 @@ async def _prepare_for_escalation(
     instance: WorkflowInstance,
     *,
     org_settings: dict | None,
-) -> set[str] | None:
-    """Make ``instance`` escalatable and return the user ids it must not gain.
+) -> tuple[set[str], dict[str, str] | None] | None:
+    """Make ``instance`` escalatable and return the user ids it must not gain,
+    with who may sign for whom when the CFO gate applies to the invoice
+    (``approval_chain.cfo_seat_signers``; ``None`` when it does not).
 
     Returns ``None`` when there is nothing to escalate.
 
@@ -170,14 +175,14 @@ async def _prepare_for_escalation(
     entered review. It only lands if an escalation actually fires: the caller
     rolls back otherwise, leaving the lazy path exactly as it was.
 
-    The returned set is every target who can no longer approve here
+    The set is every target who can no longer approve here
     (:func:`_targets_who_cannot_sign`), and, unless segregation is switched
     off, the payable's implicated actors plus whoever recorded a
     goods receipt it is billed against or an inspection of those goods
     (``approval_chain.escalation_ineligible``) — segregation of duties refuses
     all of them at approval time, so escalation must not make them approvers.
     """
-    from app.services.review import resolve_approval_config
+    from app.services.review import cfo_signature_required, resolve_approval_config
 
     invoice = await db.get(Invoice, instance.invoice_id)
     if invoice is None:
@@ -200,14 +205,19 @@ async def _prepare_for_escalation(
             return None
 
     gone = await _targets_who_cannot_sign(instance, invoice.organization_id)
+    signers = None
+    if await cfo_signature_required(db, invoice, approval_config, org_settings=org_settings):
+        levels, current = started_chain(instance)
+        signers = await cfo_seat_signers(levels[current:], invoice.organization_id)
     if approval_config.get("require_segregation", True) is False:
-        return gone
-    return gone | escalation_ineligible(
+        return gone, signers
+    refused = escalation_ineligible(
         invoice,
         approval_config,
         await receipt_recorders(db, invoice),
         await inspection_recorders(db, invoice),
     )
+    return gone | refused, signers
 
 
 async def _targets_who_cannot_sign(
@@ -219,9 +229,9 @@ async def _targets_who_cannot_sign(
     required: one who has left, beside one who is here, would leave the level
     waiting for good, and the escalation, already made, would not run again."""
     targets = {
-        str(uid)
-        for level in get_chain_progress(instance).get("levels") or []
-        for uid in level.get("escalation_to_user_ids") or []
+        uid
+        for level in started_chain(instance)[0]
+        for uid in _stored_ids(level.get("escalation_to_user_ids"))
     }
     gone = targets - await active_approvers(targets, organization_id)
     return gone - set(await active_delegates(gone, organization_id))
@@ -422,11 +432,11 @@ async def _escalate_tenant(
                             # Deleted or completed between the id read and the lock.
                             await db.rollback()
                             continue
-                        ineligible = await _prepare_for_escalation(
+                        prepared = await _prepare_for_escalation(
                             db, inst, org_settings=org_settings
                         )
-                        if ineligible is None or not apply_escalation(
-                            inst, now=now, ineligible=ineligible
+                        if prepared is None or not apply_escalation(
+                            inst, now=now, ineligible=prepared[0], seat_signers=prepared[1]
                         ):
                             # Nothing to write — end the transaction so the row
                             # lock is released immediately instead of at end of
@@ -444,7 +454,7 @@ async def _escalate_tenant(
                             # it into the next instance's lock wait, holding
                             # every approval, payment and ERP push on this
                             # invoice until the tick ended.
-                            if ineligible is not None and await _surface_conflict(
+                            if prepared is not None and await _surface_conflict(
                                 db, instance_id, org_settings=org_settings
                             ):
                                 await db.commit()

@@ -1218,6 +1218,22 @@ abstract class AppLocalizations {
   /// **'Approving here would leave the later level “{level}” without enough approvers, because one person can approve only one level of this chain. Someone else has to approve this level. If nobody else can, reject the invoice and have it entered again after the levels are changed in the workflow definition.'**
   String codedRefusalApprovalSeatNeededLater(String level);
 
+  /// Coded refusal `workflow_approval_invalid` (backend decisions §883, §885): the invoice's stored approval step holds a value no approval can be decided on. `step` counts from 1; `field` is the setting's stored name.
+  ///
+  /// In en, this message translates to:
+  /// **'Step {step}: the value of “{field}” is not valid.'**
+  String codedRefusalWorkflowApprovalInvalid(int step, String field);
+
+  /// As codedRefusalWorkflowApprovalInvalid, for one level of the step's approval chain. `level` counts from 1.
+  ///
+  /// In en, this message translates to:
+  /// **'Step {step}, approval level {level}: the value of “{field}” is not valid.'**
+  String codedRefusalWorkflowApprovalLevelInvalid(
+    int step,
+    int level,
+    String field,
+  );
+
   /// Coded refusal `approval_not_named_approver`.
   ///
   /// In en, this message translates to:

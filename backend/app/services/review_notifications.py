@@ -79,34 +79,28 @@ async def _org_settings(organization_id: uuid.UUID) -> dict | None:
         return None
 
 
-def _named_ids(approval_config: dict) -> list[str]:
-    ids = approval_config.get("approver_ids") or []
-    if not ids and approval_config.get("approver_id"):
-        ids = [approval_config["approver_id"]]
-    return [str(x) for x in ids]
-
-
 def _chain_level(instance, invoice: Invoice, approval_config: dict, org_settings) -> dict | None:
     """The chain level awaiting a decision: the recorded current level when the
     chain has state, else level 0 of the chain the invoice routes to now (state
     is created at the first approval). ``None`` when no level applies, which
     approves single-level."""
-    from app.services.approval_chain import _route_chain, get_chain_progress
+    from app.services.approval_chain import _route_chain, started_chain
 
-    chain = get_chain_progress(instance) if instance is not None else {}
-    levels = (chain or {}).get("levels") or []
+    levels, idx = started_chain(instance)
     if levels:
-        idx = chain.get("current_level", 0)
-        return levels[idx] if 0 <= idx < len(levels) else None
+        return levels[idx] if idx < len(levels) else None
     applicable, _routing = _route_chain(invoice, approval_config, org_settings=org_settings)
     return applicable[0] if applicable else None
 
 
 def _chain_signers(instance) -> set[str]:
-    from app.services.approval_chain import get_chain_progress, signed_seats
+    from app.services.approval_chain import UnreadableApprovalStep, signed_seats, started_chain
 
-    chain = get_chain_progress(instance) if instance is not None else {}
-    return {uid for level in (chain or {}).get("levels") or [] for uid in signed_seats(level)}
+    try:
+        levels, _current = started_chain(instance)
+    except UnreadableApprovalStep:
+        return set()
+    return {uid for level in levels for uid in signed_seats(level)}
 
 
 def awaiting_seats(
@@ -117,7 +111,8 @@ def awaiting_seats(
     who have not signed it yet. ``[]`` when the strategy names nobody (``auto``,
     a chain level with no list, a chain no level of which applies): anyone the
     approve door accepts. ``None`` for ``manual`` and for no approval step,
-    which route to the assignee alone.
+    which route to the assignee alone, and for a step or chain that cannot be
+    read, whose approval everyone is refused (``workflow_approval_invalid``).
 
     The one statement of "whose turn is it" that both the notification above
     and the "awaiting my decision" queue (``services/approval_queue.py``) read.
@@ -125,18 +120,28 @@ def awaiting_seats(
     strategy = (approval_config or {}).get("approver_strategy", "manual")
     if not approval_config or strategy not in NOTIFIED_STRATEGIES:
         return None
-    if strategy == "specific":
-        return _named_ids(approval_config)
-    if strategy == "chain":
-        level = _chain_level(instance, invoice, approval_config, org_settings)
-        if level is not None:
-            # A seat a delegate signed for its holder is not awaited
-            # (decisions §858).
-            from app.services.approval_chain import filled_seats
+    from app.services.approval_chain import (
+        UnreadableApprovalStep,
+        filled_seats,
+        specific_approver_ids,
+    )
 
-            signed_here = filled_seats(level)
-            return [str(x) for x in level.get("approver_ids") or [] if str(x) not in signed_here]
-    return []
+    try:
+        if strategy == "specific":
+            return specific_approver_ids(approval_config)
+        level = None
+        if strategy == "chain":
+            level = _chain_level(instance, invoice, approval_config, org_settings)
+    except UnreadableApprovalStep:
+        return None
+    if level is None:
+        return []
+    named = level.get("approver_ids", [])
+    if not isinstance(named, list | tuple):
+        return None
+    # A seat a delegate signed for its holder is not awaited (decisions §858).
+    signed_here = filled_seats(level)
+    return [str(x) for x in named if str(x) not in signed_here]
 
 
 async def _load_candidates(organization_id: uuid.UUID, ids: set[str] | None) -> list:
@@ -183,6 +188,7 @@ async def awaiting_approver_ids(
     (``review.review_refusals``). Empty under ``manual``, and when there is no
     approval step."""
     from app.services.approval_chain import (
+        ApproverLookup,
         active_delegates,
         inspection_recorders,
         receipt_recorders,
@@ -232,6 +238,7 @@ async def awaiting_approver_ids(
         receivers = await receipt_recorders(db, invoice)
         inspectors = await inspection_recorders(db, invoice)
 
+    approvers = ApproverLookup()
     recipients: list[uuid.UUID] = []
     for user in sorted(candidates, key=lambda u: str(u.id)):
         verdict = await review_refusals(
@@ -242,6 +249,7 @@ async def awaiting_approver_ids(
             instance=instance,
             receipt_recorders=receivers,
             inspection_recorders=inspectors,
+            approvers=approvers,
         )
         if verdict["approve"] is None:
             recipients.append(user.id)

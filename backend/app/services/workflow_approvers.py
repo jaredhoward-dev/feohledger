@@ -208,6 +208,7 @@ async def nobody_left_to_approve(
     ``approval_chain_conflict`` (§606).
     """
     from app.services.approval_chain import (
+        UnreadableApprovalStep,
         _route_chain,
         active_approvers,
         active_delegates,
@@ -215,16 +216,22 @@ async def nobody_left_to_approve(
         inspection_recorders,
         receipt_recorders,
         segregation_conflicts,
+        specific_approver_ids,
         started_level,
     )
-    from app.services.review_notifications import _named_ids
 
     strategy = approval_config.get("approver_strategy")
     levels: list[dict] = []
-    if strategy == "specific":
-        named = set(_named_ids(approval_config))
-    elif strategy == "chain" and instance is not None:
-        applicable, _routing = _route_chain(invoice, approval_config, org_settings=org_settings)
+    applicable: list[dict] = []
+    try:
+        if strategy == "specific":
+            named = set(specific_approver_ids(approval_config))
+        elif strategy == "chain" and instance is not None:
+            applicable, _ = _route_chain(invoice, approval_config, org_settings=org_settings)
+    except UnreadableApprovalStep:
+        # Nobody can approve it, whoever is still here; the approval says why.
+        return None
+    if strategy == "chain" and instance is not None:
         levels = [
             started_level(level, i)
             for i, level in enumerate(applicable)
@@ -234,9 +241,9 @@ async def nobody_left_to_approve(
             str(uid)
             for level in levels
             for key in ("approver_ids", "escalation_to_user_ids")
-            for uid in level.get(key) or []
+            for uid in level[key]
         }
-    else:
+    elif strategy != "specific":
         return None
     if not named:
         return None

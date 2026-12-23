@@ -697,6 +697,20 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalInvalid(int step, String field) {
+    return 'ステップ $step: 「$field」の値が正しくありません。';
+  }
+
+  @override
+  String codedRefusalWorkflowApprovalLevelInvalid(
+    int step,
+    int level,
+    String field,
+  ) {
+    return 'ステップ $step、承認レベル $level: 「$field」の値が正しくありません。';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover => 'このステップの承認者として認められていません。';
 
   @override
