@@ -6,10 +6,11 @@ lives here.
 """
 
 import uuid
-from datetime import date
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
+
+from app.schemas.dates import IsoDate
 
 
 class GoodsReceiptLineCreate(BaseModel):
@@ -27,7 +28,7 @@ class GoodsReceiptLineCreate(BaseModel):
 
 class GoodsReceiptCreate(BaseModel):
     po_id: uuid.UUID
-    received_date: date
+    received_date: IsoDate
     #: The delivery note / packing-slip number. Blank → ``GR-<po_number>-<n>``.
     gr_number: str | None = Field(default=None, max_length=100)
     lines: list[GoodsReceiptLineCreate] = Field(..., min_length=1, max_length=500)

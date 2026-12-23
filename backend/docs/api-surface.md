@@ -37,9 +37,14 @@ downgraded plan, is `backend/docs/billing.md` § Entitlement gating
   content that parsed (an unknown `sort` key, a weak password, a bad report
   spec). `app/api/openapi_refusals.py` documents both on every operation;
   `tests/test_openapi_refusals.py` pins it. Request models agree with their
-  schema too: on/off toggles are `StrictBool`, a query date is
-  `schemas/dates.IsoDate` (exactly `YYYY-MM-DD`), and a money input documents
-  the JSON integer it accepts (decisions §676).
+  schema too: a JSON on/off value is `StrictBool` (`1` and `"yes"` are a 422),
+  a calendar date in a query, form or body is `schemas/dates.IsoDate` (exactly
+  `YYYY-MM-DD`; a timestamp number or a datetime is a 422), and a money input
+  documents the JSON integer it accepts (decisions §676). A **required** date
+  parameter is written `Annotated[IsoDate, Query()]`: FastAPI drops the
+  validator from `IsoDate = Query(...)`. `tests/test_strict_request_types.py`
+  walks the route table and names the body fields still loose; SCIM booleans
+  stay lax on purpose, because identity providers send them as text.
 - **Response headers.** `main.SecurityHeadersMiddleware` sets
   `Content-Security-Policy` (`main.API_CSP`), `Permissions-Policy`,
   `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options`,

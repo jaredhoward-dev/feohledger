@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 
 class SignupStartRequest(BaseModel):
@@ -20,7 +20,7 @@ class SignupStartRequest(BaseModel):
     # "I manage the books for other businesses": turn partner access on for
     # the new workspace when it is created (decisions §679). Optional, off by
     # default; the admin can also turn it on later in Organization settings.
-    manages_client_books: bool = False
+    manages_client_books: StrictBool = False
 
 
 class SignupStartResponse(BaseModel):

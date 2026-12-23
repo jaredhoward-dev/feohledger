@@ -4,7 +4,7 @@ import csv
 import io
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -89,6 +89,7 @@ from app.models.vendor import Vendor
 from app.models.vendor_statement_recon import VendorStatementReconLine
 from app.models.virtual_card import CardRevealToken, VirtualCard
 from app.models.workflow import WorkflowInstance, WorkflowStep
+from app.schemas.dates import IsoDate
 from app.schemas.invoice import (
     AuditSummaryResponse,
     BulkDeleteRequest,
@@ -279,8 +280,8 @@ def _invoice_list_filters(
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
     currency: str | None = None,
-    due_date_from: date | None = None,
-    due_date_to: date | None = None,
+    due_date_from: IsoDate | None = None,
+    due_date_to: IsoDate | None = None,
     search: str | None = None,
     exclude_status: str | None = None,
     assigned_to_id: uuid.UUID | None = None,
@@ -467,8 +468,8 @@ async def list_invoices(
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
     currency: str | None = None,
-    due_date_from: date | None = None,
-    due_date_to: date | None = None,
+    due_date_from: IsoDate | None = None,
+    due_date_to: IsoDate | None = None,
     search: str | None = None,
     assigned_to_id: uuid.UUID | None = None,
     vendor_id: uuid.UUID | None = None,
@@ -595,8 +596,8 @@ async def invoice_counts(
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
     currency: str | None = None,
-    due_date_from: date | None = None,
-    due_date_to: date | None = None,
+    due_date_from: IsoDate | None = None,
+    due_date_to: IsoDate | None = None,
     search: str | None = None,
     assigned_to_id: uuid.UUID | None = None,
     vendor_id: uuid.UUID | None = None,
@@ -709,8 +710,8 @@ async def list_invoice_ids(
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
     currency: str | None = None,
-    due_date_from: date | None = None,
-    due_date_to: date | None = None,
+    due_date_from: IsoDate | None = None,
+    due_date_to: IsoDate | None = None,
     search: str | None = None,
     exclude_status: str | None = None,
     assigned_to_id: uuid.UUID | None = None,

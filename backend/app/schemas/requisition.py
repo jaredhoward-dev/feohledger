@@ -13,7 +13,6 @@ The requisition ``total`` is always recomputed server-side from the line items
 total can never drift from its lines.
 """
 
-from datetime import date
 from decimal import Decimal
 
 from pydantic import BaseModel, Field, model_validator
@@ -22,6 +21,7 @@ from app.api.pagination import PageMeta
 from app.models.procurement import RequisitionStatus
 from app.schemas.action_verdict import CodedRefusal
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_places
 
 # ---------------------------------------------------------------------------
@@ -72,7 +72,7 @@ class RequisitionBase(BaseModel):
     requisition_number: str = Field(..., max_length=50)
     title: str | None = Field(default=None, max_length=255)
     department: str | None = Field(default=None, max_length=120)
-    needed_by: date | None = None
+    needed_by: IsoDate | None = None
     justification: str | None = None
     vendor_id: str | None = None
     contract_id: str | None = None
@@ -105,7 +105,7 @@ class RequisitionUpdate(BaseModel):
     requisition_number: str | None = Field(default=None, max_length=50)
     title: str | None = Field(default=None, max_length=255)
     department: str | None = Field(default=None, max_length=120)
-    needed_by: date | None = None
+    needed_by: IsoDate | None = None
     justification: str | None = None
     vendor_id: str | None = None
     contract_id: str | None = None

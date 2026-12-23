@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 
 from app.api.pagination import PageMeta
 from app.schemas.action_verdict import CodedRefusal
@@ -680,8 +680,8 @@ class PortalNotificationPreferencesResponse(BaseModel):
 class PortalNotificationPreferencesUpdateRequest(BaseModel):
     """Partial update — an unspecified field leaves that preference unchanged."""
 
-    email_on_payment: bool | None = None
-    email_on_rejection: bool | None = None
+    email_on_payment: StrictBool | None = None
+    email_on_rejection: StrictBool | None = None
 
 
 # ---------------------------------------------------------------------------

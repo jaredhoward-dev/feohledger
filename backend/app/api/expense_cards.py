@@ -54,6 +54,7 @@ from app.models.expense import (
 )
 from app.models.organization import Organization
 from app.models.user import User
+from app.schemas.dates import IsoDate
 from app.schemas.expense import (
     CorporateCardMatchRequest,
     CorporateCardMatchSuggestion,
@@ -280,8 +281,8 @@ async def list_card_transactions(
     user: User = Depends(require_roles(*CARD_TXN_READ_ROLES)),
     reconciliation_status: str | None = Query(None),
     virtual_card_id: uuid.UUID | None = Query(None),
-    date_from: date | None = Query(None),
-    date_to: date | None = Query(None),
+    date_from: IsoDate | None = Query(None),
+    date_to: IsoDate | None = Query(None),
     pagination: PaginationParams = Depends(pagination_params),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
@@ -321,8 +322,8 @@ async def card_transaction_counts(
     db: AsyncSession = Depends(get_tenant_db),
     _user: User = Depends(require_roles(*CARD_TXN_READ_ROLES)),
     virtual_card_id: uuid.UUID | None = Query(None),
-    date_from: date | None = Query(None),
-    date_to: date | None = Query(None),
+    date_from: IsoDate | None = Query(None),
+    date_to: IsoDate | None = Query(None),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     """Per-reconciliation-status tallies for the ``/expenses`` Cards KPI row.

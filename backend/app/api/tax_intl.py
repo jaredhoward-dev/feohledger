@@ -21,7 +21,7 @@ the data layer. The rate adapter is selected from `Organization.settings.tax`
 from __future__ import annotations
 
 import logging
-from datetime import date
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +35,7 @@ from app.api.deps import (
 )
 from app.models.organization import Organization
 from app.models.user import User
+from app.schemas.dates import IsoDate
 from app.schemas.international_tax import (
     CountryRuleResponse,
     CountryTaxLineResponse,
@@ -280,8 +281,8 @@ async def compute_withholding_endpoint(
 # ---------------------------------------------------------------------------
 @router.get("/report", response_model=TaxReportResponse)
 async def tax_report(
-    period_start: date = Query(...),
-    period_end: date = Query(...),
+    period_start: Annotated[IsoDate, Query()],
+    period_end: Annotated[IsoDate, Query()],
     country: str | None = Query(None, min_length=2, max_length=2),
     db: AsyncSession = Depends(get_tenant_db),
     user: User = Depends(require_roles(*_REPORT_ROLES)),

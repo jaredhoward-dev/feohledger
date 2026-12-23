@@ -9,11 +9,10 @@ parsed to UUID in the router. See
 
 from __future__ import annotations
 
-from datetime import date
-
 from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.currency import CurrencyCode
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
 from app.utils.minor_units import excess_places
 
@@ -27,7 +26,7 @@ class StatementLineInput(BaseModel):
     """
 
     invoice_number: str | None = Field(default=None, max_length=100)
-    invoice_date: date | None = None
+    invoice_date: IsoDate | None = None
     # `vendor_statement_recon_lines.statement_amount` is Numeric(21, 3); the
     # input keeps the 16 integer digits Numeric(18, 2) took before 0184.
     # Up to three places here; the run's currency then holds each line to its
@@ -40,7 +39,7 @@ class ReconciliationCreate(BaseModel):
     """Create a reconciliation run from a pasted/normalised list of lines."""
 
     vendor_id: str
-    statement_date: date
+    statement_date: IsoDate
     statement_reference: str | None = Field(default=None, max_length=120)
     # Required, no default (decisions §402): the run matches only the ledger
     # in this currency, so an omitted one must not be read as USD. Missing or

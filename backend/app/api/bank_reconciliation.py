@@ -23,8 +23,9 @@ from __future__ import annotations
 import hashlib
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
@@ -67,6 +68,7 @@ from app.schemas.bank_reconciliation import (
     UnclearedPaymentResponse,
     UnmatchedDebitResponse,
 )
+from app.schemas.dates import IsoDate
 from app.services.audit_dispatch import dispatch_audit
 from app.services.bank_reconciliation import (
     EXPECTED_TO_CLEAR_STATUSES,
@@ -328,10 +330,10 @@ async def _statement_by_hash(
 @router.post("/upload", response_model=BankStatementResponse, status_code=status.HTTP_201_CREATED)
 async def upload_statement(
     response: Response,
+    period_start: Annotated[IsoDate, Form()],
+    period_end: Annotated[IsoDate, Form()],
     file: UploadFile = File(...),
     account_identifier: str = Form(...),
-    period_start: date = Form(...),
-    period_end: date = Form(...),
     # No default: a statement's currency is not knowable from the file, and
     # `USD` labelled a GBP statement in dollars (decisions §377).
     currency: str | None = Form(None),

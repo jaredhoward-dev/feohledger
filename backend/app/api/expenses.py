@@ -10,7 +10,7 @@ exist. See ``backend/docs/expense-management.md``.
 
 import logging
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
@@ -50,6 +50,7 @@ from app.models.expense import (
 from app.models.gl_account import GLAccount
 from app.models.organization import Organization
 from app.models.user import User
+from app.schemas.dates import IsoDate
 from app.schemas.expense import (
     ExpenseBulkGlCode,
     ExpenseBulkGlCodeResponse,
@@ -1020,8 +1021,8 @@ async def export_expenses(
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_AP_CLERK, ROLE_CFO)),
     status_filter: str | None = Query(None, alias="status"),
     category: str | None = Query(None),
-    date_from: date | None = Query(None),
-    date_to: date | None = Query(None),
+    date_from: IsoDate | None = Query(None),
+    date_to: IsoDate | None = Query(None),
     report_id: uuid.UUID | None = Query(None),
     search: str | None = Query(None),
     attachable: bool = Query(False),
