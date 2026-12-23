@@ -1458,11 +1458,19 @@ async def test_a_resend_within_the_hour_leaves_the_owners_link_alone(realdb, mon
                 before = (await s.get(Membership, child.owner_membership_id)).invite_expires_at
             earlier = await password_reset.issue_reset_token(owner_id, organization_id=child.id)
             sent.clear()
+            budgets: list[str] = []
+
+            async def spent(endpoint, *_a, **_k):
+                budgets.append(endpoint)
+
+            monkeypatch.setattr("app.api.partner.check_rate_limit", spent)
 
             r = await _resend_owner(realdb, child.id)
             assert r.status_code == 200, r.text
             assert set(r.json()) == {"child_id", "expires_at", "sent"}
             assert r.json()["sent"] is False
+            # A held re-send does not spend the budget of the ones that mail.
+            assert budgets == ["partner_owner_invitation_resend_request"]
             assert datetime.fromisoformat(r.json()["expires_at"]) == before
             assert sent == []
             assert await password_reset.peek_reset_token(earlier) == owner_id
@@ -1488,6 +1496,10 @@ async def test_a_resend_within_the_hour_leaves_the_owners_link_alone(realdb, mon
             r = await _resend_owner(realdb, child.id)
             assert r.status_code == 200, r.text
             assert r.json()["sent"] is True
+            assert budgets[1:] == [
+                "partner_owner_invitation_resend_request",
+                "partner_owner_invitation_resend",
+            ]
             assert [m.to for m in sent] == [address]
             if state == "fresh":
                 assert await password_reset.peek_reset_token(earlier) is None

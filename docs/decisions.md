@@ -48338,6 +48338,8 @@ Docs: `backend/docs/privacy.md` § A former member, § Deferred while open recor
 5. **A held re-send is recorded under its own action, with its actor, in both trails:** `user.invitation_resend_held` in the child (`delivery: "none"`, the partner's id and name, `owner: true`) and `partner.owner_invitation_resend_held` in the partner. The existing actions keep meaning "a mail went". The child's admins and owner can see a run of held requests and who made them.
 6. **The page says which happened.** `OwnerInvitationResent.sent` drives the Partner Admin toast: the existing "a new link went" line, or "the owner was sent a link in the last hour; it works until …; nothing new was sent" (six locales).
 
+**A held re-send does not spend the mail budget.** The route keeps two budgets per child: every request spends a looser one (`OWNER_RESEND_REQUESTS_PER_HOUR`, 30 an hour), which bounds the audit rows a held re-send writes, and only a request about to mail spends the 5 an hour. With one budget, five presses inside the hour sent nothing and then refused the sixth, the first that would have delivered a link (found in review). Pinned in `test_a_resend_within_the_hour_leaves_the_owners_link_alone`.
+
 **Rejected.**
 - *Lower the budget from 5 an hour.* Any budget above one an hour still lets a link be ended minutes after it is sent, and one an hour as a 429 tells the partner nothing about the link that is out.
 - *Answer `429` or `409` inside the window.* The partner's question is "does the owner have a working link"; the honest answer is yes, with its expiry. A refusal reads as a fault and invites another try.

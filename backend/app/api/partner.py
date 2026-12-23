@@ -1069,6 +1069,10 @@ PARTNER_OWNER_ALREADY_JOINED_MSG = "This workspace's owner has already joined."
 #: link always has this long to be used (decisions §897).
 OWNER_LINK_FRESH_WINDOW = timedelta(hours=1)
 
+#: Requests an hour per child the re-send route answers at all, held ones
+#: included; the 5 an hour applies to the ones that mail (decisions §897).
+OWNER_RESEND_REQUESTS_PER_HOUR = 30
+
 
 def _owner_link_still_fresh(invite_expires_at: datetime | None) -> bool:
     """Whether the owner's last link went inside the fresh window. The
@@ -1124,24 +1128,39 @@ async def resend_child_owner_invitation(
     still name who asked (``*.invitation_resend_held``, decisions §897).
 
     Partner admins only, for the partner's own children; budgeted per child
-    (5 an hour). ``409 partner_owner_already_joined`` when there is nothing to
-    re-send."""
+    (5 mails an hour; a held re-send does not spend one).
+    ``409 partner_owner_already_joined`` when there is nothing to re-send."""
     from app.models.membership import Membership
     from app.services import password_reset
 
     child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
+    # Two budgets per child. Every request spends the looser one, so a held
+    # re-send (which writes audit rows) is still bounded; only a request that
+    # is about to mail spends the 5 an hour, so presses answered with nothing
+    # sent cannot use up the re-send that would deliver a link (decisions §897).
     await check_rate_limit(
-        "partner_owner_invitation_resend",
+        "partner_owner_invitation_resend_request",
         request,
-        limit=5,
+        limit=OWNER_RESEND_REQUESTS_PER_HOUR,
         window_seconds=3600,
         subject=str(child.id),
     )
+
+    async def spend_mail_budget() -> None:
+        await check_rate_limit(
+            "partner_owner_invitation_resend",
+            request,
+            limit=5,
+            window_seconds=3600,
+            subject=str(child.id),
+        )
+
     require_link_base(child.slug, child.settings)
     partner_id, partner_name = org.id, org.name
 
     held = False
     if child.owner_handover_email:
+        await spend_mail_budget()
         email = child.owner_handover_email
         account = await membership_invitations.account_for_email(db, email)
         if account is None:
@@ -1225,6 +1244,8 @@ async def resend_child_owner_invitation(
         # Decided before the account's state is read, so the answer is the
         # same for both mails below (decisions §897).
         held = _owner_link_still_fresh(membership.invite_expires_at)
+        if not held:
+            await spend_mail_budget()
         # A set-password link, and the end of every earlier one, is only for
         # the account this was made for: one that has never had a password
         # and that this workspace alone uses. A membership stays "not joined"
