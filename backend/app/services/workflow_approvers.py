@@ -226,12 +226,12 @@ async def nobody_left_to_approve(
     try:
         if strategy == "specific":
             named = set(specific_approver_ids(approval_config))
-        elif strategy == "chain" and instance is not None:
+        elif strategy == "chain":
             applicable, _ = _route_chain(invoice, approval_config, org_settings=org_settings)
     except UnreadableApprovalStep:
         # Nobody can approve it, whoever is still here; the approval says why.
         return None
-    if strategy == "chain" and instance is not None:
+    if strategy == "chain":
         levels = [
             started_level(level, i)
             for i, level in enumerate(applicable)

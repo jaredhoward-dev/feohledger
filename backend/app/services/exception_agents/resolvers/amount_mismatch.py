@@ -61,14 +61,11 @@ class _NotApprovable(Exception):  # noqa: N818
 
 
 async def _approval_thresholds(db: AsyncSession, invoice: Invoice) -> dict:
-    """Pull the workflow-snapshot approval config for this invoice, or {}.
+    """The approval config the approve door reads for this invoice.
     Used to honour the CFO gate without a mutation."""
-    from app.services.workflow_engine import get_step_config, get_workflow_instance
+    from app.services.review import resolve_approval_config
 
-    instance = await get_workflow_instance(db, invoice.id)
-    if not instance or not instance.steps_config_snapshot:
-        return {}
-    return get_step_config(instance.steps_config_snapshot, "approval") or {}
+    return await resolve_approval_config(db, invoice)
 
 
 class AmountMismatchResolver(ExceptionResolver):

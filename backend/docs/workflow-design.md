@@ -89,6 +89,25 @@ Every engine 409 is a coded refusal (`api/refusals.coded_refusal`), so a client 
 
 `POST /api/invoices/bulk/status` carries the code and `params` on the row's skip beside its English `reason` (`api/invoices._refused_skip`), as it does for every coded refusal a row meets (the approval gates, resubmit, the close rule of §357). The web registry is `frontend/src/lib/api/codedRefusals.ts`, whose vitest reads these constants from the engine and fails on one with no sentence.
 
+## Every invoice carries its workflow
+
+Every path that creates an `Invoice` calls
+`workflow_engine.create_workflow_instance` in the same transaction (decisions
+§891); `tests/test_invoice_workflow_instance.py` fails on one that does not.
+The instance is where a chain's levels, the review round that approval links
+bind and an ERP push's claim are recorded.
+
+An invoice stored without one, before that held for every path, gets it from the
+first write that needs it, through `ensure_workflow_instance`: `/complete`, an
+approval, a rejection, a resubmit, a recall, an ERP push. It freezes the active
+workflow of the invoice's entity, outside any A/B experiment, under the
+invoice's row lock. Until then every reader is answered from that same active
+workflow (`review.resolve_approval_config`) and writes nothing, so the page's
+verdict, the "awaiting my decision" queue and the notifications say what the
+approval will do. A workspace with no active workflow has nothing to freeze and
+nothing to enforce: the approval goes through on its own gates and creates no
+workflow.
+
 ## Stage 1: Upload & Extraction
 
 **Endpoint:** `POST /api/invoices/upload` (multipart/form-data)
@@ -776,7 +795,8 @@ It applies when **all** of these hold:
   never the live definition) has an enabled `erp_export` step whose config holds
   `auto_send_on_approval: true` exactly. A missing key is off, which is what the
   builder shows for it, and so is the schema default a save fills in; an
-  invoice with no workflow instance never auto-sends;
+  invoice with no workflow instance never auto-sends (approving one creates it,
+  § Every invoice carries its workflow);
 - the approval **finalised** the invoice: `review.approve_invoice`'s last level
   (single, bulk, email / Slack / Teams, mobile, the exception agents),
   `/complete`'s amount-floor auto-approve, or the extraction worker's

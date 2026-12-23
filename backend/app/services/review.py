@@ -23,6 +23,7 @@ from app.services.workflow_engine import (
     advance_workflow,
     complete_current_step,
     create_workflow_step,
+    ensure_workflow_instance,
     get_step_config,
     get_workflow_instance,
     transition_invoice,
@@ -948,15 +949,19 @@ async def review_refusals(
             receipt_recorders=receipt_recorders,
             inspection_recorders=inspection_recorders,
         )
-        if approval_config.get("approver_strategy") == "chain" and instance:
-            scratch = SimpleNamespace(state_data=copy.deepcopy(instance.state_data or {}))
+        if approval_config.get("approver_strategy") == "chain":
+            # With no instance yet, the chain the approval would start: it
+            # creates the instance from these same steps (decisions §891).
+            scratch = SimpleNamespace(
+                state_data=copy.deepcopy(instance.state_data or {}) if instance else {}
+            )
             await _chain_level_gate(
                 scratch,
                 invoice,
                 actor.id,
                 approval_config,
                 org_settings=org_settings,
-                snapshot=instance.steps_config_snapshot,
+                snapshot=await _governing_steps(db, invoice, instance),
                 approvers=approvers,
             )
             seat_signers = await later_seat_signers(
@@ -1226,7 +1231,11 @@ async def approve_invoice(
     # `resolve_approval_config`. Resolved ONCE and threaded into
     # `_enforce_approval_thresholds` below, so the segregation / named-approver
     # gates and the money gates can never read different configs.
+    # An invoice stored without an instance gets it first, or a chain would have
+    # nowhere to record its levels (decisions §891).
     instance = await get_workflow_instance(db, invoice.id)
+    if instance is None:
+        instance = await ensure_workflow_instance(db, invoice)
     approval_config: dict = await resolve_approval_config(db, invoice, instance)
 
     # Segregation of duties + the single-level named-approver gate, before any
@@ -1385,7 +1394,7 @@ async def approve_invoice(
     # Multi-level chain: check if this approval satisfies the current level
     # or if more levels remain.
     on_behalf_of: str | None = None
-    if approval_config.get("approver_strategy") == "chain" and instance:
+    if approval_config.get("approver_strategy") == "chain":
         # Lock the workflow instance row to prevent concurrent approval races
         from app.models.workflow import WorkflowInstance
 

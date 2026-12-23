@@ -170,6 +170,12 @@ async def is_step_enabled(
         instance = await get_workflow_instance(db, invoice_id)
         if instance and instance.steps_config_snapshot:
             return _check_step_enabled(instance.steps_config_snapshot, step_type)
+        # None yet: the definition its own entity's invoices follow, which is
+        # the one :func:`ensure_workflow_instance` would freeze (decisions §891).
+        entity_id = await db.scalar(select(Invoice.entity_id).where(Invoice.id == invoice_id))
+        active = await resolve_active_workflow_definition(db, organization_id, entity_id)
+        if active is not None:
+            return _check_step_enabled(active.steps_config, step_type)
 
     defn = await get_or_create_workflow_definition(db, organization_id)
     return _check_step_enabled(defn.steps_config, step_type)
@@ -409,6 +415,10 @@ async def transition_invoice(
     validate_transition(invoice.status, target_status)
     _refuse_outside_the_recall(invoice, target_status, action_name)
     old_status = invoice.status.value
+    if target_status in (InvoiceStatus.ready_for_review, InvoiceStatus.rejected):
+        # A review round is counted on the instance, and approvers' links bind
+        # it, so an invoice stored without one gets it here (decisions §891).
+        await ensure_workflow_instance(db, invoice)
     invoice.status = target_status
     if target_status is InvoiceStatus.rejected:
         # A rejected invoice's confirmation of a bill in the ERP (§587) must
@@ -772,7 +782,7 @@ async def get_or_create_workflow_definition(
     return defn
 
 
-async def _definition_to_freeze(
+async def definition_to_freeze(
     db: AsyncSession, organization_id: uuid.UUID, entity_id: uuid.UUID | None
 ) -> WorkflowDefinition:
     """The definition a new invoice freezes, read under ``FOR SHARE`` so what
@@ -802,8 +812,22 @@ async def _definition_to_freeze(
     return defn
 
 
-async def create_workflow_instance(db: AsyncSession, invoice: Invoice) -> WorkflowInstance:
-    defn = await _definition_to_freeze(db, invoice.organization_id, invoice.entity_id)
+async def create_workflow_instance(
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    experiment: bool = True,
+    definition: WorkflowDefinition | None = None,
+) -> WorkflowInstance:
+    """Freeze the active workflow onto ``invoice``. Every path that creates an
+    invoice calls this in the same transaction (decisions §891; pinned by
+    ``tests/test_invoice_workflow_instance.py``).
+
+    ``experiment=False`` keeps the invoice out of a running A/B experiment: one
+    that is not entering the workflow now is no evidence about either arm.
+    ``definition`` is :func:`definition_to_freeze`'s answer for this entity,
+    when the caller asked it once for many invoices in this transaction."""
+    defn = definition or await definition_to_freeze(db, invoice.organization_id, invoice.entity_id)
     # A/B testing: if a running experiment targets this definition, the invoice
     # is deterministically assigned to a variant and that variant's config is
     # frozen onto the snapshot (respecting the per-invoice snapshot invariant).
@@ -813,7 +837,9 @@ async def create_workflow_instance(db: AsyncSession, invoice: Invoice) -> Workfl
     try:
         from app.services.workflow_experiments_runtime import maybe_assign_experiment_variant
 
-        variant_config = await maybe_assign_experiment_variant(db, invoice, defn)
+        variant_config = (
+            await maybe_assign_experiment_variant(db, invoice, defn) if experiment else None
+        )
         if variant_config is not None:
             snapshot = variant_config
     except Exception:  # noqa: BLE001 — experiment routing must never break creation
@@ -836,6 +862,40 @@ async def get_workflow_instance(db: AsyncSession, invoice_id: uuid.UUID) -> Work
         select(WorkflowInstance).where(WorkflowInstance.invoice_id == invoice_id)
     )
     return result.scalar_one_or_none()
+
+
+async def ensure_workflow_instance(db: AsyncSession, invoice: Invoice) -> WorkflowInstance | None:
+    """``invoice``'s workflow instance, created now when it has none.
+
+    An invoice stored before every path created one is given it by the first
+    write that has to record something on it: its approval, its entry into
+    review, its rejection, its push to the ERP (decisions §891). It freezes the
+    active definition, which is what ``review.resolve_approval_config`` had
+    been answering every reader with, so nothing they were shown changes. Only
+    writers call this; a page never does.
+
+    ``None`` when the workspace has no active definition: there is nothing to
+    freeze, and an approval must not be what makes one appear."""
+    instance = await get_workflow_instance(db, invoice.id)
+    if instance is not None:
+        return instance
+    if (
+        await resolve_active_workflow_definition(db, invoice.organization_id, invoice.entity_id)
+        is None
+    ):
+        return None
+    # One per invoice: a second writer waits here, then finds the first's. The
+    # invoice's row before the definition's, as every door takes them.
+    await db.execute(select(Invoice.id).where(Invoice.id == invoice.id).with_for_update())
+    instance = await get_workflow_instance(db, invoice.id)
+    if instance is not None:
+        return instance
+    instance = await create_workflow_instance(db, invoice, experiment=False)
+    if invoice.status is InvoiceStatus.ready_for_review:
+        # Already in review: the step whose age the escalation sweep reads.
+        await create_workflow_step(db, instance, "approval")
+        instance.current_step = 1
+    return instance
 
 
 async def create_workflow_step(

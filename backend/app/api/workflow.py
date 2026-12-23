@@ -71,9 +71,9 @@ from app.services.workflow_engine import (
     advance_workflow,
     create_workflow_instance,
     create_workflow_step,
+    ensure_workflow_instance,
     get_invoice_for_update,
     get_step_config,
-    get_workflow_instance,
     is_step_enabled,
     open_review_step,
     transition_invoice,
@@ -834,6 +834,9 @@ async def recall_approval(
             )
             raise HTTPException(status_code=code, detail=refused)
 
+        # The recall counts a new review round on the instance, which is what
+        # retires the old round's Approve links (decisions §891).
+        await ensure_workflow_instance(db, invoice)
         await review_svc.recall_approval(
             db, invoice, actor_id=user.id, reason=body.reason, org_settings=org.settings
         )
@@ -1484,7 +1487,7 @@ async def complete_invoice(
 
     if invoice.status == InvoiceStatus.new and approval_enabled:
         # Check auto_approve_below — skip review for small invoices
-        instance = await get_workflow_instance(db, invoice.id)
+        instance = await ensure_workflow_instance(db, invoice)
         approval_config: dict = {}
         if instance and instance.steps_config_snapshot:
             approval_config = get_step_config(instance.steps_config_snapshot, "approval")
