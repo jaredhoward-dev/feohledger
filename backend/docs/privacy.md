@@ -663,8 +663,9 @@ so the response already says how it went.
 - A workspace's own request emails nobody, and the form says so.
 - The reason is free text sent from our address, so
   `email_text.free_text_for_email` puts it on one line, removes markup
-  brackets and defangs links (`https[://]pay[.]example`) without dropping a
-  word, and the HTML part escapes it. No log line carries it or the address.
+  brackets and defangs links in any script and bare IP addresses
+  (`https[://]pay[.]example`, `1[.]2[.]3[.]4`, decisions §881) without dropping
+  a word, and the HTML part escapes it. No log line carries it or the address.
 
 The reason is also on the person's card, beside the new date. It is kept on the
 request row (`extension_reason`, beside `extended_due`, `extended_at`,

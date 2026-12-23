@@ -152,6 +152,15 @@ def test_free_text_keeps_its_words():
     assert free_text_for_email("a\u202eb\x00c", max_length=500) == "a b c"
 
 
+def test_a_reason_s_ip_address_or_other_script_domain_is_no_link_in_either_part():
+    """Decisions §881: some mail clients link both."""
+    _subject, text, html, _brand = _render(
+        "ja", reason="確認中です。правда。рф と 1.2.3.4/login を参照"
+    )
+    for part in (text, html):
+        assert "確認中です。правда[.]рф と 1[.]2[.]3[.]4/login を参照" in part
+
+
 def test_the_longest_reason_is_sent_whole():
     reason = ("a.bc " * 100).strip()
     assert _render("en", reason=reason)[1].count("a[.]bc") == 100
