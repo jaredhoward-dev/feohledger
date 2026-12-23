@@ -56,7 +56,13 @@ test.describe('/tax — US-dollar figures', () => {
 		);
 	});
 
-	test.afterEach(async () => {
+	test.afterEach(async ({ page }) => {
+		// Saving a figure re-reads the report, which some tests answer through
+		// `route.fetch()`. That re-read can still be in flight when the last
+		// assertion resolves, and the teardown then disposes the response under
+		// the handler. Retire the handlers first, as `a11y/target-size.spec.ts`
+		// explains.
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
 		tenantPsql(
 			`DELETE FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE vendor_name='${vendorName}')`
 		);
