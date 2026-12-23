@@ -1,0 +1,156 @@
+import { API_BASE, authedTenantHeaders, expect, test } from '../fixtures/helpers';
+import type { ProviderCredentialStatus } from '#lib/types/providerCredentials.ts';
+
+/**
+ * /organization → Provider keys: the sealed key of a single-key adapter block
+ * (decisions §659, §895), entered, replaced and removed on the page.
+ *
+ * What this pins is what only the browser can show: a saved key leaves the
+ * field empty and appears in no response, the punch-out secret and its host go
+ * together, and a key no provider uses can still be removed. The server rules
+ * are pytest's; which providers are offered is
+ * `lib/components/organization/adapterKeys.test.ts`.
+ *
+ * Every value is fake and nothing here calls a provider.
+ */
+
+type Page = import('@playwright/test').Page;
+
+const FX_KEY = 'fake-e2e-fx-key-0001';
+const FX_KEY_2 = 'fake-e2e-fx-key-0002';
+const PUNCHOUT_SECRET = 'fake-e2e-punchout-secret-0001';
+const KEEP = 'Leave blank to keep the stored value';
+
+const jsonHeaders = async (page: Page) => ({
+	...(await authedTenantHeaders(page)),
+	'Content-Type': 'application/json'
+});
+
+async function patchSettings(page: Page, settings: Record<string, unknown>): Promise<void> {
+	const resp = await page.request.patch(`${API_BASE}/api/organization`, {
+		headers: await jsonHeaders(page),
+		data: { settings }
+	});
+	expect(resp.status()).toBe(200);
+}
+
+async function stored(page: Page): Promise<ProviderCredentialStatus> {
+	const resp = await page.request.get(`${API_BASE}/api/organization/credentials`, {
+		headers: await authedTenantHeaders(page)
+	});
+	expect(resp.status()).toBe(200);
+	return (await resp.json()) as ProviderCredentialStatus;
+}
+
+/** Drop the block's key and put its provider back to the built-in mock. Not for
+ *  `qms`: any `settings.qms` block opts the tenant into the inspection sync. */
+async function reset(page: Page, block: 'fx' | 'punchout'): Promise<void> {
+	await removeKey(page, block);
+	await patchSettings(page, { [block]: { provider: 'mock' } });
+}
+
+async function removeKey(page: Page, block: 'fx' | 'punchout' | 'qms'): Promise<void> {
+	const resp = await page.request.delete(`${API_BASE}/api/organization/credentials/${block}`, {
+		headers: await authedTenantHeaders(page)
+	});
+	expect(resp.status()).toBe(200);
+}
+
+const saved = (page: Page, block: string, method: 'PUT' | 'DELETE') =>
+	page.waitForResponse(
+		(r) =>
+			r.url().endsWith(`/api/organization/credentials/${block}`) &&
+			r.request().method() === method &&
+			r.status() === 200
+	);
+
+test.describe('/organization provider keys', () => {
+	test('a key is entered, replaced and removed, and never read back', async ({ page }) => {
+		await patchSettings(page, { fx: { provider: 'openexchangerates' } });
+		try {
+			await page.goto('/organization?section=provider-keys');
+			const field = page.getByTestId('adapter-keys-fx-secret');
+			const save = page.getByTestId('adapter-keys-fx-save');
+			await expect(field).toHaveValue('');
+
+			// Nothing typed: said in place, and nothing sent.
+			await save.click();
+			await expect(page.getByTestId('adapter-keys-fx-error')).toContainText('Nothing to save');
+
+			for (const key of [FX_KEY, FX_KEY_2]) {
+				await field.fill(key);
+				const put = saved(page, 'fx', 'PUT');
+				await save.click();
+				expect(await (await put).text()).not.toContain(key);
+				await expect(field).toHaveValue('');
+				await expect(field).toHaveAttribute('placeholder', KEEP);
+				expect((await stored(page)).fx).toEqual(['api_key']);
+			}
+
+			await page.getByTestId('adapter-keys-fx-secret-clear').check();
+			const removed = saved(page, 'fx', 'PUT');
+			await save.click();
+			await removed;
+			await expect(page.getByTestId('adapter-keys-fx-secret-clear')).toHaveCount(0);
+			expect((await stored(page)).fx).toEqual([]);
+		} finally {
+			await reset(page, 'fx');
+		}
+	});
+
+	test('the punch-out secret is saved only together with its supplier host', async ({ page }) => {
+		await patchSettings(page, { punchout: { provider: 'cxml' } });
+		try {
+			await page.goto('/organization?section=provider-keys');
+			const secret = page.getByTestId('adapter-keys-punchout-secret');
+			const host = page.getByTestId('adapter-keys-punchout-host');
+			const save = page.getByTestId('adapter-keys-punchout-save');
+			const error = page.getByTestId('adapter-keys-punchout-error');
+
+			await secret.fill(PUNCHOUT_SECRET);
+			await save.click();
+			await expect(error).toContainText('together');
+			// Refused before anything was sent, so the typed secret is still there.
+			await expect(secret).toHaveValue(PUNCHOUT_SECRET);
+			expect((await stored(page)).punchout).toEqual([]);
+
+			await host.fill('catalog.example.com');
+			await expect(error).toHaveText('');
+			const put = saved(page, 'punchout', 'PUT');
+			await save.click();
+			expect(await (await put).text()).not.toContain(PUNCHOUT_SECRET);
+			await expect(secret).toHaveValue('');
+			await expect(host).toHaveValue('');
+			expect((await stored(page)).punchout).toEqual(['shared_secret', 'shared_secret_host']);
+		} finally {
+			await reset(page, 'punchout');
+		}
+	});
+
+	test('a key an unfinished integration cannot use is only removable', async ({ page }) => {
+		const put = await page.request.put(`${API_BASE}/api/organization/credentials/qms`, {
+			headers: await jsonHeaders(page),
+			data: { set: { api_key: 'fake-e2e-qms-key-0001' } }
+		});
+		expect(put.status()).toBe(200);
+		try {
+			await page.goto('/organization?section=provider-keys');
+			const group = page.getByTestId('adapter-keys-qms');
+			await expect(group).toContainText('not finished yet');
+			await expect(group.locator('input')).toHaveCount(0);
+
+			const remove = page.getByTestId('adapter-keys-qms-remove');
+			await remove.click();
+			await expect(remove).toHaveText('Confirm: remove stored key');
+			const removed = saved(page, 'qms', 'DELETE');
+			await remove.click();
+			await removed;
+			await expect(remove).toHaveCount(0);
+			// The button is gone; focus stays in its group (WCAG 2.4.3).
+			await expect(group).toBeFocused();
+			expect((await stored(page)).qms).toEqual([]);
+		} finally {
+			await removeKey(page, 'qms');
+		}
+	});
+});

@@ -85,6 +85,7 @@ const PANELS = [
 	['email-intake', 'Email Intake'],
 	['chat', 'Chat Notifications'],
 	['data-sync', 'Data Sync'],
+	['provider-keys', 'Provider keys'],
 	['payments', 'Payments (ACH / Wire / RTP)'],
 	['cards', 'Virtual Cards'],
 	['match-rules', 'PO match rules'],
@@ -117,6 +118,7 @@ const ADMIN_ONLY_PANELS = [
 	['extraction', 'AI Extraction', 'extraction-admin-only'],
 	['erp', 'Accounting system', 'erp-admin-only'],
 	['commerce', 'Commerce & inventory', 'commerce-admin-only'],
+	['provider-keys', 'Provider keys', 'adapter-keys-admin-only'],
 	['payments', 'Payments (ACH / Wire / RTP)', 'payments-admin-only'],
 	['cards', 'Virtual Cards', 'cards-admin-only'],
 	['security', 'Security', 'security-admin-only'],
@@ -142,6 +144,8 @@ const ADMIN_ONLY_PANELS = [
  */
 const ADMIN_BODY: Partial<Record<(typeof ADMIN_ONLY_PANELS)[number][0], string>> = {
 	close: '[data-testid="close-workspace-blocked"]',
+	// The e2e tenants name no provider for these blocks, so no key is offered.
+	'provider-keys': '[data-testid="adapter-keys-sanctions"]',
 	// The mint button: the panel is one action, not a form.
 	'partner-link': 'button',
 	// No e2e tenant has partner access, so an admin is offered the switch.
