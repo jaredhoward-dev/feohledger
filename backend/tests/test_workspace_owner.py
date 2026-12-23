@@ -1152,6 +1152,17 @@ async def _resend_owner(realdb, child_id, role="admin"):
         return await c.post(f"/api/partner/children/{child_id}/owner-invitation/resend")
 
 
+async def _age_owner_link(realdb, child, hours=2):
+    """The owner's last link went ``hours`` ago: past the hour in which a
+    re-send leaves it alone (decisions §897)."""
+    from datetime import timedelta
+
+    async with realdb.control_sessionmaker()() as s:
+        m = await s.get(Membership, child.owner_membership_id)
+        m.invite_expires_at -= timedelta(hours=hours)
+        await s.commit()
+
+
 @pytest.mark.usefixtures("cleanup", "links", "session_redis")
 async def test_the_partner_resends_a_handover_invitation_with_no_live_row(realdb, monkeypatch):
     """The interim staffer left and the client owner's invitation is gone
@@ -1282,9 +1293,11 @@ async def test_the_partner_resends_a_new_owners_set_password_link(realdb, monkey
             assert r.status_code == 201, r.text
             child = await _child(realdb, slug)
             assert await _owner_pending(realdb, child.id) is True
+            await _age_owner_link(realdb, child)
             sent.clear()
             r = await _resend_owner(realdb, child.id)
             assert r.status_code == 200, r.text
+            assert r.json()["sent"] is True
             (mail,) = sent
             assert mail.to == address and link_mode(mail) == "set"
             assert "replaces any earlier link" in mail.body_text
@@ -1346,12 +1359,14 @@ async def test_the_resend_sets_no_password_for_an_account_already_in_use(
                 else:
                     s.add(Membership(user_id=owner_id, organization_id=other_org))
                 await s.commit()
+            await _age_owner_link(realdb, child)
             # A link the other workspace's sign-in page issued for the account.
             elsewhere = await password_reset.issue_reset_token(owner_id, organization_id=other_org)
             sent.clear()
             r = await _resend_owner(realdb, child.id)
             assert r.status_code == 200, r.text
-            assert set(r.json()) == {"child_id", "expires_at"}
+            assert set(r.json()) == {"child_id", "expires_at", "sent"}
+            assert r.json()["sent"] is True
             assert r.json()["child_id"] == str(child.id)
             (mail,) = sent
             assert mail.to == address
@@ -1391,13 +1406,115 @@ async def test_the_resend_for_a_fresh_account_replaces_its_earlier_link(realdb, 
         async with granted_partner(realdb, "a"):
             child, owner_id = await _provisioned_owner(realdb, slug, address)
             earlier = await password_reset.issue_reset_token(owner_id, organization_id=child.id)
+            await _age_owner_link(realdb, child)
             sent.clear()
             r = await _resend_owner(realdb, child.id)
             assert r.status_code == 200, r.text
-            assert set(r.json()) == {"child_id", "expires_at"}
+            assert set(r.json()) == {"child_id", "expires_at", "sent"}
+            assert r.json()["sent"] is True
             (mail,) = sent
             assert link_mode(mail) == "set"
             assert await password_reset.peek_reset_token(earlier) is None
+            row = await _last_audit_in(realdb, child.db_name, "user.invitation_resent")
+            assert row.actor_id == realdb.info("a").users["admin"]
+            assert row.details["delivery"] == "email_link"
+            assert (
+                await _last_audit_in(realdb, child.db_name, "user.invitation_resend_held") is None
+            )
+    finally:
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+@pytest.mark.parametrize("state", ["fresh", "has_password"])
+async def test_a_resend_within_the_hour_leaves_the_owners_link_alone(realdb, monkeypatch, state):
+    """A link went to the new owner less than an hour ago: the partner's
+    re-send mails nothing and ends nothing, answers with that link's expiry,
+    and both trails name who asked (decisions §897). The answer is the same
+    whether or not the account has since set a password."""
+    from datetime import datetime
+
+    from app.services import password_reset
+    from app.utils.passwords import hash_password
+    from tests.partner_capability_helpers import granted_partner
+
+    sent = capture_outbox(monkeypatch)
+    slug = f"rh{uuid.uuid4().hex[:10]}"
+    address = f"owner@{slug}.test"
+    try:
+        async with granted_partner(realdb, "a"):
+            child, owner_id = await _provisioned_owner(realdb, slug, address)
+            if state == "has_password":
+                async with realdb.control_sessionmaker()() as s:
+                    await s.execute(
+                        update(User)
+                        .where(User.id == owner_id)
+                        .values(hashed_password=await hash_password("Chosen-Myself-9"))
+                    )
+                    await s.commit()
+            # 59 minutes on, the link the owner holds is still inside the hour.
+            await _age_owner_link(realdb, child, hours=59 / 60)
+            async with realdb.control_sessionmaker()() as s:
+                before = (await s.get(Membership, child.owner_membership_id)).invite_expires_at
+            earlier = await password_reset.issue_reset_token(owner_id, organization_id=child.id)
+            sent.clear()
+
+            r = await _resend_owner(realdb, child.id)
+            assert r.status_code == 200, r.text
+            assert set(r.json()) == {"child_id", "expires_at", "sent"}
+            assert r.json()["sent"] is False
+            assert datetime.fromisoformat(r.json()["expires_at"]) == before
+            assert sent == []
+            assert await password_reset.peek_reset_token(earlier) == owner_id
+            async with realdb.control_sessionmaker()() as s:
+                m = await s.get(Membership, child.owner_membership_id)
+                assert m.invite_expires_at == before
+            assert await _owner_pending(realdb, child.id) is True
+
+            actor = realdb.info("a").users["admin"]
+            row = await _last_audit_in(realdb, child.db_name, "user.invitation_resend_held")
+            assert row is not None and row.actor_id == actor
+            assert row.details["delivery"] == "none" and row.details["owner"] is True
+            assert row.details["partner_org_id"] == str(realdb.info("a").org_id)
+            assert await _last_audit_in(realdb, child.db_name, "user.invitation_resent") is None
+            partner_row = await _last_audit_in(
+                realdb, realdb.info("a").db_name, "partner.owner_invitation_resend_held"
+            )
+            assert partner_row is not None and partner_row.actor_id == actor
+            assert partner_row.details["child_org_id"] == str(child.id)
+
+            # Past the hour the re-send replaces the link again.
+            await _age_owner_link(realdb, child, hours=1)
+            r = await _resend_owner(realdb, child.id)
+            assert r.status_code == 200, r.text
+            assert r.json()["sent"] is True
+            assert [m.to for m in sent] == [address]
+            if state == "fresh":
+                assert await password_reset.peek_reset_token(earlier) is None
+    finally:
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_a_first_link_that_never_went_does_not_hold_the_resend_back(realdb, monkeypatch):
+    """Provisioning could not mail the owner's link: the membership records
+    no link date, so the partner's first re-send mails one at once."""
+    from tests.partner_capability_helpers import granted_partner
+
+    slug = f"rz{uuid.uuid4().hex[:10]}"
+    address = f"owner@{slug}.test"
+    try:
+        async with granted_partner(realdb, "a"):
+            capture_outbox(monkeypatch, fail=True)
+            child, _ = await _provisioned_owner(realdb, slug, address)
+            async with realdb.control_sessionmaker()() as s:
+                m = await s.get(Membership, child.owner_membership_id)
+                assert m.invite_expires_at is None and m.accepted_at is None
+            sent = capture_outbox(monkeypatch)
+            r = await _resend_owner(realdb, child.id)
+            assert r.status_code == 200, r.text
+            assert r.json()["sent"] is True
+            assert [m.to for m in sent] == [address]
     finally:
         await _drop_child(realdb, slug)
 
