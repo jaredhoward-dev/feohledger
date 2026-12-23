@@ -48956,3 +48956,41 @@ the invoice's, held across SQS in `lambda` audit mode). Backfilling from
 
 **Left as it is.** A payment someone deletes in the ERP is learned at the next
 retry, not when it happens.
+
+## 910. A vendor's payments that need a US-dollar figure are listed from its `/tax` row, by the 1099's own rule and within the selected entity (narrows the §907 follow-up (c))
+
+**Context.** §907 records a payment's US-dollar figure from its History row on
+`/payments`. The `/tax` page counts a vendor's payments with none ("No USD
+figure") but could not say which they are, and the History list cannot be
+filtered to them.
+
+**Decision.** `GET /api/tax/vendors/{id}/usd-figures?year=` (admin,
+`ap_manager`, `cfo`) lists one vendor's completed payments of the year that
+state no US-dollar figure of their own, each with the figure recorded for it,
+if any. `/tax` opens it from the vendor's row, and each payment opens §907's
+form: there is one form for this figure.
+
+- **The list reads the 1099's rule, not a copy.** It calls
+  `payment_reporting_amount_sql` in US dollars without the recorded figure, so
+  it holds exactly the payments the first two rungs cannot state. Those with
+  no recorded figure are the row's `unconverted_payment_count` (tested). The
+  others stay listed so a figure can be corrected, until a filing is in force.
+- **Entity scope.** The report spans every entity; the `PUT` that records a
+  figure takes only the selected one's payments. So the list keeps to the
+  selected entity and returns how many it left out: with no figure
+  (`other_entity_missing_count`) and with one (`other_entity_recorded_count`).
+  A vendor of another entity is 404, and the page says to switch entity.
+- **A figure says where it counts, by the report's rail rule.** A card payment
+  is on no 1099. `payment_1099_shares_sql` is the report's own split, now read
+  by both, so each figure carries `usd_on_1099` and `usd_paid_by_card`.
+
+**Rejected.** Listing every entity's payments: it would offer forms that answer
+404. Widening the `PUT` to every entity: a write should not ignore the
+selected one. Leaving other entities' payments out silently: the row's count
+and the list would disagree with no reason given.
+
+**Left open.** History has no filter for these payments, and its rows are
+still offered by §907's rule (`docs/followups.md`).
+
+**Guards.** `tests/test_tax.py::test_the_usd_figure_list_*`, `::test_a_listed_figure_*`;
+`tests/test_entity_scope_by_id_sweep.py`; `tests-e2e/tax/usd-figures.spec.ts`.

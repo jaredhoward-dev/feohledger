@@ -341,7 +341,7 @@ async def record_usd_figure(
       always: a payment recorded afterwards with a date inside the filed year,
       or a vendor made eligible afterwards, was not there to refuse on, so a
       first figure can carry a vendor over the threshold with no form filed.
-      Nothing flags that vendor yet (``docs/followups.md``).
+      The 1099 report marks that vendor (``tax_1099_filed_state``, decisions §905).
     * **A filing in flight.** Any write is refused while a filing for the
       payment's tax year is being submitted (:func:`tax_year_lock_sql`), so the
       filing check below reads a settled answer.
