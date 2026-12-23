@@ -48736,3 +48736,148 @@ something, and is owed that it is a requirement and not a suggestion).
 last factor off, when the requirement comes only from another workspace; the
 server refuses the removal with its own message. That is the rest of the
 §768 follow-up's ground, not this one's.
+
+## 904. The 1099 report marks what changed after the year was filed, read from the stored filings (narrows the §900 follow-up)
+
+**Problem.** A payment can land in a tax year after that year's batch went out: one recorded outside FeohLedger with a back-dated paid date, or a first recorded US-dollar figure on a payment that had none (§900 allows the first figure after a filing on purpose). Either can take a vendor over a threshold, or move a filed vendor's total. The report showed the new total and nothing said a form was owed or a filed one was short; for a recorded figure the only trace was `tax_year_had_filing: true` on its audit row, and a back-dated payment left none.
+
+**Decision.** `GET /api/tax/1099-report` reads the year's stored filings on every request and marks its rows (`services/tax_1099_filed_state.py`). No write path, no migration, no change to what a filing does.
+
+- **What a filing keeps.** `tax_1099_filings.result.forms` has one entry per form sent: `vendor_id`, `form_type`, the partner's per-form `accepted`. That is the vendor set, and the only record of which form a batch was for: the row has no form-type column. `result.box_breakdown` has each vendor's `form_total` (a decimal string) on filings made since the per-box split. That is the filed amount.
+- **In force** is §900's rule, `payment_usd_figure._year_has_filing`: any status but `rejected`. Within a batch a form counts as filed only when its own `accepted` is true, so a vendor turned away in a `partial` batch is still owed a form.
+- **`forms_owed_after_filing`** (row, list of form types): the vendor would be filed on the form today, a batch for that form is in force, and no accepted form names the vendor. "Would be filed today" is the filing door's own three tests in one function, `filable_amount`: 1099-eligible, a box on the form at its threshold (`row_requires_form`), a positive form total.
+- **`filed_amount_differences`** (row, `[{form_type, filed_amount, current_amount}]`): the stored amount is not exactly what would be filed today. Decimal equality, no tolerance; `900.00` and `900.000` are equal. A filed vendor who would no longer be filed compares against zero.
+- **`changed_since_filing`** (row) is either list non-empty. The summary carries `filing_in_force`, `vendor_count_changed_since_filing` (each vendor once), `vendor_count_form_owed_after_filing` and `vendor_count_filed_amount_differs`. The counts span every row, eligible or not: a filed vendor since marked ineligible still differs.
+- **Per form, not per year.** A NEC filing in force does not make a vendor who needs a MISC "left out": that batch has not been run. A form is owed only where a batch for that form is proven by a stored form entry.
+- **Several filings of one form** (different idempotency keys): the latest accepted form for the vendor is what was filed, ordered by `submitted_at`. It is the last thing the partner was told.
+- **Nothing guessed.** A filing with no stored amount (made before the per-box split, or an unreadable `form_total`) marks the vendor as filed and never as differing. A filing that sent no forms names no form and marks nothing. The mock partner answers an empty batch `rejected`, so that case arises only with a partner that accepts one.
+- **The repeat `file` under a used key is unchanged.** It answers the stored result with `already_filed: true` before any report is built, so it names neither the owed vendor nor the moved amount. The report is where both are stated; the stored answer stays what was filed.
+- **The marks are set in the endpoint,** by `mark_report` after `build_1099_report`. The filing door and the PDF door build the same report and do not need the extra read; the dashboard does not carry the marks.
+
+**Rejected.**
+- Flagging at write time (when a figure or a back-dated payment lands): two write paths today and any later one would each have to remember, and nothing would mark a state that already exists. A read is true however the state arose.
+- Opening an exception per vendor: a payment-queue object for a tax-form state, with a lifecycle (resolve, dismiss) that has no honest meaning until corrected returns exist.
+- Marking any over-threshold vendor absent from any filing of the year: reports a vendor as left out of a batch that was never run for its form.
+- Reading a filing's form from its idempotency key (the default is `org:year:form`): a caller may supply any key, so it is an inference, not a record.
+- A tolerance on the amount comparison: the form takes cents, and a difference of a cent is a different form.
+- Adding the marks to the `already_filed` answer: it would turn the stored result of a filing into a live report and change what an idempotent replay returns.
+- A `form_type` column and per-form amount rows on the filing now: a migration for a read that the stored `result` already answers in every case but an empty batch; recorded as the durable fix in `docs/followups.md`.
+
+**Left open** (`docs/followups.md`). The `/tax` page does not show the marks. There are no corrected or late-original returns: the difference cannot be filed, and filing the owed vendor under a new idempotency key re-sends every vendor on that form. The filing row still has no form-type column.
+
+**Guards.** `tests/test_tax_1099_filed_state.py` (pure); `tests/test_tax.py::test_1099_report_marks_what_changed_after_the_year_was_filed`, `::test_1099_report_reads_nothing_from_a_rejected_or_other_year_filing`.
+
+## 905. Removing a factor an account is required to keep is a coded refusal, and the profile page learns it from that answer, not from `/auth/me` (closes what §903 left as it is)
+
+**Context.** Since §768 a second factor is required of an account wherever
+any workspace it belongs to requires one. The profile page keys its "Your
+organization requires MFA" lines, and the hiding of "Disable MFA", on
+`mfa_required_by_org`, which is this workspace's own setting (§903). On the
+page of a workspace that asks for none, for an account another workspace
+requires one of, the page showed nothing and offered to turn the
+authenticator off or remove the last passkey. The server refused both
+(`POST /api/auth/mfa/disable`, `DELETE /api/auth/mfa/passkey/{id}`), after
+the step-up, with a `400` whose `detail` was a plain English string: "A
+second factor is required for this account, so the last one can't be
+removed." So a reader in any other language got English in a toast, and the
+form stayed there to be tried again.
+
+**Decision.**
+
+- **The refusal is coded.** Both routes answer
+  `400 second_factor_still_required` through `coded_refusal`, with the
+  message "A workspace you belong to requires a second factor, so this one
+  can't be removed." and no params. It is the same sentence whichever
+  workspace requires it, the session's own included (§903's wording, for
+  §903's reason). "This one", not "the last one": turning TOTP off is
+  refused while a requirement stands even when a passkey remains, so "last"
+  was not always true. The status stays `400`.
+- **No account-wide flag on `GET /api/auth/me`.** The page keeps offering the
+  removal where this workspace does not require a factor, and learns
+  otherwise from the refusal. When it arrives, the Two-factor card replaces
+  the disable form with the localized sentence and the Passkeys card shows
+  it above the list, until the page is loaded again
+  (`isSecondFactorStillRequired`, `api/authRefusals.ts`). Where this
+  workspace requires it, nothing changes: the page already says so and
+  offers no form.
+- **The sentence is stated by `api/authRefusals.ts`**
+  (`authRefusal.secondFactorStillRequired`, six locales), the table the
+  profile page's other step-up refusals already read.
+
+**Why no flag.** Both removal routes check the requirement after the
+step-up on purpose, "so only the person is told" (§768). A boolean on
+`/auth/me` tells every holder of the session's token, before any proof,
+that some workspace of the account requires a second factor. Restricting it
+to a session the account itself established (§717's line) narrows that but
+does not close it: a stolen own-proof token is the case the step-up exists
+for, and it would read the flag for free. It would also leave the gap open
+for a session a workspace's identity provider opened, which must not be
+told, so the refusal path has to exist and be localized either way; the
+flag would buy one fewer click for some sessions at the cost of a second
+rule about who may see it. What the sign-in tells an account (`must_enroll`)
+is told once, to someone who has just proved the password; `/auth/me` is
+read on every page load.
+
+**Rejected.** The flag for own-proof sessions only (above). Showing the
+neutral notice on every profile page of a multi-workspace account ("a
+workspace you belong to may require…"): it is a guess, and it would hide a
+removal that is allowed. Keying the notice on `must_enroll` remembered from
+sign-in: it is only sent to an account with no factor, which has nothing to
+remove.
+
+**Accepted.** On such a page the person meets the rule only by trying, and
+proves themselves first. The page forgets on reload and offers the form
+again; the server's answer does not change. The phone has no screen that
+removes a factor, so it has no such gap; its coded-refusal table does not
+state the new code and would show the server's English if it ever met it.
+
+## 906. A payment's US-dollar figure is recorded from its History row on `/payments`, offered by what the payload can prove (narrows the §900 follow-up (c))
+
+**Context.** §900 gave a completed payment made in another currency a
+recorded US-dollar figure (`PUT /api/payments/{id}/usd-reported-amount`,
+`payment.record_external`) and no screen. The `/tax` page counts the payments
+the 1099 leaves out, per vendor and in total; it has no list of them, and no
+endpoint returns one.
+
+**Decision.** The action is a row action, **USD figure**, on the History tab
+of `/payments`, opening `components/payments/UsdFigureModal.svelte` (its own
+chunk, fetched on first open).
+
+- **On the payment, not on `/tax`.** The figure is a fact about one payment,
+  and History is where a completed payment already carries its other
+  after-the-fact actions (remittance, accept settlement, void). `/tax` has
+  only a count to hang a form on, so it gets a link to the completed History
+  list when the count is not zero.
+- **Offered to `payment.record_external` on a row that is `completed` and
+  whose `currency` is not `USD`** (`utils/paymentUsdFigure.ts::
+  canRecordUsdFigure`). Those are the two halves of the server's gate the
+  payload states. The third, a dollar leg locked at international prepare
+  (`source_amount`), is not on the payload, so such a row is offered the
+  action and the server's `payment_usd_figure_established` is shown in the
+  dialog. A payment whose currency is unknown has no dollar figure either and
+  is offered.
+- **One dialog records and corrects.** When the row carries a figure the
+  dialog shows it (amount, source, rate date) and opens on those values; the
+  submit then reads "Save correction". The row shows a recorded figure under
+  its amount ("For the 1099: $2,190.00"), always in US dollars.
+- **The payment's own amount is shown, never compared.** The dialog states
+  what was paid and when beside the form. It computes no rate and no
+  plausibility band: the server converts nothing (§35) and the client does
+  no arithmetic on money.
+- **The amount is sent as the text typed**, checked for dollars and cents
+  (at most 13 integer digits, greater than zero) and never passed through a
+  float. The rate date is limited to the reader's today; the window around
+  the payment is the server's to state (`payment_usd_figure_as_of_out_of_range`).
+
+**Rejected.** A per-vendor list of payments needing a figure opened from the
+`/tax` row (needs a filter or a verdict the API does not have; tracked in
+`docs/followups.md`). Hiding the action once a figure is recorded (a
+correction is the same route and the same duty). Withholding the action when
+the client cannot rule out a dollar leg (it never can, so nobody could record
+a figure). A separate label for the correcting row action (one more string
+in six locales for a state the dialog already states).
+
+**Follow-up (c).** The payments that need a figure cannot be listed or
+filtered, and the phone's payment model does not carry the four fields
+(`docs/followups.md`). The plausibility check §900 left open named this
+screen as a trigger; the screen adds none.
