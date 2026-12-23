@@ -17,6 +17,7 @@
 	 * outside its window, a year already filed) is stated in place, localized by
 	 * the API client, and the dialog stays open so nothing typed is lost.
 	 */
+	import { untrack } from 'svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Money from '#lib/components/ui/Money.svelte';
 	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
@@ -46,12 +47,13 @@
 	const uid = $props.id();
 	// The dialog is mounted per payment (`{#if target}`), so the form's
 	// starting values are read once from the payment it opened on.
-	const correcting = hasRecordedUsdFigure(payment);
+	const opened = untrack(() => payment);
+	const correcting = hasRecordedUsdFigure(opened);
 	const maxDate = localToday();
 
-	let amount = $state(correcting ? String(payment.usd_reported_amount) : '');
-	let source = $state(payment.usd_reported_rate_source ?? '');
-	let asOf = $state(payment.usd_reported_as_of ?? '');
+	let amount = $state(correcting ? String(opened.usd_reported_amount) : '');
+	let source = $state(opened.usd_reported_rate_source ?? '');
+	let asOf = $state(opened.usd_reported_as_of ?? '');
 	let errors = $state<Partial<Record<UsdFigureField, MessageKey>>>({});
 	let saving = $state(false);
 	let error = $state('');
