@@ -188,6 +188,10 @@ class PaymentRailPart(BaseModel):
     amount: MoneyAmount
 
 
+def _iso_or_none(value) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
 class PaymentResponse(BaseModel):
     id: str
     correlation_id: str | None
@@ -304,6 +308,15 @@ class PaymentResponse(BaseModel):
     # before migration 0130), never an empty list standing in for "unknown".
     rail_breakdown: list[PaymentRailPart] | None = None
 
+    # The US-dollar figure a person recorded for a completed payment that
+    # carries none, with its rate's source and date (decisions §900): what the
+    # 1099 counts for it. All `None` when none is recorded, which is every
+    # payment in dollars or with a dollar leg.
+    usd_reported_amount: OptionalMoneyAmount = None
+    usd_reported_rate_source: str | None = None
+    usd_reported_as_of: str | None = None
+    usd_reported_at: str | None = None
+
     model_config = {"from_attributes": True}
 
     @classmethod
@@ -341,6 +354,10 @@ class PaymentResponse(BaseModel):
             card_id=str(card.id) if card else None,
             card_charge_settled=_card_charge_settled(p, card),
             rail_breakdown=_rail_breakdown(getattr(p, "rail_breakdown", None)),
+            usd_reported_amount=getattr(p, "usd_reported_amount", None),
+            usd_reported_rate_source=getattr(p, "usd_reported_rate_source", None),
+            usd_reported_as_of=_iso_or_none(getattr(p, "usd_reported_as_of", None)),
+            usd_reported_at=_iso_or_none(getattr(p, "usd_reported_at", None)),
         )
 
 

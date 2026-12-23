@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import and_, case, extract, func, select, true
+from sqlalchemy import and_, case, extract, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice import Invoice
@@ -746,8 +746,9 @@ async def build_1099_report(
     value. ``currency_conversion.payment_reporting_amount_sql`` resolves each
     payment's outflow into USD — the rate-locked ``source_amount`` when the
     payment carries a USD leg, otherwise ``amount`` when the invoice is already
-    in USD — and a payment
-    neither rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
+    in USD, otherwise the dollar figure a person recorded for it
+    (``services/payment_usd_figure``, decisions §900) — and a payment
+    no rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
     counted on ``unconverted_payment_count`` instead. Nothing is converted at
     read time; a rate fetched on a read would make a filed historical total
     move under the reader.
@@ -772,6 +773,9 @@ async def build_1099_report(
         payment_source_amount=Payment.source_amount,
         payment_source_currency=Payment.source_currency,
         invoice_currency=Invoice.currency,
+        # The dollar figure a person recorded for a payment with none
+        # (decisions §900): the resolver's last rung, and this is its one reader.
+        payment_usd_reported_amount=Payment.usd_reported_amount,
     )
     countable = reported.is_expressible
     # One payment made on several rails (an ERP bill paid by cheque and card)
@@ -783,8 +787,21 @@ async def build_1099_report(
     # parts are in. Otherwise the payment counts as
     # its `method` says, which for a split one is NULL: reportable, whole.
     rails = rail_breakdown_sums_sql(Payment.rail_breakdown)
-    split = and_(rails.applies_to(Payment.amount), reported.is_payment_amount)
-    card_share = case((split, rails.card_amount), (is_card, reported.amount), else_=Decimal("0"))
+    #
+    # A split payment counted at a RECORDED dollar figure (decisions §900) has
+    # parts in the invoice's currency and a total in dollars, so its card part
+    # is the same proportion of the dollar figure, rounded to the cent once;
+    # the reportable part is the remainder, so the two still sum to the figure.
+    splits = rails.applies_to(Payment.amount)
+    split_own = and_(splits, reported.is_payment_amount)
+    split_recorded = and_(splits, reported.is_recorded_usd)
+    split = or_(split_own, split_recorded)
+    card_share = case(
+        (split_own, rails.card_amount),
+        (split_recorded, func.round(reported.amount * rails.card_amount / Payment.amount, 2)),
+        (is_card, reported.amount),
+        else_=Decimal("0"),
+    )
     reportable_share = reported.amount - card_share
     has_card_share = case((split, rails.card_amount > 0), else_=is_card)
     has_reportable_share = case((split, rails.card_amount < rails.total_amount), else_=~is_card)
