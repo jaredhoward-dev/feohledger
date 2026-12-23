@@ -14,7 +14,7 @@ client makes it a link), whitespace collapsed, and a bounded length. A
 "dot" is any character a mail client or browser reads as a label separator
 (the ideographic and fullwidth full stops among them), and a domain is any
 script's: an internationalised name, or its ``xn--`` form, is defanged like
-an ASCII one.
+an ASCII one, and so is a bare IPv4 address.
 
 What :func:`name_for_email` returns is an :class:`EmailName`, and a builder
 that takes a name from its caller passes it through :func:`as_email_name`, so
@@ -23,7 +23,19 @@ reader outside the workspace also gets its address beside its name
 (:func:`workspace_label_for_email`).
 
 :func:`free_text_for_email` is the filter for a sentence someone typed that
-such an email quotes: the words stay, the links stop being links.
+such an email quotes: the words stay, the links stop being links. The two
+differ in one thing. A name has no sentences, so every dot look-alike in it is
+read as a dot; in a sentence ``。`` is a full stop, so it is a domain's dot only
+when a real top-level domain follows (IANA's list, ``app.utils.top_level_domains``),
+between Latin letters, or after ``www``.
+
+Both defang (decisions §881): a domain in any script, with a port, a path,
+userinfo or an unspaced script's text around it, and four numbers of 0 to 255
+joined by dots. A version string of that shape (``10.0.0.1``) is defanged too,
+since a mail client cannot tell. Left alone: ``。`` before a Chinese, Japanese or
+Korean top-level domain with more of the sentence run on (``。みんなで``), an
+IPv6 address with no scheme (with one, its ``://`` is defanged), ``mailto:`` to a
+name without a dot, and phone numbers.
 
 :func:`name_on_one_line` is the lighter filter for a name shown as plain text
 on one of the app's own screens before the reader is inside the workspace
@@ -36,6 +48,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
+
+from app.utils.top_level_domains import top_level_domains
 
 #: A name longer than this is cut, with an ellipsis.
 MAX_NAME_LENGTH = 80
@@ -103,13 +117,23 @@ _SCHEME_URL = re.compile(r"(?i)[a-z][a-z0-9+.-]{0,31}://\S*")
 _WWW = re.compile(r"(?i)\bwww\.\S*")
 # Characters that read as a domain's dot (UTS #46 label separators, and the
 # look-alikes NFKC does not already fold to "."): each becomes ".".
-_DOT_LOOKALIKES = str.maketrans(dict.fromkeys("\u3002\uff0e\uff61\u2024\ufe52\u0701\u0702", "."))
-# A domain's dot (`example.com`, `pay.example.co.uk`, `bücher.example`,
-# `xn--bcher-kva.xn--p1ai`): between a letter, digit or hyphen of any script
-# and two letters or a punycode label. What follows those is not asked, so
-# `evil.com_` and `evil.comをご確認` are caught; defanging too much only prints a
-# bracketed dot.
-_DOMAIN_DOT = re.compile(r"(?i)(?<=[\w-])\.(?=xn--|[^\W\d_]{2})")
+_LOOKALIKES = "\u3002\uff0e\uff61\u2024\ufe52\u0701\u0702"
+_DOT_LOOKALIKES = str.maketrans(dict.fromkeys(_LOOKALIKES, "."))
+_ANY_DOT = re.compile(f"[.{_LOOKALIKES}]")
+# Numbers joined by dots. Possessive, and started only where a number starts,
+# so a long run is read once.
+_DOTTED_NUMBERS = re.compile(
+    f"(?<![0-9])[0-9]++(?:[.{_LOOKALIKES}][0-9]++){{3,}}+",
+)
+_SCHEME_MARK = re.compile(r"\[://\]|://")
+# Scripts written without spaces between words (Han, kana, and Hangul, whose
+# particles join the word): the end of a word is not marked in them.
+_UNSPACED = re.compile(
+    "[\u3005-\u3007\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0003ffff]"
+)
+_ASCII_LABEL = re.compile(r"[a-z0-9-]+")
+# Longer than any top-level domain (24 characters today).
+_TLD_WINDOW = 64
 _MARKUP = re.compile(r"[<>]")
 _SPACE = re.compile(r"\s+")
 
@@ -120,6 +144,94 @@ def _printable(text: str) -> str:
     return "".join(
         " " if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch for ch in text
     )
+
+
+def _is_label_char(ch: str) -> bool:
+    """Whether ``ch`` can belong to a domain's label as a mail client reads
+    one: a letter, digit, hyphen or underscore, a combining mark (the vowel
+    signs of Hindi or Tamil, which ``\\w`` leaves out), or a symbol (`❤`)."""
+    category = unicodedata.category(ch)
+    return ch == "-" or category[0] in "LMN" or category in ("Pc", "So")
+
+
+def _starts_with_tld(after: str) -> bool:
+    """Whether ``after`` (folded text that follows a dot) begins with a label
+    that is a top-level domain."""
+    known = top_level_domains()
+    if ascii_label := _ASCII_LABEL.match(after):
+        # Where plain letters stop the domain stops: `例え。jpをご確認`.
+        label = ascii_label.group(0)
+        return label in known or label.startswith("xn--")
+    end = 0
+    while end < len(after) and _is_label_char(after[end]):
+        end += 1
+    label = after[:end]
+    if label in known:
+        return True
+    # A spaced script's domain also stops where an unspaced one begins
+    # (`правда。рфをご確認`). An unspaced one with more text run on
+    # (`。みんなで`, `。中国的`) is how a sentence starts, and stays one.
+    unspaced = _UNSPACED.search(label)
+    return bool(unspaced and unspaced.start()) and label[: unspaced.start()] in known
+
+
+def _dot_makes_a_domain(text: str, at: int) -> bool:
+    if at == 0 or not _is_label_char(text[at - 1]):
+        return False
+    after = unicodedata.normalize("NFKC", text[at + 1 : at + 1 + _TLD_WINDOW]).casefold()
+    if not after or not _is_label_char(after[0]):
+        return False
+    if text[max(0, at - 3) : at].lower() == "www":
+        return True
+    two_letters = len(after) > 1 and all(unicodedata.category(ch)[0] in "LM" for ch in after[:2])
+    if text[at] == ".":
+        # Two letters are enough, known domain or not: a full stop is
+        # followed by a space, and defanging too much only prints a bracket.
+        return two_letters or after.startswith("xn--")
+    # A look-alike is also the full stop that ends a Japanese or Chinese
+    # sentence, with the next one run straight on. Between plain Latin letters
+    # it is not that; elsewhere what follows must be a real domain.
+    if re.match(r"[A-Za-z0-9\u00c0-\u024f-]", text[at - 1]) and re.match(r"[a-z]{2}", after):
+        return True
+    return _starts_with_tld(after)
+
+
+def _ip_dots(text: str) -> set[int]:
+    """Where the dots of an IPv4 address are: four numbers of 0 to 255 in a
+    row. A version string of that shape is one too, since a mail client cannot
+    tell; three numbers (a date, `1.2.3`) or a group over 255 are not."""
+    dots: set[int] = set()
+    for run in _DOTTED_NUMBERS.finditer(text):
+        in_a_row = 0
+        for number in re.finditer(r"[0-9]+", run.group(0)):
+            digits = number.group(0)
+            in_a_row = in_a_row + 1 if len(digits) <= 3 and int(digits) <= 255 else 0
+            if in_a_row == 4:
+                dots.update(run.start() + dot.start() for dot in _ANY_DOT.finditer(run.group(0)))
+                break
+    return dots
+
+
+def _defang(text: str) -> str:
+    """``text`` with ``[.]`` for every dot that would make a domain or an IPv4
+    address, and ``[://]`` for every ``://``. Defanged text is unchanged."""
+    ip_dots = _ip_dots(text)
+    text = _ANY_DOT.sub(
+        lambda m: (
+            "[.]" if m.start() in ip_dots or _dot_makes_a_domain(text, m.start()) else m.group(0)
+        ),
+        text,
+    )
+    return _SCHEME_MARK.sub("[://]", text)
+
+
+def _defanged_line(text: str, max_length: int) -> str:
+    """:func:`_defang` and the length cut, repeated until neither changes the
+    text: a cut can end a word early and so make it a domain."""
+    text = _one_bounded_line(_defang(text), max_length)
+    while (again := _one_bounded_line(_defang(text), max_length)) != text:
+        text = again
+    return text
 
 
 def name_for_email(
@@ -135,19 +247,11 @@ def name_for_email(
     text = _MARKUP.sub("", _printable(text)).translate(_DOT_LOOKALIKES)
     text = _SCHEME_URL.sub(" ", text)
     text = _WWW.sub(" ", text)
-    text = _DOMAIN_DOT.sub("[.]", text)
-    return EmailName(_one_bounded_line(text, max_length) or fallback)
+    return EmailName(_defanged_line(text, max_length) or fallback)
 
 
-# A dot look-alike between Latin labels (`evil。com`). Elsewhere it is the full
-# stop that ends a Japanese sentence, and stays one.
-_LATIN_LOOKALIKE_DOMAIN = re.compile(
-    r"(?i)([a-z0-9\u00c0-\u024f-])[\u3002\uff0e\uff61\u2024\ufe52\u0701\u0702]"
-    r"(?=xn--|[a-z]{2})"
-)
-
-
-_FULLWIDTH = re.compile(r"[\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]")
+# Full-width letters and digits, and the mathematical alphabets (`𝐞𝐯𝐢𝐥`).
+_STYLED = re.compile(r"[\uff10-\uff19\uff21-\uff3a\uff41-\uff5a\U0001d400-\U0001d7ff]")
 
 
 def free_text_for_email(value: object, *, max_length: int) -> str:
@@ -158,16 +262,15 @@ def free_text_for_email(value: object, *, max_length: int) -> str:
 
     Unlike :func:`name_for_email` it drops no words: the reader is owed the
     text, so an address in it stays readable, only defanged
-    (``https[://]pay[.]example``). A caller still escapes it for HTML."""
+    (``https[://]pay[.]example``). It also leaves a dot look-alike alone where
+    no domain follows, since that is the full stop of a Japanese or Chinese
+    sentence. A caller still escapes it for HTML."""
     # Brackets first: removed last, they would join `evil.<com` into a domain.
     text = _MARKUP.sub("", _printable(str(value or "")))
-    # Full-width Latin letters and digits read as the plain ones, and a link
-    # made of them can work: folded one by one, so no other character changes.
-    text = _FULLWIDTH.sub(lambda m: unicodedata.normalize("NFKC", m.group(0)), text)
-    text = _LATIN_LOOKALIKE_DOMAIN.sub(r"\1.", text)
-    text = _DOMAIN_DOT.sub("[.]", text)
-    text = text.replace("://", "[://]")
-    return _one_bounded_line(text, max_length)
+    # Styled letters and digits read as the plain ones, and a link made of them
+    # can work: folded one by one, so no other character changes.
+    text = _STYLED.sub(lambda m: unicodedata.normalize("NFKC", m.group(0)), text)
+    return _defanged_line(text, max_length)
 
 
 def name_on_one_line(

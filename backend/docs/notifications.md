@@ -577,6 +577,19 @@ names are bounded too (`services/workspace_names`, below in
 `docs/self-service-signup.md`). Guard: `tests/test_email_text.py` builds every
 one of those mails with a hostile name.
 
+**A sentence someone typed goes through `email_text.free_text_for_email`**, which
+keeps every word and only defangs. Both filters print `[.]` for the dots of a
+domain in any script (`правда。рф`, `例え。jp`) and of a bare IPv4 address
+(`1.2.3.4/login`), and neither the length cut nor a second pass brings one back
+(decisions §881). In a sentence `。` counts as a domain's dot only between Latin
+letters, after `www`, or before a real top-level domain, so Japanese and Chinese
+text keeps its full stops; amounts, dates and three-part versions are untouched.
+Four numbers of 0 to 255 are read as an address even when they are a version
+(`10.0.0.1`). The domains come from
+`app/assets/iana/tlds-alpha-by-domain.txt`, an unedited copy of IANA's list whose
+first line carries its version; `app/utils/top_level_domains.py` says how to
+refresh it, and nothing fetches it at run time.
+
 ## Localized email
 
 Outbound transactional email renders server-side, so the recipient's language is
