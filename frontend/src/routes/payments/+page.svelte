@@ -86,6 +86,19 @@
 				return null;
 			}
 		);
+	// The US-dollar figure dialog, opened from a History row, is a chunk of
+	// its own too, fetched on first open. A chunk that does not arrive says so
+	// and clears the target, so the row action is not left dead.
+	const usdFigureModal = () =>
+		import('#lib/components/payments/UsdFigureModal.svelte').then(
+			(mod) => mod.default,
+			() => {
+				usdFigureTarget = null;
+				toast(m('payments.usdFigure.failed'), 'error');
+				return null;
+			}
+		);
+	import { canRecordUsdFigure } from '#lib/utils/paymentUsdFigure.ts';
 	import { isAllowed, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
 	import {
 		acceptPaymentSettlement,
@@ -1519,6 +1532,25 @@
 		toast(m('payments.settlement.done'), 'success');
 		closeSettlement();
 		await refreshAfterCompliance();
+	}
+
+	// --- Record a completed payment's US-dollar figure (decisions §900) -----
+	// Per History row, for `payment.record_external`: a completed payment made
+	// in another currency has no dollar figure for the 1099 until a person
+	// states one. The row predicate is `canRecordUsdFigure`; a payment the
+	// server still refuses (a dollar leg locked at prepare is not on the
+	// payload) gets its coded refusal in the dialog.
+	let usdFigureTarget = $state<Payment | null>(null);
+
+	function canRecordUsd(p: Payment): boolean {
+		return canRecordOutside() && canRecordUsdFigure(p);
+	}
+
+	async function onUsdFigureSaved() {
+		usdFigureTarget = null;
+		toast(m('payments.usdFigure.done'), 'success');
+		// The row now carries the figure, which the dialog reads when reopened.
+		await refreshPaymentList();
 	}
 
 	// --- Run-level ERP sync-back retry ---------------------------------------
@@ -3213,6 +3245,16 @@
 									})}
 								</span>
 							{/if}
+							{#if p.usd_reported_amount !== null && p.usd_reported_amount !== undefined}
+								<!-- The dollar figure a person recorded for the 1099
+								     (decisions §900): always US dollars, stated beside the
+								     payment's own amount and never compared with it. -->
+								<span class="settled-line" data-testid="payment-usd-figure">
+									{m('payments.history.usdReported', {
+										amount: formatCurrency(p.usd_reported_amount, 'USD')
+									})}
+								</span>
+							{/if}
 						</td>
 						<td>
 							<span
@@ -3281,6 +3323,14 @@
 									})}
 								>
 									{m('payments.history.settlementAccept')}
+								</RowAction>
+							{/if}
+							{#if canRecordUsd(p)}
+								<RowAction
+									onclick={() => (usdFigureTarget = p)}
+									ariaLabel={m('payments.history.usdFigureAria', { invoice: rowInvoice(p) })}
+								>
+									{m('payments.history.usdFigure')}
 								</RowAction>
 							{/if}
 							{#if canVoid(p)}
@@ -3639,6 +3689,18 @@
 				ongenerated={() => {
 					void loadCards();
 				}}
+			/>
+		{/if}
+	{/await}
+{/if}
+
+{#if usdFigureTarget}
+	{#await usdFigureModal() then UsdFigureModal}
+		{#if UsdFigureModal && usdFigureTarget}
+			<UsdFigureModal
+				payment={usdFigureTarget}
+				onclose={() => (usdFigureTarget = null)}
+				onsaved={onUsdFigureSaved}
 			/>
 		{/if}
 	{/await}

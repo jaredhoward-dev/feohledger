@@ -477,6 +477,13 @@
 		     (frontend/docs/ui-patterns.md § Page layout). The full per-box
 		     breakdown stays in the panel below the table. -->
 		<div class="tax-notes" data-testid="tax-notes">
+			{#if report && report.unconverted_payment_count > 0}
+				<!-- Where the understated total is put right: the figure is
+				     recorded per payment, on its History row (decisions §900). -->
+				<p class="box-note" data-testid="tax-unconverted-how">
+					<a href="/payments?tab=history&status=completed">{m('tax.unconvertedHow')}</a>
+				</p>
+			{/if}
 			{#if report && report.box_allocations.length > 0}
 				{#if !report.box_allocation_reconciled}
 					<p class="box-note warn" role="alert" data-testid="tax-box-unreconciled">

@@ -1,0 +1,76 @@
+/**
+ * Recording a completed payment's US-dollar figure for the 1099
+ * (`PUT /api/payments/{id}/usd-reported-amount`, decisions §900): which
+ * History rows offer the action, and the request body built from the dialog's
+ * three fields. Pure, so both are unit-tested without a page.
+ */
+import type { PaymentUsdFigureBody } from '#lib/api/payments.ts';
+import type { MessageKey } from '#lib/i18n/messages.ts';
+import type { Payment } from '#lib/types/payment.ts';
+
+/** `RecordUsdFigureRequest.rate_source`'s `max_length`. */
+export const USD_FIGURE_SOURCE_MAX = 200;
+
+/**
+ * Whether a payment row offers "USD figure". The server's gate
+ * (`payment_usd_figure.usd_figure_refusal`) takes a `completed` payment whose
+ * invoice is not in US dollars and that has no dollar leg locked at
+ * international prepare. The payment payload states the first two; the dollar
+ * leg (`source_amount`) is not on it, so a row with one is still offered and
+ * the server answers 409 `payment_usd_figure_established`, localized in the
+ * dialog. A payment whose currency is unknown (`null`) has no dollar figure
+ * either and is offered. Permission is the caller's check.
+ */
+export function canRecordUsdFigure(p: Pick<Payment, 'status' | 'currency'>): boolean {
+	if (p.status !== 'completed') return false;
+	return (p.currency ?? '').trim().toUpperCase() !== 'USD';
+}
+
+/** Whether the payment already carries a recorded figure (the dialog then
+ *  corrects it). */
+export function hasRecordedUsdFigure(p: Pick<Payment, 'usd_reported_amount'>): boolean {
+	return p.usd_reported_amount !== null && p.usd_reported_amount !== undefined;
+}
+
+export interface UsdFigureInput {
+	/** The amount field's exact text. */
+	amount: string;
+	source: string;
+	/** `YYYY-MM-DD`, or `''` when no date is chosen. */
+	asOf: string;
+}
+
+export type UsdFigureField = 'amount' | 'source' | 'asOf';
+
+export type UsdFigureResult =
+	| { ok: true; body: PaymentUsdFigureBody }
+	| { ok: false; errors: Partial<Record<UsdFigureField, MessageKey>> };
+
+// Dollars and cents, at most 13 integer digits: what the server's
+// `usd_amount` accepts. Plain digits only, so `1e3` is not sent.
+const AMOUNT = /^\d{1,13}(\.\d{1,2})?$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The request body, or one error key per field that cannot be sent. The
+ * amount goes as the exact text typed, never through a float. `today` is the
+ * reader's calendar day (`localToday()`): the server refuses a rate dated
+ * after tomorrow (UTC), which a local "today or earlier" always satisfies.
+ * The rate date's window around the payment is the server's to state.
+ */
+export function usdFigureBody(input: UsdFigureInput, today: string): UsdFigureResult {
+	const errors: Partial<Record<UsdFigureField, MessageKey>> = {};
+	const amount = input.amount.trim();
+	if (!AMOUNT.test(amount) || /^[0.]+$/.test(amount)) {
+		errors.amount = 'payments.usdFigure.amountInvalid';
+	}
+	const source = input.source.trim();
+	if (!source || source.length > USD_FIGURE_SOURCE_MAX) {
+		errors.source = 'payments.usdFigure.sourceRequired';
+	}
+	if (!ISO_DATE.test(input.asOf) || input.asOf > today) {
+		errors.asOf = 'payments.usdFigure.dateInvalid';
+	}
+	if (Object.keys(errors).length > 0) return { ok: false, errors };
+	return { ok: true, body: { usd_amount: amount, rate_source: source, rate_as_of: input.asOf } };
+}
