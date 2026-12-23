@@ -48807,33 +48807,49 @@ Docs: `docs/authentication.md`.
 
 **Accepted.** Until something in point 3 meets it, such a session keeps working up to its own limit. While the release rolls out, an instance still on the old write order could have a sign-in ended by a list that lands between its two Redis writes; that person signs in again.
 
-## 891. Every invoice carries its workflow, and one stored without it gets it from the first write that needs it (follows §868, §873, §883)
+## 891. Every invoice carries its workflow, and one stored without it gets it from the first write that needs it (follows §697, §868, §873, §883)
 
 **Problem.** An invoice's `WorkflowInstance` holds the steps it was created under and is where a chain's levels are recorded. The CSV import was the one path that created invoices without one. The approval door followed a chain only when there was an instance, so an imported invoice was approved on the other gates alone: the maximum amount, the CFO gate, named single-step approvers and segregation of duties all still applied, the chain's levels did not. The review verdict had the same condition, while the "awaiting my decision" queue and the notifications read the chain, so they disagreed with the door.
+
+The instance carries other facts too. That a person keyed the bill after its AI read failed (§697) was recorded only when there was an instance to record it on, and that fact is what makes the keyer a preparer and keeps the amount floor away.
 
 **Decision.**
 
 1. **Every path that creates an invoice freezes its workflow in the same transaction.** The import now does. A test finds every `Invoice(...)` under `app/` and fails when the function around it creates no instance, unless the site is declared with a reason. None is.
 2. **History is marked as over.** An imported `done` or `paid` row gets an instance that is `completed` from the start, and joins no A/B experiment. A `new` or `rejected` row is entering the workflow, so it can be assigned to one like any new invoice.
-3. **An invoice already stored without one gets it from the first write that has to record something on it** (`workflow_engine.ensure_workflow_instance`): `/complete`, an approval, a rejection, a resubmit, a recall of an approval, an ERP push. Under the invoice's row lock, before the definition's, so two writers make one.
+3. **An invoice already stored without one gets it from the first write that has to record something on it** (`workflow_engine.ensure_workflow_instance`): `/complete`, an approval, a rejection, a resubmit, a recall of an approval, an ERP push, a failed read taken over by hand. Under the invoice's row lock, before the definition's, so two writers make one.
 4. **It freezes the active workflow of the invoice's entity, outside any experiment.** That is what `review.resolve_approval_config` has answered every reader with for such an invoice, so creating it changes nothing anyone was shown. An experiment arm could differ from the verdict on the page.
 5. **Reading writes nothing.** The verdict judges the chain the approval would start, on a scratch copy. A refused approval is rolled back, instance included.
 6. **No active workflow means nothing to freeze.** The approval goes through on its own gates and creates no workflow, so such an invoice is not stuck.
 7. **`/complete` asks the invoice's own entity.** With no instance, whether a draft goes to a person was read from the workspace's default workflow, not the entity's.
-8. **The exception agents read the limits the approval door reads.** Four resolvers took "no instance" as "no limits" in their own check before applying a fix. The door they apply through enforced them, except that a CFO's own run could clear the CFO gate the agent is meant to leave to a person.
+8. **An instance created late says so, and nothing approves its invoice unattended.** `state_data.created_late` is written where the instance is created and never cleared. `/complete`'s amount floor and the extraction worker's auto-approve both read it and leave the invoice to a person, as before this decision, when no instance meant no floor. One recorded fact, not a check in each caller: it holds whichever write created the instance, and whatever an experiment is trying, since it does not depend on the frozen steps.
+9. **A bill keyed by hand is marked wherever it was stored.** `take_over_failed_read` creates the instance before it marks it. With no active workflow there is nothing to mark, so the keyer joins the segregation set directly.
+10. **The audit trail answers for a bill keyed before this.** Its `invoice.manual_entry_started` row counts as the marker (`keyed_by_hand`). When its instance is created, whoever the trail shows keying it while it was a draft joins the segregation set; someone who only moved it to draft does not, nor does a reviewer who corrected it after it was submitted.
+11. **An approval no longer holds its locks while the document is read.** The first approval of such an invoice share-locks the workflow it freezes, and the approval then fetched the document and embedded it for the similar-invoice store before committing. That now runs after the commit, through `services/post_commit`, on its own session. It also means a refused approval reads no document.
+12. **The exception agents read the limits the approval door reads.** Four resolvers took "no instance" as "no limits" in their own check before applying a fix. The door they apply through enforced them, except that a CFO's own run could clear the CFO gate the agent is meant to leave to a person.
 
 **Rejected.**
 - *Refusing with a coded error.* It is safe, but the invoice would need a way out, and the only one is creating the instance, which the approval can do itself.
 - *A data migration.* It would freeze today's workflow onto every old row at once, history included, on every tenant, to reach the few that will be written again. Nothing needs the row before a write does.
 - *Creating it when a page reads the invoice.* A page must not write, and would take a lock on the workflow to be looked at.
 - *Following the chain with no instance.* Its levels would have nowhere to be recorded.
+- *Letting the amount floor approve such a draft.* Its history before the instance is not on the instance, and it went to a person until now.
+- *Checking at `/complete` whether that call created the instance.* An earlier write may have, and each new caller would have to remember.
+- *Backfilling the hand-keyed marker.* The trail already says it, and is read only for the invoices that are written again.
 
 **Locks and cost of an import.** The instances are created last, after the warnings. The definition is read and share-locked once for the file, and held only from there to the commit; an edit to that workflow waits that long. A running experiment's row is locked for the same time, as it is for any new invoice, so creating other invoices on that workflow waits for the import too. Each row costs one insert, and a live row one more query for the experiment. The import has no preview mode.
 
-**What changes for an invoice stored without one.** It now needs every level of the chain. If its workflow says "send to the ERP on approval", approving it sends it, as for any invoice. An approval already given is not taken back: `recall-approval` does that, one invoice at a time, and the approval after it follows the chain.
+**What changes for an invoice stored without one.** A person approves it, never the amount floor or a confident read, and under a chain that means every level. An invoice created with its workflow, an imported one included, is unchanged: the floor applies to it as its workflow says. If its workflow says "send to the ERP on approval", approving it sends it, as for any invoice. An approval already given is not taken back: `recall-approval` does that, one invoice at a time, and the approval after it follows the chain.
 
-**Where it is pinned.** `backend/tests/test_invoice_workflow_instance.py`: through the API, an imported invoice needing both levels; the page, the queue and the door agreeing on one stored without an instance, for both approvers, with nothing written by looking or by a refusal; no workflow created where there is none; the review round after a rejection and a recall; the entity's own workflow at `/complete`; the ERP push; and the scan. Eight of its ten tests fail on the code before this.
+**Checked: every fact kept on the instance.** Read in the code, with what happens when there is none.
+- *Closed here:* the hand-keyed marker, and the draft's own history (8 to 10).
+- *Written only after an instance is ensured:* the chain's levels, the review round (rejection, recall), the ERP push claim, retry count, outcome-unknown flag, orphan bill and last refusal code.
+- *Read as absent, and safe:* the ERP writeback records, status poll, bill confirmation and auto-send. Each follows a push, which ensures the instance first; without one they do nothing.
+- *No gate reads it:* the extraction error text.
+- *Left as it is:* with no active workflow there is still no instance, so a review round is not counted. The escalation sweep does not see an invoice in review without an instance. Both are in the round's follow-ups.
 
-Docs: `backend/docs/workflow-design.md`, `backend/docs/csv-import.md`.
+**Where it is pinned.** `backend/tests/test_invoice_workflow_instance.py`, through the API: an imported invoice needing both levels; the page, the queue and the door agreeing on one stored without an instance, with nothing written by looking or by a refusal; no workflow created where there is none; the review round; the entity's own workflow at `/complete`; the ERP push; and the scan. For 8 to 11, under a manual step and a chain: a bill keyed by hand through each of its three doors; the same with no active workflow; one the trail alone names, in draft and in review; a draft whose instance came from `/complete`, a push or a rejection, with an experiment running; the floor still approving an imported invoice; a read of an invoice whose workflow came late; and a workflow edit saved while an approved document is still being fetched. 22 of the 23 cases for 8 to 11 written first failed on the code before them; the other is the control.
 
-**Not verified.** No production database was read, so how many invoices this reaches is not known; the operator query is with the round's notes. An import large enough to make the lock's length matter was not timed.
+Docs: `backend/docs/workflow-design.md`, `backend/docs/csv-import.md`, `backend/docs/ai-extraction.md`.
+
+**Not verified.** No production database was read, so how many invoices this reaches is not known; the operator queries are with the round's notes. With `FEOH_AUDIT_MODE=lambda` the trail is written by a queue worker, so 10 holds once the row has arrived. An invoice already in review whose keyer the trail names still shows them Approve, and refuses them when they use it: a page writes nothing, and does not read the trail. An import large enough to make the lock's length matter was not timed.
