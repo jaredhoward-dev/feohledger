@@ -39,17 +39,6 @@ SCIM_FIELDS = {"SCIMEmail.primary", "SCIMUserCreate.active"}
 
 #: Still loose. Shrink only.
 LOOSE_BODY_FIELDS = {
-    # The editor sends a stored definition's steps back whole, so a loose value
-    # already stored would make that workflow unsaveable. Normalise the stored
-    # steps first.
-    "ApprovalStepConfig.require_segregation",
-    "ApprovalStepConfig.required",
-    "ErpExportStepConfig.auto_send_on_approval",
-    "ErpExportStepConfig.include_attachments",
-    "ErpExportStepConfig.include_line_items",
-    "ExtractionStepConfig.auto_approve_enabled",
-    "WorkflowStepConfig.enabled",
-    # Contained; not moved yet.
     "LoginRequest.device_session",
     "MFAVerifyRequest.device_session",
     "RecordErpReportedPaymentRequest.paid_on",
