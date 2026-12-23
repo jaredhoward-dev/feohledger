@@ -5387,6 +5387,10 @@ class AppLocalizationsJa extends AppLocalizations {
       'この操作には二要素認証が必要ですが、この環境では有効になっていません。';
 
   @override
+  String get codedRefusalErasureReportBeingSent =>
+      'この方宛ての定期レポートを現在送信中のため、何も消去されていません。数分後にもう一度お試しください。';
+
+  @override
   String codedRefusalOpenRecordsInvoices(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

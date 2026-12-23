@@ -1271,6 +1271,7 @@
   "codedRefusalSensitiveStepUpFailed": "Dieser Code oder Passkey konnte nicht bestätigt werden. Bestätigen Sie einen aktuellen Code aus Ihrer Authenticator-App oder einen registrierten Passkey, um fortzufahren.",
   "codedRefusalSensitiveStepUpNoFactor": "Diese Aktion erfordert einen zweiten Faktor. Richten Sie zuerst in Ihrem Profil eine Authenticator-App oder einen Passkey ein – ein Passwort allein kann sie nicht autorisieren.",
   "codedRefusalSensitiveStepUpUnavailable": "Diese Aktion erfordert die Zwei-Faktor-Authentifizierung, die in dieser Installation nicht aktiviert ist.",
+  "codedRefusalErasureReportBeingSent": "Ein geplanter Bericht, der an diese Person geht, wird gerade versendet, deshalb wurde nichts gelöscht. Versuchen Sie es in ein paar Minuten erneut.",
   "codedRefusalOpenRecordsInvoices": "{count, plural, one {{count} unbezahlte Rechnung, die sie erfasst, geändert oder genehmigt hat} other {{count} unbezahlte Rechnungen, die sie erfasst, geändert oder genehmigt hat}}",
   "codedRefusalOpenRecordsReceiving": "{count, plural, one {{count} von ihr erfasster Wareneingang zu einer noch nicht abgerechneten oder bezahlten Bestellung} other {{count} von ihr erfasste Wareneingänge zu noch nicht abgerechneten oder bezahlten Bestellungen}}",
   "codedRefusalOpenRecordsQualityInspections": "{count, plural, one {{count} von ihr erfasste Qualitätsprüfung zu noch nicht abgerechneter oder bezahlter Ware} other {{count} von ihr erfasste Qualitätsprüfungen zu noch nicht abgerechneter oder bezahlter Ware}}",

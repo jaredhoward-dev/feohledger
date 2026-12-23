@@ -5663,6 +5663,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Diese Aktion erfordert die Zwei-Faktor-Authentifizierung, die in dieser Installation nicht aktiviert ist.';
 
   @override
+  String get codedRefusalErasureReportBeingSent =>
+      'Ein geplanter Bericht, der an diese Person geht, wird gerade versendet, deshalb wurde nichts gelöscht. Versuchen Sie es in ein paar Minuten erneut.';
+
+  @override
   String codedRefusalOpenRecordsInvoices(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

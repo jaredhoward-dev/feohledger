@@ -238,6 +238,7 @@ export const messages = {
 	'refusal.userDeleteOverrideBlocked': "Esta pessoa ainda não pode ser excluída apesar dos registros em aberto: ainda há trabalho aguardando por ela (uma fatura atribuída, uma etapa de aprovação, um fluxo que a nomeia) ou um lote de pagamentos criado por ela ainda pode movimentar dinheiro. Reatribua esse trabalho e conclua ou cancele o lote; depois, tente novamente.",
 	'refusal.erasureOverrideNotDeferred': "Só uma exclusão que aguarda registros em aberto pode ser forçada, e esta não aguarda.",
 	'refusal.scheduledReportNoRecipients': "Este relatório não tem para quem ser enviado. Adicione pelo menos um destinatário antes de ativá-lo.",
+	'refusal.erasureReportBeingSent': "Um relatório agendado que esta pessoa recebe está sendo enviado agora, por isso nada foi excluído. Tente novamente em alguns minutos.",
 	'refusal.erasureExtensionNotDeferred': "Só o prazo de resposta de uma exclusão que aguarda registros em aberto pode ser prorrogado, e esta não aguarda.",
 	'refusal.erasureExtensionTooLate': "O prazo de resposta desta solicitação não pode mais ser prorrogado. A pessoa precisava ser informada da prorrogação em até um mês da solicitação, até {tell_by}.",
 	'refusal.erasureExtensionAtLimit': "O prazo de resposta desta solicitação já está prorrogado até a última data permitida, {latest}, três meses após o recebimento da solicitação.",

@@ -2250,7 +2250,8 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			'erasure_override_blocked',
 			'erasure_override_not_deferred',
 			'user_delete_override_blocked',
-			'scheduled_report_no_recipients'
+			'scheduled_report_no_recipients',
+			'erasure_report_being_sent'
 		]) {
 			expect(backendSource('api/refusals.py')).toContain(`= "${code}"`);
 			for (const [locale, messages] of LOCALES) {

@@ -7990,6 +7990,12 @@ abstract class AppLocalizations {
   /// **'This action needs two-factor authentication, which is not enabled on this deployment.'**
   String get codedRefusalSensitiveStepUpUnavailable;
 
+  /// The coded `erasure_report_being_sent` refusal (backend api/privacy.py and api/account_privacy.py): an erasure met a scheduled report that lists the person and is being sent. Nothing was erased.
+  ///
+  /// In en, this message translates to:
+  /// **'A scheduled report that goes to this person is being sent right now, so nothing was erased. Try again in a few minutes.'**
+  String get codedRefusalErasureReportBeingSent;
+
   /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_invoices` (backend services/segregation_holds.KINDS) still name the person.
   ///
   /// In en, this message translates to:

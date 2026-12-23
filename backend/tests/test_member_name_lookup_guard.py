@@ -137,6 +137,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         ),
     },
     "app/services/memberships.py": {
+        "hold_member": (1, LOCK, "locks the account and reads whether it is erased, no name"),
         "load_member": (1, MEMBERS, "loaded only after the membership in that workspace"),
         "members_query": (1, MEMBERS, "the roster query itself"),
     },

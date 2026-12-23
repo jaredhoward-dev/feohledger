@@ -5654,6 +5654,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação.';
 
   @override
+  String get codedRefusalErasureReportBeingSent =>
+      'Um relatório agendado que esta pessoa recebe está a ser enviado neste momento, por isso nada foi eliminado. Tente novamente dentro de alguns minutos.';
+
+  @override
   String codedRefusalOpenRecordsInvoices(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -11887,6 +11891,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação.';
+
+  @override
+  String get codedRefusalErasureReportBeingSent =>
+      'Um relatório agendado que esta pessoa recebe está sendo enviado agora, por isso nada foi excluído. Tente novamente em alguns minutos.';
 
   @override
   String codedRefusalOpenRecordsInvoices(int count) {

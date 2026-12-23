@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -22,14 +23,19 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import delete, select
 
-from app.models.assistant import Conversation, ConversationMessage
-from app.models.expense import Expense, ExpenseReport
+from app.models.assistant import AssistantUserUsage, Conversation, ConversationMessage
+from app.models.data_subject_request import DataSubjectRequest
+from app.models.entity import Entity
+from app.models.expense import CorporateCardTransaction, Expense, ExpenseReport
+from app.models.membership import Membership
 from app.models.membership_invitation import MembershipInvitation
+from app.models.organization import Organization
 from app.models.owner_claim import OwnerClaim, OwnerClaimCosignature
 from app.models.scheduled_report import ScheduledReport
 from app.models.signup import EmailVerification
 from app.models.user import User
 from app.services.privacy_erasure import REDACTED, erase_user
+from app.services.privacy_export import _tenant_holds_records_of
 from tests.test_membership_sessions import (  # noqa: F401
     PASSWORD,
     _client_with,
@@ -160,6 +166,71 @@ async def test_an_erasure_deletes_this_workspaces_conversations_only(
     assert await _conversations_left(realdb, "a", [late]) == set()
 
 
+@pytest.mark.parametrize("path", ["/api/assistant/chat", "/api/assistant/chat/stream"])
+async def test_an_answer_still_being_written_is_not_kept_after_an_erasure(
+    realdb, bookkeeper, session_redis, monkeypatch, path
+):
+    """The conversation is uncommitted until the answer is done, so the
+    erasure cannot see it: the turn asks again before it commits."""
+    from app.services.assistant import orchestrator
+    from app.services.assistant.base import AssistantReply, StreamDone
+
+    answering, finish = asyncio.Event(), asyncio.Event()
+
+    class Slow:
+        async def respond(self, **_k):
+            answering.set()
+            await finish.wait()
+            return AssistantReply(answer="LATE", provider="x", input_tokens=7, output_tokens=3)
+
+        async def respond_streaming(self, **k):
+            yield StreamDone(reply=await self.respond(**k))
+
+    monkeypatch.setattr(orchestrator, "get_assistant_adapter", lambda _config: Slow())
+    uid, org_id = bookkeeper["user_id"], realdb.info("a").org_id
+    token = await _sign_in(realdb, "a", bookkeeper)
+    async with _client_with(realdb, "a", token) as c:
+        turn = asyncio.create_task(c.post(path, json={"message": "LATE question"}))
+        await asyncio.wait_for(answering.wait(), 10)
+        erased = await asyncio.wait_for(_erase_in(realdb, "a", bookkeeper["email"]), 20)
+        assert erased.status_code == 200, erased.text
+        finish.set()
+        answer = await asyncio.wait_for(turn, 20)
+
+    if path.endswith("stream"):
+        assert "event: error" in answer.text and "event: done" not in answer.text
+    else:
+        assert answer.status_code == 409, answer.text
+        assert answer.json()["detail"]["code"] == "membership_ended"
+    async with realdb.sessionmaker("a")() as s:
+        assert (
+            await s.execute(select(Conversation.id).where(Conversation.user_id == uid))
+        ).first() is None
+    # Nor a row of their own token meter; the organisation still owes the tokens.
+    async with realdb.control_sessionmaker()() as s:
+        meter = select(AssistantUserUsage.id).where(
+            AssistantUserUsage.user_id == uid, AssistantUserUsage.organization_id == org_id
+        )
+        assert (await s.execute(meter)).first() is None
+
+
+async def test_an_erasure_waits_for_a_turn_that_is_committing(realdb, bookkeeper, session_redis):
+    """The other order: the turn holds the account while it commits, so the
+    erasure runs after it and deletes what it wrote."""
+    from app.services.memberships import hold_member
+
+    uid = bookkeeper["user_id"]
+    async with realdb.control_sessionmaker()() as control:
+        assert await hold_member(control, uid, realdb.info("a").org_id)
+        erasure = asyncio.create_task(_erase_in(realdb, "a", bookkeeper["email"]))
+        await asyncio.sleep(0.5)
+        assert not erasure.done()
+        late = await _converse(realdb, "a", uid, "COMMITTING")
+        await control.commit()
+    assert (await asyncio.wait_for(erasure, 20)).status_code == 200
+    assert await _conversations_left(realdb, "a", [late]) == set()
+
+
 async def test_a_conversation_alone_is_enough_to_reach_a_former_member(realdb, session_redis):
     """Nothing else here names the id: without this evidence both routes would
     answer 404 and the conversation could never be asked for."""
@@ -241,6 +312,108 @@ async def test_an_erasure_takes_the_address_off_every_report_here_whatever_its_c
     paused = await _recipient_audits(realdb, "a", alone)
     assert [r.details["enabled"] for r in paused] == [False]
     assert email.lower() not in str([r.details for r in rows + paused]).lower()
+
+
+async def _status_of(realdb, key: str, request_type: str = "erasure") -> list[str]:
+    async with realdb.sessionmaker(key)() as s:
+        rows = await s.execute(
+            select(DataSubjectRequest.status).where(DataSubjectRequest.request_type == request_type)
+        )
+        return list(rows.scalars())
+
+
+@pytest.fixture
+def no_wait(monkeypatch):
+    from app.services import scheduled_reports
+
+    monkeypatch.setattr(scheduled_reports, "REPORT_LOCK_WAIT_MS", 50)
+
+
+async def _erased_or_member(realdb, f: dict, membership_id) -> tuple[bool, bool]:
+    """(is the account still theirs, is this membership still there)"""
+    async with realdb.control_sessionmaker()() as s:
+        user = await s.get(User, f["user_id"])
+        return user.email == f["email"], await s.get(Membership, membership_id) is not None
+
+
+@pytest.mark.parametrize("who", ["shared", "sole"])
+async def test_an_erasure_that_meets_a_report_being_sent_changes_nothing_and_is_asked_again(
+    realdb, bookkeeper, sole_twin, session_redis, no_wait, who
+):
+    """A send holds the schedule's row for its whole length. The erasure holds
+    the person's account and workspace rows, so it does not wait for it: it is
+    refused before anything is deleted, and nothing says it was done."""
+    f = bookkeeper if who == "shared" else sole_twin
+    email = f["email"]
+    mine = await _converse(realdb, "a", f["user_id"], "ACME-Q")
+    free = await _schedule(realdb, "a", [email, "cfo@acme.test"])
+    sending = await _schedule(realdb, "a", [email])
+    async with realdb.sessionmaker("a")() as sender:
+        await sender.get(ScheduledReport, sending, with_for_update=True)
+        refused = await asyncio.wait_for(_erase_in(realdb, "a", email), 10)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "erasure_report_being_sent"
+        # Its account and workspace rows are free again while the send goes on.
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                select(User.id).where(User.id == f["user_id"]).with_for_update(nowait=True)
+            )
+            await s.execute(
+                select(Organization.id)
+                .where(Organization.id == realdb.info("a").org_id)
+                .with_for_update(nowait=True)
+            )
+        assert (await _schedule_row(realdb, "a", free)).recipients == [email, "cfo@acme.test"]
+        assert await _conversations_left(realdb, "a", [mine]) == {mine}
+        assert await _erased_or_member(realdb, f, f["membership_a"]) == (True, True)
+        assert await _status_of(realdb, "a") == []
+        assert await _recipient_audits(realdb, "a", free) == []
+        await sender.rollback()
+
+    done = await _erase_in(realdb, "a", email)
+    assert (done.status_code, done.json()["status"]) == (200, "completed")
+    assert (await _schedule_row(realdb, "a", sending)).recipients == []
+    assert (await _schedule_row(realdb, "a", free)).recipients == ["cfo@acme.test"]
+
+
+async def test_a_persons_own_deletion_meets_a_report_being_sent(
+    realdb, sole_twin, session_redis, no_wait
+):
+    f = sole_twin
+    sending = await _schedule(realdb, "a", [f["email"], "cfo@acme.test"])
+    token = await _sign_in(realdb, "a", f)
+    body = {"confirm": True, "step_up": {"password": PASSWORD}}
+    async with _client_with(realdb, "a", token) as c:
+        async with realdb.sessionmaker("a")() as sender:
+            await sender.get(ScheduledReport, sending, with_for_update=True)
+            refused = await asyncio.wait_for(c.post("/api/auth/account/erasure", json=body), 10)
+            await sender.rollback()
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "erasure_report_being_sent"
+        assert (await _erased_or_member(realdb, f, f["membership_a"]))[0]
+        # The session still works, so the person can ask again.
+        done = await c.post("/api/auth/account/erasure", json=body)
+    assert (done.status_code, done.json()["status"]) == (200, "completed"), done.text
+    assert (await _schedule_row(realdb, "a", sending)).recipients == ["cfo@acme.test"]
+
+
+async def test_a_hand_over_refused_late_leaves_the_report_lists_as_they_were(
+    realdb, bookkeeper, session_redis, monkeypatch
+):
+    """The deferral is written on the same session the lists were changed on."""
+    from app.services import privacy_erasure
+    from app.services.segregation_holds import HeldByOpenRecords
+
+    async def refuse(*_a, **_k):
+        raise HeldByOpenRecords({"open_approvals": 1})
+
+    monkeypatch.setattr(privacy_erasure, "hand_over_or_refuse", refuse)
+    schedule_id = await _schedule(realdb, "a", [bookkeeper["email"]])
+    resp = await _erase_in(realdb, "a", bookkeeper["email"])
+    assert resp.json()["detail"]["code"] == "erasure_open_records", resp.text
+    assert await _status_of(realdb, "a") == ["deferred"]
+    kept = await _schedule_row(realdb, "a", schedule_id)
+    assert (kept.recipients, kept.enabled) == ([bookkeeper["email"]], True)
 
 
 async def test_a_report_with_nobody_to_send_to_cannot_be_switched_back_on(
@@ -424,6 +597,141 @@ async def test_both_exports_carry_the_ownership_claims_the_person_took_part_in(
     for absent in ("DOMAIN-TOKEN-SECRET", str(claims["stranger"]), str(claims["unrelated"])):
         assert absent not in text and absent not in own.text, absent
     assert str(claims["in_b"]) not in text
+
+
+async def test_the_own_export_names_a_workspace_the_person_has_left(
+    realdb, bookkeeper, claims, session_redis
+):
+    """A claim against them as owner is found by their membership, which goes
+    when they leave, unless they ended it themselves."""
+    a = bookkeeper["a"]
+    ended = uuid.uuid4()
+    async with realdb.control_sessionmaker()() as s:
+        s.add(
+            OwnerClaim(
+                id=ended,
+                organization_id=a.org_id,
+                claimant_user_id=uuid.uuid4(),
+                claimant_membership_id=uuid.uuid4(),
+                owner_membership_id=bookkeeper["membership_a"],
+                started_at=datetime.now(UTC) - timedelta(days=50),
+                completes_at=datetime.now(UTC) - timedelta(days=36),
+                resolved_at=datetime.now(UTC),
+                resolved_by_id=bookkeeper["user_id"],
+                outcome="cancelled",
+                resolution_reason="owner_cancelled",
+            )
+        )
+        s.add(
+            AssistantUserUsage(
+                organization_id=a.org_id,
+                user_id=bookkeeper["user_id"],
+                period="2026-01",
+                input_tokens=1,
+                output_tokens=1,
+                request_count=1,
+            )
+        )
+        await s.commit()
+    try:
+        token = await _sign_in(realdb, "a", bookkeeper)
+        async with _client_with(realdb, "a", token) as c:
+            left = await c.post(
+                "/api/auth/memberships/leave", json={"step_up": {"password": PASSWORD}}
+            )
+        assert left.status_code == 204, left.text
+
+        token = await _sign_in(realdb, "b", bookkeeper)
+        own = await _own_export(realdb, "b", token)
+        assert own.status_code == 200, own.text
+        data = own.json()["data"]
+        assert {(c["id"], c["role"], c["workspace"]) for c in data["ownership_claims"]} == {
+            (str(claims["started"]), "claimant", a.slug),
+            (str(claims["cosigned"]), "co_signer", a.slug),
+            (str(ended), "owner", a.slug),
+            (str(claims["in_b"]), "claimant", bookkeeper["b"].slug),
+        }
+        assert {u["workspace"] for u in data["assistant_usage"] if u["period"] == "2026-01"} == {
+            a.slug
+        }
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(OwnerClaim).where(OwnerClaim.id == ended))
+            await s.execute(
+                delete(AssistantUserUsage).where(
+                    AssistantUserUsage.user_id == bookkeeper["user_id"]
+                )
+            )
+            await s.commit()
+
+
+async def test_a_line_made_from_a_card_transaction_is_not_its_makers_data(realdb):
+    """A card transaction names no cardholder, so whoever makes a line from it
+    is stamped as the creator of what may be a colleague's spending. It is out
+    of the section, its total and the evidence that finds a former member,
+    unmatched or not. A line they typed stays theirs once it is matched."""
+    org_id, clerk = realdb.info("a").org_id, realdb.info("a").users["ap_clerk"]
+    minted_txn, typed_txn = uuid.uuid4(), uuid.uuid4()
+    async with realdb.sessionmaker("a")() as s:
+        entity_id = (
+            await s.execute(select(Entity.id).where(Entity.is_default.is_(True)))
+        ).scalar_one()
+        for txn_id, merchant in ((minted_txn, "MINTED-HOTEL"), (typed_txn, "TYPED-TAXI")):
+            s.add(
+                CorporateCardTransaction(
+                    id=txn_id,
+                    organization_id=org_id,
+                    entity_id=entity_id,
+                    txn_date=date(2026, 3, 1),
+                    merchant=merchant,
+                    amount=Decimal("5.00"),
+                    currency="USD",
+                )
+            )
+        await s.commit()
+    cards = "/api/corporate-card-transactions"
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        minted = await c.post(f"{cards}/{minted_txn}/create-expense")
+        assert minted.status_code < 300, minted.text
+        typed = await c.post(
+            "/api/expenses",
+            json={
+                "expense_date": "2026-03-01",
+                "merchant": "TYPED-TAXI",
+                "amount": "5.00",
+                "currency": "USD",
+            },
+        )
+        assert typed.status_code == 201, typed.text
+    async with realdb.client(key="a", role="admin") as c:
+        matched = await c.post(
+            f"{cards}/{typed_txn}/match", json={"expense_id": typed.json()["id"]}
+        )
+        assert matched.status_code < 300, matched.text
+
+    for _ in range(2):
+        body, text = await _workspace_export(realdb, "a", realdb.email("a", "ap_clerk"))
+        assert [e["merchant"] for e in body["data"]["expenses"]["items"]] == ["TYPED-TAXI"]
+        assert body["record_counts"]["expenses"] == 1
+        assert "MINTED-HOTEL" not in text
+        async with realdb.client(key="a", role="admin") as c:
+            await c.post(f"{cards}/{minted_txn}/unmatch")
+    async with realdb.sessionmaker("a")() as s:
+        assert (await s.get(CorporateCardTransaction, minted_txn)).matched_expense_id is None
+
+    gone = uuid.uuid4()
+    async with realdb.sessionmaker("a")() as s:
+        line = (
+            await s.execute(select(Expense).where(Expense.merchant == "MINTED-HOTEL"))
+        ).scalar_one()
+        assert line.created_by_user_id == clerk
+        line.created_by_user_id = gone
+        await s.commit()
+        assert not await _tenant_holds_records_of(s, gone, org_id)
+        typed_line = await s.get(Expense, uuid.UUID(typed.json()["id"]))
+        typed_line.created_by_user_id = gone
+        await s.commit()
+        assert await _tenant_holds_records_of(s, gone, org_id)
 
 
 async def test_a_workspace_export_carries_the_expense_lines_on_no_report(realdb, bookkeeper):

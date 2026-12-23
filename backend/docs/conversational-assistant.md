@@ -34,21 +34,23 @@ orchestrator.run_turn
   2. load/create conversation (org,user)       → tenant DB
   3. build adapter (mock | claude)
   4. run_tool closure  ── audit row (PII-safe) ── tool fn (tenant DB, savepoint)
-  5. persist user + assistant messages (tenant DB)
-  6. record usage (control plane upsert; no standalone commit)
+  5. hold the account, persist user + assistant messages, commit (tenant DB)
+  6. record usage (its own control-plane transaction)
 ```
 
-Persist (5) runs **before** record (6) and neither commits on its own — both
-ride the request's commit boundary (`get_tenant_db` / `get_control_db` exit). So
-a turn that unwinds after the tool work rolls back the conversation rows, the
-audit rows, **and** the token debit together: usage is never charged for a turn
-whose conversation/audit rows never landed.
+Persist (5) first asks whether the person is still a member and holds the
+account row (`memberships.hold_member`, decisions §888), then commits the
+conversation and the turn's audit rows together. An erasure takes that row
+before it deletes anything, so it either sees the finished conversation or has
+already stopped it: then nothing of the turn is kept, and `/chat` answers
+`409 membership_ended` (the stream an `error` event). Record (6) debits the
+tokens however the turn ended, and leaves out the person's own meter row when
+they are gone.
 
 `run_turn_streaming` (the SSE path, `POST /chat/stream`) reuses steps 1–6 via
 the shared `_prepare_turn` + `_build_run_tool` helpers, then yields the answer
 as SSE events. Because a streamed body defers the request commit boundary, it
-commits steps 5–6 **explicitly inside the generator** to preserve the same
-all-or-nothing coupling — see [Streaming (SSE)](#streaming-sse--post-apiassistantchatstream).
+also ends the control-plane session **explicitly inside the generator** — see [Streaming (SSE)](#streaming-sse--post-apiassistantchatstream).
 
 Tenant isolation **and** audit logging live in the orchestrator's `run_tool`
 closure — not in the adapters. Both adapters call `run_tool`; neither touches
@@ -420,8 +422,8 @@ the 200 has been sent.
 With a streamed body the request-scoped session teardown (`get_tenant_db` /
 `get_control_db`) fires only after the body is fully drained, so the streaming
 generator (`run_turn_streaming`) commits **explicitly inside itself** rather
-than relying on that teardown: after `_persist_turn` it calls
-`await tenant_db.commit()` then `await control_db.commit()`. Any failure rolls
+than relying on that teardown: `_persist_turn` commits `tenant_db`, then the
+generator calls `await control_db.commit()`. Any failure rolls
 **both** back and emits an `error` event, so the conversation + audit rows land
 or unwind together. The token debit is not on either session (below). The
 dependency teardown's later

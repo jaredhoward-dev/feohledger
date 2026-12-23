@@ -904,6 +904,24 @@ void main() {
     }
   });
 
+  test('an erasure that met a report being sent is stated (§888)', () {
+    expect(codedRefusalCodes, contains('erasure_report_being_sent'));
+    final said = {
+      for (final l in [
+        en,
+        de,
+        AppLocalizationsEs(),
+        AppLocalizationsFr(),
+        AppLocalizationsJa(),
+        AppLocalizationsPt(),
+        AppLocalizationsPtBr(),
+      ])
+        localizeCodedRefusal(l, refusal('erasure_report_being_sent')),
+    };
+    expect(said, isNot(contains(null)));
+    expect(said, hasLength(7));
+  });
+
   group('open records still name the person (§754)', () {
     final everyLanguage = [
       en,

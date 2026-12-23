@@ -5654,6 +5654,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esta acción requiere la verificación en dos pasos, que no está habilitada en esta instalación.';
 
   @override
+  String get codedRefusalErasureReportBeingSent =>
+      'En este momento se está enviando un informe programado que recibe esta persona, por lo que no se ha suprimido nada. Vuelva a intentarlo en unos minutos.';
+
+  @override
   String codedRefusalOpenRecordsInvoices(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

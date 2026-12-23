@@ -79,7 +79,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Select, and_, case, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -115,6 +115,7 @@ from app.models.workflow import AuditLog
 from app.services.erasure_deferral_notices import answer_term, asked_by_the_person
 from app.services.member_names import is_erased_account, is_erased_member, not_erased
 from app.services.memberships import load_member
+from app.services.owner_claims import REASON_OWNER_CANCELLED, REASON_TRANSFERRED
 from app.services.privacy_documents import collect_subject_documents, documents_manifest
 from app.services.sanctions_categories import categories_from_raw_response
 from app.utils.bank_masking import mask_bank_details, mask_beneficial_owner_data
@@ -537,13 +538,34 @@ async def _erased_membership_here(
     return account is not None and is_erased_member(account)
 
 
+def _loose_line_of(subject_id: uuid.UUID, organization_id: uuid.UUID) -> ColumnElement[bool]:
+    """An expense line on no report that is ``subject_id``'s own: they created
+    it, and not from a corporate-card transaction. A transaction names no
+    cardholder, so whoever minted a line from one is stamped as its creator
+    (``api/expense_cards``) though the spending may be a colleague's. What
+    says so is the line's own creation audit row, which stays when the line is
+    unmatched; a line the person typed and someone later matched to a card
+    transaction is still theirs."""
+    minted_from_card = exists().where(
+        AuditLog.entity_id == Expense.id,
+        AuditLog.action == "expense.created",
+        AuditLog.details.has_key("from_card_transaction"),
+    )
+    return and_(
+        Expense.report_id.is_(None),
+        Expense.created_by_user_id == subject_id,
+        Expense.organization_id == organization_id,
+        ~minted_from_card,
+    )
+
+
 async def _tenant_holds_records_of(
     tenant_db: AsyncSession, account_id: uuid.UUID, organization_id: uuid.UUID
 ) -> bool:
     """Does THIS tenant hold anything an employee with ``account_id`` did or
     was sent: an audit row they authored, a notification addressed to them, a
     chat message they wrote for the AP team, a conversation they had with the
-    assistant, an expense line they created, or a privacy request this
+    assistant, an expense line of their own on no report, or a privacy request this
     workspace itself recorded about that id (its request history, which an
     erasure always writes, so a person this workspace erased is found here
     whatever else it holds of them)? Tenant rows only; the control plane is
@@ -568,9 +590,7 @@ async def _tenant_holds_records_of(
         select(Conversation.id).where(
             Conversation.user_id == account_id, Conversation.organization_id == organization_id
         ),
-        select(Expense.id).where(
-            Expense.created_by_user_id == account_id, Expense.organization_id == organization_id
-        ),
+        select(Expense.id).where(_loose_line_of(account_id, organization_id)),
     ):
         if (await tenant_db.execute(stmt.limit(1))).first() is not None:
             return True
@@ -750,8 +770,9 @@ def _user_sections(
         # restricted to the reports the inline response happened to return, so
         # the section and its total are the same set. And every line they
         # created that sits on no report yet, which is theirs until it does
-        # (`Expense.created_by_user_id`). One they added to a colleague's
-        # report is the colleague's claim.
+        # (`_loose_line_of`, which leaves out one made from a card
+        # transaction). One they added to a colleague's report is the
+        # colleague's claim.
         _Section(
             name="expenses",
             query=select(
@@ -769,11 +790,7 @@ def _user_sections(
             .where(
                 or_(
                     and_(*report_filter),
-                    and_(
-                        Expense.report_id.is_(None),
-                        Expense.created_by_user_id == subject_id,
-                        Expense.organization_id == organization_id,
-                    ),
+                    _loose_line_of(subject_id, organization_id),
                 )
             )
             .order_by(Expense.expense_date, Expense.id),
@@ -891,7 +908,11 @@ async def _ownership_claims(
 ) -> list[tuple[uuid.UUID, dict]]:
     """The claims on a workspace's ownership the person took part in, as
     ``(organization_id, entry)``, oldest first: as the claimant, as an admin
-    who co-signed, or as the owner it was made against (known by membership).
+    who co-signed, or as the owner it was made against. A claim names that
+    owner by membership id only, so one made against an owner whose membership
+    is gone is found only if they ended it themselves, by cancelling it or
+    transferring the workspace (``resolved_by_id``); any other cannot be
+    matched to them.
     ``None`` for ``organization_id`` reads every workspace, for the person's
     own export only.
 
@@ -912,6 +933,10 @@ async def _ownership_claims(
             or_(
                 OwnerClaim.claimant_user_id == subject_id,
                 OwnerClaim.owner_membership_id.in_(membership_ids),
+                and_(
+                    OwnerClaim.resolution_reason.in_((REASON_OWNER_CANCELLED, REASON_TRANSFERRED)),
+                    OwnerClaim.resolved_by_id == subject_id,
+                ),
                 signed_at.is_not(None),
             )
         )
@@ -1285,7 +1310,6 @@ async def build_account_export(
             .order_by(Membership.created_at, Membership.id)
         )
     ).all()
-    org_slugs = {org.id: org.slug for _m, org in memberships}
     invitations = (
         await control_db.execute(
             select(MembershipInvitation, Organization.name)
@@ -1342,6 +1366,17 @@ async def build_account_export(
     claims = await _ownership_claims(
         control_db, subject_id=user_id, membership_ids=[m.id for m, _org in memberships]
     )
+    # The workspace each entry below is in, by name. Leaving one deletes the
+    # membership, so these are looked up by the rows themselves: a workspace
+    # the person has left is still named to them.
+    org_slugs = {org.id: org.slug for _m, org in memberships}
+    named = {org_id for org_id, _entry in claims}
+    named |= {r.organization_id for rows in (acceptances, assistant_usage, disputes) for r in rows}
+    if left := named - org_slugs.keys():
+        rows = await control_db.execute(
+            select(Organization.id, Organization.slug).where(Organization.id.in_(left))
+        )
+        org_slugs.update({org_id: slug for org_id, slug in rows.all()})
 
     return {
         "account": {

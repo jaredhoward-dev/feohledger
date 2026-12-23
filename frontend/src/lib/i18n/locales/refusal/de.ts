@@ -238,6 +238,7 @@ export const messages = {
 	'refusal.userDeleteOverrideBlocked': "Diese Person kann trotz offener Vorgänge noch nicht gelöscht werden: Es wartet noch Arbeit auf sie (eine ihr zugewiesene Rechnung, ein Genehmigungsschritt, ein Workflow, der sie nennt) oder ein von ihr erstellter Zahlungslauf kann noch Geld bewegen. Weisen Sie diese Arbeit neu zu und schließen Sie den Lauf ab oder brechen Sie ihn ab, dann versuchen Sie es erneut.",
 	'refusal.erasureOverrideNotDeferred': "Nur eine Löschung, die auf offene Datensätze wartet, kann übersteuert werden, und diese tut es nicht.",
 	'refusal.scheduledReportNoRecipients': "Dieser Bericht hat keinen Empfänger. Fügen Sie mindestens einen hinzu, bevor Sie ihn einschalten.",
+	'refusal.erasureReportBeingSent': "Ein geplanter Bericht, der an diese Person geht, wird gerade versendet, deshalb wurde nichts gelöscht. Versuchen Sie es in ein paar Minuten erneut.",
 	'refusal.erasureExtensionNotDeferred': "Nur bei einer Löschung, die auf offene Datensätze wartet, kann die Antwortfrist verlängert werden, und diese tut es nicht.",
 	'refusal.erasureExtensionTooLate': "Die Antwortfrist für diesen Antrag kann nicht mehr verlängert werden. Die Person hätte innerhalb eines Monats nach dem Antrag, bis {tell_by}, über eine Verlängerung informiert werden müssen.",
 	'refusal.erasureExtensionAtLimit': "Die Antwortfrist für diesen Antrag ist bereits bis zum spätesten zulässigen Datum verlängert, dem {latest}, drei Monate nach Eingang des Antrags.",

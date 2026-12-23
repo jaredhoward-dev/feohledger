@@ -60,6 +60,7 @@ from app.services.ap_commitments import aging_snapshot_buckets, commitment_rows
 from app.services.audit_dispatch import dispatch_audit
 from app.services.email_adapters import EmailMessage, get_email_adapter
 from app.services.email_text import free_text_for_email, lines_for_email
+from app.utils.db_locks import LockWaitTimeout, bounded_lock_wait
 from app.utils.emails import normalize_email
 
 logger = logging.getLogger(__name__)
@@ -263,6 +264,17 @@ def audit_details(row: ScheduledReport) -> dict:
     }
 
 
+#: How long an erasure waits for a schedule another transaction holds. It holds
+#: the person's account and workspace rows meanwhile, and a report being sent
+#: holds its own for the whole send, so it is refused rather than left waiting.
+REPORT_LOCK_WAIT_MS = 2000
+
+
+class ReportBeingSent(Exception):
+    """A schedule that names the person is locked, in practice by its own send.
+    Nothing was changed; the caller rolls back and asks for a retry."""
+
+
 async def remove_recipients(
     db: AsyncSession,
     *,
@@ -279,9 +291,10 @@ async def remove_recipients(
     anyone else would be choosing who receives the workspace's figures.
     ``PATCH`` refuses to switch it back on until it names someone.
 
-    Each changed row is locked and read again under the lock. A run in
-    progress holds that lock while it sends, so this waits for it, and the
-    next run reads the shortened list.
+    The rows to change are locked together and read again under the lock. A
+    run in progress holds that lock while it sends, possibly for minutes: past
+    ``REPORT_LOCK_WAIT_MS`` this raises :class:`ReportBeingSent` with nothing
+    changed.
     """
     gone = {normalize_email(a) for a in addresses if a}
     if not gone:
@@ -297,15 +310,32 @@ async def remove_recipients(
             .order_by(ScheduledReport.id)
         )
     ).all()
+    naming = [
+        schedule_id
+        for schedule_id, recipients in listed
+        if len(kept(recipients)) != len(recipients or [])
+    ]
+    if not naming:
+        return 0
+    try:
+        async with bounded_lock_wait(db, REPORT_LOCK_WAIT_MS):
+            rows = (
+                (
+                    await db.execute(
+                        select(ScheduledReport)
+                        .where(ScheduledReport.id.in_(naming))
+                        .order_by(ScheduledReport.id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+    except LockWaitTimeout:
+        raise ReportBeingSent from None
     changed = 0
-    for schedule_id, recipients in listed:
-        if len(kept(recipients)) == len(recipients or []):
-            continue
-        row = await db.get(
-            ScheduledReport, schedule_id, with_for_update=True, populate_existing=True
-        )
-        if row is None:
-            continue
+    for row in rows:
         left = kept(row.recipients)
         if len(left) == len(row.recipients or []):
             continue

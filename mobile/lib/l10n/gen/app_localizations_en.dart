@@ -5621,6 +5621,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'This action needs two-factor authentication, which is not enabled on this deployment.';
 
   @override
+  String get codedRefusalErasureReportBeingSent =>
+      'A scheduled report that goes to this person is being sent right now, so nothing was erased. Try again in a few minutes.';
+
+  @override
   String codedRefusalOpenRecordsInvoices(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

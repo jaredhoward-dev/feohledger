@@ -1465,6 +1465,7 @@
   "codedRefusalSensitiveStepUpFailed": "そのコードまたはパスキーを確認できませんでした。続行するには、認証アプリの現在のコードまたは登録済みのパスキーで確認してください。",
   "codedRefusalSensitiveStepUpNoFactor": "この操作には第2要素が必要です。先にプロフィールで認証アプリまたはパスキーを設定してください。パスワードだけでは承認できません。",
   "codedRefusalSensitiveStepUpUnavailable": "この操作には二要素認証が必要ですが、この環境では有効になっていません。",
+  "codedRefusalErasureReportBeingSent": "この方宛ての定期レポートを現在送信中のため、何も消去されていません。数分後にもう一度お試しください。",
   "codedRefusalOpenRecordsInvoices": "{count, plural, other {本人が入力・変更・承認した未払いの請求書 {count} 件}}",
   "codedRefusalOpenRecordsReceiving": "{count, plural, other {本人が記録した、未請求または未払いの発注の入荷 {count} 件}}",
   "codedRefusalOpenRecordsQualityInspections": "{count, plural, other {本人が記録した、未請求または未払いの品物の品質検査 {count} 件}}",

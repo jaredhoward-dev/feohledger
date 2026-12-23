@@ -5669,6 +5669,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Cette action exige la double authentification, qui n’est pas activée sur ce déploiement.';
 
   @override
+  String get codedRefusalErasureReportBeingSent =>
+      'Un rapport planifié destiné à cette personne est en cours d’envoi ; rien n’a donc été effacé. Réessayez dans quelques minutes.';
+
+  @override
   String codedRefusalOpenRecordsInvoices(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

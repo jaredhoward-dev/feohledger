@@ -1465,6 +1465,7 @@
   "codedRefusalSensitiveStepUpFailed": "Não foi possível verificar esse código ou essa chave de acesso. Confirme um código atual do seu aplicativo autenticador ou uma chave de acesso registrada para continuar.",
   "codedRefusalSensitiveStepUpNoFactor": "Esta ação exige um segundo fator. Configure primeiro um aplicativo autenticador ou uma chave de acesso no seu perfil — uma senha sozinha não pode autorizá-la.",
   "codedRefusalSensitiveStepUpUnavailable": "Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação.",
+  "codedRefusalErasureReportBeingSent": "Um relatório agendado que esta pessoa recebe está a ser enviado neste momento, por isso nada foi eliminado. Tente novamente dentro de alguns minutos.",
   "codedRefusalOpenRecordsInvoices": "{count, plural, one {{count} fatura não paga que ela lançou, alterou ou aprovou} other {{count} faturas não pagas que ela lançou, alterou ou aprovou}}",
   "codedRefusalOpenRecordsReceiving": "{count, plural, one {{count} recebimento de mercadorias que ela registou, de um pedido ainda a faturar ou pagar} other {{count} recebimentos de mercadorias que ela registou, de pedidos ainda a faturar ou pagar}}",
   "codedRefusalOpenRecordsQualityInspections": "{count, plural, one {{count} inspeção de qualidade que ela registou, de mercadorias ainda a faturar ou pagar} other {{count} inspeções de qualidade que ela registou, de mercadorias ainda a faturar ou pagar}}",
