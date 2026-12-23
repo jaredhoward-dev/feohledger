@@ -111,8 +111,9 @@ transaction.
 **Not an event:** the email telling a person that a workspace extended the time
 to answer their own erasure request (decisions §874). It is owed to them, so no
 preference gates it, it has no in-app row (they may no longer be able to sign
-in), and the request records whether it was sent. It is in the account's locale
-like the others. See [privacy.md](privacy.md) § Deferred while open records
+in), and the request records whether it was sent. A permanent bounce or a
+complaint reported by SES takes that record back (decisions §880); it is the only
+email whose delivery is followed. It is in the account's locale like the others. See [privacy.md](privacy.md) § Deferred while open records
 still name the person.
 
 For `invoice_paid` and `invoice_rejected`, the same chokepoint **also** emails

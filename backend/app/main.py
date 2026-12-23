@@ -32,6 +32,7 @@ from app.api import (
     delegation,
     discounts,
     email_actions,
+    email_events,
     email_intake,
     enrichment,
     entities,
@@ -911,6 +912,7 @@ app.include_router(workflow_definitions.router, prefix="/api")
 app.include_router(workflow_experiments.router, prefix="/api")
 app.include_router(portal_auth.router, prefix="/api")
 app.include_router(portal.router, prefix="/api")
+app.include_router(email_events.public_router, prefix="/api")
 app.include_router(email_intake.public_router, prefix="/api")
 app.include_router(email_intake.admin_router, prefix="/api")
 app.include_router(peppol_inbound.public_router, prefix="/api")

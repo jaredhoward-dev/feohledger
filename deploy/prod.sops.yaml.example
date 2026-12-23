@@ -142,6 +142,11 @@ FEOH_DEPLOYED_REGION: "us"
 FEOH_EMAIL_PROVIDER: "ses"
 FEOH_EMAIL_FROM: "no-reply@example.com"
 FEOH_AWS_SES_REGION: "us-east-1"
+# SES bounce and complaint events (docs/environment.md, decisions §880). Leave
+# both out to keep them off; set them only once the configuration set, the VM
+# role's permission to use it and the EventBridge connection exist.
+# FEOH_SES_CONFIGURATION_SET: "feohledger-prod"
+# FEOH_SES_EVENTS_SECRET: "<openssl rand -hex 32, the same value as the EventBridge connection>"
 
 # ── Invoice extraction — DECIDE BEFORE FIRST BOOT ──
 # Extraction is the one integration that does NOT fall back to its mock here.

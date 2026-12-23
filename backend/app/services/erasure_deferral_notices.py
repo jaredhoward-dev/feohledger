@@ -243,7 +243,9 @@ async def email_erasure_extended(
     Call it after the extension recorded at ``extended_at`` has committed. It
     runs on sessions of its own, and none is open while the mail goes out. A
     row extended again since is left to the later call, so an older email never
-    marks a newer date as told.
+    marks a newer date as told. The mail service's id for the message is stored
+    with the stamp, so a later bounce can take the stamp back
+    (``services/email_delivery_events``, decisions §880).
     A deactivated account is still mailed, since it cannot sign in to read its
     card; an erased one, or one with no address to write to, is not.
     """
@@ -252,6 +254,7 @@ async def email_erasure_extended(
     from app.models.organization import Organization
     from app.models.user import User
     from app.services.email_adapters import EmailMessage, get_email_adapter
+    from app.services.email_delivery_events import erasure_extension_tags
     from app.services.notification_templates import render_erasure_extended
     from app.utils.emails import is_header_safe, is_reserved_erasure_address
     from app.utils.tenant_urls import tenant_base_url
@@ -295,7 +298,7 @@ async def email_erasure_extended(
             locale=person.locale,
         )
         async with asyncio.timeout(EXTENSION_EMAIL_TIMEOUT_SECONDS):
-            await get_email_adapter().send(
+            message_id = await get_email_adapter().send(
                 EmailMessage(
                     to=address,
                     subject=title,
@@ -303,6 +306,11 @@ async def email_erasure_extended(
                     body_html=html,
                     brand=brand,
                     locale=person.locale,
+                    event_tags=erasure_extension_tags(
+                        organization_id=organization_id,
+                        request_id=request_id,
+                        extended_at=extended_at,
+                    ),
                 )
             )
         sent_at = datetime.now(UTC)
@@ -310,7 +318,7 @@ async def email_erasure_extended(
             stamped = await db.execute(
                 update(DataSubjectRequest)
                 .where(*in_force)
-                .values(extension_emailed_at=sent_at)
+                .values(extension_emailed_at=sent_at, extension_email_message_id=message_id)
                 .execution_options(synchronize_session=False)
             )
             await db.commit()
