@@ -597,12 +597,13 @@ refresh it, and nothing fetches it at run time.
 | Text | Filter |
 |---|---|
 | A person's name (greetings, sign-in code, resets, signup) | `name_for_email` |
-| An invoice or contract number | `reference_for_email`: never cut, never dropped. `INV-2026.12.001` is unchanged; a number that is four groups of 0 to 255 prints as `10[.]0[.]0[.]1` |
-| A supplier's name beside its invoice or contract | `vendor_name_for_email`: one called by its web address is shown defanged, not dropped |
+| An invoice or contract number | `reference_for_email`: exactly as typed, with only a link's dots and `://` bracketed (`INV-7 (www[.]acme[.]com)`). `INV-2026.12.001` and `№ 5` are unchanged; a number that is four groups of 0 to 255 prints as `10[.]0[.]0[.]1` |
+| A supplier's name | `vendor_name_for_email`: every word kept, a web address in it defanged |
 | A reason, or a reviewer's message to a supplier | `free_text_for_email` with `MAX_REASON_LENGTH`: every word kept |
 | A workflow email step's body, a scheduled report's rows | `lines_for_email`: line breaks, spacing and length kept |
 
-The app shows typed text as typed. So a `RenderedNotification` carries both
+The app shows typed text as typed, except the workflow simulation, whose email
+step previews the subject the mail would carry. So a `RenderedNotification` carries both
 copies: `title` / `body_text` are the in-app row (and the push line), and a sender
 of mail uses `mail_subject`, `mail_text` and `body_html`. The last two rows of the
 table are an admin's own words, filtered because their recipients can be anyone:

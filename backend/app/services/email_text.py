@@ -29,10 +29,10 @@ read as a dot; in a sentence ``。`` is a full stop, so it is a domain's dot onl
 when a real top-level domain follows (IANA's list, ``app.utils.top_level_domains``),
 between Latin letters, or after ``www``.
 
-:func:`reference_for_email` is :func:`name_for_email` for an invoice or contract
-number, which is never cut short and never vanishes, and
-:func:`lines_for_email` is the filter for a whole body someone wrote (decisions
-§882). :func:`name_has_link` asks the same question before a name is stored.
+:func:`reference_for_email` (an invoice or contract number) and
+:func:`vendor_name_for_email` only defang: people match on both, so no part is
+dropped or cut. :func:`lines_for_email` is the filter for a whole body someone
+wrote (decisions §882). :func:`name_has_link` asks the same question before a name is stored.
 
 Both defang (decisions §881): a domain in any script, with a port, a path,
 userinfo or an unspaced script's text around it, and four numbers of 0 to 255
@@ -63,6 +63,9 @@ MAX_NAME_LENGTH = 80
 #: Room for the longest invoice or contract number a column holds (100
 #: characters) with every dot bracketed, so a reference is not cut.
 MAX_REFERENCE_LENGTH = 400
+
+#: The same for the longest supplier name (255 characters).
+MAX_VENDOR_NAME_LENGTH = 1020
 
 #: Room for the longest reason someone may type (2,000 characters) with its
 #: links defanged: the reader is owed all of it.
@@ -228,11 +231,13 @@ def _ip_dots(text: str) -> set[int]:
 
 def _defang(text: str) -> str:
     """``text`` with ``[.]`` for every dot that would make a domain or an IPv4
-    address, and ``[://]`` for every ``://``. Defanged text is unchanged."""
-    ip_dots = _ip_dots(text)
+    address, and ``[://]`` for every ``://``. Defanged text is unchanged. Styled
+    letters and digits are read as the plain ones but printed as they are."""
+    read = _unstyled(text)  # one character for one, so positions agree
+    ip_dots = _ip_dots(read)
     text = _ANY_DOT.sub(
         lambda m: (
-            "[.]" if m.start() in ip_dots or _dot_makes_a_domain(text, m.start()) else m.group(0)
+            "[.]" if m.start() in ip_dots or _dot_makes_a_domain(read, m.start()) else m.group(0)
         ),
         text,
     )
@@ -288,26 +293,26 @@ def name_has_link(value: object) -> bool:
     return False
 
 
-def reference_for_email(value: object, *, fallback: str = "") -> EmailName:
-    """An invoice or contract number for an email: :func:`name_for_email`, but
-    never cut, and never empty when something was typed. People match on it, so a
-    number that is nothing but a web address is shown defanged rather than
-    dropped. ``INV-2026.12.001`` is unchanged; four numbers of 0 to 255 joined by
-    dots print bracketed, since a mail client reads them as an address."""
-    return name_for_email(
-        value,
-        fallback=free_text_for_email(value, max_length=MAX_REFERENCE_LENGTH) or fallback,
-        max_length=MAX_REFERENCE_LENGTH,
-    )
+def reference_for_email(value: object, *, fallback: str = "") -> str:
+    """An invoice or contract number for an email: exactly as typed, with only
+    the dots and ``://`` of a link bracketed (decisions §882). People match on it,
+    so unlike :func:`name_for_email` nothing in it is dropped, cut or folded to
+    another character: ``INV-7 (www.acme.com)`` reads ``INV-7 (www[.]acme[.]com)``
+    and ``№ 5`` stays ``№ 5``. Control and hidden characters, which cannot be
+    shown, become spaces. Four numbers of 0 to 255 joined by dots print bracketed,
+    since a mail client reads them as an address.
+
+    Angle brackets stay too, so this is plain text and not an
+    :class:`EmailName`: the caller escapes it for HTML, as the layout blocks do."""
+    return _defanged_line(_printable(str(value or "")), MAX_REFERENCE_LENGTH) or fallback
 
 
-def vendor_name_for_email(value: object, *, fallback: str = "") -> EmailName:
-    """A supplier's name where it says whose invoice or contract this is:
-    :func:`name_for_email`, but a supplier called by its web address is shown
-    defanged rather than dropped."""
-    return name_for_email(
-        value, fallback=free_text_for_email(value, max_length=MAX_NAME_LENGTH) or fallback
-    )
+def vendor_name_for_email(value: object, *, fallback: str = "") -> str:
+    """A supplier's name for an email: every word stays, a web address in it only
+    defanged, since a supplier is known by the whole of its name. Unlike a
+    reference it loses its angle brackets, as every name does in mail."""
+    text = _MARKUP.sub("", _printable(str(value or "")))
+    return _defanged_line(text, MAX_VENDOR_NAME_LENGTH) or fallback
 
 
 # Full-width letters and digits, and the mathematical alphabets (`𝐞𝐯𝐢𝐥`).

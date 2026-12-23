@@ -1058,7 +1058,8 @@ every executor runs on a dev laptop with no cloud and no network:
 - **email** — sends via the existing email adapter (`console` by default). A link
   in the rendered subject or body is defanged (`https[://]pay[.]example`), since
   `to_addresses` may name anyone and `{vendor_name}` is a supplier's text
-  (decisions §882).
+  (decisions §882). The simulation shows the subject the mail would carry, so the
+  admin sees the brackets before anyone else does.
   `to: "custom"` with no addresses returns `skipped`; `approver`/`vendor`
   recipients are resolved by the caller at runtime (the engine records the kind
   only, never an address — PII-free). Adapter failures degrade to `error`,

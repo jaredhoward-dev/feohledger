@@ -125,6 +125,7 @@ from app.services.email_text import (
     address_for_email,
     name_for_email,
     org_name_for_email,
+    vendor_name_for_email,
     workspace_label_for_email,
 )
 from app.services.erp_link_realm import connection_realm
@@ -2844,7 +2845,7 @@ def _supplier_portal_names(org, full_name: str, vendor_name: str):
     return (
         label,
         name_for_email(full_name, fallback="there"),
-        name_for_email(vendor_name, fallback="your company"),
+        vendor_name_for_email(vendor_name, fallback="your company"),
     )
 
 
