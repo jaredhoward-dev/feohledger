@@ -360,6 +360,9 @@ _POST_CONSTRUCTION_WRITERS: frozenset[tuple[str, str]] = frozenset(
         # Keying a failed read while it is a draft makes every keyer, of any
         # role, its preparer (decisions §697).
         ("services/workflow_engine.py", "record_hand_keying"),
+        # The same people, read back from the audit trail for a bill keyed while
+        # it had no workflow instance to say so (decisions §891).
+        ("services/workflow_engine.py", "_stamp_recorded_keyers"),
     }
 )
 

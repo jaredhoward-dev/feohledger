@@ -1520,7 +1520,7 @@ async def complete_invoice(
             violates_segregation,
         )
         from app.services.extraction import decide_auto_approve, resolve_gate_aggregate
-        from app.services.workflow_engine import keyed_by_hand
+        from app.services.workflow_engine import created_late, keyed_by_hand
 
         # The parsed floor: also what the success message formats, so the figure
         # shown can never diverge from the one compared against (and an unusable
@@ -1568,6 +1568,10 @@ async def complete_invoice(
             # door. Every keyer in draft is also in the segregation set
             # (`record_hand_keying`); this holds the bill even if one was not.
             and not await keyed_by_hand(db, invoice)
+            # Its workflow was created after it was, here or by an earlier
+            # write (decisions §891): what happened to it before then is
+            # recorded nowhere this could read, so a person signs it.
+            and not created_late(instance)
             and not violates_segregation(invoice, user.id, approval_config)
             and not violates_receiving_segregation(
                 user.id, await receipt_recorders(db, invoice), approval_config

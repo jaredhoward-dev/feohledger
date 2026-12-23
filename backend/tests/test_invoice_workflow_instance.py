@@ -10,14 +10,16 @@ answers as that write will.
 from __future__ import annotations
 
 import ast
+import asyncio
 import uuid
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.models.invoice import Invoice, InvoiceStatus
-from app.models.workflow import WorkflowDefinition, WorkflowInstance, WorkflowStep
+from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.models.workflow_experiment import WorkflowExperiment
 from tests.test_invoice_uploader_stamping import (
     APP_ROOT,
@@ -350,3 +352,289 @@ async def test_a_push_has_somewhere_to_record_its_claim(realdb, status):
         await s.commit()
     [instance] = await _instances(realdb, invoice_id)
     assert instance.state_data["erp_retries"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Facts recorded on the workflow, for an invoice stored without one
+# ---------------------------------------------------------------------------
+
+
+def _floor(realdb, strategy: str) -> dict:
+    """An approval step that lets the amount floor approve what is under 500."""
+    config: dict = {"approver_strategy": strategy, "auto_approve_below": "500"}
+    if strategy == "chain":
+        cfo = str(realdb.info("a").users["cfo"])
+        config["approval_chain"] = [{"name": "First", "approver_ids": [cfo]}]
+    return _steps(realdb, **config)
+
+
+async def _invoice(realdb, invoice_id) -> Invoice:
+    async with realdb.sessionmaker("a")() as s:
+        return await s.get(Invoice, invoice_id)
+
+
+async def _key(realdb, invoice_id, door: str) -> None:
+    async with realdb.client(key="a", role="ap_manager") as c:
+        if door == "bulk":
+            moved = await c.post(
+                "/api/invoices/bulk/status", json={"ids": [str(invoice_id)], "status": "new"}
+            )
+            assert (moved.status_code, moved.json()["updated"]) == (200, 1), moved.text
+        if door == "lines":
+            line = {"description": "Berth", "quantity": "1", "unit_price": "250", "total": "250"}
+            keyed = await c.put(f"/api/invoices/{invoice_id}/line-items", json=[line])
+        else:
+            keyed = await c.patch(f"/api/invoices/{invoice_id}", json={"amount": "250.00"})
+        assert keyed.status_code == 200, keyed.text
+
+
+async def _complete(realdb, invoice_id, role: str = "ap_manager") -> str:
+    async with realdb.client(key="a", role=role) as c:
+        resp = await c.post(f"/api/invoices/{invoice_id}/complete")
+    assert resp.status_code == 200, resp.text
+    return resp.json()["status"]
+
+
+@pytest.mark.parametrize("strategy", ["manual", "chain"])
+@pytest.mark.parametrize("door", ["edit", "bulk", "lines"])
+async def test_a_bill_keyed_by_hand_is_signed_by_someone_else(realdb, door, strategy):
+    await _active(realdb, _floor(realdb, strategy))
+    invoice_id = await _stored(realdb, InvoiceStatus.failed)
+    await _key(realdb, invoice_id, door)
+    [instance] = await _instances(realdb, invoice_id)
+    assert (instance.state, instance.state_data["keyed_by_hand"]) == ("active", True)
+    keyer = str(realdb.info("a").users["ap_manager"])
+    assert (await _invoice(realdb, invoice_id)).segregation_actor_ids == [keyer]
+
+    assert await _complete(realdb, invoice_id) == "ready_for_review"
+    refused = await _approve(realdb, "ap_manager", invoice_id)
+    assert refused.status_code == 403, refused.text
+    signed = await _approve(realdb, "cfo", invoice_id)
+    assert (signed.status_code, signed.json()["status"]) == (200, "approved")
+
+
+@pytest.mark.parametrize("door", ["edit", "bulk"])
+async def test_the_keyer_is_a_preparer_where_there_is_no_workflow(realdb, door):
+    async with realdb.sessionmaker("a")() as s:
+        for definition in (await s.execute(select(WorkflowDefinition))).scalars():
+            definition.is_active = False
+        await s.commit()
+    invoice_id = await _stored(realdb, InvoiceStatus.failed)
+    await _key(realdb, invoice_id, door)
+    keyer = str(realdb.info("a").users["ap_manager"])
+    assert (await _invoice(realdb, invoice_id)).segregation_actor_ids == [keyer]
+    assert await _instances(realdb, invoice_id) == []
+
+
+async def _trail(realdb, invoice_id, *rows: tuple[str, str, dict]) -> None:
+    """What the audit trail holds of an invoice, one ``(role, action, details)``
+    a minute apart."""
+    async with realdb.sessionmaker("a")() as s:
+        invoice = await s.get(Invoice, invoice_id)
+        start = datetime.now(UTC) - timedelta(days=1)
+        for n, (role, action, details) in enumerate(rows):
+            s.add(
+                AuditLog(
+                    correlation_id=invoice.correlation_id,
+                    organization_id=invoice.organization_id,
+                    actor_id=realdb.info("a").users[role],
+                    action=action,
+                    entity_type="invoice",
+                    entity_id=invoice.id,
+                    details=details,
+                    created_at=start + timedelta(minutes=n),
+                )
+            )
+        await s.commit()
+
+
+_MOVED = {"old_status": "failed", "new_status": "new"}
+_TRAILS = {
+    "edit": [("ap_manager", "invoice.manual_entry_started", {"via": "edit", **_MOVED})],
+    "bulk": [
+        ("ap_clerk", "invoice.manual_entry_started", {"via": "bulk_status", **_MOVED}),
+        ("ap_manager", "invoice.edited", {"changes": {}}),
+    ],
+}
+
+
+@pytest.mark.parametrize("strategy", ["manual", "chain"])
+@pytest.mark.parametrize("trail", ["edit", "bulk"])
+async def test_a_draft_the_trail_says_was_keyed_goes_to_someone_else(realdb, trail, strategy):
+    """The trail is the record of a bill keyed before its workflow held one."""
+    await _active(realdb, _floor(realdb, strategy))
+    invoice_id = await _stored(realdb, InvoiceStatus.new)
+    await _trail(realdb, invoice_id, *_TRAILS[trail])
+    # Whoever submits it.
+    assert await _complete(realdb, invoice_id, "admin") == "ready_for_review"
+    keyer = str(realdb.info("a").users["ap_manager"])
+    assert (await _invoice(realdb, invoice_id)).segregation_actor_ids == [keyer]
+    assert (await _approve(realdb, "ap_manager", invoice_id)).status_code == 403
+    assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200
+
+
+async def test_the_trail_names_who_keyed_a_bill_already_in_review(realdb):
+    """Its keyer, and not a reviewer who corrected it once it was submitted."""
+    await _active(realdb, _steps(realdb, approver_strategy="manual"))
+    submitted = ("ap_clerk", "invoice.submitted_for_review", {"new_status": "ready_for_review"})
+    corrected = ("cfo", "invoice.edited", {"changes": {}})
+    invoice_id = await _stored(realdb)
+    await _trail(realdb, invoice_id, *_TRAILS["bulk"], submitted, corrected)
+    refused = await _approve(realdb, "ap_manager", invoice_id)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"] == "approval_segregation"
+    signed = await _approve(realdb, "cfo", invoice_id)
+    assert (signed.status_code, signed.json()["status"]) == (200, "approved")
+    keyer = str(realdb.info("a").users["ap_manager"])
+    assert (await _invoice(realdb, invoice_id)).segregation_actor_ids == [keyer]
+
+
+@pytest.mark.parametrize("strategy", ["manual", "chain"])
+@pytest.mark.parametrize("earlier", ["none", "push", "rejection"])
+async def test_a_draft_stored_without_a_workflow_goes_to_a_person(realdb, strategy, earlier):
+    """Whichever write gave it one, and whatever an experiment is trying."""
+    from app.services.erp import reset_erp_push_budget
+
+    steps = _floor(realdb, strategy)
+    definition = await _active(realdb, steps)
+    async with realdb.sessionmaker("a")() as s:
+        s.add(
+            WorkflowExperiment(
+                organization_id=realdb.info("a").org_id,
+                name="Arms",
+                workflow_definition_id=definition,
+                config_a=steps,
+                config_b=steps,
+                status="running",
+            )
+        )
+        await s.commit()
+    invoice_id = await _stored(
+        realdb,
+        InvoiceStatus.ready_for_review if earlier == "rejection" else InvoiceStatus.new,
+    )
+    if earlier == "push":
+        async with realdb.sessionmaker("a")() as s:
+            await reset_erp_push_budget(s, invoice_id)
+            await s.commit()
+    if earlier == "rejection":
+        async with realdb.client(key="a", role="cfo") as c:
+            resp = await c.post(f"/api/invoices/{invoice_id}/reject", json={"reason": "Wrong"})
+            assert resp.status_code == 200, resp.text
+            moved = await c.post(
+                "/api/invoices/bulk/status", json={"ids": [str(invoice_id)], "status": "new"}
+            )
+            assert moved.json()["updated"] == 1, moved.text
+    assert await _complete(realdb, invoice_id) == "ready_for_review"
+    [instance] = await _instances(realdb, invoice_id)
+    assert instance.state_data["created_late"] is True
+
+
+async def test_the_amount_floor_still_approves_an_invoice_created_with_its_workflow(realdb):
+    await _active(realdb, _floor(realdb, "manual"))
+    async with realdb.client(key="a", role="admin") as c:
+        await _import(c, "CSV-F,Harbour,100.00,USD,2026-01-15,2026-02-15,new")
+    invoice, instance = (await _by_number(realdb))["CSV-F"]
+    assert not instance.state_data
+    assert await _complete(realdb, invoice.id, "cfo") == "approved"
+
+
+async def test_a_read_never_approves_an_invoice_whose_workflow_came_late(realdb, monkeypatch):
+    from app.services.workflow_engine import ensure_workflow_instance
+    from tests.test_invoice_clerk_entry import PDF, _clerk_create, _manager_reads
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        invoice_id = await _clerk_create(c, "LATE-READ")
+        filed = await c.post(f"/api/invoices/{invoice_id}/file", files={"file": PDF})
+        assert filed.status_code == 201, filed.text
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            delete(WorkflowInstance).where(WorkflowInstance.invoice_id == uuid.UUID(invoice_id))
+        )
+        await ensure_workflow_instance(s, await s.get(Invoice, uuid.UUID(invoice_id)))
+        await s.commit()
+    row, audit = await _manager_reads(realdb, monkeypatch, invoice_id)
+    assert row.status is InvoiceStatus.ready_for_review
+    assert audit.details["auto_approve_suppressed"] == "workflow_created_late"
+
+
+async def test_an_approval_holds_nothing_while_its_document_is_read(realdb, monkeypatch):
+    """The document is fetched for the similar-invoice store once the approval
+    has committed, from the figures it committed."""
+    from app.services import review
+    from app.services.post_commit import drain_post_commit
+
+    reading, release, stored = asyncio.Event(), asyncio.Event(), []
+
+    async def fetch(invoice):
+        reading.set()
+        await release.wait()
+        return b"%PDF-1.4"
+
+    async def store(db, invoice, *, file_bytes):
+        stored.append((invoice.id, invoice.amount, file_bytes, db.in_transaction()))
+
+    monkeypatch.setattr(review, "_fetch_invoice_bytes", fetch)
+    monkeypatch.setattr(review, "store_embedding", store)
+    definition = await _active(realdb, _steps(realdb))
+    invoice_id = await _stored(realdb, file_key="a/b/c.pdf")
+    try:
+        async with realdb.client(key="a", role="ap_manager") as c:
+            resp = await asyncio.wait_for(
+                c.post(f"/api/invoices/{invoice_id}/approve", json={"amount": "120"}),
+                20,
+            )
+        assert resp.status_code == 200, resp.text
+        await asyncio.wait_for(reading.wait(), 5)
+        assert stored == []
+        async with realdb.client(key="a", role="admin") as c:
+            saved = await asyncio.wait_for(
+                c.patch(f"/api/workflows/{definition}", json={"name": "Renamed"}), 20
+            )
+        assert saved.status_code == 200, saved.text
+    finally:
+        release.set()
+        await drain_post_commit()
+    assert stored == [(invoice_id, Decimal("120.00"), b"%PDF-1.4", False)]
+
+
+async def test_a_refused_approval_reads_no_document(realdb, monkeypatch):
+    from app.services import review
+    from app.services.post_commit import drain_post_commit
+
+    fetched = []
+    monkeypatch.setattr(review, "_fetch_invoice_bytes", lambda invoice: fetched.append(invoice))
+    await _active(realdb, _steps(realdb))
+    invoice_id = await _stored(realdb, file_key="a/b/c.pdf")
+    assert (await _approve(realdb, "cfo", invoice_id)).status_code == 403
+    await drain_post_commit()
+    assert fetched == []
+
+
+async def test_an_approved_invoices_document_is_stored_with_its_corrected_figures(
+    realdb, monkeypatch
+):
+    from app.models.invoice_embedding import InvoiceEmbedding
+    from app.services import rag, review
+    from app.services.post_commit import drain_post_commit
+
+    async def fetch(invoice):
+        return b"%PDF-1.4"
+
+    monkeypatch.setattr(review, "_fetch_invoice_bytes", fetch)
+    monkeypatch.setattr(rag, "extract_invoice_text", lambda file_bytes: "Berth hire, 120.00")
+    await _active(realdb, _steps(realdb, approver_strategy="manual"))
+    ids = [await _stored(realdb, file_key=f"a/{n}/c.pdf") for n in range(3)]
+    async with realdb.client(key="a", role="cfo") as c:
+        one = await c.post(f"/api/invoices/{ids[0]}/approve", json={"amount": "120"})
+        assert one.status_code == 200, one.text
+        rest = await c.post(
+            "/api/invoices/bulk/status",
+            json={"ids": [str(i) for i in ids[1:]], "status": "approved"},
+        )
+        assert rest.json()["updated"] == 2, rest.text
+    await drain_post_commit()
+    async with realdb.sessionmaker("a")() as s:
+        rows = (await s.execute(select(InvoiceEmbedding))).scalars().all()
+    figures = {row.invoice_id: Decimal(row.corrected_fields["amount"]) for row in rows}
+    assert figures == dict(zip(ids, map(Decimal, ("120", "100", "100")), strict=True))
