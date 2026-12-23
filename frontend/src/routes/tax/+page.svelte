@@ -8,6 +8,7 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import FiledMarks from '#lib/components/tax/FiledMarks.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import VendorTaxModal from '#lib/components/modals/VendorTaxModal.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
@@ -54,7 +55,8 @@
 		'over_threshold',
 		'card_excluded',
 		'unmapped',
-		'unconverted'
+		'unconverted',
+		'changed_since_filing'
 	];
 	const urlYear = Number(page.url.searchParams.get('year'));
 	let year = $state(YEARS.includes(urlYear) ? urlYear : currentYear);
@@ -193,6 +195,13 @@
 		return (r.unconverted_payment_count ?? 0) > 0;
 	}
 
+	// The year's filed 1099s no longer say what this vendor would be filed for:
+	// the backend's verdict, read from the stored filings (decisions §905).
+	function hasChangedSinceFiling(r: Vendor1099Row): boolean {
+		return r.changed_since_filing === true;
+	}
+	let changedSinceFiling = $derived(report?.vendor_count_changed_since_filing ?? 0);
+
 	// The reportable total's qualifiers: first the payments it is understated
 	// by (a warning — the card turns red), then the card spend it leaves out
 	// on purpose. A count, never an amount in another currency.
@@ -271,6 +280,8 @@
 					return hasUnmappedSpend(r);
 				case 'unconverted':
 					return hasUnconverted(r);
+				case 'changed_since_filing':
+					return hasChangedSinceFiling(r);
 				default:
 					return true;
 			}
@@ -484,6 +495,16 @@
 					<a href="/payments?tab=history&status=completed">{m('tax.unconvertedHow')}</a>
 				</p>
 			{/if}
+			{#if report && changedSinceFiling > 0}
+				<p class="box-note warn" data-testid="tax-changed-since-filing">
+					{m('tax.filedMarks.summary', {
+						n: changedSinceFiling,
+						year: String(report.year),
+						owed: formatCount(report.vendor_count_form_owed_after_filing ?? 0),
+						differs: formatCount(report.vendor_count_filed_amount_differs ?? 0)
+					})}
+				</p>
+			{/if}
 			{#if report && report.box_allocations.length > 0}
 				{#if !report.box_allocation_reconciled}
 					<p class="box-note warn" role="alert" data-testid="tax-box-unreconciled">
@@ -554,6 +575,12 @@
 						label: m('tax.filter.unconverted'),
 						count: chipCount(hasUnconverted),
 						alert: (report?.unconverted_payment_count ?? 0) > 0
+					},
+					{
+						key: 'changed_since_filing',
+						label: m('tax.filedMarks.chip'),
+						count: chipCount(hasChangedSinceFiling),
+						alert: changedSinceFiling > 0
 					}
 				]}
 				bind:active={rowFilter}
@@ -638,6 +665,7 @@
 									>{m('tax.row.unconverted', { n: r.unconverted_payment_count })}</span
 								>
 							{/if}
+							<FiledMarks row={r} currency={reportCurrency} />
 							{#if r.box_allocations.length > 0}
 								<span class="box-split">
 									{#each r.box_allocations as b (b.box)}

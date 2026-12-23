@@ -78,6 +78,26 @@ export interface Vendor1099Row {
 	 * 2026). `over_threshold` is exactly "this list is non-empty".
 	 */
 	required_forms: string[];
+	/**
+	 * What changed after the year's 1099s were filed, read from the stored
+	 * filings (decisions §905). The backend's verdicts; optional so a response
+	 * from before them parses. Unmarked does not mean "in order": a filing that
+	 * kept no amount for a form is never compared.
+	 */
+	changed_since_filing?: boolean;
+	/** Forms (`'1099-NEC'` / `'1099-MISC'`) this vendor would be filed on now
+	 *  that a filed batch for that form left out. */
+	forms_owed_after_filing?: string[];
+	filed_amount_differences?: FiledAmountDifference[];
+}
+
+/** One filed form whose stored amount is not what would be filed now. Both
+ *  string-Decimal in US dollars; `current_amount` is `"0"` when the vendor
+ *  would no longer be filed on that form. */
+export interface FiledAmountDifference {
+	form_type: string;
+	filed_amount: string;
+	current_amount: string;
 }
 
 /** One 1099 box's share of a vendor's reportable total. Money is a
@@ -193,6 +213,14 @@ export interface Report1099 {
 	vendor_count_over_threshold_without_w9: number;
 	/** Rows with `needs_classification` — counted in no reportable figure. */
 	vendor_count_needs_classification?: number;
+	/** A filing exists for the year in any status but `rejected`. This and the
+	 *  three counts are optional so a response from before them parses. */
+	filing_in_force?: boolean;
+	/** Rows with `changed_since_filing`; the next two count its two causes, and
+	 *  one vendor can be in both. */
+	vendor_count_changed_since_filing?: number;
+	vendor_count_form_owed_after_filing?: number;
+	vendor_count_filed_amount_differs?: number;
 	/** Sum of YTD paid across eligible-over-threshold vendors — string-Decimal. */
 	total_reportable: string;
 	/** @deprecated Back-compat alias of `total_reportable` (same value). */
