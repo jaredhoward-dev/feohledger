@@ -368,7 +368,8 @@ nobody re-reads outlives the thing it describes.
 - [ ] **(c) An invoice whose own approval step cannot be read can only be deleted
       and entered again.** Its steps are frozen, so correcting the workflow does
       not reach it, and it loses its comments, matches and history on the way
-      (§885). The refusal says so. **Durable fix:** an admin action on such an
+      (§885). The refusal says so, except the one for an unusable maximum
+      amount, which still asks for the workflow to be corrected. **Durable fix:** an admin action on such an
       invoice, offered only while `approval_chain.steps_are_unreadable` holds and
       it is in review: replace its steps with the active workflow's, clear the
       chain, write an audit row with both versions, and start the approval from
