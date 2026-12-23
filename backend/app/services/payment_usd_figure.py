@@ -5,7 +5,7 @@ the rate-locked dollar leg from international prepare, or the payment's own
 amount when its invoice is in dollars. A payment made in another currency with
 no dollar leg has neither, is left out of the vendor's box amount, and blocks
 the year's e-file. This module is the one writer of the figure a person
-records for such a payment (decisions §900): the amount in dollars, where the
+records for such a payment (decisions §901): the amount in dollars, where the
 rate came from and the date the rate is of. Nothing here fetches or applies a
 rate (§35): the person states the figure, and the trail says who and when.
 
@@ -138,7 +138,7 @@ def tax_year_lock_sql(organization_id: uuid.UUID, year: int, *, shared_try: bool
     payment row, so the two cannot deadlock. Without this the writer's plain
     read of ``tax_1099_filings`` cannot see a filing's uncommitted claim, and a
     correction could commit between the report being built and the filing
-    committing (decisions §900)."""
+    committing (decisions §901)."""
     key = func.hashtextextended(f"tax_1099_year:{organization_id}:{year}", 0)
     if shared_try:
         return select(func.pg_try_advisory_xact_lock_shared(key))

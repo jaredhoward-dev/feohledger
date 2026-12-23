@@ -1847,7 +1847,7 @@ MFA_ENROLL_SIGN_IN_AGAIN_DETAIL = coded_refusal(
 #: A second factor cannot come off (TOTP at all, a passkey when it is the last
 #: factor) while one is required of the account (decisions §768). The same
 #: sentence whichever of the account's workspaces requires it, the one this
-#: session is in included: it names none (decisions §905). Raised only after
+#: session is in included: it names none (decisions §906). Raised only after
 #: the step-up, so only the person is told; `/auth/me` carries no account-wide
 #: flag for the page to read ahead of it.
 SECOND_FACTOR_STILL_REQUIRED = "second_factor_still_required"

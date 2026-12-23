@@ -2,11 +2,11 @@
 
 A payment can land in a tax year after that year's batch went out: one
 recorded outside FeohLedger with a back-dated paid date, or a first recorded
-US-dollar figure on a payment that had none (decisions §900). Either can take
+US-dollar figure on a payment that had none (decisions §901). Either can take
 a vendor over a threshold, or move a filed vendor's total, with no form filed
 for the new state. This module reads the stored filings and marks the report's
 rows; it writes nothing, so the mark is true however the state arose
-(decisions §904).
+(decisions §905).
 
 What a ``Tax1099Filing`` row keeps, and so what can be proven from it:
 

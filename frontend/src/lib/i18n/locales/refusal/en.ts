@@ -200,7 +200,7 @@ export const enRefusal = {
 	'refusal.tax1099VendorUnconverted': "{count, plural, one {# completed payment to this vendor has} other {# completed payments to this vendor have}} no US-dollar figure on record, so its 1099 would be understated. It can't be filed until each has a US-dollar figure on record.",
 	'refusal.tax1099VendorMissingTin': "{vendorCount, plural, one {# vendor to be filed has} other {# vendors to be filed have}} no TIN on file, so the IRS could not match {vendorCount, plural, one {its 1099} other {their 1099s}}. Add the TIN, then file.",
 	'refusal.tax1099BatchUnconverted': "Nothing was filed: {vendorCount, plural, one {# 1099-eligible vendor holds} other {# 1099-eligible vendors hold}} {paymentCount, plural, one {# completed payment} other {# completed payments}} with no US-dollar figure on record, so their 1099s would be understated. They can't be filed until each has one.",
-	// Recording a completed payment's US-dollar figure (`services/payment_usd_figure`, decisions §900).
+	// Recording a completed payment's US-dollar figure (`services/payment_usd_figure`, decisions §901).
 	'refusal.usdFigureNotCompleted': "A US-dollar figure can be recorded only once the payment has completed.",
 	'refusal.usdFigureEstablished': "This payment already has a US-dollar figure. Nothing needs recording.",
 	'refusal.usdFigureEstablished.sourceAmount': "This payment already has its US-dollar figure: the amount debited when it was sent. Nothing needs recording.",

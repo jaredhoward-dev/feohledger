@@ -56,7 +56,7 @@ SIGN_IN_AGAIN = "mfa_enroll_sign_in_again"
 
 
 def _assert_still_required(response, realdb) -> None:
-    """The coded refusal of a factor's removal (decisions §905): one neutral
+    """The coded refusal of a factor's removal (decisions §906): one neutral
     sentence that names neither workspace, the same whichever requires it."""
     detail = response.json()["detail"]
     assert detail["code"] == "second_factor_still_required"
@@ -526,7 +526,7 @@ async def test_a_factor_stays_on_while_any_workspace_requires_one(
             assert refused.status_code == 400
             _assert_still_required(refused, realdb)
             # The page is not told ahead of the step-up: `/auth/me` carries
-            # this workspace's own setting and nothing account-wide (§905).
+            # this workspace's own setting and nothing account-wide (§906).
             me = (await c.get("/api/auth/me")).json()
             assert me["mfa_required_by_org"] is False
             assert {k for k in me if "mfa" in k or "factor" in k} == {

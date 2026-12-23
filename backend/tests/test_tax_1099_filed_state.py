@@ -1,5 +1,5 @@
 """The year's stored 1099 filings measured against the report as it stands
-(decisions §904). Pure: no database. The read through the endpoint is covered
+(decisions §905). Pure: no database. The read through the endpoint is covered
 in ``tests/test_tax.py``.
 """
 

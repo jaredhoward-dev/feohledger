@@ -590,7 +590,7 @@ class VendorReportRow:
     # exactly "this tuple is non-empty" for every aggregated row.
     required_forms: tuple[str, ...] = ()
     # Set by ``tax_1099_filed_state.mark_report`` from the year's stored
-    # filings, and only by it (decisions §904). Forms this payee would be
+    # filings, and only by it (decisions §905). Forms this payee would be
     # filed on today that a filing in force for that form did not carry:
     # a form is owed.
     forms_owed_after_filing: tuple[str, ...] = ()
@@ -704,7 +704,7 @@ class Report1099:
     currency: str = FORM_1099_CURRENCY
     # A filing in any status but ``rejected`` exists for ``year``. False until
     # ``tax_1099_filed_state.mark_report`` has read the stored filings, which
-    # the report endpoint does on every read (decisions §904).
+    # the report endpoint does on every read (decisions §905).
     filing_in_force: bool = False
 
     def __post_init__(self) -> None:
@@ -741,7 +741,7 @@ class Report1099:
             "total_card_excluded": _total_card_excluded(self.rows),
             "unconverted_payment_count": _total_unconverted_payments(self.rows),
             # The year's filing in force against the rows as they stand now
-            # (decisions §904). Every vendor row is counted, eligible or not:
+            # (decisions §905). Every vendor row is counted, eligible or not:
             # a filed vendor since marked ineligible still differs.
             "filing_in_force": self.filing_in_force,
             "vendor_count_changed_since_filing": sum(
@@ -795,7 +795,7 @@ async def build_1099_report(
     payment's outflow into USD — the rate-locked ``source_amount`` when the
     payment carries a USD leg, otherwise ``amount`` when the invoice is already
     in USD, otherwise the dollar figure a person recorded for it
-    (``services/payment_usd_figure``, decisions §900) — and a payment
+    (``services/payment_usd_figure``, decisions §901) — and a payment
     no rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
     counted on ``unconverted_payment_count`` instead. Nothing is converted at
     read time; a rate fetched on a read would make a filed historical total
@@ -822,7 +822,7 @@ async def build_1099_report(
         payment_source_currency=Payment.source_currency,
         invoice_currency=Invoice.currency,
         # The dollar figure a person recorded for a payment with none
-        # (decisions §900): the resolver's last rung, and this is its one reader.
+        # (decisions §901): the resolver's last rung, and this is its one reader.
         payment_usd_reported_amount=Payment.usd_reported_amount,
     )
     countable = reported.is_expressible
@@ -836,7 +836,7 @@ async def build_1099_report(
     # its `method` says, which for a split one is NULL: reportable, whole.
     rails = rail_breakdown_sums_sql(Payment.rail_breakdown)
     #
-    # A split payment counted at a RECORDED dollar figure (decisions §900) has
+    # A split payment counted at a RECORDED dollar figure (decisions §901) has
     # parts in the invoice's currency and a total in dollars, so its card part
     # is the same proportion of the dollar figure, rounded to the cent once;
     # the reportable part is the remainder, so the two still sum to the figure.

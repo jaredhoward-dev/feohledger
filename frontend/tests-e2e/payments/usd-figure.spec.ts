@@ -2,8 +2,8 @@ import { expect, signInAndWait, test } from '../fixtures/helpers';
 
 /**
  * /payments, History tab: recording a completed payment's US-dollar figure
- * for the 1099 (`PUT /api/payments/{id}/usd-reported-amount`, decisions §900,
- * §906).
+ * for the 1099 (`PUT /api/payments/{id}/usd-reported-amount`, decisions §901,
+ * §907).
  *
  * The History payload is driven through `page.route()`, as
  * `recovery-exits.spec.ts` does: a completed payment in another currency with

@@ -1,4 +1,4 @@
-"""The recorded US-dollar figure of a completed payment (decisions §900):
+"""The recorded US-dollar figure of a completed payment (decisions §901):
 the parts that need no database.
 
 * the gate, ``payment_usd_figure.usd_figure_refusal``;

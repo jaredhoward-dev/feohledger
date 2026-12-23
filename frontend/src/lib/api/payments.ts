@@ -165,7 +165,7 @@ export interface PaymentUsdFigureBody {
 /**
  * Record, or correct, the US-dollar figure of a completed payment made in
  * another currency with no dollar leg, so the 1099 counts it
- * (`payment.record_external`, decisions §900). Moves no money. The same body
+ * (`payment.record_external`, decisions §901). Moves no money. The same body
  * again answers 200 and changes nothing; a different one replaces the recorded
  * figure. Refusals arrive coded (`payment_usd_figure_*`) and are localized by
  * `api/codedRefusals.ts`. See `backend/docs/tax-1099.md` § Recording a

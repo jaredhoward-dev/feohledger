@@ -278,7 +278,7 @@ test.describe('/profile — step-up refusals in the reader’s language', () => 
 	}) => {
 		// This workspace asks for no second factor (`mfa_required_by_org` is
 		// false), so the page offers the removal; the server knows the account
-		// is required to keep it and says so after the step-up (decisions §905).
+		// is required to keep it and says so after the step-up (decisions §906).
 		await stubFactors(page, { passwordClosed: true, totp: true, passkeys: 0 });
 		await refuseCoded(page, 'POST', '/api/auth/mfa/disable', {
 			code: 'second_factor_still_required',

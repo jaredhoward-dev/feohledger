@@ -343,7 +343,7 @@
 	// A second factor is required of the ACCOUNT wherever any of its
 	// workspaces requires one, and `mfa_required_by_org` is only this
 	// workspace's own setting. The server says the rest only when it refuses a
-	// removal, after the step-up (decisions §905). Its rule differs by factor
+	// removal, after the step-up (decisions §906). Its rule differs by factor
 	// (`backend/app/api/auth.py`, `SECOND_FACTOR_STILL_REQUIRED`):
 	//  - the authenticator app cannot be turned off at all while a second
 	//    factor is required, even when a passkey remains;

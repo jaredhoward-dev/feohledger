@@ -230,7 +230,7 @@ async def get_1099_report(
     # Read side only: the year's stored filings against the rows as they
     # stand, so a vendor taken over a threshold after the batch went out (a
     # back-dated payment, a first dollar figure) is marked however it got
-    # there (decisions §904).
+    # there (decisions §905).
     mark_report(report, await load_filed_state(db, org_id, year))
     return report.to_dict()
 
@@ -607,7 +607,7 @@ async def file_1099_batch(
     # One filing per (workspace, tax year) at a time, and no recorded dollar
     # figure may change under it: taken BEFORE the report is built and held
     # until this transaction ends, so what is filed is what the report read
-    # (`payment_usd_figure.tax_year_lock_sql`, decisions §900). That spans the
+    # (`payment_usd_figure.tax_year_lock_sql`, decisions §901). That spans the
     # partner call below, as this transaction already did; a second filing for
     # the same year (the other form) waits here for the first.
     await db.execute(tax_year_lock_sql(org_id, body.year))

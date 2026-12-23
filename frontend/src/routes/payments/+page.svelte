@@ -1534,7 +1534,7 @@
 		await refreshAfterCompliance();
 	}
 
-	// --- Record a completed payment's US-dollar figure (decisions §900) -----
+	// --- Record a completed payment's US-dollar figure (decisions §901) -----
 	// Per History row, for `payment.record_external`: a completed payment made
 	// in another currency has no dollar figure for the 1099 until a person
 	// states one. The row predicate is `canRecordUsdFigure`; a payment the
@@ -3247,7 +3247,7 @@
 							{/if}
 							{#if p.usd_reported_amount !== null && p.usd_reported_amount !== undefined}
 								<!-- The dollar figure a person recorded for the 1099
-								     (decisions §900): always US dollars, stated beside the
+								     (decisions §901): always US dollars, stated beside the
 								     payment's own amount and never compared with it. -->
 								<span class="settled-line" data-testid="payment-usd-figure">
 									{m('payments.history.usdReported', {

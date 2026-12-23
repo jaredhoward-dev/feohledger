@@ -2,7 +2,7 @@
 
 Why
 ---
-``docs/decisions.md`` §900. A 1099 counts only a payment with a dollar figure
+``docs/decisions.md`` §901. A 1099 counts only a payment with a dollar figure
 on record (§655), and a payment made in another currency with no dollar leg
 had no place to hold one, so a tenant whose books are not in dollars could not
 file. ``payments`` gets four nullable columns, written together by

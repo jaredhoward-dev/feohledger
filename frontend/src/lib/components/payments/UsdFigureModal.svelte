@@ -3,7 +3,7 @@
 	 * "USD figure" on a History row of /payments: record, or correct, the
 	 * US-dollar figure of a completed payment made in another currency, so the
 	 * 1099 counts it (`PUT /api/payments/{id}/usd-reported-amount`,
-	 * `payment.record_external`, decisions §900).
+	 * `payment.record_external`, decisions §901).
 	 *
 	 * Moves no money. The person states the figure, where its rate came from
 	 * and the rate's date; nothing is converted here or on the server. The

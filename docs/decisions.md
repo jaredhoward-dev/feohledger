@@ -48607,7 +48607,7 @@ Docs: `backend/docs/erp-integration.md` (§ SYSPRO direct adapter, § Sage Busin
 
 **Not verified:** nothing has run against a real Sage SA company, FE NXT environment or SYSPRO host, and fake-erp's e2e was not run. Sage's pages do not name the comparison operators or define `TotalResults`, so `ID gt` and "the count of rows the filter matched" are assumed; were either wrong, the walk fails `fetch_failed` (or the request 400s) and no link is lost. SKY's paging pages (developer.blackbaud.com) refused automated reads on 2026-12-22, so its `limit` / `offset` / `count` contract is as the adapter already relied on, not re-read; SKY's row order between requests is undocumented, which is why the count proof is there. SYSPRO's COMFND documentation was not re-read; the `GT` walk is the one the PO listing already depends on.
 
-## 900. A completed payment's US-dollar figure is recorded by a person, on its own columns, and only the 1099 reads it (closes the §655 follow-up (c))
+## 901. A completed payment's US-dollar figure is recorded by a person, on its own columns, and only the 1099 reads it (closes the §655 follow-up (c))
 
 **Problem.** Since §655 a 1099 counts only a payment with a dollar figure on record, and both filing doors refuse while a 1099-eligible vendor holds one without. The resolver (`currency_conversion.payment_reporting_amount_sql`) had two rungs: `source_amount` when `source_currency` is USD, and the payment's own `amount` when its invoice is in USD. `source_amount` is written only at international prepare, so a CAD-home tenant that paid a US contractor in CAD had a completed payment no rung could state, no way to give it a figure, and a year's e-file refused. Converting on the read is what §35 forbids: a filed total would move with the rate.
 
@@ -48640,7 +48640,7 @@ Docs: `backend/docs/erp-integration.md` (§ SYSPRO direct adapter, § Sage Busin
 
 **Still owed.** The web screen; a flag on a vendor who crosses the threshold in a year already filed; a plausibility check or second person on the figure (all three in `docs/followups.md`); corrected returns (1099 corrections) are not built, which is why a post-filing correction is refused rather than routed.
 
-## 901. Sage Accounting pages its chart and vendor syncs by `page`, each page proven against Sage's `$total` (narrows the §615 follow-up (c))
+## 902. Sage Accounting pages its chart and vendor syncs by `page`, each page proven against Sage's `$total` (narrows the §615 follow-up (c))
 
 **Problem.** Sage Accounting (the global v3.1 adapter) still served its whole bounded listing as one page, so a supplier list or chart past `SYNC_LISTING_MAX_ROWS` (10,000) raised `ErpListingIncomplete` `truncated` and the sync answered 502 every time (§896 named it as the one listing adapter left). Removing the bound alone would not do: v3.1 pages by `page` / `items_per_page`, and a row deleted between two requests moves every later row up one, so the live row that slides onto a page already read is never read, which the syncs read as a dead link (§284, §287).
 
@@ -48670,7 +48670,7 @@ Docs: `backend/docs/erp-integration.md` (§ Sage Business Cloud Accounting, the 
 
 **Not verified:** nothing has run against a real Sage business, and fake-erp's e2e was not run. `$total` is not in the Swagger, which describes a list response as a bare array of the resource; the adapter has read the `$items` / `$next` envelope since it was built, and the contact fields were verified against a live UK business (§481), but `$total` as "the rows matching the request's filters" is our reading of Sage's pagination guide, which developer.sage.com does not serve to automated reads, so it was not re-read on 2026-12-23. Were `$total` absent or a different count, a list over 200 rows fails `fetch_failed` (the coded 502) and no link is lost; a list that fits one page is unaffected. That 200 is the largest `items_per_page` Sage honours is the adapter's existing reading; a lower cap would show as a short page before the total and fail the same way. Sage's row order between requests is undocumented, which is why the count proof is there.
 
-## 902. The `page` maximum on `/api/v1/invoices` is announced after all, dated by its release
+## 903. The `page` maximum on `/api/v1/invoices` is announced after all, dated by its release
 
 **Context.** §664 gave `page` on `GET /api/v1/invoices` a maximum of
 1,000,000 (`pagination.MAX_PAGE`) and held that it needed no changelog entry
@@ -48701,7 +48701,7 @@ the bound on v1 only: it restores the `500`. Rewording the 2026-12-03 cursor
 entry, which says `page`'s answers "have not changed": that was true of the
 release it describes, and a dated note is not edited afterwards.
 
-## 903. The sign-in enrolment notice says "A workspace you belong to requires", on every workspace's page (narrows the §768 follow-up)
+## 904. The sign-in enrolment notice says "A workspace you belong to requires", on every workspace's page (narrows the §768 follow-up)
 
 **Context.** Since §768 a second factor is required of an account wherever
 any workspace it belongs to requires one, and the sign-in challenge answers
@@ -48737,14 +48737,14 @@ last factor off, when the requirement comes only from another workspace; the
 server refuses the removal with its own message. That is the rest of the
 §768 follow-up's ground, not this one's.
 
-## 904. The 1099 report marks what changed after the year was filed, read from the stored filings (narrows the §900 follow-up)
+## 905. The 1099 report marks what changed after the year was filed, read from the stored filings (narrows the §901 follow-up)
 
-**Problem.** A payment can land in a tax year after that year's batch went out: one recorded outside FeohLedger with a back-dated paid date, or a first recorded US-dollar figure on a payment that had none (§900 allows the first figure after a filing on purpose). Either can take a vendor over a threshold, or move a filed vendor's total. The report showed the new total and nothing said a form was owed or a filed one was short; for a recorded figure the only trace was `tax_year_had_filing: true` on its audit row, and a back-dated payment left none.
+**Problem.** A payment can land in a tax year after that year's batch went out: one recorded outside FeohLedger with a back-dated paid date, or a first recorded US-dollar figure on a payment that had none (§901 allows the first figure after a filing on purpose). Either can take a vendor over a threshold, or move a filed vendor's total. The report showed the new total and nothing said a form was owed or a filed one was short; for a recorded figure the only trace was `tax_year_had_filing: true` on its audit row, and a back-dated payment left none.
 
 **Decision.** `GET /api/tax/1099-report` reads the year's stored filings on every request and marks its rows (`services/tax_1099_filed_state.py`). No write path, no migration, no change to what a filing does.
 
 - **What a filing keeps.** `tax_1099_filings.result.forms` has one entry per form sent: `vendor_id`, `form_type`, the partner's per-form `accepted`. That is the vendor set, and the only record of which form a batch was for: the row has no form-type column. `result.box_breakdown` has each vendor's `form_total` (a decimal string) on filings made since the per-box split. That is the filed amount.
-- **In force** is §900's rule, `payment_usd_figure._year_has_filing`: any status but `rejected`. Within a batch a form counts as filed only when its own `accepted` is true, so a vendor turned away in a `partial` batch is still owed a form.
+- **In force** is §901's rule, `payment_usd_figure._year_has_filing`: any status but `rejected`. Within a batch a form counts as filed only when its own `accepted` is true, so a vendor turned away in a `partial` batch is still owed a form.
 - **`forms_owed_after_filing`** (row, list of form types): the vendor would be filed on the form today, a batch for that form is in force, and no accepted form names the vendor. "Would be filed today" is the filing door's own three tests in one function, `filable_amount`: 1099-eligible, a box on the form at its threshold (`row_requires_form`), a positive form total.
 - **`filed_amount_differences`** (row, `[{form_type, filed_amount, current_amount}]`): the stored amount is not exactly what would be filed today. Decimal equality, no tolerance; `900.00` and `900.000` are equal. A filed vendor who would no longer be filed compares against zero.
 - **`changed_since_filing`** (row) is either list non-empty. The summary carries `filing_in_force`, `vendor_count_changed_since_filing` (each vendor once), `vendor_count_form_owed_after_filing` and `vendor_count_filed_amount_differs`. The counts span every row, eligible or not: a filed vendor since marked ineligible still differs.
@@ -48767,12 +48767,12 @@ server refuses the removal with its own message. That is the rest of the
 
 **Guards.** `tests/test_tax_1099_filed_state.py` (pure); `tests/test_tax.py::test_1099_report_marks_what_changed_after_the_year_was_filed`, `::test_1099_report_reads_nothing_from_a_rejected_or_other_year_filing`.
 
-## 905. Removing a factor an account is required to keep is a coded refusal, and the profile page learns it from that answer, not from `/auth/me` (closes what §903 left as it is)
+## 906. Removing a factor an account is required to keep is a coded refusal, and the profile page learns it from that answer, not from `/auth/me` (closes what §904 left as it is)
 
 **Context.** Since §768 a second factor is required of an account wherever
 any workspace it belongs to requires one. The profile page keys its "Your
 organization requires MFA" lines, and the hiding of "Disable MFA", on
-`mfa_required_by_org`, which is this workspace's own setting (§903). On the
+`mfa_required_by_org`, which is this workspace's own setting (§904). On the
 page of a workspace that asks for none, for an account another workspace
 requires one of, the page showed nothing and offered to turn the
 authenticator off or remove the last passkey. The server refused both
@@ -48788,8 +48788,8 @@ form stayed there to be tried again.
   `400 second_factor_still_required` through `coded_refusal`, with the
   message "A workspace you belong to requires a second factor, so this one
   can't be removed." and no params. It is the same sentence whichever
-  workspace requires it, the session's own included (§903's wording, for
-  §903's reason). "This one", not "the last one": turning TOTP off is
+  workspace requires it, the session's own included (§904's wording, for
+  §904's reason). "This one", not "the last one": turning TOTP off is
   refused while a requirement stands even when a passkey remains, so "last"
   was not always true. The status stays `400`.
 - **No account-wide flag on `GET /api/auth/me`.** The page keeps offering the
@@ -48836,9 +48836,9 @@ again; the server's answer does not change. The phone has no screen that
 removes a factor, so it has no such gap; its coded-refusal table does not
 state the new code and would show the server's English if it ever met it.
 
-## 906. A payment's US-dollar figure is recorded from its History row on `/payments`, offered by what the payload can prove (narrows the §900 follow-up (c))
+## 907. A payment's US-dollar figure is recorded from its History row on `/payments`, offered by what the payload can prove (narrows the §901 follow-up (c))
 
-**Context.** §900 gave a completed payment made in another currency a
+**Context.** §901 gave a completed payment made in another currency a
 recorded US-dollar figure (`PUT /api/payments/{id}/usd-reported-amount`,
 `payment.record_external`) and no screen. The `/tax` page counts the payments
 the 1099 leaves out, per vendor and in total; it has no list of them, and no
@@ -48884,5 +48884,5 @@ in six locales for a state the dialog already states).
 
 **Follow-up (c).** The payments that need a figure cannot be listed or
 filtered, and the phone's payment model does not carry the four fields
-(`docs/followups.md`). The plausibility check §900 left open named this
+(`docs/followups.md`). The plausibility check §901 left open named this
 screen as a trigger; the screen adds none.

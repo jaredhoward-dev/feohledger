@@ -1,6 +1,6 @@
 /**
  * Recording a completed payment's US-dollar figure for the 1099
- * (`PUT /api/payments/{id}/usd-reported-amount`, decisions §900): which
+ * (`PUT /api/payments/{id}/usd-reported-amount`, decisions §901): which
  * History rows offer the action, and the request body built from the dialog's
  * three fields. Pure, so both are unit-tested without a page.
  */

@@ -191,7 +191,7 @@ describe('authErrorMessage', () => {
 	});
 });
 
-describe('isSecondFactorStillRequired (decisions §905)', () => {
+describe('isSecondFactorStillRequired (decisions §906)', () => {
 	it('is the code the backend raises from both removal routes', () => {
 		const source = readFileSync(
 			new URL('../../../../backend/app/api/auth.py', import.meta.url),

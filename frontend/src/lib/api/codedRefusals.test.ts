@@ -1919,7 +1919,7 @@ describe('the punch-out start refusals (`api/refusals.py` PUNCHOUT_START_MESSAGE
 	});
 });
 
-describe('recording a payment’s US-dollar figure (`services/payment_usd_figure.py`, decisions §900)', () => {
+describe('recording a payment’s US-dollar figure (`services/payment_usd_figure.py`, decisions §901)', () => {
 	// The route answers `ActionRefusal(coded=True).http()`, whose `coded_refusal`
 	// call takes a run-time code the registry-wide reverse pin cannot see, so
 	// the family is read from the service's own constants.

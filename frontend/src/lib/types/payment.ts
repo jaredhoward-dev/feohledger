@@ -451,7 +451,7 @@ export interface Payment {
 	/**
 	 * The US-dollar figure a person RECORDED for a completed payment made in
 	 * another currency with no dollar leg, so the 1099 can count it
-	 * (`schemas/payment.py::PaymentResponse`, migration 0192, decisions §900):
+	 * (`schemas/payment.py::PaymentResponse`, migration 0192, decisions §901):
 	 * the figure, where its rate came from, the rate's date (`YYYY-MM-DD`) and
 	 * when it was recorded. All four set or all `null`. Always US dollars,
 	 * whatever `currency` says; never derived or compared client-side. Written

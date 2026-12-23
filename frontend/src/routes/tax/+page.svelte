@@ -479,7 +479,7 @@
 		<div class="tax-notes" data-testid="tax-notes">
 			{#if report && report.unconverted_payment_count > 0}
 				<!-- Where the understated total is put right: the figure is
-				     recorded per payment, on its History row (decisions §900). -->
+				     recorded per payment, on its History row (decisions §901). -->
 				<p class="box-note" data-testid="tax-unconverted-how">
 					<a href="/payments?tab=history&status=completed">{m('tax.unconvertedHow')}</a>
 				</p>

@@ -70,7 +70,7 @@ def test_excess_places_ignores_trailing_zeros():
 #: so 0183 (which widened the ones that existed then) does not list them. A new
 #: money column is named here with its migration.
 MONEY_COLUMNS_SINCE_0183: dict[str, set[str]] = {
-    "payments": {"usd_reported_amount"},  # 0192 (decisions §900)
+    "payments": {"usd_reported_amount"},  # 0192 (decisions §901)
 }
 
 

@@ -1069,7 +1069,7 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	// Recording a completed payment's US-dollar figure for the 1099
 	// (`PUT /payments/{id}/usd-reported-amount`, `services/payment_usd_figure`,
-	// decisions §900). `basis` says which figure the payment already has; one
+	// decisions §901). `basis` says which figure the payment already has; one
 	// this build does not know still gets the sentence that names neither.
 	payment_usd_figure_not_completed: fixed('refusal.usdFigureNotCompleted'),
 	payment_usd_figure_established: (p, t) =>

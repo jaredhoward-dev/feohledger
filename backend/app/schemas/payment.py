@@ -309,7 +309,7 @@ class PaymentResponse(BaseModel):
     rail_breakdown: list[PaymentRailPart] | None = None
 
     # The US-dollar figure a person recorded for a completed payment that
-    # carries none, with its rate's source and date (decisions §900): what the
+    # carries none, with its rate's source and date (decisions §901): what the
     # 1099 counts for it. All `None` when none is recorded, which is every
     # payment in dollars or with a dollar leg.
     usd_reported_amount: OptionalMoneyAmount = None

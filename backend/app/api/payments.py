@@ -3746,7 +3746,7 @@ async def accept_settlement(
 
 class RecordUsdFigureRequest(BaseModel):
     """The US-dollar figure of a completed payment that carries none
-    (decisions §900): the amount, where its rate came from, the rate's date."""
+    (decisions §901): the amount, where its rate came from, the rate's date."""
 
     # Exact from the wire (a string, or a whole JSON integer), never a float.
     # Bounded to its column, `payments.usd_reported_amount` (`Money()`), so a
@@ -3802,7 +3802,7 @@ async def record_payment_usd_figure(
     again is a no-op with no second audit row, a different one is a correction
     audited with the figure it replaced, and a correction is refused once 1099s
     for the payment's tax year have been filed. Rules and refusal codes:
-    `services/payment_usd_figure` (decisions §900).
+    `services/payment_usd_figure` (decisions §901).
 
     Whoever executed or recorded the payment may record its figure: the figure
     moves no money, small workspaces have one person who pays and files, and

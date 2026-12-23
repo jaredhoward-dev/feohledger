@@ -316,7 +316,7 @@ async def test_a_1099_with_an_unconverted_payment_is_not_filed_or_rendered(reald
 
 
 # ---------------------------------------------------------------------------
-# PUT /api/payments/{id}/usd-reported-amount  (decisions §900)
+# PUT /api/payments/{id}/usd-reported-amount  (decisions §901)
 # ---------------------------------------------------------------------------
 
 
@@ -678,7 +678,7 @@ def _report_row(report: dict, vendor_id: uuid.UUID) -> dict:
 
 async def test_1099_report_marks_what_changed_after_the_year_was_filed(realdb):
     """A payment that lands in a year after its batch went out (decisions
-    §904). The report marks the vendor it takes over the threshold as owed a
+    §905). The report marks the vendor it takes over the threshold as owed a
     form, and the filed vendor whose total moved with the filed and current
     amounts. A repeat of the filing under its key answers the stored result,
     which names neither, and the report goes on saying so."""
