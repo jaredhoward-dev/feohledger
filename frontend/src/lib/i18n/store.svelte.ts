@@ -1,6 +1,6 @@
 import { browser } from '$app/env';
 import { en } from './locales/en';
-import { CATALOGUE_LOADERS, EN_FALLBACK, PRELOADED_SLICES, SLICE_LOADERS, SLICE_NAMES, sliceOf } from './catalogues';
+import { CATALOGUE_LOADERS, PRELOADED_SLICES, SLICE_LOADERS, SLICE_NAMES, sliceOf } from './catalogues';
 import { interpolate } from './interpolate';
 import { storageGet, storageSet } from '#lib/utils/safeStorage.ts';
 import { setActiveFormatLocale } from './formatLocale';
@@ -18,18 +18,15 @@ let locale = $state<Locale>(DEFAULT_LOCALE);
 let dict = $state<Messages>(en);
 
 // The lazy catalogue slices (catalogues.ts, decisions §261 + §300). A slice is
-// absent until `ensureSlices()` loads it, except help, which starts on its
-// static English copy. `$state.raw`: the record is replaced whole on every
+// absent until `ensureSlices()` loads it. `$state.raw`: the record is replaced whole on every
 // change rather than deep-proxied, since a slice is a thousand-key object that
 // is only ever swapped, never mutated.
 type SliceDict = Record<string, string>;
-let sliceDicts = $state.raw<Partial<Record<SliceName, SliceDict>>>({ ...EN_FALLBACK });
+let sliceDicts = $state.raw<Partial<Record<SliceName, SliceDict>>>({});
 // The locale each loaded slice is in (absent: not loaded), which slices
 // something has asked for (so a locale switch reloads them), and the load in
 // flight per slice.
-const sliceLocale: Partial<Record<SliceName, Locale>> = Object.fromEntries(
-	Object.keys(EN_FALLBACK).map((s) => [s, 'en'])
-);
+const sliceLocale: Partial<Record<SliceName, Locale>> = {};
 const wanted = new Set<SliceName>();
 const sliceLoading = new Map<SliceName, Promise<void>>();
 // The first-mount `setLocale` (main catalogue + preloaded slices), so a caller
@@ -65,7 +62,7 @@ export function m(key: MessageKey, params?: Record<string, string | number>): st
 						`Call ensureSlices('${slice}') from the route's +layout.ts (decisions §300).`
 				);
 			}
-			value = sliceDicts[slice]?.[key] ?? (EN_FALLBACK[slice] as SliceDict | undefined)?.[key];
+			value = sliceDicts[slice]?.[key];
 		}
 	}
 	return interpolate(value ?? key, params, locale);
@@ -83,7 +80,7 @@ export function hasMessage(key: string): boolean {
 	if (Object.hasOwn(dict, key) || Object.hasOwn(en, key)) return true;
 	const slice = sliceOf(key);
 	if (!slice) return false;
-	const loaded = sliceDicts[slice] ?? (EN_FALLBACK[slice] as SliceDict | undefined);
+	const loaded = sliceDicts[slice];
 	return loaded !== undefined && Object.hasOwn(loaded, key);
 }
 
@@ -199,7 +196,6 @@ export async function setLocale(next: Locale): Promise<void> {
 		if (slices.includes(s)) continue;
 		// Asked for while the catalogue was loading: fetch it in the new locale.
 		if (wanted.has(s)) void loadSlice(s);
-		// Never asked for: only help's static English is loaded, and stays.
 	}
 	applyDocumentLocale(next);
 }

@@ -14,10 +14,7 @@
 	import { adminStore } from '#lib/stores/admin.svelte.ts';
 	import { api, ApiError } from '#lib/api.ts';
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
-	import CreateInvoiceModal from '#lib/components/modals/CreateInvoiceModal.svelte';
-	import AdvancedSearchModal from '#lib/components/modals/AdvancedSearchModal.svelte';
-	import BulkRecodeGLModal from '#lib/components/modals/BulkRecodeGLModal.svelte';
-	import ImportCsvModal from '#lib/components/modals/ImportCsvModal.svelte';
+	import LazyDialog from '#lib/components/ui/LazyDialog.svelte';
 	import type { ImportResult } from '#lib/types/csvImport.ts';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import BulkDeleteButton from '#lib/components/ui/BulkDeleteButton.svelte';
@@ -66,7 +63,25 @@
 	// carries, so it is its own chunk rather than part of the route's weight
 	// (web bundle budget, .github/workflows/web-bundle-budget.yml). The fetch
 	// starts as the page loads, so it has normally landed before a row opens.
-	const invoiceModal = import('#lib/components/modals/InvoiceModal.svelte');
+	// One shared promise, dropped if it fails so the next open or Retry fetches
+	// again (`LazyDialog` states the failure).
+	type InvoiceModalChunk = Promise<typeof import('#lib/components/modals/InvoiceModal.svelte')>;
+	let invoiceModalChunk: InvoiceModalChunk | null = null;
+	function invoiceModal(): InvoiceModalChunk {
+		if (!invoiceModalChunk) {
+			invoiceModalChunk = import('#lib/components/modals/InvoiceModal.svelte');
+			invoiceModalChunk.catch(() => (invoiceModalChunk = null));
+		}
+		return invoiceModalChunk;
+	}
+	void invoiceModal();
+
+	// The dialogs a toolbar button opens are fetched on that click, not with the
+	// page: most visits open none of them. `LazyDialog` states a failed fetch.
+	const createModal = () => import('#lib/components/modals/CreateInvoiceModal.svelte');
+	const advancedSearchModal = () => import('#lib/components/modals/AdvancedSearchModal.svelte');
+	const bulkRecodeModal = () => import('#lib/components/modals/BulkRecodeGLModal.svelte');
+	const importCsvModal = () => import('#lib/components/modals/ImportCsvModal.svelte');
 
 	// Search + the quick status chips are URL-backed (`?search=&status=`)
 	// alongside `assigned_to_id`, sort and the `?id=` deep link, so a reload /
@@ -1726,62 +1741,102 @@
 	     snapshot of the one it was opened with, so the next one gets a fresh
 	     modal rather than the previous one's state. -->
 	{#key editing.id}
-		{#await invoiceModal then { default: InvoiceModal }}
-			<InvoiceModal
-				bind:this={invoiceDialog}
-				invoice={editing}
-				onclose={closeInvoiceModal}
-				onrefresh={refreshInvoiceList}
-				activeSteps={workflowStore.activeSteps}
-				onnext={nextInvoice ? openNextInvoice : undefined}
-			/>
-		{/await}
+		<LazyDialog
+			load={invoiceModal}
+			title={m('invoices.modal.dialogLabel', { number: editing.invoice_number })}
+			onclose={closeInvoiceModal}
+		>
+			{#snippet children(InvoiceModal)}
+				{#if editing}
+					<InvoiceModal
+						bind:this={invoiceDialog}
+						invoice={editing}
+						onclose={closeInvoiceModal}
+						onrefresh={refreshInvoiceList}
+						activeSteps={workflowStore.activeSteps}
+						onnext={nextInvoice ? openNextInvoice : undefined}
+					/>
+				{/if}
+			{/snippet}
+		</LazyDialog>
 	{/key}
 {/if}
 
 {#if showAdvancedSearch}
-	<AdvancedSearchModal
-		filters={advancedFilters}
+	<LazyDialog
+		load={advancedSearchModal}
+		title={m('invoices.search.advanced')}
 		onclose={() => (showAdvancedSearch = false)}
-		onapply={(f) => { advancedFilters = f; activeStatuses = [...f.statuses]; }}
-	/>
+	>
+		{#snippet children(AdvancedSearchModal)}
+			<AdvancedSearchModal
+				filters={advancedFilters}
+				onclose={() => (showAdvancedSearch = false)}
+				onapply={(f) => { advancedFilters = f; activeStatuses = [...f.statuses]; }}
+			/>
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 {#if showBulkRecode}
-	<BulkRecodeGLModal
+	<LazyDialog
+		load={bulkRecodeModal}
+		title={m('invoices.action.bulkRecode')}
 		onclose={() => (showBulkRecode = false)}
-		onapplied={() => {
-			invoiceStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method, routes through api client
-			invoiceStore.fetchCounts(buildParams()).catch(() => {});
-		}}
-	/>
+	>
+		{#snippet children(BulkRecodeGLModal)}
+			<BulkRecodeGLModal
+				onclose={() => (showBulkRecode = false)}
+				onapplied={() => {
+					invoiceStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method, routes through api client
+					invoiceStore.fetchCounts(buildParams()).catch(() => {});
+				}}
+			/>
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 {#if showCreate}
-	<CreateInvoiceModal onclose={() => (showCreate = false)} onsaved={handleInvoiceCreated} />
+	<LazyDialog
+		load={createModal}
+		title={m('invoices.action.create')}
+		onclose={() => (showCreate = false)}
+	>
+		{#snippet children(CreateInvoiceModal)}
+			<CreateInvoiceModal onclose={() => (showCreate = false)} onsaved={handleInvoiceCreated} />
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 {#if showImportCsv}
-	<ImportCsvModal
+	<LazyDialog
+		load={importCsvModal}
 		title={m('invoices.action.importCsv')}
-		ariaLabel={m('invoices.action.importCsv')}
-		onimport={(file: File): Promise<ImportResult> => api.upload<ImportResult>('/api/invoices/import-csv', file)}
 		onclose={() => (showImportCsv = false)}
-		onimported={() => {
-			invoiceStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method, routes through api client
-			invoiceStore.fetchCounts(buildParams()).catch(() => {});
-		}}
 	>
-		{#snippet columnsHint()}
-			<p>{m('csvImport.invoices.hint.intro')}</p>
-			<ul>
-				<li>{m('csvImport.invoices.hint.required')}</li>
-				<li>{m('csvImport.invoices.hint.vendor')}</li>
-				<li>{m('csvImport.invoices.hint.status')}</li>
-			</ul>
-			<p>{m('csvImport.invoices.hint.noFile')}</p>
+		{#snippet children(ImportCsvModal)}
+			<ImportCsvModal
+				title={m('invoices.action.importCsv')}
+				ariaLabel={m('invoices.action.importCsv')}
+				onimport={(file: File): Promise<ImportResult> => api.upload<ImportResult>('/api/invoices/import-csv', file)}
+				onclose={() => (showImportCsv = false)}
+				onimported={() => {
+					invoiceStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method, routes through api client
+					invoiceStore.fetchCounts(buildParams()).catch(() => {});
+				}}
+			>
+				{#snippet columnsHint()}
+					<p>{m('csvImport.invoices.hint.intro')}</p>
+					<ul>
+						<li>{m('csvImport.invoices.hint.required')}</li>
+						<li>{m('csvImport.invoices.hint.vendor')}</li>
+						<li>{m('csvImport.invoices.hint.status')}</li>
+					</ul>
+					<p>{m('csvImport.invoices.hint.noFile')}</p>
+				{/snippet}
+			</ImportCsvModal>
 		{/snippet}
-	</ImportCsvModal>
+	</LazyDialog>
 {/if}
 
 <style>

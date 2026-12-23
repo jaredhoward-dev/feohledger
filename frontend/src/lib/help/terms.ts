@@ -8,6 +8,12 @@ import type { HelpAudience } from './types.ts';
 /** The term's name in the reader's language. Every glossary id has one (content.test.ts). */
 export const termKey = (id: string) => `help.term.${id}` as MessageKey;
 
+/**
+ * The term in plain words from its id (`three-way-match` → "three way match"),
+ * for a HelpTip whose catalogue slice has not landed: never the raw key.
+ */
+export const termFallbackName = (id: string) => id.replaceAll('-', ' ');
+
 /** Its one-line definition: what a HelpTip shows. */
 export const termShortKey = (id: string) => `help.term.${id}.short` as MessageKey;
 
