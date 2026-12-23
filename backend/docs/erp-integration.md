@@ -610,7 +610,9 @@ Decisions §295; the phase-by-phase account is
   land on `payment.erp_post_failed` plus an `erp_reconciliation` exception.
   `currency_mismatch` also covers a bill or a payment that states no currency
   (QuickBooks states every bill's, the home one included): fail closed, never
-  posted as a bare number. A payment void voids the BillPayment too. An
+  posted as a bare number. A payment void voids the BillPayment too. What became
+  of each write is stored on the payment for display, never read by a retry
+  (`services/erp_writeback_outcome`, `payments.md` § Runs Tab, decisions §909). An
   early-payment discount is booked only by the org's opt-in (§ Early-payment
   discount booked as a vendor credit, below).
 - **Deferred while the ERP credential is suspended** (decisions §703; every

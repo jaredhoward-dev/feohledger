@@ -442,15 +442,17 @@ class PaymentRunResponse(BaseModel):
     # Payments held `pending_compliance` — waiting on a person, not on a
     # processor, so never folded into `payments_in_flight`.
     payments_held: int = 0
-    # What reached the customer's accounting system (decisions §777), derived
-    # on read like the tallies above. `payments_recordable` = settled payments
-    # FeohLedger itself made (one recorded as paid outside it is excluded: the
-    # sync-back never pushes it). `payments_recorded` = how many of those have
-    # their invoice at `paid` / `done`; `None` when the org has no accounting
-    # system configured — then the sync-back marks invoices paid with no
-    # adapter, and "recorded in accounting system" would be a false claim.
+    # What reached the customer's accounting system, counted from the outcome
+    # each payment stores (§909). `payments_recordable` = settled payments
+    # FeohLedger made whose invoice has a bill in the connected company;
+    # `payments_recorded` = those the ERP confirmed; `payments_record_unknown`
+    # = those whose invoice is paid with no outcome stored (from before the
+    # column, or still being written), so a reader never takes them for
+    # unrecorded. `payments_recorded` is `None`, no claim, where nothing here
+    # writes payments back.
     payments_recordable: int = 0
     payments_recorded: int | None = None
+    payments_record_unknown: int = 0
 
     # The CFO sign-off gate, on the LIST shape. These columns have always
     # existed on the row and `GET /runs/{id}` (a raw dict) has always returned
@@ -494,6 +496,7 @@ class PaymentRunResponse(BaseModel):
         held: int = 0,
         recorded: int | None = None,
         recordable: int = 0,
+        record_unknown: int = 0,
         currency: str | None = None,
     ) -> "PaymentRunResponse":
         return cls(
@@ -511,6 +514,7 @@ class PaymentRunResponse(BaseModel):
             payments_held=held,
             payments_recorded=recorded,
             payments_recordable=recordable,
+            payments_record_unknown=record_unknown,
             currency=currency,
             requires_cfo_approval=bool(getattr(pr, "requires_cfo_approval", False)),
             cfo_approved_at=(

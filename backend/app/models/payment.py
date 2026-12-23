@@ -167,6 +167,19 @@ class Payment(Base, EntityMixin, TimestampMixin):
             "AND usd_reported_as_of IS NOT NULL AND usd_reported_at IS NOT NULL)",
             name="ck_payments_usd_reported_complete",
         ),
+        # An ERP write-back outcome is whole or absent (§909, migration 0194).
+        # `IS NOT NULL` first: a NULL outcome beside a code would otherwise
+        # make the CHECK NULL, which Postgres accepts.
+        CheckConstraint(
+            "(erp_writeback_outcome IS NULL AND erp_writeback_code IS NULL "
+            "AND erp_writeback_at IS NULL) "
+            "OR (erp_writeback_outcome IS NOT NULL AND erp_writeback_at IS NOT NULL "
+            "AND ((erp_writeback_outcome IN ('written', 'voided') "
+            "AND erp_writeback_code IS NULL) "
+            "OR (erp_writeback_outcome IN ('not_needed', 'failed') "
+            "AND erp_writeback_code IS NOT NULL)))",
+            name="ck_payments_erp_writeback_complete",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -269,6 +282,16 @@ class Payment(Base, EntityMixin, TimestampMixin):
     # (§141). `none_as_null`: Python None is SQL NULL, never the JSON `null`
     # the CHECK below refuses (a plain JSONB column writes `'null'::jsonb`).
     rail_breakdown: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))
+
+    # What became of this payment's write-back to the ERP (§909, migration
+    # 0194): `written` / `not_needed` / `failed` / `voided`, the coded reason of
+    # the middle two, and when it was learned. Written only by
+    # `services/erp_writeback_outcome`, and for display only: nothing that moves
+    # money, an invoice or a retry may read it. NULL is unknown, never
+    # "recorded"; nothing was backfilled.
+    erp_writeback_outcome: Mapped[str | None] = mapped_column(String(20))
+    erp_writeback_code: Mapped[str | None] = mapped_column(String(100))
+    erp_writeback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # What the PROCESSOR said it actually settled, as reported on its webhook
     # (or re-fetched via `PaymentAdapter.fetch_settlement` for a rail whose
