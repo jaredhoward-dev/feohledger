@@ -184,7 +184,10 @@
 			report = res;
 		} catch (e) {
 			if (loadSequence.isCurrentRequest(token)) {
-				report = null;
+				// A failed refresh (after a save in Manage or a recorded figure)
+				// leaves the year's last report under the error; only another
+				// year's is cleared.
+				if (report?.year !== year) report = null;
 				error = e instanceof Error ? e.message : m('tax.error.load');
 			}
 		} finally {
@@ -528,7 +531,8 @@
 	     (frontend/docs/ui-patterns.md § Page layout). -->
 	{#if error}
 		<LoadError message={error} onretry={load} testId="tax-load-error" />
-	{:else}
+	{/if}
+	{#if !error || report}
 		<!-- Reserved one-line notes slot (the `/discounts` `.kpi-notes` shape):
 		     always mounted with its own height, so a warning arriving with the
 		     report does not push the toolbar and table down under the reader

@@ -19,6 +19,7 @@
 	import type { Payment } from '#lib/types/payment.ts';
 	import type { VendorUsdFigure } from '#lib/types/tax.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
+	import { createRequestSequencer } from '#lib/utils/requestSequence.ts';
 	import { formatMoney } from '#lib/utils/money.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import { asFormPayment, recordedFigureKey, withSaved } from './usdFigures.ts';
@@ -45,8 +46,13 @@
 	/** The payment whose form is open over the list. */
 	let editing = $state<VendorUsdFigure | null>(null);
 
+	// Two quick saves each re-read the list; the newest answer wins.
+	const readSequence = createRequestSequencer();
+
 	async function read() {
+		const token = readSequence.start();
 		const res = await getVendorUsdFigures(vendorId, year);
+		if (!readSequence.canCommit(token)) return;
 		rows = res.payments;
 		otherEntityMissing = res.other_entity_missing_count;
 		otherEntityRecorded = res.other_entity_recorded_count;
@@ -70,6 +76,7 @@
 	untrack(() => void load());
 
 	async function onSaved(payment: Payment) {
+		readSequence.supersedeInFlight();
 		if (rows) rows = withSaved(rows, payment);
 		editing = null;
 		toast(m('payments.usdFigure.done'), 'success');

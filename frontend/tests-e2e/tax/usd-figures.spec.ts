@@ -242,6 +242,26 @@ test.describe('/tax — US-dollar figures', () => {
 		await expect(list.getByTestId('usd-figure-row')).toContainText(invoiceNumber);
 	});
 
+	test('a report that fails to refresh after a save stays on screen', async ({ page }) => {
+		await page.goto('/tax');
+		const row = vendorRow(page);
+		await recordButton(row).click();
+		await page.route('**/api/tax/1099-report?*', (route) =>
+			route.fulfill({ status: 500, json: { detail: 'e2e: down' } })
+		);
+		const entry = listDialog(page).getByTestId('usd-figure-row');
+		await entry.getByRole('button', { name: /^Record/ }).click();
+		const asOf = page.getByTestId('usd-figure-as-of');
+		await page.getByTestId('usd-figure-amount').fill('2190.00');
+		await page.getByTestId('usd-figure-source').fill('Bank of Canada daily rate');
+		await asOf.fill((await asOf.getAttribute('max'))!);
+		await page.getByTestId('usd-figure-submit').click();
+		await expect(entry.getByTestId('usd-figure-recorded')).toBeVisible();
+		await listDialog(page).getByRole('button', { name: 'Close' }).click();
+		await expect(page.getByTestId('tax-load-error')).toBeVisible();
+		await expect(row).toBeVisible();
+	});
+
 	test('a CFO, who has no Manage, reaches a recorded figure from the row', async ({
 		page,
 		tenantCfo
