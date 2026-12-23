@@ -92,6 +92,7 @@ from app.services.tenant_provisioning import (
     _assert_safe_db_name,
     _drop_postgres_database,
 )
+from app.services.workspace_locks import hold_accounts_of, hold_closing_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -565,6 +566,10 @@ async def delete_tenant(
     else:
         async with control_session_factory() as session:
             async with session.begin():
+                # The order a leave takes them in (decisions §877): the
+                # deletes alone reach the accounts and the organisation last.
+                await hold_accounts_of(session, plan.organization_id)
+                await hold_closing_workspace(session, plan.organization_id, new_homes=())
                 deleted = await _delete_control_rows(session, plan)
 
     logger.info(

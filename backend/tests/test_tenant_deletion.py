@@ -157,7 +157,7 @@ async def test_the_database_goes_first_then_documents_then_the_control_row():
         async def execute(self, *_args, **_kwargs):
             if "control" not in order:
                 order.append("control")
-            result = AsyncMock()
+            result = MagicMock()
             result.rowcount = 1
             return result
 
@@ -248,7 +248,7 @@ async def test_an_object_put_after_the_first_listing_is_swept_by_the_second():
             return self
 
         async def execute(self, *_args, **_kwargs):
-            result = AsyncMock()
+            result = MagicMock()
             result.rowcount = 0
             return result
 
