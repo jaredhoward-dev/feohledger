@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, null, select
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
@@ -456,6 +456,14 @@ _TRAILS = {
         ("ap_manager", "invoice.edited", {"changes": {}}),
     ],
 }
+#: Keyed and submitted by one person, sent back, and keyed again by another.
+_SECOND_DRAFT = [
+    ("ap_clerk", "invoice.manual_entry_started", {"via": "edit", **_MOVED}),
+    ("ap_clerk", "invoice.submitted_for_review", {"new_status": "ready_for_review"}),
+    ("cfo", "invoice.rejected", {"new_status": "rejected"}),
+    ("cfo", "invoice.status_changed", {"new_status": "new"}),
+    ("ap_manager", "invoice.edited", {"changes": {}}),
+]
 
 
 @pytest.mark.parametrize("strategy", ["manual", "chain"])
@@ -469,6 +477,18 @@ async def test_a_draft_the_trail_says_was_keyed_goes_to_someone_else(realdb, tra
     assert await _complete(realdb, invoice_id, "admin") == "ready_for_review"
     keyer = str(realdb.info("a").users["ap_manager"])
     assert (await _invoice(realdb, invoice_id)).segregation_actor_ids == [keyer]
+    assert (await _approve(realdb, "ap_manager", invoice_id)).status_code == 403
+    assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200
+
+
+async def test_the_trail_names_everyone_who_keyed_a_bill_sent_back_to_draft(realdb):
+    await _active(realdb, _floor(realdb, "manual"))
+    invoice_id = await _stored(realdb, InvoiceStatus.new)
+    await _trail(realdb, invoice_id, *_SECOND_DRAFT)
+    assert await _complete(realdb, invoice_id, "admin") == "ready_for_review"
+    users = realdb.info("a").users
+    keyers = {str(users["ap_clerk"]), str(users["ap_manager"])}
+    assert set((await _invoice(realdb, invoice_id)).segregation_actor_ids) == keyers
     assert (await _approve(realdb, "ap_manager", invoice_id)).status_code == 403
     assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200
 
@@ -536,6 +556,11 @@ async def test_the_amount_floor_still_approves_an_invoice_created_with_its_workf
         await _import(c, "CSV-F,Harbour,100.00,USD,2026-01-15,2026-02-15,new")
     invoice, instance = (await _by_number(realdb))["CSV-F"]
     assert not instance.state_data
+    async with realdb.sessionmaker("a")() as s:
+        unset = select(WorkflowInstance.id).where(
+            WorkflowInstance.id == instance.id, WorkflowInstance.state_data.is_(null())
+        )
+        assert await s.scalar(unset) == instance.id
     assert await _complete(realdb, invoice.id, "cfo") == "approved"
 
 
@@ -638,3 +663,26 @@ async def test_an_approved_invoices_document_is_stored_with_its_corrected_figure
         rows = (await s.execute(select(InvoiceEmbedding))).scalars().all()
     figures = {row.invoice_id: Decimal(row.corrected_fields["amount"]) for row in rows}
     assert figures == dict(zip(ids, map(Decimal, ("120", "100", "100")), strict=True))
+
+
+async def test_a_slow_document_never_puts_back_figures_an_approval_corrected(realdb, monkeypatch):
+    from app.models.invoice_embedding import InvoiceEmbedding
+    from app.services import rag, review
+
+    invoice_id = await _stored(realdb, file_key="a/b/c.pdf")
+
+    async def fetch(invoice):
+        # The next approver corrects the amount while the document is read.
+        async with realdb.sessionmaker("a")() as s:
+            (await s.get(Invoice, invoice_id)).amount = Decimal("120.00")
+            await s.commit()
+        return b"%PDF-1.4"
+
+    monkeypatch.setattr(review, "_fetch_invoice_bytes", fetch)
+    monkeypatch.setattr(rag, "extract_invoice_text", lambda file_bytes: "Berth hire")
+    async with realdb.sessionmaker("a")() as s:
+        bind = s.bind
+    await review._store_embedding_of(bind, invoice_id, asyncio.Lock())
+    async with realdb.sessionmaker("a")() as s:
+        row = (await s.execute(select(InvoiceEmbedding))).scalar_one()
+    assert Decimal(row.corrected_fields["amount"]) == Decimal("120.00")

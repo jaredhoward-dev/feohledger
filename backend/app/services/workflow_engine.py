@@ -862,9 +862,11 @@ async def create_workflow_instance(
         invoice_id=invoice.id,
         current_step=0,
         state="active",
-        state_data={CREATED_LATE_KEY: True} if late else None,
         steps_config_snapshot=snapshot,
     )
+    if late:
+        # Set only then: an explicit None would be stored as JSON null.
+        instance.state_data = {CREATED_LATE_KEY: True}
     db.add(instance)
     await db.flush()
     return instance
@@ -1072,11 +1074,11 @@ async def _stamp_recorded_keyers(db: AsyncSession, invoice: Invoice) -> None:
         return
     from app.services.approval_chain import add_implicated_actor
 
-    keying = False
+    taken_over = keying = False
     for action, actor_id, details in rows:
         details = details or {}
         if action == MANUAL_ENTRY_ACTION:
-            keying = True
+            taken_over = keying = True
             # The bulk move keys nothing; the other two doors move the bill
             # because their caller keyed it.
             keyed = details.get("via") != "bulk_status"
@@ -1084,9 +1086,11 @@ async def _stamp_recorded_keyers(db: AsyncSession, invoice: Invoice) -> None:
             keyed = keying and action in _KEYING_ACTIONS
         if keyed and actor_id is not None:
             add_implicated_actor(invoice, actor_id)
-        # Once it has left draft, an edit is a reviewer's correction.
-        if keying and details.get("new_status") not in (None, InvoiceStatus.new.value):
-            keying = False
+        # Out of draft an edit is a reviewer's correction; back in draft, once
+        # the bill was taken over, it keys figures again.
+        moved_to = details.get("new_status")
+        if moved_to is not None:
+            keying = taken_over and moved_to == InvoiceStatus.new.value
 
 
 async def record_hand_keying(
