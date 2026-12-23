@@ -746,8 +746,9 @@ async def build_1099_report(
     value. ``currency_conversion.payment_reporting_amount_sql`` resolves each
     payment's outflow into USD — the rate-locked ``source_amount`` when the
     payment carries a USD leg, otherwise ``amount`` when the invoice is already
-    in USD — and a payment
-    neither rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
+    in USD, otherwise the dollar figure a person recorded for it
+    (``services/payment_usd_figure``, decisions §900) — and a payment
+    no rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
     counted on ``unconverted_payment_count`` instead. Nothing is converted at
     read time; a rate fetched on a read would make a filed historical total
     move under the reader.

@@ -1949,17 +1949,18 @@ the runbook, no acceptance record on signup).
       out of the locked leg), raising its finding in its own transaction.
       **Trigger:** turning on `llm_anomaly_enabled` for a tenant with recurring
       templates.
-- [ ] **(c) A completed payment's US-dollar figure cannot be recorded, so a
-      non-USD-home tenant cannot e-file 1099s.** Since §655 a 1099 counts only
-      payments with a dollar figure on record, and filing refuses while any
-      eligible vendor has one without. `Payment.source_amount` is written only
-      at international prepare, so a CAD-home tenant that paid a US contractor
-      in CAD is refused all year. **Durable fix:** a dated, audited way to
-      record the USD figure (and its rate source) on a completed payment, by a
-      role that may, with the 1099 reading it through
-      `payment_reporting_amount_sql`; never a read-time conversion (§35).
-      **Trigger:** the first non-USD-home tenant with US payees, and in any case
-      before the January filing season.
+- [ ] **(c) Recording a payment's US-dollar figure has a route and no screen.**
+      `PUT /api/payments/{id}/usd-reported-amount` (decisions §900) records the
+      dollar figure, rate source and rate date of a completed payment with no
+      dollar leg, and the 1099 counts it, but nothing in the web app calls it:
+      the `/tax` page counts the payments that need a figure ("No USD figure")
+      and cannot list or fix them, so a non-USD-home tenant still needs the API
+      to file. **Durable fix:** list a vendor's payments with no figure from
+      the `/tax` row, with a form (amount, source, rate date) per payment that
+      shows the recorded figure and localizes the four refusal codes; show the
+      recorded figure on the payment's detail. **Trigger:** the first
+      non-USD-home tenant with US payees, and in any case before the January
+      filing season.
 - [ ] **(c) One person can raise a contract's cap and then draw past the old
       one.** An `ap_manager` may PATCH `not_to_exceed` off or raise
       `spend_limit` on an active contract and then create a PO against it; both
