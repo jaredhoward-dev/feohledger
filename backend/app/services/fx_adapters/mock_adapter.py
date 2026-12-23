@@ -12,14 +12,18 @@ exactly 1.0.
 
 Custom rates can be injected via `fx_config["mock_rates"]` so a test
 can simulate market moves between invoice issue and payment time.
+
+The table is of no particular day, so `get_rate_on` answers only for a day
+`fx_config["mock_rates_by_date"]` names, e.g.
+`{"2026-07-01": {"CAD": "1.3700"}}` (units per USD, like the table).
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 
-from app.services.fx_adapters.base import FXRate, quantize_rate
+from app.services.fx_adapters.base import FXRate, FXRateDateUnavailable, quantize_rate
 from app.services.fx_adapters.dispatcher import register_fx_adapter
 
 # Anchor rates against USD. Numbers are intentionally round so tests
@@ -92,6 +96,24 @@ class MockFXAdapter:
             target=tgt,
             rate=rate,
             as_of=datetime.now(UTC),
+            provider=self.provider_name,
+        )
+
+    async def get_rate_on(self, source: str, target: str, on: date) -> FXRate:
+        src = source.upper()
+        tgt = target.upper()
+        dated = (self.config.get("mock_rates_by_date") or {}).get(on.isoformat())
+        if not dated:
+            raise FXRateDateUnavailable(f"The mock has no rates for {on.isoformat()}")
+        rates = {"USD": Decimal(1), **{k.upper(): Decimal(str(v)) for k, v in dated.items()}}
+        for code in (src, tgt):
+            if code not in rates:
+                raise _UnknownCurrency(f"Unknown currency on {on.isoformat()}: {code}")
+        return FXRate(
+            source=src,
+            target=tgt,
+            rate=quantize_rate(rates[tgt] / rates[src]),
+            as_of=datetime.combine(on, time(), tzinfo=UTC),
             provider=self.provider_name,
         )
 

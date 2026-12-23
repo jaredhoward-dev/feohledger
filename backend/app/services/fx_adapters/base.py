@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Protocol
 
@@ -44,6 +44,10 @@ class FXRate:
     provider: str
 
 
+class FXRateDateUnavailable(LookupError):
+    """The provider has no rate it can state for the date asked for."""
+
+
 class FXAdapter(Protocol):
     """The minimum contract every FX provider must satisfy."""
 
@@ -56,6 +60,17 @@ class FXAdapter(Protocol):
         Implementations must raise on unknown currencies — silently
         returning a stale or zero rate would mis-price every payment
         in that corridor.
+        """
+        ...
+
+    async def get_rate_on(self, source: str, target: str, on: date) -> FXRate:
+        """The mid-market rate `source` → `target` of the calendar day `on` (UTC).
+
+        For checking a figure stated for a past day, never for pricing a
+        payment. `as_of` is the moment the provider says the rate is of.
+        Raise `FXRateDateUnavailable` when the provider cannot speak for that
+        day: a current or static rate passed off as the day's would be a
+        fabricated comparison (decisions §908).
         """
         ...
 

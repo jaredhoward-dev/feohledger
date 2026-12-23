@@ -21,13 +21,14 @@ rates folded into the requested pair).
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
 
-from app.services.fx_adapters import FXRate, get_fx_adapter
+from app.services.fx_adapters import FXRate, FXRateDateUnavailable, get_fx_adapter
 from app.services.fx_adapters.mock_adapter import MockFXAdapter, _UnknownCurrency
 from app.services.fx_adapters.openexchangerates import OpenExchangeRatesAdapter
 
@@ -315,3 +316,82 @@ def test_fxrate_is_immutable():
     )
     with pytest.raises(Exception):  # FrozenInstanceError
         rate.rate = Decimal("1.0")  # type: ignore[misc]
+
+
+# ---------------------------------------------------------------------------
+# The rate of a past day (decisions §908).
+# ---------------------------------------------------------------------------
+
+
+def _oxr_client(payload, calls: list):
+    class _FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None):
+            calls.append((url, params))
+            return _FakeResponse(payload)
+
+    return patch("app.services.fx_adapters.openexchangerates.httpx.AsyncClient", _FakeClient)
+
+
+@pytest.mark.asyncio
+async def test_openexchangerates_reads_the_days_own_file():
+    """`historical/<day>.json`, without `symbols`, which the provider documents
+    as paid-plan only there; `as_of` is the provider's own timestamp."""
+    calls: list = []
+    published = datetime(2026, 7, 1, 23, 0, tzinfo=UTC)
+    payload = {"timestamp": int(published.timestamp()), "rates": {"CAD": 1.37, "USD": 1}}
+    with _oxr_client(payload, calls):
+        rate = await OpenExchangeRatesAdapter({"api_key": "k"}).get_rate_on(
+            "CAD", "USD", date(2026, 7, 1)
+        )
+    ((url, params),) = calls
+    assert url.endswith("/api/historical/2026-07-01.json")
+    assert params["app_id"] == "k"
+    assert "symbols" not in params
+    assert (rate.rate, rate.as_of) == (Decimal("0.72992701"), published)
+
+
+@pytest.mark.asyncio
+async def test_openexchangerates_asks_the_latest_file_for_today():
+    calls: list = []
+    now = datetime.now(UTC)
+    payload = {"timestamp": int(now.timestamp()), "rates": {"CAD": 1.37, "USD": 1}}
+    with _oxr_client(payload, calls):
+        await OpenExchangeRatesAdapter({"api_key": "k"}).get_rate_on("CAD", "USD", now.date())
+    assert calls[0][0].endswith("/latest.json")
+
+
+@pytest.mark.asyncio
+async def test_openexchangerates_does_not_guess_a_day():
+    """A day to come is never asked for, and undated rates are not taken for
+    the day's."""
+    calls: list = []
+    adapter = OpenExchangeRatesAdapter({"api_key": "k"})
+    with _oxr_client({"rates": {"CAD": 1.37, "USD": 1}}, calls):
+        with pytest.raises(FXRateDateUnavailable):
+            await adapter.get_rate_on("CAD", "USD", datetime.now(UTC).date() + timedelta(days=2))
+        assert calls == []
+        with pytest.raises(FXRateDateUnavailable):
+            await adapter.get_rate_on("CAD", "USD", date(2026, 7, 1))
+
+
+@pytest.mark.asyncio
+async def test_mock_speaks_only_for_the_days_it_is_given():
+    adapter = MockFXAdapter({"mock_rates_by_date": {"2026-07-01": {"CAD": "1.37", "EUR": "0.9"}}})
+    rate = await adapter.get_rate_on("EUR", "CAD", date(2026, 7, 1))
+    assert rate.rate == Decimal("1.52222222")
+    assert rate.as_of == datetime(2026, 7, 1, tzinfo=UTC)
+    with pytest.raises(_UnknownCurrency):
+        await adapter.get_rate_on("GBP", "USD", date(2026, 7, 1))
+    with pytest.raises(FXRateDateUnavailable):
+        await adapter.get_rate_on("CAD", "USD", date(2026, 7, 2))
+    with pytest.raises(FXRateDateUnavailable):
+        await MockFXAdapter().get_rate_on("CAD", "USD", date(2026, 7, 1))

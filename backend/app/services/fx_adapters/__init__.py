@@ -11,10 +11,11 @@ Same registry pattern as `card_adapters`, `extraction_adapters`,
     @register_fx_adapter("my_provider")
     class MyAdapter(FXAdapter):
         async def get_rate(self, source: str, target: str) -> FXRate: ...
+        async def get_rate_on(self, source: str, target: str, on: date) -> FXRate: ...
         async def test_connection(self) -> bool: ...
 """
 
-from app.services.fx_adapters.base import FXAdapter, FXRate
+from app.services.fx_adapters.base import FXAdapter, FXRate, FXRateDateUnavailable
 from app.services.fx_adapters.dispatcher import (
     UnknownFxProviderError,
     get_fx_adapter,
@@ -24,6 +25,7 @@ from app.services.fx_adapters.dispatcher import (
 __all__ = [
     "FXAdapter",
     "FXRate",
+    "FXRateDateUnavailable",
     "UnknownFxProviderError",
     "get_fx_adapter",
     "register_fx_adapter",
