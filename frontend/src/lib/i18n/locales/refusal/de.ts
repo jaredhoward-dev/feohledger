@@ -615,4 +615,11 @@ export const messages = {
 	'refusal.expensePreapprovalSegregation': "Sie haben diese Vorabgenehmigung beantragt, daher muss jemand anderes darüber entscheiden.",
 	'refusal.exceptionNotErpPaidReport': "Zu dieser Ausnahme hat das ERP keine Zahlung gemeldet, die erfasst werden könnte.",
 	'refusal.adminPasswordResetSelf': "Ihr eigenes Passwort können Sie hier nicht zurücksetzen. Ändern Sie es stattdessen in Ihrem Profil.",
+	// Why a punch-out session could not start (`api/refusals.PUNCHOUT_START_MESSAGES`, decisions §895).
+	'refusal.punchoutNotPunchout': "Dieser Katalog ist kein Punch-out-Katalog.",
+	'refusal.punchoutNoUrl': "Dieser Punch-out-Katalog hat keine verwendbare Lieferanten-URL.",
+	'refusal.punchoutNotConfigured': "Punch-out ist für diesen Arbeitsbereich nicht eingerichtet: Das gemeinsame Geheimnis des Lieferanten fehlt.",
+	'refusal.punchoutProviderUnavailable': "Der für diesen Arbeitsbereich eingestellte Punch-out-Anbieter ist nicht verfügbar.",
+	'refusal.punchoutSecretHostUnbound': "Das gemeinsame Geheimnis des Lieferanten wurde ohne dessen Host gespeichert. Ein Administrator muss es erneut eingeben, mit dem Host.",
+	'refusal.punchoutSecretHostMismatch': "Die Lieferanten-URL dieses Katalogs liegt nicht auf dem Host, für den das gemeinsame Geheimnis eingegeben wurde; es wurde daher nicht gesendet. Korrigieren Sie die URL, oder lassen Sie einen Administrator das Geheimnis für den neuen Host eingeben.",
 } satisfies RefusalMessages;

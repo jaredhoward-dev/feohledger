@@ -613,4 +613,11 @@ export const enRefusal = {
 	'refusal.expensePreapprovalSegregation': "You raised this pre-approval request, so someone else must decide it.",
 	'refusal.exceptionNotErpPaidReport': "This exception has no payment reported by the ERP to record.",
 	'refusal.adminPasswordResetSelf': "You can't reset your own password here. Change it from your profile instead.",
+	// Why a punch-out session could not start (`api/refusals.PUNCHOUT_START_MESSAGES`, decisions §895).
+	'refusal.punchoutNotPunchout': "This catalog is not a punch-out catalog.",
+	'refusal.punchoutNoUrl': "This punch-out catalog has no usable supplier URL.",
+	'refusal.punchoutNotConfigured': "Punch-out is not set up for this workspace: the supplier's shared secret is missing.",
+	'refusal.punchoutProviderUnavailable': "The punch-out provider set for this workspace is not available.",
+	'refusal.punchoutSecretHostUnbound': "The supplier's shared secret was saved without its supplier host. An administrator must enter it again, with the host.",
+	'refusal.punchoutSecretHostMismatch': "This catalog's supplier URL is not on the host the shared secret was entered for, so the secret was not sent. Correct the URL, or have an administrator enter the secret for the new host.",
 };

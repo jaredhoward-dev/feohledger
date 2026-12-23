@@ -281,6 +281,12 @@ describe('codedRefusalText', () => {
 		['workspace_close_actor_not_admin', 'refusal.workspaceCloseActorNotAdmin'],
 		['credential_block_unopenable', 'refusal.credentialBlockUnopenable'],
 		['card_webhook_secret_format', 'refusal.cardWebhookSecretFormat'],
+		['catalog_not_punchout', 'refusal.punchoutNotPunchout'],
+		['no_punchout_url', 'refusal.punchoutNoUrl'],
+		['punchout_not_configured', 'refusal.punchoutNotConfigured'],
+		['punchout_provider_not_configured', 'refusal.punchoutProviderUnavailable'],
+		['punchout_secret_host_unbound', 'refusal.punchoutSecretHostUnbound'],
+		['punchout_secret_host_mismatch', 'refusal.punchoutSecretHostMismatch'],
 		['signup_slug_held', 'refusal.signupSlugHeld'],
 		['expense_report_not_owner', 'refusal.expenseReportNotOwner'],
 		['expense_report_self_reject', 'refusal.expenseReportSelfReject'],
@@ -1862,6 +1868,53 @@ describe('a merge refused while a duplicate holds approved unpaid invoices (deci
 		expect(codes).toContain('vendor_merge_approved_unpaid');
 		for (const code of codes) {
 			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
+		}
+	});
+});
+
+describe('the punch-out start refusals (`api/refusals.py` PUNCHOUT_START_MESSAGES)', () => {
+	// The route passes `coded_refusal` a run-time code, which the registry-wide
+	// reverse pin cannot see, so the family is read from its own table.
+	const source = readFileSync(
+		new URL('../../../../backend/app/api/refusals.py', import.meta.url).pathname,
+		'utf8'
+	);
+	const table = source.slice(
+		source.indexOf('PUNCHOUT_START_MESSAGES: dict[str, str] = {'),
+		source.indexOf('def punchout_start_refusal_detail')
+	);
+	const constant = (name: string) =>
+		new RegExp(`^${name} = "([a-z_]+)"$`, 'm').exec(source)?.[1] ?? name;
+	const codes = [...table.matchAll(/^ {4}(?:"([a-z_]+)"|([A-Z_]+)): /gm)].map(
+		(x) => x[1] ?? constant(x[2])
+	);
+
+	it('states every code the backend defines — the reverse of the literal pin', () => {
+		expect(codes).toHaveLength(6);
+		expect(codes).toContain('punchout_secret_host_mismatch');
+		for (const code of codes) {
+			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
+		}
+	});
+
+	it.each([
+		['en', en],
+		['de', de],
+		['fr', fr],
+		['es', es],
+		['pt-BR', ptBR],
+		['ja', ja]
+	] as const)('states each one in %s, each differently, through the transport', (locale, cat) => {
+		const t = translator(cat, locale);
+		const said = codes.map((code) =>
+			localizeApiDetail({ code, message: 'The server sentence.', params: {} }, t)
+		);
+		for (const text of said) expect(text).toMatch(/\S/);
+		expect(said).not.toContain('The server sentence.');
+		expect(new Set(said).size).toBe(codes.length);
+		if (locale !== 'en') {
+			const english = codes.map((code) => codedRefusalText(code, {}, translator(en, 'en')));
+			for (const text of said) expect(english).not.toContain(text);
 		}
 	});
 });

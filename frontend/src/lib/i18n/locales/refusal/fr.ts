@@ -615,4 +615,11 @@ export const messages = {
 	'refusal.expensePreapprovalSegregation': "Vous avez émis cette demande de pré-approbation : quelqu’un d’autre doit donc la trancher.",
 	'refusal.exceptionNotErpPaidReport': "Cette exception ne porte aucun paiement signalé par l’ERP à enregistrer.",
 	'refusal.adminPasswordResetSelf': "Vous ne pouvez pas réinitialiser votre propre mot de passe ici. Modifiez-le plutôt depuis votre profil.",
+	// Why a punch-out session could not start (`api/refusals.PUNCHOUT_START_MESSAGES`, decisions §895).
+	'refusal.punchoutNotPunchout': "Ce catalogue n’est pas un catalogue punch-out.",
+	'refusal.punchoutNoUrl': "Ce catalogue punch-out n’a pas d’URL fournisseur utilisable.",
+	'refusal.punchoutNotConfigured': "Le punch-out n’est pas configuré pour cet espace de travail : le secret partagé du fournisseur est manquant.",
+	'refusal.punchoutProviderUnavailable': "Le prestataire punch-out défini pour cet espace de travail n’est pas disponible.",
+	'refusal.punchoutSecretHostUnbound': "Le secret partagé du fournisseur a été enregistré sans son hôte. Un administrateur doit le saisir de nouveau, avec l’hôte.",
+	'refusal.punchoutSecretHostMismatch': "L’URL fournisseur de ce catalogue n’est pas sur l’hôte pour lequel le secret partagé a été saisi ; le secret n’a donc pas été envoyé. Corrigez l’URL, ou demandez à un administrateur de saisir le secret pour le nouvel hôte.",
 } satisfies RefusalMessages;

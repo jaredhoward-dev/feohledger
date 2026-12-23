@@ -1971,14 +1971,6 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by round 62 (2026-12-04, round PR #798, decisions §658–§662)
 
-- [ ] **(c) The punch-out start refusals are stated in English only.** Since
-      §895 `POST /catalogs/{id}/punchout/start` answers a coded refusal
-      (`api/refusals.PUNCHOUT_START_MESSAGES`, six codes), but
-      `frontend/src/lib/api/codedRefusals.ts` has no entry for them, so the
-      punch-out modal shows the server's English sentence in every locale.
-      **Durable fix:** register the six codes with message keys in all locales
-      and a `codedRefusals.test.ts` case. **Trigger:** the next change to the
-      punch-out modal or the refusal registry.
 - [ ] **(c) The seven newly sealed adapter keys have no settings panel.** The
       sanctions, enrichment, financing, FX, QMS, PEPPOL and punch-out secrets
       are written only through `PUT /api/organization/credentials/{block}`
