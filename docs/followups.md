@@ -1512,12 +1512,13 @@ scope (§260) — do not fold them into any of these.
       1,000 a page, decisions §865), Sage Intacct (both listings past 10,000
       rows, by record key, 1,000 a page, decisions §870) and Merge.dev (both
       listings, by Merge's `next` cursor, 100 a page, so 100,000 records,
-      decisions §871) and Sage Accounting (ZA) (both listings, by
-      `ID gt <last ID>`, 100 a page, decisions §896). QuickBooks' "(deleted)"
-      look-up now ignores case and spacing (§860).
+      decisions §871), Sage Accounting (ZA) (both listings, by
+      `ID gt <last ID>`, 100 a page) and Blackbaud FE NXT (both listings, by
+      offset, each page proven against SKY's `count`, 100 a page; both
+      decisions §896). QuickBooks' "(deleted)" look-up now ignores case and
+      spacing (§860).
       What remains:
-      (1) SYSPRO and Blackbaud FE NXT still serve their whole bounded listing
-      as one page.
+      (1) SYSPRO still serves its whole bounded listing as one page.
       (2) A walk resumes only by re-running it in a later request (pages
       already applied are harmless to re-apply), with no persisted cursor or
       seen-id set. A listing too long for one request (`SYNC_STREAM_MAX_PAGES`
