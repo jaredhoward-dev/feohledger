@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import and_, case, extract, func, select, true
+from sqlalchemy import ColumnElement, and_, case, extract, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice import Invoice
@@ -765,55 +765,25 @@ class Report1099:
         }
 
 
-async def build_1099_report(
-    db: AsyncSession,
-    organization_id: uuid.UUID,
-    year: int,
-    org_settings: Mapping | None = None,
-) -> Report1099:
-    """Aggregate completed payments per vendor for the given calendar year.
-
-    Only payments with ``status='completed'`` and a ``completed_at`` in
-    the target year are counted — pending/failed payments don't show up
-    on a 1099. ``completed_at`` is preferred over the invoice date
-    because the IRS reports payments in the year they were actually made.
-
-    **Card-rail payments are excluded from ``ytd_paid``** and totalled
-    separately on ``card_paid``: the card settlement entity reports those on a
-    Form 1099-K, so putting them in our 1099 box amount over-reports the
-    vendor and double-counts the same dollar. The classification lives in
-    ``services/payment_methods`` — see that module for the rail-by-rail
-    treatment and the drift guard.
-
-    Every figure is in ``FORM_1099_CURRENCY`` (USD), the currency the IRS takes
-    the forms in and the thresholds are stated in, whatever the org's reporting
-    currency. It is **not** a label applied to whatever the SUM produced:
-    ``Payment.amount`` is denominated in the INVOICE's currency (see
-    ``international_payments.prepare_international_payment``), so a book with
-    one EUR invoice in it used to add 1 000 EUR into a USD box amount at face
-    value. ``currency_conversion.payment_reporting_amount_sql`` resolves each
-    payment's outflow into USD — the rate-locked ``source_amount`` when the
-    payment carries a USD leg, otherwise ``amount`` when the invoice is already
-    in USD, otherwise the dollar figure a person recorded for it
-    (``services/payment_usd_figure``, decisions §901) — and a payment
-    no rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
-    counted on ``unconverted_payment_count`` instead. Nothing is converted at
-    read time; a rate fetched on a read would make a filed historical total
-    move under the reader.
-
-    ``org_settings`` carries the per-org GL-account → 1099-box mapping
-    (``settings.tax.boxes``). The aggregation groups by the paying invoice's
-    ``gl_account`` as well as by vendor, and every GL bucket is attributed
-    WHOLE to one box, so the per-box figures sum to ``ytd_paid`` to the cent.
-    Omit it and every vendor's spend lands in the default fallback box
-    (``NEC-1``) — exactly the pre-allocation behaviour — with the amount
-    surfaced on ``unmapped_paid`` rather than presented as a mapped figure.
+@dataclass(frozen=True)
+class Payment1099Shares:
+    """How the 1099 counts one ``Payment`` (joined to its ``Invoice``), as SQL:
+    the part it reports and the part the card settlement entity does. The two
+    amounts sum to the payment's US-dollar figure and mean nothing where
+    ``countable`` is false. A query using them joins ``lateral`` (``ON true``).
     """
-    # Conditional aggregation splits the joined payments in one pass. ``case``
-    # with no ``else_`` yields NULL on the other branch, which ``sum``/``count``
-    # skip — so the Decimal("0") coalesce fallback (never int 0, which can
-    # promote the aggregate off Numeric and mis-classify a vendor sitting
-    # exactly at the $600 threshold) still governs the empty case.
+
+    countable: ColumnElement[bool]
+    reportable_share: ColumnElement
+    card_share: ColumnElement
+    has_reportable_share: ColumnElement[bool]
+    has_card_share: ColumnElement[bool]
+    lateral: object
+
+
+def payment_1099_shares_sql() -> Payment1099Shares:
+    """The one rail rule of the 1099, read by the report's aggregate and by a
+    vendor's list of recorded figures (decisions §910)."""
     is_card = card_payment_method_clause(Payment.method)
     reported = payment_reporting_amount_sql(
         reporting_currency=FORM_1099_CURRENCY,
@@ -865,8 +835,71 @@ async def build_1099_report(
         (split_recorded, reportable_share > 0),
         else_=~is_card,
     )
-    reportable = and_(has_reportable_share, countable)
-    on_card = and_(has_card_share, countable)
+    return Payment1099Shares(
+        countable=countable,
+        reportable_share=reportable_share,
+        card_share=card_share,
+        has_reportable_share=has_reportable_share,
+        has_card_share=has_card_share,
+        lateral=rails.lateral,
+    )
+
+
+async def build_1099_report(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    year: int,
+    org_settings: Mapping | None = None,
+) -> Report1099:
+    """Aggregate completed payments per vendor for the given calendar year.
+
+    Only payments with ``status='completed'`` and a ``completed_at`` in
+    the target year are counted — pending/failed payments don't show up
+    on a 1099. ``completed_at`` is preferred over the invoice date
+    because the IRS reports payments in the year they were actually made.
+
+    **Card-rail payments are excluded from ``ytd_paid``** and totalled
+    separately on ``card_paid``: the card settlement entity reports those on a
+    Form 1099-K, so putting them in our 1099 box amount over-reports the
+    vendor and double-counts the same dollar. The classification lives in
+    ``services/payment_methods`` — see that module for the rail-by-rail
+    treatment and the drift guard.
+
+    Every figure is in ``FORM_1099_CURRENCY`` (USD), the currency the IRS takes
+    the forms in and the thresholds are stated in, whatever the org's reporting
+    currency. It is **not** a label applied to whatever the SUM produced:
+    ``Payment.amount`` is denominated in the INVOICE's currency (see
+    ``international_payments.prepare_international_payment``), so a book with
+    one EUR invoice in it used to add 1 000 EUR into a USD box amount at face
+    value. ``currency_conversion.payment_reporting_amount_sql`` resolves each
+    payment's outflow into USD — the rate-locked ``source_amount`` when the
+    payment carries a USD leg, otherwise ``amount`` when the invoice is already
+    in USD, otherwise the dollar figure a person recorded for it
+    (``services/payment_usd_figure``, decisions §901) — and a payment
+    no rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
+    counted on ``unconverted_payment_count`` instead. Nothing is converted at
+    read time; a rate fetched on a read would make a filed historical total
+    move under the reader.
+
+    ``org_settings`` carries the per-org GL-account → 1099-box mapping
+    (``settings.tax.boxes``). The aggregation groups by the paying invoice's
+    ``gl_account`` as well as by vendor, and every GL bucket is attributed
+    WHOLE to one box, so the per-box figures sum to ``ytd_paid`` to the cent.
+    Omit it and every vendor's spend lands in the default fallback box
+    (``NEC-1``) — exactly the pre-allocation behaviour — with the amount
+    surfaced on ``unmapped_paid`` rather than presented as a mapped figure.
+    """
+    # Conditional aggregation splits the joined payments in one pass. ``case``
+    # with no ``else_`` yields NULL on the other branch, which ``sum``/``count``
+    # skip — so the Decimal("0") coalesce fallback (never int 0, which can
+    # promote the aggregate off Numeric and mis-classify a vendor sitting
+    # exactly at the $600 threshold) still governs the empty case.
+    shares = payment_1099_shares_sql()
+    countable = shares.countable
+    card_share = shares.card_share
+    reportable_share = shares.reportable_share
+    reportable = and_(shares.has_reportable_share, countable)
+    on_card = and_(shares.has_card_share, countable)
     # The paying invoice's GL coding is the box driver. Grouping by it as well
     # as by vendor keeps this ONE query: the per-vendor figures are recovered
     # by adding the buckets back up, which is exact (same Decimals), while the
@@ -908,7 +941,7 @@ async def build_1099_report(
             # filing — or the reverse — on a non-UTC server session.
             & (extract("year", func.timezone("UTC", Payment.completed_at)) == year),
         )
-        .outerjoin(rails.lateral, true())
+        .outerjoin(shares.lateral, true())
         .where(Vendor.organization_id == organization_id)
         .group_by(
             Vendor.id,

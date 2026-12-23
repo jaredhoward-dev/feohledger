@@ -864,6 +864,8 @@ async def test_the_usd_figure_list_is_exactly_what_the_1099_row_counts(realdb):
         "usd_reported_amount": None,
         "usd_reported_rate_source": None,
         "usd_reported_as_of": None,
+        "usd_on_1099": None,
+        "usd_paid_by_card": None,
     }
     assert by_id[str(cad)]["completed_at"].startswith("2026-07-01")
     assert by_id[str(sek)]["currency"] is None
@@ -874,6 +876,87 @@ async def test_the_usd_figure_list_is_exactly_what_the_1099_row_counts(realdb):
     assert now[str(cad)]["usd_reported_amount"] == "2190.00"
     assert now[str(cad)]["usd_reported_rate_source"] == "Bank of Canada daily rate"
     assert now[str(cad)]["usd_reported_as_of"] == "2026-07-01"
+
+
+@pytest.mark.parametrize(
+    ("method", "breakdown", "on_1099", "by_card"),
+    [
+        ("wire", None, "2190.00", "0.00"),
+        (None, None, "2190.00", "0.00"),
+        ("virtual_card", None, "0.00", "2190.00"),
+        ("card", None, "0.00", "2190.00"),
+        # A third by card: 730.00 of the recorded dollars.
+        (
+            None,
+            [{"method": "check", "amount": "2000.00"}, {"method": "card", "amount": "1000.00"}],
+            "1460.00",
+            "730.00",
+        ),
+    ],
+)
+async def test_a_listed_figure_says_where_it_counts_exactly_as_the_report_does(
+    realdb, method, breakdown, on_1099, by_card
+):
+    """A card payment's figure is on no 1099, and a split one's only in part:
+    the list and the report's `ytd_paid` / `card_paid` are one rule."""
+    from sqlalchemy import update
+
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Contractor", amount="3000.00", year=2026, currency="CAD"
+    )
+    payment = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            update(Payment)
+            .where(Payment.id == payment)
+            .values(method=method, rail_breakdown=breakdown)
+        )
+        await s.commit()
+    async with realdb.client(key="a", role="ap_manager") as c:
+        put = await c.put(f"/api/payments/{payment}/usd-reported-amount", json=_FIGURE)
+        assert put.status_code == 200, put.text
+        listed = await c.get(f"/api/tax/vendors/{vendor_id}/usd-figures", params={"year": 2026})
+        report = await c.get("/api/tax/1099-report", params={"year": 2026})
+    (entry,) = listed.json()["payments"]
+    assert (entry["usd_on_1099"], entry["usd_paid_by_card"]) == (on_1099, by_card)
+    row = next(r for r in report.json()["rows"] if r["vendor_id"] == str(vendor_id))
+    assert Decimal(row["ytd_paid"]) == Decimal(on_1099)
+    assert Decimal(row["card_paid"]) == Decimal(by_card)
+
+
+@pytest.mark.parametrize("status", ["accepted", "partial", "pending", "rejected"])
+async def test_the_report_says_a_year_is_filed_exactly_when_a_correction_is_refused(realdb, status):
+    """`/tax` offers a correction on the report's `filing_in_force`; the `PUT`
+    decides by its own read of the filings. They must agree."""
+    from app.models.tax_filing import Tax1099Filing
+
+    vendor_id = await _make_paid_vendor(
+        realdb, "a", name="Contractor", amount="3000.00", year=2026, currency="CAD"
+    )
+    payment = await _only_payment_id(realdb, "a", vendor_id, currency="CAD")
+    url = f"/api/payments/{payment}/usd-reported-amount"
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.put(url, json=_FIGURE)).status_code == 200
+        async with realdb.sessionmaker("a")() as s:
+            s.add(
+                Tax1099Filing(
+                    organization_id=realdb.info("a").org_id,
+                    tax_year=2026,
+                    provider="mock",
+                    idempotency_key=f"rule-{status}",
+                    status=status,
+                )
+            )
+            await s.commit()
+        report = await c.get("/api/tax/1099-report", params={"year": 2026})
+        changed = await c.put(url, json={**_FIGURE, "usd_amount": "2191.00"})
+    in_force = report.json()["filing_in_force"]
+    assert in_force is (status != "rejected")
+    if in_force:
+        assert changed.status_code == 409, changed.text
+        assert changed.json()["detail"]["code"] == "payment_usd_figure_year_filed"
+    else:
+        assert changed.status_code == 200, changed.text
 
 
 async def test_the_usd_figure_list_is_for_the_tax_roles_and_this_tenant(realdb):
@@ -922,6 +1005,13 @@ async def test_the_usd_figure_list_keeps_to_the_selected_entity_and_says_what_it
             await s.commit()
         scoped = await c.get(url, params={"year": 2026}, headers={"X-Entity-ID": other})
         everything = await c.get(url, params={"year": 2026})
+        # The default entity's payment gets a figure: still another entity's.
+        put = await c.put(f"/api/payments/{cad}/usd-reported-amount", json=_FIGURE)
+        assert put.status_code == 200, put.text
+        recorded = await c.get(url, params={"year": 2026}, headers={"X-Entity-ID": other})
+    assert scoped.json()["other_entity_recorded_count"] == 0
+    assert recorded.json()["other_entity_missing_count"] == 0
+    assert recorded.json()["other_entity_recorded_count"] == 1
     assert scoped.status_code == 200, scoped.text
     assert [p["payment_id"] for p in scoped.json()["payments"]] == [str(eur)]
     assert scoped.json()["missing_count"] == 1

@@ -27,7 +27,7 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy import extract, func, select
+from sqlalchemy import Row, extract, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,6 +63,7 @@ from app.services.tax_1099 import (
     box_total_for_form,
     build_1099_dashboard,
     build_1099_report,
+    payment_1099_shares_sql,
     row_requires_form,
 )
 from app.services.tax_1099_filed_state import load_filed_state, mark_report
@@ -281,8 +282,13 @@ async def list_vendor_usd_figures(
     recorded figure: its first two rungs.
 
     The report is workspace-wide and that ``PUT`` is entity-scoped, so with one
-    entity selected this lists only its payments and says in
-    ``other_entity_missing_count`` how many of the row's count it left out.
+    entity selected this lists only its payments and says how many it left out:
+    ``other_entity_missing_count`` with no figure, and
+    ``other_entity_recorded_count`` with one.
+
+    A recorded figure says where it counts, by the report's own rail rule
+    (``payment_1099_shares_sql``): ``usd_on_1099`` is the part the 1099
+    reports, ``usd_paid_by_card`` the part the card processor does.
     """
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
@@ -295,10 +301,18 @@ async def list_vendor_usd_figures(
         payment_source_currency=Payment.source_currency,
         invoice_currency=Invoice.currency,
     )
+    shares = payment_1099_shares_sql()
     found = (
         await db.execute(
-            select(Payment, Invoice.invoice_number, Invoice.currency)
+            select(
+                Payment,
+                Invoice.invoice_number,
+                Invoice.currency,
+                shares.reportable_share.label("usd_on_1099"),
+                shares.card_share.label("usd_paid_by_card"),
+            )
             .join(Invoice, Invoice.id == Payment.invoice_id)
+            .outerjoin(shares.lateral, true())
             .where(
                 Invoice.organization_id == org_id,
                 Invoice.vendor_id == vendor_id,
@@ -319,28 +333,31 @@ async def list_vendor_usd_figures(
         "year": year,
         "missing_count": missing,
         "other_entity_missing_count": missing_everywhere - missing,
-        "payments": [_usd_figure_row(r.Payment, r.invoice_number, r.currency) for r in in_scope],
+        "other_entity_recorded_count": (len(found) - missing_everywhere)
+        - (len(in_scope) - missing),
+        "payments": [_usd_figure_row(r) for r in in_scope],
     }
 
 
-def _usd_figure_row(
-    payment: Payment, invoice_number: str | None, invoice_currency: str | None
-) -> dict:
+def _usd_figure_row(row: Row) -> dict:
     """Money as exact strings; the currency is null when the invoice names
-    none, never a default."""
+    none, never a default. The two shares are null until a figure is recorded."""
+    payment: Payment = row.Payment
     recorded = payment.usd_reported_amount
     as_of = payment.usd_reported_as_of
     return {
         "payment_id": str(payment.id),
         "invoice_id": str(payment.invoice_id),
-        "invoice_number": invoice_number,
+        "invoice_number": row.invoice_number,
         "amount": str(payment.amount),
-        "currency": iso_currency_or_none(invoice_currency),
+        "currency": iso_currency_or_none(row.currency),
         "completed_at": payment.completed_at.isoformat(),
         "reference": payment.reference,
         "usd_reported_amount": str(recorded) if recorded is not None else None,
         "usd_reported_rate_source": payment.usd_reported_rate_source,
         "usd_reported_as_of": as_of.isoformat() if as_of is not None else None,
+        "usd_on_1099": f"{row.usd_on_1099:.2f}" if recorded is not None else None,
+        "usd_paid_by_card": f"{row.usd_paid_by_card:.2f}" if recorded is not None else None,
     }
 
 
