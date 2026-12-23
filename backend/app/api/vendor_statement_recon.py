@@ -19,6 +19,7 @@ import logging
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
@@ -67,6 +68,7 @@ from app.models.vendor_statement_recon import (
     VendorStatementReconciliation,
     VendorStatementReconLine,
 )
+from app.schemas.dates import IsoDate
 from app.schemas.vendor_statement_recon import (
     CloseReadinessResponse,
     CloseReadinessVendor,
@@ -483,9 +485,9 @@ async def create_reconciliation(
 
 @router.post("/upload", response_model=ReconciliationResponse, status_code=status.HTTP_201_CREATED)
 async def upload_reconciliation(
+    statement_date: Annotated[IsoDate, Form()],
     file: UploadFile = File(...),
     vendor_id: str = Form(...),
-    statement_date: date = Form(...),
     statement_reference: str | None = Form(None),
     # No default (decisions §377): see `refusals.statement_currency`.
     currency: str | None = Form(None),

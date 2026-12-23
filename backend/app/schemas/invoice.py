@@ -1,13 +1,14 @@
 import uuid
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 from app.models.invoice_status import (
     InvoiceStatus,  # the one enum; see that module
     financially_locked,
 )
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
 from app.services.storage import invoice_file_url
 from app.services.vendor_consolidation import mask_tax_id
@@ -83,9 +84,9 @@ class InvoiceBase(BaseModel):
     # `invoice_currency_required` / `invoice_currency_invalid` a client can
     # state, not Pydantic's field list.
     currency: str | None = None
-    invoice_date: date | None = None
-    received_date: date | None = None
-    due_date: date | None = None
+    invoice_date: IsoDate | None = None
+    received_date: IsoDate | None = None
+    due_date: IsoDate | None = None
     payment_terms: str | None = Field(default=None, max_length=50)
     # NOTE: `status` is deliberately NOT accepted on create. Every invoice must
     # enter the workflow at `new` and reach any later state only through the
@@ -145,9 +146,9 @@ class InvoiceUpdate(BaseModel):
     # `api/refusals.invoice_currency`, so a blank or malformed code is a coded
     # 422 a client can state, not Pydantic's list (decisions §460).
     currency: str | None = None
-    invoice_date: date | None = None
-    received_date: date | None = None
-    due_date: date | None = None
+    invoice_date: IsoDate | None = None
+    received_date: IsoDate | None = None
+    due_date: IsoDate | None = None
     payment_terms: str | None = Field(default=None, max_length=50)
     # NOTE: `status` is deliberately NOT editable here. A status change is a
     # workflow transition, not an ordinary field edit — it must run through the
@@ -559,11 +560,11 @@ class BulkRecodeGLRequest(BaseModel):
     because it bills the org per invoice.
     """
 
-    from_date: date | None = None
-    to_date: date | None = None
+    from_date: IsoDate | None = None
+    to_date: IsoDate | None = None
     vendor_ids: list[str] = Field(default_factory=list)
-    include_ai_fallback: bool = False
-    dry_run: bool = True
+    include_ai_fallback: StrictBool = False
+    dry_run: StrictBool = True
 
 
 class RouteIntercompanyRequest(BaseModel):

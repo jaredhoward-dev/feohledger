@@ -8,6 +8,12 @@ an API fuzzer counts each as a schema-violating request accepted
 (decisions §676).
 
 * ``IsoDate`` — a calendar date written exactly ``YYYY-MM-DD``.
+
+A required query or form parameter must be written
+``Annotated[IsoDate, Query()]``: FastAPI drops the validator from
+``IsoDate = Query(...)`` and reads a lax date again. ``IsoDate | None =
+Query(None)`` keeps it. ``tests/test_strict_request_types.py`` checks both
+through FastAPI's own field.
 """
 
 import re

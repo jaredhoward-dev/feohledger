@@ -1,5 +1,4 @@
 import uuid
-from datetime import date
 from decimal import Decimal
 from typing import Annotated
 
@@ -8,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from app.api.pagination import PageMeta
 from app.schemas.action_verdict import CodedRefusal
 from app.schemas.currency import CurrencyCode, CurrencyCodeOrUnset
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount
 
 #: Shared by create and PATCH so the two cannot validate a memo differently.
@@ -43,7 +43,7 @@ class CreditMemoCreate(BaseModel):
     # instead: the named invoice's own currency when one is named, otherwise
     # the org's reporting currency, and only then the platform default.
     currency: OptionalMemoCurrency = None
-    issued_date: date | None = None
+    issued_date: IsoDate | None = None
     reason: str | None = None
     invoice_id: uuid.UUID | None = None  # optional: link (and apply) at creation time
     # Optional: this memo IS the accepted early-payment discount on that
@@ -77,7 +77,7 @@ class CreditMemoUpdate(BaseModel):
     vendor_id: uuid.UUID = Field(default=None)  # type: ignore[assignment]
     amount: MemoAmount = Field(default=None)  # type: ignore[assignment]
     currency: MemoCurrency = Field(default=None)  # type: ignore[assignment]
-    issued_date: date | None = None
+    issued_date: IsoDate | None = None
     reason: str | None = None
 
 

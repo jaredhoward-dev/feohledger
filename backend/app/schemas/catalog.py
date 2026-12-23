@@ -15,7 +15,7 @@ right vendor / contract / catalog line before raising a requisition.
 
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 from app.api.pagination import PageMeta
 from app.models.procurement import CatalogType
@@ -56,7 +56,7 @@ class CatalogItemBase(BaseModel):
     vendor_id: str | None = None
     gl_account_id: str | None = None
     category: str | None = Field(default=None, max_length=100)
-    is_active: bool = True
+    is_active: StrictBool = True
 
 
 class CatalogItemCreate(CatalogItemBase):
@@ -81,7 +81,7 @@ class CatalogItemUpdate(BaseModel):
     vendor_id: str | None = None
     gl_account_id: str | None = None
     category: str | None = Field(default=None, max_length=100)
-    is_active: bool | None = None
+    is_active: StrictBool | None = None
 
 
 class CatalogItemResponse(BaseModel):
@@ -115,8 +115,8 @@ class CatalogBase(BaseModel):
     # backend/docs/procurement-catalogs.md): a `punchout` catalog starts a
     # PunchoutSession against this URL.
     punchout_url: str | None = Field(default=None, max_length=500)
-    is_active: bool = True
-    is_preferred: bool = False
+    is_active: StrictBool = True
+    is_preferred: StrictBool = False
     description: str | None = None
 
     @field_validator("punchout_url")
@@ -136,8 +136,8 @@ class CatalogUpdate(BaseModel):
     catalog_type: CatalogType | None = None
     vendor_id: str | None = None
     punchout_url: str | None = Field(default=None, max_length=500)
-    is_active: bool | None = None
-    is_preferred: bool | None = None
+    is_active: StrictBool | None = None
+    is_preferred: StrictBool | None = None
     description: str | None = None
 
     @field_validator("punchout_url")

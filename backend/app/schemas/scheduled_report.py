@@ -22,7 +22,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 
 from app.services.report_export import EXPORTERS
 from app.services.scheduled_reports import known_cadences
@@ -75,7 +75,7 @@ class ScheduledReportCreate(BaseModel):
     cadence: str
     recipients: list[str]
     period_days: int = Field(default=30, ge=1, le=MAX_PERIOD_DAYS)
-    enabled: bool = True
+    enabled: StrictBool = True
     #: The first slot. Omitted → now, so the schedule runs on the next tick and
     #: the operator can see it work. `advance_next_run` then HOLDS whatever
     #: time-of-day this lands on, so pass an explicit value to pin e.g. 09:00.
@@ -120,7 +120,7 @@ class ScheduledReportUpdate(BaseModel):
     cadence: str | None = None
     recipients: list[str] | None = None
     period_days: int | None = Field(default=None, ge=1, le=MAX_PERIOD_DAYS)
-    enabled: bool | None = None
+    enabled: StrictBool | None = None
     next_run_at: datetime | None = None
 
     @field_validator("report_type")

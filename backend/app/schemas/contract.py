@@ -1,16 +1,16 @@
 """Pydantic request/response schemas for the contracts router."""
 
 import uuid
-from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictBool, model_validator
 
 from app.api.pagination import PageMeta
 from app.models.contract import ContractType
 from app.schemas.action_verdict import CodedRefusal
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_places
 
 # Bulk lifecycle actions a human may legitimately drive over a hand-picked
@@ -52,11 +52,11 @@ class ContractBase(BaseModel):
     # contract value / spend cap is never negative.
     total_value: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     spend_limit: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
-    not_to_exceed: bool = False
-    start_date: date | None = None
-    end_date: date | None = None
-    signed_date: date | None = None
-    auto_renew: bool = False
+    not_to_exceed: StrictBool = False
+    start_date: IsoDate | None = None
+    end_date: IsoDate | None = None
+    signed_date: IsoDate | None = None
+    auto_renew: StrictBool = False
     renewal_term_months: int | None = Field(default=None, ge=0)
     renewal_notice_days: int = Field(default=30, ge=0, le=3650)
     payment_terms: str | None = Field(default=None, max_length=100)
@@ -107,11 +107,11 @@ class ContractUpdate(BaseModel):
     currency: OptionalCurrencyCode = None
     total_value: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     spend_limit: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
-    not_to_exceed: bool | None = None
-    start_date: date | None = None
-    end_date: date | None = None
-    signed_date: date | None = None
-    auto_renew: bool | None = None
+    not_to_exceed: StrictBool | None = None
+    start_date: IsoDate | None = None
+    end_date: IsoDate | None = None
+    signed_date: IsoDate | None = None
+    auto_renew: StrictBool | None = None
     renewal_term_months: int | None = Field(default=None, ge=0)
     renewal_notice_days: int | None = Field(default=None, ge=0, le=3650)
     payment_terms: str | None = Field(default=None, max_length=100)
@@ -154,7 +154,7 @@ CONTRACT_PATCH_NOT_NULLABLE = frozenset(
 class ContractRenew(BaseModel):
     """Extend a contract to a new end date (and optionally bump value)."""
 
-    end_date: date
+    end_date: IsoDate
     total_value: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     spend_limit: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
 

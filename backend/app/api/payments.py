@@ -6265,7 +6265,7 @@ async def get_run_remittance(
 @router.get("/runs/{run_id}/nacha")
 async def export_run_nacha(
     run_id: uuid.UUID,
-    effective_date: date | None = Query(None),
+    effective_date: IsoDate | None = Query(None),
     sec_code: Literal["CCD", "PPD"] = Query("CCD"),
     regenerate: bool = Query(False),
     db: AsyncSession = Depends(get_tenant_db),

@@ -14,7 +14,6 @@ The flexible questionnaire payload (``form_data``) is a free-form
 ``dict | None`` JSONB blob.
 """
 
-from datetime import date
 from decimal import Decimal
 
 from pydantic import BaseModel, Field, model_validator
@@ -23,6 +22,7 @@ from app.api.pagination import PageMeta
 from app.models.procurement import IntakeStatus, IntakeType
 from app.schemas.action_verdict import CodedRefusal
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
+from app.schemas.dates import IsoDate
 from app.schemas.money import OptionalMoneyAmount, refuse_excess_places
 
 # ---------------------------------------------------------------------------
@@ -42,7 +42,7 @@ class IntakeRequestBase(BaseModel):
     vendor_id: str | None = None
     # Flexible intake questionnaire answers (advisory; no PII).
     form_data: dict | None = None
-    needed_by: date | None = None
+    needed_by: IsoDate | None = None
     justification: str | None = None
 
 
@@ -77,7 +77,7 @@ class IntakeRequestUpdate(BaseModel):
     vendor_name: str | None = Field(default=None, max_length=255)
     vendor_id: str | None = None
     form_data: dict | None = None
-    needed_by: date | None = None
+    needed_by: IsoDate | None = None
     justification: str | None = None
 
 
@@ -152,7 +152,7 @@ class IntakeConvertRequest(BaseModel):
     vendor / justification seed the single requisition line."""
 
     department: str | None = Field(default=None, max_length=120)
-    needed_by: date | None = None
+    needed_by: IsoDate | None = None
 
 
 class IntakeConvertResponse(BaseModel):

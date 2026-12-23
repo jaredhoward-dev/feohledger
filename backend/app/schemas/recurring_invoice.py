@@ -9,12 +9,12 @@ See ``backend/docs/recurring-invoices.md``.
 
 from __future__ import annotations
 
-from datetime import date
 from enum import StrEnum
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictBool, model_validator
 
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_places
 from app.schemas.percent import PercentNumber
 
@@ -39,8 +39,8 @@ class RecurringTemplateCreate(BaseModel):
     payment_terms: str | None = Field(default=None, max_length=50)
     cadence: Cadence = Cadence.monthly
     day_of_period: int = Field(default=1, ge=1, le=28)
-    start_date: date
-    end_date: date | None = None
+    start_date: IsoDate
+    end_date: IsoDate | None = None
     variance_tolerance_pct: PercentNumber | None = Field(
         default=None, ge=0, le=100, max_digits=6, decimal_places=2
     )
@@ -73,8 +73,8 @@ class RecurringTemplateUpdate(BaseModel):
     payment_terms: str | None = Field(default=None, max_length=50)
     cadence: Cadence | None = None
     day_of_period: int | None = Field(default=None, ge=1, le=28)
-    start_date: date | None = None
-    end_date: date | None = None
+    start_date: IsoDate | None = None
+    end_date: IsoDate | None = None
     variance_tolerance_pct: PercentNumber | None = Field(
         default=None, ge=0, le=100, max_digits=6, decimal_places=2
     )
@@ -89,7 +89,7 @@ class RecurringResumeRequest(BaseModel):
     would otherwise never raise: the failed month's rent is still owed.
     """
 
-    backfill_failed_period: bool = False
+    backfill_failed_period: StrictBool = False
 
 
 class GenerationSkip(BaseModel):

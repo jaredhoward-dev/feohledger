@@ -17,7 +17,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -104,7 +104,7 @@ class UpdateSubscriptionRequest(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=120)
     target_url: str | None = Field(None, min_length=1, max_length=2048)
     event_types: list[str] | None = None
-    active: bool | None = None
+    active: StrictBool | None = None
 
     @field_validator("target_url")
     @classmethod
