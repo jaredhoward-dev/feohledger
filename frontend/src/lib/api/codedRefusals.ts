@@ -563,6 +563,22 @@ const datesNamed =
 		return t(key, dates);
 	};
 
+/** The figure a payment already has, by `params.basis` (`services/payment_usd_figure`). */
+const USD_FIGURE_BASIS_KEYS: Record<string, MessageKey> = {
+	source_amount: 'refusal.usdFigureEstablished.sourceAmount',
+	invoice_currency: 'refusal.usdFigureEstablished.invoiceCurrency'
+};
+
+/** A refusal that names a tax year (`params.tax_year`, an integer), ungrouped. */
+const taxYearNamed =
+	(key: MessageKey): Builder =>
+	(params, t) => {
+		const year = params.tax_year;
+		return typeof year === 'number' && Number.isInteger(year) && year > 0
+			? t(key, { year: String(year) })
+			: null;
+	};
+
 const BUILDERS: Record<string, Builder> = {
 	// `api/portal.py::po_flip_refusal` — a supplier's "Create invoice" on a PO
 	// that is cancelled / closed / voided / unissued (`DEAD_PO_STATUSES`).
@@ -1051,6 +1067,21 @@ const BUILDERS: Record<string, Builder> = {
 			? t('refusal.tax1099BatchUnconverted', { vendorCount, paymentCount })
 			: null;
 	},
+	// Recording a completed payment's US-dollar figure for the 1099
+	// (`PUT /payments/{id}/usd-reported-amount`, `services/payment_usd_figure`,
+	// decisions §900). `basis` says which figure the payment already has; one
+	// this build does not know still gets the sentence that names neither.
+	payment_usd_figure_not_completed: fixed('refusal.usdFigureNotCompleted'),
+	payment_usd_figure_established: (p, t) =>
+		t(USD_FIGURE_BASIS_KEYS[str(p, 'basis') ?? ''] ?? 'refusal.usdFigureEstablished'),
+	payment_usd_figure_as_of_future: fixed('refusal.usdFigureAsOfFuture'),
+	payment_usd_figure_as_of_out_of_range: datesNamed(
+		'refusal.usdFigureAsOfOutOfRange',
+		'earliest',
+		'latest'
+	),
+	payment_usd_figure_year_filed: taxYearNamed('refusal.usdFigureYearFiled'),
+	payment_usd_figure_filing_in_progress: taxYearNamed('refusal.usdFigureFilingInProgress'),
 	// `services/exception_lifecycle.py` — the SAME codes `/bulk/resolve`
 	// reports per skipped row, so the two doors agree on the names.
 	segregation_raiser: fixed('refusal.exceptionSegregationRaiser'),
