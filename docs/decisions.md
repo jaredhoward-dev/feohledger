@@ -48477,3 +48477,159 @@ Docs: `backend/docs/privacy.md`, `backend/docs/notifications.md`, `backend/docs/
 Docs: `backend/docs/notifications.md`, `backend/docs/privacy.md`.
 
 **Not verified.** No mail client was opened: which of these forms each one links is assumed, not measured.
+
+## 882. Every mail filters the text someone typed: names, invoice numbers, reasons, an admin's own copy (closes the §881 follow-up (c); extends §703, §809, §874)
+
+**Problem.** The two email filters covered workspace names, the owner-model mails and one reason. Other mails still printed typed text as given: the signup greeting (its form check used a narrower pattern of its own), the invoice notifications to employees and suppliers, the virtual-card, supplier-chat, contract-renewal and flagged-bill mails, and the sign-in-code and password-reset greetings. All of them come from our own address, and an invoice number or a vendor name can be a supplier's text. Widening the guard found one more: a reviewer's message to a supplier about a bank or company change.
+
+**Decision.**
+
+1. **Signup refuses a name by the filter's own reading of a link** (`email_text.name_has_link`), so there is no second pattern to fall behind. The coded refusal is unchanged. The verification and welcome mails filter the name as well, which covers a name stored before this rule.
+2. **One difference from the mail filter, for initials.** A dot between words that are not in plain Latin letters counts at signup only when a real top-level domain follows. `И.И.Иванов` and `डॉ.शर्मा` are ordinary names and are accepted; the mail prints a bracketed dot in them.
+3. **An invoice or contract number is never cut and never dropped** (`reference_for_email`). People match on it, so where the name filter would leave nothing (a number that is only a web address) it is shown defanged. `INV-2026.12.001` and `INV/2026/001` are unchanged. A number that is four groups of 0 to 255 prints as `10[.]0[.]0[.]1`: a mail client cannot tell it from an address (§881), it is still readable, and the app shows it exactly.
+4. **A supplier's name beside its invoice** follows the same rule (`vendor_name_for_email`): a supplier called by its web address is named, defanged.
+5. **Reasons keep every word** (`free_text_for_email`, room for 2,000 characters fully defanged), including support's reason in an ownership decision, which the name filter used to cut at 80 characters.
+6. **The app is unchanged.** `RenderedNotification` carries two copies: `title` / `body_text` as typed for the in-app row and the push line, and `mail_subject` / `mail_text` / `body_html` for the mail. No stored value changes.
+7. **An admin's own subject and body are filtered too**, because the recipients can be anyone. A workflow email step's `to_addresses` and a scheduled report's `recipients` are free-form addresses (only the report's are checked, for shape), and both mails also carry suppliers' text: `{vendor_name}` in a template, vendor names and invoice numbers in the report's rows. `lines_for_email` keeps the line breaks, spacing and length and only defangs. Today nothing runs a workflow email step for real (only the simulation calls it, as a dry run); the filter is there for when something does.
+8. **The guard covers it.** `tests/test_email_names_static.py` now fails on a person's or supplier's name, an invoice or contract number, or a reason printed unfiltered in an f-string, a catalogue keyword, a layout block or `EmailMessage`, also behind `or`, `str()` or a variable. Its exemptions each state a reason.
+
+**Accepted cost.** A vendor called `Booking.com` reads `Booking[.]com` in mail, and in an emailed report's rows, so a report pasted from the mail into a spreadsheet carries the brackets; the export endpoints do not. An admin cannot put a clickable link in a workflow email. Angle brackets are dropped from a rejection reason in mail.
+
+**Rejected.**
+- *Leaving an IP-shaped invoice number as typed.* It is the one shape a supplier could choose freely that a mail client links.
+- *Filtering the stored value or the in-app copy.* The app prints text and makes nothing a link, and an invoice number must match the document.
+- *Refusing `И.И.Иванов` at signup because the mail filter brackets it.* It turns away an ordinary name to save one bracket.
+- *Limiting workflow and report recipients to the workspace.* Sending a report to an outside accountant is what the feature is for.
+
+**Where it is pinned.** `backend/tests/test_email_typed_text.py` (each mail with hostile values, six locales for the invoice and welcome mails, both parts, the in-app copy, one escaping pass), `backend/tests/test_email_names_static.py`, `backend/tests/test_signup.py`.
+
+Docs: `backend/docs/notifications.md`, `backend/docs/workflow-design.md`, `backend/docs/analytics.md`, `docs/self-service-signup.md`.
+
+**Not verified.** No mail client was opened.
+
+## 883. An approval step is held to one schema at every door that stores it (closes the follow-up on a workflow import accepting a chain level nobody can clear; follows §873, §878)
+
+**Problem.** `POST /api/workflows/import` takes `steps_config` as free-form JSON and checked a chain level's amount bounds only. A `required_approvals` of null or text, or an `approver_ids` that is no list, was stored, could be switched on, and the approval of every invoice on it then failed with a server error. An experiment's arms went through the same check. Create and edit refused most of these through `ApprovalLevelConfig`, but that model converted some instead: `true` and `"2"` became counts, and an approver could be any text. An unknown `approver_strategy` was accepted by every door, and the runtime reads one as "manual", which leaves the named approvers unenforced.
+
+**Decision.**
+
+1. **One rule, the schema.** `workflow_builder.approval_problems` asks `ApprovalStepConfig` itself; the separate list of money fields is gone. A field added to the model is checked everywhere.
+2. **The schema is as strict as the runtime.** Counts and escalation hours are whole numbers of at least 1, not `true` or text. Switches are `true` or `false`. The strategy is one of the four the editor offers. An approver is an account id in lower case with hyphens: the approve gate compares text, so another spelling of the same id never matches a signer.
+3. **The refusal says where.** `workflow_approval_invalid`, with `params.step`, `level` (from 1, null for the step itself) and `field`, in all six languages, for the first problem; `errors` lists every one on an import. No approval value is repeated. 422 on import. 409 where the steps are already stored: restoring a version, switching a workflow on, starting an experiment, applying the adaptive threshold. Create, edit and an experiment's save keep FastAPI's own 422 list.
+4. **An import is stored as it came.** Only the verdict is used: nothing is converted, and a key this version does not know is kept. The old single `approver_id`, which the first editor took as typed text, is checked only where it is read ("specific" with no list), so an old export still imports.
+5. **Nothing stored is rewritten.** Definitions, versions and invoices' frozen snapshots stay as they are and keep failing closed (§878). An active workflow with a bad level can still be renamed or switched off.
+
+**Finding and fixing one.** Approvals under it fail with a server error. Export the workflow and import the file: the refusal names the step, level and field. Correct the file, import it, and switch the new workflow on. An invoice already on the old steps keeps its frozen copy, so it has to be entered again.
+
+**Not checked at run time.** The steps the app writes itself (the default, a new workspace's, the templates) are constants that a test holds to the schema. A handover (§868) only swaps one account id for another, and must not be stopped by an unrelated bad value. Switching a workflow on does not re-check the arms of an experiment already running on it.
+
+**Rejected.**
+- *A second validator for imports.* That is what had drifted.
+- *Storing the model's own output on import.* It would drop unknown keys and convert values without saying so.
+- *Repairing stored levels.* A null count read as one would let approvals through that are refused today.
+
+**Where it is pinned.** `backend/tests/test_workflow_approval_schema.py`: 39 bad values over HTTP at import, create and edit; every other door; the failing approval; the round trip; the app's own steps; and a guard that lists every function writing a definition's steps. `frontend/src/lib/api/codedRefusals.test.ts`: the sentence in six languages.
+
+Docs: `backend/docs/workflow-design.md`, `api-surface.md`, `api-reference.md`, `adaptive-workflows.md`.
+
+**Not verified.** The five translations have had no native reader. No stored production definition was read, so whether any workspace holds such a level is not known.
+
+## 884. Whoever writes an invitation holds the accounts it names, by id, before the workspace (closes the §872, §877 follow-up (c); follows §578, §678, §703)
+
+**Problem.** An invitation names its sender and the invited account, and a membership names its inviter. Postgres takes those account rows through the foreign keys at the insert. A removal, an erasure and a deletion take the account first and the workspace second (§872, §877). Six writers had it the other way round. Each was reproduced on real Postgres against a transaction taking a removal's two locks:
+
+- naming a client's owner, and sending the owner's invitation again when none is live: deadlock, on the sender's row and on the invited account's;
+- inviting a partner's member into a client: the same, with no lock of its own, because the foreign keys take the workspace before the accounts;
+- adding a user whose address has an account elsewhere: deadlock on that account always, and on the sender's after a passkey step-up, whose commit released the lock §877 added;
+- accepting an invitation: deadlock on the inviter's row;
+- provisioning a client whose owner has an account: worse. It held the partner's row on one session and waited for the caller's account on another, so Postgres saw no cycle to break and neither side would ever finish.
+
+**Decision.**
+1. **`workspace_locks.hold_people`** locks the sender's and the invited account's rows `FOR KEY SHARE`, in one statement by id. That is the mode the foreign keys take, so nothing is raised later.
+2. **After the last commit, not before it and again after.** Each path makes its unlocked refusals first, then the step-up, then takes the accounts, then the workspace. A passkey's commit has nothing left to release.
+3. **What was decided without the locks is decided again.** The caller is still an active member with the permission or role (`deps.require_still_in_force`: the same 401 or 403 a new request would get), the workspace is still a partner and still the parent, and the address is still not a member here, not the partner's own staff, not already invited. The e-mail budget is a Redis reservation that a commit does not give back; naming an owner spends it if the address gained an account meanwhile.
+4. **An account that appears between the two locks is not locked late.** `hold_invitation_rows` gives both up (a savepoint) and starts again, three times at most. "Add user" does the same when its insert loses the address to somebody else.
+5. **Provisioning's own lock on the caller is `FOR NO KEY UPDATE`,** not `FOR UPDATE`, so the request can hold the same account `FOR KEY SHARE` meanwhile. Every other writer of an account's workspaces takes `FOR UPDATE` and still waits for it.
+6. **Sending an owner's invitation again locks the client's row before the invitation,** the order an acceptance uses. If the owner joined while it waited, it answers `partner_owner_already_joined`.
+
+**What the address may not reveal (§703).** The address is matched inside the locking statement, never looked up first, so a new address and a known one run the same query. "Add user" locks only once a request has passed every refusal, the step-up included, so a probe without the proof waits for nobody. One wait remains: a request about to succeed waits if the invited account is being removed, erased or used to accept an invitation at that instant. The insert's foreign key already waited there, the caller cannot cause it, and each such address spends the budget.
+
+**Behaviour changes.** Adding users no longer runs one at a time from the budget check on, so about twenty adds at the same instant can briefly reach the budget together and one can be answered 429 for a new address. If an address gains and loses accounts through all three attempts, "add user" answers 503 "could not be added just now", which does not say why.
+
+**Rejected.**
+- *Lock before the step-up and again after it.* The first lock protects nothing the second does not, and it would let a request with no proof, which spends no budget, wait on somebody else's account.
+- *Look the address up, then lock by id.* A second statement for known addresses only.
+- *Lock the invited account without waiting (`NOWAIT`, `SKIP LOCKED`).* The refusal, or the wait moved to the foreign key, says the same thing.
+
+**Swept, no change needed.** Ownership claims, disputes, transfers and recovery lock the workspace and write no row with a foreign key to `users` (only `memberships`, `membership_invitations` and `webauthn_credentials` have one). Declining, and a partner's resend and withdrawal, lock only the invitation and change no foreign key. SCIM, SSO and signup insert an account nobody else can see yet. **Not fixed:** three admin actions on a pending invitation (follow-up).
+
+**Where it is pinned.** `backend/tests/test_invitation_lock_order.py`, real Postgres, waits read from `pg_blocking_pids`: each path against a removal of the sender and of the invited account; provisioning against a removal of the caller; the acceptance against a removal of the inviter; "add user" after a committing step-up; a sender or member removed during the step-up sends nothing; an account created between the locks; one identical statement for both kinds of address; a request refused at the step-up waits for nobody.
+
+Docs: `backend/docs/services-map.md`.
+
+**Not verified.** The other side of each race is a transaction taking a removal's locks, not the removal route itself. The passkey step-up is a stand-in that commits, not a real assertion.
+
+## 885. A signature a later chain level needs is refused at the earlier one (completes §858; amends §606, §612; closes the follow-up on signing an early level)
+
+**Problem.** One person signs one level of a chain (`approval_level_reuse`). On a chain whose first level names nobody, anyone who may approve can sign it. If a later level named that same person, they were refused there, and the level waited for someone it does not name. Nothing said so when they signed, and only a recall takes a signature back.
+
+**Decision.**
+
+1. **Refuse before the signature is spent.** `advance_approval_chain` answers 403 `approval_seat_needed_later`, with the later level's name, and records nothing, when a later level could clear now and could not once this person had signed. When the later level can still clear without them, they sign as before.
+2. **One statement of who can still fill a level.** `approval_chain._ways_to_clear` is taken out of `segregation_conflicts`, and both rules read it: every unsigned seat for `all`, `required` seats for `any`, escalation targets as substitutes, nobody whom segregation refuses or who has signed.
+3. **The later levels are judged together, each person counted once.** A second level naming A or B and a third naming B look fine one at a time, but A may not sign the first: B cannot sign both.
+4. **A delegate's signature uses up two people:** their own authority and the delegator's (§858). A stand-in for several people signs for one whom no later level needs, when there is one.
+5. **Named levels too.** The rule is about the signature, not about the first level being open, so a named level refuses in the same way.
+6. **What cannot be read is refused.** A later approver list that is not a list refuses everyone. A count that is not a number refuses whoever holds a seat on that level. A level that could not clear anyway refuses no one, because the signature is not what stops it.
+7. **Escalation and the conflict report follow.** An escalation no longer brings in someone a later level needs: on an `all` level it would have replaced the missing approver with a person the approval then refuses. `segregation_conflicts` no longer counts such a person, so a level that only they could rescue is reported.
+
+**When the only person who could sign this level is needed later,** no order of signatures completes the chain, before this change or after it. It used to stop at the later level with nothing said. Now the refusal says so at the first, and names the way out: reject the invoice (a needed approver still can), change the levels, enter it again. If the level names nobody, one more approver in the workspace is enough. The refusal never strands a chain that could be completed: a test tries every order of signatures on several hundred small chains and finds a signature refused exactly when nothing after it could complete the chain.
+
+Nobody can approve who could not before. The verdict on the invoice page, the "awaiting my decision" queue, the review notification, the email link, bulk approval and the exception agents all run the same gates. `/complete` records no signature on a chain.
+
+**Left as is.**
+- Who has left the workspace since the invoice's steps were frozen is not looked up, as in the conflict report. A reserve who has left still counts as one.
+- An `all` level with an escalation counts as able to clear if one target can stand in, as in the conflict report, although the escalation asks for all of them.
+- A person needed later may still be assigned the invoice: their turn comes.
+- A signature given before this change stays. A chain already stranded this way needs a recall or a reject.
+
+**Rejected.**
+- *Warn and let them sign.* The signature cannot be taken back by the person who gave it, and the email link has nowhere to ask.
+- *Let the same person sign both levels.* It would turn a two-person control into one.
+- *Judge each later level alone.* Point 3.
+- *Refuse anyone named later.* It would block people whose level has others to sign it.
+
+**Where it is pinned.** `backend/tests/test_approval_seat_needed_later.py` (the rule, every order of signatures, odd values, delegates, escalation, the verdict and the queue against the approval), `test_approval_doors_segregation_matrix.py` (single, bulk and email link), `codedRefusals.test.ts`, `coded_refusal_messages_test.dart`.
+
+Docs: `backend/docs/workflow-design.md`, `backend/docs/api-reference.md`, `docs/authentication.md`, `mobile/docs/i18n.md`.
+
+**Not verified.** The translations have had no native reader.
+
+## 886. A generated invoice's anomaly check asks the model before the template is locked (closes the §654 follow-up (c))
+
+**Problem.** Since §654 `generate_one` runs `refresh_warnings`. With the opt-in `llm_anomaly_enabled` rule on, that called an outside model (up to 30 seconds) inside the transaction holding the template's row lock, on the sweep, on `generate-now` and on a `resume` that back-fills a failed period.
+
+**Decision.**
+
+1. **Ask first, lock second.** Everything the model is shown about a generated invoice comes from the template and the vendor's approved history, so it is known before the invoice exists. `ask_anomaly_ahead` reads those facts unlocked, rolls its transaction back, then calls the model. No lock, snapshot or tenant connection is held while it answers.
+2. **The answer counts only for the facts it was given about.** Under the lock `refresh_warnings` reads them again and compares all of them: vendor, invoice number, date, amount, currency, description, PO number, vendor name, and each approved invoice in the history. Any difference raises `AnomalyAnswerOutdated`; the caller rolls back and asks again.
+3. **The invoice takes the number the model was shown.** Generated numbers end in a random suffix. A number for another period (the cadence changed, same date) is not reused, so that answer is discarded too.
+4. **Three attempts, then nothing is generated.** The sweep records a failed generation and the period stays due. A person gets the existing coded 503 `recurring_generation_failed`. A change in the approved history counts as well as a template edit.
+5. **A model error or timeout is unchanged:** no finding, and the invoice is generated.
+6. **`generate_one` refuses to run with the rule on and no answer,** so a new caller cannot bring the call back under the lock.
+
+The finding and its `fraud_flag` row commit with the invoice. There is no moment when a generated invoice could be approved, pushed or paid with its answer still to come, and a process that dies while waiting has written nothing.
+
+**Not compared.** Which Claude answered (platform or the org's own key, and the model) and whether the rule is on: both are read once per attempt from the settings the run started with, and neither is a fact about the invoice.
+
+**Accepted cost.** Two replicas, or a sweep and a `generate-now`, may each pay for a model call for one period. The row lock and `uq_invoice_recurring_period` still allow one invoice.
+
+**Rejected.**
+- *Ask after the commit and write the finding in its own transaction.* The invoice would exist unanswered, so it would need a temporary `fraud_flag` hold. That row has the same type as a real finding: someone could clear it as one, or clear a real one and release the invoice early. It would also add a queue row and audit rows to every generated invoice, and need a sweep to recover holds left by a dead process.
+- *Compare only the template.* The model judges against the approved history, so an answer about another history is about another question.
+
+**Where it is pinned.** `backend/tests/test_recurring_anomaly_check.py`, on real Postgres: the template row taken `NOWAIT` from inside the model call, and no other open transaction in the tenant database, on all three doors (all three failed with `LockNotAvailable` before the change); template, history and cadence changes; giving up and the next sweep; the coded refusal; model failures; two sweeps racing a `generate-now`; catch-up; the rule off.
+
+Docs: `backend/docs/recurring-invoices.md`, `backend/docs/invoice-warnings.md`, `backend/docs/background-sweeps.md`.
+
+**Still open.** Every other `refresh_warnings` caller still asks the model inside its own transaction; see the follow-up. On the two routes, the request's control-plane session (sign-in and tenant lookup) stays open while the model answers, as on every slow route; it holds no row lock.
