@@ -43,6 +43,9 @@ PR_WORKFLOWS_OUTSIDE_THE_GATE = {
     # zizmor's findings are enforced by the "Code scanning gate" ruleset
     # (tool: zizmor), not by this job's exit code.
     "supply-chain-scan.yml": "enforced by the code-scanning ruleset",
+    # Advisory: it reports that ci.yml, and so the gate, never ran on a
+    # conflicting PR. ci.yml cannot call it, because ci.yml is what is absent.
+    "pr-mergeable.yml": "reports a missing ci.yml run",
 }
 
 # Reusable workflows ci.yml must call, so the gate sees their result.

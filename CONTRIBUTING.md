@@ -102,6 +102,16 @@ forever for a check that never reports (decisions §301). The one other required
 check is `lint title` (`pr-title-lint.yml`, on `pull_request_target`), which
 always runs.
 
+**Green checks with no `CI gate` are not CI.** GitHub does not start `ci.yml` on
+a PR that conflicts with `main`, while `lint title` and the labeler still pass.
+The `CI ran on this PR` check (`pr-mergeable.yml`) says so: it fails when the PR
+conflicts, does not target `main`, or has no `ci.yml` run for its head commit
+(a PR whose base was changed to `main` needs a new push, or a close and
+reopen). Every push to `main` re-checks the open PRs, since that is what usually
+causes the conflict; one GitHub gives no answer for is marked neutral. The check
+is advisory: the missing `CI gate` already blocks the merge. Its tests, with a
+fake `gh`, are `backend/tests/test_pr_mergeable_workflow.py`.
+
 ## Opening a PR
 
 - Title: same conventional-commit format as commits.
