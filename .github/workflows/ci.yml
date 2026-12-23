@@ -2180,9 +2180,11 @@ jobs:
       actions: read
     uses: $/.github/workflows/security.yml
 
-  # Single required status check for branch protection. `main` requires
-  # only this context; it fans in on every job above via `needs` +
-  # always(), failing the merge if any of them did not pass. A skipped
+  # The required status check for everything in this file. `main` requires
+  # this context and `lint title` (pr-title-lint.yml, which runs on
+  # `pull_request_target` and so cannot be called from here); this one fans
+  # in on every job above via `needs` + always(), failing the merge if any
+  # of them did not pass. A skipped
   # job counts as passing (GitHub's required-check semantics), so a
   # docs-only PR — where the heavy jobs skip via the `changes` filter —
   # still goes green here. This workflow always triggers on PRs (no
