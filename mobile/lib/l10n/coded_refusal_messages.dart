@@ -396,7 +396,9 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
     // only one; `params.level` names it (backend decisions §885).
     case 'approval_seat_needed_later':
       final level = _str(params, 'level');
-      return level == null ? null : l.codedRefusalApprovalSeatNeededLater(level);
+      return level == null
+          ? null
+          : l.codedRefusalApprovalSeatNeededLater(level);
     case 'approval_not_named_approver':
       return l.codedRefusalApprovalNotNamedApprover;
     case 'approval_max_amount_misconfigured':
