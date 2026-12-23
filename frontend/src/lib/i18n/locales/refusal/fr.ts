@@ -630,4 +630,10 @@ export const messages = {
 	'refusal.punchoutProviderUnavailable': "Le prestataire punch-out défini pour cet espace de travail n’est pas disponible.",
 	'refusal.punchoutSecretHostUnbound': "Le secret partagé du fournisseur a été enregistré sans son hôte. Un administrateur doit le saisir de nouveau, avec l’hôte.",
 	'refusal.punchoutSecretHostMismatch': "L’URL fournisseur de ce catalogue n’est pas sur l’hôte pour lequel le secret partagé a été saisi ; le secret n’a donc pas été envoyé. Corrigez l’URL, ou demandez à un administrateur de saisir le secret pour le nouvel hôte.",
+	// Why a returned punch-out cart was not accepted (`api/refusals.PUNCHOUT_CART_MESSAGES`).
+	'refusal.punchoutCartCurrency': "Le panier du fournisseur n’a pas été accepté, car il n’indique pas de devise valide pour chaque article. Demandez au fournisseur de corriger ce point, puis renvoyez le panier.",
+	'refusal.punchoutCartMixed': "Le panier du fournisseur n’a pas été accepté, car ses articles sont dans plusieurs devises. Retournez chez le fournisseur et envoyez un panier dans une seule devise. Démarrez un autre punch-out pour les autres articles.",
+	'refusal.punchoutCartLine': "Le panier du fournisseur n’a pas été accepté, car le prix ou la quantité d’un article est inutilisable, par exemple une valeur négative, trop grande, qui n’est pas un simple nombre ou qui a trop de décimales. Vérifiez le panier chez le fournisseur et renvoyez-le, ou demandez au fournisseur de le corriger.",
+	'refusal.punchoutCartUnreadable': "Le fournisseur a envoyé un panier illisible. Renvoyez le panier. Si cela se reproduit, demandez au fournisseur de vérifier le format des paniers qu’il envoie.",
+	'refusal.punchoutCartNotReturned': "Ce punch-out n’a aucun panier retourné à convertir. Actualisez-le ou démarrez un nouveau punch-out.",
 } satisfies RefusalMessages;

@@ -7,6 +7,7 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Money from '#lib/components/ui/Money.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
+	import { refusalText } from '#lib/api/actionVerdicts.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import {
 		startPunchout,
@@ -78,7 +79,8 @@
 		refreshing = true;
 		try {
 			session = await getPunchoutSession(session.id);
-			if (session.status !== 'returned' && session.status !== 'converted') {
+			// A refused cart is stated in the panel; "no cart yet" would be untrue.
+			if (!session.cart_refusal && !returned && !converted) {
 				toast(m('catalogs.punchout.toast.noCartYet'), 'info');
 			}
 		} catch (err) {
@@ -130,6 +132,12 @@
 					{statusLabel(session.status)}
 				</Badge>
 			</div>
+
+			{#if session.cart_refusal}
+				<p class="cart-refusal" role="alert" data-testid="punchout-cart-refusal">
+					{refusalText(session.cart_refusal, m)}
+				</p>
+			{/if}
 
 			{#if startUrl && !converted}
 				<p class="muted">
@@ -203,6 +211,11 @@
 		color: var(--text-muted);
 		font-size: 0.86rem;
 		margin: 0;
+	}
+	.cart-refusal {
+		margin: 0;
+		font-size: 0.86rem;
+		color: var(--danger);
 	}
 	.status-row {
 		display: flex;

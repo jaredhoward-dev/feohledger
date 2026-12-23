@@ -114,6 +114,12 @@ def _first_text_within(scope: etree._Element | None, name: str) -> str | None:
     return None
 
 
+def _figure(text: str | None) -> Decimal:
+    """The number ``text`` states, or ``NaN`` when it states none."""
+    parsed = to_decimal(text)
+    return Decimal("NaN") if parsed is None else parsed
+
+
 def _parse_item_in(item_in: etree._Element) -> PunchoutCartItem | None:
     """Parse one ``<ItemIn quantity="N">`` element into a cart item.
 
@@ -132,7 +138,11 @@ def _parse_item_in(item_in: etree._Element) -> PunchoutCartItem | None:
     ``catalog_service.apply_returned_cart`` (``invalid_cart_currency``), never
     booked in a guessed currency.
     """
-    qty = to_decimal(item_in.get("quantity")) or Decimal("1")
+    # A figure the supplier sent that is no number is NaN, for
+    # `catalog_service.check_cart_line` to refuse: read as a default it would
+    # book "1,200.00" as free and "ten" as one.
+    raw_qty = item_in.get("quantity")
+    qty = Decimal("1") if raw_qty is None else _figure(raw_qty)
 
     unit_price = Decimal("0")
     # A `Money` with no `currency` attribute names none, and neither does a
@@ -148,9 +158,7 @@ def _parse_item_in(item_in: etree._Element) -> PunchoutCartItem | None:
         monies = find_all_local(detail, "Money")
         money = monies[0] if monies else None
     if money is not None:
-        parsed = to_decimal(money.text)
-        if parsed is not None:
-            unit_price = parsed
+        unit_price = _figure(money.text)
         currency = money.get("currency") or None
 
     description = _first_text_within(detail, "Description")

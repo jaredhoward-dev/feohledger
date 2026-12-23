@@ -630,4 +630,10 @@ export const messages = {
 	'refusal.punchoutProviderUnavailable': "El proveedor de punch-out definido para este espacio de trabajo no está disponible.",
 	'refusal.punchoutSecretHostUnbound': "El secreto compartido del proveedor se guardó sin su host. Un administrador debe introducirlo de nuevo, con el host.",
 	'refusal.punchoutSecretHostMismatch': "La URL de proveedor de este catálogo no está en el host para el que se introdujo el secreto compartido, así que no se envió. Corrija la URL o pida a un administrador que introduzca el secreto para el nuevo host.",
+	// Why a returned punch-out cart was not accepted (`api/refusals.PUNCHOUT_CART_MESSAGES`).
+	'refusal.punchoutCartCurrency': "El carrito del proveedor no se aceptó porque no indica una moneda válida para cada artículo. Pida al proveedor que lo corrija y vuelva a enviar el carrito.",
+	'refusal.punchoutCartMixed': "El carrito del proveedor no se aceptó porque sus artículos están en más de una moneda. Vuelva al sitio del proveedor y envíe un carrito en una sola moneda. Inicie otro punch-out para los demás artículos.",
+	'refusal.punchoutCartLine': "El carrito del proveedor no se aceptó porque el precio o la cantidad de un artículo no se puede usar; por ejemplo, porque es un valor negativo, demasiado grande, no es un número simple o tiene demasiados decimales. Revise el carrito en el sitio del proveedor y vuelva a enviarlo, o pida al proveedor que lo corrija.",
+	'refusal.punchoutCartUnreadable': "El proveedor envió un carrito que no se pudo leer. Vuelva a enviar el carrito. Si ocurre de nuevo, pida al proveedor que revise el formato de los carritos que envía.",
+	'refusal.punchoutCartNotReturned': "Este punch-out no tiene ningún carrito devuelto que convertir. Actualícelo o inicie un nuevo punch-out.",
 } satisfies RefusalMessages;

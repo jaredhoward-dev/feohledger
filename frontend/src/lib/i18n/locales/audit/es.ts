@@ -334,6 +334,7 @@ export const messages = {
 	'audit.action.privacy.erasure.override': "Supresión aplazada forzada por un administrador",
 	'audit.action.privacy.subprocessor_notice_sent': "Aviso de subencargados enviado",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Aviso de subencargados entregado manualmente",
+	'audit.action.punchout.cart_refused': "Carrito punch-out rechazado",
 	'audit.action.punchout.cart_returned': "Carrito punch-out devuelto",
 	'audit.action.punchout.session_converted': "Sesión punch-out convertida",
 	'audit.action.punchout.session_started': "Sesión punch-out iniciada",

@@ -277,12 +277,12 @@ book the requisition, its approval cap and its budget draw in an invented one.
 | Endpoint | Auth | Notes |
 |----------|------|-------|
 | `POST /catalogs/{id}/punchout/start` | admin / ap_manager / **ap_clerk** | Buyers shop, so a clerk may start. 422 coded refusal (`detail = {code, message, params}`, `api/refusals.punchout_start_refusal_detail`): `catalog_not_punchout` / `no_punchout_url` / `punchout_not_configured` / `punchout_provider_not_configured` / `punchout_secret_host_unbound` / `punchout_secret_host_mismatch` (decisions §895) — fails closed. The web app states each in the reader's language (`frontend/src/lib/api/codedRefusals.ts`). |
-| `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart. |
+| `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart, or `cart_refusal`: why the last cart was not accepted (below). |
 | `POST /catalogs/punchout/sessions/{id}/convert` | admin / ap_manager / ap_clerk | Returned cart → requisition. **Idempotent + row-locked** (`SELECT … FOR UPDATE` on the session; a session already carrying `converted_requisition_id` returns its existing requisition with `created=false`). Reuses `requisition_service` primitives (`line_total` / `recompute_total` / `next_requisition_number`) — never duplicated. |
 | `POST /catalogs/punchout/return/{slug}` | **PUBLIC-by-design** | The supplier cart return. No JWT. A refused cart (`invalid_cart_currency` / `invalid_cart_line` / `mixed_cart_currency`) is a silent 204 and a log line: the buyer is not told why, and convert's own 422s are plain English (`docs/followups.md` § Punch-out). |
 
 Every state-changing op writes a `dispatch_audit` row
-(`punchout.session_started` / `punchout.cart_returned` /
+(`punchout.session_started` / `punchout.cart_returned` / `punchout.cart_refused` /
 `punchout.session_converted`).
 
 ### The public cart-return endpoint (security)
@@ -307,6 +307,35 @@ It mirrors the PEPPOL inbound webhook posture exactly:
   already-returned session is dropped,
 - **every rejection path returns 204 silently** (a 4xx would enumerate tenants /
   cookies / probe the secret); no supplier secret or cart value is ever logged.
+
+### A refused cart is stated to the buyer, in the app
+
+The supplier page opens in its own tab, and the browser posts the cart from
+there. A 204 does not navigate, so that tab stays on the supplier's page whether
+the cart was accepted or not, and the punch-out panel is still open in the app's
+tab. The refusal is therefore stated **on the session**, not in the response: no
+redirect, and nothing about it reaches the supplier.
+
+- A **signed** return for a known **pending** session that is refused writes a
+  `punchout.cart_refused` audit row (`details = {provider, reason}`, our own code
+  and adapter name, nothing from the payload). The session stays `pending`, so a
+  corrected cart is still accepted.
+- `GET /catalogs/punchout/sessions/{id}` returns `cart_refusal`, a coded refusal
+  (`{code, message, params}`, `api/refusals.punchout_cart_refusal_detail`) read
+  from the newest such row (`catalog_service.last_cart_refusal`). It is `null`
+  when no cart was refused and once one is accepted. In `lambda` audit mode the
+  row lands moments after the 204, so a refresh can be one read behind.
+- `PunchoutModal` shows it on Refresh in the reader's language
+  (`frontend/src/lib/api/codedRefusals.ts`): `invalid_cart_currency`,
+  `mixed_cart_currency`, `invalid_cart_line`, `unreadable_cart` (a body that does
+  not parse or names no BuyerCookie, matched by the return URL's cookie) and
+  `punchout_provider_not_configured` (the provider was changed while the buyer
+  shopped). Convert answers 422 with the same shape: `punchout_cart_not_returned`,
+  or `invalid_cart_currency` for a session with no currency.
+- **Not recorded:** an oversized body, a bad signature, an unknown tenant or
+  cookie, a cookie mismatch, and a return onto a session that is not pending.
+  None is a verified delivery for a session waiting on a cart, so the panel still
+  says no cart has returned.
 
 ### The cart's own currency is a rejection path
 
@@ -352,7 +381,10 @@ refused (`PunchoutError("invalid_cart_line")` → silent 204, session stays
 - **negative** — a negative line nets the requisition total down below what
   is being bought, the figure the approver and `/budgets/check` read; the
   requisition schema's own rule is that a credit is a credit memo;
-- **not finite** — `NaN` / `Infinity` were stored as the cart total;
+- **not finite** — `NaN` / `Infinity` were stored as the cart total. A cXML price
+  or quantity that is not a plain number (`1,200.00`, `ten`, blank) is parsed as
+  `NaN` so it is refused here; it used to be booked as a free item or a quantity
+  of one. A missing `quantity` attribute still reads as 1, and `0` stays 0;
 - **beyond the column** — quantity ≥ 10⁸ (`Numeric(12, 4)`), unit price, line
   total or cart total ≥ 10¹³ (the old `Numeric(15, 2)` bound, which the cart validation still applies; the columns are `Money()` / `Numeric(18, 3)` since `database.md` § 0183). An oversized price raised a
   numeric overflow out of the public handler as a 500; an oversized quantity

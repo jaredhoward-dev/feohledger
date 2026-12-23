@@ -629,6 +629,44 @@ def punchout_start_refusal_detail(code: str) -> dict:
     )
 
 
+#: Why the cart a supplier sent back was not accepted, or a session's cart can't
+#: be converted. The supplier's POST always gets the silent 204, so the buyer
+#: reads this on the session (`GET /api/catalogs/punchout/sessions/{id}`,
+#: `cart_refusal`). Never names a value from the supplier's payload.
+PUNCHOUT_CART_NOT_RETURNED = "punchout_cart_not_returned"
+PUNCHOUT_CART_MESSAGES: dict[str, str] = {
+    "invalid_cart_currency": (
+        "The supplier's cart was not accepted because it does not give a valid currency for "
+        "every item. Ask the supplier to correct this, then send the cart again."
+    ),
+    "mixed_cart_currency": (
+        "The supplier's cart was not accepted because its items are in more than one currency. "
+        "Go back to the supplier and send a cart in one currency. Start another punch-out for "
+        "the other items."
+    ),
+    "invalid_cart_line": (
+        "The supplier's cart was not accepted because an item's price or quantity can't be used. "
+        "For example, it is negative, too large, not a plain number, or has too many decimal "
+        "places. Check the cart at the supplier and send it again, or ask the supplier to "
+        "correct it."
+    ),
+    "unreadable_cart": (
+        "The supplier sent a cart that could not be read. Send the cart again. If it happens "
+        "again, ask the supplier to check the format of the carts they send."
+    ),
+    PUNCHOUT_CART_NOT_RETURNED: (
+        "This punch-out has no returned cart to convert. Refresh it, or start a new punch-out."
+    ),
+}
+
+
+def punchout_cart_refusal_detail(code: str) -> dict:
+    # `punchout_provider_not_configured` can stop a return too (the provider was
+    # changed while the buyer shopped); it keeps the start refusal's sentence.
+    message = PUNCHOUT_CART_MESSAGES.get(code) or PUNCHOUT_START_MESSAGES.get(code)
+    return coded_refusal(code, message or "The supplier's cart was not accepted.")
+
+
 #: The workspace holds something a self-service closure must not destroy. A
 #: 409 whose `params.blockers` lists the stable codes
 #: (`services/workspace_closure.BLOCKERS`), so the page can say what each one

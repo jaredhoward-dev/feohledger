@@ -630,4 +630,10 @@ export const messages = {
 	'refusal.punchoutProviderUnavailable': "このワークスペースに設定されたパンチアウトプロバイダーは利用できません。",
 	'refusal.punchoutSecretHostUnbound': "サプライヤーの共有シークレットがホストなしで保存されています。管理者がホストを指定して再入力する必要があります。",
 	'refusal.punchoutSecretHostMismatch': "このカタログのサプライヤー URL は、共有シークレットの入力先ホスト上にないため、シークレットは送信されませんでした。URL を修正するか、管理者に新しいホスト用のシークレットを入力してもらってください。",
+	// Why a returned punch-out cart was not accepted (`api/refusals.PUNCHOUT_CART_MESSAGES`).
+	'refusal.punchoutCartCurrency': "サプライヤーのカートは、すべての品目に有効な通貨が指定されていないため、受け付けられませんでした。サプライヤーに修正を依頼してから、カートをもう一度送信してください。",
+	'refusal.punchoutCartMixed': "サプライヤーのカートは、品目に複数の通貨が含まれているため、受け付けられませんでした。サプライヤーのサイトに戻り、1 つの通貨だけのカートを送信してください。残りの品目については、別のパンチアウトを開始してください。",
+	'refusal.punchoutCartLine': "サプライヤーのカートは、品目の価格または数量が使用できないため、受け付けられませんでした。たとえば、負の値、大きすぎる値、単純な数値ではない値、小数点以下の桁数が多すぎる値は使用できません。サプライヤーのサイトでカートを確認してもう一度送信するか、サプライヤーに修正を依頼してください。",
+	'refusal.punchoutCartUnreadable': "サプライヤーから送信されたカートを読み取れませんでした。カートをもう一度送信してください。再び発生する場合は、送信するカートの形式を確認するようサプライヤーに依頼してください。",
+	'refusal.punchoutCartNotReturned': "このパンチアウトには、変換できる返却済みのカートがありません。更新するか、新しいパンチアウトを開始してください。",
 } satisfies RefusalMessages;

@@ -5,6 +5,9 @@ import type {
 	PunchoutStartResponse
 } from '#lib/types/catalog.ts';
 
+import type { Locator, Page } from '@playwright/test';
+import { enRefusal } from '#lib/i18n/locales/refusal/en.ts';
+
 import { expect, test } from '../fixtures/helpers';
 
 /**
@@ -48,6 +51,7 @@ const pending: PunchoutSession = {
 	cart_items: [],
 	cart_total: null,
 	currency: null,
+	cart_refusal: null,
 	returned_at: null,
 	converted_requisition_id: null,
 	created_at: '2026-01-01T00:00:00Z',
@@ -72,9 +76,8 @@ const returned: PunchoutSession = {
 	returned_at: '2026-01-01T00:05:00Z'
 };
 
-test('a pending punch-out session shows no currency; a returned cart shows its own', async ({
-	page
-}) => {
+/** Start a mocked punch-out from `/catalogs`; `current` answers each session read. */
+async function startPunchout(page: Page, current: () => PunchoutSession): Promise<Locator> {
 	await page.route('**/api/catalogs?**', (route) =>
 		route.fulfill({
 			status: 200,
@@ -101,12 +104,11 @@ test('a pending punch-out session shows no currency; a returned cart shows its o
 			} satisfies PunchoutStartResponse)
 		})
 	);
-	let current: PunchoutSession = pending;
 	await page.route(`**/api/catalogs/punchout/sessions/${SESSION_ID}`, (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
-			body: JSON.stringify(current)
+			body: JSON.stringify(current())
 		})
 	);
 
@@ -114,6 +116,14 @@ test('a pending punch-out session shows no currency; a returned cart shows its o
 	await page.getByRole('button', { name: 'Punch out' }).click();
 	const modal = page.getByRole('dialog', { name: /punch-out/i });
 	await modal.getByRole('button', { name: 'Start punch-out' }).click();
+	return modal;
+}
+
+test('a pending punch-out session shows no currency; a returned cart shows its own', async ({
+	page
+}) => {
+	let current: PunchoutSession = pending;
+	const modal = await startPunchout(page, () => current);
 
 	// Pending: the status shows, and no total or currency is stated.
 	await expect(
@@ -131,4 +141,26 @@ test('a pending punch-out session shows no currency; a returned cart shows its o
 	await expect(modal).toContainText('€');
 	await expect(modal).toContainText('10.00');
 	await expect(modal).not.toContainText('$');
+});
+
+test('a refused cart says why, until the supplier sends one that is accepted', async ({ page }) => {
+	let current: PunchoutSession = pending;
+	const modal = await startPunchout(page, () => current);
+	const refresh = modal.getByRole('button', { name: 'Refresh — has the cart returned?' });
+	await expect(refresh).toBeVisible();
+	await expect(modal.getByTestId('punchout-cart-refusal')).toHaveCount(0);
+
+	// The supplier's site is told nothing, so the panel is where the buyer learns it.
+	current = {
+		...pending,
+		cart_refusal: { code: 'mixed_cart_currency', message: 'The server sentence.', params: {} }
+	};
+	await refresh.click();
+	await expect(modal.getByRole('alert')).toHaveText(enRefusal['refusal.punchoutCartMixed']);
+	await expect(page.getByText('No cart returned yet')).toHaveCount(0);
+
+	current = returned;
+	await refresh.click();
+	await expect(modal.getByText('Cart total')).toBeVisible();
+	await expect(modal.getByTestId('punchout-cart-refusal')).toHaveCount(0);
 });

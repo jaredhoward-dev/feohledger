@@ -9,6 +9,7 @@
 // `unit_price` a `Decimal`, and `json.loads` turns a fractional JSON number
 // into a float before any validator can intervene.
 
+import type { ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import type { BadgeTone } from '#lib/components/ui/badgeTone.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
 import type { MoneyAmount, MoneyString } from '#lib/utils/money.ts';
@@ -231,6 +232,10 @@ export interface PunchoutSession {
 	/** `null` until the supplier returns a cart: a pending session states no
 	 *  currency (decisions §650; migration 0161). */
 	currency: string | null;
+	/** Why the last cart the supplier sent was not accepted, while the session
+	 *  still waits for one. The supplier's site is told nothing, so this is the
+	 *  only place the buyer can learn it. */
+	cart_refusal: ActionRefusal;
 	returned_at: string | null;
 	converted_requisition_id: string | null;
 	created_at: string;

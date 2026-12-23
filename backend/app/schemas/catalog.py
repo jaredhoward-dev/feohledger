@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, StrictBool, field_validator, model_valida
 
 from app.api.pagination import PageMeta
 from app.models.procurement import CatalogType
+from app.schemas.action_verdict import CodedRefusal
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_places
 from app.schemas.organization import looks_like_http_url
@@ -272,6 +273,9 @@ class PunchoutSessionResponse(BaseModel):
     # ``null`` until the supplier returns a cart: a pending session has stated
     # no currency (decisions §650; migration 0161).
     currency: str | None
+    # Why the last cart the supplier sent was not accepted, while the session
+    # still waits for one. ``null`` when none was refused, or once one returns.
+    cart_refusal: CodedRefusal | None = None
     returned_at: str | None
     converted_requisition_id: str | None
     created_at: str
