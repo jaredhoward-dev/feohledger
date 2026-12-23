@@ -1173,24 +1173,32 @@ async def vendor_status_counts(
     )
 
 
-async def _vendor_name(db: AsyncSession, vendor_id: uuid.UUID) -> str | None:
-    return (
-        await db.execute(select(Vendor.name).where(Vendor.id == vendor_id))
-    ).scalar_one_or_none()
-
-
 async def _vendor_names(db: AsyncSession, vendor_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
-    """Batched sibling of ``_vendor_name`` for the list paths.
+    """Vendor names by id, asked once for the whole page rather than per row.
 
-    Same lookup, asked once for the whole page instead of once per row — an
-    empty id list issues no query at all. Callers still `.get()` the mapping,
-    so a request whose vendor row has since been deleted keeps the `None` the
-    per-row version returned rather than raising.
+    An empty id list issues no query at all. Callers `.get()` the mapping, so a
+    vendor since deleted reads as `None` rather than raising.
     """
     if not vendor_ids:
         return {}
     rows = (await db.execute(select(Vendor.id, Vendor.name).where(Vendor.id.in_(vendor_ids)))).all()
     return {vendor_id: name for vendor_id, name in rows}
+
+
+async def _change_request_vendor_names(
+    db: AsyncSession, requests: list[VendorChangeRequest]
+) -> dict[uuid.UUID, str]:
+    """Names of every vendor ``requests`` act on or were raised for, in one query."""
+    ids = {r.vendor_id for r in requests}
+    ids |= {r.raised_for_vendor_id for r in requests if r.raised_for_vendor_id is not None}
+    return await _vendor_names(db, list(ids))
+
+
+def _raised_for_detail(req: VendorChangeRequest) -> dict[str, str | None]:
+    """The audit entry naming the vendor a decided request was raised for: not
+    ``entity_id`` once a merge has moved it (decisions §889). None = unknown."""
+    raised_for = req.raised_for_vendor_id
+    return {"raised_for_vendor_id": str(raised_for) if raised_for else None}
 
 
 async def _change_request_list_filters(
@@ -1291,13 +1299,13 @@ async def list_change_requests(
     rows = (await db.execute(query)).scalars().all()
 
     # One batched name lookup for the page, not one per staged request.
-    names = await _vendor_names(db, [r.vendor_id for r in rows])
+    names = await _change_request_vendor_names(db, rows)
     may_approve = holds_any_permission(user, {PERM_VENDOR_BANK_CHANGE_APPROVE})
     items = [
         {
-            **VendorChangeRequestResponse.from_db(
-                r, vendor_name=names.get(r.vendor_id), reveal=False
-            ).model_dump(mode="json"),
+            **VendorChangeRequestResponse.from_db(r, names=names, reveal=False).model_dump(
+                mode="json"
+            ),
             # What `POST /change-requests/{id}/approve` would answer the CALLER:
             # its permission, then `change_request_approve_refusal` — the gate
             # the endpoint raises from (issue #575).
@@ -1787,7 +1795,8 @@ async def request_bank_change(
     await db.refresh(req)
     # Masked: the proposer just typed the numbers and gets back only last-4s.
     # The full value is the approver's, on the review path (decisions §701).
-    return VendorChangeRequestResponse.from_db(req, vendor_name=vendor.name, reveal=False)
+    names = await _change_request_vendor_names(db, [req])
+    return VendorChangeRequestResponse.from_db(req, names=names, reveal=False)
 
 
 @router.delete("/{vendor_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -3362,8 +3371,8 @@ async def list_vendor_change_requests(
         .scalars()
         .all()
     )
-    vname = await _vendor_name(db, vendor_id)
-    return [VendorChangeRequestResponse.from_db(r, vendor_name=vname, reveal=True) for r in rows]
+    names = await _change_request_vendor_names(db, rows)
+    return [VendorChangeRequestResponse.from_db(r, names=names, reveal=True) for r in rows]
 
 
 async def _get_scoped_change_request_for_update(
@@ -3420,6 +3429,18 @@ async def approve_change_request(
     refusal = change_request_approve_refusal(req, user.id)
     if refusal is not None:
         raise refusal.http()
+    # The reviewer looked at the request on another vendor: a merge moved it
+    # after their page loaded, so approving would change a vendor they were
+    # never shown (decisions §889). The request row is locked, so no merge can
+    # move it between this check and the apply.
+    if body and body.vendor_id is not None and body.vendor_id != req.vendor_id:
+        raise ActionRefusal(
+            CHANGE_REQUEST_VENDOR_MERGED,
+            "This request has moved to another vendor, because the vendor it was on was "
+            "merged. Check which vendor it would change now, then decide again.",
+            status.HTTP_409_CONFLICT,
+            coded=True,
+        ).http()
 
     # Locked, as `update_vendor` locks it: an email approval compares the
     # vendor's current address with the one the request was staged against,
@@ -3442,6 +3463,8 @@ async def approve_change_request(
 # (decisions §639). Raised at apply, not by `change_request_approve_refusal`,
 # because it reads the vendor row the refusal function does not load.
 CHANGE_REQUEST_EMAIL_CHANGED = "vendor_change_email_changed"
+# The request sits on another vendor than the one the reviewer was shown.
+CHANGE_REQUEST_VENDOR_MERGED = "vendor_change_vendor_merged"
 
 
 async def _apply_approved_change(db, org, user, req, vendor, body):
@@ -3534,6 +3557,7 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
             "request_id": str(req.id),
             "change_type": req.change_type,
             "last4": last4,
+            **_raised_for_detail(req),
             **email_domains,
         },
     )
@@ -3573,7 +3597,8 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
     await notify_vendor_of_change_request_outcome(db, org=org, req=req)
     await db.commit()
     await db.refresh(req)
-    return VendorChangeRequestResponse.from_db(req, vendor_name=vendor.name, reveal=True)
+    names = await _change_request_vendor_names(db, [req])
+    return VendorChangeRequestResponse.from_db(req, names=names, reveal=True)
 
 
 @router.post("/change-requests/{request_id}/reject", response_model=VendorChangeRequestResponse)
@@ -3630,7 +3655,12 @@ async def reject_change_request(
         action=f"vendor.{req.change_type}_change_rejected",
         entity_type="vendor",
         entity_id=req.vendor_id,
-        details={"request_id": str(req.id), "change_type": req.change_type, **email_domains},
+        details={
+            "request_id": str(req.id),
+            "change_type": req.change_type,
+            **_raised_for_detail(req),
+            **email_domains,
+        },
     )
     # Without this a rejected request was invisible to the supplier who made it:
     # the pending banner just disappeared. Sent after the commit, with the
@@ -3638,6 +3668,5 @@ async def reject_change_request(
     await notify_vendor_of_change_request_outcome(db, org=org, req=req)
     await db.commit()
     await db.refresh(req)
-    return VendorChangeRequestResponse.from_db(
-        req, vendor_name=await _vendor_name(db, req.vendor_id), reveal=True
-    )
+    names = await _change_request_vendor_names(db, [req])
+    return VendorChangeRequestResponse.from_db(req, names=names, reveal=True)

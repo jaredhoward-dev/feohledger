@@ -104,6 +104,7 @@ from app.models.vendor_priors import VendorExtractionPrior
 from app.models.vendor_statement_recon import VendorStatementReconciliation
 from app.models.vendor_user import VendorUser
 from app.models.virtual_card import VirtualCard
+from app.models.workflow import AuditLog
 from app.services.erp_link_realm import names_company
 
 __all__ = [
@@ -262,6 +263,11 @@ class VendorMergeResult:
     # the canonical, ``released`` where the canonical already held that same id
     # in that realm. The ``vendor.merged`` audit row carries it verbatim.
     erp_links: list[dict] = field(default_factory=list)
+    # Each PENDING change request the merge moved: ``request_id``,
+    # ``change_type``, ``from_vendor_id`` and ``raised_for_vendor_id`` (None
+    # where it was never recorded). Approving one now changes the canonical, so
+    # the audit row names them (decisions §889). Ids only.
+    pending_change_requests: list[dict] = field(default_factory=list)
 
     @property
     def total_reassigned(self) -> int:
@@ -434,6 +440,79 @@ async def _apply_erp_links(
         )
 
 
+async def _record_change_request_origins(db: AsyncSession, duplicates: list[uuid.UUID]) -> None:
+    """Record the origin of the duplicates' change requests staged before
+    migration 0191, where it is certain (decisions §889).
+
+    Every later request carries ``raised_for_vendor_id`` from its insert. An
+    older one still on the vendor it was raised for can be recorded now, before
+    it moves. But an earlier merge may already have moved it here, so it is
+    recorded only when no merge into its vendor has happened since it was
+    staged: by the retired vendors' own records, and by the audit row, which is
+    all a merge older than migration 0128 left. Otherwise it stays NULL."""
+    merged_in_since = (
+        select(Vendor.id)
+        .where(
+            Vendor.merged_into_vendor_id == VendorChangeRequest.vendor_id,
+            or_(Vendor.merged_at.is_(None), Vendor.merged_at >= VendorChangeRequest.created_at),
+        )
+        .correlate(VendorChangeRequest)
+        .exists()
+    )
+    merge_audited_since = (
+        select(AuditLog.id)
+        .where(
+            AuditLog.action == "vendor.merged",
+            AuditLog.entity_type == "vendor",
+            AuditLog.entity_id == VendorChangeRequest.vendor_id,
+            AuditLog.created_at >= VendorChangeRequest.created_at,
+        )
+        .correlate(VendorChangeRequest)
+        .exists()
+    )
+    await db.execute(
+        update(VendorChangeRequest)
+        .where(
+            VendorChangeRequest.vendor_id.in_(duplicates),
+            VendorChangeRequest.raised_for_vendor_id.is_(None),
+            ~merged_in_since,
+            ~merge_audited_since,
+        )
+        .values(raised_for_vendor_id=VendorChangeRequest.vendor_id)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def _pending_change_request_records(
+    db: AsyncSession, duplicates: list[uuid.UUID]
+) -> list[dict]:
+    """``VendorMergeResult.pending_change_requests``, read before the reassign."""
+    rows = await db.execute(
+        select(
+            VendorChangeRequest.id,
+            VendorChangeRequest.change_type,
+            VendorChangeRequest.vendor_id,
+            VendorChangeRequest.raised_for_vendor_id,
+        )
+        .where(
+            VendorChangeRequest.vendor_id.in_(duplicates),
+            VendorChangeRequest.status == "pending",
+        )
+        .order_by(VendorChangeRequest.change_type)
+    )
+    return [
+        {
+            "request_id": str(r.id),
+            "change_type": r.change_type,
+            "from_vendor_id": str(r.vendor_id),
+            "raised_for_vendor_id": (
+                str(r.raised_for_vendor_id) if r.raised_for_vendor_id else None
+            ),
+        }
+        for r in rows
+    ]
+
+
 async def merge_vendors(
     db: AsyncSession,
     *,
@@ -603,6 +682,11 @@ async def merge_vendors(
         duplicate_vendor_ids=list(duplicates),
         erp_links=erp_plan.records,
     )
+
+    # Change requests: which vendor each was raised for is settled before the
+    # reassign below rewrites `vendor_id`.
+    await _record_change_request_origins(db, duplicates)
+    result.pending_change_requests = await _pending_change_request_records(db, duplicates)
 
     # 1. Reassign every plain vendor_id FK child table duplicate → canonical.
     #    Invoices never move while approved and unpaid, even if one was approved

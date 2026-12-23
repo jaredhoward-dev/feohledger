@@ -430,8 +430,14 @@ class VendorChangeRequestResponse(BaseModel):
     """
 
     id: str
+    # The vendor approval would change.
     vendor_id: str
     vendor_name: str | None = None
+    # The vendor the request was raised for: another one once a merge has moved
+    # it (decisions §889). None = staged before that was recorded, so unknown.
+    # The name is None too when that vendor has since been deleted.
+    raised_for_vendor_id: str | None = None
+    raised_for_vendor_name: str | None = None
     change_type: str
     status: str
     proposed_value: dict
@@ -451,15 +457,20 @@ class VendorChangeRequestResponse(BaseModel):
 
     @classmethod
     def from_db(
-        cls, r, *, vendor_name: str | None = None, reveal: bool = False
+        cls, r, *, names: dict[uuid.UUID, str], reveal: bool = False
     ) -> "VendorChangeRequestResponse":
+        """``names`` maps vendor id to name for both of the row's vendors
+        (``api/vendors._change_request_vendor_names``)."""
+        raised_for = getattr(r, "raised_for_vendor_id", None)
         proposed = (
             r.proposed_value if reveal else _mask_change_value(r.change_type, r.proposed_value)
         )
         return cls(
             id=str(r.id),
             vendor_id=str(r.vendor_id),
-            vendor_name=vendor_name,
+            vendor_name=names.get(r.vendor_id),
+            raised_for_vendor_id=str(raised_for) if raised_for else None,
+            raised_for_vendor_name=names.get(raised_for) if raised_for else None,
             change_type=r.change_type,
             status=r.status,
             proposed_value=proposed,
@@ -488,6 +499,9 @@ class VendorChangeReviewRequest(BaseModel):
     # Supplier-visible: the only reviewer text the outcome email and the portal
     # carry (decisions §671). Plain text; the UI labels it as seen by the supplier.
     supplier_message: str | None = Field(default=None, max_length=1000)
+    # The vendor the reviewer was shown. Approve refuses (409) when a merge has
+    # since moved the request to another one (decisions §889). Omitted = no check.
+    vendor_id: uuid.UUID | None = None
 
 
 class VendorBankChangeRequest(BaseModel):
