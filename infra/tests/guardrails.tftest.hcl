@@ -10,7 +10,7 @@
 # only this distribution reads, the platform certificate on the apex + wildcard,
 # the router as the only SPA fallback (no custom error responses),
 # a publish grant scoped to that bucket and distribution, a missing-asset alarm
-# on the 404 rate with the monitoring subscription that publishes that metric,
+# on 404s under /_app/ from the access logs delivered to CloudWatch Logs,
 # and DNS that stays on
 # the VM until frontend_on_cloudfront moves it — with api. on the VM regardless;
 # the VM's database grant: rds-db:connect on the app role alone; the
@@ -270,6 +270,16 @@ override_resource {
   override_during = plan
   values = {
     arn = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000app"
+  }
+}
+
+# The frontend's CloudWatch delivery destination (frontend.tf) names this
+# group by ARN; its run compares the two.
+override_resource {
+  target          = aws_cloudwatch_log_group.frontend_access
+  override_during = plan
+  values = {
+    arn = "arn:aws:logs:us-east-1:000000000000:log-group:feohledger-prod-frontend-access"
   }
 }
 
@@ -1265,17 +1275,56 @@ run "distribution_serves_the_apex_and_every_tenant_on_the_platform_certificate" 
   }
 }
 
-run "missing_asset_alarm_watches_404s_and_has_its_metric" {
+run "missing_asset_alarm_counts_404s_under_app_only" {
   command = plan
 
   assert {
-    condition     = aws_cloudwatch_metric_alarm.frontend_404.metric_name == "404ErrorRate" && aws_cloudwatch_metric_alarm.frontend_404.dimensions["DistributionId"] == aws_cloudfront_distribution.frontend.id
-    error_message = "The missing-asset alarm must watch this distribution's 404 rate: the 4xx rate also counts the 403s CloudFront gives disallowed-method requests (scanner POSTs), which page for nothing."
+    condition     = aws_cloudwatch_log_metric_filter.frontend_missing_asset.pattern == "{ ($.sc-status = \"404\") && ($.cs-uri-stem = \"/_app/*\") }" && aws_cloudwatch_log_metric_filter.frontend_missing_asset.log_group_name == "feohledger-prod-frontend-access"
+    error_message = "The missing-asset filter counts 404s under /_app/ only, on the access-log group: the apex answers any unknown path with a 404 by design (decisions §711), so a crawler or scanner must not count (decisions §894)."
   }
 
   assert {
-    condition     = aws_cloudfront_monitoring_subscription.frontend.distribution_id == aws_cloudfront_distribution.frontend.id && one(one(aws_cloudfront_monitoring_subscription.frontend.monitoring_subscription).realtime_metrics_subscription_config).realtime_metrics_subscription_status == "Enabled"
-    error_message = "404ErrorRate is an additional metric: without an enabled monitoring subscription it has no data and the alarm can never fire."
+    condition = (
+      aws_cloudwatch_metric_alarm.frontend_missing_asset.metric_name == one(aws_cloudwatch_log_metric_filter.frontend_missing_asset.metric_transformation).name &&
+      aws_cloudwatch_metric_alarm.frontend_missing_asset.namespace == one(aws_cloudwatch_log_metric_filter.frontend_missing_asset.metric_transformation).namespace &&
+      aws_cloudwatch_metric_alarm.frontend_missing_asset.statistic == "Sum" &&
+      aws_cloudwatch_metric_alarm.frontend_missing_asset.treat_missing_data == "notBreaching"
+    )
+    error_message = "The missing-asset alarm must read the filter's own metric, summed."
+  }
+
+  assert {
+    condition     = toset(aws_cloudwatch_metric_alarm.frontend_missing_asset.alarm_actions) == toset(["arn:aws:sns:us-east-1:000000000000:feohledger-prod-alerts"]) && length(coalesce(aws_cloudwatch_metric_alarm.frontend_missing_asset.ok_actions, [])) == 0
+    error_message = "The missing-asset alarm emails the alerts topic, with no OK email: the metric only exists while 404s arrive, so OK means they stopped, not that the release was fixed."
+  }
+}
+
+run "frontend_access_logs_reach_cloudwatch_as_well_as_s3" {
+  command = plan
+
+  assert {
+    condition     = aws_cloudwatch_log_delivery.frontend_cloudwatch.delivery_source_name == aws_cloudwatch_log_delivery_source.frontend.name && aws_cloudwatch_log_delivery.frontend.delivery_source_name == aws_cloudwatch_log_delivery_source.frontend.name
+    error_message = "The CloudWatch Logs delivery and the S3 delivery share the distribution's one delivery source; neither replaces the other."
+  }
+
+  assert {
+    condition     = one(aws_cloudwatch_log_delivery_destination.frontend_cloudwatch.delivery_destination_configuration).destination_resource_arn == aws_cloudwatch_log_group.frontend_access.arn && aws_cloudwatch_log_delivery_destination.frontend_cloudwatch.output_format == "json"
+    error_message = "The CloudWatch destination is the access-log group, in JSON, which the metric filter's pattern parses."
+  }
+
+  assert {
+    condition     = length(setintersection(toset(aws_cloudwatch_log_delivery.frontend_cloudwatch.record_fields), toset(["c-ip", "cs(User-Agent)", "cs-uri-query", "cs(Cookie)", "x-forwarded-for"]))) == 0 && length(setsubtract(toset(["cs-uri-stem", "sc-status"]), toset(aws_cloudwatch_log_delivery.frontend_cloudwatch.record_fields))) == 0
+    error_message = "The CloudWatch copy carries the path and status the filter reads, and no client IP, user agent, query string or cookie: the S3 copy already keeps every field."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.frontend_access.kms_key_id == "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000app" && aws_cloudwatch_log_group.frontend_access.retention_in_days == 14
+    error_message = "The access-log group is encrypted under the app key and kept 14 days, like the API log."
+  }
+
+  assert {
+    condition     = can(regex("^[A-Za-z0-9_-]+$", aws_cloudwatch_log_group.frontend_access.name))
+    error_message = "CloudFront accepts only [\\w-] in a CloudWatch Logs destination's log group name."
   }
 }
 
@@ -1446,7 +1495,7 @@ run "only_customer_facing_alarms_page" {
         aws_cloudwatch_metric_alarm.db_cpu_credits,
         aws_cloudwatch_metric_alarm.app_cpu_credits,
         aws_cloudwatch_metric_alarm.frontend_5xx,
-        aws_cloudwatch_metric_alarm.frontend_404,
+        aws_cloudwatch_metric_alarm.frontend_missing_asset,
         aws_cloudwatch_metric_alarm.platform_certificate_expiry,
         aws_cloudwatch_metric_alarm.sweep_alert["not-making-progress"],
         aws_cloudwatch_metric_alarm.sweep_alert["needs-attention"],
@@ -1904,9 +1953,9 @@ run "api_log_group_is_encrypted_and_short_lived" {
     condition = anytrue([
       for s in data.aws_iam_policy_document.app_key.statement :
       anytrue([for p in s.principals : contains(p.identifiers, "logs.us-east-1.amazonaws.com")]) &&
-      anytrue([for c in s.condition : c.variable == "kms:EncryptionContext:aws:logs:arn" && toset(c.values) == toset(["arn:aws:logs:us-east-1:000000000000:log-group:/feohledger/prod/api"])])
+      anytrue([for c in s.condition : c.variable == "kms:EncryptionContext:aws:logs:arn" && toset(c.values) == toset(["arn:aws:logs:us-east-1:000000000000:log-group:/feohledger/prod/api", "arn:aws:logs:us-east-1:000000000000:log-group:feohledger-prod-frontend-access"])])
     ])
-    error_message = "CloudWatch Logs may use the app key only for the API's log group, by encryption context; without the grant the group cannot be created."
+    error_message = "CloudWatch Logs may use the app key only for the API's and the frontend access-log groups, by encryption context; without the grant neither group can be created."
   }
 }
 
