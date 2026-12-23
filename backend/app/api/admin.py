@@ -89,7 +89,7 @@ from app.services.admin_lockout import (
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.email_adapters import EmailMessage
 from app.services.identity_provisioning import HELD_HERE, email_holder
-from app.services.member_names import not_erased
+from app.services.member_names import is_erased_member, not_erased
 from app.services.memberships import (
     add_home_membership,
     assert_no_membership_in_force_elsewhere,
@@ -1520,9 +1520,15 @@ async def update_user(
         # takes this row too (money-path re-review A). After the step-up,
         # whose own commit would release it.
         await _lock_account(db, target.id)
-        # Re-read under the lock, as a delete does: they may be gone.
+        # Re-read under the lock: they may have been deleted, or erased, which
+        # keeps the row. The session still holds the account as it was read
+        # before the wait, so its columns are asked for again.
         if await load_listed_member(db, user_id, org_id, active_only=False) is None:
             raise HTTPException(status_code=404, detail="User not found")
+        await db.refresh(target, attribute_names=["erased_at", "email", "full_name"])
+        if is_erased_member(target):
+            raise HTTPException(status_code=404, detail="User not found")
+        previous_email = target.email
     # The owner is never deactivated, nor demoted by someone else; the owner
     # may drop their own admin role (decisions §703, Owner model).
     await _guard_owner(
