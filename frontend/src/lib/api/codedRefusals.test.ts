@@ -1919,6 +1919,111 @@ describe('the punch-out start refusals (`api/refusals.py` PUNCHOUT_START_MESSAGE
 	});
 });
 
+describe('recording a payment’s US-dollar figure (`services/payment_usd_figure.py`, decisions §900)', () => {
+	// The route answers `ActionRefusal(coded=True).http()`, whose `coded_refusal`
+	// call takes a run-time code the registry-wide reverse pin cannot see, so
+	// the family is read from the service's own constants.
+	const source = readFileSync(
+		new URL('../../../../backend/app/services/payment_usd_figure.py', import.meta.url).pathname,
+		'utf8'
+	);
+	const codes = [...source.matchAll(/^USD_FIGURE_[A-Z_]+ = "([a-z_]+)"$/gm)].map((x) => x[1]);
+	const LOCALES = [
+		['en', en],
+		['de', de],
+		['fr', fr],
+		['es', es],
+		['pt-BR', ptBR],
+		['ja', ja]
+	] as const;
+	/** What each code carries, as `record_usd_figure` sends it. */
+	const PARAMS: Record<string, Record<string, unknown>> = {
+		payment_usd_figure_not_completed: {},
+		payment_usd_figure_established: { basis: 'source_amount' },
+		payment_usd_figure_as_of_future: {},
+		payment_usd_figure_as_of_out_of_range: { earliest: '2026-01-01', latest: '2027-12-31' },
+		payment_usd_figure_year_filed: { tax_year: 2026 },
+		payment_usd_figure_filing_in_progress: { tax_year: 2026 }
+	};
+
+	it('states every code the service defines — the reverse of the literal pin', () => {
+		expect(codes).toHaveLength(6);
+		expect(codes.slice().sort()).toEqual(Object.keys(PARAMS).sort());
+		for (const code of codes) {
+			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
+		}
+		// Every `_refusal(` in the service names one of those constants: a code
+		// added as a literal would not be read above.
+		const called = [...source.matchAll(/return _refusal\(\s*([^,\s)]+)/g)].map((x) => x[1]);
+		expect(called).toHaveLength(7);
+		for (const arg of called) expect(arg).toMatch(/^USD_FIGURE_[A-Z_]+$/);
+	});
+
+	it.each(LOCALES)('states each one in %s, each differently, with nothing raw', (locale, cat) => {
+		const t = translator(cat, locale);
+		const said = codes.map((code) =>
+			localizeApiDetail({ code, message: 'The server sentence.', params: PARAMS[code] }, t)
+		);
+		for (const text of said) {
+			expect(text).toMatch(/\S/);
+			expect(text).not.toMatch(/refusal\.|[{}]|\d{4}-\d\d|2,026|2\.026/);
+		}
+		expect(said).not.toContain('The server sentence.');
+		expect(new Set(said).size).toBe(codes.length);
+		expect(said[codes.indexOf('payment_usd_figure_year_filed')]).toContain('2026');
+		expect(
+			said[codes.indexOf('payment_usd_figure_as_of_out_of_range')]?.match(/202[67]/g)
+		).toHaveLength(2);
+		if (locale !== 'en') {
+			const english = codes.map((code) =>
+				codedRefusalText(code, PARAMS[code], translator(en, 'en'))
+			);
+			for (const text of said) expect(english).not.toContain(text);
+		}
+	});
+
+	it.each(LOCALES)('says which figure the payment already has in %s, by `basis`', (locale, cat) => {
+		const t = translator(cat, locale);
+		const say = (params: Record<string, unknown>) =>
+			codedRefusalText('payment_usd_figure_established', params, t);
+		const messages = cat as Record<string, string>;
+		expect(say({ basis: 'source_amount' })).toBe(
+			messages['refusal.usdFigureEstablished.sourceAmount']
+		);
+		expect(say({ basis: 'invoice_currency' })).toBe(
+			messages['refusal.usdFigureEstablished.invoiceCurrency']
+		);
+		// A basis a newer backend adds, or none, still gets a whole sentence.
+		expect(say({ basis: 'something_new' })).toBe(messages['refusal.usdFigureEstablished']);
+		expect(say({})).toBe(messages['refusal.usdFigureEstablished']);
+		expect(
+			new Set([say({ basis: 'source_amount' }), say({ basis: 'invoice_currency' }), say({})]).size
+		).toBe(3);
+	});
+
+	it('knows both bases the service sends', () => {
+		const bases = [...source.matchAll(/basis="([a-z_]+)"/g)].map((x) => x[1]).sort();
+		expect(bases).toEqual(['invoice_currency', 'source_amount']);
+	});
+
+	it('falls back to the server’s sentence when a date or the year is missing or malformed', () => {
+		expect(
+			codedRefusalText('payment_usd_figure_as_of_out_of_range', { earliest: '2026-01-01' }, enT)
+		).toBeNull();
+		expect(
+			codedRefusalText(
+				'payment_usd_figure_as_of_out_of_range',
+				{ earliest: 'soon', latest: '2027-12-31' },
+				enT
+			)
+		).toBeNull();
+		expect(codedRefusalText('payment_usd_figure_year_filed', {}, enT)).toBeNull();
+		expect(
+			codedRefusalText('payment_usd_figure_filing_in_progress', { tax_year: '2026' }, enT)
+		).toBeNull();
+	});
+});
+
 describe('the invoice state machine’s own refusals (`services/workflow_engine.py`)', () => {
 	const LOCALES = [
 		['en', en],
