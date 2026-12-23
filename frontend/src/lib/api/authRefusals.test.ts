@@ -7,7 +7,8 @@ import {
 	SECOND_FACTOR_STILL_REQUIRED,
 	authErrorMessage,
 	authRefusalText,
-	isSecondFactorStillRequired
+	isSecondFactorStillRequired,
+	lastPasskeyRemovalHeld
 } from './authRefusals.ts';
 import { readFileSync } from 'node:fs';
 
@@ -211,5 +212,21 @@ describe('isSecondFactorStillRequired (decisions §905)', () => {
 		const text = EN_ALL['authRefusal.secondFactorStillRequired'];
 		expect(text).toMatch(/^A workspace you belong to requires/);
 		expect(text).not.toMatch(/your organization/i);
+	});
+});
+
+describe('lastPasskeyRemovalHeld', () => {
+	it('holds only after a refusal, for the one passkey of an account with no authenticator', () => {
+		expect(lastPasskeyRemovalHeld(true, 1, false)).toBe(true);
+	});
+
+	it.each([
+		['nothing was refused', false, 1, false],
+		['another passkey was added since', true, 2, false],
+		['an authenticator was enrolled since', true, 1, true],
+		['the passkey is gone', true, 0, false],
+		['the list did not load', true, null, false]
+	] as const)('does not hold when %s', (_why, refused, count, totp) => {
+		expect(lastPasskeyRemovalHeld(refused, count, totp)).toBe(false);
 	});
 });
