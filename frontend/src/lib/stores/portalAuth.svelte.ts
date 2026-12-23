@@ -2,6 +2,7 @@ import { portalApi, setPortalToken, clearPortalToken, hasPortalToken } from '#li
 import { ACKNOWLEDGED_PORTAL_VERSIONS } from '#lib/legal/acceptance.ts';
 import { portalAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
 import { goto } from '$app/navigation';
+import { knownClientFor, rememberKnownClient } from '#lib/utils/knownClient.ts';
 
 interface PortalUser {
 	id: string;
@@ -23,12 +24,15 @@ interface PortalTokenResponse {
 	access_token: string;
 	token_type: string;
 	must_change_password?: boolean;
+	/** The known-client proof (decisions §892); kept by `utils/knownClient`. */
+	known_client?: string | null;
 }
 
 interface PortalMFAChallengeResponse {
 	mfa_required: boolean;
 	mfa_challenge_token: string;
 	methods: string[];
+	known_client?: string | null;
 }
 
 interface PortalMFAEnrollStart {
@@ -57,8 +61,10 @@ function createPortalAuth() {
 	async function login(email: string, password: string): Promise<LoginResult> {
 		const res = await portalApi.post<PortalTokenResponse | PortalMFAChallengeResponse>(
 			'/api/portal/auth/login',
-			{ email, password }
+			// The known-client proof, as on the employee sign-in (decisions §892).
+			{ email, password, known_client: await knownClientFor('portal', email) }
 		);
+		await rememberKnownClient('portal', email, res.known_client);
 		if (isChallenge(res)) {
 			return { kind: 'mfa', challenge: res.mfa_challenge_token };
 		}

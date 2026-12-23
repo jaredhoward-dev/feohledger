@@ -16,12 +16,17 @@ from app.utils.emails import is_reserved_erasure_address
 class PortalLoginRequest(BaseModel):
     email: str
     password: str
+    # The known-client proof a previous sign-in returned: failed passwords then
+    # count against this client's own budget (decisions §892).
+    known_client: str | None = None
 
 
 class PortalTokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     must_change_password: bool = False
+    # Set only by `/portal/auth/login` (decisions §892).
+    known_client: str | None = None
 
 
 class PortalChangePasswordRequest(BaseModel):
@@ -47,6 +52,7 @@ class PortalMFAChallengeResponse(BaseModel):
     mfa_required: bool = True
     mfa_challenge_token: str
     methods: list[str] = ["totp", "email"]
+    known_client: str | None = None  # as on `PortalTokenResponse` (decisions §892)
 
 
 class PortalMFAEnrollStartResponse(BaseModel):
