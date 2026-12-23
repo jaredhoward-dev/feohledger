@@ -97,6 +97,26 @@ export function isSecondFactorStillRequired(err: unknown): boolean {
 }
 
 /**
+ * Whether the profile page should still say a passkey cannot be removed, after
+ * the server refused one with `second_factor_still_required`.
+ *
+ * The server's rule differs by factor (`api/auth.py`, decisions §768, §905):
+ * the authenticator app cannot be turned off at all while a second factor is
+ * required of the account, even when a passkey remains; a passkey is refused
+ * only when it is the LAST factor (no authenticator, no other passkey). So a
+ * refused passkey removal keeps holding only while that is still the account's
+ * shape: exactly one passkey and no authenticator. An unknown list (`null`,
+ * a failed load) claims nothing.
+ */
+export function lastPasskeyRemovalHeld(
+	refused: boolean,
+	passkeyCount: number | null,
+	authenticatorEnrolled: boolean
+): boolean {
+	return refused && passkeyCount === 1 && !authenticatorEnrolled;
+}
+
+/**
  * What a page shows for an error from a step-up / passkey call: the localized
  * refusal when the error is a coded one this build knows, else the server's
  * own sentence (`apiErrorMessage`), else the caller's localized fallback.
