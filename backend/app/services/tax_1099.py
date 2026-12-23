@@ -527,6 +527,22 @@ def _box_summary(rows: Sequence[VendorReportRow], total_reportable: Decimal) -> 
     }
 
 
+@dataclass(frozen=True)
+class FiledAmountDifference:
+    """One filed form whose stored amount is not what would be filed now."""
+
+    form_type: str
+    filed_amount: Decimal
+    current_amount: Decimal
+
+    def to_dict(self) -> dict:
+        return {
+            "form_type": self.form_type,
+            "filed_amount": str(self.filed_amount),
+            "current_amount": str(self.current_amount),
+        }
+
+
 @dataclass
 class VendorReportRow:
     vendor_id: uuid.UUID
@@ -573,6 +589,18 @@ class VendorReportRow:
     # box measured against its own per-year threshold. ``over_threshold`` is
     # exactly "this tuple is non-empty" for every aggregated row.
     required_forms: tuple[str, ...] = ()
+    # Set by ``tax_1099_filed_state.mark_report`` from the year's stored
+    # filings, and only by it (decisions §904). Forms this payee would be
+    # filed on today that a filing in force for that form did not carry:
+    # a form is owed.
+    forms_owed_after_filing: tuple[str, ...] = ()
+    # Filed forms whose stored amount is not what would be filed today.
+    filed_amount_differences: tuple[FiledAmountDifference, ...] = ()
+
+    @property
+    def changed_since_filing(self) -> bool:
+        """The payee's state is not what the year's filing in force says."""
+        return bool(self.forms_owed_after_filing or self.filed_amount_differences)
 
     @property
     def needs_classification(self) -> bool:
@@ -631,6 +659,9 @@ class VendorReportRow:
             "unmapped_payment_count": self.unmapped_payment_count,
             "box_unallocated": str(self.box_unallocated),
             "required_forms": list(self.required_forms),
+            "changed_since_filing": self.changed_since_filing,
+            "forms_owed_after_filing": list(self.forms_owed_after_filing),
+            "filed_amount_differences": [d.to_dict() for d in self.filed_amount_differences],
         }
 
 
@@ -671,6 +702,10 @@ class Report1099:
     # (``currency_conversion.payment_reporting_amount_sql``), and counts the
     # rest on ``unconverted_payment_count`` instead.
     currency: str = FORM_1099_CURRENCY
+    # A filing in any status but ``rejected`` exists for ``year``. False until
+    # ``tax_1099_filed_state.mark_report`` has read the stored filings, which
+    # the report endpoint does on every read (decisions §904).
+    filing_in_force: bool = False
 
     def __post_init__(self) -> None:
         if self.threshold_usd is None:
@@ -705,6 +740,19 @@ class Report1099:
             "total_reportable_usd": total_reportable,
             "total_card_excluded": _total_card_excluded(self.rows),
             "unconverted_payment_count": _total_unconverted_payments(self.rows),
+            # The year's filing in force against the rows as they stand now
+            # (decisions §904). Every vendor row is counted, eligible or not:
+            # a filed vendor since marked ineligible still differs.
+            "filing_in_force": self.filing_in_force,
+            "vendor_count_changed_since_filing": sum(
+                1 for r in self.rows if r.changed_since_filing
+            ),
+            "vendor_count_form_owed_after_filing": sum(
+                1 for r in self.rows if r.forms_owed_after_filing
+            ),
+            "vendor_count_filed_amount_differs": sum(
+                1 for r in self.rows if r.filed_amount_differences
+            ),
             # Per-box split of exactly the boxes `total_reportable` covers.
             **_box_summary(eligible_over, total_reportable_dec),
         }

@@ -1959,19 +1959,29 @@ the runbook, no acceptance record on signup).
       recorded figure on the payment's detail. **Trigger:** the first
       non-USD-home tenant with US payees, and in any case before the January
       filing season.
-- [ ] **(c) A vendor who crosses the 1099 threshold after the year's batch was
-      filed is not flagged as owing a form.** A first recorded dollar figure
-      (decisions §900), or any payment recorded afterwards with a date inside
-      the filed year (in dollars included), raises the vendor's total for a
-      year whose forms have gone. The report shows the new total; nothing says
-      a form is now owed or that a filed one is short, and for a recorded
-      figure the only trace is `tax_year_had_filing: true` on its audit row.
-      **Durable fix:** when a figure or a payment lands in a year with a
-      filing, flag the vendor's row (or open an exception) with the filed and
-      current totals, and build corrected returns so the difference can be
-      filed; a correction of a recorded figure, refused today once a filing
-      exists, then routes there. **Trigger:** the first filing season with a
-      back-dated payment or a late figure; before corrected returns are sold.
+- [ ] **(c) A change to a filed 1099 year is marked on the report, but the
+      `/tax` page does not show it and it cannot be filed.** A first recorded
+      dollar figure (decisions §900), or a payment recorded afterwards with a
+      date inside the filed year, can take a vendor over a threshold or move a
+      filed vendor's total. `GET /api/tax/1099-report` now marks both
+      (`forms_owed_after_filing`, `filed_amount_differences`,
+      `changed_since_filing`, and the summary's `filing_in_force` and
+      `vendor_count_*` counts; decisions §904), read from the stored filings.
+      What remains: (1) the 1099 page does not show the flag yet; (2) there
+      are no corrected returns, so the difference cannot be filed, a correction
+      of a recorded figure is still refused once a filing exists, and a vendor
+      owed a form can only be filed under a new idempotency key, which
+      re-sends every vendor on that form; (3) a filing row has no form-type
+      column, so a batch that sent no forms proves nothing about its form and
+      a vendor who crosses afterwards is not marked; a filing made before the
+      per-box split stored no amount, so its vendors are never marked as
+      differing. **Durable fix:** show the marks on `/tax` with the filed and
+      current amounts; build corrected and late-original returns per vendor
+      and route the refused figure correction there; add `form_type` and
+      per-form amounts as columns on the filing (or a row per filed form) so
+      neither is inferred from `result`. **Trigger:** the first filing season
+      with a back-dated payment or a late figure; before corrected returns are
+      sold.
 - [ ] **(c) A recorded US-dollar figure has no plausibility check and no second
       person.** `PUT /api/payments/{id}/usd-reported-amount` takes the figure
       as stated: $10.00 typed for EUR 10,000 is accepted and keeps a vendor
