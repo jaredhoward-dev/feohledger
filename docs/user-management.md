@@ -465,7 +465,11 @@ per-workspace budget of 20 per hour (`admin.EMAIL_COLLISION_LIMIT`), as the old
 refusal did ([`decisions.md`](decisions.md) §291): once spent, **every** add and
 email rename in the workspace gets the coded `429 email_check_throttled` (free
 addresses too, so the 429 is not the oracle), lifting on its own within the
-hour. It never says WHICH workspace.
+hour. It never says WHICH workspace. A request that is refused before the
+address is looked up (no step-up proof, for one) spends nothing and can give
+back nothing another request spent. Adding many people at the same instant
+near the limit can be refused for a moment though none of them had an account:
+each open request holds a place until it is answered (§884).
 
 **Still refused.** An address that is already a member of **this** workspace
 is `409 email_in_this_workspace` (edit them instead). **Renaming** someone onto
@@ -613,7 +617,7 @@ workspace's side:
   belongs to another workspace (#614 Phase 3) is kept: the closure ends its
   place here the way leaving does, re-homing it to its oldest other membership,
   and its sign-in and other workspaces are untouched
-  (`workspace_closure._rehome_shared_accounts`, decisions §713). It is refused, with the reasons listed
+  (`tenant_deletion.rehome_shared_accounts`, decisions §713). It is refused, with the reasons listed
   on the page, whenever the workspace holds anything that must be kept: other
   active users, an active supplier-portal login (a deactivated one does not
   count, decisions §715), approved invoices, payments, payment

@@ -141,7 +141,7 @@ async def test_is_step_enabled_falls_back_when_instance_has_null_snapshot():
             AsyncMock(return_value=instance),
         ),
         patch(
-            "app.services.workflow_engine.get_or_create_workflow_definition",
+            "app.services.workflow_engine.resolve_active_workflow_definition",
             AsyncMock(return_value=defn),
         ),
     ):
@@ -159,7 +159,7 @@ async def test_is_step_enabled_falls_back_when_instance_missing():
     with (
         patch("app.services.workflow_engine.get_workflow_instance", AsyncMock(return_value=None)),
         patch(
-            "app.services.workflow_engine.get_or_create_workflow_definition",
+            "app.services.workflow_engine.resolve_active_workflow_definition",
             AsyncMock(return_value=defn),
         ),
     ):

@@ -448,9 +448,54 @@
   "@codedRefusalInvoicePayeeHasPayments": {
     "description": "Coded refusal `invoice_payee_has_payments`: changing the vendor, remittance address or payment method of an invoice that has a payment row (backend decisions \u00a7857)."
   },
-  "codedRefusalApprovalLevelReuse": "You already approved an earlier level of this chain; a different approver is required.",
+  "codedRefusalApprovalLevelReuse": "You already approved a level of this chain; a different approver is required.",
   "@codedRefusalApprovalLevelReuse": {
-    "description": "Coded refusal `approval_level_reuse`: the approver already signed an earlier chain level."
+    "description": "Coded refusal `approval_level_reuse`: the approver already signed a level of the chain, this one included."
+  },
+  "codedRefusalApprovalSeatNeededLater": "Approving here would leave the later level “{level}” without enough approvers, because one person can approve only one level of this chain. Someone else has to approve this level. If nobody else can, reject the invoice and have it entered again after the levels are changed in the workflow definition.",
+  "@codedRefusalApprovalSeatNeededLater": {
+    "description": "Coded refusal `approval_seat_needed_later` (backend decisions §885): a later chain level cannot clear without this approver, who may sign only one level. The placeholder is the later level's name.",
+    "placeholders": {
+      "level": {
+        "type": "String"
+      }
+    }
+  },
+  "codedRefusalWorkflowApprovalInvalid": "Step {step}: the value of “{field}” is not valid.",
+  "@codedRefusalWorkflowApprovalInvalid": {
+    "description": "Coded refusal `workflow_approval_invalid` (backend decisions §883, §885): the invoice's stored approval step holds a value no approval can be decided on. `step` counts from 1; `field` is the setting's stored name.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      },
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "codedRefusalWorkflowApprovalLevelInvalid": "Step {step}, approval level {level}: the value of “{field}” is not valid.",
+  "@codedRefusalWorkflowApprovalLevelInvalid": {
+    "description": "As codedRefusalWorkflowApprovalInvalid, for one level of the step's approval chain. `level` counts from 1.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      },
+      "level": {
+        "type": "int"
+      },
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "codedRefusalWorkflowApprovalEnterAgain": "{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn't change them. Once the workflow is right, delete the invoice and enter it again.",
+  "@codedRefusalWorkflowApprovalEnterAgain": {
+    "description": "Coded refusal `workflow_approval_invalid` with way_out `reenter` (backend decisions §885): the value is in the invoice's own copy of the steps. {problem} is codedRefusalWorkflowApprovalInvalid or its Level variant, a full sentence.",
+    "placeholders": {
+      "problem": {
+        "type": "String"
+      }
+    }
   },
   "codedRefusalApprovalNotNamedApprover": "You are not an authorized approver for this step.",
   "@codedRefusalApprovalNotNamedApprover": {
@@ -5157,6 +5202,10 @@
   "@notificationEventPaymentRunCfoApproved": {
     "description": "Notification event label: a CFO signed off the reader's payment run."
   },
+  "notificationEventErasureExtensionUndelivered": "An extension email did not reach a person",
+  "@notificationEventErasureExtensionUndelivered": {
+    "description": "Notification event label: the email telling a person that the time to answer their erasure request was extended bounced or was reported as spam, so an administrator must tell them."
+  },
   "adminUsersRolesRequired": "Choose at least one role.",
   "@adminUsersRolesRequired": {
     "description": "Create-user form and edit-roles sheet: shown under the role checkboxes while none is ticked (Create / Apply stays disabled), and the localized `user_roles_required` refusal (invite or role edit)."
@@ -5196,6 +5245,184 @@
   "codedRefusalSensitiveStepUpUnavailable": "This action needs two-factor authentication, which is not enabled on this deployment.",
   "@codedRefusalSensitiveStepUpUnavailable": {
     "description": "The coded `sensitive_step_up_unavailable` refusal (backend api/auth.require_sensitive_step_up)."
+  },
+  "codedRefusalErasureReportBeingSent": "A scheduled report that goes to this person is being sent right now, so nothing was erased. Try again in a few minutes.",
+  "@codedRefusalErasureReportBeingSent": {
+    "description": "The coded `erasure_report_being_sent` refusal (backend api/privacy.py and api/account_privacy.py): an erasure met a scheduled report that lists the person and is being sent. Nothing was erased."
+  },
+  "codedRefusalOpenRecordsInvoices": "{count, plural, one {{count} unpaid invoice they entered, changed or approved} other {{count} unpaid invoices they entered, changed or approved}}",
+  "@codedRefusalOpenRecordsInvoices": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_invoices` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsReceiving": "{count, plural, one {{count} goods receipt they recorded, on an order still to be billed or paid} other {{count} goods receipts they recorded, on orders still to be billed or paid}}",
+  "@codedRefusalOpenRecordsReceiving": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_receiving` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsQualityInspections": "{count, plural, one {{count} quality inspection they recorded, on goods still to be billed or paid} other {{count} quality inspections they recorded, on goods still to be billed or paid}}",
+  "@codedRefusalOpenRecordsQualityInspections": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_quality_inspections` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsExceptions": "{count, plural, one {{count} open payment hold their action raised} other {{count} open payment holds their actions raised}}",
+  "@codedRefusalOpenRecordsExceptions": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_exceptions` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsApprovals": "{count, plural, one {{count} invoice waiting on them} other {{count} invoices waiting on them}}",
+  "@codedRefusalOpenRecordsApprovals": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_approvals` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsApprovalSteps": "{count, plural, one {{count} invoice with an approval step of theirs} other {{count} invoices with an approval step of theirs}}",
+  "@codedRefusalOpenRecordsApprovalSteps": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_approval_steps` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsWorkflowApprover": "{count, plural, one {{count} approval workflow that names them, itself or in an experiment} other {{count} approval workflows that name them, themselves or in an experiment}}",
+  "@codedRefusalOpenRecordsWorkflowApprover": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `workflow_approver` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsPaymentRuns": "{count, plural, one {{count} unfinished payment run they created} other {{count} unfinished payment runs they created}}",
+  "@codedRefusalOpenRecordsPaymentRuns": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_payment_runs` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsExpenses": "{count, plural, one {{count} expense report they own or keyed a line of, awaiting a decision} other {{count} expense reports they own or keyed a line of, awaiting a decision}}",
+  "@codedRefusalOpenRecordsExpenses": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_expenses` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsExpensePreapprovals": "{count, plural, one {{count} expense pre-approval request of theirs awaiting a decision} other {{count} expense pre-approval requests of theirs awaiting a decision}}",
+  "@codedRefusalOpenRecordsExpensePreapprovals": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_expense_preapprovals` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsRequisitions": "{count, plural, one {{count} purchase requisition they requested or edited, not yet approved} other {{count} purchase requisitions they requested or edited, not yet approved}}",
+  "@codedRefusalOpenRecordsRequisitions": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_requisitions` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsVendorChanges": "{count, plural, one {{count} vendor bank or tax change they staged, waiting for a second person} other {{count} vendor bank or tax changes they staged, waiting for a second person}}",
+  "@codedRefusalOpenRecordsVendorChanges": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_vendor_changes` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsVendorReviews": "{count, plural, one {{count} sanctions review waiting for a second person} other {{count} sanctions reviews waiting for a second person}}",
+  "@codedRefusalOpenRecordsVendorReviews": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_vendor_reviews` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsPortalLogins": "{count, plural, one {{count} working supplier-portal login they set up} other {{count} working supplier-portal logins they set up}}",
+  "@codedRefusalOpenRecordsPortalLogins": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_portal_logins` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsRecurringTemplates": "{count, plural, one {{count} recurring invoice template they set up or edited that has not been ended} other {{count} recurring invoice templates they set up or edited that have not been ended}}",
+  "@codedRefusalOpenRecordsRecurringTemplates": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `recurring_templates` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalOpenRecordsIntakeRequests": "{count, plural, one {{count} intake request they raised or edited that can still become a requisition} other {{count} intake requests they raised or edited that can still become a requisition}}",
+  "@codedRefusalOpenRecordsIntakeRequests": {
+    "description": "One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_intake_requests` (backend services/segregation_holds.KINDS) still name the person.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codedRefusalErasureOpenRecords": "This person can't be erased yet. Open records still name them: {parts}. Deactivate them now, which ends their access, and erase them once those records are settled.",
+  "@codedRefusalErasureOpenRecords": {
+    "description": "Coded refusal `erasure_open_records` (backend decisions §754). `parts` is the codedRefusalOpenRecords* counts, joined with semicolons.",
+    "placeholders": {
+      "parts": {
+        "type": "String"
+      }
+    }
+  },
+  "codedRefusalErasureOpenRecordsNoList": "This person can't be erased yet: open records still name them. Deactivate them now, which ends their access, and erase them once those records are settled.",
+  "@codedRefusalErasureOpenRecordsNoList": {
+    "description": "As codedRefusalErasureOpenRecords, when the refusal counts no kind this build can name."
+  },
+  "codedRefusalUserDeleteOpenRecords": "This person can't be deleted yet. Open records still name them: {parts}. Deactivate them instead, which ends their access and keeps their history, and delete them once those records are settled.",
+  "@codedRefusalUserDeleteOpenRecords": {
+    "description": "Coded refusal `user_delete_open_records` (backend decisions §754). `parts` is the codedRefusalOpenRecords* counts, joined with semicolons.",
+    "placeholders": {
+      "parts": {
+        "type": "String"
+      }
+    }
+  },
+  "codedRefusalUserDeleteOpenRecordsNoList": "This person can't be deleted yet: open records still name them. Deactivate them instead, which ends their access and keeps their history, and delete them once those records are settled.",
+  "@codedRefusalUserDeleteOpenRecordsNoList": {
+    "description": "As codedRefusalUserDeleteOpenRecords, when the refusal counts no kind this build can name."
+  },
+  "codedRefusalMembershipLeaveOpenRecords": "You can't leave this workspace yet: open records here still name you (unpaid invoices, approvals, payment runs or reviews waiting for a second person), and you can't set aside a hold on your own records. Ask an admin: they can deactivate you now, which ends your access, or remove you from the workspace with a recorded reason. Otherwise leave once those records are settled.",
+  "@codedRefusalMembershipLeaveOpenRecords": {
+    "description": "Coded refusal `membership_leave_open_records` (backend decisions §754, §864): the person cannot leave the workspace while open records name them."
   },
   "updateAvailableTitle": "A new version is available",
   "@updateAvailableTitle": {

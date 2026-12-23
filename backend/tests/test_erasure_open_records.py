@@ -45,6 +45,7 @@ from app.models.expense import (
 )
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.membership import Membership
+from app.models.organization import Organization
 from app.models.payment import PaymentRun
 from app.models.procurement import (
     GoodsReceipt,
@@ -59,6 +60,7 @@ from app.models.vendor_change_request import VendorChangeRequest
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.services import segregation_holds
 from app.services.approval_chain import APPROVAL_SEGREGATION
+from app.services.erasure_deferral_notices import answer_due
 from app.utils.passwords import pwd_context
 from tests.members import add_member
 from tests.test_membership_sessions import (  # noqa: F401
@@ -230,9 +232,24 @@ async def test_the_uploader_of_an_unpaid_invoice_is_neither_erased_nor_deleted_u
     assert own.status_code == 409, own.text
     detail = own.json()["detail"]
     assert detail["code"] == "account_erasure_blocked"
-    assert [(b["kind"], b["count"], b["slug"]) for b in detail["params"]["blockers"]] == [
-        ("open_invoices", 1, a.slug)
-    ]
+    # The whole of `params`: `frontend/tests-e2e/auth/account-privacy.spec.ts`
+    # stubs this answer, so a changed field changes that stub too.
+    async with realdb.control_sessionmaker()() as s:
+        workspace = (await s.get(Organization, a.org_id)).name
+    asked_on = (await _deferrals(realdb, uid))[0].created_at
+    assert detail["params"] == {
+        "blockers": [{"kind": "open_invoices", "count": 1, "name": workspace, "slug": a.slug}],
+        "deferrals": [
+            {
+                "name": workspace,
+                "slug": a.slug,
+                "recorded": True,
+                "answer_due": answer_due(asked_on).isoformat(),
+                "extended": False,
+                "extension_reason": None,
+            }
+        ],
+    }
     assert str(invoice_id) not in own.text and "INV-" not in own.text
     # With the password it is the same answer.
     assert (await _own_erase(realdb, token)).json()["detail"]["params"] == detail["params"]
@@ -1209,6 +1226,57 @@ async def test_cover_naming_an_erased_member_is_cleared_and_audited_alike_sole_o
                 .values(delegate_to_id=None, delegate_until=None)
             )
             await s.commit()
+        for f in people.values():
+            await _drop(realdb, f["user_id"])
+
+
+async def test_an_erased_persons_own_out_of_office_routes_nothing_sole_or_shared(realdb):
+    """The person was away, with a stand-in and days left to run. Their
+    assignments go to the stand-in until the erasure and to nobody after it,
+    also when the account stays behind with its membership (the sole member)
+    and routing could still load it."""
+    from datetime import timedelta
+
+    from app.services.delegation import eligible_delegate_of
+
+    a = realdb.info("a")
+    stand_in = a.users["ap_manager"]
+    people = {"sole": await _person(realdb), "shared": await _person(realdb, also_in_b=True)}
+
+    async def _followed() -> dict:
+        async with realdb.control_sessionmaker()() as s:
+            found = {
+                name: await eligible_delegate_of(f["user_id"], s, a.org_id)
+                for name, f in people.items()
+            }
+            return {name: d and d.id for name, d in found.items()}
+
+    try:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Membership)
+                .where(Membership.id.in_([f["membership_a"] for f in people.values()]))
+                .values(
+                    delegate_to_id=stand_in,
+                    delegate_until=datetime.now(UTC) + timedelta(days=3),
+                )
+            )
+            await s.commit()
+        assert await _followed() == {"sole": stand_in, "shared": stand_in}
+
+        for f in people.values():
+            done = await _admin_erase(realdb, f["email"])
+            assert done.status_code == 200, done.text
+
+        assert await _followed() == {"sole": None, "shared": None}
+        async with realdb.control_sessionmaker()() as s:
+            # The sole member's row is still there and still in force: it is
+            # the ended delegation that stops the routing, not a missing row.
+            kept = await s.get(Membership, people["sole"]["membership_a"])
+            assert kept.is_active is True
+            assert (kept.delegate_to_id, kept.delegate_until) == (None, None)
+            assert await s.get(Membership, people["shared"]["membership_a"]) is None
+    finally:
         for f in people.values():
             await _drop(realdb, f["user_id"])
 

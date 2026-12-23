@@ -3,7 +3,11 @@ link (decisions §703, fraud review F8), in every email the owner model sends.""
 
 from __future__ import annotations
 
+import re
+import time
 from datetime import UTC, datetime
+
+import pytest
 
 from app.services.email_text import (
     MAX_NAME_LENGTH,
@@ -74,6 +78,144 @@ def test_a_link_with_text_run_straight_on_is_still_defanged():
         assert "https://" not in clean(f"詳しくはhttps://evil.com{tail}")
         assert "evil[.]com" in clean("振込はevil。comをご確認ください")
         assert clean("ｅｖｉｌ．ｃｏｍ") == "evil[.]com"
+
+
+def _free(text: str) -> str:
+    return free_text_for_email(text, max_length=500)
+
+
+def _name(text: str) -> str:
+    return str(name_for_email(text, max_length=500))
+
+
+@pytest.mark.parametrize(
+    ("typed", "shown"),
+    [
+        # Any dot, a top-level domain of any script, whatever the case.
+        ("правда。рф", "правда[.]рф"),
+        ("ПРАВДА｡РФ", "ПРАВДА[.]РФ"),
+        ("例え。jp", "例え[.]jp"),
+        ("例え．みんな/支払い", "例え[.]みんな/支払い"),
+        ("правда。xn--p1ai", "правда[.]xn--p1ai"),
+        ("한국。한국", "한국[.]한국"),
+        # Text run straight on after the domain.
+        ("例え。jpをご確認", "例え[.]jpをご確認"),
+        ("правда。рфをご確認", "правда[.]рфをご確認"),
+        # A label that ends or begins with a combining vowel sign, any dot.
+        ("उदाहरण.भारत", "उदाहरण[.]भारत"),
+        ("हिन्दी。भारत", "हिन्दी[.]भारत"),
+        ("சிங்கப்பூர்.இந்தியா", "சிங்கப்பூர்[.]இந்தியா"),
+        # A symbol is a label too.
+        ("i❤.ws", "i❤[.]ws"),
+        ("👍🏽.ws", "👍🏽[.]ws"),
+        # `www` is a link to a client whatever follows it.
+        ("www。例え/x", "www[.]例え/x"),
+        # Letters that only look styled work as the plain ones.
+        ("evil。𝐜𝐨𝐦", "evil[.]com"),
+        ("𝟏.𝟐.𝟑.𝟒", "1[.]2[.]3[.]4"),
+        # IPv4 addresses: any dot, port, path, userinfo, text run on.
+        ("1.2.3.4/login", "1[.]2[.]3[.]4/login"),
+        ("Pay at 203.0.113.9:8080/x now", "Pay at 203[.]0[.]113[.]9:8080/x now"),
+        ("１．２．３．４", "1[.]2[.]3[.]4"),
+        ("1。2。3。4", "1[.]2[.]3[.]4"),
+        ("詳細は1.2.3.4をご確認", "詳細は1[.]2[.]3[.]4をご確認"),
+        ("pay@1.2.3.4.", "pay@1[.]2[.]3[.]4."),
+        ("user:pw@evil.com", "user:pw@evil[.]com"),
+        # Four small numbers are an address, a version string or not.
+        ("Build 10.0.0.1", "Build 10[.]0[.]0[.]1"),
+    ],
+)
+def test_free_text_defangs_a_link_in_any_script_and_a_bare_ip(typed, shown):
+    assert _free(typed) == shown
+    assert _free(shown) == shown
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "請求書を審査中です。運送会社の回答を待っています。PDFを確認します。",
+        # Sentences that begin with a word that is also a top-level domain.
+        "確認しました。みんなで対応します。世界中の取引先に連絡します。",
+        "我们需要更多时间。中国的公司还没有回复。网站也在维护。",
+        "e.g. the invoice, i.e. no. 5, z.B. so, a.m. or p.m.",
+        "1.5 or 1.234.567,89 or 1,234,567.89 or 1.234.567.890",
+        "22.12.2026, 22.12.2026 14.30, 14.30.15",
+        "1.2.3 then v2.10.4",
+        "Wait. Then. Done",
+    ],
+)
+def test_free_text_leaves_sentences_amounts_dates_and_versions_alone(typed):
+    assert _free(typed) == typed
+
+
+def test_a_name_that_is_an_ip_address_or_a_marked_script_domain_is_defanged():
+    """The same gaps in a name, which comes from outside the workspace."""
+    assert _name("Acme 1.2.3.4/login") == "Acme 1[.]2[.]3[.]4/login"
+    assert _name("１。２。３。４") == "1[.]2[.]3[.]4"
+    assert _name("उदाहरण.भारत") == "उदाहरण[.]भारत"
+    assert _name("Acme 2.10.4 (22.12.2026)") == "Acme 2.10.4 (22.12.2026)"
+
+
+def test_the_length_cut_never_leaves_a_live_link():
+    """Cutting text can end a word early and make it a top-level domain, or a
+    number too big for an address one that fits."""
+    for typed in ("правда。рфпожалуйста", "1.2.3.444 and more", "a.bc правда。рфпожалуйста x.yz"):
+        for limit in range(1, len(typed) + 12):
+            out = free_text_for_email(typed, max_length=limit)
+            assert len(out) <= limit
+            assert not re.search(r"。рф(?![а-я])", out), (limit, out)
+            assert not re.search(r"1\.2\.3\.\d", out) or "444" in out, (limit, out)
+            assert free_text_for_email(out, max_length=limit) == out
+    for limit in range(1, 24):
+        out = str(name_for_email("1.2.3.444 and more", max_length=limit))
+        assert len(out) <= limit
+        assert not re.search(r"1\.2\.3\.\d", out) or "444" in out, (limit, out)
+
+
+def test_free_text_filtered_twice_is_the_same_text():
+    typed = "https://pay.example/x правда。рф 1.2.3.4 //evil.com http[://]a <b>"
+    once = _free(typed)
+    assert "[[" not in once
+    assert _free(once) == once
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        "1.",
+        "1",
+        "1。",
+        "a.",
+        "a。",
+        "。",
+        ".",
+        "例え。jp",
+        "рф。",
+        "www.",
+        "://",
+        "h",
+        "भा.",
+        "<",
+        "٪",
+    ],
+)
+def test_a_long_hostile_text_is_filtered_quickly(piece):
+    typed = piece * (100_000 // len(piece))
+    for clean in (_free, _name):
+        started = time.perf_counter()
+        assert len(clean(typed)) <= 500
+        # Linear work takes well under a second; a quadratic pass takes minutes.
+        assert time.perf_counter() - started < 10
+
+
+def test_the_top_level_domain_list_is_the_published_one():
+    from app.utils.top_level_domains import top_level_domains
+
+    known = top_level_domains()
+    assert len(known) > 1400
+    assert {"com", "jp", "рф", "भारत", "みんな", "xn--p1ai"} <= known
+    assert not {"", "example", "pdf"} & known
+    assert all(tld == tld.casefold() and "#" not in tld for tld in known)
 
 
 def test_the_invite_the_partner_notices_and_the_claim_notice_filter_their_names():

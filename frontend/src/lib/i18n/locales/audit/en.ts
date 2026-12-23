@@ -332,6 +332,7 @@ export const enAudit = {
 	'audit.action.privacy.erasure.deferred': "Personal data erasure deferred (open records)",
 	'audit.action.privacy.erasure.deferral_closed': "Deferred erasure closed (account already erased)",
 	'audit.action.privacy.erasure.extended': "Time to answer an erasure request extended",
+	'audit.action.privacy.erasure.extension_email_undelivered': "Extension email to a person did not reach them",
 	'audit.action.privacy.erasure.override': "Deferred erasure overridden by an admin",
 	'audit.action.privacy.subprocessor_notice_sent': "Sub-processor notice sent",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Sub-processor notice delivered by hand",

@@ -145,6 +145,33 @@ race answered `201` for the sweep's invoice. Queued behind the sweep, it reads
 the committed period and answers the idempotent `200`
 (`test_generate_now_queues_behind_the_sweep_on_the_template_row`).
 
+### The anomaly model is asked before the lock
+
+With the opt-in LLM anomaly rule on (`fraud_rules.llm_anomaly_enabled`), a
+generated invoice's check calls an outside model, which can take 30 seconds. It
+used to run inside `refresh_warnings`, under the template's row lock. Now the
+sweep, `generate-now` and a back-filling `resume` all do this
+(`docs/decisions.md` §886):
+
+1. Read the template and the vendor's approved history unlocked, then end the
+   transaction (`ask_anomaly_ahead`). Nothing is locked and no tenant
+   connection is held while the model answers.
+2. Lock the template, generate, and read the same facts again. The answer is
+   used only if all of them are unchanged: the vendor, the invoice's number,
+   date and figures, and the approved history the model was shown.
+3. If anything changed, roll back and ask again, `ANOMALY_ASK_ATTEMPTS` (3)
+   times in all. After that nothing is generated and it is recorded as a failed
+   generation: the period stays due for the next tick, and a person gets the
+   coded 503 `recurring_generation_failed`.
+
+The finding commits with the invoice, so there is never a generated invoice
+whose answer is still to come, and a process that dies while waiting has written
+nothing. A model error or timeout means no finding, as everywhere else. Racing
+generations may each ask; the lock and the unique index still allow one invoice.
+`generate_one` refuses to run with the rule on and no answer
+(`AnomalyAnswerOutdated`), so a new caller cannot call the model under its lock.
+With the rule off, none of this runs.
+
 **The sweep never moves money.** It only creates an `Invoice` in the queue; the
 CFO-gated payment run is what funds it, exactly as for a manually-uploaded bill.
 
@@ -602,6 +629,11 @@ seeded tenant. Additive + skip-if-exists, like the rest of `seed_extras`.
   and the sweep), a valid code is stamped unchanged, the list flag / filter /
   summary count, the flag on every PATCH / pause / resume / end response
   (`_respond`), and `gl_code_off_chart` agreeing with `InvoiceChart.judge`.
+- `backend/tests/test_recurring_anomaly_check.py` — the anomaly rule on real
+  Postgres: the template row taken `NOWAIT`, and no other open transaction, from
+  inside the model call on all three doors; a changed template, history or
+  cadence asked about again; giving up; a model failure; racing generations;
+  catch-up; the rule off.
 - Backend `pytest` covers the model, the schemas, the router (CRUD + lifecycle +
   the `409`-once-generated delete guard), the period_key derivation, and the
   idempotency invariant (a double generate for one period creates exactly one

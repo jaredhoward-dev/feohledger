@@ -75,10 +75,14 @@ from app.services.rate_limit import (
     check_auth_failures,
     check_rate_limit,
     clear_auth_failures,
+    login_failure_bucket,
+    mint_known_client,
+    presents_known_client,
     record_auth_failure,
     resolve_client_ip,
 )
 from app.services.session_management import (
+    SUPPLIER_PORTAL,
     describe_user_agent,
     end_session,
     logout_blocklist_ttl,
@@ -110,11 +114,12 @@ async def _send_vendor_email_otp(vu: VendorUser, code: str) -> None:
     """Deliver the email-OTP backup code to the vendor user's account address via
     the configured email adapter (console in dev). The code is the only sensitive
     field and is passed in the body only — never logged."""
+    greeting = name_for_email(vu.full_name, fallback="there")
     msg = EmailMessage(
         to=vu.email,
         subject="Your supplier portal sign-in code",
         body_text=(
-            f"Hi {vu.full_name},\n\n"
+            f"Hi {greeting},\n\n"
             f"Your sign-in code is: {code}\n\n"
             f"It expires in {settings.mfa_email_otp_ttl_seconds // 60} minutes. "
             "If you didn't try to sign in, ignore this email and consider "
@@ -128,7 +133,7 @@ async def _send_vendor_email_otp(vu: VendorUser, code: str) -> None:
 
 
 async def _reject_portal_login(
-    identity: str,
+    budget: tuple[str, str],
     vu: VendorUser | None,
     *,
     ip: str,
@@ -160,7 +165,9 @@ async def _reject_portal_login(
     Returns the exception for the caller to `raise`, so the control flow stays
     visible at the branch.
     """
-    await record_auth_failure("portal_login", identity, window_seconds=LOGIN_FAILURE_WINDOW_SECONDS)
+    # The tenant-scoped address's shared budget, or the presenting known
+    # client's own (`login_failure_bucket`, decisions §892).
+    await record_auth_failure(*budget, window_seconds=LOGIN_FAILURE_WINDOW_SECONDS)
     queue_auth_audit(
         # `None` whenever there is no tenant DB to route the row to — an
         # unknown address, or a legacy vendor-user row with no org. Passed
@@ -242,6 +249,7 @@ async def _mint_portal_session(
             ip=resolve_client_ip(request),
             user_agent=request.headers.get("user-agent"),
             method=method,
+            organization_id=SUPPLIER_PORTAL,
         )
     return PortalTokenResponse(
         access_token=token,
@@ -272,13 +280,19 @@ async def portal_login(
     # because a vendor address is only unique WITHIN a tenant DB — keying on
     # the address alone would let one tenant's traffic throttle another
     # tenant's supplier.
+    # A known client (one that proved this password before) spends its own
+    # budget instead, as on the employee twin (decisions §892); a request
+    # carrying a proof is checked after the lookup, which the proof's check
+    # needs (it is bound to the stored hash).
     identity = auth_identity_key(slug, body.email)
-    await check_auth_failures(
-        "portal_login",
-        identity,
-        limit=LOGIN_FAILURE_LIMIT,
-        window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
-    )
+    proof_presented = presents_known_client(body.known_client)
+    if not proof_presented:
+        await check_auth_failures(
+            "portal_login",
+            identity,
+            limit=LOGIN_FAILURE_LIMIT,
+            window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
+        )
     ip = resolve_client_ip(request) or "unknown"
     # Case-insensitive, exact match first — the same rule as the employee
     # login (`api/auth._user_by_email`, `utils/emails`).
@@ -289,6 +303,13 @@ async def portal_login(
         .limit(1)
     )
     vu = result.scalar_one_or_none()
+    budget = login_failure_bucket(
+        "portal_login", identity, body.known_client, vu.hashed_password if vu is not None else None
+    )
+    if proof_presented:
+        await check_auth_failures(
+            *budget, limit=LOGIN_FAILURE_LIMIT, window_seconds=LOGIN_FAILURE_WINDOW_SECONDS
+        )
 
     if not vu or not vu.hashed_password or not vu.is_active:
         # Equalize timing with the wrong-password path so the response time
@@ -297,7 +318,7 @@ async def portal_login(
         # acquire work the other does not do.
         await dummy_verify()
         raise await _reject_portal_login(
-            identity,
+            budget,
             vu,
             ip=ip,
             reason=(
@@ -310,9 +331,11 @@ async def portal_login(
         # Until this shipped, a brute-force against a supplier account left no
         # trace at all — the employee twin has written `auth.login.failure`
         # since it was built.
-        raise await _reject_portal_login(identity, vu, ip=ip, reason="bad_password")
+        raise await _reject_portal_login(budget, vu, ip=ip, reason="bad_password")
 
     await clear_auth_failures("portal_login", identity)
+    if budget[0] != "portal_login":
+        await clear_auth_failures(*budget)
 
     # Replace a hash still stored under a scheme we no longer write, while the
     # plaintext that just verified is in scope — the only moment it exists. It
@@ -322,6 +345,8 @@ async def portal_login(
     # factor would skip the upgrade for exactly the suppliers that have one.
     # Never fails the login — see `services/credential_upgrade`.
     await upgrade_password_hash(db, vu, body.password)
+    # Bound to the hash now stored (decisions §892).
+    known_client = mint_known_client("portal_login", identity, vu.hashed_password)
 
     vu.last_login_at = datetime.now(UTC)
     await db.commit()
@@ -331,7 +356,9 @@ async def portal_login(
     # painless. MFA is opt-in per vendor user (no org-wide enforcement yet).
     if settings.mfa_enabled and vu.mfa_enabled and vu.mfa_secret:
         challenge_token = mfa.create_vendor_challenge_token(vu.id)
-        return PortalMFAChallengeResponse(mfa_challenge_token=challenge_token)
+        return PortalMFAChallengeResponse(
+            mfa_challenge_token=challenge_token, known_client=known_client
+        )
 
     # Mint FIRST, audit second — the same order `portal_mfa_challenge` and
     # `api/auth.verify_mfa` use, for the same reason: `_mint_portal_session`
@@ -340,6 +367,7 @@ async def portal_login(
     # Redis blip leave a permanent, immutable row asserting a completed sign-in
     # for a request that 500'd and handed back no token.
     session = await _mint_portal_session(vu, request, method="password")
+    session.known_client = known_client
     await _audit_portal_login_success(vu, ip=ip, method="password")
     return session
 

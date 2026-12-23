@@ -169,6 +169,21 @@ _EN: dict[str, str] = {
         "lists what holds it, with a link to each kind, and lets an "
         "administrator override the deferral."
     ),
+    "notif.erasure_extension_undelivered.title": (
+        "Tell a person yourself: an extension email did not get through"
+    ),
+    "notif.erasure_extension_undelivered.body": (
+        "The email telling a person that the answer to their erasure request of "
+        "{received} is now due by {due} bounced or was reported as spam. Tell them "
+        "yourself, with the reason, by {tell_by}. Privacy shows the request and the "
+        "reason."
+    ),
+    "notif.erasure_extension_undelivered.body_late": (
+        "The email telling a person that the answer to their erasure request of "
+        "{received} is now due by {due} bounced or was reported as spam. They had to "
+        "be told, with the reason, by {tell_by}, so tell them yourself now. Privacy "
+        "shows the request and the reason."
+    ),
     # To the person whose own erasure request's answer was extended (decisions
     # §874). ``rights`` is the profile card's text, word for word
     # (``tests/test_erasure_extension_email.py``).
@@ -321,6 +336,22 @@ _DE: dict[str, str] = {
         "ist bis {due} fällig. Datenschutz zeigt, was sie aufhält, mit einem "
         "Link zu jeder Art, und ein Administrator kann die Zurückstellung "
         "aufheben."
+    ),
+    "notif.erasure_extension_undelivered.title": (
+        "Informieren Sie eine Person selbst: E-Mail zur Fristverlängerung kam nicht an"
+    ),
+    "notif.erasure_extension_undelivered.body": (
+        "Die E-Mail, die einer Person mitteilt, dass die Antwort auf ihren "
+        "Löschantrag vom {received} nun bis {due} fällig ist, war unzustellbar oder "
+        "wurde als Spam gemeldet. Informieren Sie die Person selbst bis {tell_by} und"
+        " nennen Sie den Grund. Datenschutz zeigt den Antrag und den Grund."
+    ),
+    "notif.erasure_extension_undelivered.body_late": (
+        "Die E-Mail, die einer Person mitteilt, dass die Antwort auf ihren "
+        "Löschantrag vom {received} nun bis {due} fällig ist, war unzustellbar oder "
+        "wurde als Spam gemeldet. Die Person musste bis {tell_by} mit dem Grund "
+        "informiert werden. Informieren Sie sie deshalb jetzt selbst. Datenschutz "
+        "zeigt den Antrag und den Grund."
     ),
     "erasure_extended.subject": "{workspace} braucht mehr Zeit für Ihren Löschantrag",
     "erasure_extended.body": (
@@ -483,6 +514,22 @@ _FR: dict[str, str] = {
         "plus tard le {due}. Confidentialité indique ce qui le retient, avec un "
         "lien vers chaque type, et permet à un administrateur de lever le "
         "report."
+    ),
+    "notif.erasure_extension_undelivered.title": (
+        "Informez vous-même une personne : l'e-mail de prolongation n'est pas parvenu"
+    ),
+    "notif.erasure_extension_undelivered.body": (
+        "L'e-mail informant une personne que la réponse à sa demande d'effacement du "
+        "{received} est désormais due au plus tard le {due} a été rejeté ou signalé "
+        "comme indésirable. Informez-la vous-même, avec le motif, au plus tard le "
+        "{tell_by}. Confidentialité affiche la demande et le motif."
+    ),
+    "notif.erasure_extension_undelivered.body_late": (
+        "L'e-mail informant une personne que la réponse à sa demande d'effacement du "
+        "{received} est désormais due au plus tard le {due} a été rejeté ou signalé "
+        "comme indésirable. Elle devait être informée, avec le motif, au plus tard le"
+        " {tell_by} : informez-la vous-même dès maintenant. Confidentialité affiche "
+        "la demande et le motif."
     ),
     "erasure_extended.subject": (
         "{workspace} a besoin de plus de temps pour répondre à votre demande de suppression"
@@ -647,6 +694,21 @@ _ES: dict[str, str] = {
         "{due}. Privacidad muestra qué la retiene, con un enlace a cada tipo, y "
         "permite a un administrador anular el aplazamiento."
     ),
+    "notif.erasure_extension_undelivered.title": (
+        "Informe usted a una persona: el correo sobre la ampliación no llegó"
+    ),
+    "notif.erasure_extension_undelivered.body": (
+        "El correo que informa a una persona de que la respuesta a su solicitud de "
+        "supresión del {received} vence ahora el {due} fue rechazado o marcado como "
+        "spam. Infórmele usted, con el motivo, a más tardar el {tell_by}. Privacidad "
+        "muestra la solicitud y el motivo."
+    ),
+    "notif.erasure_extension_undelivered.body_late": (
+        "El correo que informa a una persona de que la respuesta a su solicitud de "
+        "supresión del {received} vence ahora el {due} fue rechazado o marcado como "
+        "spam. Había que informarle, con el motivo, a más tardar el {tell_by}, así "
+        "que infórmele usted ahora. Privacidad muestra la solicitud y el motivo."
+    ),
     "erasure_extended.subject": (
         "{workspace} necesita más tiempo para responder a su solicitud de eliminación"
     ),
@@ -806,6 +868,21 @@ _PT_BR: dict[str, str] = {
         "Privacidade mostra o que a retém, com um link para cada tipo, e "
         "permite que um administrador anule o adiamento."
     ),
+    "notif.erasure_extension_undelivered.title": (
+        "Informe você mesmo uma pessoa: o e-mail sobre a prorrogação não chegou"
+    ),
+    "notif.erasure_extension_undelivered.body": (
+        "O e-mail que informa uma pessoa de que a resposta à solicitação de exclusão "
+        "dela de {received} agora vence em {due} foi devolvido ou marcado como spam. "
+        "Informe-a você mesmo, com o motivo, até {tell_by}. Privacidade mostra a "
+        "solicitação e o motivo."
+    ),
+    "notif.erasure_extension_undelivered.body_late": (
+        "O e-mail que informa uma pessoa de que a resposta à solicitação de exclusão "
+        "dela de {received} agora vence em {due} foi devolvido ou marcado como spam. "
+        "Ela precisava ser informada, com o motivo, até {tell_by}, então informe-a "
+        "você mesmo agora. Privacidade mostra a solicitação e o motivo."
+    ),
     "erasure_extended.subject": (
         "{workspace} precisa de mais tempo para responder à sua solicitação de exclusão"
     ),
@@ -957,6 +1034,22 @@ _JA: dict[str, str] = {
         "だその人物を参照しているため、消去は保留されています。回答期限は {due}"
         " です。プライバシー画面で保留の理由と各種類へのリンクを確認でき、管理者は保"
         "留を解除できます。"
+    ),
+    "notif.erasure_extension_undelivered.title": (
+        "ご本人に直接お伝えください：期限延長のメールが届きませんでした"
+    ),
+    "notif.erasure_extension_undelivered.body": (
+        "{received} の消去リクエストへの回答期限が {due} に延長"
+        "されたことをご本人に知らせるメールが、不達になったか、迷惑メールとして報"
+        "告されました。{tell_by} までに、理由を添えてご自身で伝えてくだ"
+        "さい。プライバシー画面でリクエストと理由を確認できます。"
+    ),
+    "notif.erasure_extension_undelivered.body_late": (
+        "{received} の消去リクエストへの回答期限が {due} に延長"
+        "されたことをご本人に知らせるメールが、不達になったか、迷惑メールとして報"
+        "告されました。{tell_by} までに理由を添えて伝える必要があったた"
+        "め、今すぐご自身で伝えてください。プライバシー画面でリクエストと理由を確"
+        "認できます。"
     ),
     "erasure_extended.subject": "{workspace}：アカウント削除リクエストの回答期限が延長されました",
     "erasure_extended.body": (

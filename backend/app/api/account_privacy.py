@@ -54,7 +54,11 @@ from app.api.auth import (
     workspace_sign_in_url,
 )
 from app.api.deps import get_current_user
-from app.api.refusals import coded_refusal
+from app.api.refusals import (
+    ERASURE_REPORT_BEING_SENT,
+    ERASURE_REPORT_BEING_SENT_MESSAGE,
+    coded_refusal,
+)
 from app.database import get_control_db
 from app.models.data_subject_request import (
     REQUEST_ERASURE,
@@ -101,6 +105,7 @@ from app.services.privacy_erasure import (
 )
 from app.services.privacy_export import build_account_export, stream_account_export
 from app.services.rate_limit import check_rate_limit
+from app.services.scheduled_reports import ReportBeingSent
 from app.services.segregation_holds import KINDS as OPEN_RECORD_KINDS
 from app.services.segregation_holds import HeldByOpenRecords
 from app.services.session_management import list_sessions
@@ -551,6 +556,14 @@ async def erase_my_account(
             db, control_db, here=(org_id, org_slug), user_id=user_id, blockers=blockers
         )
         raise _blocked(blockers, deferrals) from None
+    except ReportBeingSent:
+        # Nothing was erased; the person asks again (decisions §888).
+        await control_db.rollback()
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(ERASURE_REPORT_BEING_SENT, ERASURE_REPORT_BEING_SENT_MESSAGE),
+        ) from None
     except (AccountStillInWorkspaces, WorkspaceOwnerProtected, LastAdminLockout):
         # Something changed between the check above and the account lock (an
         # invitation accepted, ownership handed over, the other admin gone).

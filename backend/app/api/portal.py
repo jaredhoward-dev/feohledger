@@ -121,6 +121,7 @@ from app.services.vendor_tax_id import resolve_masked_tax_id
 from app.services.workflow_engine import (
     create_workflow_instance,
     create_workflow_step,
+    ensure_workflow_instance,
     get_workflow_instance,
     is_step_enabled,
     transition_invoice,
@@ -856,7 +857,11 @@ async def resubmit_invoice(
 
     instance = await get_workflow_instance(db, inv.id)
     if instance is None:
-        instance = await create_workflow_instance(db, inv)
+        # Stored without one: marked as given it late (decisions §891), also
+        # where the workspace's workflow has to be created for it.
+        instance = await ensure_workflow_instance(db, inv) or await create_workflow_instance(
+            db, inv, late=True
+        )
 
     # Read the invoice's OWN frozen snapshot, not the live definition — an
     # in-flight invoice runs the pipeline it was created under.

@@ -8,7 +8,8 @@ Three subject types, each living in a different place:
                          holds, the membership and its settings and roles from
                          the control DB; the tenant DB contributes the CONTENT
                          of their activity (the audit actions they authored,
-                         their in-app notifications, their expense reports).
+                         their in-app notifications, their assistant
+                         conversations, their expenses).
                          Never another workspace's data, and never a fact that
                          belongs to the person's account (passkeys, IdP link,
                          second-factor state, language, acceptances given
@@ -48,16 +49,17 @@ leg deletes through — so the two can never disagree about what is held.
 is one download away.** The collections that can grow without bound for a
 single subject — audit events, notifications, expense reports and their
 expenses, chat messages, contracts, virtual cards, a vendor's invoices and
-payments, and the document manifest — are cut at :data:`MAX_EXPORT_ROWS` in the
-``POST /privacy/dsar`` response and wrapped by :func:`_capped` with a
-``truncated`` flag and the true total beside them. That response is built on the
-event loop and held in memory whole, so it has to be bounded. A cap is not a
-completeness answer on its own, though: GDPR Art. 15 owes the subject the whole
-set, not a tally of what was left out. So every capped section is declared once
-as a :class:`_Section` (a column select plus its serialiser), and the same
-declaration drives both readers — :func:`build_dsar_bundle` reads the first
-:data:`MAX_EXPORT_ROWS` of it, and :func:`stream_full_dsar_bundle` streams all of
-it off a server-side cursor, uncapped, for ``GET /privacy/dsar/{id}/bundle``.
+payments, the privacy requests about the subject, and the document manifest —
+are cut at :data:`MAX_EXPORT_ROWS` in the ``POST /privacy/dsar`` response and
+wrapped by :func:`_capped` with a ``truncated`` flag and the true total beside
+them. That response is built on the event loop and held in memory whole, so it
+has to be bounded. A cap is not a completeness answer on its own, though: GDPR
+Art. 15 owes the subject the whole set, not a tally of what was left out. So
+every capped section is declared once as a :class:`_Section` (a column select
+plus its serialiser), and the same declaration drives both readers —
+:func:`build_dsar_bundle` reads the first :data:`MAX_EXPORT_ROWS` of it, and
+:func:`stream_full_dsar_bundle` streams all of it off a server-side cursor,
+uncapped, for ``GET /privacy/dsar/{id}/bundle``.
 One declaration means the preview and the complete bundle cannot disagree about
 what a section holds (``docs/decisions.md`` §369). The few small,
 naturally-bounded lists — a user's roles and push devices, a vendor's
@@ -77,11 +79,11 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.assistant import AssistantUserUsage
+from app.models.assistant import AssistantUserUsage, Conversation, ConversationMessage
 from app.models.contract import Contract
 from app.models.data_subject_request import (
     SUBJECT_USER,
@@ -96,6 +98,7 @@ from app.models.membership import Membership
 from app.models.membership_invitation import MembershipInvitation
 from app.models.notification import Notification
 from app.models.organization import Organization
+from app.models.owner_claim import OwnerClaim, OwnerClaimCosignature
 from app.models.ownership_dispute import OwnershipDispute, OwnershipDisputeDocument
 from app.models.payment import Payment
 from app.models.sanctions_adjudication import SanctionsAdjudication
@@ -109,8 +112,10 @@ from app.models.vendor_user_legal_acceptance import VendorUserLegalAcceptance
 from app.models.virtual_card import VirtualCard
 from app.models.webauthn_credential import WebAuthnCredential
 from app.models.workflow import AuditLog
+from app.services.erasure_deferral_notices import answer_term, asked_by_the_person
 from app.services.member_names import is_erased_account, is_erased_member, not_erased
 from app.services.memberships import load_member
+from app.services.owner_claims import REASON_OWNER_CANCELLED, REASON_TRANSFERRED
 from app.services.privacy_documents import collect_subject_documents, documents_manifest
 from app.services.sanctions_categories import categories_from_raw_response
 from app.utils.bank_masking import mask_bank_details, mask_beneficial_owner_data
@@ -160,8 +165,11 @@ DSAR_COUNTED_SECTIONS: tuple[str, ...] = (
     "legal_acceptances",
     "assistant_usage",
     "ownership_disputes",
+    "ownership_claims",
     "audit_events",
     "notifications",
+    "assistant_conversations",
+    "assistant_messages",
     "expense_reports",
     "expenses",
     "related_invoices",
@@ -173,6 +181,7 @@ DSAR_COUNTED_SECTIONS: tuple[str, ...] = (
     "vendor_change_requests",
     "sanctions_checks",
     "sanctions_adjudications",
+    "privacy_requests",
     "documents",
 )
 
@@ -309,6 +318,98 @@ def _documents_view(docs: list, *, cap: int | None) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# privacy requests — the same section for every subject type
+# ---------------------------------------------------------------------------
+
+# The marker that stands where a staff note on a privacy request was withheld:
+# an override's reason (decisions §859), an erasure's note, an unmasked
+# export's justification. It says a note exists and who to ask. It names no
+# legal basis, unlike `FRAUD_CONTROL_NOTE_WITHHELD`: these notes are about how
+# a request was handled, not about payment fraud (decisions §879).
+PRIVACY_REQUEST_NOTE_WITHHELD = (
+    "Withheld: an internal note about how this request was handled. "
+    "Ask the organization that gave you this file if you want it reviewed."
+)
+
+
+def _privacy_request_entry(r: Any) -> dict:
+    """One privacy request about the subject. ``r`` is a column row carrying
+    every column :data:`_PRIVACY_REQUEST_COLUMNS` names.
+
+    Who recorded it and who extended it name employees and are left out, as
+    a reviewer's id is elsewhere (Art. 15(4)); what is said is whether the
+    subject made it in the app themselves. An extension's reason is owed to
+    the person (Art. 12(3), decisions §867). A note is staff's and withheld,
+    except on a request the subject made, where no one else wrote it.
+    """
+    own = asked_by_the_person(r)
+    term = answer_term(r)
+    return {
+        "id": str(r.id),
+        "request": r.request_type,
+        "status": r.status,
+        "requested_at": _jsonable(r.created_at),
+        "requested_in_app_by_subject": own,
+        "answered_at": _jsonable(r.completed_at),
+        # The date in force while the request waits; None once it is answered.
+        "answer_due": _jsonable(term.due) if term else None,
+        # What an erasure waits, or waited, on: counts per kind, no record.
+        "held_by": (r.record_counts or {}).get("held_by"),
+        "extension": (
+            {
+                "due": _jsonable(r.extended_due),
+                # None once the erasure is done, which clears it.
+                "reason": r.extension_reason,
+                "recorded_at": _jsonable(r.extended_at),
+                # None: not known to have been emailed.
+                "emailed_at": _jsonable(r.extension_emailed_at),
+            }
+            if r.extended_due
+            else None
+        ),
+        "note": r.note if own or not r.note else PRIVACY_REQUEST_NOTE_WITHHELD,
+    }
+
+
+#: `requested_by` is read to tell the subject's own request from the
+#: workspace's and is never returned.
+_PRIVACY_REQUEST_COLUMNS = (
+    DataSubjectRequest.id,
+    DataSubjectRequest.request_type,
+    DataSubjectRequest.subject_id,
+    DataSubjectRequest.status,
+    DataSubjectRequest.requested_by,
+    DataSubjectRequest.created_at,
+    DataSubjectRequest.completed_at,
+    DataSubjectRequest.record_counts,
+    DataSubjectRequest.note,
+    DataSubjectRequest.extended_due,
+    DataSubjectRequest.extension_reason,
+    DataSubjectRequest.extended_at,
+    DataSubjectRequest.extension_emailed_at,
+)
+
+
+def _privacy_requests_section(
+    subject_type: str, subject_id: uuid.UUID, organization_id: uuid.UUID
+) -> _Section:
+    """The privacy requests THIS workspace recorded about the subject, newest
+    first, the export being generated included: the route records it before
+    it builds the bundle, so the inline view and the download list the same."""
+    return _Section(
+        name="privacy_requests",
+        query=select(*_PRIVACY_REQUEST_COLUMNS)
+        .where(
+            DataSubjectRequest.subject_type == subject_type,
+            DataSubjectRequest.subject_id == subject_id,
+            DataSubjectRequest.organization_id == organization_id,
+        )
+        .order_by(DataSubjectRequest.created_at.desc(), DataSubjectRequest.id),
+        serialize=_privacy_request_entry,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Subject resolution
 # ---------------------------------------------------------------------------
 
@@ -437,12 +538,34 @@ async def _erased_membership_here(
     return account is not None and is_erased_member(account)
 
 
+def _loose_line_of(subject_id: uuid.UUID, organization_id: uuid.UUID) -> ColumnElement[bool]:
+    """An expense line on no report that is ``subject_id``'s own: they created
+    it, and not from a corporate-card transaction. A transaction names no
+    cardholder, so whoever minted a line from one is stamped as its creator
+    (``api/expense_cards``) though the spending may be a colleague's. What
+    says so is the line's own creation audit row, which stays when the line is
+    unmatched; a line the person typed and someone later matched to a card
+    transaction is still theirs."""
+    minted_from_card = exists().where(
+        AuditLog.entity_id == Expense.id,
+        AuditLog.action == "expense.created",
+        AuditLog.details.has_key("from_card_transaction"),
+    )
+    return and_(
+        Expense.report_id.is_(None),
+        Expense.created_by_user_id == subject_id,
+        Expense.organization_id == organization_id,
+        ~minted_from_card,
+    )
+
+
 async def _tenant_holds_records_of(
     tenant_db: AsyncSession, account_id: uuid.UUID, organization_id: uuid.UUID
 ) -> bool:
     """Does THIS tenant hold anything an employee with ``account_id`` did or
     was sent: an audit row they authored, a notification addressed to them, a
-    chat message they wrote for the AP team, or a privacy request this
+    chat message they wrote for the AP team, a conversation they had with the
+    assistant, an expense line of their own on no report, or a privacy request this
     workspace itself recorded about that id (its request history, which an
     erasure always writes, so a person this workspace erased is found here
     whatever else it holds of them)? Tenant rows only; the control plane is
@@ -464,6 +587,10 @@ async def _tenant_holds_records_of(
             SupplierChatMessage.author_user_id == account_id,
             SupplierChatMessage.author_role == ChatAuthorRole.ap_team,
         ),
+        select(Conversation.id).where(
+            Conversation.user_id == account_id, Conversation.organization_id == organization_id
+        ),
+        select(Expense.id).where(_loose_line_of(account_id, organization_id)),
     ):
         if (await tenant_db.execute(stmt.limit(1))).first() is not None:
             return True
@@ -475,8 +602,11 @@ async def _tenant_holds_records_of(
 # ---------------------------------------------------------------------------
 
 
-def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_Section]:
-    """The CONTENT of a user's activity.
+def _user_sections(
+    subject_id: uuid.UUID, organization_id: uuid.UUID, *, held_roles: set[str]
+) -> list[_Section]:
+    """The CONTENT of a user's activity. ``held_roles`` are the person's roles
+    in force here, which decide what of an old assistant answer they may see.
 
     Audit rows omit ``details`` deliberately: an audit row an admin authored
     ABOUT another subject carries that subject's identifiers, and Art. 15(4)
@@ -487,16 +617,34 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
     returns it.
 
     The records an employee's work touched (invoices they uploaded or
-    approved, exceptions they raised, a workspace closure or DSAR they asked
-    for) are not separate sections: each of those acts is one of their
+    approved, exceptions they raised, a workspace closure they asked for, a
+    DSAR they ran about someone else) are not separate sections: each of those acts is one of their
     ``audit_events`` (action + target id + time), and the records themselves
     are the organisation's business records about other parties — see
     ``backend/docs/privacy.md`` § What the export does not contain.
     """
+    # Local: the orchestrator pulls in every assistant tool.
+    from app.services.assistant.orchestrator import redact_stored_turn
+
     report_filter = (
         ExpenseReport.employee_user_id == subject_id,
         ExpenseReport.organization_id == organization_id,
     )
+
+    def assistant_message(m: Any) -> dict:
+        # As the person's own conversation history shows it: an answer built on
+        # a tool their roles no longer allow is withheld. The tools are named;
+        # what one returned is the workspace's records, not the person's data.
+        content, invocations = redact_stored_turn(m.content, m.tool_calls, held_roles)
+        return {
+            "id": str(m.id),
+            "conversation_id": str(m.conversation_id),
+            "role": m.role,
+            "content": content,
+            "tools": [i.get("tool") for i in invocations],
+            "created_at": _jsonable(m.created_at),
+        }
+
     return [
         _Section(
             name="audit_events",
@@ -548,6 +696,50 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
             },
         ),
         _Section(
+            name="assistant_conversations",
+            query=select(
+                Conversation.id,
+                Conversation.title,
+                Conversation.created_at,
+                Conversation.updated_at,
+            )
+            .where(
+                Conversation.user_id == subject_id,
+                Conversation.organization_id == organization_id,
+            )
+            .order_by(Conversation.created_at.desc(), Conversation.id),
+            serialize=lambda c: {
+                "id": str(c.id),
+                "title": c.title,
+                "created_at": _jsonable(c.created_at),
+                "updated_at": _jsonable(c.updated_at),
+            },
+        ),
+        _Section(
+            name="assistant_messages",
+            query=select(
+                ConversationMessage.id,
+                ConversationMessage.conversation_id,
+                ConversationMessage.role,
+                ConversationMessage.content,
+                ConversationMessage.tool_calls,
+                ConversationMessage.created_at,
+            )
+            .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
+            .where(
+                Conversation.user_id == subject_id,
+                Conversation.organization_id == organization_id,
+            )
+            # A turn's question and answer share one timestamp: question first.
+            .order_by(
+                ConversationMessage.created_at.desc(),
+                ConversationMessage.conversation_id,
+                case((ConversationMessage.role == "user", 0), else_=1),
+                ConversationMessage.id,
+            ),
+            serialize=assistant_message,
+        ),
+        _Section(
             name="expense_reports",
             query=select(
                 ExpenseReport.id,
@@ -576,7 +768,11 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
         ),
         # Every line on every one of the subject's reports — joined, not
         # restricted to the reports the inline response happened to return, so
-        # the section and its total are the same set.
+        # the section and its total are the same set. And every line they
+        # created that sits on no report yet, which is theirs until it does
+        # (`_loose_line_of`, which leaves out one made from a card
+        # transaction). One they added to a colleague's report is the
+        # colleague's claim.
         _Section(
             name="expenses",
             query=select(
@@ -590,8 +786,13 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
                 Expense.currency,
                 Expense.status,
             )
-            .join(ExpenseReport, Expense.report_id == ExpenseReport.id)
-            .where(*report_filter)
+            .outerjoin(ExpenseReport, Expense.report_id == ExpenseReport.id)
+            .where(
+                or_(
+                    and_(*report_filter),
+                    _loose_line_of(subject_id, organization_id),
+                )
+            )
             .order_by(Expense.expense_date, Expense.id),
             serialize=lambda e: {
                 "id": str(e.id),
@@ -605,6 +806,7 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
                 "status": str(e.status),
             },
         ),
+        _privacy_requests_section(SUBJECT_USER, subject_id, organization_id),
     ]
 
 
@@ -695,6 +897,76 @@ def _dispute_entry(d: OwnershipDispute, docs: list[OwnershipDisputeDocument]) ->
             for doc in docs
         ],
     }
+
+
+async def _ownership_claims(
+    control_db: AsyncSession,
+    *,
+    subject_id: uuid.UUID,
+    membership_ids: list[uuid.UUID],
+    organization_id: uuid.UUID | None = None,
+) -> list[tuple[uuid.UUID, dict]]:
+    """The claims on a workspace's ownership the person took part in, as
+    ``(organization_id, entry)``, oldest first: as the claimant, as an admin
+    who co-signed, or as the owner it was made against. A claim names that
+    owner by membership id only, so one made against an owner whose membership
+    is gone is found only if they ended it themselves, by cancelling it or
+    transferring the workspace (``resolved_by_id``); any other cannot be
+    matched to them.
+    ``None`` for ``organization_id`` reads every workspace, for the person's
+    own export only.
+
+    Left out: who else took part, which is about them (Art. 15(4)), and the
+    DNS value that proves a claim, which is a credential while one is open.
+    """
+    signed_at = (
+        select(OwnerClaimCosignature.signed_at)
+        .where(
+            OwnerClaimCosignature.claim_id == OwnerClaim.id,
+            OwnerClaimCosignature.user_id == subject_id,
+        )
+        .scalar_subquery()
+    )
+    stmt = (
+        select(OwnerClaim, signed_at)
+        .where(
+            or_(
+                OwnerClaim.claimant_user_id == subject_id,
+                OwnerClaim.owner_membership_id.in_(membership_ids),
+                and_(
+                    OwnerClaim.resolution_reason.in_((REASON_OWNER_CANCELLED, REASON_TRANSFERRED)),
+                    OwnerClaim.resolved_by_id == subject_id,
+                ),
+                signed_at.is_not(None),
+            )
+        )
+        .order_by(OwnerClaim.started_at, OwnerClaim.id)
+    )
+    if organization_id is not None:
+        stmt = stmt.where(OwnerClaim.organization_id == organization_id)
+    out = []
+    for claim, co_signed_at in (await control_db.execute(stmt)).all():
+        if claim.claimant_user_id == subject_id:
+            role = "claimant"
+        elif co_signed_at is not None:
+            role = "co_signer"
+        else:
+            role = "owner"
+        entry = {
+            "id": str(claim.id),
+            "role": role,
+            "started_at": _jsonable(claim.started_at),
+            "completes_at": _jsonable(claim.completes_at),
+            "co_signed_at": _jsonable(co_signed_at),
+            "backing": claim.backing,
+            "backed_at": _jsonable(claim.backed_at),
+            "backing_domain": claim.backing_domain,
+            "resolved_at": _jsonable(claim.resolved_at),
+            "outcome": claim.outcome,
+            "resolution_reason": claim.resolution_reason,
+        }
+        out.append((claim.organization_id, entry))
+    return out
 
 
 def _assistant_usage_entry(u: AssistantUserUsage) -> dict:
@@ -835,6 +1107,13 @@ async def _plan_user(
         ):
             dispute_docs.setdefault(d.dispute_id, []).append(d)
 
+    claims = await _ownership_claims(
+        control_db,
+        subject_id=subject_id,
+        membership_ids=[membership.id] if membership is not None else [],
+        organization_id=organization_id,
+    )
+
     documents = await collect_subject_documents(
         subject_type=SUBJECT_USER,
         subject_id=subject_id,
@@ -917,6 +1196,7 @@ async def _plan_user(
         # control (decisions §495).
         "legal_acceptances": [_acceptance_entry(a) for a in acceptances],
         "ownership_disputes": [_dispute_entry(d, dispute_docs.get(d.id, [])) for d in disputes],
+        "ownership_claims": [entry for _org_id, entry in claims],
         # AI assistant tokens debited for the subject's turns, per month.
         "assistant_usage": [_assistant_usage_entry(u) for u in assistant_usage],
     }
@@ -934,7 +1214,11 @@ async def _plan_user(
     return _BundlePlan(
         head=head,
         documents=documents,
-        sections=_user_sections(subject_id, organization_id),
+        sections=_user_sections(
+            subject_id,
+            organization_id,
+            held_roles={r.name for r in user.roles} if user is not None else set(),
+        ),
         tail=tail,
     )
 
@@ -952,6 +1236,7 @@ ACCOUNT_EXPORT_SECTIONS: tuple[str, ...] = (
     "pending_invitations",
     "assistant_usage",
     "ownership_disputes",
+    "ownership_claims",
 )
 
 #: Said at the top of every account export: what it is and what it is not.
@@ -961,9 +1246,10 @@ ACCOUNT_EXPORT_NOTICE = (
     "versions you accepted, your active sessions, the workspaces you belong to with "
     "your roles and settings in each, and invitations waiting for you. It does not "
     "contain the business records of any workspace (invoices, approvals, expenses, "
-    "notifications, activity history). Each workspace is the controller of its own "
-    "records: to receive a copy of what a workspace holds about you, ask that "
-    "workspace's administrator for a data export."
+    "notifications, assistant conversations, activity history, privacy requests about "
+    "you). Each workspace is "
+    "the controller of its own records: to receive a copy of what a workspace holds "
+    "about you, ask that workspace's administrator for a data export."
 )
 
 
@@ -1024,7 +1310,6 @@ async def build_account_export(
             .order_by(Membership.created_at, Membership.id)
         )
     ).all()
-    org_slugs = {org.id: org.slug for _m, org in memberships}
     invitations = (
         await control_db.execute(
             select(MembershipInvitation, Organization.name)
@@ -1078,6 +1363,20 @@ async def build_account_export(
             .all()
         ):
             dispute_docs.setdefault(doc.dispute_id, []).append(doc)
+    claims = await _ownership_claims(
+        control_db, subject_id=user_id, membership_ids=[m.id for m, _org in memberships]
+    )
+    # The workspace each entry below is in, by name. Leaving one deletes the
+    # membership, so these are looked up by the rows themselves: a workspace
+    # the person has left is still named to them.
+    org_slugs = {org.id: org.slug for _m, org in memberships}
+    named = {org_id for org_id, _entry in claims}
+    named |= {r.organization_id for rows in (acceptances, assistant_usage, disputes) for r in rows}
+    if left := named - org_slugs.keys():
+        rows = await control_db.execute(
+            select(Organization.id, Organization.slug).where(Organization.id.in_(left))
+        )
+        org_slugs.update({org_id: slug for org_id, slug in rows.all()})
 
     return {
         "account": {
@@ -1144,6 +1443,9 @@ async def build_account_export(
                 "workspace": org_slugs.get(d.organization_id),
             }
             for d in disputes
+        ],
+        "ownership_claims": [
+            {**entry, "workspace": org_slugs.get(org_id)} for org_id, entry in claims
         ],
     }
 
@@ -1363,6 +1665,7 @@ async def _plan_vendor_user(
             .order_by(SupplierChatMessage.created_at, SupplierChatMessage.id),
             serialize=_chat_message_entry,
         ),
+        _privacy_requests_section(SUBJECT_VENDOR_USER, subject_id, organization_id),
     ]
     return _BundlePlan(head=head, documents=documents, sections=sections)
 
@@ -1536,6 +1839,7 @@ def _vendor_contact_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) 
                 "_note": "provider match payload withheld (describes the listed party)",
             },
         ),
+        _privacy_requests_section(SUBJECT_VENDOR_CONTACT, subject_id, organization_id),
     ]
 
 

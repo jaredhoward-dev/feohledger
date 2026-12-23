@@ -582,8 +582,12 @@ async def _usable_account(session, user_id: uuid.UUID, *, lock: bool) -> None:
     present, active and not erased (``users.erased_at``, decisions §829).
 
     With ``lock`` the account row is locked first and held to the caller's
-    commit. It is the lock every write that changes how many workspaces an
-    account is in takes (``privacy_erasure.erase_user``,
+    commit, ``FOR NO KEY UPDATE``: every one of the writers below takes ``FOR
+    UPDATE`` and waits for it, but a partner's request that holds the same
+    account ``FOR KEY SHARE`` on its own session while it provisions does not
+    block it (``api/partner.provision_child``, decisions §884). It is the
+    lock every write that changes how many workspaces an account is in takes
+    (``privacy_erasure.erase_user``,
     ``api/admin._lock_account``, ``membership_invitations.accept``), so the
     account's own deletion and this new membership cannot interleave: the
     erasure either commits first and is seen here, or waits and then counts
@@ -591,7 +595,7 @@ async def _usable_account(session, user_id: uuid.UUID, *, lock: bool) -> None:
     """
     stmt = select(User.erased_at, User.is_active).where(User.id == user_id)
     if lock:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update(key_share=True)
     row = (await session.execute(stmt)).one_or_none()
     if row is None or not row.is_active or row.erased_at is not None:
         raise AccountUnavailable(str(user_id))

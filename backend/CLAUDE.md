@@ -749,7 +749,7 @@ To add one: copy `mock_adapter.py`, implement the interface, register with the
 family's decorator.
 ## Webhook security (`services/webhook_security.py`)
 
-Every inbound webhook handler — payments, cards, ERP, email-intake, PEPPOL inbound — verifies the provider's own authentication (an HMAC over the raw body, Standard-Webhooks, or a shared header) and dedupes by the provider's event id (taken from the provider's header where it sends one — Lithic `webhook-id`, Nium `x-request-id`, decisions §555 — or, for PEPPOL inbound, the AS4 MessageId at the DB layer) before mutating state (project invariant #9). Every verifier is fail-closed, constant-time, and **never raises on any header value** (decisions §561). Shared helpers:
+Every inbound webhook handler — payments, cards, ERP, email-intake, SES events, PEPPOL inbound — verifies the provider's own authentication (an HMAC over the raw body, Standard-Webhooks, or a shared header) and dedupes by the provider's event id (taken from the provider's header where it sends one — Lithic `webhook-id`, Nium `x-request-id`, decisions §555 — or, for PEPPOL inbound, the AS4 MessageId at the DB layer) before mutating state (project invariant #9). Every verifier is fail-closed, constant-time, and **never raises on any header value** (decisions §561). Shared helpers:
 
 - `verify_hmac_sha256(secret, raw_body, provided_hex)` — constant-time HMAC-SHA256 check via `hmac.compare_digest`. Empty / missing secret or signature fail closed. `_base64` / `_base64url` variants for Intuit / Merge.dev.
 - `verify_standard_webhook(secret, msg_id, timestamp, raw_body, signature_header)` — Standard-Webhooks (Lithic): `whsec_` key, HMAC over `id.timestamp.body`, a 1-12 ASCII-digit timestamp within five minutes, any `v1,` signature in the list.
@@ -766,6 +766,7 @@ Per-tenant secrets:
 | `/api/erp/webhook/{erp_type}` | `erp.webhook_signing_secret`, sealed in `provider_credentials` |
 | `/api/erp/webhook/quickbooks` | `FEOH_ERP_QBO_WEBHOOK_VERIFIER_TOKEN` (the Intuit app's ONE verifier token; base64 HMAC over the raw body in `intuit-signature`, `webhook_security.verify_hmac_sha256_base64`; empty = every delivery refused). The tenant is the one connected to the event's `intuitaccountid` (control-plane unique realm index, migration 0117). Dedupe by CloudEvents `id` before the answer; the work runs after it, and the CDC sweep is the backstop (decisions §295). |
 | `/api/email-intake/inbound/{provider}` | `FEOH_EMAIL_INTAKE_SIGNING_SECRET` (process-level HMAC key; verified in `email_intake.verify_signature`: `t=<unix>,v2=<hex>` over `"<t>." + body` with a `±FEOH_EMAIL_INTAKE_SIGNATURE_TOLERANCE_SECONDS` replay window; the body-only v1 only while `FEOH_EMAIL_INTAKE_ACCEPT_V1_SIGNATURE` is on, decisions §832). Dedupe is `is_event_already_processed("email_intake", "<org_id>:<message_id>")` — per tenant, since one Message-ID can be addressed to several tenants (`email_intake.dedup_event_id`) — claimed right after tenant resolution and released via `release_event_claim` if invoice creation fails downstream (mirrors `api/cards.py`'s claim/release discipline) so a redelivery can retry. Recipient-token match uses `hmac.compare_digest`. |
+| `/api/email-events/ses` | `FEOH_SES_EVENTS_SECRET` (process-level; the static `X-Feoh-Email-Events-Key` header an EventBridge connection sends, `verify_shared_header_token`, checked before the body is read; empty = every delivery refused). Dedupe by the EventBridge event id, then the stored SES message id the event must match (`services/email_delivery_events.py`, decisions §880). |
 | `/api/peppol/inbound/{organization_id}` | `FEOH_PEPPOL_INBOUND_SIGNING_SECRET` (process-level HMAC key; verified by `peppol_receive.verify_inbound_signature`). Dedupe is the DB `uq_peppol_message_id` index, not Redis. |
 | `/api/catalogs/punchout/return/{tenant_slug}` | `FEOH_PUNCHOUT_RETURN_SIGNING_SECRET` (process-level HMAC key; verified in `catalogs._verify_return_signature`). Correlation is the BuyerCookie matched to a pending `PunchoutSession`. |
 | `/api/approvals/slack/interactivity` | `FEOH_SLACK_SIGNING_SECRET` (process-level HMAC key; verified in `slack_approvals._verify_slack_signature` over `v0:{X-Slack-Request-Timestamp}:{raw_body}`, with a `±FEOH_SLACK_REQUEST_MAX_AGE_SECONDS` replay window). No dedupe needed: a click decides and writes nothing (decisions §668). Returns a 200 (Slack-friendly) on every path, not 204: the opaque ack, or the in-app invoice link for a genuinely signed token. See `docs/slack-approval.md`. |
@@ -1005,7 +1006,9 @@ holds anything. The single-key adapter blocks — `sanctions` (stored at
 `peppol` (`api_key`) and `punchout` (`shared_secret`) — are sealed the same way
 and read through `provider_credentials.adapter_config` / `org_adapter_config`,
 which skips the store for a `mock` or unregistered provider; a save that changes
-their provider or host drops the key (decisions §659). Write them only through `PUT /api/organization/credentials/{block}`;
+their provider or host drops the key (decisions §659). The punch-out secret is
+entered with `shared_secret_host` and sent only to that host (`BOUND_HOSTS`,
+decisions §895). Write them only through `PUT /api/organization/credentials/{block}`;
 `PATCH /api/organization` refuses them. That PATCH replaces each top-level key
 whole, except a nested block: a `compliance` body that omits `sanctions` keeps
 the stored sanctions configuration (and so its key); only an explicit

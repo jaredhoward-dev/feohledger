@@ -329,6 +329,7 @@ export const messages = {
 	'audit.action.privacy.erasure.deferred': "Borrado de datos personales aplazado (registros abiertos)",
 	'audit.action.privacy.erasure.deferral_closed': "Borrado aplazado cerrado (cuenta ya eliminada)",
 	'audit.action.privacy.erasure.extended': "Plazo de respuesta de una solicitud de supresión ampliado",
+	'audit.action.privacy.erasure.extension_email_undelivered': "El correo sobre la ampliación del plazo no llegó a la persona",
 	'audit.action.privacy.erasure.override': "Supresión aplazada forzada por un administrador",
 	'audit.action.privacy.subprocessor_notice_sent': "Aviso de subencargados enviado",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Aviso de subencargados entregado manualmente",

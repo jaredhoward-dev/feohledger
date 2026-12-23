@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
-import { messages as de } from '#lib/i18n/locales/de.ts';
+import { messages as deMain } from '#lib/i18n/locales/de.ts';
+import { messages as deVendors } from '#lib/i18n/locales/vendors/de.ts';
 import { interpolate } from '../i18n/interpolate';
 import type { MessageKey } from '../i18n/messages';
 import { consolidationReasonLabel } from './vendorConsolidation';
+
+// The consolidation copy is in the vendors slice (decisions §893).
+const de = { ...deMain, ...deVendors };
 
 const t = (key: MessageKey, params?: Record<string, string | number>) =>
 	interpolate(EN_ALL[key], params, 'en');

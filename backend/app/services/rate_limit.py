@@ -17,7 +17,10 @@ cheap, commodity shape of that attack. See ``check_auth_failures``.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import ipaddress
+import re
+import secrets
 import time
 import uuid
 
@@ -228,10 +231,11 @@ async def check_rate_limit(
 #
 # Accepted trade-off: because the bucket is keyed on the identity, an attacker
 # who knows an address can burn that account's *password* budget and delay a
-# legitimate sign-in until the window rolls off. That is bounded (a rolling
-# window, never a sticky lock), self-healing, and does not touch the SSO or
-# passkey paths — which is the same call every mainstream implementation makes,
-# and strictly better than leaving the spray unbounded.
+# legitimate sign-in until the window rolls off — on every workspace the
+# address belongs to, and with it the passkey and mailed-code second factors,
+# which are only reached through the password step. A client that has signed
+# in to the address before is spared that: it carries a known-client proof and
+# spends a budget of its own (below, decisions §892).
 
 AUTH_FAILURE_PREFIX = "authfail:"
 
@@ -273,6 +277,112 @@ def auth_identity_key(*parts: str) -> str:
     """
     raw = "\x1f".join(p.strip().casefold() for p in parts)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+# A known-client proof (decisions §892, OWASP's "device cookie"). The password
+# step mints one for the client that just proved the password; a later sign-in
+# that presents it for the SAME identity is counted in a budget of its own,
+# keyed on that client, instead of the shared one anyone can spend by typing
+# the address. So wrong passwords from elsewhere no longer refuse the owner's
+# own browser, and the owner's own typos still meet the same limit. Stateless:
+# an HMAC under a key derived from `FEOH_SECRET_KEY`, bound to the scope, the
+# identity key and the account's stored password hash, so a proof minted for
+# one address (or one tenant's portal) is worthless for another, and every
+# proof dies with the password it proved: someone who knew an old password
+# cannot keep minted proofs as extra budgets after it is changed or reset.
+# Rotating the secret key forgets every client, which fails safe: they fall
+# back to the shared budget.
+KNOWN_CLIENT_TTL_SECONDS = 90 * 24 * 3600
+_KNOWN_CLIENT_MAX_LEN = 200
+
+
+# What ``mint_known_client`` writes: ``secrets.token_urlsafe(12)`` (16
+# characters of the URL-safe base64 alphabet) and 32 lower-case hex digits.
+_KNOWN_CLIENT_ID_RE = re.compile(r"[A-Za-z0-9_-]{16}")
+_KNOWN_CLIENT_MAC_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def _known_client_mac(
+    scope: str, identity_key: str, client_id: str, expires: int, credential: str
+) -> str:
+    key = hmac.new(settings.secret_key.encode(), b"known-client", hashlib.sha256).digest()
+    msg = "\x1f".join((scope, identity_key, client_id, str(expires), credential)).encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()[:32]
+
+
+def _known_client_parts(proof: object) -> tuple[str, int, str] | None:
+    """``(client id, expiry, mac)`` of a well-formed, unexpired proof."""
+    if not isinstance(proof, str) or not proof or len(proof) > _KNOWN_CLIENT_MAX_LEN:
+        return None
+    parts = proof.split(".")
+    if len(parts) != 3:
+        return None
+    client_id, expires_s, mac = parts
+    # Every part is checked against the exact alphabet the minter writes, so
+    # nothing past this point sees a non-ASCII string: ``hmac.compare_digest``
+    # raises on one, and a 500 reached only for an address with a password
+    # would tell a caller which addresses have accounts.
+    if not _KNOWN_CLIENT_ID_RE.fullmatch(client_id):
+        return None
+    if not (expires_s.isascii() and expires_s.isdigit()):
+        return None
+    if not _KNOWN_CLIENT_MAC_RE.fullmatch(mac):
+        return None
+    expires = int(expires_s)
+    if expires < time.time():
+        return None
+    return client_id, expires, mac
+
+
+def presents_known_client(proof: object) -> bool:
+    """Whether a request carries something shaped like a live proof. Such a
+    request has its budget decided after the account lookup, since checking
+    the proof needs the account's password hash; every other request is
+    checked against the shared budget before the lookup, as always."""
+    return _known_client_parts(proof) is not None
+
+
+def mint_known_client(scope: str, identity_key: str, credential: str) -> str:
+    """A proof that this client proved ``credential`` (the stored password
+    hash) for ``identity_key``. Call it only once the password has checked out."""
+    client_id = secrets.token_urlsafe(12)
+    expires = int(time.time()) + KNOWN_CLIENT_TTL_SECONDS
+    mac = _known_client_mac(scope, identity_key, client_id, expires, credential)
+    return f"{client_id}.{expires}.{mac}"
+
+
+def known_client_id(
+    scope: str, identity_key: str, proof: object, credential: str | None
+) -> str | None:
+    """The client id a valid, unexpired proof for this identity and stored
+    password hash names, else ``None`` (always ``None`` with no credential: an
+    address with no account or no password). Never raises: whatever a request
+    sends, a bad proof only means the shared budget."""
+    parts = _known_client_parts(proof)
+    if parts is None or not credential:
+        return None
+    client_id, expires, mac = parts
+    expected = _known_client_mac(scope, identity_key, client_id, expires, credential)
+    if not hmac.compare_digest(expected.encode(), mac.encode()):
+        return None
+    return client_id
+
+
+def login_failure_bucket(
+    scope: str, identity_key: str, proof: object, credential: str | None
+) -> tuple[str, str]:
+    """``(scope, identity key)`` of the budget a password attempt spends.
+
+    The shared budget of the submitted identity, unless the request carries a
+    valid known-client proof for it: then a budget of that client's own, under
+    ``<scope>_client``. A valid proof exists only for an account whose password
+    was proven, so this tells the holder nothing about whether the address has
+    an account; a forged or stale one lands in the shared budget, like an
+    unknown address."""
+    client_id = known_client_id(scope, identity_key, proof, credential)
+    if client_id is None:
+        return scope, identity_key
+    return f"{scope}_client", auth_identity_key(identity_key, client_id)
 
 
 def _auth_failure_key(scope: str, identity_key: str) -> str:

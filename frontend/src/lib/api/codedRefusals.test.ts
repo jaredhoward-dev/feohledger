@@ -20,6 +20,14 @@ import { messages as ptBRMain } from '../i18n/locales/pt-BR';
 import { messages as ptBRRefusal } from '../i18n/locales/refusal/pt-BR';
 import { messages as jaMain } from '../i18n/locales/ja';
 import { messages as jaRefusal } from '../i18n/locales/refusal/ja';
+// The vendors slice (decisions §893): a refusal names the vendor dialog's own
+// section heading, which lives there, so each locale's dict carries it too.
+import { enVendors } from '../i18n/locales/vendors/en';
+import { messages as deVendors } from '../i18n/locales/vendors/de';
+import { messages as frVendors } from '../i18n/locales/vendors/fr';
+import { messages as esVendors } from '../i18n/locales/vendors/es';
+import { messages as ptBRVendors } from '../i18n/locales/vendors/pt-BR';
+import { messages as jaVendors } from '../i18n/locales/vendors/ja';
 import { interpolate } from '../i18n/interpolate';
 import { setActiveFormatLocale } from '../i18n/formatLocale';
 import type { MessageKey } from '../i18n/messages';
@@ -41,12 +49,12 @@ import {
 
 // The refusal sentences are a catalogue slice (i18n/catalogues.ts); the app
 // reads both through `m()`, so the tests read them together.
-const en = { ...enMain, ...enRefusal };
-const de = { ...deMain, ...deRefusal };
-const fr = { ...frMain, ...frRefusal };
-const es = { ...esMain, ...esRefusal };
-const ptBR = { ...ptBRMain, ...ptBRRefusal };
-const ja = { ...jaMain, ...jaRefusal };
+const en = { ...enMain, ...enRefusal, ...enVendors };
+const de = { ...deMain, ...deRefusal, ...deVendors };
+const fr = { ...frMain, ...frRefusal, ...frVendors };
+const es = { ...esMain, ...esRefusal, ...esVendors };
+const ptBR = { ...ptBRMain, ...ptBRRefusal, ...ptBRVendors };
+const ja = { ...jaMain, ...jaRefusal, ...jaVendors };
 /** A key of the main catalogue or the refusal slice: what these tests index. */
 type RefusalTestKey = keyof typeof en;
 
@@ -698,6 +706,35 @@ describe('codedRefusalText', () => {
 		}
 	});
 
+	it('names the step, level and field of an approval value that is not valid (decisions §883)', () => {
+		const code = 'workflow_approval_invalid';
+		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+			const t = translator(catalogue as typeof en, loc);
+			const inLevel = codedRefusalText(
+				code,
+				{ step: 7, level: 3, field: 'required_approvals' },
+				t
+			);
+			for (const part of ['7', '3', 'required_approvals']) {
+				expect(inLevel, loc).toContain(part);
+			}
+			const inStep = codedRefusalText(code, { step: 7, level: null, field: 'approver_ids' }, t);
+			for (const part of ['7', 'approver_ids']) expect(inStep, loc).toContain(part);
+			// An invoice that keeps its own copy of the steps is entered again (§885).
+			const frozen = { step: 7, level: null, field: 'approver_ids', way_out: 'reenter' };
+			const again = codedRefusalText(code, frozen, t);
+			expect(again, loc).toBe(
+				(catalogue as typeof en)['refusal.workflowApprovalEnterAgain'].replace(
+					'{problem}',
+					inStep as string
+				)
+			);
+			expect(codedRefusalText(code, { ...frozen, way_out: null }, t), loc).toBe(inStep);
+		}
+		expect(codedRefusalText(code, { level: 1, field: 'approver_ids' }, enT)).toBeNull();
+		expect(codedRefusalText(code, { step: 1, level: 1 }, enT)).toBeNull();
+	});
+
 	it("names an expense report's status by its label, and refuses without one", () => {
 		expect(codedRefusalText('expense_report_not_draft', { status: 'submitted' }, enT)).toContain(
 			EN_ALL['expenses.reports.status.submitted']
@@ -864,6 +901,31 @@ describe('codedRefusalText', () => {
 				);
 			}
 		});
+	});
+
+	it('names the later level an approval here would strand, in all six locales (§885)', () => {
+		const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+		const texts = Object.entries(locales).map(([locale, messages]) => {
+			const text = codedRefusalText(
+				'approval_seat_needed_later',
+				{ level: ' CFO sign-off ' },
+				translator(messages, locale)
+			);
+			expect(text, locale).toBe(
+				interpolate(
+					messages['refusal.approvalSeatNeededLater'],
+					{ level: 'CFO sign-off' },
+					locale
+				)
+			);
+			expect(text, locale).toContain('CFO sign-off');
+			return text;
+		});
+		expect(new Set(texts).size).toBe(texts.length);
+		// No level to name: the server's own sentence is shown instead.
+		for (const params of [{}, { level: ' ' }, { level: 2 }]) {
+			expect(codedRefusalText('approval_seat_needed_later', params, enT)).toBeNull();
+		}
 	});
 
 	it('states a refused upload type from its list, never the raw MIME', () => {
@@ -2201,11 +2263,13 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
-	it('states an override of a deferred erasure or a delete that is refused, in every locale (decisions §859, §864)', () => {
+	it('states an override of a deferred erasure or a delete that is refused, and a report nobody receives, in every locale (decisions §859, §864, §888)', () => {
 		for (const code of [
 			'erasure_override_blocked',
 			'erasure_override_not_deferred',
-			'user_delete_override_blocked'
+			'user_delete_override_blocked',
+			'scheduled_report_no_recipients',
+			'erasure_report_being_sent'
 		]) {
 			expect(backendSource('api/refusals.py')).toContain(`= "${code}"`);
 			for (const [locale, messages] of LOCALES) {

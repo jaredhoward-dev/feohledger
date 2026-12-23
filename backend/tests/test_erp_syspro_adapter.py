@@ -29,6 +29,7 @@ from app.services.erp_adapters.base import (
     LineItemPayload,
     ListingGap,
     erp_failure_message,
+    read_listing_pages,
 )
 from app.services.erp_adapters.dispatcher import get_erp_adapter
 from app.services.erp_adapters.syspro import (
@@ -1491,3 +1492,135 @@ def test_a_confirmed_invoice_at_a_changed_total_is_refused_with_the_shared_code(
     assert result.erp_document_id is None
     payload = _payload(bill_key_shared=True, confirmed_bill_id="0000001|INV-1")
     assert _refutes_confirmation(payload, result) is True
+
+
+# ---------------------------------------------------------------------------
+# Streamed chart and vendor listings by key (decisions §896)
+# ---------------------------------------------------------------------------
+
+_TABLES = {"vendors": ("ApSupplier", "Supplier"), "accounts": ("GenMaster", "GlCode")}
+
+
+def _keyed(collection: str, n: int) -> list[dict]:
+    table, key = _TABLES[collection]
+    return [{key: f"K{i:06d}", "SupplierName": f"S{i}", "Description": f"A{i}"} for i in range(n)]
+
+
+def _walk(fake: FakeSyspro, collection: str, on_page=None):
+    adapter = SysproAdapter(CONFIG)
+    fetch = adapter.list_vendor_page if collection == "vendors" else adapter.list_gl_account_page
+    return _run(
+        fake,
+        lambda: read_listing_pages(
+            fetch, provider="syspro", collection=collection, on_partial_page=on_page
+        ),
+    )
+
+
+def _cursors(fake: FakeSyspro) -> list[str | None]:
+    out = []
+    for request in fake.of("/Query/Query"):
+        query = parse_secure(request.url.params["XmlIn"].encode())
+        gt = [e for e in query.findall("Where/Expression") if e.findtext("Condition") == "GT"]
+        out.append(gt[0].findtext("Value") if gt else None)
+    return out
+
+
+@pytest.mark.parametrize("collection", ["vendors", "accounts"])
+def test_streamed_walk_by_key_equals_the_one_shot_listing(collection):
+    fake = FakeSyspro()
+    fake.query_tables[_TABLES[collection][0]] = _keyed(collection, 2500)
+    walked = _walk(fake, collection)
+    assert _cursors(fake) == [None, "K000999", "K001999"]
+    assert fake.open_sessions == set()
+    fake.requests.clear()
+    adapter = SysproAdapter(CONFIG)
+    one_shot = _run(
+        fake, adapter.list_vendors if collection == "vendors" else adapter.list_gl_accounts
+    )
+    assert walked == one_shot and len(walked) == 2500
+
+
+def test_a_walk_past_the_one_shot_bound_completes():
+    fake = FakeSyspro()
+    fake.query_tables["ApSupplier"] = _keyed("vendors", SYNC_LISTING_MAX_ROWS + 1)
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run(fake, SysproAdapter(CONFIG).list_vendors)
+    assert exc.value.gap is ListingGap.truncated
+    assert len(_walk(fake, "vendors")) == SYNC_LISTING_MAX_ROWS + 1
+
+
+def test_a_row_deleted_mid_walk_does_not_hide_a_live_row():
+    fake = FakeSyspro()
+    rows = _keyed("accounts", 1500)
+    fake.query_tables["GenMaster"] = rows
+
+    async def delete_a_read_row(_page):
+        del rows[3]
+
+    walked = _walk(fake, "accounts", on_page=delete_a_read_row)
+    assert len(walked) == 1500  # row 3 was read before it went; row 1000 is not lost
+
+
+def test_a_host_ignoring_the_key_filter_fails_the_walk():
+    fake = FakeSyspro()
+    fake.query_tables["ApSupplier"] = _keyed("vendors", 1500)
+    fake.ignore_gt = True
+    applied: list[int] = []
+
+    async def on_page(rows):
+        applied.append(len(rows))
+
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _walk(fake, "vendors", on_page=on_page)
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 1 and applied == [1000]
+
+
+@pytest.mark.parametrize("collection", ["vendors", "accounts"])
+def test_a_failed_later_page_is_a_failed_read_never_an_end(collection):
+    fake = FakeSyspro()
+    fake.query_tables[_TABLES[collection][0]] = _keyed(collection, 1500)
+    calls = {"n": 0}
+
+    def handler(request, _orig=fake.handler):
+        if request.url.path.endswith("/Query/Query"):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                return httpx.Response(200, text="ERROR: table unavailable")
+        return _orig(request)
+
+    async def on_page(_rows):
+        pass
+
+    fake.handler = handler
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _walk(fake, collection, on_page=on_page)
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 1
+    assert fake.open_sessions == set()
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [{"Supplier": ""}],
+        [{"SupplierName": "no key"}],
+        [{"Supplier": "A"}, {"Supplier": "A"}],
+    ],
+)
+def test_a_page_with_a_missing_or_repeated_key_is_a_failed_read(rows):
+    fake = FakeSyspro()
+    fake.query_tables["ApSupplier"] = rows
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run(fake, lambda: SysproAdapter(CONFIG).list_vendor_page(None))
+    assert exc.value.gap is ListingGap.fetch_failed
+
+
+@pytest.mark.parametrize("cursor", ["", "   ", "x" * 129, "K\n1"])
+def test_a_cursor_never_issued_sends_nothing(cursor):
+    fake = FakeSyspro()
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run(fake, lambda: SysproAdapter(CONFIG).list_vendor_page(cursor))
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert fake.requests == []

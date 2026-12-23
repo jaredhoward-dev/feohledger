@@ -597,10 +597,11 @@ async def test_verification_email_is_html_with_a_confirm_button(
     assert f'href="{link.strip()}"' in html
     assert ">Confirm and create workspace</a>" in html
     assert "expires in 24 hours" in html
-    # The requester's own input is escaped, in the HTML and nowhere rewritten in text.
+    # The requester's own input goes through the mail filter (no brackets), then is
+    # escaped once in the HTML (decisions §882).
     assert "<b>Eve" not in html
-    assert "&lt;b&gt;Eve&lt;i&gt; &amp; co" in html
-    assert "<b>Eve<i> & co" in msg.body_text
+    assert "bEvei &amp; co" in html
+    assert "bEvei & co" in msg.body_text
 
 
 @pytest.mark.parametrize(

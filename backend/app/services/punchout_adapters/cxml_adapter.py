@@ -7,7 +7,10 @@ process-level ``settings.punchout_shared_secret``) and has **NO hardcoded
 fallback** — when it is empty the build fails closed with the PII-free
 ``punchout_not_configured`` code rather than sending an unauthenticated setup
 request, mirroring the PEPPOL ``as4_gateway`` posture. The live secret is
-supplied via sops in deployed envs.
+supplied via sops in deployed envs. It is sent only to the supplier host it was
+entered for (``shared_secret_host``, sealed beside it; the process-level
+secret's is ``settings.punchout_shared_secret_host``): a catalog URL on any
+other host, or a secret with no host, is refused (decisions §895).
 
 Transport note: a production cXML round-trip POSTs the setup request to the
 supplier's setup URL and reads back a ``StartPage`` URL. That networked leg is
@@ -24,6 +27,7 @@ either wire form into :class:`PunchoutCart`).
 from __future__ import annotations
 
 from app.config import settings
+from app.services.provider_credentials import normalize_host
 from app.services.punchout_adapters.base import (
     PunchoutAdapter,
     PunchoutCart,
@@ -46,7 +50,15 @@ class CxmlPunchoutAdapter(PunchoutAdapter):
         super().__init__(config)
         # Per-org config wins; fall back to the process-level setting. The
         # shared secret has NO hardcoded fallback — empty means "not configured".
-        self.shared_secret: str = config.get("shared_secret") or settings.punchout_shared_secret
+        # The secret is sent only to the supplier host it was entered for
+        # (decisions §895): the per-org secret's host is sealed beside it, the
+        # process-level secret's is `FEOH_PUNCHOUT_SHARED_SECRET_HOST`.
+        if config.get("shared_secret"):
+            self.shared_secret: str = config["shared_secret"]
+            self.secret_host: str = config.get("shared_secret_host") or ""
+        else:
+            self.shared_secret = settings.punchout_shared_secret
+            self.secret_host = settings.punchout_shared_secret_host
         self.buyer_identity: str | None = config.get("buyer_identity") or None
         # "cxml" (default) | "oci" — both normalize into PunchoutCart on return.
         self.protocol = config.get("protocol") or "cxml"
@@ -58,6 +70,14 @@ class CxmlPunchoutAdapter(PunchoutAdapter):
             raise PunchoutError("punchout_not_configured")
         if not ctx.punchout_url:
             raise PunchoutError("no_punchout_url")
+        # The catalog URL is set by a catalog manager, the secret by an admin
+        # for one supplier: refuse to send it anywhere else. A secret stored
+        # before the host was recorded has no host, and is never sent.
+        bound = normalize_host(self.secret_host)
+        if bound is None:
+            raise PunchoutError("punchout_secret_host_unbound")
+        if normalize_host(ctx.punchout_url) != bound:
+            raise PunchoutError("punchout_secret_host_mismatch")
 
         raw_request = build_setup_request_xml(
             buyer_cookie=ctx.buyer_cookie,

@@ -95,7 +95,7 @@ from app.services.email_adapters import (
     get_email_adapter,
     is_supported_locale,
 )
-from app.services.email_text import name_on_one_line
+from app.services.email_text import name_for_email, name_on_one_line
 from app.services.memberships import (
     active_memberships,
     bind_membership,
@@ -112,6 +112,9 @@ from app.services.rate_limit import (
     check_auth_failures,
     check_rate_limit,
     clear_auth_failures,
+    login_failure_bucket,
+    mint_known_client,
+    presents_known_client,
     record_auth_failure,
     resolve_client_ip,
 )
@@ -538,11 +541,12 @@ async def _no_admin_notice(
 
 async def _send_email_otp(user: User, code: str) -> None:
     """Best-effort delivery — log + raise back if the adapter blows up."""
+    greeting = name_for_email(user.full_name, fallback="there")
     msg = EmailMessage(
         to=user.email,
         subject="Your sign-in code",
         body_text=(
-            f"Hi {user.full_name},\n\n"
+            f"Hi {greeting},\n\n"
             f"Your sign-in code is: {code}\n\n"
             f"It expires in {settings.mfa_email_otp_ttl_seconds // 60} minutes. "
             "If you didn't try to sign in, ignore this email and consider "
@@ -585,7 +589,7 @@ def _user_agent(request: Request | None) -> str | None:
 
 
 async def _reject_login(
-    identity: str,
+    budget: tuple[str, str],
     user: User | None,
     *,
     email: str,
@@ -614,7 +618,9 @@ async def _reject_login(
     Returns the exception for the caller to `raise`, so the control flow stays
     visible at the branch.
     """
-    await record_auth_failure("auth_login", identity, window_seconds=LOGIN_FAILURE_WINDOW_SECONDS)
+    # `budget` is `login_failure_bucket`'s answer: the address's shared budget,
+    # or the presenting known client's own (decisions §892).
+    await record_auth_failure(*budget, window_seconds=LOGIN_FAILURE_WINDOW_SECONDS)
     queue_auth_audit(
         # `None` for an address with no account: there is no tenant DB to
         # route the row to. Passed rather than branched on, so this call site
@@ -952,15 +958,34 @@ async def login(
     # each well under 10/min. This budget is keyed on the SUBMITTED address and
     # checked BEFORE the lookup, so an address with no account throttles
     # identically and the 429 can't be used to enumerate accounts.
+    #
+    # A client that has proven this address's password before presents a
+    # known-client proof and spends a budget of its own instead, so wrong
+    # passwords typed elsewhere cannot refuse the owner's own browser on any of
+    # the account's workspaces (decisions §892). Checking a proof needs the
+    # stored hash it is bound to, so a request carrying one is checked just
+    # after the lookup (which runs for every address alike) instead.
     identity = auth_identity_key(body.email)
-    await check_auth_failures(
-        "auth_login",
-        identity,
-        limit=LOGIN_FAILURE_LIMIT,
-        window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
-    )
+    proof_presented = presents_known_client(body.known_client)
+    if not proof_presented:
+        await check_auth_failures(
+            "auth_login",
+            identity,
+            limit=LOGIN_FAILURE_LIMIT,
+            window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
+        )
     ip = _client_ip(request)
     user = await _user_by_email(db, body.email)
+    budget = login_failure_bucket(
+        "auth_login",
+        identity,
+        body.known_client,
+        user.hashed_password if user is not None else None,
+    )
+    if proof_presented:
+        await check_auth_failures(
+            *budget, limit=LOGIN_FAILURE_LIMIT, window_seconds=LOGIN_FAILURE_WINDOW_SECONDS
+        )
     # The workspaces this account may enter (#614 Phase 2). An account every
     # workspace has removed it from is refused exactly like a deactivated one.
     # Queried for an unknown address too (a random id matches nothing), so
@@ -987,7 +1012,7 @@ async def login(
         # time doesn't reveal whether the email has an account (enumeration).
         await dummy_verify()
         raise await _reject_login(
-            identity,
+            budget,
             user,
             email=normalize_email(body.email),
             ip=ip,
@@ -1003,7 +1028,7 @@ async def login(
         )
     if not await verify_password(body.password, user.hashed_password):
         raise await _reject_login(
-            identity,
+            budget,
             user,
             email=normalize_email(body.email),
             ip=ip,
@@ -1016,6 +1041,8 @@ async def login(
     # SSO-only refusal below is a policy rejection, not a credential one, so it
     # deliberately lands after this.
     await clear_auth_failures("auth_login", identity)
+    if budget[0] != "auth_login":
+        await clear_auth_failures(*budget)
 
     membership, org = await _sign_in_membership(
         db,
@@ -1070,6 +1097,10 @@ async def login(
     # exactly the accounts that have one. Never fails the login — see
     # `services/credential_upgrade`.
     await upgrade_password_hash(db, user, body.password)
+    # This client has now proven the password: it may skip the shared budget
+    # next time (decisions §892). Minted after the upgrade so it binds the
+    # hash now stored; returned on both answers below.
+    known_client = mint_known_client("auth_login", identity, user.hashed_password)
 
     org_required = mfa.org_requires_mfa(org.settings if org else None)
     # A workspace's requirement binds the ACCOUNT, on whichever of its
@@ -1134,6 +1165,7 @@ async def login(
             methods=methods,
             # Told to the caller, who has just proved the password.
             must_enroll=factor_required and not user.mfa_enabled,
+            known_client=known_client,
         )
 
     token, issued_device_token = await _start_session(
@@ -1155,6 +1187,7 @@ async def login(
         access_token=token,
         must_change_password=user.must_change_password,
         device_token=issued_device_token,
+        known_client=known_client,
     )
 
 
@@ -1241,6 +1274,7 @@ def _password_reset_url(
 def _password_reset_message(*, to: str, full_name: str, reset_url: str) -> EmailMessage:
     """The forgot-password email: the link is declared, so it renders as the
     button, and the preheader never carries it."""
+    full_name = name_for_email(full_name, fallback="there")
     return EmailMessage(
         to=to,
         subject="Reset your FeohLedger password",

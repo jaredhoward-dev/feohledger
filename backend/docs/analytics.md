@@ -1435,6 +1435,12 @@ transaction (so the auto-disable never fired), and the rollback expired the
 pre-loaded rows so every later schedule in that tenant failed with
 `MissingGreenlet`.
 
+**No link goes out in a report.** A recipient can be any address, the schedule's
+name is an admin's text and the rows carry what suppliers typed, so the subject
+and rows go through `services/email_text` first: `Acme.com` prints as
+`Acme[.]com` in the emailed copy (decisions §882). The export endpoints are
+unchanged.
+
 **Delivery is per-recipient**, and `last_run_status` has three values:
 
 | Status | When | `next_run_at` | Counts toward auto-disable |
@@ -1580,6 +1586,13 @@ individual send. That is a data-egress control, not a reporting preference.
   failures, so re-enabling without clearing it means the next failure lands at
   retry 6 and disables the row again immediately — indistinguishable, to the
   operator, from the re-enable not having worked.
+- **A list can be empty only after an erasure** (decisions §888): erasing an
+  employee takes their address off, and a schedule left with nobody is paused.
+  `PATCH {enabled: true}` on it answers `409 scheduled_report_no_recipients`
+  unless the same request, or an earlier one, names a recipient. `PATCH` locks
+  the row, so it cannot restore a list an erasure is changing. An erasure that
+  meets a report being sent is refused (`409 erasure_report_being_sent`) and
+  asked for again. See `privacy.md`.
 - **Tenant-scoped via `get_tenant_db`, deliberately NOT entity-scoped.**
   `ScheduledReport` has no `entity_id`, and `_materialise_rows` applies no
   entity filter to any of its six report types — the emailed CSV is whole-tenant

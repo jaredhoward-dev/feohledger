@@ -31,11 +31,18 @@ Money rule: amounts are ``Decimal`` everywhere — never ``float``.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from fastapi import HTTPException
+from pydantic import BaseModel, ValidationError
+
+from app.api.refusals import coded_refusal
+from app.schemas.workflow import STEP_CONFIG_MODELS, WorkflowStepConfig
 from app.services.workflow_step_types import (
     BUILDER_STEP_TYPES,
+    clashing_steps,
     is_known_step_type,
     resolve_step_type,
 )
@@ -309,10 +316,26 @@ async def _execute_email(config: dict, ctx: dict, *, dry_run: bool) -> dict:
     ``dry_run`` records the intent without sending. A real send resolves the
     recipient list and calls the adapter; failures degrade to status ``error``
     (never raise) so one bad step can't abort a workflow run.
+
+    ``to_addresses`` may name anyone, inside the workspace or not, and the
+    template's fields bring in what a supplier typed (vendor, invoice number), so
+    the subject and body go through the mail filters after substitution: every
+    word and line stays, no link does (decisions §882).
     """
+    from app.services.email_text import (
+        MAX_REASON_LENGTH,
+        free_text_for_email,
+        lines_for_email,
+    )
+
     to_kind = config.get("to", "custom")
-    subject = _render_template(config.get("subject"), ctx) or "(no subject)"
-    body = _render_template(config.get("body_template"), ctx)
+    subject = (
+        free_text_for_email(
+            _render_template(config.get("subject"), ctx), max_length=MAX_REASON_LENGTH
+        )
+        or "(no subject)"
+    )
+    body = lines_for_email(_render_template(config.get("body_template"), ctx))
 
     if to_kind == "custom":
         recipients = [str(a) for a in (config.get("to_addresses") or [])]
@@ -528,64 +551,116 @@ _VALIDATORS = {
     "delay": _validate_delay,
 }
 
-# Money thresholds on the canonical `approval` step, and the chain levels' own
-# amount bounds. Each is a real gate at runtime, and each is typed
-# `Decimal | None` by `schemas/workflow.ApprovalStepConfig` /
-# `ApprovalLevelConfig` — so every save path EXCEPT `POST /api/workflows/import`
-# already refuses a non-numeric one. Import takes `steps_config` as a free-form
-# dict, which is why they are re-checked here.
-_APPROVAL_MONEY_FIELDS = ("auto_approve_below", "require_cfo_above", "max_invoice_amount")
-_LEVEL_MONEY_FIELDS = ("min_amount", "max_amount")
+
+@dataclass(frozen=True)
+class StepProblem:
+    """One value of a step that ``WorkflowStepConfig`` refuses.
+
+    ``step`` is the step's own number, or its position when it has none that can
+    be shown; ``level`` counts from 1, as the editor does, and is ``None`` for a
+    field outside an approval chain. ``field`` is the key as it is stored. The
+    value is never carried: it is whatever was in someone's file."""
+
+    step: int
+    level: int | None
+    field: str
+    why: str
 
 
-def _numeric_error(value: Any, label: str, field: str) -> str | None:
-    """``None`` when ``value`` is an absent or usable finite number, else the
-    error string. Booleans are rejected outright — `True` is a Decimal-coercible
-    `1` and would silently become a $1 threshold."""
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return f"{label}: '{field}' must be a number, not a boolean"
+def _refused(model: type[BaseModel], value: dict) -> list[tuple[int | None, str, str, str]]:
+    """``(level, field, error type, why)`` for each field ``model`` refuses. Only
+    the verdict is used: ``value`` is left as it is, unknown keys included."""
     try:
-        parsed = Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError):
-        return f"{label}: '{field}' must be a number (got {value!r})"
-    if not parsed.is_finite():
-        return f"{label}: '{field}' must be a finite number (got {value!r})"
-    return None
+        model.model_validate(value)
+    except ValidationError as exc:
+        found: dict[tuple, tuple] = {}
+        for error in exc.errors(include_url=False, include_context=False, include_input=False):
+            loc = error["loc"]
+            level = None
+            field = str(loc[0]) if loc else "config"
+            if field == "approval_chain" and len(loc) > 1:
+                level = int(loc[1]) + 1
+                field = str(loc[2]) if len(loc) > 2 else field
+            # One line per field: a union reports each arm it tried.
+            found.setdefault((level, field), (level, field, error["type"], error["msg"]))
+        return list(found.values())
+    return []
 
 
-def _validate_approval(config: dict, label: str) -> list[str]:
-    """Money-threshold shape on the canonical ``approval`` step.
+def step_problems(steps: object, *, complete: bool = False) -> list[StepProblem]:
+    """Every refused value on ``steps``, in order (decisions §883).
 
-    These are gates, not decoration: an unusable `max_invoice_amount` /
-    `require_cfo_above` now makes the runtime refuse the approval fail-closed
-    (`approval_chain.max_amount_gate_applies` / `cfo_gate_applies`), and an
-    unusable `auto_approve_below` silently stops being a floor. Refusing the
-    definition at the boundary is what keeps that fail-closed behaviour a
-    backstop rather than the way an org discovers its workflow is broken."""
-    errors: list[str] = []
-    for field in _APPROVAL_MONEY_FIELDS:
-        err = _numeric_error(config.get(field), label, field)
-        if err:
-            errors.append(err)
-
-    chain = config.get("approval_chain")
-    if chain is not None and not isinstance(chain, list):
-        errors.append(f"{label}: 'approval_chain' must be a list")
-        chain = []
-    for i, level in enumerate(chain or []):
-        if not isinstance(level, dict):
-            errors.append(f"{label}: approval_chain level {i} must be an object")
+    The models create and edit already go through, asked rather than restated,
+    so a field added to one is checked at every door. An alias is read as the
+    type it stands for; two steps of one kind under different names are refused,
+    since either could be the one meant. ``complete`` also refuses a step with
+    no ``number`` or ``name``, as create does; steps already stored, and an
+    experiment's arms, may lack them. An unknown type is not reported here:
+    :func:`validate_builder_steps` does."""
+    problems: list[StepProblem] = []
+    clashes = {position for position, _ in clashing_steps(steps)}
+    for position, step in enumerate(steps if isinstance(steps, list) else [], start=1):
+        if not isinstance(step, dict) or not is_known_step_type(step.get("type")):
             continue
-        for field in _LEVEL_MONEY_FIELDS:
-            # `resolve_applicable_levels` reads an unparseable bound as "no
-            # bound", so a typo here doesn't crash — it quietly widens the level
-            # to every amount, routing money past the tier that should have seen it.
-            err = _numeric_error(level.get(field), f"{label} level {i}", field)
-            if err:
-                errors.append(err)
-    return errors
+        kind = resolve_step_type(step["type"])
+        number = _shown_number(step, position)
+        if position in clashes:
+            why = f"another step here is also a {kind} step, under a different type name"
+            problems.append(StepProblem(number, None, "type", why))
+        config = step.get("config", {})
+        own = {**step, "type": kind, "config": {}}
+        problems += [
+            StepProblem(number, level, field, why)
+            for level, field, error, why in _refused(WorkflowStepConfig, own)
+            if complete or error != "missing"
+        ]
+        if not isinstance(config, dict):
+            problems.append(StepProblem(number, None, "config", "Input should be an object"))
+        elif kind in STEP_CONFIG_MODELS:
+            problems += [
+                StepProblem(number, level, field, why)
+                for level, field, _, why in _refused(STEP_CONFIG_MODELS[kind], config)
+            ]
+    return problems
+
+
+def _shown_number(step: dict, position: int) -> int:
+    number = step.get("number")
+    return number if isinstance(number, int) and not isinstance(number, bool) else position
+
+
+#: A workflow step holds a value the schema refuses. Named for the approval
+#: step, whose values decide who may approve and how much.
+WORKFLOW_APPROVAL_INVALID = "workflow_approval_invalid"
+
+
+def step_refusal(steps: object, *, complete: bool = False) -> dict | None:
+    """The coded refusal for the first of :func:`step_problems`, or ``None``.
+    ``params.level`` is null for a field outside an approval chain."""
+    problems = step_problems(steps, complete=complete)
+    if not problems:
+        return None
+    first = problems[0]
+    where = f"Step {first.step}"
+    if first.level is not None:
+        where += f", approval level {first.level}"
+    return coded_refusal(
+        WORKFLOW_APPROVAL_INVALID,
+        f"{where}: the value of '{first.field}' is not valid.",
+        step=first.step,
+        level=first.level,
+        field=first.field,
+    )
+
+
+def refuse_stored_step_problems(*configs: object) -> None:
+    """409 when a stored ``steps_config`` about to be written back or put in
+    force holds a value the schema refuses (decisions §883). Steps stored before
+    the check, or edited in the database, can."""
+    for config in configs:
+        refusal = step_refusal(config.get("steps") if isinstance(config, dict) else None)
+        if refusal is not None:
+            raise HTTPException(status_code=409, detail=refusal)
 
 
 def _validate_extraction(config: dict, label: str) -> list[str]:
@@ -614,17 +689,16 @@ def _validate_extraction(config: dict, label: str) -> list[str]:
 # Separate from `_VALIDATORS` so the builder-step contract stays exactly as it
 # was: these run IN ADDITION, keyed by canonical type.
 _CANONICAL_VALIDATORS = {
-    "approval": _validate_approval,
     "extraction": _validate_extraction,
 }
 
 
-def validate_builder_steps(steps: list[dict]) -> list[str]:
+def validate_builder_steps(steps: list[dict], *, complete: bool = False) -> list[str]:
     """Validate a steps list before it is persisted as a workflow definition.
 
     Returns a list of human-readable error strings (empty list = valid).
 
-    Two checks, in order:
+    Three checks:
 
     1. **Every step's ``type`` must be one the platform recognises** — a
        canonical engine step, a legacy alias, or one of the five builder types
@@ -639,21 +713,19 @@ def validate_builder_steps(steps: list[dict]) -> list[str]:
        ``_VALIDATORS``. Also cross-checks every ``condition`` ``goto`` target
        against the set of step numbers actually present, so a dangling branch is
        caught before persist.
-    3. **Canonical-step numbers that gate money** — the ``approval`` step's
-       ``auto_approve_below`` / ``require_cfo_above`` / ``max_invoice_amount``
-       (and each chain level's ``min_amount`` / ``max_amount``), plus the
-       ``extraction`` step's ``auto_approve_threshold``. Every other save path
-       types these through Pydantic (``Decimal | None`` / a bounded float);
-       import is the one that does not, and a non-numeric threshold reaching the
-       runtime used to raise ``InvalidOperation`` out of the approval gate — a
-       500 on every approval under that workflow. The gates now fail closed, and
-       this refuses the definition before it can get there.
+    3. **The step itself** — its own fields and its config, by the models create
+       and edit use (:func:`step_problems`, decisions §883), and the
+       ``extraction`` step's ``auto_approve_threshold``.
     """
     errors: list[str] = []
     if not isinstance(steps, list):
         return ["steps must be a list"]
 
-    step_numbers = {s.get("number") for s in steps if isinstance(s, dict)}
+    for p in step_problems(steps, complete=complete):
+        level = "" if p.level is None else f" level {p.level}"
+        errors.append(f"step {p.step}{level}: '{p.field}' is not valid: {p.why}")
+
+    step_numbers = [s.get("number") for s in steps if isinstance(s, dict)]
 
     for step in steps:
         if not isinstance(step, dict):

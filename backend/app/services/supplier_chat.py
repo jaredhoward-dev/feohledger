@@ -250,17 +250,19 @@ async def notify_supplier_of_ap_message(
         return
     link = f"{base}{portal_chat_path(invoice.id)}"
 
-    inv_ref = invoice.invoice_number or str(invoice.id)
     # Filtered, with the workspace's address beside it: the supplier is
-    # outside that workspace (decisions §809).
+    # outside that workspace (decisions §809). The invoice number is typed text
+    # too (§882).
     from app.services.email_text import (
-        name_for_email,
         org_name_for_email,
+        reference_for_email,
+        vendor_name_for_email,
         workspace_label_for_email,
     )
 
     org_name = workspace_label_for_email(org_name_for_email(org), base)
-    vendor_name = name_for_email(vendor.name, fallback="there")
+    vendor_name = vendor_name_for_email(vendor.name, fallback="there")
+    inv_ref = reference_for_email(invoice.invoice_number or invoice.id)
 
     # The direct portal-link email targets the Vendor's generic contact address
     # (not an identified VendorUser), so there's no per-user locale to read here

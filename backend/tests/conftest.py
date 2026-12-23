@@ -83,6 +83,12 @@ class _FakePipeline:
     def zcard(self, key) -> None:
         self._calls.append(("zcard", key))
 
+    def zrem(self, key, *members) -> None:
+        self._calls.append(("zrem", key, *members))
+
+    def zrange(self, key, start, stop, withscores=False) -> None:
+        self._calls.append(("zrange", key, start, stop, withscores))
+
     def incr(self, key) -> None:
         self._calls.append(("incr", key))
 
@@ -100,6 +106,10 @@ class _FakePipeline:
                 results.append(self._sset.zadd(call[1], call[2]))
             elif op == "zcard":
                 results.append(self._sset.zcard(call[1]))
+            elif op == "zrem":
+                results.append(self._sset.zrem(call[1], *call[2:]))
+            elif op == "zrange":
+                results.append(self._sset.zrange(call[1], call[2], call[3], withscores=call[4]))
             elif op == "incr":
                 value = int(self._kv.get(call[1]) or 0) + 1
                 self._kv[call[1]] = str(value)

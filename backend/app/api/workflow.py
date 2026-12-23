@@ -71,9 +71,9 @@ from app.services.workflow_engine import (
     advance_workflow,
     create_workflow_instance,
     create_workflow_step,
+    ensure_workflow_instance,
     get_invoice_for_update,
     get_step_config,
-    get_workflow_instance,
     is_step_enabled,
     open_review_step,
     transition_invoice,
@@ -834,6 +834,9 @@ async def recall_approval(
             )
             raise HTTPException(status_code=code, detail=refused)
 
+        # The recall counts a new review round on the instance, which is what
+        # retires the old round's Approve links (decisions §891).
+        await ensure_workflow_instance(db, invoice)
         await review_svc.recall_approval(
             db, invoice, actor_id=user.id, reason=body.reason, org_settings=org.settings
         )
@@ -1484,7 +1487,7 @@ async def complete_invoice(
 
     if invoice.status == InvoiceStatus.new and approval_enabled:
         # Check auto_approve_below — skip review for small invoices
-        instance = await get_workflow_instance(db, invoice.id)
+        instance = await ensure_workflow_instance(db, invoice)
         approval_config: dict = {}
         if instance and instance.steps_config_snapshot:
             approval_config = get_step_config(instance.steps_config_snapshot, "approval")
@@ -1517,7 +1520,7 @@ async def complete_invoice(
             violates_segregation,
         )
         from app.services.extraction import decide_auto_approve, resolve_gate_aggregate
-        from app.services.workflow_engine import keyed_by_hand
+        from app.services.workflow_engine import created_late, keyed_by_hand
 
         # The parsed floor: also what the success message formats, so the figure
         # shown can never diverge from the one compared against (and an unusable
@@ -1565,6 +1568,10 @@ async def complete_invoice(
             # door. Every keyer in draft is also in the segregation set
             # (`record_hand_keying`); this holds the bill even if one was not.
             and not await keyed_by_hand(db, invoice)
+            # Its workflow was created after it was, here or by an earlier
+            # write (decisions §891): what happened to it before then is
+            # recorded nowhere this could read, so a person signs it.
+            and not created_late(instance)
             and not violates_segregation(invoice, user.id, approval_config)
             and not violates_receiving_segregation(
                 user.id, await receipt_recorders(db, invoice), approval_config

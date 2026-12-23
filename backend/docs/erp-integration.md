@@ -4106,6 +4106,7 @@ query-string parameters, which is how the WCF REST host takes them:
 | `get_invoice_status` | `COMFND` on `ApInvoice` — below `OrigInvValue` ⇒ partially paid, else open; `MthInvBal1` 0 ⇒ a second `COMFND` on `ApInvoicePay` by the same key: `paid` only when the payment rows (`TrnType` `P`) sum, in absolute value, to `abs(OrigInvValue)` — a 40 cheque + 60 credit, or a 0.01 payment beside a write-off, is `settled_no_payment` (decisions §303) |
 | `void_invoice` | never (`False`) — reversing a posted AP invoice is an adjustment / credit in an open period, an accountant's call, and the adapter deletes nothing |
 | `list_vendors` / `list_gl_accounts` | `COMFND` on `ApSupplier` / `GenMaster` (`AccountType` A/L/C/R/E → asset/liability/equity/revenue/expense). A supplier with `OnHold = Y`, and a ledger code with `AccOnHldFlag = Y` or `ControlAccFlag = Y`, is emitted `active=False`: APSTIN refuses all three on a manual AP distribution |
+| `list_vendor_page` / `list_gl_account_page` | the streamed syncs (decisions §896): one 1,000-row COMFND query a call (one logon session each), ordered by `Supplier` / `GlCode` with a `GT` expression past the last key read (cursor: that key), the keyset walk the PO listing uses; `SYNC_STREAM_MAX_PAGES` bounds it at a million rows. `GT` and `OrderBy` are the host's one SQL comparison, so they agree, and a row deleted mid-walk cannot hide a live one. A failed query, a row with no key, a key read twice, the cursor's own key on the page (the host ignored `GT`), or a cursor that is blank, over 128 characters or not printable (refused before any request) raises `ErpListingIncomplete` `fetch_failed`, never an empty last page. The one-shot listings keep their single `SYNC_LISTING_MAX_ROWS + 1` query |
 | `list_pos` | `PorMasterHdr`, `PorMasterDetail` and `ApSupplier` in one session, each read whole by a keyset walk (below); `vendor_erp_id` = `PorMasterHdr.Supplier`, the id `list_vendors` reports; `CancelledFlag = Y` or `OrderStatus *` ⇒ cancelled, `9` ⇒ closed, `0` (still being entered) ⇒ unissued (decisions §394) |
 
 - **POs are read whole or not at all.** COMFND returns the first `ReturnRows`
@@ -4582,7 +4583,23 @@ skip or repeat rows. **`$filter` and `$orderby` work on integers and dates
 only** — "Filter and Orderby will not work for string values of any kind"
 (`https://accounting.sageone.co.za/Marketing/DeveloperProgram.aspx`) — so no
 lookup here ever filters on a name, a reference or a document number. The
-supplier, account and purchase-order listings read up to
+supplier and account syncs page by ID (decisions §896): `list_vendor_page` /
+`list_gl_account_page` read 100 rows a call under `$orderby=ID`, each page
+after the first filtered `ID gt <last ID read>` (cursor: that ID), so the
+streamed walk reaches `SYNC_STREAM_MAX_PAGES` x 100 = 100,000 rows, and a row
+deleted between two requests cannot slide a live row past a `$skip` boundary
+(the syncs would read it as gone). A page ends the walk when it holds as many
+rows as Sage's `TotalResults` counted (or, with no count, when it is short);
+a short page that the count says is not the last goes on, since Sage lets a
+key's paging limit be changed. A non-200, a transport error or 401, a body
+without a `Results` list, a row that is not an object or has no positive
+integer `ID`, IDs that do not rise past the cursor (the filter ignored), an
+empty page the count says is not empty, or a cursor the adapter never issued
+(refused before any request) raises `ErpListingIncomplete` `fetch_failed`,
+never an empty last page. The `gt` operator is not named in Sage's pages (only
+"a subset of the OData protocol" on integers and dates); were it ignored, the
+walk fails `fetch_failed` and no link is lost. The one-shot listings and the
+purchase-order listing still read `$skip` pages up to
 `SYNC_LISTING_MAX_ROWS` and raise `ErpListingIncomplete` on a failed page (a
 transport error or a 401 included) or past it; an inactive supplier or account
 is emitted `active=False`, not dropped. `Supplier/Get` "excludes records where
@@ -4732,6 +4749,7 @@ so every tenant on the platform key draws on one bucket — see *Call budget* be
 | `void_invoice` | not automated (`False`): the AP API has no invoice delete, and cancelling a posted payable is an adjustment in an open period |
 | `list_vendors` / `list_pos` | `GET /accountspayable/v1/vendors` / `/purchaseorders`, 100 a page; vendors up to `SYNC_LISTING_MAX_ROWS` (else `ErpListingIncomplete`), with `vendor_status` `Inactive` **and `OnHold`** emitted `active=False`; POs read whole the same way (`list_pos_report`; a failed page, a transport error or more than `SYNC_LISTING_MAX_ROWS` raises `ErpListingIncomplete`, never an empty or partial list), linked to their vendor by `vendor_id` (`PoPayload.vendor_erp_id`); template POs dropped; a `DeletedOrder` comes through `cancelled` when it carries a total (so a row synced earlier stops counting as an open commitment) and is dropped, never marked, when it does not; any other PO with no usable `order_total` skipped and named in `skipped` as `unpriceable` (§323); PO `currency` stays NULL |
 | `list_gl_accounts` | `GET /generalledger/v1/accounts`, coded by `account_number` and linked by `account_id` (`id:<id>`, §494; no id → no link), up to `SYNC_LISTING_MAX_ROWS`; `prevent_data_entry` accounts emitted `active=False`; `account_type` unclassified (FE NXT's `class` is a net-asset class) |
+| `list_vendor_page` / `list_gl_account_page` | the streamed syncs (decisions §896): one 100-row `limit` / `offset` page of `/vendors` or `/accounts` a call, mapped as the one-shot listings map; SKY has no key to page by, so the cursor (`<next offset>:<count>`) carries the `count` last reported. A later page whose `count` fell (a row went before the offset, which can slide a live row past it), a short page before the count, more rows than counted, a non-200, a transport error, a body without a `value` list of objects or a whole-number `count`, or a cursor the adapter never issued (refused before any request) raises `ErpListingIncomplete` `fetch_failed`, never an empty last page; the last page must end exactly at its `count`. `SYNC_STREAM_MAX_PAGES` bounds the walk at 100,000 rows. A deletion hidden by as many creations ahead of it in SKY's order still passes, as in Intacct's offset walk (§870) |
 | `test_connection` | an `environment_id` was captured at consent + `GET /accountspayable/v1/vendors?limit=1` |
 
 Request rules worth knowing:

@@ -10,6 +10,7 @@ import {
 	maskedProposalSummary,
 	PROPOSAL_FIELD_LABEL_KEYS,
 	proposalFieldLabelKey,
+	raisedForMergedVendor,
 	revealedProposalFields,
 	sanctionsCheckTypeLabelKey,
 	SCREENING_CATEGORIES,
@@ -368,5 +369,17 @@ describe('proposal field labels', () => {
 				value: '12-3456789'
 			}
 		]);
+	});
+});
+
+describe('raisedForMergedVendor', () => {
+	it('is true only for a recorded origin that is another vendor', () => {
+		expect(raisedForMergedVendor({ vendor_id: 'c', raised_for_vendor_id: 'a' })).toBe(true);
+		expect(raisedForMergedVendor({ vendor_id: 'a', raised_for_vendor_id: 'a' })).toBe(false);
+	});
+
+	it('claims nothing about a request whose origin was never recorded', () => {
+		expect(raisedForMergedVendor({ vendor_id: 'c', raised_for_vendor_id: null })).toBe(false);
+		expect(raisedForMergedVendor({ vendor_id: 'c' })).toBe(false);
 	});
 });

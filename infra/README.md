@@ -406,18 +406,33 @@ creates:
   files rather than testing for an extension, because a route can contain a
   dot (`/invoices/INV-2026.001`).
   `frontend/src/lib/deploy/spaRouter.test.ts` runs it against `frontend/static/`.
-- **Access logs** through CloudWatch log delivery into the access-logs sink under
-  `cloudfront/`. Not the legacy `logging_config`, which needs bucket ACLs the
-  sink disables.
-- **Alarms**: 5xx above 5% for 10 minutes and 404s above 10% for 15 minutes, to
-  the alerts topic. The router means a route never 404s, so a 404 surge means a
-  publish left referenced files out. It watches 404, not 4xx, because the
-  distribution allows only GET/HEAD and answers any other method with 403: a
-  vulnerability scanner POSTing login and WordPress paths once tripped the old
-  4xx alarm with no deploy and no failed real request. `404ErrorRate` is a
-  CloudFront additional metric, so `aws_cloudfront_monitoring_subscription.frontend`
-  turns those on for this distribution (up to 8 metrics at the CloudWatch
-  custom-metric rate, $0.30 each, so at most ~$2.40/month).
+- **Access logs** through CloudWatch log delivery (standard logging v2), from one
+  delivery source to two destinations: every field into the access-logs sink
+  under `cloudfront/`, and a trimmed copy (date, time, host, method, path,
+  status, referrer, edge result, request id; no client IP, user agent, query
+  string or cookie) into the CloudWatch Logs group
+  `feohledger-prod-frontend-access`, kept 14 days under the app key. The group's
+  name has no slashes because CloudFront accepts only `[\w-]` there, and its
+  resource policy (`aws_cloudwatch_log_resource_policy.frontend_access_delivery`)
+  is AWS's own grant to `delivery.logs.amazonaws.com`, declared rather than left
+  for CreateDelivery to add. Not the legacy `logging_config`, which needs bucket
+  ACLs the sink disables.
+- **Alarms**: 5xx above 5% for 10 minutes, and the missing-asset alarm: more
+  than 5 requests under `/_app/` answered 404 in each of two 5-minute periods,
+  counted by a metric filter on that log group
+  (`{ ($.sc-status = "404") && ($.cs-uri-stem = "/_app/*") }`; CloudFront's
+  JSON writes the status as a string). Both email the alerts topic; the
+  missing-asset alarm sends no OK, since its metric exists only while 404s
+  arrive (`docs/decisions.md` §894). It counts only `/_app/` because the apex
+  answers any unknown path with a 404 by design (§711), so the
+  distribution-wide `404ErrorRate` it replaced also fired for crawlers and
+  scanners; and 404, not 4xx, because the distribution allows only GET/HEAD
+  and answers any other method with 403 (a scanner POSTing login and WordPress
+  paths once tripped the old 4xx alarm with no deploy and no failed real
+  request). The CloudFront monitoring subscription that published
+  `404ErrorRate` went with that alarm. Cost: CloudWatch vended-log ingestion
+  at $0.50/GB (about $0.15 a month per million requests at ~300 bytes a line)
+  and one standard alarm.
 - **The deploy role's grant** (`aws_iam_role_policy.deploy_frontend`): list,
   put, delete and abort-multipart on that bucket, and create/get invalidation plus
   get-distribution on that distribution. Nothing else, and no `GetObject`.
@@ -479,6 +494,21 @@ the SPA under `deploy/www/` again), putting back the `<slug>.<domain> { import
 spa }` block per tenant that the first §364 deploy dropped from
 `deploy/tenants.caddy` (its log lists them), and only then the flag. For a bad *build*,
 rather than bad infrastructure, see `../deploy/README.md` § Frontend rollback.
+
+**Applying the missing-asset alarm** (`../docs/decisions.md` §894). Plan and
+apply as in § Workload stack step 3. The plan should add the
+`feohledger-prod-frontend-access` log group, its resource policy, a CloudWatch
+delivery destination and delivery, the metric filter and the
+`frontend-missing-asset` alarm; change the app key's policy (a second log group
+in its CloudWatch Logs statement); and destroy the `frontend-404` alarm and
+`aws_cloudfront_monitoring_subscription.frontend`. The S3 delivery is untouched.
+CloudFront applies a logging change within about 12 hours; after that, lines
+appear in CloudWatch Logs (us-east-1) → Log groups →
+`feohledger-prod-frontend-access`. To prove the filter end to end, request a
+missing chunk a few times:
+`for i in 1 2 3 4 5 6 7; do curl -s -o /dev/null -w '%{http_code}\n' https://feohledger.com/_app/immutable/alarm-test-$i.js; done`
+prints 404s and, run in two consecutive 5-minute windows, makes the alarm email.
+A path outside `/_app/` (`https://feohledger.com/no-such-page`) must not count.
 
 ## Uptime checks and paging
 

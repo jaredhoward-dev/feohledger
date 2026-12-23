@@ -44,7 +44,6 @@ The split protects against:
 from __future__ import annotations
 
 import logging
-import re
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -85,6 +84,7 @@ from app.services.email_adapters.layout import (
     email_note,
     email_paragraph,
 )
+from app.services.email_text import name_for_email, name_has_link
 from app.services.memberships import active_memberships, membership_in
 from app.services.rate_limit import check_rate_limit, resolve_client_ip
 from app.services.tenant_provisioning import AccountUnavailable, provision_tenant
@@ -210,18 +210,13 @@ def _validate_email_shape(email: str) -> None:
         )
 
 
-# What a mail client would turn into a link on its own: a scheme, `www.`, an
-# address, a path, or a `word.tld` domain. The admin name is free text from an
-# unauthenticated visitor, emailed to whatever address they typed, and greets
-# the reader of a genuine FeohLedger email; the layout keeps it inert, but
-# Gmail and Outlook auto-link bare URLs in the text regardless. A person's name
-# needs none of these. A dotted initial ("J. Smith", "J.R.R. Tolkien") does
-# not match: the part after the dot must be two or more letters with no space.
-_LINK_LIKE_NAME = re.compile(r"://|www\.|[@/\\]|\w\.[a-z]{2,}", re.IGNORECASE)
-
-
+# The admin name is free text from an unauthenticated visitor, emailed to
+# whatever address they typed, and greets the reader of a genuine FeohLedger
+# email. The mail prints it through the shared filter; a name a mail client
+# would read as a link is refused here, by that filter's own reading of it, so
+# there is no second pattern to fall behind (decisions §882).
 def _validate_admin_name(name: str) -> None:
-    if _LINK_LIKE_NAME.search(name):
+    if name_has_link(name):
         raise HTTPException(
             status_code=422,
             detail=coded_refusal(
@@ -360,7 +355,9 @@ async def signup_start(
     # 6. Send the verification email (localized; the verify link is
     #    locale-independent — only the surrounding copy changes).
     verify_link = _public_url(f"/verify?token={token}")
-    greeting = translate("signup.verify.greeting", locale, name=body.admin_name)
+    greeting = translate(
+        "signup.verify.greeting", locale, name=name_for_email(body.admin_name, fallback="there")
+    )
     lead = translate("signup.verify.body", locale, slug=body.slug)
     expiry = translate("signup.verify.expiry", locale)
     # Every layout block escapes what it is given: the name and slug are the
@@ -1047,7 +1044,9 @@ def _welcome_email(
     are plain text, the workspace URL included, so the panel never offers a
     second, competing call to action.
     """
-    greeting = translate("signup.welcome.greeting", locale, name=name)
+    greeting = translate(
+        "signup.welcome.greeting", locale, name=name_for_email(name, fallback="there")
+    )
     live = translate("signup.welcome.body", locale)
     url_label = translate("signup.welcome.url_label", locale)
     email_label = translate("signup.welcome.email_label", locale)

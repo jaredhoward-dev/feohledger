@@ -10,13 +10,19 @@ from sqlalchemy import delete, func, literal, select, text, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.auth import require_account_step_up, require_sensitive_step_up
+from app.api.auth import (
+    SENSITIVE_STEP_UP_REQUIRED_DETAIL,
+    require_account_step_up,
+    require_sensitive_step_up,
+)
 from app.api.deps import (
     ALL_ROLES,
     ROLE_ADMIN,
     get_org_id,
+    holds_any_permission,
     require_permission,
     require_roles,
+    require_still_in_force,
 )
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.permissions import (
@@ -89,7 +95,7 @@ from app.services.admin_lockout import (
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.email_adapters import EmailMessage
 from app.services.identity_provisioning import HELD_HERE, email_holder
-from app.services.member_names import not_erased
+from app.services.member_names import is_erased_member, not_erased
 from app.services.memberships import (
     add_home_membership,
     assert_no_membership_in_force_elsewhere,
@@ -113,7 +119,13 @@ from app.services.user_audit import (
     user_deleted_details,
     user_updated_details,
 )
-from app.utils.emails import normalize_email
+from app.services.workspace_locks import (
+    LOCK_ATTEMPTS,
+    AddressKeepsChanging,
+    hold_invitation_rows,
+    hold_people,
+)
+from app.utils.emails import email_matches, normalize_email
 from app.utils.search import ilike_contains
 from app.utils.tenant_urls import tenant_base_url
 
@@ -255,6 +267,50 @@ async def _pending_invitation(
     workspace rather than a member (the admin user endpoints address both by
     the same id space, so an invitation is managed like the row it looks like)."""
     return await membership_invitations.pending_in(db, org_id, row_id)
+
+
+async def _hold_invitation(
+    db: AsyncSession, invitation: MembershipInvitation, *, current_user: User, org_id: uuid.UUID
+) -> MembershipInvitation:
+    """Lock what a change to a pending invitation needs, in the order an
+    acceptance and a removal use, and read it again (decisions §884): the
+    accounts it names and the caller's, by id; the workspace; the invitation
+    last. After the step-up, whose commit (a passkey's) would release them.
+
+    404 when it was accepted, withdrawn or deleted meanwhile; the caller is
+    judged again too. The workspace ``FOR UPDATE`` when it is an owner's
+    invitation, whose withdrawal writes who the workspace waits for."""
+    from app.tenant import lock_organization
+
+    invitation_id = invitation.id
+    await hold_people(db, *_invitation_accounts(invitation, current_user))
+    if invitation.makes_owner:
+        await lock_organization(db, await _load_org(db, org_id))
+    else:
+        await _lock_org_row(db, org_id)
+    await require_still_in_force(
+        db, current_user, lambda u: holds_any_permission(u, {PERM_USER_MANAGE})
+    )
+    held = await _pending_invitation(db, org_id, invitation_id)
+    if held is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return held
+
+
+def _invitation_accounts(invitation: MembershipInvitation, caller: User) -> set[uuid.UUID]:
+    named = {caller.id, invitation.invited_by_id, invitation.invited_user_id}
+    return {account_id for account_id in named if account_id is not None}
+
+
+async def _unlocked_invitation(
+    db: AsyncSession, org_id: uuid.UUID, row_id: uuid.UUID
+) -> MembershipInvitation:
+    """The pending invitation behind roster row ``row_id``, or 404. Not locked:
+    :func:`_hold_invitation` does that."""
+    found = await membership_invitations.pending_unlocked(db, org_id, [row_id])
+    if not found:
+        raise HTTPException(status_code=404, detail="User not found")
+    return found[0]
 
 
 async def _partner_names(
@@ -858,10 +914,17 @@ EMAIL_COLLISION_LIMIT = email_budget.LIMIT
 EMAIL_COLLISION_WINDOW_SECONDS = email_budget.WINDOW_SECONDS
 
 
-async def _lock_org_for_adds(db: AsyncSession, org_id: uuid.UUID) -> None:
-    """``FOR NO KEY UPDATE`` on the workspace row, held to the commit: adds
-    into one workspace serialize (and with the last-admin guard, which takes
-    the same lock), so the budget's check and spend are never interleaved."""
+async def _lock_org_for_adds(db: AsyncSession, org_id: uuid.UUID, caller_id: uuid.UUID) -> None:
+    """The caller's account ``FOR KEY SHARE``, then the workspace: the order a
+    removal of the caller or a closure takes the two in (decisions §877)."""
+    await hold_people(db, caller_id)
+    await _lock_org_row(db, org_id)
+
+
+async def _lock_org_row(db: AsyncSession, org_id: uuid.UUID) -> None:
+    """``FOR NO KEY UPDATE`` on the workspace row, held to the commit: writes
+    to its roster serialize, and with the last-admin guard, which takes the
+    same lock. The accounts the write names are held first."""
     await db.execute(
         select(Organization.id).where(Organization.id == org_id).with_for_update(key_share=True)
     )
@@ -910,7 +973,7 @@ async def _refuse_taken_email(
         await _refuse_held_email(db, org_id, email, exclude_user_id=exclude_user_id)
     except HTTPException as exc:
         if exc.detail == EMAIL_IN_OTHER_WORKSPACE_DETAIL:
-            reservation.keep()
+            await reservation.keep()
         raise
     finally:
         await reservation.release()
@@ -1122,46 +1185,13 @@ async def create_user(
 
     # Case-insensitive, and stored normalized: `users.email` is a login
     # identifier, so `Jane@Acme.com` and `jane@acme.com` are one person
-    # (`utils/emails`). The budget is checked before the address is looked up.
+    # (`utils/emails`).
     email = normalize_email(body.email)
-    # One add at a time per workspace, held to the commit, so the budget below
-    # is checked and spent in order and a burst of parallel adds cannot all
-    # pass it before any spends (security review M4).
-    await _lock_org_for_adds(db, org_id)
-    reservation = await _reserve_email_budget(org_id, email)
-    try:
-        return await _add_reserved(
-            db,
-            body=body,
-            email=email,
-            user=user,
-            org_id=org_id,
-            host=host,
-            reservation=reservation,
-        )
-    finally:
-        # Given back unless an account elsewhere was met (`email_budget`).
-        await reservation.release()
-
-
-async def _add_reserved(
-    db: AsyncSession,
-    *,
-    body: CreateUserRequest,
-    email: str,
-    user: User,
-    org_id: uuid.UUID,
-    host: str | None,
-    reservation: email_budget.Reservation,
-):
-    """The rest of :func:`create_user`, under the address's reservation."""
-    # Already here, as a member OR as a pending invitation: the same refusal
-    # either way, so adding an address a second time answers alike whether
-    # the first add made an account or an invitation (fraudster review H1).
-    if await email_holder(
-        db, email, org_id
-    ) == HELD_HERE or await membership_invitations.pending_for_email(db, org_id, email):
-        raise HTTPException(status_code=409, detail=EMAIL_IN_THIS_WORKSPACE_DETAIL)
+    # Every refusal that needs neither the budget nor a lock comes first, the
+    # step-up last of them. A request refused here has looked up no account
+    # elsewhere, waited for nobody's and reserved nothing, so it neither shows
+    # anything about the address nor holds a place others need (§884).
+    await _refuse_already_here(db, org_id, email)
 
     # Nowhere to point a set-password link → refuse before creating anything.
     org_row = await _load_org(db, org_id)
@@ -1180,8 +1210,71 @@ async def _add_reserved(
         user, body.step_up, _step_up_gated_roles(roles), db=db, host=host
     )
 
-    existing = await membership_invitations.account_for_email(db, email)
-    if existing is None:
+    # Reserved in Redis, atomically, before an account elsewhere is looked up
+    # or locked: a burst of parallel adds cannot all pass it before any spends
+    # (security review M4).
+    reservation = await _reserve_email_budget(org_id, email)
+    try:
+        return await _add_reserved(
+            db,
+            body=body,
+            email=email,
+            roles=roles,
+            user=user,
+            org_id=org_id,
+            org_row=org_row,
+            step_up_proof=step_up_proof,
+            reservation=reservation,
+        )
+    finally:
+        # Given back unless an account elsewhere was met (`email_budget`).
+        await reservation.release()
+
+
+async def _add_reserved(
+    db: AsyncSession,
+    *,
+    body: CreateUserRequest,
+    email: str,
+    roles: list[Role],
+    user: User,
+    org_id: uuid.UUID,
+    org_row: Organization,
+    step_up_proof: str | None,
+    reservation: email_budget.Reservation,
+):
+    """The rest of :func:`create_user`, under the address's reservation: the
+    accounts the new row names, by id, then the workspace (decisions §884), and
+    what was decided without them is decided again. After the step-up, whose
+    commit (a passkey's) would release a lock taken before it."""
+    for _ in range(LOCK_ATTEMPTS):
+        try:
+            existing, locks = await hold_invitation_rows(
+                db,
+                sender_id=user.id,
+                email=email,
+                hold_workspace=lambda: _lock_org_row(db, org_id),
+            )
+        except AddressKeepsChanging:
+            break
+        await require_still_in_force(
+            db, user, lambda u: holds_any_permission(u, {PERM_USER_MANAGE})
+        )
+        _authorize_role_grant(user, roles)
+        await _refuse_already_here(db, org_id, email)
+        if existing is not None:
+            await reservation.keep()  # the answer met an account elsewhere: the spend
+            return await _invite_existing_account(
+                db,
+                body=body,
+                email=email,
+                account=existing,
+                roles=roles,
+                caller=user,
+                org_id=org_id,
+                org_row=org_row,
+                step_up_proof=step_up_proof,
+            )
         try:
             return await _create_new_account(
                 db,
@@ -1194,28 +1287,34 @@ async def _add_reserved(
                 step_up_proof=step_up_proof,
             )
         except _AddressTakenMeanwhile:
-            # Someone took the address between the lookup and the insert. If
-            # it became a member here that is the ordinary refusal; otherwise
-            # the address now has an account elsewhere, which is the invite.
-            if await email_holder(db, email, org_id) == HELD_HERE:
-                raise HTTPException(
-                    status_code=409, detail=EMAIL_IN_THIS_WORKSPACE_DETAIL
-                ) from None
-            existing = await membership_invitations.account_for_email(db, email)
-            if existing is None:  # pragma: no cover - the insert failed on it
-                raise
-    reservation.keep()  # the answer met an account elsewhere: the spend
-    return await _invite_existing_account(
-        db,
-        body=body,
-        email=email,
-        account=existing,
-        roles=roles,
-        caller=user,
-        org_id=org_id,
-        org_row=org_row,
-        step_up_proof=step_up_proof,
+            # Someone took the address between the lookup and the insert. The
+            # locks are given up and taken again, now with that account's: a
+            # member here is then the ordinary refusal, anyone else the invite.
+            await locks.rollback()
+    # Never the reason: it would say the address has an account.
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="This person could not be added just now. Try again.",
     )
+
+
+async def _refuse_already_here(db: AsyncSession, org_id: uuid.UUID, email: str) -> None:
+    """409 when ``email`` is already here, as a member OR as a pending
+    invitation: the same refusal either way, so adding an address a second time
+    answers alike whether the first add made an account or an invitation
+    (fraudster review H1)."""
+    # Asked of this workspace's memberships alone, in one statement: an account
+    # elsewhere runs the same queries as no account.
+    member_here = await db.execute(
+        select(Membership.id).where(
+            Membership.organization_id == org_id,
+            Membership.user_id.in_(select(User.id).where(email_matches(User.email, email))),
+        )
+    )
+    if member_here.first() is not None or await membership_invitations.pending_for_email(
+        db, org_id, email
+    ):
+        raise HTTPException(status_code=409, detail=EMAIL_IN_THIS_WORKSPACE_DETAIL)
 
 
 async def _create_new_account(
@@ -1417,9 +1516,7 @@ async def update_user(
     target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation is a roster row too (decisions §703).
-        invitation = await _pending_invitation(db, org_id, user_id)
-        if invitation is None:
-            raise HTTPException(status_code=404, detail="User not found")
+        invitation = await _unlocked_invitation(db, org_id, user_id)
         return await _update_invitation(
             db, invitation, body, current_user=current_user, org_id=org_id, host=host
         )
@@ -1502,13 +1599,25 @@ async def update_user(
         sorted(set(body.role_names)) if body.role_names is not None else previous_role_names
     )
     new_is_active = body.is_active if body.is_active is not None else was_active
-    if was_active and not new_is_active:
-        # A deactivation ends memberships elsewhere when the person is a
-        # partner's staff (`_members_leaving`): the account row first, as a
-        # delete takes it and as an acceptance does, so the two serialize
-        # (money-path re-review A). After the step-up, whose own commit would
-        # release it.
+    renames = body.full_name is not None and body.full_name != target.full_name
+    if email_changes or renames or (was_active and not new_is_active):
+        # The account row before the workspace's, which the guards below take:
+        # a new address or name writes it, and a removal of the person or a
+        # closure takes the two in this order (decisions §877). A deactivation
+        # ends memberships elsewhere when the person is a partner's staff
+        # (`_members_leaving`), so it serializes with an acceptance, which
+        # takes this row too (money-path re-review A). After the step-up,
+        # whose own commit would release it.
         await _lock_account(db, target.id)
+        # Re-read under the lock: they may have been deleted, or erased, which
+        # keeps the row. The session still holds the account as it was read
+        # before the wait, so its columns are asked for again.
+        if await load_listed_member(db, user_id, org_id, active_only=False) is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        await db.refresh(target, attribute_names=["erased_at", "email", "full_name"])
+        if is_erased_member(target):
+            raise HTTPException(status_code=404, detail="User not found")
+        previous_email = target.email
     # The owner is never deactivated, nor demoted by someone else; the owner
     # may drop their own admin role (decisions §703, Owner model).
     await _guard_owner(
@@ -1706,6 +1815,23 @@ async def _update_invitation(
             db=db,
             host=host,
         )
+
+    # Nothing was locked until here. What was decided is decided again on the
+    # invitation as it now is: someone may have accepted, edited or withdrawn
+    # it since.
+    invitation = await _hold_invitation(db, invitation, current_user=current_user, org_id=org_id)
+    roles = await membership_invitations.invited_roles(db, invitation)
+    if body.email is not None or body.is_active is not None or body.role_names is not None:
+        _authorize_target_mutation(current_user, _InvitedTarget(invitation, roles))
+    if body.role_names is None:
+        new_roles = roles
+    else:
+        _authorize_role_grant(current_user, new_roles)
+        if step_up_proof is None and (
+            _step_up_gated_roles(new_roles) - _step_up_gated_roles(roles)
+        ):
+            # A gated role it held was taken off meanwhile, so this adds one.
+            raise HTTPException(status_code=403, detail=SENSITIVE_STEP_UP_REQUIRED_DETAIL)
 
     new_email = normalize_email(body.email) if body.email is not None else None
     if new_email is not None and new_email != invitation.email:
@@ -2283,7 +2409,7 @@ async def confirm_independent_admin(
         host=host,
     )
     caller_id = current_user.id
-    await _lock_org_for_adds(db, org_id)
+    await _lock_org_for_adds(db, org_id, caller_id)
     # Re-read under the org row lock, which a transfer and a role change take.
     if not await admin_independence.is_owner_or_independent_admin(db, org_id, caller_mid):
         raise HTTPException(status_code=403, detail=_independent_required())
@@ -2482,9 +2608,12 @@ async def _delete_one_user(
     target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation is withdrawn (decisions §703).
-        invitation = await _pending_invitation(db, org_id, user_id)
-        if invitation is None:
-            raise HTTPException(status_code=404, detail="User not found")
+        invitation = await _hold_invitation(
+            db,
+            await _unlocked_invitation(db, org_id, user_id),
+            current_user=current_user,
+            org_id=org_id,
+        )
         try:
             await _withdraw_invitation(db, invitation, current_user=current_user, org_id=org_id)
         except HTTPException:
@@ -2655,7 +2784,7 @@ _LEAVING_UNRECORDED = (
 
 
 async def _lock_account(db: AsyncSession, user_id: uuid.UUID) -> None:
-    """``FOR NO KEY UPDATE`` on the account row, held to the commit: the
+    """``FOR UPDATE`` on the account row, held to the commit: the
     lock every write that changes how many workspaces an account is in takes
     first (removal here, ``membership_invitations.accept``)."""
     await db.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=False))
@@ -2735,13 +2864,27 @@ async def bulk_delete_users(
         .scalars()
         .all()
     )
-    for member_id in member_ids:
-        await _lock_account(db, member_id)
+    # And the accounts the batch's pending invitations name, in the same id
+    # order (decisions §884): a member being removed in the stronger mode.
+    invitations = await membership_invitations.pending_unlocked(db, org_id, named - set(member_ids))
+    also_named = {a for i in invitations for a in _invitation_accounts(i, current_user)}
+    invitation_ids = sorted(i.id for i in invitations)
+    owner_invited = any(i.makes_owner for i in invitations)
+    for account_id in sorted({*member_ids, *also_named}):
+        if account_id in member_ids:
+            await _lock_account(db, account_id)
+        else:
+            await hold_people(db, account_id)
     try:
-        await workspace_owner.guard_owner_not_in(db, org_id, named)
+        # The strongest lock on the workspace the batch will need, at once.
+        await workspace_owner.guard_owner_not_in(db, org_id, named, exclusive=owner_invited)
     except workspace_owner.WorkspaceOwnerProtected as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.detail()) from None
-    for invitation_id in sorted(named - set(member_ids)):
+    if invitation_ids:
+        await require_still_in_force(
+            db, current_user, lambda u: holds_any_permission(u, {PERM_USER_MANAGE})
+        )
+    for invitation_id in invitation_ids:
         invitation = await _pending_invitation(db, org_id, invitation_id)
         if invitation is not None:
             await _refuse_owner_invitation(db, invitation, current_user)
@@ -2774,7 +2917,13 @@ async def bulk_delete_users(
         # the single delete above). A pending invitation is withdrawn.
         target = await load_listed_member(db, user_uuid, org_id, active_only=False)
         if not target:
-            invitation = await _pending_invitation(db, org_id, user_uuid)
+            # Only one whose accounts and row the loop above took: any other
+            # has appeared since, and would be locked out of order.
+            invitation = (
+                await _pending_invitation(db, org_id, user_uuid)
+                if user_uuid in invitation_ids
+                else None
+            )
             if invitation is None:
                 failed.append(BulkDeleteFailure(user_id=raw_id, reason="not_found"))
                 continue

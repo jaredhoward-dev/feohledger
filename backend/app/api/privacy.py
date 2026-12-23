@@ -60,6 +60,8 @@ from app.api.permissions import PERM_VENDOR_BANK_CHANGE_APPROVE
 from app.api.refusals import (
     ERASURE_OVERRIDE_NOT_DEFERRED,
     ERASURE_OVERRIDE_NOT_DEFERRED_MESSAGE,
+    ERASURE_REPORT_BEING_SENT,
+    ERASURE_REPORT_BEING_SENT_MESSAGE,
     coded_refusal,
     erasure_extension_date_out_of_range_detail,
     erasure_extension_not_deferred_detail,
@@ -118,6 +120,7 @@ from app.services.privacy_export import (
     stream_full_dsar_bundle,
     truncated_sections,
 )
+from app.services.scheduled_reports import ReportBeingSent
 from app.services.segregation_holds import HeldByOpenRecords
 from app.tenant import get_tenant, get_tenant_db
 from app.utils.spooled_export import drain_spool, spool_body
@@ -286,6 +289,33 @@ async def dsar_export(
             control_db=control_db,
             tenant_db=db,
         )
+        # Recorded before the bundle is read, in the transaction that commits
+        # below, because this export is itself a request about the subject:
+        # its own `privacy_requests` lists it, as the download made from it
+        # does (decisions §879). A bundle that cannot be built rolls it back.
+        request_row = DataSubjectRequest(
+            id=uuid.uuid4(),
+            organization_id=org.id,
+            request_type=REQUEST_DSAR_EXPORT,
+            subject_type=body.subject_type,
+            subject_id=subject_id,
+            status=STATUS_COMPLETED,
+            requested_by=user.id,
+            # Asked and answered in this one call. Left to the column default,
+            # `created_at` is the transaction's start, which can fall after `now`.
+            created_at=now,
+            completed_at=now,
+            # The justification rides the request row too, so the privacy officer's
+            # own history (`GET /privacy/requests`) shows which exports were
+            # unmasked and why without cross-referencing the audit trail.
+            note=(
+                f"unmasked banking disclosure: {(body.banking_justification or '').strip()[:400]}"
+                if body.include_banking
+                else None
+            ),
+        )
+        db.add(request_row)
+        await db.flush()
         bundle = await build_dsar_bundle(
             subject_type=body.subject_type,
             subject_id=subject_id,
@@ -306,26 +336,7 @@ async def dsar_export(
         ) from exc
 
     cut = truncated_sections(bundle)
-    request_row = DataSubjectRequest(
-        id=uuid.uuid4(),
-        organization_id=org.id,
-        request_type=REQUEST_DSAR_EXPORT,
-        subject_type=body.subject_type,
-        subject_id=subject_id,
-        status=STATUS_COMPLETED,
-        requested_by=user.id,
-        completed_at=now,
-        record_counts=bundle.get("counts"),
-        # The justification rides the request row too, so the privacy officer's
-        # own history (`GET /privacy/requests`) shows which exports were
-        # unmasked and why without cross-referencing the audit trail.
-        note=(
-            f"unmasked banking disclosure: {(body.banking_justification or '').strip()[:400]}"
-            if body.include_banking
-            else None
-        ),
-    )
-    db.add(request_row)
+    request_row.record_counts = bundle.get("counts")
 
     # Append-only audit row — PII-free: subject UUID + type, never the email /
     # tax-id / bank details that the bundle itself carries.
@@ -607,6 +618,16 @@ async def _erase_and_record(
             status_code=status.HTTP_409_CONFLICT,
             detail=coded_refusal(ERASURE_LAST_ADMIN, LAST_ADMIN_MESSAGE),
         ) from exc
+    except ReportBeingSent:
+        # A report that lists the person is mid-send, and its row is not
+        # waited for while their account and workspace rows are held. Nothing
+        # was erased and nothing is recorded: the admin asks again.
+        await control_db.rollback()
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(ERASURE_REPORT_BEING_SENT, ERASURE_REPORT_BEING_SENT_MESSAGE),
+        ) from None
     except HeldByOpenRecords as exc:
         # Deferred, not refused for good (decisions §754). Nothing was
         # changed or deleted; the request and why it waits are recorded, so
@@ -615,6 +636,9 @@ async def _erase_and_record(
         # Read before the rollback expires them.
         org_id, admin_id = org.id, user.id
         await control_db.rollback()
+        # A hand-over refused late leaves the report lists already changed on
+        # this session, which the commit below must not keep.
+        await db.rollback()
         await record_deferred_erasure(
             db,
             organization_id=org_id,
@@ -886,6 +910,7 @@ async def extend_deferred_erasure(
     row.extended_by = user.id
     # The email is about the extension in force: this one is not told yet.
     row.extension_emailed_at = None
+    row.extension_email_message_id = None
     theirs = asked_by_the_person(row)
     members = await _members_among(control_db, org.id, {row.subject_id})
     summary = DataSubjectRequestSummary.from_row(

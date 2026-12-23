@@ -95,6 +95,7 @@ from app.services.currency_conversion import (
 from app.services.member_names import member_name_maps
 from app.services.memberships import load_member
 from app.services.review import assign_reviewer, segregated_from_approving
+from app.services.workflow_step_types import step_config, steps_of, with_canonical_types
 from app.tenant import (
     apply_entity_scope,
     ensure_in_entity_scope,
@@ -1272,12 +1273,8 @@ def _approval_auto_below(steps_config: dict) -> Decimal:
     """
     from app.services.approval_chain import finite_money_threshold
 
-    for step in (steps_config or {}).get("steps", []):
-        if step.get("type") == "approval":
-            return finite_money_threshold((step.get("config") or {}).get("auto_approve_below")) or (
-                Decimal("0")
-            )
-    return Decimal("0")
+    config = step_config(steps_config, "approval")
+    return finite_money_threshold(config.get("auto_approve_below")) or Decimal("0")
 
 
 async def _active_workflow_definition(
@@ -1447,6 +1444,7 @@ async def apply_threshold_recommendation(
     admin can never apply a number the deterministic stats no longer support; the
     optional `expected_recommended_threshold` adds an optimistic-concurrency
     guard (409 on a mismatch)."""
+    from app.services.workflow_builder import refuse_stored_step_problems
     from app.services.workflow_versions import snapshot_version
 
     defn = await _active_workflow_definition(
@@ -1496,6 +1494,10 @@ async def apply_threshold_recommendation(
             version_number=None,
         )
 
+    # The steps go back whole, so what is wrong with them is refused here as at
+    # every other door that stores them (decisions §883).
+    refuse_stored_step_problems(defn.steps_config)
+
     # Snapshot the PRIOR steps_config into history BEFORE mutating — exactly the
     # manual PATCH path's behaviour (audit + version, then overwrite).
     version = await snapshot_version(
@@ -1519,7 +1521,8 @@ async def apply_threshold_recommendation(
     # Build the new steps_config with the raised auto_approve_below on the
     # approval step. If no approval step exists, append one so the threshold has
     # somewhere to live (mirrors DEFAULT_STEPS_CONFIG's approval shape).
-    new_steps_config = {"steps": [dict(s) for s in (defn.steps_config or {}).get("steps", [])]}
+    stored = with_canonical_types(defn.steps_config or {})
+    new_steps_config = {"steps": [dict(s) for s in stored.get("steps", [])]}
     # Exact decimal STRING, never float — `auto_approve_below` is a money
     # threshold (`WorkflowStepConfig.auto_approve_below` is a `Decimal`), and
     # every other writer of this JSONB key goes through `model_dump(mode="json")`,
@@ -1529,15 +1532,14 @@ async def apply_threshold_recommendation(
     # `2500.0 != "2500.00"`, snapshots a spurious WorkflowVersion and writes an
     # audit row for a change nobody made.
     new_threshold = str(rec.recommended_threshold)
-    found = False
-    for step in new_steps_config["steps"]:
-        if step.get("type") == "approval":
-            cfg = dict(step.get("config") or {})
-            cfg["auto_approve_below"] = new_threshold
-            step["config"] = cfg
-            found = True
-            break
-    if not found:
+    # The first decides, as it does for the engine.
+    approval_step = next(iter(steps_of(new_steps_config, "approval")), None)
+    if approval_step is not None:
+        approval_step["config"] = {
+            **(approval_step.get("config") or {}),
+            "auto_approve_below": new_threshold,
+        }
+    else:
         new_steps_config["steps"].append(
             {
                 "number": len(new_steps_config["steps"]) + 1,

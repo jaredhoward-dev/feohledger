@@ -329,6 +329,7 @@ export const messages = {
 	'audit.action.privacy.erasure.deferred': "個人データの消去を保留（未完了の記録あり）",
 	'audit.action.privacy.erasure.deferral_closed': "保留中の消去を完了（アカウントは消去済み）",
 	'audit.action.privacy.erasure.extended': "消去リクエストの回答期限を延長",
+	'audit.action.privacy.erasure.extension_email_undelivered': "期限延長のメールが本人に届かなかった",
 	'audit.action.privacy.erasure.override': "保留中の消去を管理者が強制",
 	'audit.action.privacy.subprocessor_notice_sent': "再委託先の通知を送信",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "サブプロセッサー通知を手動で送付",

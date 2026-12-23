@@ -36,7 +36,7 @@
 		theme you picked and nothing else. Everything else the app keeps in your browser is <strong
 			>Web Storage</strong
 		>
-		— <code>localStorage</code> or <code>sessionStorage</code> — not a cookie. There are twelve
+		— <code>localStorage</code> or <code>sessionStorage</code> — not a cookie. There are fourteen
 		items in total, listed in full in the table below. Most of them exist only to keep you signed
 		in or to remember a choice you made (your language, your colour theme, which legal entity you're
 		viewing); none of
@@ -141,6 +141,32 @@
 					</td>
 					<td>Strictly necessary</td>
 					<td>Removed together with <code>portal_auth_token</code>.</td>
+				</tr>
+				<tr>
+					<td><code>feoh_known_client</code></td>
+					<td>localStorage</td>
+					<td>
+						Proof that this browser has signed in to an address before, so wrong passwords typed
+						for that address somewhere else do not lock this browser out of signing in. It holds
+						up to five proofs, each filed under a one-way digest of the address, never the address
+						itself.
+					</td>
+					<td>Strictly necessary</td>
+					<td>
+						Kept after you sign out, since it only protects this browser's sign-in. Each proof
+						stops working after 90 days or when the password changes; the oldest is dropped past
+						five addresses.
+					</td>
+				</tr>
+				<tr>
+					<td><code>portal_feoh_known_client</code></td>
+					<td>localStorage</td>
+					<td>
+						The supplier portal's copy of <code>feoh_known_client</code>, for supplier contacts
+						signing in to the portal.
+					</td>
+					<td>Strictly necessary</td>
+					<td>Same as <code>feoh_known_client</code> above.</td>
 				</tr>
 				<tr>
 					<td><code>selected_entity_id:&lt;tenant&gt;</code></td>

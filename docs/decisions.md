@@ -48325,6 +48325,817 @@ Docs: `backend/docs/privacy.md` § A former member, § Deferred while open recor
 
 **Not verified.** The five translations have had no native reader. Leaving and an IdP's removal read the same rule but have no test of their own here.
 
+## 877. Deleting a workspace locks its accounts first, by id, then the workspace, and never deletes an account another workspace uses (closes the §872 follow-up (c); follows §306, §698, §713)
+
+**Problem.** A closure locked the workspace's `organizations` row, then its memberships, then the accounts homed in it. A leave, an erasure, a delete and a deactivation lock the account first (§872). A member leaving while the owner closed the workspace waited on it while it waited on them, and Postgres aborted one: reproduced, the closure was refused as `records_unverifiable` with nothing deleted. Three more waits ran the wrong way in the same code: the delegation lock was asked for after the membership rows, the workspace a shared account moves to was locked last, through its foreign key, and an account homed elsewhere lost its membership here with no lock on it, though every other write that changes how many workspaces an account is in takes one.
+
+An operator's removal had a worse gap, older than this change. It checked for accounts other workspaces use, let go of the control plane, dropped the database and swept the documents twice, then deleted the accounts homed there. Someone who joined another workspace in between lost their account, and with it that membership: reproduced with a join during the sweep.
+
+**Decision.**
+1. **The order of §872.** Every account homed in the workspace or with a membership in it, ended or not, in one statement by id; then the workspace row, with the rows of the workspaces its shared accounts move to, by id; then the delegation lock; then the memberships and subscriptions (`services/workspace_locks.hold_for_deletion`, one function for a closure and an operator's removal).
+2. **Someone who joins in between is found, never locked late.** The accounts are read again once the workspace row is held, after which nobody can join, since a new account, membership or home references that row. If anyone is new, both sets of locks are given up (a savepoint) and taken again from the first account, three times at most, then a closure is refused as `records_unverifiable`. An active newcomer is then the ordinary `other_users` refusal.
+3. **Where a shared account goes is chosen once,** before the workspace rows are locked, and passed to the re-homing. A second choice could name a workspace that is not held.
+4. **The new home is locked `FOR KEY SHARE`,** one statement a row in id order, not the one statement of §872. A statement has one mode, and `FOR UPDATE` would stop every insert that references a workspace other people are working in until the closure ends. `KEY SHARE` is all the foreign key takes, so nothing is raised later.
+5. **An operator's removal keeps an account that joined elsewhere meanwhile.** Its last transaction takes the same locks, moves such accounts out the way a closure does (`tenant_deletion.rehome_shared_accounts`), and only then deletes. The written confirmation counts them as kept. An account shared before the removal starts still refuses it (§698), before anything is destroyed, so the operator decides first. The refusal gives a count, not names. A workspace whose database is already gone is item 6, on a first run too.
+6. **Once the database is gone, sharing no longer refuses.** A removal that failed part-way, then found someone had joined elsewhere, would otherwise refuse every re-run of a workspace nobody can open. The re-run moves them out instead. The delete itself checks once more under the locks, for a closure too, and rolls back if a shared account is still homed there.
+7. **Changing a member's address or name locks their account first.** `PATCH /api/admin/users/{id}` did so only for a deactivation; otherwise its guards took the workspace and the change then wrote the account, so with the order above a closure at that moment was refused. It also answers 404 when the person was deleted while it waited, or erased: an erased account keeps its row, and the change used to write the new name or address onto it. SCIM's writes already took the account first.
+8. **Adding a user** locked the workspace and then, through `invited_by_id`, the admin adding them, whose own removal goes the other way. It locks that admin's account `FOR KEY SHARE` first.
+
+The lock timeout, the refusals, the closure's advisory lock, the resume of a half-finished closure and the accounts whose runtime state is forgotten are unchanged.
+
+**Rejected.**
+- *An operator's removal holding its locks from before the drop to the end.* It closes the gap too, but a sweep of a real customer's documents can take minutes, and a former member would be unable to sign in where they work now for all of it. A sweep that fails also drops the locks, so the re-run would need item 6 anyway.
+- *Refusing when the last check finds a shared account.* The database is gone by then.
+- *Lock a newcomer's account under the workspace's lock.* It is the wrong order again, for the one person most likely to be acting.
+- *Refuse at the first change.* Simple, but the owner is told the records could not be checked when the reason is a new colleague.
+- *`FOR NO KEY UPDATE` on the accounts, raised at the delete.* It would let more through, but raising a held lock is itself a deadlock, and here after the database is dropped.
+
+**Cost.** While a closure runs, a former member homed in another workspace is locked too: their sign-in there can wait for it. A settings change in a workspace that a shared account moves to waits as well, from the start of the closure rather than from its deletion step.
+
+**Where it is pinned.** `backend/tests/test_workspace_closure_locks.py`, on real Postgres: a leave and a closure at once both finish; while a closure, an operator's removal or an added user waits for an account, the workspace and its memberships are free; every account and the new home are held to the end, and the new home stays usable; an account that stays locked refuses; an active newcomer refuses, a deactivated one is deleted with the rest, and a workspace people keep joining is refused after three attempts; a changed address, or a name with a dropped admin role, waits for the account with the workspace free, and an address change and a closure at once both finish; in an operator's removal, a join during the sweep, a join before a failed sweep and its re-run, and an account added to both workspaces between the locks each keep the account and its other membership, and one shared from the start refuses with the database intact.
+
+Docs: `backend/docs/services-map.md`, `backend/docs/privacy.md`, `docs/user-management.md`, `docs/founder-runbooks/workspace-closure.md`.
+
+**Not verified.** Only the leave was run against a closure end to end; an erasure and an admin's delete take the same locks by the same functions. Two closures at once with accounts in each other's workspaces were reasoned through, not run.
+
+## 878. A chain nobody has signed is judged in the shape a started one has (completes §606, §612; closes the follow-up on required approvals before a chain starts)
+
+**Problem.** A configured chain level calls its count `required_approvals`; the state the first approval writes calls it `required`. `chain_levels_for` handed over the configured levels as they were while no state existed, and `segregation_conflicts` read `required`, found none and took one. So an `any` level needing two of two, with one of them barred by segregation, was not reported until someone had signed: not by the escalation sweep, not after a recall (which clears the chain), and not in the barred approver's own refusal. An `all` level was unaffected, since it does not read the count.
+
+**Decision.**
+
+1. **One function relates the two shapes.** `approval_chain.started_level` turns a configured level into a started one. `init_chain_state` writes what it returns, `chain_levels_for` returns it when there is no state, and the recall's check (`workflow_approvers.nobody_left_to_approve`, §873) uses it in place of its own mapping. That check answers as before.
+2. **Reading writes nothing.** The levels returned are copies: no state on the instance, and no list shared with the frozen snapshot. A chain nobody started has no `entered_at`, so no escalation clock.
+3. **An odd stored count is copied, not repaired.** A definition import takes any JSON, so null, `0` or `"2"` can be stored. The report reads them as it did for a started chain (one, one, two), before and after the start alike. Text that is no number used to raise once a chain had started. It now counts as a level that cannot clear, which is what it is, so the conflict report neither fails nor leaves it out. A named approver's own check still fails on such a count (closed by §885).
+4. **An approver list that is no list still never starts.** Null, `0` or `false` used to fail as a side effect of copying it. Sharing one tolerant function would have turned it into an empty list, which anyone may approve, so `init_chain_state` refuses anything there that is not a list. Empty text and `{}` used to start as an empty list, and are refused too.
+
+Otherwise who may approve, and how many must, is unchanged. An invoice already stranded this way gets its `approval_chain_conflict` row at the next escalation sweep.
+
+**Rejected.**
+- *Read either key in `segregation_conflicts`.* It fixes one reader and leaves two shapes for the next one to meet.
+- *Start the chain when it is first read.* It would fix routing before the first approver's corrections, which decide it, and a read would write.
+- *Repair odd counts when the chain starts.* A null or text count makes the approval fail today. Reading it as a number there would let approvals through that are now refused; the import is the place to refuse it.
+
+**Where it is pinned.** `backend/tests/test_approval_chain_conflict.py`: the same levels and verdict just before and just after a start, across modes, counts, escalations and odd values; the barred approver's refusal, the exception and the sweep (on a real database) all naming an `any` level before the first approval; no report when enough seats remain; nothing written or shared; the null list.
+
+Docs: `backend/docs/workflow-design.md`, `docs/authentication.md`.
+
+## 879. A person's data export lists the privacy requests about them (closes the §867 follow-up (c) on the export; builds on §794, §874)
+
+**Problem.** The `data_subject_requests` rows about a person were in no export: not what was asked, when, how it ended, nor an extension with the reason Art. 12(3) owes them (§867). They are records about the subject, and Art. 15 covers them.
+
+**Decision.**
+
+1. **Where.** A `privacy_requests` section in all three workspace bundles (employee, portal login, vendor contact), inline and in the download, newest first. It matches this tenant's own rows on subject type, id and organization, so another workspace's requests about the same person are never in it. A vendor contact's export does not carry the requests about that vendor's portal logins: each login is its own subject.
+2. **What.** The request, status, when received and answered, the date in force while it waits (`answer_term`), what holds it as counts per kind, and an extension's date, reason, when it was recorded and when it was emailed. `requested_in_app_by_subject` says whether the person made it themselves. `false` means the workspace recorded it, which includes one the person sent by email.
+3. **The export lists itself.** `POST /api/privacy/dsar` now writes its request row before it reads the bundle, in the same transaction. Before, the row came after, so the inline view would have listed one request fewer than the download made from it. A bundle that cannot be built rolls the row back.
+4. **Staff ids are left out,** as every employee id is (Art. 15(4)): who recorded a request and who extended it.
+5. **A staff note is marked, not quoted** (`PRIVACY_REQUEST_NOTE_WITHHELD`): an erasure's note, an override's reason (§859), an unmasked export's justification. This is §794's treatment without §794's ground. Those notes are withheld to prevent payment fraud; these are about how a request was handled, and no exemption plainly covers them, so the marker claims none and says whom to ask. The admin can read the note in the request history and release it. A note on a request the person made themselves is returned as written, since nobody else wrote it.
+6. **An extension's reason is included on a workspace's own request too.** Its form told the admin that the person is shown neither the date nor the reason. That would now be untrue, so it says they are not told, but a copy of their data includes both (six locales). No reason was written under the old wording outside development: extensions (§867) had not been released when this landed.
+7. **The person's own export does not gain the section.** `POST /api/auth/account/export` opens no tenant database (§731), and these are tenant rows. Its notice now names privacy requests among the things to ask each workspace for.
+
+**Rejected.**
+- *Leaving the export in hand out of its own list.* The download, read later, would omit a request it could see, and the two would still have to agree on which.
+- *Reading each workspace's requests into the person's own export.* One session would read other workspaces' databases, which §698 forbids.
+- *Reusing the fraud-control marker.* It would state a legal basis that does not apply.
+- *Dropping a withheld note silently.* As §794: the controller could not tell a note exists.
+
+**Where it is pinned.** `backend/tests/test_privacy_requests_export.py`, on real databases: every subject kind, the inline section equal to the download's, the export itself listed with its own times; dates, holds, extensions and a closed request; staff ids and staff notes absent; the row cap and `truncated_sections`; a former member and an erased portal login; no row left by a failed export. `test_privacy_two_workspaces.py`: another workspace's extension reason absent, and neither in the person's own export. `frontend/src/lib/types/privacy.test.ts` (the section list and its labels) and `frontend/tests-e2e/admin/privacy.spec.ts` (the form's new sentence).
+
+Docs: `backend/docs/privacy.md` § Privacy requests about the subject; `docs/ropa.md`.
+
+**Not verified.** The vitest and Playwright cases were not run locally. No counsel has read whether a handling note may be withheld (item 5), and no native speaker has read the five translations.
+
+## 880. An extension email that bounces, or is reported as spam, no longer reads as sent; SES events arrive through EventBridge, off until switched on (closes the §874 follow-up on bounces)
+
+**Problem.** `extension_emailed_at` (§874) is set when the mail service accepts the email telling a person that the time to answer their erasure request was extended. Nothing took bounces in, so an admin read "Emailed to the person" for someone who was never told, and GDPR Art. 12(3) puts telling them on the workspace.
+
+**Decision.**
+
+1. **A send returns the provider's message id.** `EmailAdapter.send` returns it, or None: SES gives one, SMTP and console do not. The extension email stores it beside the stamp (`extension_email_message_id`, tenant migration `0190_dsr_extension_message_id`).
+2. **Events come from EventBridge, authenticated by a shared header.** An SES configuration set publishes to EventBridge, whose API destination posts to `POST /api/email-events/ses` with `X-Feoh-Email-Events-Key`. The header is compared in constant time (`verify_shared_header_token`) before the body is read.
+   - *Weaker than a signature:* the header does not bind the body and carries no time. What limits a forged or replayed event is the dedupe on the EventBridge event id and point 4: it must name the SES message id stored on that request, and all it can do is ask an admin to tell someone again.
+   - *What it avoids:* SNS puts the certificate URL and the subscription URL in the message, so the server would fetch addresses a request chose. This route makes no outbound call and has no confirmation step.
+   - *It keeps the address in AWS:* the rule's input transformer passes on only the event id, the kind, the bounce type, the message id and our tags. An SNS signature covers the whole message, so it cannot be trimmed.
+3. **The message carries where to look.** The event names no workspace, so four SES message tags carry the kind, the workspace id, the request id and the extension's moment. Opaque ids, no scan of tenants, no control-plane table. The tags are not signed, because they are only a pointer: point 4 decides.
+4. **Only the extension that message told.** Under a row lock, the extension's moment and the stored message id must both match. An older email's bounce never clears a newer extension's stamp.
+5. **What counts as not told: a permanent bounce, and a complaint.** A complaint means the message did arrive, but as spam, so it may never have been read, and by default SES then suppresses the address, so our next email will not arrive either. A wrong "not told" costs an admin one message; a wrong "told" leaves the person uninformed. A transient or undetermined bounce (a full mailbox, an out-of-office reply) changes nothing.
+6. **The clearing and its audit row commit together:** `privacy.erasure.extension_email_undelivered`, with the reason, when it was emailed and the due date, no actor and no address. The page then shows its existing "not confirmed as sent, tell them yourself".
+7. **An event that beats its own message id is asked for again.** While no id is stored and the extension is under 15 minutes old, the answer is a bodyless `503` with the claim released; EventBridge retries 5xx for up to 24 hours. A failure of ours is answered the same way, within 4 seconds, because EventBridge gives up on a request after 5. Every refusal and every other decision is a `204`.
+8. **Off by default, twice.** With `FEOH_SES_CONFIGURATION_SET` empty the SES call is what it was. With `FEOH_SES_EVENTS_SECRET` empty every delivery is refused. A deployed env refuses to boot on a secret under 32 characters. Only a message with tags names the configuration set, so no other email's recipient or subject is published. Nothing here needs an AWS account locally.
+
+**Sign-off.** The CISO or the Security Analyst approves this before either setting is set in production: it is a new public route authenticated by a static secret, and a new AWS service that sees a recipient's address.
+
+**Sources** (AWS documentation, checked 2026-12-22).
+- Tags are published only through a configuration set, and the event shapes: https://docs.aws.amazon.com/ses/latest/dg/event-publishing-retrieving-sns-examples.html
+- SES to EventBridge, best effort and possibly out of order: https://docs.aws.amazon.com/ses/latest/dg/monitoring-eventbridge.html
+- EventBridge API destinations (5-second limit, which codes are retried, 24 hours / 185 attempts, `Retry-After`): https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-api-destinations.html
+- Input transformation: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-transform-target-input.html
+- SNS signature steps, the option not taken: https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message-verify-message-signature.html
+- Tag characters and length: https://docs.aws.amazon.com/ses/latest/APIReference/API_MessageTag.html
+- `SendEmail` parameters and errors: https://docs.aws.amazon.com/ses/latest/APIReference/API_SendEmail.html
+- Suppression list: https://docs.aws.amazon.com/ses/latest/dg/sending-email-suppression-list.html
+
+**Rejected.**
+- *SNS with message signatures.* Stronger proof of the body, at the price of a certificate fetch, a URL allowlist and a subscription handshake on a public route, with the person's address in every delivery.
+- *A control-plane row per message.* A second database to write between the send and the stamp, holding which workspace wrote to someone, for what the tags already say.
+- *Following every email.* It would publish every recipient and subject to EventBridge with nothing here to act on it.
+- *Leaving a complaint alone because the message arrived.* Point 5.
+- *Sending again after a bounce.* The address does not work.
+
+**Where it is pinned.** `backend/tests/test_ses_events.py`, on real databases: a bounce and a complaint each clear the stamp and audit once; the trimmed event suffices; a replay; fifteen events that change nothing (transient, another message, request, workspace or extension, malformed); an older email against a newer extension; the race; a failure and a hang after the stamp is cleared, rolled back and then redelivered; no key, a wrong key and no secret, with the body unread; the size cap; the SES call with and without the configuration set. `test_migration_0190_dsr_extension_message_id.py`, `test_webhook_contract.py` (the route is in the inventory), `test_rbac.py`.
+
+Docs: `backend/docs/privacy.md`, `backend/docs/notifications.md`, `backend/docs/api-surface.md`, `backend/docs/database.md`, `backend/docs/adapter-patterns.md`, `docs/environment.md`, `docs/secrets-rotation.md`, `docs/sub-processors.md`, both `CLAUDE.md` files.
+
+**Not verified.** No event has come from AWS: the event shapes, tags and retry behaviour are read from the documentation, and the input template has not been run. A process killed between claiming an event and committing (at most 4 seconds) leaves the claim behind, and the redelivery is then dropped. SES may send no event at all, and Gmail reports no complaints, so a stamp still means "accepted". The five translations of the audit label have had no native reader.
+
+## 881. An email's typed text carries no link in any script and no bare IP address (closes the §874 follow-up (c); extends §703, §809)
+
+**Problem.** `email_text.free_text_for_email` (§874) defanged Latin domains only. `правда。рф`, `例え。jp` and `1.2.3.4/login` went out as typed, and some mail clients turn them into links in mail sent from our address. `name_for_email` had two of the same gaps, and names come from outside the workspace: a bare IPv4 address, and a domain whose label begins or ends with a combining vowel sign (`उदाहरण.भारत`), which `\w` does not count as part of a word.
+
+**Decision.**
+
+1. **One defanger for both filters** (`email_text._defang`). They still differ in one thing: a name has no sentences, so every dot look-alike in it is a dot. In a sentence `。` is a full stop, so it is a domain's dot only between Latin letters (as before), after `www`, or when the label after it is a real top-level domain: ASCII, `xn--` or its own script, any case.
+2. **An ASCII dot stays broader than the list.** Any two letters after it are enough, known domain or not, as before.
+3. **Text run straight on.** A plain-letter domain ends where plain letters end (`例え。jpをご確認`), and a Cyrillic or Hindi one where Han, kana or Hangul begins. A Han, kana or Hangul domain counts only as a whole word: `。みんなで` and `。中国的` are how sentences start.
+4. **IPv4.** Four numbers of 0 to 255 in a row, joined by any dot, with or without port, path or userinfo. `10.0.0.1` as a version string is defanged too, because a mail client cannot tell; the reader sees `10[.]0[.]0[.]1`. Dates, `1.2.3`, decimals and amounts with a group over 255 (`1.234.567.890`) are untouched.
+5. **The list is IANA's own file, unedited** (`app/assets/iana/tlds-alpha-by-domain.txt`, version 2026122200, fetched 2026-12-22 from https://data.iana.org/TLD/tlds-alpha-by-domain.txt). No installed package carries one. `app/utils/top_level_domains.py` reads it, decodes the `xn--` names, and says how to refresh it. Nothing reads the network at run time. A stale copy misses only a newer domain after a look-alike dot outside Latin text.
+6. **The cut cannot make a link.** Cutting `правда。рфпожалуйста` after `рф` would. The filter and the cut repeat until neither changes the text, which also makes the free-text filter idempotent (`[://]` used to gain a bracket on a second pass).
+7. **Styled letters.** The mathematical alphabets (`𝐞𝐯𝐢𝐥`) are folded to plain ones in free text, as full-width letters already were.
+
+**Accepted cost.** A Japanese sentence that begins with a word that is exactly a top-level domain gets a bracketed dot: `しました。AI による` prints `しました[.]AI による`. It has the same shape as `例え。jp`, and no word is lost.
+
+**Left as is.** A Han, kana or Hangul domain with a sentence run on after a look-alike dot; an IPv6 address with no scheme (with one, `://` is defanged); an IPv4 address in short, hexadecimal or single-number form (`127.1`, `0x7f.0.0.1`, `2130706433`); `mailto:` to a name without a dot; phone numbers.
+
+**Rejected.**
+- *Adding `tldextract`, `tld` or another public-suffix package.* They answer where a registrable domain starts, which is not asked here, and one 10 KB file needs no dependency.
+- *The Public Suffix List.* It adds suffixes such as `co.uk`, whose last label is already in IANA's list.
+- *Using the list for ASCII dots too.* It would loosen a filter that is stricter today.
+
+**Where it is pinned.** `backend/tests/test_email_text.py`: each covered form, the counter-cases, names, every cut length, a second pass, 100,000-character hostile inputs, the list itself. `backend/tests/test_erasure_extension_email.py`: both parts of the real email.
+
+Docs: `backend/docs/notifications.md`, `backend/docs/privacy.md`.
+
+**Not verified.** No mail client was opened: which of these forms each one links is assumed, not measured.
+
+## 882. Every mail filters the text someone typed: names, invoice numbers, reasons, an admin's own copy (closes the §881 follow-up (c); extends §703, §809, §874)
+
+**Problem.** The two email filters covered workspace names, the owner-model mails and one reason. Other mails still printed typed text as given: the signup greeting (its form check used a narrower pattern of its own), the invoice notifications to employees and suppliers, the virtual-card, supplier-chat, contract-renewal and flagged-bill mails, and the sign-in-code and password-reset greetings. All of them come from our own address, and an invoice number or a vendor name can be a supplier's text. Widening the guard found one more: a reviewer's message to a supplier about a bank or company change.
+
+**Decision.**
+
+1. **Signup refuses a name by the filter's own reading of a link** (`email_text.name_has_link`), so there is no second pattern to fall behind. The coded refusal is unchanged. The verification and welcome mails filter the name as well, which covers a name stored before this rule.
+2. **One difference from the mail filter, for initials.** A dot between words that are not in plain Latin letters counts at signup only when a real top-level domain follows. `И.И.Иванов` and `डॉ.शर्मा` are ordinary names and are accepted; the mail prints a bracketed dot in them.
+3. **An invoice or contract number is printed as typed, with only a link's dots and `://` bracketed** (`reference_for_email`). People match on it, so nothing in it is dropped, cut or folded to another character: `INV-7 (www.acme.com)` reads `INV-7 (www[.]acme[.]com)`, and `INV-2026.12.001`, `INV/2026/001` and `№ 5` are unchanged. Angle brackets stay as well, and the HTML part escapes them. Only control and hidden characters, which cannot be shown, become spaces, and runs of spaces become one. A number that is four groups of 0 to 255 prints as `10[.]0[.]0[.]1`: a mail client cannot tell it from an address (§881), it is still readable, and the app shows it exactly.
+4. **A supplier's name keeps every word** (`vendor_name_for_email`), beside its invoice and in the greeting of its own mails: a web address in it is defanged, never removed, and it is not cut at 80 characters. It loses only angle brackets.
+5. **Reasons keep every word** (`free_text_for_email`, room for 2,000 characters fully defanged), including support's reason in an ownership decision, which the name filter used to cut at 80 characters.
+6. **The app shows typed text as typed, with one exception.** The workflow simulation shows the subject its email step would send, so it shows the filtered one: a preview that differed from the mail would hide the brackets from the admin who wrote it. `RenderedNotification` carries two copies: `title` / `body_text` as typed for the in-app row and the push line, and `mail_subject` / `mail_text` / `body_html` for the mail. No stored value changes.
+7. **An admin's own subject and body are filtered too**, because the recipients can be anyone. A workflow email step's `to_addresses` and a scheduled report's `recipients` are free-form addresses (only the report's are checked, for shape), and both mails also carry suppliers' text: `{vendor_name}` in a template, vendor names and invoice numbers in the report's rows. `lines_for_email` keeps the line breaks, spacing and length and only defangs. Today nothing runs a workflow email step for real (only the simulation calls it, as a dry run); the filter is there for when something does.
+8. **The guard covers it.** `tests/test_email_names_static.py` now fails on a person's or supplier's name, an invoice or contract number, or a reason printed unfiltered in an f-string, a catalogue keyword, a layout block or `EmailMessage`, also behind `or`, `str()` or a variable. Its exemptions each state a reason.
+
+**Accepted cost.** A vendor called `Booking.com` reads `Booking[.]com` in mail, and in an emailed report's rows, so a report pasted from the mail into a spreadsheet carries the brackets; the export endpoints do not. An admin cannot put a clickable link in a workflow email. Angle brackets are dropped from a rejection reason in mail.
+
+**Rejected.**
+- *Putting an invoice number through the name filter, with the defanged text only when nothing is left.* That was the first version. It removed part of a number that held a web address, and rewrote characters such as `№`.
+- *Showing the typed subject in the simulation.* See point 6.
+- *Leaving an IP-shaped invoice number as typed.* It is the one shape a supplier could choose freely that a mail client links.
+- *Filtering the stored value or the in-app copy.* The app prints text and makes nothing a link, and an invoice number must match the document.
+- *Refusing `И.И.Иванов` at signup because the mail filter brackets it.* It turns away an ordinary name to save one bracket.
+- *Limiting workflow and report recipients to the workspace.* Sending a report to an outside accountant is what the feature is for.
+
+**Where it is pinned.** `backend/tests/test_email_typed_text.py` (each mail with hostile values, six locales for the invoice and welcome mails, both parts, the in-app copy, one escaping pass), `backend/tests/test_email_names_static.py`, `backend/tests/test_signup.py`.
+
+Docs: `backend/docs/notifications.md`, `backend/docs/workflow-design.md`, `backend/docs/analytics.md`, `docs/self-service-signup.md`.
+
+**Not verified.** No mail client was opened.
+
+## 883. A workflow step is held to one schema at every door that stores it, and read under any name it is stored by (closes the follow-up on a workflow import accepting a chain level nobody can clear; follows §873, §878)
+
+**Problem.** `POST /api/workflows/import` takes `steps_config` as free-form JSON and checked a chain level's amount bounds only.
+
+- A `required_approvals` of null or text, or an `approver_ids` that is no list, was stored, could be switched on, and the approval of every invoice on it then failed with a server error. An experiment's arms went through the same check. Create and edit refused most of these, but converted some: `true` and `"2"` became counts, and an approver could be any text. An unknown `approver_strategy` was accepted by every door, and the runtime read one as "manual"; the approval now refuses it (§885).
+- A step's own fields were not checked at all. A null `enabled` was stored, and read as off.
+- Worse, a step under a legacy type name (`review` for `approval`) passed the check, while the engine compared the raw name and found no approval step. The maximum amount, the CFO gate, the named approvers and the chain did not apply to invoices on it. The old names of the other two steps were missed the same way.
+
+**Decision.**
+
+1. **One rule, the schema.** `workflow_builder.step_problems` asks `WorkflowStepConfig` and the step type's own config model; the separate list of money fields is gone. A field added to a model is checked everywhere.
+2. **The schema is as strict as the runtime.** Counts and escalation hours are whole numbers of at least 1, not `true` or text. Switches are `true` or `false`, on every step type. The strategy is one of the four the editor offers. An approver is an account id in lower case with hyphens: the approve gate compares text, so another spelling of the same id never matches a signer.
+3. **An old type name means the same step, wherever it is read.** `workflow_step_types` is the one reader (`step_config`, `step_enabled`, `steps_of`), used by the engine, the send-on-approval check and its sweep, the adaptive threshold, the simulation and the active-steps endpoint. It resolves the name asked for and the name stored, so definitions and frozen snapshots already written are covered without rewriting them.
+4. **The doors store the canonical name.** Import, version restore, the adaptive threshold and an experiment's arms rename the step. Refusing the old name would turn away files this app may have exported, and the meaning is not in doubt. Responses show the canonical name too, so the web editor and the phone need no list of aliases.
+5. **Two steps of one kind under different names are never chosen between.** Every door refuses the pair, naming the field `type`. A stored pair refuses every approval (409 `workflow_approval_invalid`, field `type`, §885), does not auto-approve, and sends nothing to the ERP by itself. Taking the first, or the canonical one, would sometimes take the weaker without saying so. The response leaves such a pair unrenamed. The editor can save once the step under the old name is removed; to keep that one instead, correct the exported file and import it.
+6. **A stored null does not switch approval off.** Only `false` does.
+7. **The refusal says where.** `workflow_approval_invalid`, with `params.step`, `level` (from 1, null outside a chain) and `field`, in all six languages, for the first problem; `errors` lists every one on an import. The refused value is not repeated. 422 on import. 409 where the steps are already stored: restoring a version, switching a workflow on, starting an experiment, applying the adaptive threshold. Create, edit and an experiment's save keep FastAPI's own 422 list.
+8. **Nothing else about an import changes.** No value is converted, and a key this version does not know is kept. The old single `approver_id`, which the first editor took as typed text, is checked only where it is read ("specific" with no list), so an old export still imports.
+9. **Nothing stored is rewritten in place.** Definitions, versions and frozen snapshots stay as they are and fail closed (§878). An active workflow with a bad level can still be renamed or switched off.
+10. **The editor can always save past a bad value it does not show.** On save it resets the count of a level where everyone must approve, and the approver list or chain of an assignment that is not selected, when the server would refuse them. None is read in that mode. A usable value is kept, and a bad one on the screen is left for the reader.
+
+**Finding and fixing one.** Export the workflow and import the file: the refusal names the step, level and field. Correct the file, import it, and switch the new workflow on. An invoice already on steps with a bad level keeps its frozen copy, so it has to be entered again. An old type name needs no fixing.
+
+**Not checked at run time.** The steps the app writes itself (the default, a new workspace's, the templates) are constants that a test holds to the schema. A handover (§868) only swaps one account id for another. Switching a workflow on does not re-check the arms of an experiment already running on it.
+
+**Rejected.**
+- *A second validator for imports.* That is what had drifted.
+- *Renaming at the doors only.* Rows and snapshots already stored would have stayed ungated.
+- *Storing the model's own output on import.* It would drop unknown keys and convert values without saying so.
+- *Repairing stored levels.* A null count read as one would let approvals through that are refused today.
+- *Raising on a stored pair of names.* The lists that read many invoices' steps would fail with it.
+
+**Where it is pinned.** `backend/tests/test_workflow_approval_schema.py`: approving over the cap on an imported step under each name, and each gate on a stored one; the pair, in both orders; the bad values at import, create and edit; every other door; the round trip; the app's own steps; and a guard that lists every function writing a definition's steps. `backend/tests/test_workflow_step_types.py`: a scan of `app/` for a raw step type compared with a pipeline name. `backend/tests/test_erp_auto_send_sweep.py`: the sweep under the old name. `frontend/src/lib/utils/workflowSteps.test.ts` and `api/codedRefusals.test.ts`.
+
+Docs: `backend/docs/workflow-design.md`, `api-surface.md`, `api-reference.md`, `adaptive-workflows.md`.
+
+**Not verified.** The five translations have had no native reader. No stored production definition was read, so whether any workspace holds an old type name or a bad level is not known.
+
+## 884. Whoever writes an invitation holds the accounts it names, by id, before the workspace (closes the §872, §877 follow-up (c); follows §578, §678, §703)
+
+**Problem.** An invitation names its sender and the invited account, and a membership names its inviter. Postgres takes those account rows through the foreign keys at the insert. A removal, an erasure and a deletion take the account first and the workspace second (§872, §877). Nine writers had it the other way round. Each was reproduced on real Postgres against a transaction taking the locks a removal or an acceptance takes:
+
+- naming a client's owner, and sending the owner's invitation again when none is live: deadlock, on the sender's row and on the invited account's;
+- inviting a partner's member into a client: the same, with no lock of its own, because the foreign keys take the workspace before the accounts;
+- adding a user whose address has an account elsewhere: deadlock on that account always, and on the sender's after a passkey step-up, whose commit released the lock §877 added;
+- accepting an invitation: deadlock on the inviter's row;
+- provisioning a client whose owner has an account: worse. It held the partner's row on one session and waited for the caller's account on another, so Postgres saw no cycle to break and neither side would ever finish;
+- changing the roles or the address of a pending invitation, or ending the owner's invitation of a client its partner has detached: the invitation was locked first, then the caller's or the inviter's account, or the workspace. (Withdrawing any other invitation locked only that row and had no such cycle; it now takes the same order as the rest.) A passkey step-up in the middle also gave the invitation up, and the edit went on without reading it again.
+
+The e-mail budget (§291, §703) had a hole of its own. It kept one entry per address, and the request that made the entry could take it back although another request had since spent the same address. An account elsewhere could be met without being counted. The hole is older than this entry; running adds in parallel, below, made it easier to reach.
+
+**Decision.**
+1. **`workspace_locks.hold_people`** locks the sender's and the invited account's rows `FOR KEY SHARE`, in one statement by id. That is the mode the foreign keys take, so nothing is raised later.
+2. **After the last commit, not before it and again after.** Each path makes its unlocked refusals first, then the step-up, then takes the accounts, then the workspace. A passkey's commit has nothing left to release.
+3. **What was decided without the locks is decided again.** The caller is still an active member with the permission or role (`deps.require_still_in_force`: the same 401 or 403 a new request would get), the workspace is still a partner and still the parent, and the address is still not a member here, not the partner's own staff, not already invited. Naming an owner spends the e-mail budget if the address gained an account meanwhile.
+4. **An account that appears between the two locks is not locked late.** `hold_invitation_rows` gives both up (a savepoint) and starts again, three times at most. "Add user" does the same when its insert loses the address to somebody else.
+5. **Provisioning's own lock on the caller is `FOR NO KEY UPDATE`,** not `FOR UPDATE`, so the request can hold the same account `FOR KEY SHARE` meanwhile. Every other writer of an account's workspaces takes `FOR UPDATE` and still waits for it.
+6. **Sending an owner's invitation again locks the client's row before the invitation,** the order an acceptance uses. If the owner joined while it waited, it answers `partner_owner_already_joined`.
+7. **A change to a pending invitation reads it unlocked, asks for the step-up, then locks** the accounts (caller, inviter, invited), the workspace, and the invitation last, and reads it again (`admin._hold_invitation`). One accepted, withdrawn or deleted meanwhile is 404; an edit by someone else is kept; if a gated role was taken off meanwhile, giving it back asks for the step-up. An owner's invitation takes the workspace `FOR UPDATE` at once, since ending the handover writes it. The bulk delete takes the accounts of its members and of its invitations in one id order.
+8. **A request can give back only its own place in the budget** (`services/email_budget`). Each request has its own entry, beside any other's for the same address, and a spend is a separate entry nobody's release touches. The limit still counts distinct addresses. This holds for every user of the budget: admin add and rename, SCIM, SSO and SAML sign-in, a partner naming or provisioning an owner. Each change is one Redis command or one `MULTI`.
+9. **Only a spent address passes a full budget.** One another request has merely reserved used to pass too, so two requests for the same address could carry each other over the limit.
+10. **"Add user" reserves after the step-up.** A request refused before that has looked up no account elsewhere and holds no place. Its first check asks only this workspace's memberships and invitations, so a known and a new address run the same queries.
+
+11. **The partner's row and the client's are taken together, by id** (`workspace_locks.hold_client_and_partner`), when a partner invites its own member, names a client's owner or sends that invitation again. The invitation names the partner, so its foreign key took that row after the client's. A removal takes both by id (§872), so removing any of the partner's people who had joined that client could deadlock with inviting somebody else. Reproduced on real Postgres.
+12. **An SSO or SAML sign-in that loses its address to an account elsewhere at the insert spends the budget,** as the other callers already did.
+
+**What the address may not reveal (§703).** The address is matched inside the locking statement, never looked up first, so a new address and a known one run the same query. "Add user" locks only once a request has passed every refusal, the step-up included, so a probe without the proof waits for nobody. One wait remains: a request about to succeed waits if the invited account is being removed, erased or used to accept an invitation at that instant. The insert's foreign key already waited there, the caller cannot cause it, and each such address spends the budget.
+
+**A brief over-count, accepted.** Adds in one workspace no longer queue behind each other, and each holds a place until it is answered. Near the limit of 20, people added at the same instant can be answered 429 although none of them had an account. It clears as the open requests finish, and it is the same for every address. Not counting open requests would let a parallel burst past the limit, and queueing them would hold the workspace's lock through the budget check again.
+
+**Other behaviour changes.** With the budget spent, "add user" asks for the step-up, and names somebody already here, before it says 429. If an address gains and loses accounts through all three attempts, it answers 503 "could not be added just now", which does not say why. An entry a crashed request leaves stays counted until the hour passes. Entries written before the change count as spent.
+
+**Rejected.**
+- *Lock before the step-up and again after it.* The first lock protects nothing the second does not, and it would let a request with no proof, which spends no budget, wait on somebody else's account.
+- *Look the address up, then lock by id.* A second statement for known addresses only.
+- *Lock the invited account without waiting (`NOWAIT`, `SKIP LOCKED`).* The refusal, or the wait moved to the foreign key, says the same thing.
+- *A Lua script for the budget.* It would be the first in the repository, and one `MULTI` that adds the entry and reads the set back is enough: of two requests at the last place, exactly one sees it taken.
+- *A count of requests per address.* A crash between the count and its undo would leave it wrong with nothing to say whose it was.
+
+**Swept, no change needed.** Ownership claims, disputes, transfers and recovery lock the workspace and write no row with a foreign key to `users` (only `memberships`, `membership_invitations` and `webauthn_credentials` have one). Declining, and a partner's resend and withdrawal, lock only the invitation and change no foreign key. SCIM, SSO and signup insert an account nobody else can see yet. Re-sending an invitation from the Users page locks only the invitation.
+
+**Where it is pinned.** `backend/tests/test_invitation_lock_order.py`, real Postgres, waits read from `pg_blocking_pids`: each path against a removal of the sender and of the invited account; provisioning against a removal of the caller; the acceptance against a removal of the inviter; "add user" after a committing step-up; a sender or member removed during the step-up sends nothing; an account created between the locks; one identical statement for both kinds of address; a request refused at the step-up waits for nobody; provisioning with the removal arriving second; each change to a pending invitation against a removal of the caller and of the invited person; ending a detached client's handover against its acceptance; an invitation accepted or edited during the step-up; the partner's and the client's rows by id, whichever is lower. `backend/tests/test_email_budget.py`, real Redis: every order of two requests for one address, a burst, a full budget. `backend/tests/test_membership_invitations_reviews.py`: an add refused at the step-up reserves nothing and answers alike for both kinds of address.
+
+Docs: `backend/docs/services-map.md`, `docs/user-management.md`.
+
+**Not verified.** The other side of each race is a transaction taking a removal's locks, not the removal route itself. The passkey step-up is a stand-in that commits, not a real assertion. The budget's races are tested in the service every caller uses, not through the SCIM, SSO and partner routes.
+
+## 885. A signature a later chain level needs is refused at the earlier one, and a level counts each person once (completes §858; amends §606, §612; closes the follow-up on signing an early level)
+
+**Problem.** One person signs one level of a chain (`approval_level_reuse`). On a chain whose first level names nobody, anyone who may approve can sign it. If a later level named that same person, they were refused there, and the level waited for someone it does not name. Nothing said so when they signed, and only a recall takes a signature back.
+
+**Decision.**
+
+1. **Refuse before the signature is spent.** `advance_approval_chain` answers 403 `approval_seat_needed_later`, with the later level's name, and records nothing, when a later level could clear now and could not once this person had signed. When the later level can still clear without them, they sign as before.
+2. **One statement of who can still fill a level.** `approval_chain._ways_to_clear` is taken out of `segregation_conflicts`, and both rules read it: every unsigned seat for `all`, `required` seats for `any`, escalation targets as substitutes, nobody whom segregation refuses or who has signed.
+3. **The later levels are judged together, each person counted once.** A second level naming A or B and a third naming B look fine one at a time, but A may not sign the first: B cannot sign both.
+4. **A delegate's signature uses up two people:** their own authority and the delegator's (§858). A stand-in for several people signs for one whom no later level needs, when there is one. Under the CFO gate they also pass over a CFO who can sign for themselves, when another seat has nobody but the stand-in. What the current level still needs is counted together with the later ones: when the signature would leave one person as the only approver for this level and a later one, it is refused, and the later level is named.
+5. **Named levels too.** The rule is about the signature, not about the first level being open, so a named level refuses in the same way.
+6. **The CFO gate counts.** Past `require_cfo_above`, a manager's later seat is no reserve, since the gate refuses a manager's signature. A seat counts when its holder has the `cfo` role in the workspace, or their active delegate has: the gate reads the signer's roles (§858). `_enforce_approval_thresholds` itself says whether the gate applies, so the two cannot disagree. The roles come from the control plane in one batched, memoized lookup (`ApproverLookup.cfos`), made only when the gate applies and a later level names somebody. The approval, the page's verdict, the queue, the notification, escalation and the conflict report all use it.
+7. **Escalation and the conflict report follow.** An escalation no longer brings in someone a later level needs, or whose signature the CFO gate would refuse. On an `all` level every target taken on must then sign, so the targets are judged together, in the configured order: when a later level can spare either of two people but not both, the first is taken on and the second is kept. The next sweep does not swap them: when the open seats of an `all` level are held by targets who can sign, it is escalated already. `segregation_conflicts` no longer counts someone a later level needs, so a level that only they could rescue is reported.
+8. **When the answer cannot be worked out, refuse.** Only `all` levels with an escalation offer a choice. The search looks only at levels that compete for the same people, and tries at most 2,000 choices; past that, whoever holds a later seat is refused. A level that could not clear anyway refuses no one, because the signature is not what stops it.
+9. **A stored step no approval can be decided on answers 409 `workflow_approval_invalid`,** the refusal §883 gives an import, with the same step, level and field. A `specific` step whose `approver_ids` was null, `0`, `false`, `""` or `{}` used to let anyone approve. A chain level with such a list, or a count that is not a number, raised an error, and one such invoice failed the whole invoice list. `[]` or a missing key still opens the step to every approver, and the older `approver_id` still names one person, also beside an empty value such as null. The same goes for a step that does not say who decides, which was read as "manual" or as having no chain and so was open to every approver: an `approver_strategy` that is none of the four, null included; a `config` that is there but is no object; a `chain` step whose `approval_chain` is no list; an amount band with an infinite bound. A level's `parallel_mode` that is neither `any` nor `all` was read as `any`, so one signature cleared a level meant for several people; it is refused now, null included, on a configured chain and on one already started, and every reader (the page, the queue, the notification, escalation, the conflict report) treats the level as unreadable. A missing key is still `any`. Two approval steps under different type names (§883) now answer this too, naming the step under the old name and the field `type`, instead of blaming the maximum amount. None of these approves automatically or sends to the ERP by itself. A missing `config`, strategy or chain and an empty chain keep the meaning they have where steps are stored: every value the doors accept is still accepted here. Without a frozen snapshot the refusal numbers the step of the active workflow, which is the one that governs. Only values the approval cannot read are refused; §883's stricter check is not applied to invoices that work today. Reject stays open. A typed error (`UnreadableApprovalStep`) carries this, so any other error still surfaces as one.
+10. **A level counts each person once.** Whoever has signed a level, or was signed for on it, cannot sign it again, whatever seat they hold, come to hold or stand in for (`approval_chain.refuse_repeat_signature`, 403 `approval_level_reuse`). An escalation passes over them, and over a target whose only signer under the CFO gate has signed, so it never puts such a seat in the place of an approver who could still sign. The conflict report does not count them as a rescue. A second signature by the same person used to be recorded; now it is refused, and the message in all languages says "a level of this chain" instead of "an earlier level".
+
+11. **An approval is not recalled when nobody could give it again.** An invoice keeps the steps it was entered with, so once recalled it would wait for good. The recall and its verdict answer the same `workflow_approval_invalid`, whenever an approval starting again from the steps would be refused for a value in them on the invoice as it stands. It comes last, beside `invoice_recall_no_approver` (§873), because its way out can be a delete, which the earlier refusals would block. A chain that only went wrong after it started is still recalled: the recall clears it.
+12. **The refusal names the way out when there is only one.** For an invoice whose own frozen steps hold the value, neither correcting the workflow nor rejecting and resubmitting helps: `params.way_out` is `reenter`, and the text adds, in every language, that the workflow is put right first, then the invoice deleted and entered again. It is null, and nothing is added, for an invoice without steps of its own (correcting the workflow is enough), for a chain that went wrong after it started (rejecting clears it), and at the import, restore and switch-on doors, where no invoice is involved. The approval freezes the steps just before it refuses and the refusal takes that back, so such a copy does not count.
+
+**When the only person who could sign this level is needed later,** no order of signatures completes the chain, before this change or after it. It used to stop at the later level with nothing said. Now the refusal says so at the first, and names the way out: reject the invoice (a needed approver still can), change the levels, enter it again. If the level names nobody, one more approver in the workspace is enough. The refusal never strands a chain that could be completed: a test walks random chains whose levels all name approvers, with delegates, escalations and the CFO gate, through the app's own functions, and tries every order of signatures and escalations. On a chain that could still be completed, a signature is refused under this rule only when nothing after it could complete the chain; it is accepted into a dead end only in the first case below, and no escalation makes a chain impossible to complete.
+
+Nobody can approve who could not before. The verdict on the invoice page, the "awaiting my decision" queue, the review notification, the email link, bulk approval and the exception agents all run the same gates. `/complete` records no signature on a chain.
+
+**Left as is.**
+- A recall is not judged against levels that do not apply to the invoice today. A correction afterwards can bring in a level with an unreadable value; the approval then says so and names the way out.
+- A recall is refused for a value on a level with an amount band that applies today, although a corrected amount might have left that level out. Whether it will is not known when the recall is asked for.
+- An invoice already recalled, or in review, on such steps has to be entered again. Correcting the steps of one invoice in place is proposed as a follow-up.
+- A signature can still leave its *own* level short: when a seat on it can no longer be filled by anybody, and only an escalation to, or through, the signer could have cleared the level. No later level goes short, so this refusal would say something untrue. When segregation is what blocks the seat, the sweep reports the level as a conflict.
+- A level that names nobody counts as open to somebody. How many approvers the workspace has is not looked up, so in a very small one the last person can be used up earlier.
+- What a level recorded before this change is not rewritten.
+- Below the CFO limit, who has left the workspace since the invoice's steps were frozen is not looked up, as in the conflict report. A reserve who has left still counts as one.
+- The conflict report is about segregation of duties. A level short only of a CFO, with nobody segregation refuses, is not reported: its text would be untrue.
+- The hint a refused approver gets about a stuck chain (`params.chain_conflict`) is worked out before the figures are read, so it does not count the CFO gate. The exception and the sweep do.
+- A CFO's own delegate is not counted as a reserve for their seat, as before.
+- An escalation made before this change stays.
+- A person needed later may still be assigned the invoice: their turn comes.
+- A signature given before this change stays. A chain already stranded this way needs a recall or a reject.
+
+**Rejected.**
+- *Read an unknown `parallel_mode` as `all`.* Stricter, but still a guess about what was meant, and the doors refuse the value.
+- *Always say "delete the invoice and enter it again".* Untrue when correcting the workflow is enough.
+- *Warn and let them sign.* The signature cannot be taken back by the person who gave it, and the email link has nowhere to ask.
+- *Let the same person sign both levels.* It would turn a two-person control into one.
+- *Judge each later level alone.* Point 3.
+- *Count a manager's later seat under the CFO gate.* A chain could then stop with only refused approvers left.
+- *Read an unreadable approver list as empty.* Empty means everyone.
+- *Catch every error in the page's verdict.* It would hide real faults.
+- *Read a step that does not say who decides as "manual".* Its named approvers or its chain would go unasked.
+- *A refusal code of its own for a second signature on the same level.* The reader is told the same thing and has the same way out.
+- *Refuse anyone named later.* It would block people whose level has others to sign it.
+
+**Where it is pinned.** `backend/tests/test_approval_seat_needed_later.py` (the rule, every order of signatures, odd values, delegates, escalation, the verdict and the queue against the approval), `test_approval_chain_every_order.py` (random chains against every order of events), `test_approval_seat_signers_and_stored_steps.py` (each person once per level across an escalation, the CFO gate against every order of signatures on random chains, joint escalation, very many choices, unreadable steps at every door and to every reader, the way out each refusal names, the number of role lookups per page), `test_approval_doors_segregation_matrix.py` (single, bulk and email link), `test_invoice_recall_approval.py` (the recall of an approval nobody could give again), `codedRefusals.test.ts`, `coded_refusal_messages_test.dart`.
+
+Docs: `backend/docs/workflow-design.md`, `backend/docs/api-surface.md`, `backend/docs/api-reference.md`, `docs/authentication.md`, `mobile/docs/i18n.md`.
+
+**Not verified.** The translations have had no native reader.
+
+## 886. A generated invoice's anomaly check asks the model before the template is locked (closes the §654 follow-up (c))
+
+**Problem.** Since §654 `generate_one` runs `refresh_warnings`. With the opt-in `llm_anomaly_enabled` rule on, that called an outside model (up to 30 seconds) inside the transaction holding the template's row lock, on the sweep, on `generate-now` and on a `resume` that back-fills a failed period.
+
+**Decision.**
+
+1. **Ask first, lock second.** Everything the model is shown about a generated invoice comes from the template and the vendor's approved history, so it is known before the invoice exists. `ask_anomaly_ahead` reads those facts unlocked, rolls its transaction back, then calls the model. No lock, snapshot or tenant connection is held while it answers.
+2. **The answer counts only for the facts it was given about.** Under the lock `refresh_warnings` reads them again and compares all of them: vendor, invoice number, date, amount, currency, description, PO number, vendor name, and each approved invoice in the history. Any difference raises `AnomalyAnswerOutdated`; the caller rolls back and asks again.
+3. **The invoice takes the number the model was shown.** Generated numbers end in a random suffix. A number for another period (the cadence changed, same date) is not reused, so that answer is discarded too.
+4. **Three attempts, then nothing is generated.** The sweep records a failed generation and the period stays due. A person gets the existing coded 503 `recurring_generation_failed`. A change in the approved history counts as well as a template edit.
+5. **A model error or timeout is unchanged:** no finding, and the invoice is generated.
+6. **`generate_one` refuses to run with the rule on and no answer,** so a new caller cannot bring the call back under the lock.
+
+The finding and its `fraud_flag` row commit with the invoice. There is no moment when a generated invoice could be approved, pushed or paid with its answer still to come, and a process that dies while waiting has written nothing.
+
+**Not compared.** Which Claude answered (platform or the org's own key, and the model) and whether the rule is on: both are read once per attempt from the settings the run started with, and neither is a fact about the invoice.
+
+**Accepted cost.** Two replicas, or a sweep and a `generate-now`, may each pay for a model call for one period. The row lock and `uq_invoice_recurring_period` still allow one invoice.
+
+**Rejected.**
+- *Ask after the commit and write the finding in its own transaction.* The invoice would exist unanswered, so it would need a temporary `fraud_flag` hold. That row has the same type as a real finding: someone could clear it as one, or clear a real one and release the invoice early. It would also add a queue row and audit rows to every generated invoice, and need a sweep to recover holds left by a dead process.
+- *Compare only the template.* The model judges against the approved history, so an answer about another history is about another question.
+
+**Where it is pinned.** `backend/tests/test_recurring_anomaly_check.py`, on real Postgres: the template row taken `NOWAIT` from inside the model call, and no other open transaction in the tenant database, on all three doors (all three failed with `LockNotAvailable` before the change); template, history and cadence changes; giving up and the next sweep; the coded refusal; model failures; two sweeps racing a `generate-now`; catch-up; the rule off.
+
+Docs: `backend/docs/recurring-invoices.md`, `backend/docs/invoice-warnings.md`, `backend/docs/background-sweeps.md`.
+
+**Still open.** Every other `refresh_warnings` caller still asks the model inside its own transaction; see the follow-up. On the two routes, the request's control-plane session (sign-in and tenant lookup) stays open while the model answers, as on every slow route; it holds no row lock.
+
+## 887. A workspace's admins are notified when an extension email bounces or is reported as spam (closes the §880 follow-up (c))
+
+**Problem.** When SES reports that the email telling a person of an extension did not get through, the request's "emailed" stamp is cleared (§880) and the Privacy page asks the admin to tell the person. An admin who had already read "Emailed to the person" had no reason to open that page again before the last day to tell them (GDPR Art. 12(3)).
+
+**Decision.**
+
+1. **Who and what.** Each current admin of the workspace gets an `erasure_extension_undelivered` notification through `notify_event`, as in §866: an in-app row and an email, each by their own preference in that workspace. It says the email bounced or was reported as spam, and to tell the person themselves, with the reason, by the last day of the first month. It opens `/admin/privacy`, whose row shows the reason. When that day has passed, the text says so and asks them to tell the person now.
+2. **In the transaction that clears the stamp.** The request row is locked and the notices commit with the clearing and its audit row. A redelivery, a bounce and a complaint at the same moment, or a retry after a failed commit all give one notice per admin for each cleared stamp. A further extension is another email, so its bounce is another notice.
+3. **A notice that fails does not undo the clearing.** It is written in a savepoint. Finding whom to tell is given 1.5 of the route's 4 seconds, on control-plane sessions of its own, so a slow lookup costs the notice, not the clearing. The answer to EventBridge is what it was (§880). The failure is logged by request id and exception class, and is not retried: the page still says it.
+4. **Emails and pushes go out after the commit,** so a slow mail service cannot use up the 4 seconds.
+5. **Nobody is told of a request that is over:** answered since, or the person's account already erased (§867 point 10). The stamp is still cleared. A deleted workspace is answered `204`, as before.
+6. **Dates only.** No name, no address, and not the reason, which §867 keeps out of notifications. The person is never a recipient, even when they are an admin.
+7. **Shown in every language the app has.** The label, the preference row and the email are in six locales; the in-app title and text are stored in English, as every notification's are. The phone names the event in its six languages and opens nothing, because it has no privacy page.
+8. **Still off by default.** With SES events off (§880) nothing calls this.
+
+**Rejected.**
+- *Notify after the commit, as §866 does.* A process that died in between would lose the notice for good: the redelivery finds the stamp already cleared.
+- *Answer `503` when the notice fails, so the event comes back.* It would hold back the clearing, which matters more.
+- *Give the reason in the notice.* It is written for the person, and Privacy shows it.
+- *No email, in-app only.* The deadline is days away, and every other admin notice has both, each of which can be switched off.
+
+**Where it is pinned.** `backend/tests/test_ses_events.py`, on real databases: a bounce and a complaint at once and then a repeat; a further extension; the admins of that workspace only; an admin's own request; an answered request and an erased account; a passed day; a lookup that raises or hangs and a row the database refuses; a failed commit and its redelivery. `test_notification_templates.py` (six locales, both wordings), `notificationHref.test.ts`, `notification.roster.test.ts`, `enum_labels_test.dart`.
+
+Docs: `backend/docs/notifications.md`, `backend/docs/privacy.md`, `backend/docs/api-surface.md`, `docs/founder-runbooks/ses-bounce-events.md`, `mobile/docs/feature-status.md`.
+
+**Not verified.** No event has come from AWS (§880). The translations have had no native reader.
+
+## 888. Assistant conversations, report recipients, ownership claims and signup rows join the export and the erasure (closes the privacy-read follow-up, except ownership disputes)
+
+**Problem.** The compliance read of §730–§733 found personal data that neither the export nor the erasure reached: assistant conversations, an erased employee's address on scheduled reports, ownership claims and co-signatures, expense lines on no report, the address and typed name on invitations accepted in other workspaces, and `email_verifications` rows, which nothing purged.
+
+**Decision.**
+
+1. **Assistant conversations are exported and deleted.** They live in each tenant database, not in Redis or the control plane. The export applies the rule the person's own history applies (an answer built on a tool their present roles do not allow is withheld), names the tools an answer used and leaves out what they returned. An erasure deletes them with their messages: nobody else can open one, and the figures in them are copies. An answer still being written during an erasure is not kept. Its conversation is uncommitted, so the erasure cannot see it; before the turn saves anything it takes the account row (`FOR KEY SHARE`, `memberships.hold_member`), checks the person is still a member, and commits the tenant while holding it. A turn that lost answers 409 `membership_ended`, or an `error` event on the stream, and writes no row of the person's token meter.
+2. **An erasure takes the person's address off the scheduled reports of the workspace it runs in, whatever its case.** A report left with nobody is paused. Switching it on is refused (409 `scheduled_report_no_recipients`) until it names someone. Each change is audited with the count and no address. The step runs before anything that cannot be undone, and waits two seconds for a schedule's row: a send holds that row until its last email is out, while the erasure holds the account and workspace rows. Past that the erasure is refused whole (409 `erasure_report_being_sent`), nothing is recorded, and the same request works once the send is over. So an erasure is never reported done with the address still listed.
+3. **For someone who already left,** the address is the one this workspace invited them at, because the account is not this workspace's to read. It stays if a member here has it now.
+4. **Ownership claims are in both exports and are kept by erasure.** Each says the person's role in it (claimant, co-signer, owner). The person's own export names the workspace of each, one they have left included, and does the same for acceptances, assistant usage and disputes. Other people's ids and the DNS proof value are left out. The rows hold ids only. A claim names the owner it was made against by membership id, so once that membership is gone it is found only if they cancelled it or transferred the workspace (`resolved_by_id`); any other is in neither export. That limit is documented, not closed with a column.
+5. **The workspace export carries expense lines the person created that sit on no report.** A line they added to a colleague's report is the colleague's. A line made from a corporate-card transaction is left out: a transaction names no cardholder, so its creator is whoever made the line, and the spending may be a colleague's. The line's own `expense.created` audit row says it was made that way, which holds after an unmatch and does not catch a line the person typed and someone matched later. The section, its total and the "holds records of" check read one rule (`privacy_export._loose_line_of`).
+6. **When the account goes, invitations it accepted elsewhere lose the address and the typed name, and stay.** The partner rules and the independent-admin count read them by account id. This is not counted in the answer, so it says nothing about other workspaces.
+7. **Signup verifications are purged a day after they expire, spent or not** (sweep `signup-verification-purge`, on by default), and at once for an erased account. An expired link and a deleted one answer the same 410, so replay protection does not weaken.
+8. **The purge and the erasure never wait for a verification row.** `/signup/continue` holds its row while its second session waits for the account an erasure has locked. Waiting would hang both, in a cycle Postgres cannot see. A skipped row goes with the sweep.
+9. **Two limits are stated in the documents rather than closed.** Erasing the account leaves the address on another workspace's scheduled reports, and point 6 removes the only other copy that workspace had, so its own later erasure finds nothing to match. And neither export lists a signup verification that has not been purged yet.
+
+A shared person's erasure and a sole member's still answer the same. No migration.
+
+**Rejected.**
+- *Leave an emptied report enabled.* It fails every run until the five-strike rule disables it.
+- *Send it to the admins instead.* That chooses who receives the workspace's figures.
+- *Delete an emptied report.* It is the workspace's configuration.
+- *Delete the accepted invitations elsewhere.* A partner-placed admin would start to count as independent.
+- *Export tool results.* They are the workspace's supplier and payment records.
+- *Finish the recipient step after the commit, with a durable retry.* The address would have to be kept somewhere to be matched after the account no longer has it, and the answer would say completed while a report still listed it.
+- *Wait for the send.* It lasts as long as the mail service takes, and every sign-in and role change that needs the account or workspace row would wait with it.
+- *Leave out every line linked to a card transaction.* It drops lines the person typed themselves and keeps a made line once it is unmatched.
+
+**Where it is pinned.** `backend/tests/test_privacy_remaining_data.py`, on real Postgres, with a second session holding the schedule's row and an assistant turn held open across an erasure. The refusal's wording: `frontend/src/lib/api/codedRefusals.test.ts` and `mobile/test/l10n/coded_refusal_messages_test.dart`.
+
+Docs: `backend/docs/privacy.md`, `docs/ropa.md`, `docs/environment.md`, `backend/docs/background-sweeps.md`, `backend/docs/analytics.md`, `backend/docs/conversational-assistant.md`, `backend/docs/api-reference.md`, `backend/docs/api-surface.md`, `mobile/docs/i18n.md`.
+
+**Still open.** Ownership disputes, and addresses on scheduled reports that a workspace can no longer match, those of a person who deleted their account from another workspace included; see the follow-ups.
+
+**Not verified.** The translations have had no native reader.
+
+## 889. A change request keeps the vendor it was raised for through a merge (closes the §648 follow-up (c))
+
+**Problem.** A vendor merge moves a duplicate's pending `bank_details`, `tax_id` and `email` requests onto the canonical vendor by rewriting `vendor_id`. From then on a request raised against the duplicate read as one raised against the canonical. Its approver was not told that approving would replace the bank details of a vendor nobody had asked to change.
+
+**Decision.**
+
+1. **A column, written by the insert.** `vendor_change_requests.raised_for_vendor_id` (migration 0191) defaults to the row's own `vendor_id` when it is inserted, so all staging paths (portal, AP bank, AP email, ERP email) fill it and a new one cannot forget. No merge rewrites it: A into B, then B into C, leaves A.
+2. **Unknown stays unknown.** A request staged before 0191 has NULL, which means "not recorded". Nothing is backfilled. When such a request is moved by a later merge, its current vendor is recorded only if no merge into that vendor has happened since the request was staged, by the retired vendors' own records and by the `vendor.merged` audit rows. Otherwise it stays NULL, and the queue claims nothing.
+3. **The reviewer sees it where they decide.** The queue row carries Approve, so the origin is on the row as well as in the detail, in all six languages. The detail also says whose details approval replaces. The API returns `raised_for_vendor_id` and `raised_for_vendor_name` on the queue, the per-vendor list and the approve / reject answers. The phone has no change-request queue.
+4. **An approval from a page older than the merge is refused.** Approve takes an optional `vendor_id`, the vendor the reviewer was shown, and the web page always sends it. If a merge has moved the request since, the answer is 409 `vendor_change_vendor_merged` and nothing changes. The request row is locked, so no merge can slip between the check and the apply. A caller that omits it is not checked, as before.
+5. **The trail names it.** `vendor.merged` lists each pending request it moved (`pending_change_requests`: request, type, the vendor it left, the vendor it was raised for). The approved and rejected rows carry `raised_for_vendor_id`. Ids only.
+
+Who may approve is unchanged. The requester checks read who asked, on both axes, and a merge touches neither column.
+
+**Rejected.**
+- *A key in `proposed_value`.* That payload is what approval applies, the per-vendor list shows it in full, the detail prints any key it does not know as raw JSON, and an erasure clears it.
+- *Stamp only when a merge moves the row.* An unstamped row could then be one never moved or one moved before the change, and the second merge would record B for a request raised against A.
+- *A foreign key.* A merged duplicate can be deleted. Cascading would delete the request, and setting NULL would turn a known origin into an unknown one. The id stays and the page says the vendor was deleted.
+- *Refuse to merge while a request is pending.* It would block ordinary clean-up for something a reviewer can judge once told.
+
+**Where it is pinned.** `backend/tests/test_vendor_change_request_origin.py` on real Postgres (two merges for each type, the queue, the detail, both audit rows, both requester checks, a deleted duplicate, unrecorded origins, an approval older than the merge), `test_migration_0191_vcr_raised_for_vendor.py`, `vendor.test.ts`, `change-request-approvals.spec.ts`.
+
+Docs: `backend/docs/vendor-management.md`, `backend/docs/data-enrichment.md`, `backend/docs/database.md`, `backend/docs/api-reference.md`.
+
+**Not verified.** The translations have had no native reader.
+
+## 890. Every employee session records its workspace, and one that somehow does not is ended (closes the §760 follow-up; amends §721)
+
+**Problem.** §721 showed a session record with no workspace to every workspace of the account and let each of them end it, because records written before the workspace was stored could not be told apart. §760 kept that rule until none could be left. `register_session` still took the workspace as an optional argument, so a new caller could have written such a record by leaving it out.
+
+**Why none can be left.**
+
+- **First release that stored it on every sign-in: v0.11.0** (#823). All five employee sign-in paths pass it there; v0.10.0 stored none. Its API went live on 2026-12-09 at about 01:55 UTC. That deploy run is marked failed, but only by the AI-extraction check that runs after the release is serving.
+- **Release carrying the end of #614: v0.14.0** (#864), live 2026-12-11 20:43 UTC. v0.15.0 and v0.16.0 have shipped since, so the "first release after it" condition is met too.
+- **Longest life of an older record: one absolute limit**, 12 hours by default, 8 for SSO. At the defaults the last one ended on 2026-12-09 at about 13:55 UTC.
+- **The phone's device sessions** (30 days idle, 90 in all, §796) first shipped in v0.16.0 (#871), after the workspace was stored. Every one has it.
+- **Supplier-portal sessions** never name a workspace, by design. They are kept under the supplier login's own id, which no employee path reads.
+
+**To confirm before deploying.** The deployed limits are not in committed config: `deploy/compose.prod.yml` takes every `FEOH_*` value from the encrypted environment, which was not opened. The operator confirms that `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` and `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` are unset or below 14 days (20160). If one were higher, a surviving old session would be ended by point 3 and its owner would sign in again; nothing would be exposed.
+
+**Decision.**
+
+1. **The workspace is required.** `register_session` takes `organization_id` with no default. Anything but a workspace id, `None` included, is a `TypeError` before anything is written. The supplier portal opts out by name, with `SUPPLIER_PORTAL`, and a test fails if any other module does.
+2. **A workspace sees and ends only sessions that name it.** The list, both revocations, `revoke_membership_sessions` and the cap share one test, an exact match. For a supplier the cap counts all of that login's sessions, as before.
+3. **An employee session that names no workspace is ended, not hidden.** A damaged or lost record could still produce one. The account's next sign-in, and any list or revocation asked for one workspace, ends it and logs a warning. It is left out of that workspace's answer and audit count.
+4. **The record is written before the session is tracked** (`redis.track_session`). In the old order, a list running in the middle of a sign-in could have taken the new session for one with no workspace and ended it.
+
+A password change, a reset, "sign out everywhere", account deletion and erasure end every tracked session whatever its record says, as before. One with no workspace is still counted in the caller's own audit row there.
+
+**Rejected.**
+- *Only drop the branch.* A session with a damaged record would stay live, in nobody's list, and out of reach of an admin's forced logout.
+- *Keep showing it to every workspace.* Each could then end, and learn of, a session that may not be its own.
+- *Let `None` mean the supplier portal.* That is the omission this closes.
+- *Check the record on every request.* It would add Redis reads to every call for a case that should not occur.
+
+**Where it is pinned.** `backend/tests/test_membership_sessions.py`: the refused calls, a session with no workspace met by each of the five doors (an old, a damaged and a missing record), the account-wide endings, a list running during a sign-in, the supplier cap, and the single opt-out.
+
+Docs: `docs/authentication.md`.
+
+**Accepted.** Until something in point 3 meets it, such a session keeps working up to its own limit. While the release rolls out, an instance still on the old write order could have a sign-in ended by a list that lands between its two Redis writes; that person signs in again.
+
+## 891. Every invoice carries its workflow, and one stored without it gets it from the first write that needs it (follows §697, §868, §873, §883)
+
+**Problem.** An invoice's `WorkflowInstance` holds the steps it was created under and is where a chain's levels are recorded. The CSV import was the one path that created invoices without one. The approval door followed a chain only when there was an instance, so an imported invoice was approved on the other gates alone: the maximum amount, the CFO gate, named single-step approvers and segregation of duties all still applied, the chain's levels did not. The review verdict had the same condition, while the "awaiting my decision" queue and the notifications read the chain, so they disagreed with the door.
+
+The instance carries other facts too. That a person keyed the bill after its AI read failed (§697) was recorded only when there was an instance to record it on, and that fact is what makes the keyer a preparer and keeps the amount floor away.
+
+**Decision.**
+
+1. **Every path that creates an invoice freezes its workflow in the same transaction.** The import now does. A test finds every `Invoice(...)` under `app/` and fails when the function around it creates no instance, unless the site is declared with a reason. None is.
+2. **History is marked as over.** An imported `done` or `paid` row gets an instance that is `completed` from the start, and joins no A/B experiment. A `new` or `rejected` row is entering the workflow, so it can be assigned to one like any new invoice.
+3. **An invoice already stored without one gets it from the first write that has to record something on it** (`workflow_engine.ensure_workflow_instance`): `/complete`, an approval, a rejection, a resubmit, a recall of an approval, an ERP push, a failed read taken over by hand. Under the invoice's row lock, before the definition's, so two writers make one.
+4. **It freezes the active workflow of the invoice's entity, outside any experiment.** That is what `review.resolve_approval_config` has answered every reader with for such an invoice, so creating it changes nothing anyone was shown. An experiment arm could differ from the verdict on the page.
+5. **Reading writes nothing.** The verdict judges the chain the approval would start, on a scratch copy. A refused approval is rolled back, instance included.
+6. **No active workflow means nothing to freeze.** The approval goes through on its own gates and creates no workflow, so such an invoice is not stuck.
+7. **`/complete` asks the invoice's own entity.** With no instance, whether a draft goes to a person was read from the workspace's default workflow, not the entity's.
+8. **An instance created late says so, and nothing approves its invoice unattended.** `state_data.created_late` is written where the instance is created and never cleared. `/complete`'s amount floor and the extraction worker's auto-approve both read it and leave the invoice to a person, as before this decision, when no instance meant no floor. One recorded fact, not a check in each caller: it holds whichever write created the instance, and whatever an experiment is trying, since it does not depend on the frozen steps.
+9. **A bill keyed by hand is marked wherever it was stored.** `take_over_failed_read` creates the instance before it marks it. With no active workflow there is nothing to mark, so the keyer joins the segregation set directly.
+10. **The audit trail answers for a bill keyed before this.** Its `invoice.manual_entry_started` row counts as the marker (`keyed_by_hand`). When its instance is created, whoever the trail shows keying it while it was a draft joins the segregation set; someone who only moved it to draft does not, nor does a reviewer who corrected it after it was submitted.
+11. **An approval no longer holds its locks while the document is read.** The first approval of such an invoice share-locks the workflow it freezes, and the approval then fetched the document and embedded it for the similar-invoice store before committing. That now runs after the commit, through `services/post_commit`, on its own session. It also means a refused approval reads no document.
+12. **The exception agents read the limits the approval door reads.** Four resolvers took "no instance" as "no limits" in their own check before applying a fix. The door they apply through enforced them, except that a CFO's own run could clear the CFO gate the agent is meant to leave to a person.
+
+**Rejected.**
+- *Refusing with a coded error.* It is safe, but the invoice would need a way out, and the only one is creating the instance, which the approval can do itself.
+- *A data migration.* It would freeze today's workflow onto every old row at once, history included, on every tenant, to reach the few that will be written again. Nothing needs the row before a write does.
+- *Creating it when a page reads the invoice.* A page must not write, and would take a lock on the workflow to be looked at.
+- *Following the chain with no instance.* Its levels would have nowhere to be recorded.
+- *Letting the amount floor approve such a draft.* Its history before the instance is not on the instance, and it went to a person until now.
+- *Checking at `/complete` whether that call created the instance.* An earlier write may have, and each new caller would have to remember.
+- *Backfilling the hand-keyed marker.* The trail already says it, and is read only for the invoices that are written again.
+
+**Locks and cost of an import.** The instances are created last, after the warnings. The definition is read and share-locked once for the file, and held only from there to the commit; an edit to that workflow waits that long. A running experiment's row is locked for the same time, as it is for any new invoice, so creating other invoices on that workflow waits for the import too. Each row costs one insert, and a live row one more query for the experiment. The import has no preview mode.
+
+**What changes for an invoice stored without one.** A person approves it, never the amount floor or a confident read, and under a chain that means every level. An invoice created with its workflow, an imported one included, is unchanged: the floor applies to it as its workflow says. If its workflow says "send to the ERP on approval", approving it sends it, as for any invoice. An approval already given is not taken back: `recall-approval` does that, one invoice at a time, and the approval after it follows the chain.
+
+**Checked: every fact kept on the instance.** Read in the code, with what happens when there is none.
+- *Closed here:* the hand-keyed marker, and the draft's own history (8 to 10).
+- *Written only after an instance is ensured:* the chain's levels, the review round (rejection, recall), the ERP push claim, retry count, outcome-unknown flag, orphan bill and last refusal code.
+- *Read as absent, and safe:* the ERP writeback records, status poll, bill confirmation and auto-send. Each follows a push, which ensures the instance first; without one they do nothing.
+- *No gate reads it:* the extraction error text.
+- *Left as it is:* with no active workflow there is still no instance, so a review round is not counted. The escalation sweep does not see an invoice in review without an instance. Both are in the round's follow-ups.
+
+**Where it is pinned.** `backend/tests/test_invoice_workflow_instance.py`, through the API: an imported invoice needing both levels; the page, the queue and the door agreeing on one stored without an instance, with nothing written by looking or by a refusal; no workflow created where there is none; the review round; the entity's own workflow at `/complete`; the ERP push; and the scan. For 8 to 11, under a manual step and a chain: a bill keyed by hand through each of its three doors; the same with no active workflow; one the trail alone names, in draft and in review; a draft whose instance came from `/complete`, a push or a rejection, with an experiment running; the floor still approving an imported invoice; a read of an invoice whose workflow came late; and a workflow edit saved while an approved document is still being fetched. 22 of the 23 cases for 8 to 11 written first failed on the code before them; the other is the control.
+
+Docs: `backend/docs/workflow-design.md`, `backend/docs/csv-import.md`, `backend/docs/ai-extraction.md`.
+
+**Not verified.** No production database was read, so how many invoices this reaches is not known; the operator queries are with the round's notes. With `FEOH_AUDIT_MODE=lambda` the trail is written by a queue worker, so 10 holds once the row has arrived. An invoice already in review whose keyer the trail names still shows them Approve, and refuses them when they use it: a page writes nothing, and does not read the trail. An import large enough to make the lock's length matter was not timed.
+
+## 892. A client that has signed in to an address before keeps its own password budget (closes the §759 follow-up (c); amends the accepted trade-off in `docs/authentication.md` § Brute-force protection)
+
+**Context.** The password sign-in failure budget (10 failures in 15 minutes)
+is keyed on the submitted address and checked before the password, so an
+unknown address throttles like a known one. Since one account signs in to
+every workspace it belongs to (#614, §759), anyone who typed the address with
+wrong passwords, on any of those workspaces' pages, refused the real person's
+next sign-in on all of them until the window passed. Ten attempts fit under
+the per-IP cap. The follow-up proposed keeping the budget on the password path
+only so a passkey sign-in and a mailed sign-in code still work. That premise
+does not hold here: the passkey (`/mfa/passkey/authenticate`) and the mailed
+code (`/mfa/challenge/email`, `/mfa/verify`) are second factors, reached only
+with the challenge token the password step issues, so the budget already
+gates the password path alone and still refuses them.
+
+**Decision.** A known-client proof (OWASP's "device cookie"). Once the
+password checks out, `/auth/login` and `/portal/auth/login` answer
+`known_client` (on the token and on the MFA challenge). The client sends it
+back on its next login for that address. A valid proof moves the request's
+attempts to a budget of that client's own (`auth_login_client` /
+`portal_login_client`, keyed on the address and the client id, the same 10 in
+15 minutes); without one, or with a stale or forged one, the shared budget
+applies exactly as before (`services/rate_limit.login_failure_bucket`).
+
+- **Stateless.** `<client id>.<expiry>.<HMAC>`, under a key derived from
+  `FEOH_SECRET_KEY` for this purpose, over the scope, the address's identity
+  key (tenant-scoped on the portal), the expiry and the account's stored
+  password hash. A proof for one address, one tenant's portal, or the
+  employee sign-in is worthless for any other. Valid 90 days. Rotating the
+  secret key forgets every client, which fails safe: they meet the shared
+  budget.
+- **It dies with the password it proved.** Binding the stored hash means a
+  password change or reset ends every proof of the old password, so someone
+  who once knew it cannot keep a pile of minted proofs as extra budgets. A
+  legacy hash re-encoded at sign-in (§163) also ends them; the proof is
+  minted after that upgrade, so only proofs from before it are lost.
+- **Minted only after the password verifies**, so it gives an attacker
+  nothing they did not already have, and never on a rejection.
+- **When it is checked.** A request without a proof is checked against the
+  shared budget before the account lookup, unchanged. A request carrying
+  something shaped like a live proof is checked just after the lookup, since
+  the proof's check needs the stored hash; the lookup runs for every address
+  alike, and a valid proof exists only for an account whose password was
+  proven, so it tells its holder nothing about whether the address has an
+  account. A malformed or forged proof is never an error, only the shared
+  budget (the schema puts no length limit on the field, so a corrupt stored
+  value cannot turn into a 422 that blocks sign-in).
+- **A proof is not a pass.** Its holder meets the same limit, in its own
+  bucket; a success clears both buckets.
+- **The mailed code keeps its own budgets and gains no bypass**: it is only
+  sent behind a password-step challenge, sends are capped per account per hour
+  (`EMAIL_OTP_PER_ACCOUNT_PER_HOUR`), guesses by the `/mfa/verify` failure
+  budget. None changes.
+- **The web app** keeps one proof per address in `localStorage`, under a
+  SHA-256 of the normalised address, at most five per scope
+  (`frontend/src/lib/utils/knownClient.ts`); blocked storage only loses the
+  relief. The phone app does not send one: its device session (§796) keeps
+  it signed in without the password step.
+
+**Rejected.** Removing the shared budget, or checking it after the password:
+both reopen the distributed spray, the second also makes the response a
+password oracle. Letting a request through on the session client digest of
+§681: it digests a User-Agent class ("Chrome on macOS"), which anyone can
+send, so it would hand the spray the owner's bucket. A passwordless passkey or
+mailed-code sign-in that skips the password step: a new authentication method,
+larger than this defect, and still needing its own budget.
+
+**Consequences.** A client that has never signed in to the address (a new
+browser, cleared storage, the phone's first sign-in) still meets the shared
+budget, so someone who knows the address can delay that first sign-in by up to
+15 minutes; this is the remaining trade-off `docs/authentication.md` states.
+Minting a proof needs the current password, so the many per-proof budgets an
+attacker could mint are worth nothing to them while the password stands and
+die when it changes. A proof outlives a sign-out on the browser that holds it;
+it only moves that browser's budget, so someone else at a shared browser gets a
+budget of that browser's own on top of the shared one: twice the guesses per
+window at most, still under the per-IP cap that runs first. Every part of a
+proof is checked against the exact alphabet the minter writes before the MAC is
+compared, so no value a request sends can make the comparison raise: a 500
+reached only for an address with a password would tell a caller which
+addresses have accounts.
+
+Tests: `backend/tests/test_auth_throttle.py` (the proof's binding, expiry and
+tampering; a spray refusing a proof-less client while the owner's client
+signs in; a proof's own budget running out without touching the shared one;
+a proof of a changed password meeting the shared budget; the portal twin), `frontend/src/lib/utils/knownClient.test.ts`,
+`frontend/src/lib/stores/auth.svelte.test.ts`.
+
+## 893. The vendor screens' copy loads with those screens, as a `vendors` catalogue slice; a route slice buys per-chunk headroom, not gated-total headroom (2026-12-22; follows §300, §745)
+
+The main message catalogue had grown to about 101.5 KB gzipped (ja, estimated
+from this build), 0.9 KB under `MAX_LARGEST_CHUNK_KB`'s 100 KB in
+`web-bundle-budget.yml`. The follow-up named the durable fix: move a route's
+copy into a route-loaded slice, as §300 did for settings and the portal.
+
+§300 kept `vendors.*` in the main catalogue because it "renders across the
+app". That is true of a few dozen keys, not of the 600. `slices.test.ts`
+already decides key by key, so the split follows it rather than the
+namespace:
+
+| Slice | Namespaces | Keys moved | Kept in main | Loaded by |
+|---|---|---|---|---|
+| `vendors` | `vendors`, `vendorStatements` | 530 of 603 | 73 | `/vendors/**`, `/vendor-statements`, `/help` |
+
+The 73 that stay are named by code that renders on other routes: `ui/VendorPicker`
+(`/discounts`, `/invoices`, …), `lib/types/vendor.ts` (reached from the
+coded-refusal registry, so from every page), `lib/utils/erpSyncReport.ts`
+(`/gl-accounts`), `lib/nav.ts` (the section tabs) and the help diagram
+`BankChangeDualControl` (also on the supplier portal's help). `/help` loads
+the slice because eight guides name the vendor controls with `{ui:vendors.…}`.
+
+Measured locally after the split: main catalogue 92,347 bytes (ja), the
+vendors slice 10,403 (ja), largest chunk 91 KB of 100. Gated total 480,180
+bytes of 491,520 (11,340 left; shell 203,607, heaviest route /admin 63,430).
+
+**What it does not buy.** The gated total counts one catalogue of each kind,
+so a new slice adds its own largest file as the main one shrinks: about
++10.4 KB against −9.2 KB, a net 1.2 KB the wrong way. The saving is real for a
+visitor (every page outside the vendor screens downloads 9 KB less), and it is
+real against the per-chunk ceiling, but another route slice is not a way to
+make room under `MAX_TOTAL_KB`. To give that back, `/admin`'s Roles panel
+(admin-only, the less used of its two tabs) became an awaited import like
+`/organization`'s rarely opened panels; that leaves `/invoices` (61,316) the
+heaviest route, about 2 KB back if the chunk split as expected (not measured
+locally; CI's `bundle-budget` job measures it). Its **Create role** button
+appears only once the panel has mounted, so it is never a dead button.
+
+**`/payments`' trims, as the follow-up listed them.** `GenerateCardsModal` has
+been lazy since 2026-12-10. `RecordPaymentFields` and `ErpPaymentSplit` stay
+static: /exceptions shares them, together they are about 6 KB of source, and
+/payments (57,544) does not set the gate.
+
+**Rejected.**
+- *Put the vendor copy in the settings slice.* The gate would count the same
+  bytes there, and /organization and /admin would download vendor copy they
+  never show.
+- *Move every `vendors.*` key and load the slice on every route that renders
+  one.* Most of the main catalogue's readers would then load it, giving back
+  the saving; the picker alone is on half a dozen routes.
+- *Change the gate to count a route-loaded slice as part of its route.* A
+  defensible metric, but a change to what the budget means belongs in its own
+  decision, not a slice move.
+
+**The guard.** `slices.test.ts` gains the converse of its route check: a
+`vendors.*` / `vendorStatements.*` key left in the main catalogue must be
+named by some file reachable from a route that does not load the slice, or it
+fails, naming the keys to move. Without it the main catalogue creeps back one
+key at a time. The existing checks (no key in two catalogues, every slice key
+rendered only where the slice is loaded, parity across locales) cover the
+rest.
+
+Docs: `frontend/docs/i18n.md` § Catalogue slices, `frontend/CLAUDE.md`,
+`catalogues.ts`'s slice list, `docs/followups.md` (the entry rewritten to what
+remains: the gated total), the budget workflow's dated log.
+
+**Not verified.** No browser run: the slice load on `/vendors` is the same
+`+layout.ts` mechanism `tests-e2e/i18n/catalogue-slices.spec.ts` proves for
+settings and the portal, but no spec exercises the vendors slice. The Roles
+panel's chunk and the resulting gate were not measured locally.
+
+## 894. The frontend missing-asset alarm counts 404s under `/_app/` from the access logs, not CloudFront's distribution-wide 404 rate (amends §711; closes its follow-up (c))
+
+**Problem.** The `frontend-404` alarm watched `404ErrorRate` to catch a publish that left referenced files out. Since §711 the router answers any unknown path on the apex with a 404 of its own, so a crawler working through a stale index or a scanner probing the apex raised the same rate with no publish behind it. The rate cannot tell the two apart; only the request's path can, and CloudFront's metrics do not carry it.
+
+**Decision.**
+
+1. **The access logs also go to CloudWatch Logs.** CloudFront standard logging (v2) allows one delivery source per distribution and several deliveries from it, so the existing source gets a second delivery (`aws_cloudwatch_log_delivery.frontend_cloudwatch`) to a log group, `feohledger-prod-frontend-access`, in JSON. The S3 delivery under `cloudfront/` is unchanged and still keeps every field.
+2. **The CloudWatch copy is trimmed.** `record_fields` keeps date, time, host, method, path, status, referrer, edge result type and request id: what the filter reads and what the person answering the alarm needs to find the page and the release behind it. No client IP, user agent, query string or cookie, so the group is not a second record of who visited. Kept 14 days and encrypted under the app key, like the API's log (§604); the app key's CloudWatch Logs statement now names both groups by encryption context.
+3. **The group's resource policy is declared.** AWS would add the same grant to `delivery.logs.amazonaws.com` at CreateDelivery if the applying principal may `logs:PutResourcePolicy`; declaring it (`aws_cloudwatch_log_resource_policy`, resource-scoped, AWS's documented shape) keeps it in review and in Terraform. The group's name has no slashes because CloudFront's guide limits a CloudWatch Logs destination's log group name to `[\w-]`.
+4. **The filter counts 404s under `/_app/` only:** `{ ($.sc-status = "404") && ($.cs-uri-stem = "/_app/*") }`. CloudFront's JSON output writes every value as a string, so the status is compared as `"404"`. The alarm fires on more than 5 such requests in each of two 5-minute periods: one page load of a broken build asks for several chunks, while one stale tab asking for a chunk the 30-day prune removed does not reach it. It emails the alerts topic and sends no OK, as the sweep alerts do: the metric exists only while matching lines arrive, so OK means the 404s stopped, not that the release was fixed.
+5. **The old alarm and its subscription are retired.** `aws_cloudwatch_metric_alarm.frontend_404` and `aws_cloudfront_monitoring_subscription.frontend` (which existed only to publish `404ErrorRate`, up to ~$2.40 a month) are removed. The 5xx rate alarm is unchanged.
+
+**Provider support.** The pinned AWS provider (`~> 6.44`, locked at 6.75.0) has `aws_cloudwatch_log_delivery`, `_delivery_source` and `_delivery_destination` (already used for the S3 delivery), `record_fields` on the delivery, and `resource_arn` on `aws_cloudwatch_log_resource_policy` for a log-group-scoped policy (checked in the provider's own schema, `terraform providers schema -json`). No provider bump.
+
+**Rejected.**
+- *A rate with a request floor, or a higher threshold, on `404ErrorRate`.* Still blind to the path: a busy scanner looks like a broken release.
+- *Counting `/marketing/` as well.* It holds a few committed renders that one page names, not a hashed chunk set a publish can half-ship, and a crawler can ask for old names there. The follow-up and the publish's own smoke check (a missing asset answers 404, not the shell) cover what matters.
+- *Making the router answer unknown paths with the SPA shell again.* That is the soft 404 §711 removed for search engines.
+- *Athena over the S3 copy on a schedule.* A query engine, a table and a scheduler for one count.
+- *Every field in the CloudWatch copy.* It would duplicate client IPs and user agents into a second store for no use the alarm has.
+
+**Cost**, at list price (re-check the CloudWatch pricing page): vended-log ingestion into CloudWatch Logs at $0.50/GB in the first tier; a trimmed line is about 300 bytes, so roughly $0.15 a month per million requests, plus one standard alarm ($0.10). Retiring the monitoring subscription saves up to ~$2.40 a month.
+
+**Where it is pinned.** `infra/tests/guardrails.tftest.hcl`: `missing_asset_alarm_counts_404s_under_app_only` (the exact pattern on the access-log group, the alarm reading the filter's metric summed, email-only with no OK) and `frontend_access_logs_reach_cloudwatch_as_well_as_s3` (both deliveries share the one source, the destination is the group in JSON, no client IP / user agent / query / cookie / x-forwarded-for, path and status present, the app key, 14 days, a `[\w-]` name); `api_log_group_is_encrypted_and_short_lived` now expects the key policy to name both groups; `only_customer_facing_alarms_page` keeps the new alarm off the pager.
+
+Docs: `infra/frontend.tf` (the comment block above the alarm), `infra/kms.tf`, `infra/README.md` § Frontend on CloudFront, `docs/production-deployment.md` § Frontend missing-asset alarm, `docs/followups.md` (entry removed).
+
+**Owner step.** Plan and apply as in `infra/README.md` § Workload stack step 3, from `~/github/feohledger/infra` (one line each):
+`AWS_PROFILE=feohledger TF_VAR_db_master_password="$(AWS_PROFILE=feohledger sops -d --extract '["db_master_password"]' ../../infra-secrets/feohledger/terraform.sops.yaml)" sops exec-file --no-fifo --filename prod.tfvars ../../infra-secrets/feohledger/prod.tfvars.sops 'terraform plan -var-file={} -out=tfplan'`
+then
+`AWS_PROFILE=feohledger TF_VAR_db_master_password="$(AWS_PROFILE=feohledger sops -d --extract '["db_master_password"]' ../../infra-secrets/feohledger/terraform.sops.yaml)" terraform apply tfplan`.
+The plan should add the log group, its resource policy, the CloudWatch delivery destination and delivery, the metric filter and the `frontend-missing-asset` alarm; update the app key's policy in place; and destroy the `frontend-404` alarm and the monitoring subscription. Nothing else, and no change to the S3 delivery. After CloudFront picks up the logging change (up to 12 hours), check lines arrive in CloudWatch Logs (us-east-1) → `feohledger-prod-frontend-access`, then prove the filter as `infra/README.md` § Frontend on CloudFront describes (seven requests for a missing `/_app/immutable/` chunk in two consecutive 5-minute windows email the alarm; a missing page outside `/_app/` does not count).
+
+**Not verified.** Nothing was planned or applied against AWS. The filter pattern was not tested against a real delivered line: that the status arrives as the string `"404"` rests on CloudFront's documented example, and whether `cs-uri-stem` records the path the viewer asked for or the router's rewrite was not checked; it does not matter here, because `/_app/` paths pass the router unchanged. The `[\w-]` log-group-name limit is from CloudFront's guide and was followed rather than tested. Whether CreateDelivery accepts the declared resource policy without adding its own was not observed.
+
+## 895. The punch-out shared secret is bound to the supplier host it was entered for (closes the §659 follow-up (c))
+
+**Context.** Since §659 the cXML `shared_secret` is sealed and `PATCH
+/api/organization` drops it when the punch-out provider changes. But the
+PunchOutSetupRequest carries it to each catalog's own `punchout_url`, and any
+catalog writer (admin or ap_manager) sets that URL with no credential step. A
+catalog manager could point a catalog at a host they control and start a
+session to receive the secret, a destination the §659 drop rule cannot see
+because it is per catalog, not in the block.
+
+**Decision.** The secret is stored with the host it may be sent to.
+`provider_credentials.BOUND_HOSTS` pairs `punchout.shared_secret` with
+`punchout.shared_secret_host`, which is in `SECRET_FIELDS["punchout"]` so it
+is sealed in the same envelope. It has the secret's one audited writer (`PUT
+/api/organization/credentials/punchout`), the `PATCH` refusal and the §659
+provider-change drop. A plain copy in the JSONB is stripped and never read.
+`validate_update` writes the pair together: a secret without a host, or a host
+without the secret, is a 422 naming the paths. A host is lower-cased by
+`normalize_host`, which accepts a bare host or an http(s) URL and ignores the
+port. Clearing the secret clears its host. Re-pointing the secret therefore
+means typing it again for the new host, so an admin cannot re-point a stored
+secret and read it back by proxy. The process-level fallback
+`FEOH_PUNCHOUT_SHARED_SECRET` is bound the same way by the new
+`FEOH_PUNCHOUT_SHARED_SECRET_HOST`, so no secret is exempt. The cXML adapter's
+`build_setup_request`, the one place the secret is sent, compares the
+catalog URL's host with the bound one before it builds anything. The start
+route then answers 422 before any `PunchoutSession` row exists:
+`punchout_secret_host_unbound` when no host is stored, and
+`punchout_secret_host_mismatch` when the hosts differ (a subdomain counts as
+another host). Neither refusal names the host. The start route's refusals are
+now coded (`api/refusals.punchout_start_refusal_detail`: `{code, message,
+params}` with the earlier codes unchanged), so the page shows an English
+sentence in place of a bare code. A catalog's `punchout_url` change is audited
+`catalog.updated` with `punchout_url_host: {from, to}`, and `catalog.created`
+records the host. Only the host is recorded, because a query string can carry
+a supplier token. The audit makes a catalog moved off the secret's host
+visible even though the move itself is allowed.
+
+**A secret stored before this has no host and fails closed.** That includes
+every value migration 0163 moved and every save between §659 and now. Those
+sessions are refused with `punchout_secret_host_unbound` until an admin
+enters the secret again with its host. Inferring the host from the catalog's
+current `punchout_url` would accept the very value this check distrusts,
+because a catalog manager may already have changed it. Inferring it from the
+oldest catalog or the audit trail is a guess that could just as easily pick
+the wrong host. No tenant has a live cXML supplier yet (the follow-up's
+trigger), so the cost is one re-entry, and no migration is needed.
+
+**Rejected.** Making a `punchout_url` change admin-only plus audited, the
+follow-up's other option. An admin can still point the URL at their own host,
+and the secret is then sent wherever the URL points; binding the secret
+removes the path, while restricting the role only narrows who can take it.
+Storing the host as a column, or as configuration in the JSONB. A column needs
+a migration for a value that belongs to one secret. A JSONB value would be a
+second writer that could re-point a sealed secret without the secret being
+typed again. A list of hosts per secret. A cXML shared secret is one supplier
+relationship's credential, so one secret has one supplier. A second supplier's
+secret would need a per-catalog credential, which this block does not model.
+
+## 896. Sage Accounting (ZA), Blackbaud FE NXT and SYSPRO page their chart and vendor syncs, each by what its API allows (narrows the §615 follow-up (c))
+
+**Problem.** Three adapters still served their whole bounded listing as one page, so a chart or vendor master past `SYNC_LISTING_MAX_ROWS` (10,000) raised `ErpListingIncomplete` `truncated` and the sync answered 502 every time. Removing the bound alone would not do for the two that walk by position: Sage Accounting (ZA) pages by `$skip` and Blackbaud FE NXT by `offset`, and a row deleted between two requests shifts every later row up one, so the live row that slides over the page boundary is never read, which the syncs read as a dead link (§284, §287). SYSPRO's COMFND does not page at all; the listings asked for one row past the bound.
+
+**Decision.** Each adapter overrides `list_vendor_page` and `list_gl_account_page`, so the syncs walk it through `read_listing_pages` (§610). In every one, a page that cannot carry the walk on raises `ErpListingIncomplete` `fetch_failed`, never an empty last page, and a cursor the adapter never issued is refused before any request. The payload mapping is shared with the one-shot listings, so a page maps exactly as the whole listing does. The one-shot `list_vendors` / `list_gl_accounts` and the PO listings are unchanged.
+
+- **Sage Accounting (ZA): by `ID`, 100 a page.** The first page is `$orderby=ID&$top=100`; each later one adds `$filter=ID gt <last ID read>`, and the cursor is that ID, so the walk reaches 100,000 rows. A row deleted mid-walk changes nothing for rows not yet read; a row created mid-walk has a higher ID and is read. `ID` is a positive integer, which Sage filters and orders (§385), so the text-versus-number question §870 guarded against for Intacct does not arise. Sources, read 2026-12-22: "Get() method calls support a subset of the OData protocol", "pagination by using the skip and top key words", "If no default order clause is specified, you will need to provide one", "A maximum of 100 results will be returned for list methods, regardless of the parameter sent through", "a default paging limit of 100 is applied to all API keys, [but] this limit can be adjusted", "Filter and Orderby will not work for string values of any kind" (https://accounting.sageone.co.za/Marketing/DeveloperProgram.aspx); `Supplier/Get` and `Account/Get` "support OData queries" and answer a `TotalResults` / `ReturnedResults` / `Results` envelope (https://accounting.sageone.co.za/api/2.0.0/Help/Api/GET-Supplier-Get, .../GET-Account-Get).
+  - **The count, not the page length, ends the walk.** A page ends the collection when it holds as many rows as `TotalResults` counted for the filter, or, with no count, when it is short. A short page the count says is not the last goes on, because a key's paging limit can be changed; an empty page asked past the last ID is a true end.
+  - `fetch_failed`: a non-200, a transport error or 401, no `Results` list, a row that is not an object or has no positive integer `ID`, IDs that do not rise strictly past the cursor (a server that ignored `gt` answers the first page again, which is refused, never read as the end), and an empty page with a count above zero. A cursor must be a positive integer in canonical form.
+- **Blackbaud FE NXT: by `offset`, 100 a page, proven by SKY's `count`.** ListVendors and ListAccounts page by `limit` / `offset` and answer `{"count", "value"}` (the SKY API reference's Accounts Payable and General Ledger definitions, https://developer.sky.blackbaud.com/api, as the adapter has read them since it was built); neither offers a filter on the id to page by key. So the walk proves it read everything, as §870 does for Intacct's one-shot walk: the cursor is `<next offset>:<count last reported>`; every page but the last is full; a later `count` below the cursor's means a row went before the offset and one may have slid past it; the last page must end exactly at its `count`, and more rows than counted is refused too. A row created mid-walk raises the count and is read. `fetch_failed` also covers a non-200, a transport error, a body that does not parse, no `value` list of objects and no whole-number `count`. **One change still passes,** as in §870: a deletion hidden by as many creations ahead of it in SKY's order, and a live row can then be missed. The call budget (§322) still guards each page.
+- **SYSPRO: by key with `GT`, 1,000 a page.** COMFND has no paging of its own (`ReturnRows` caps a query; nothing offsets it), so this is the keyset walk the PO listing already uses (`_walk`): the query is ordered by the table's primary key (`ApSupplier.Supplier`, `GenMaster.GlCode`) with a `GT` expression on the last key read, which is the cursor. `GT` and `OrderBy` are the host's one SQL comparison under one collation, so, unlike Intacct's `$gt` (§870), they cannot disagree, and the adapter does not compare keys itself. Each page is its own request, so its own logon session. `fetch_failed`: a failed query, a row with no key, a key read twice, the cursor's own key on the page (the host ignored `GT`, and the walk would never move), or a cursor that is blank, over 128 characters or not printable. `SYNC_STREAM_MAX_PAGES` bounds the walk at a million rows.
+- **fake-erp's Sage ZA collections honour `ID gt <n>`**, beside the `ID eq` they already modelled. Its SKY collections already page by `limit` / `offset` with a `count`, and its COMFND already applies `GT`.
+
+**Rejected.**
+- `$skip` / `offset` paging without a proof: the skipped row on a mid-walk delete.
+- §870's count proof for Sage ZA: keying by an integer ID has no gap, where the count proof lets a hidden delete through.
+- Ending a Sage ZA walk on a short page alone: a key whose limit Sage lowered would end after its first page and drop every later link.
+- Keeping one SYSPRO session across pages: the walk spans requests, and a session left open between them holds a licence.
+
+**Where it is pinned.**
+- `backend/tests/test_erp_sage_accounting_za_adapter.py`: both walks equal the one-shot listings over three pages; every later page filtered past the last ID, never `$skip`ped; a row deleted after its page and a row created mid-walk; a full last page ending on its count, and with no count on the empty page after it; 10,001 suppliers walked where the one-shot listing is `truncated`; a short page with more counted goes on; an empty page the count says is not empty; eleven unusable second pages for both page methods, each `fetch_failed` with the first page applied; seven cursors never issued sending nothing.
+- `backend/tests/test_erp_blackbaud_adapter.py`: both walks equal the one-shot listings; 10,001 vendors walked where the one-shot listing is `truncated`; an empty collection; a row deleted mid-walk failing the walk with one page applied; a row created mid-walk read; fourteen unusable second pages for both page methods; nine cursors never issued sending nothing.
+- `backend/tests/test_erp_syspro_adapter.py`: both walks equal the one-shot listings over three pages with the `GT` cursor on the last key; 10,001 suppliers walked where the one-shot listing is `truncated`; a row deleted mid-walk not hiding a live one; a host ignoring `GT` failing the walk; a failed later query for both page methods, with no session left open; a missing, blank or repeated key; four cursors never issued sending nothing.
+
+Docs: `backend/docs/erp-integration.md` (§ SYSPRO direct adapter, § Sage Business Cloud Accounting — South Africa, § Blackbaud Financial Edge NXT direct adapter) and `docs/followups.md`, where the §615 follow-up (c) now names Sage Accounting (the global v3.1 adapter) as the one listing adapter still unpaged; it had been missing from that list.
+
+**Not verified:** nothing has run against a real Sage SA company, FE NXT environment or SYSPRO host, and fake-erp's e2e was not run. Sage's pages do not name the comparison operators or define `TotalResults`, so `ID gt` and "the count of rows the filter matched" are assumed; were either wrong, the walk fails `fetch_failed` (or the request 400s) and no link is lost. SKY's paging pages (developer.blackbaud.com) refused automated reads on 2026-12-22, so its `limit` / `offset` / `count` contract is as the adapter already relied on, not re-read; SKY's row order between requests is undocumented, which is why the count proof is there. SYSPRO's COMFND documentation was not re-read; the `GT` walk is the one the PO listing already depends on.
+
 ## 897. A partner's re-send leaves a new owner's set-password link alone for an hour (closes the follow-up "A partner's re-send replaces the link a new owner is about to use")
 
 **Problem.** `POST /api/partner/children/{id}/owner-invitation/resend`, for an owner whose account is new and has no password, ended every earlier set-password link (`password_reset.revoke_outstanding`) and mailed a new one, up to 5 an hour per child. A partner admin who pressed it again and again, by mistake or on purpose, could keep the owner from finishing setup: each link stopped working before it was used. Nothing was granted to anyone and the address could not be changed, so the harm was delay only (fraud round-4 N7, low). The child's trail recorded each re-send as `user.invitation_resent` with its actor, but a re-send that should not have replaced anything looked the same as one that should.

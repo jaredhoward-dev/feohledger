@@ -53,8 +53,9 @@ class SmtpAdapter(EmailAdapter):
                 client.login(self.username, self.password)
             client.send_message(mime)
 
-    async def send(self, message: EmailMessage) -> None:
+    async def send(self, message: EmailMessage) -> str | None:
         await asyncio.to_thread(self._send_sync, self._build(message))
+        return None  # SMTP reports nothing back to us
 
     async def test_connection(self) -> bool:
         def _check() -> bool:

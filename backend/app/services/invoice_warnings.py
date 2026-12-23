@@ -3,12 +3,15 @@
 Also creates exception records for issues that need human resolution.
 """
 
+from __future__ import annotations
+
 import logging
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import array
@@ -39,6 +42,13 @@ from app.services.po_matching import (
 from app.utils.dates import utc_today
 from app.utils.minor_units import input_step
 from app.utils.public_mail_domains import PUBLIC_MAIL_DOMAINS
+
+if TYPE_CHECKING:
+    from app.services.llm_fraud_detection import (
+        AnomalyResult,
+        CandidateInvoice,
+        HistoricalInvoice,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -314,6 +324,11 @@ def _fraud_config(org_settings: dict | None) -> dict:
     return merged
 
 
+def llm_anomaly_enabled(org_settings: dict | None) -> bool:
+    """Has this org opted in to the LLM anomaly rule?"""
+    return bool(_fraud_config(org_settings)["llm_anomaly_enabled"])
+
+
 def _status_str(status) -> str:
     """Normalize an invoice status into a plain string.
 
@@ -409,6 +424,7 @@ async def refresh_warnings(
     org_settings: dict | None = None,
     erp_po_sync: dict | None = None,
     match_po_on_new: bool = False,
+    anomaly_answer: AnomalyAnswer | None = None,
 ) -> list[dict]:
     """Recompute warnings for a single invoice and persist them on the row.
 
@@ -429,6 +445,12 @@ async def refresh_warnings(
     when it is about to take the invoice out of ``new`` through approval, so the
     amount floor decides on a matched invoice and the reviewer sees the match
     (decisions §425).
+
+    ``anomaly_answer`` is the LLM anomaly rule's answer, asked before the
+    caller took its row lock (:func:`ask_anomaly`, decisions §886). With one,
+    the model is never called here: the answer is applied, or
+    :class:`AnomalyAnswerOutdated` is raised when it was given about other
+    facts. Without one, the rule asks the model inline.
 
     Every category this function computes is rebuilt from scratch below —
     but `invoice.warnings` can already carry entries this function doesn't
@@ -711,7 +733,9 @@ async def refresh_warnings(
             # explanation rides the warning message so the reviewer
             # sees *why* — vital for AI-derived flags to be actionable.
             if cfg["llm_anomaly_enabled"]:
-                await _llm_anomaly_check(db, invoice, vendor, warnings, org_settings)
+                await _llm_anomaly_check(
+                    db, invoice, vendor, warnings, org_settings, answer=anomaly_answer
+                )
 
     # Missing data (no amount after extraction)
     has_missing = any(w["type"] == "missing_field" for w in warnings)
@@ -3807,60 +3831,110 @@ async def _retirable_rows(
     return retirable
 
 
+@dataclass(frozen=True)
+class AnomalyFacts:
+    """Everything the anomaly model is shown about one bill, plus the vendor
+    whose history it is. Two equal values make the same prompt."""
+
+    vendor_id: uuid.UUID
+    candidate: CandidateInvoice
+    history: tuple[HistoricalInvoice, ...]
+
+
+@dataclass(frozen=True)
+class AnomalyAnswer:
+    """The model's answer about ``facts``, asked with no transaction open.
+
+    ``result`` is None when there was nothing to ask (no history, or no Claude
+    this org may use), which reads as "no finding", as it does inline."""
+
+    facts: AnomalyFacts
+    result: AnomalyResult | None
+
+
+class AnomalyAnswerOutdated(Exception):
+    """The answer in hand is not about the bill as it now stands, or the rule is
+    on and nobody asked. The caller rolls back, which releases its locks, and
+    asks again; the model is never called from under them."""
+
+
+async def anomaly_facts(db: AsyncSession, invoice, vendor) -> AnomalyFacts:
+    """Read what the model would be shown about ``invoice`` (a row, or a
+    stand-in carrying the same fields) from ``vendor``."""
+    from app.services.llm_fraud_detection import (
+        HISTORY_SIZE,
+        invoice_to_candidate,
+        invoice_to_history,
+    )
+
+    # Approved history (same set the stat-anomaly rule uses:
+    # `APPROVED_OR_BEYOND_STATUSES`, the one "human-accepted" population).
+    query = select(Invoice).where(
+        Invoice.vendor_id == vendor.id,
+        Invoice.status.in_(APPROVED_OR_BEYOND_STATUSES),
+    )
+    if invoice.id is not None:
+        query = query.where(Invoice.id != invoice.id)
+    rows = (
+        (
+            await db.execute(
+                query.order_by(Invoice.created_at.desc(), Invoice.id).limit(HISTORY_SIZE)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    candidate = invoice_to_candidate(invoice)
+    candidate.vendor_name = invoice.vendor_name or vendor.name or "Unknown vendor"
+    # Oldest → newest in the prompt for natural reading.
+    history = tuple(invoice_to_history(h) for h in reversed(rows))
+    return AnomalyFacts(vendor_id=vendor.id, candidate=candidate, history=history)
+
+
+async def ask_anomaly(
+    facts: AnomalyFacts, *, org_settings: dict | None, organization_id: uuid.UUID
+) -> AnomalyAnswer:
+    """Ask the model about ``facts``. Takes no session on purpose: a caller
+    asking ahead of its lock ends its transaction first. Fails soft, as
+    ``detect_anomaly`` does."""
+    from app.services.llm_fraud_detection import detect_anomaly, resolve_anomaly_llm_config
+
+    if not facts.history:
+        return AnomalyAnswer(facts, None)
+    # Platform Claude, or a BYOK org's own key only when it IS an Anthropic key.
+    llm_config = await resolve_anomaly_llm_config(org_settings, organization_id=organization_id)
+    if llm_config is None:
+        return AnomalyAnswer(facts, None)
+    return AnomalyAnswer(
+        facts, await detect_anomaly(facts.candidate, list(facts.history), config=llm_config)
+    )
+
+
 async def _llm_anomaly_check(
     db: AsyncSession,
     invoice: Invoice,
     vendor,
     warnings: list[dict],
     org_settings: dict | None,
+    *,
+    answer: AnomalyAnswer | None = None,
 ) -> None:
-    """Pull last-N approved invoices for this vendor, run LLM anomaly
-    detection, and append a warning + exception when flagged.
+    """Compare the invoice with the vendor's last approved ones through the
+    model, and append a warning + exception when it is flagged.
 
-    Lives in this file so it can share the SQL session and ensure-
-    exception machinery; the actual prompt + LLM I/O is in
-    `services.llm_fraud_detection`.
+    With an ``answer`` asked ahead, the facts are read again here and must be
+    exactly the ones it was given about; see :func:`refresh_warnings`. The
+    prompt and LLM I/O are in `services.llm_fraud_detection`.
     """
-    from app.services.llm_fraud_detection import (
-        HISTORY_SIZE,
-        detect_anomaly,
-        invoice_to_candidate,
-        invoice_to_history,
-        resolve_anomaly_llm_config,
-    )
-
-    # Platform Claude, or a BYOK org's own key only when it IS an Anthropic key.
-    llm_config = await resolve_anomaly_llm_config(
-        org_settings, organization_id=invoice.organization_id
-    )
-    if llm_config is None:
-        return
-
-    # Pull approved history (same set the stat-anomaly rule uses:
-    # `APPROVED_OR_BEYOND_STATUSES`, the one "human-accepted" population).
-    hist_q = await db.execute(
-        select(Invoice)
-        .where(
-            Invoice.vendor_id == vendor.id,
-            Invoice.id != invoice.id,
-            Invoice.status.in_(APPROVED_OR_BEYOND_STATUSES),
+    facts = await anomaly_facts(db, invoice, vendor)
+    if answer is None:
+        answer = await ask_anomaly(
+            facts, org_settings=org_settings, organization_id=invoice.organization_id
         )
-        .order_by(Invoice.created_at.desc())
-        .limit(HISTORY_SIZE)
-    )
-    history_invoices = list(hist_q.scalars().all())
-    if not history_invoices:
-        return
-
-    # Order oldest → newest in the prompt for natural reading.
-    history_invoices.reverse()
-
-    candidate = invoice_to_candidate(invoice)
-    history = [invoice_to_history(h) for h in history_invoices]
-    candidate.vendor_name = invoice.vendor_name or vendor.name or "Unknown vendor"
-
-    result = await detect_anomaly(candidate, history, config=llm_config)
-    if result.is_anomaly and result.reason:
+    elif answer.facts != facts:
+        raise AnomalyAnswerOutdated
+    result = answer.result
+    if result is not None and result.is_anomaly and result.reason:
         flag = warning("llm_anomaly", "warning", reason=result.reason)
         warnings.append(flag)
         await _ensure_exception(

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The `userStatus` state machine of `fetchUser` / `logout`, driven against a
 // stubbed api client. `#lib/api.ts` reaches `$app/env/public` through
@@ -474,5 +474,43 @@ describe('auth.forgetEndedSession / openApp — a session ended without a reload
 
 		expect(assign).toHaveBeenCalledWith('/invoices?status=new');
 		expect(goto).not.toHaveBeenCalled();
+	});
+});
+
+describe('auth.login — known-client proof (decisions §892)', () => {
+	beforeEach(() => {
+		get.mockReset();
+		post.mockReset();
+		const items = new Map<string, string>();
+		const store = {
+			getItem: (k: string) => items.get(k) ?? null,
+			setItem: (k: string, v: string) => void items.set(k, v),
+			removeItem: (k: string) => void items.delete(k)
+		};
+		vi.stubGlobal('localStorage', store);
+		vi.stubGlobal('window', { localStorage: store }); // safeStorage reads window.localStorage
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('keeps the proof a sign-in returns and sends it on the next one for that address', async () => {
+		const auth = await freshStore(null);
+		post.mockResolvedValueOnce({
+			access_token: 't1',
+			token_type: 'bearer',
+			known_client: 'proof-1'
+		});
+		get.mockResolvedValueOnce(ALICE);
+		await auth.login('alice@acme.example', 'pw');
+		expect(post.mock.calls[0][1]).toMatchObject({ known_client: undefined });
+
+		post.mockResolvedValueOnce({ access_token: 't2', token_type: 'bearer' });
+		get.mockResolvedValueOnce(ALICE);
+		await auth.login('Alice@Acme.example', 'pw');
+		expect(post.mock.calls[1][1]).toMatchObject({ known_client: 'proof-1' });
+
+		post.mockResolvedValueOnce({ access_token: 't3', token_type: 'bearer' });
+		get.mockResolvedValueOnce(BOB);
+		await auth.login('bob@acme.example', 'pw');
+		expect(post.mock.calls[2][1]).toMatchObject({ known_client: undefined });
 	});
 });

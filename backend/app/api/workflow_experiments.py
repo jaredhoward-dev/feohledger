@@ -54,6 +54,7 @@ from app.services.adaptive_workflows import _decimal_days
 from app.services.audit_dispatch import dispatch_audit
 from app.services.touchless import touchless_classification_select
 from app.services.workflow_approvers import naming_approvers
+from app.services.workflow_builder import refuse_stored_step_problems
 from app.services.workflow_experiments import (
     PRIMARY_METRICS,
     VARIANT_A,
@@ -473,6 +474,7 @@ async def start_experiment(
         refusal = start_refusal(exp)
         if refusal is not None:
             raise refusal.http()
+        refuse_stored_step_problems(exp.config_a, exp.config_b)
         approvers.refuse_in_force([exp.config_a, exp.config_b])
         exp.status = "running"
         exp.started_at = datetime.now(UTC)

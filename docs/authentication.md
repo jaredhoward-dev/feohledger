@@ -771,11 +771,11 @@ Every successful login, MFA verify, and SSO callback **also** registers the newl
 
 Configured by `FEOH_MAX_CONCURRENT_SESSIONS` (default `5`; set to `0` to disable). On each login, `register_session` adds the JTI and — if the user is over the cap — evicts the oldest entries and adds them to the blocklist. The evicted sessions stop authenticating on their next request.
 
-**The cap counts per membership** (#614 Phase 5, [decisions.md](decisions.md) §721): only sessions recorded for the same workspace as the new one compete for its slots (`session_management._evict_over_cap`), so signing in to one workspace never evicts a session in another. One account may therefore hold up to the cap in each workspace it belongs to. A session recorded with no workspace (the supplier portal's, under vendor-user ids) competes only with its own kind, which is the old behaviour there.
+**The cap counts per membership** (#614 Phase 5, [decisions.md](decisions.md) §721): only sessions recorded for the same workspace as the new one compete for its slots (`session_management._evict_over_cap`), so signing in to one workspace never evicts a session in another. One account may therefore hold up to the cap in each workspace it belongs to. A supplier's sessions, kept under the vendor-user id, name no workspace; there the cap counts all of that login's sessions.
 
 ### Forced logout on role change
 
-`PATCH /api/admin/users/{id}` snapshots the target's role set before applying changes. If roles change or the membership's `is_active` flips from true to false, the admin path calls `revoke_membership_sessions(user_id, org_id)`, which blocklists every tracked session acting in **this** workspace (each session records its workspace at sign-in; one recorded before that is revoked too) and leaves the same person's sessions in their other workspaces alone (#614 Phase 2, [decisions.md](decisions.md) §698). Account events (a password change or reset, erasure) still end every session with `revoke_user_sessions`. `DELETE /api/admin/users/{id}` does the same on deletion so a tombstoned user can't keep calling the API.
+`PATCH /api/admin/users/{id}` snapshots the target's role set before applying changes. If roles change or the membership's `is_active` flips from true to false, the admin path calls `revoke_membership_sessions(user_id, org_id)`, which blocklists every tracked session acting in **this** workspace (each session records its workspace at sign-in) and leaves the same person's sessions in their other workspaces alone (#614 Phase 2, [decisions.md](decisions.md) §698). Account events (a password change or reset, erasure) still end every session with `revoke_user_sessions`. `DELETE /api/admin/users/{id}` does the same on deletion so a tombstoned user can't keep calling the API.
 
 `POST /api/admin/users/{id}/reset-password` revokes every session the target holds, after its commit (issue #160 — a reset must close the window a leaked token sits in).
 
@@ -809,7 +809,7 @@ The threat model throughout this document is a **leaked or stolen access token**
 | `DELETE /api/auth/sessions/{jti}` | Ends one of them. `404` when the JTI isn't in the caller's set **for this workspace** — the same answer for "belongs to someone else", "already gone" and "acts in another of the account's workspaces", so it can't be used to probe whether a JTI is live elsewhere. |
 | `POST /api/auth/sessions/revoke-others` | Signs out everywhere **in this workspace** except the current session. Idempotent — `revoked: 0` when nothing else is signed in. With the body `{"scope": "account"}`: every other session of the account in **every** workspace, for a session the account itself established; otherwise `403` `account_proof_required`. |
 
-**All three act through the session's membership** (#614 Phase 5, [decisions.md](decisions.md) §721). A session sees and ends only the sessions that act in its own workspace, so one established by workspace A's identity provider never sees or ends the same person's sessions in B. A record with no workspace stored (signed in before it was recorded) is shown and revocable from every workspace, the rule `revoke_membership_sessions` already applies: a live session nobody can see or revoke is the failure this surface exists to prevent. Every sign-in has recorded its workspace since the release of 2026-12-08, and a session lasts at most its absolute limit (`FEOH_SESSION_ABSOLUTE_MAX_MINUTES`, 12 hours by default), so no such record outlives that release by more than one limit, and none can meet an account with a second workspace, which only a later release can create. The branch is kept for that window (decisions §760) and its removal is tracked in `docs/followups.md`. The account-wide sign-out (`scope: "account"`) asks for the account's own proof (`api/auth.session_is_own_proof`, § Your workspaces); the refusal depends only on how the asking session signed in, never on what other workspaces exist. Someone who signs in only through an identity provider ends their sessions workspace by workspace; an operator or admin force-logout, a password reset and erasure still end everything (`revoke_user_sessions`). An account-wide revocation writes one `auth.session.revoked` row **per workspace**, each carrying the count of that workspace's own sessions, so no trail says how many sessions the person held elsewhere. Tests: `backend/tests/test_membership_sessions.py`.
+**All three act through the session's membership** (#614 Phase 5, [decisions.md](decisions.md) §721). A session sees and ends only the sessions that act in its own workspace, so one established by workspace A's identity provider never sees or ends the same person's sessions in B. `register_session` requires the workspace id, and the supplier portal opts out by name (`SUPPLIER_PORTAL`), so an employee session that names no workspace cannot be recorded. If one is ever met all the same (a damaged or lost record), it is neither shown nor left live out of sight: the account's next sign-in, and any list or revocation asked for one workspace, ends it and logs a warning (`session_management._end_sessions_with_no_workspace`, decisions §890). It is not counted in that workspace's answer or audit row. The account-wide sign-out (`scope: "account"`) asks for the account's own proof (`api/auth.session_is_own_proof`, § Your workspaces); the refusal depends only on how the asking session signed in, never on what other workspaces exist. Someone who signs in only through an identity provider ends their sessions workspace by workspace; an operator or admin force-logout, a password reset and erasure still end everything (`revoke_user_sessions`). An account-wide revocation writes one `auth.session.revoked` row **per workspace**, each carrying the count of that workspace's own sessions, so no trail says how many sessions the person held elsewhere. Tests: `backend/tests/test_membership_sessions.py`.
 
 Every operation is keyed on `user.id`, so membership in the caller's own set **is** the authorization check: a JTI from another account is unreachable, not merely refused. Revoking blocklists the JTI (the token stops authenticating on its next request), it does not merely forget it.
 
@@ -1143,11 +1143,52 @@ Four properties make this safe to put in front of a login form:
   (`frontend/src/lib/api/codedRefusals.ts`); a client that reads `detail` as
   text keeps the English `message`.
 
-**Accepted trade-off:** because the bucket is keyed on the identity, someone who
-knows an address can burn that account's *password* budget and delay a
-legitimate sign-in. It is a rolling window (never a sticky lock), it self-heals,
-and it does not touch the SSO or passkey paths — the same call every mainstream
-implementation makes, and strictly better than leaving the spray unbounded.
+**A client that has signed in before keeps its own budget** (decisions §892).
+Because the shared bucket is keyed on the address, anyone who knows it could
+spend it, and since one account signs in to every workspace it belongs to,
+that refused the person on all of them. The passkey and the mailed code are no
+way around it: both are second factors, reached only through the password step.
+So the password step (`/auth/login`, `/portal/auth/login`) answers a
+**known-client proof** (`known_client`, on the token and on the MFA challenge
+alike) once the password checks out, and the client sends it back on its next
+`LoginRequest` / `PortalLoginRequest` for that address. A valid proof moves that
+request's attempts to a budget of the client's own (`<scope>_client`, keyed on
+the address and the client, same 10 / 15 min), so:
+
+- wrong passwords from anywhere else spend only the shared budget, and the
+  owner's browser still signs in, then clears its second factor as usual;
+- the owner's own typos still meet the same limit, in their own bucket;
+- a client with no proof, a stale one or a forged one gets the shared budget,
+  exactly as before. A proof is an HMAC under a key derived from
+  `FEOH_SECRET_KEY`, bound to the scope, the (tenant-scoped, on the portal)
+  address and the account's stored password hash, valid 90 days
+  (`KNOWN_CLIENT_TTL_SECONDS`). Changing or resetting the password ends every
+  proof of the old one, so someone who once knew it keeps no extra budgets.
+  Rotating the secret key forgets every client; they fall back to the shared
+  budget.
+- A request with no proof is checked against the shared budget before the
+  account lookup, as always. One carrying something shaped like a proof is
+  checked just after the lookup (which runs for every address alike), because
+  the proof's check needs the stored hash. A valid proof exists only for an
+  account whose password was proven, so it tells its holder nothing new about
+  whether the address has an account.
+
+Only the client that proved the password holds a proof, so it hands an
+attacker nothing they lacked. The web app keeps one per address in
+`localStorage` (`feoh_known_client`, and `portal_feoh_known_client` on the
+supplier portal, both listed on the Cookie Notice), under a SHA-256 of the
+address (`frontend/src/lib/utils/knownClient.ts`).
+The phone app does not send one yet; its device session (decisions §796) keeps
+it signed in without the password step.
+
+**The mailed sign-in code keeps its own budgets** and needs none from this:
+it is only sent behind a challenge token the password step issued, its sends
+are capped per account (below) and its guesses by the `/mfa/verify` budget.
+
+**Remaining trade-off:** a client that has never signed in to the address (a
+new browser, cleared storage) still meets the shared budget, so someone who
+knows the address can delay that first sign-in for up to 15 minutes. It is a
+rolling window (never a sticky lock), it self-heals, and it does not touch SSO.
 
 Both axes honour the `FEOH_RATE_LIMIT_ENABLED` master switch (CI's e2e job turns
 it off — every shard's workers log in from one loopback address).
@@ -2676,7 +2717,13 @@ the ones that tripped. See [decisions.md](decisions.md) §169 and §420.
 `approval_segregation_receiver` (receiving ≠ approving, below),
 `approval_segregation_inspector` (inspecting ≠ approving, below),
 `approval_not_named_approver` (`check_level_approver`), `approval_level_reuse`
-(one approver on two chain levels), and the money gates in
+(one approver's authority twice on a chain, on one level or on two), `approval_seat_needed_later` (a later chain
+level, `params.level`, could not clear without this approver, who may sign only
+one; decisions §885), `workflow_approval_invalid` (409: the invoice's stored
+approval step holds a value no approval can be decided on, with
+`params.way_out: "reenter"` when it is in the invoice's own frozen steps, so the
+invoice has to be entered again; the recall answers it too; decisions §885), and
+the money gates in
 `services/review._enforce_approval_thresholds` — `approval_cfo_required`,
 `approval_max_amount_exceeded` and `approval_max_amount_misconfigured`, whose
 params carry every figure the sentence names as an exact string beside its
@@ -2688,8 +2735,8 @@ server-side catchers (the exception agent's escalation rationale, the
 email-approval page, the bulk-approve skip reason) read the English through
 `utils/http.detail_text`. An `approval_segregation` refusal whose params carry
 `chain_conflict: "approval_chain_segregation_conflict"` and a `level` (the
-refused approver holds a seat on an `all`-mode level they can never sign,
-decisions §606) is stated on the web as its own sentence naming that level and
+refused approver holds a seat on a level that cannot clear without them, `all`
+or `any`, whether or not anyone has signed yet; decisions §606, §612, §878) is stated on the web as its own sentence naming that level and
 the `approval_chain_conflict` exception's remedy (reject and have it re-entered
 by someone not on that level; change the level in the workflow definition);
 without a usable `level` it states the base refusal.
@@ -3669,7 +3716,7 @@ The supplier portal has its own TOTP MFA (with an email-OTP backup) for `VendorU
 
 A user who holds `invoice.approve` can set a delegate who receives their approval assignments while they are away.
 
-**A delegation belongs to one workspace** (#614 Phase 5, [decisions.md](decisions.md) §727). It is stored on the delegator's membership (`memberships.delegate_to_id` / `delegate_until`, migration 0178) and served from `api/delegation.py`, so the routes below read and write the workspace the session is in. A person in two workspaces sets an out-of-office in each; one set in workspace A never routes workspace B. The refusal a shared account used to get (`409 account_shared_with_other_workspaces`, §698) is lifted for delegation. The delegate is an account id, read as an active member of the same workspace at write and at every use. Ending either membership ends the delegation: the delegator's goes with their membership, and a delegation naming someone who is removed or deactivated is cleared and audited `auth.delegation.cleared` with reason `delegate_membership_ended`. A write through a membership that has ended answers `409 membership_ended`. An erased or switched-off account whose membership still stands keeps routing, so an erasure does not strand approvals in flight.
+**A delegation belongs to one workspace** (#614 Phase 5, [decisions.md](decisions.md) §727). It is stored on the delegator's membership (`memberships.delegate_to_id` / `delegate_until`, migration 0178) and served from `api/delegation.py`, so the routes below read and write the workspace the session is in. A person in two workspaces sets an out-of-office in each; one set in workspace A never routes workspace B. The refusal a shared account used to get (`409 account_shared_with_other_workspaces`, §698) is lifted for delegation. The delegate is an account id, read as an active member of the same workspace at write and at every use. Ending either membership ends the delegation: the delegator's goes with their membership, and a delegation naming someone who is removed or deactivated is cleared and audited `auth.delegation.cleared` with reason `delegate_membership_ended`. A write through a membership that has ended answers `409 membership_ended`. Erasing a person ends their own out-of-office too, also when their account stays behind as a tombstone with its membership. That strands nothing: an approval still waiting on them is settled, or handed to the workspace's owner, before the erasure runs ([decisions.md](decisions.md) §754, §868).
 
 - **Set a delegate:** `POST /api/auth/delegation` with `{delegate_to_id, until}` — `until` is an ISO datetime after which delegation automatically expires. Caller must hold `invoice.approve` (`403` otherwise).
 - **Check status:** `GET /api/auth/delegation` — returns the current delegation (delegate user, expiry) or empty if none is active. Open to every signed-in user.

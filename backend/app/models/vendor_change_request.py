@@ -23,6 +23,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, TimestampMixin
 
 
+def _staged_vendor_id(context) -> uuid.UUID:
+    """The vendor a request is inserted for (the ``raised_for_vendor_id`` default)."""
+    return context.get_current_parameters()["vendor_id"]
+
+
 class VendorChangeRequest(Base, TimestampMixin):
     __tablename__ = "vendor_change_requests"
 
@@ -55,6 +60,16 @@ class VendorChangeRequest(Base, TimestampMixin):
         ForeignKey("vendors.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
+    )
+    # The vendor this request was RAISED FOR (migration 0191, decisions §889).
+    # `vendor_id` is the vendor approval would change, and a merge rewrites it;
+    # nothing rewrites this one, so a reviewer can see that a request now on the
+    # canonical vendor was made against a duplicate. Filled by the insert itself,
+    # so no staging path can forget it. NULL: staged before 0191, and so possibly
+    # moved already — unknown, never read as "this vendor". No FK: it must
+    # outlive a deleted duplicate.
+    raised_for_vendor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, default=_staged_vendor_id
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), nullable=False, index=True
