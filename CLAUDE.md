@@ -524,6 +524,12 @@ below or in `## Project invariants` — this is the index.)
    runs them before committing. Round lanes skipped them as "needs Postgres"
    and they failed in CI three times in one PR (#768), each round trip about
    an hour.
+   **Before pushing a branch that joins several pieces of work, run every test
+   that reads the source, found by search and not from a remembered list**
+   (from `backend/`, about 180 files, some need Postgres; split in three it
+   takes about 12 minutes), plus each test file the branch changed:
+   `grep -lE 'rglob\(|\.glob\(|ast\.parse|inspect\.getsource|app\.routes' tests/test_*.py | xargs pytest -q`.
+   A hand-kept list of about 70 missed one and cost a CI run (#898).
 
 ## Git workflow
 
