@@ -12,7 +12,7 @@ name: Web bundle budget
 # a casual edit because the job went red.
 #
 # How it blocks a merge: this is a reusable workflow, called by the
-# `bundle-budget` job in ci.yml, which the `CI gate` job (the single required
+# `bundle-budget` job in ci.yml, which the `CI gate` job (a required
 # check on `main`) needs. It used to be a standalone workflow with its own
 # `pull_request` trigger, outside the gate — so a red budget never blocked
 # anything, and PR #611 merged over it and left `main` failing. Making it a

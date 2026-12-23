@@ -19,7 +19,7 @@ name: Terraform
 #
 # How it blocks a merge: on a pull request this is a reusable workflow, called
 # by the `terraform` job in ci.yml behind the `changes` job's `infra` filter,
-# and the `CI gate` job (the single required check on `main`) needs that job.
+# and the `CI gate` job (a required check on `main`) needs that job.
 # As a standalone `pull_request` workflow it ran outside the gate, so a red fmt
 # or validate could not stop a merge (#800 C1). Keep the PR path list in
 # ci.yml's `infra` filter, and do not add a `pull_request` trigger here. The
