@@ -1212,6 +1212,12 @@ abstract class AppLocalizations {
   /// **'You already approved an earlier level of this chain; a different approver is required.'**
   String get codedRefusalApprovalLevelReuse;
 
+  /// Coded refusal `approval_seat_needed_later` (backend decisions §885): a later chain level cannot clear without this approver, who may sign only one level. The placeholder is the later level's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Approving here would leave the later level “{level}” without enough approvers, because one person can approve only one level of this chain. Someone else has to approve this level. If nobody else can, reject the invoice and have it entered again after the levels are changed in the workflow definition.'**
+  String codedRefusalApprovalSeatNeededLater(String level);
+
   /// Coded refusal `approval_not_named_approver`.
   ///
   /// In en, this message translates to:

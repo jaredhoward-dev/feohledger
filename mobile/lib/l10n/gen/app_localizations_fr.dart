@@ -742,6 +742,11 @@ class AppLocalizationsFr extends AppLocalizations {
       'Vous avez déjà approuvé un niveau précédent de cette chaîne ; un autre approbateur est requis.';
 
   @override
+  String codedRefusalApprovalSeatNeededLater(String level) {
+    return 'Si vous approuvez ici, il ne restera pas assez d\'approbateurs pour le niveau ultérieur « $level », car une même personne ne peut approuver qu\'un seul niveau de cette chaîne. Une autre personne doit approuver ce niveau. Si personne d\'autre ne le peut, rejetez la facture et faites-la saisir à nouveau une fois les niveaux modifiés dans la définition du workflow.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'Vous n\'êtes pas un approbateur autorisé pour cette étape.';
 

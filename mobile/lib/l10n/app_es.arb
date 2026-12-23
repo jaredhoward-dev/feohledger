@@ -182,6 +182,7 @@
   "codedRefusalInvoiceAmountsHavePayments": "Esta factura tiene un pago registrado, por lo que sus importes y líneas no se pueden cambiar: el pago indica lo que se pagó por ella. Corríjala con una nota de crédito o una nueva factura.",
   "codedRefusalInvoicePayeeHasPayments": "Esta factura tiene un pago registrado, por lo que su proveedor, dirección de remesa y método de pago no se pueden cambiar: el pago indica a quién se pagó. Un beneficiario distinto requiere una nueva factura.",
   "codedRefusalApprovalLevelReuse": "Ya aprobó un nivel anterior de esta cadena; se requiere un aprobador distinto.",
+  "codedRefusalApprovalSeatNeededLater": "Si aprueba aquí, el nivel posterior «{level}» se quedaría sin suficientes aprobadores, porque cada persona solo puede aprobar un nivel de esta cadena. Otra persona debe aprobar este nivel. Si nadie más puede, rechace la factura y haga que se vuelva a registrar después de cambiar los niveles en la definición del flujo de trabajo.",
   "codedRefusalApprovalNotNamedApprover": "No es un aprobador autorizado para este paso.",
   "codedRefusalApprovalMaxExceeded": "El importe de la factura {amount} supera el máximo permitido de {limit}.",
   "codedRefusalApprovalMaxMisconfigured": "El paso de aprobación de este flujo tiene un importe máximo de factura no utilizable. La aprobación está bloqueada hasta que un administrador corrija la definición del flujo.",

@@ -692,6 +692,11 @@ class AppLocalizationsJa extends AppLocalizations {
       'このチェーンの前のレベルをすでに承認しています。別の承認者が必要です。';
 
   @override
+  String codedRefusalApprovalSeatNeededLater(String level) {
+    return 'ここで承認すると、後のレベル「$level」の承認者が足りなくなります。このチェーンで1人が承認できるのは1つのレベルだけです。このレベルは別の人が承認する必要があります。ほかに承認できる人がいない場合は、請求書を却下し、ワークフロー定義のレベルを変更した後に再入力してもらってください。';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover => 'このステップの承認者として認められていません。';
 
   @override

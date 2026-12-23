@@ -733,6 +733,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'You already approved an earlier level of this chain; a different approver is required.';
 
   @override
+  String codedRefusalApprovalSeatNeededLater(String level) {
+    return 'Approving here would leave the later level “$level” without enough approvers, because one person can approve only one level of this chain. Someone else has to approve this level. If nobody else can, reject the invoice and have it entered again after the levels are changed in the workflow definition.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'You are not an authorized approver for this step.';
 

@@ -738,6 +738,11 @@ class AppLocalizationsDe extends AppLocalizations {
       'Sie haben bereits eine frühere Stufe dieser Freigabekette freigegeben; eine andere Person muss freigeben.';
 
   @override
+  String codedRefusalApprovalSeatNeededLater(String level) {
+    return 'Mit Ihrer Freigabe hier blieben für die spätere Stufe „$level“ zu wenige Freigeber, denn jede Person kann nur eine Stufe dieser Kette freigeben. Diese Stufe muss jemand anderes freigeben. Wenn das niemand sonst kann, lehnen Sie die Rechnung ab und lassen Sie sie neu erfassen, nachdem die Stufen in der Workflow-Definition geändert wurden.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'Sie sind für diesen Schritt nicht als Freigebende(r) berechtigt.';
 

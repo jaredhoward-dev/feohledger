@@ -182,6 +182,7 @@
   "codedRefusalInvoiceAmountsHavePayments": "Esta fatura tem um pagamento registado, pelo que os seus valores e linhas não podem ser alterados: o pagamento regista o que foi pago por ela. Corrija-a com uma nota de crédito ou uma nova fatura.",
   "codedRefusalInvoicePayeeHasPayments": "Esta fatura tem um pagamento registado, pelo que o seu fornecedor, endereço de pagamento e forma de pagamento não podem ser alterados: o pagamento regista quem foi pago. Um beneficiário diferente exige uma nova fatura.",
   "codedRefusalApprovalLevelReuse": "Você já aprovou um nível anterior desta cadeia; é necessário um aprovador diferente.",
+  "codedRefusalApprovalSeatNeededLater": "Se aprovar aqui, o nível posterior «{level}» ficará sem aprovadores suficientes, porque cada pessoa só pode aprovar um nível desta cadeia. Outra pessoa tem de aprovar este nível. Se mais ninguém puder, rejeite a fatura e peça que seja registada novamente depois de os níveis serem alterados na definição do fluxo de trabalho.",
   "codedRefusalApprovalNotNamedApprover": "Você não é um aprovador autorizado para esta etapa.",
   "codedRefusalApprovalMaxExceeded": "O valor da fatura {amount} excede o máximo permitido de {limit}.",
   "codedRefusalApprovalMaxMisconfigured": "A etapa de aprovação deste fluxo tem um valor máximo de fatura inutilizável. A aprovação está bloqueada até que um administrador corrija a definição do fluxo.",

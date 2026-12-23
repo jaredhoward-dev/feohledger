@@ -738,6 +738,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'Ya aprobó un nivel anterior de esta cadena; se requiere un aprobador distinto.';
 
   @override
+  String codedRefusalApprovalSeatNeededLater(String level) {
+    return 'Si aprueba aquí, el nivel posterior «$level» se quedaría sin suficientes aprobadores, porque cada persona solo puede aprobar un nivel de esta cadena. Otra persona debe aprobar este nivel. Si nadie más puede, rechace la factura y haga que se vuelva a registrar después de cambiar los niveles en la definición del flujo de trabajo.';
+  }
+
+  @override
   String get codedRefusalApprovalNotNamedApprover =>
       'No es un aprobador autorizado para este paso.';
 

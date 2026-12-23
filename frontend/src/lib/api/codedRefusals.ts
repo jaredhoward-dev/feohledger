@@ -637,6 +637,12 @@ const BUILDERS: Record<string, Builder> = {
 				: null,
 	approval_segregation_inspector: fixed('refusal.approvalSegregationInspector'),
 	approval_level_reuse: fixed('refusal.approvalLevelReuse'),
+	// `approval_chain.later_level_needing` (decisions §885): a later chain level
+	// cannot clear without this signature. `params.level` names that level.
+	approval_seat_needed_later: (p, t) =>
+		typeof p.level === 'string' && p.level.trim()
+			? t('refusal.approvalSeatNeededLater', { level: p.level.trim() })
+			: null,
 	approval_not_named_approver: fixed('refusal.approvalNotNamedApprover'),
 	// `services/review.py::refuse_unless_in_review`
 	invoice_not_in_review: fixed('refusal.invoiceNotInReview'),

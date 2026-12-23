@@ -182,6 +182,7 @@
   "codedRefusalInvoiceAmountsHavePayments": "Für diese Rechnung ist eine Zahlung erfasst, daher können ihre Beträge und Positionen nicht geändert werden: Die Zahlung hält fest, was für sie gezahlt wurde. Korrigieren Sie sie mit einer Gutschrift oder einer neuen Rechnung.",
   "codedRefusalInvoicePayeeHasPayments": "Für diese Rechnung ist eine Zahlung erfasst, daher können Lieferant, Zahlungsanschrift und Zahlungsart nicht geändert werden: Die Zahlung hält fest, wer bezahlt wurde. Ein anderer Zahlungsempfänger erfordert eine neue Rechnung.",
   "codedRefusalApprovalLevelReuse": "Sie haben bereits eine frühere Stufe dieser Freigabekette freigegeben; eine andere Person muss freigeben.",
+  "codedRefusalApprovalSeatNeededLater": "Mit Ihrer Freigabe hier blieben für die spätere Stufe „{level}“ zu wenige Freigeber, denn jede Person kann nur eine Stufe dieser Kette freigeben. Diese Stufe muss jemand anderes freigeben. Wenn das niemand sonst kann, lehnen Sie die Rechnung ab und lassen Sie sie neu erfassen, nachdem die Stufen in der Workflow-Definition geändert wurden.",
   "codedRefusalApprovalNotNamedApprover": "Sie sind für diesen Schritt nicht als Freigebende(r) berechtigt.",
   "codedRefusalApprovalMaxExceeded": "Der Rechnungsbetrag {amount} übersteigt den zulässigen Höchstbetrag {limit}.",
   "codedRefusalApprovalMaxMisconfigured": "Der Freigabeschritt dieses Workflows hat einen unbrauchbaren maximalen Rechnungsbetrag. Die Freigabe ist gesperrt, bis ein Admin die Workflow-Definition korrigiert.",
