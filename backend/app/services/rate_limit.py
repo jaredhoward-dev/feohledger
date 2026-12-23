@@ -17,7 +17,9 @@ cheap, commodity shape of that attack. See ``check_auth_failures``.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import ipaddress
+import secrets
 import time
 import uuid
 
@@ -228,10 +230,11 @@ async def check_rate_limit(
 #
 # Accepted trade-off: because the bucket is keyed on the identity, an attacker
 # who knows an address can burn that account's *password* budget and delay a
-# legitimate sign-in until the window rolls off. That is bounded (a rolling
-# window, never a sticky lock), self-healing, and does not touch the SSO or
-# passkey paths — which is the same call every mainstream implementation makes,
-# and strictly better than leaving the spray unbounded.
+# legitimate sign-in until the window rolls off — on every workspace the
+# address belongs to, and with it the passkey and mailed-code second factors,
+# which are only reached through the password step. A client that has signed
+# in to the address before is spared that: it carries a known-client proof and
+# spends a budget of its own (below, decisions §892).
 
 AUTH_FAILURE_PREFIX = "authfail:"
 
@@ -273,6 +276,71 @@ def auth_identity_key(*parts: str) -> str:
     """
     raw = "\x1f".join(p.strip().casefold() for p in parts)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+# A known-client proof (decisions §892, OWASP's "device cookie"). The password
+# step mints one for the client that just proved the password; a later sign-in
+# that presents it for the SAME identity is counted in a budget of its own,
+# keyed on that client, instead of the shared one anyone can spend by typing
+# the address. So wrong passwords from elsewhere no longer refuse the owner's
+# own browser, and the owner's own typos still meet the same limit. Stateless:
+# an HMAC under a key derived from `FEOH_SECRET_KEY`, bound to the scope and
+# the identity key, so a proof minted for one address (or one tenant's portal)
+# is worthless for another. Rotating the secret key forgets every client, which
+# fails safe: they fall back to the shared budget.
+KNOWN_CLIENT_TTL_SECONDS = 90 * 24 * 3600
+_KNOWN_CLIENT_MAX_LEN = 200
+
+
+def _known_client_mac(scope: str, identity_key: str, client_id: str, expires: int) -> str:
+    key = hmac.new(settings.secret_key.encode(), b"known-client", hashlib.sha256).digest()
+    msg = "\x1f".join((scope, identity_key, client_id, str(expires))).encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()[:32]
+
+
+def mint_known_client(scope: str, identity_key: str) -> str:
+    """A proof that this client proved the password for ``identity_key``.
+
+    Call it only once the credential has checked out."""
+    client_id = secrets.token_urlsafe(12)
+    expires = int(time.time()) + KNOWN_CLIENT_TTL_SECONDS
+    return f"{client_id}.{expires}.{_known_client_mac(scope, identity_key, client_id, expires)}"
+
+
+def known_client_id(scope: str, identity_key: str, proof: object) -> str | None:
+    """The client id a valid, unexpired proof for this identity names, else
+    ``None``. Never raises: whatever a request sends, a bad proof only means
+    the shared budget."""
+    if not isinstance(proof, str) or not proof or len(proof) > _KNOWN_CLIENT_MAX_LEN:
+        return None
+    parts = proof.split(".")
+    if len(parts) != 3:
+        return None
+    client_id, expires_s, mac = parts
+    try:
+        expires = int(expires_s)
+    except ValueError:
+        return None
+    if not client_id or expires < time.time():
+        return None
+    expected = _known_client_mac(scope, identity_key, client_id, expires)
+    if not hmac.compare_digest(expected, mac):
+        return None
+    return client_id
+
+
+def login_failure_bucket(scope: str, identity_key: str, proof: object) -> tuple[str, str]:
+    """``(scope, identity key)`` of the budget a password attempt spends.
+
+    The shared budget of the submitted identity, unless the request carries a
+    valid known-client proof for it: then a budget of that client's own, under
+    ``<scope>_client``. Decided before the account lookup, like the shared one,
+    and the same for an address with no account (a proof exists only for an
+    identity whose password was proven), so it is no existence oracle."""
+    client_id = known_client_id(scope, identity_key, proof)
+    if client_id is None:
+        return scope, identity_key
+    return f"{scope}_client", auth_identity_key(identity_key, client_id)
 
 
 def _auth_failure_key(scope: str, identity_key: str) -> str:

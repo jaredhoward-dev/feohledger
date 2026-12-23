@@ -3,6 +3,7 @@ import { api, ApiError, setToken, clearToken, hasToken } from '#lib/api.ts';
 import { sessionRejection } from '#lib/api/sessionRejection.ts';
 import { employeeAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
 import { rememberNextForSso } from '#lib/utils/postLoginRedirect.ts';
+import { knownClientFor, rememberKnownClient } from '#lib/utils/knownClient.ts';
 import { ACCEPTED_LEGAL_VERSIONS } from '#lib/legal/acceptance.ts';
 import { performAuthentication, performRegistration } from '#lib/webauthn.ts';
 import type { OrgCapability } from '#lib/nav.ts';
@@ -195,6 +196,8 @@ interface TokenResponse {
 	access_token: string;
 	token_type: string;
 	must_change_password?: boolean;
+	/** The known-client proof (decisions §892); kept by `utils/knownClient`. */
+	known_client?: string | null;
 }
 
 export interface MFAChallenge {
@@ -202,6 +205,7 @@ export interface MFAChallenge {
 	mfa_challenge_token: string;
 	methods: string[]; // "totp" | "passkey" | "email"
 	must_enroll: boolean;
+	known_client?: string | null;
 }
 
 type LoginResult =
@@ -238,7 +242,11 @@ function createAuthStore() {
 		const res = await api.post<TokenResponse | MFAChallenge>('/api/auth/login', {
 			email,
 			password,
+			// Someone else's wrong passwords for this address do not refuse a
+			// client that has signed in with it before (decisions §892).
+			known_client: await knownClientFor('employee', email),
 		});
+		await rememberKnownClient('employee', email, res.known_client);
 		// MFA challenge — caller routes to the verify page
 		if ('mfa_required' in res && res.mfa_required) {
 			return { kind: 'mfa', challenge: res };

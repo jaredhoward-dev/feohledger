@@ -112,6 +112,8 @@ from app.services.rate_limit import (
     check_auth_failures,
     check_rate_limit,
     clear_auth_failures,
+    login_failure_bucket,
+    mint_known_client,
     record_auth_failure,
     resolve_client_ip,
 )
@@ -566,7 +568,7 @@ def _user_agent(request: Request | None) -> str | None:
 
 
 async def _reject_login(
-    identity: str,
+    budget: tuple[str, str],
     user: User | None,
     *,
     email: str,
@@ -595,7 +597,9 @@ async def _reject_login(
     Returns the exception for the caller to `raise`, so the control flow stays
     visible at the branch.
     """
-    await record_auth_failure("auth_login", identity, window_seconds=LOGIN_FAILURE_WINDOW_SECONDS)
+    # `budget` is `login_failure_bucket`'s answer: the address's shared budget,
+    # or the presenting known client's own (decisions §892).
+    await record_auth_failure(*budget, window_seconds=LOGIN_FAILURE_WINDOW_SECONDS)
     queue_auth_audit(
         # `None` for an address with no account: there is no tenant DB to
         # route the row to. Passed rather than branched on, so this call site
@@ -933,10 +937,15 @@ async def login(
     # each well under 10/min. This budget is keyed on the SUBMITTED address and
     # checked BEFORE the lookup, so an address with no account throttles
     # identically and the 429 can't be used to enumerate accounts.
+    #
+    # A client that has proven this address's password before presents a
+    # known-client proof and spends a budget of its own instead, so wrong
+    # passwords typed elsewhere cannot refuse the owner's own browser on any of
+    # the account's workspaces (decisions §892).
     identity = auth_identity_key(body.email)
+    budget = login_failure_bucket("auth_login", identity, body.known_client)
     await check_auth_failures(
-        "auth_login",
-        identity,
+        *budget,
         limit=LOGIN_FAILURE_LIMIT,
         window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
     )
@@ -968,7 +977,7 @@ async def login(
         # time doesn't reveal whether the email has an account (enumeration).
         await dummy_verify()
         raise await _reject_login(
-            identity,
+            budget,
             user,
             email=normalize_email(body.email),
             ip=ip,
@@ -984,7 +993,7 @@ async def login(
         )
     if not await verify_password(body.password, user.hashed_password):
         raise await _reject_login(
-            identity,
+            budget,
             user,
             email=normalize_email(body.email),
             ip=ip,
@@ -997,6 +1006,11 @@ async def login(
     # SSO-only refusal below is a policy rejection, not a credential one, so it
     # deliberately lands after this.
     await clear_auth_failures("auth_login", identity)
+    if budget[0] != "auth_login":
+        await clear_auth_failures(*budget)
+    # This client has now proven the password: it may skip the shared budget
+    # next time (decisions §892). Returned on both answers below.
+    known_client = mint_known_client("auth_login", identity)
 
     membership, org = await _sign_in_membership(
         db,
@@ -1115,6 +1129,7 @@ async def login(
             methods=methods,
             # Told to the caller, who has just proved the password.
             must_enroll=factor_required and not user.mfa_enabled,
+            known_client=known_client,
         )
 
     token, issued_device_token = await _start_session(
@@ -1136,6 +1151,7 @@ async def login(
         access_token=token,
         must_change_password=user.must_change_password,
         device_token=issued_device_token,
+        known_client=known_client,
     )
 
 

@@ -1,0 +1,75 @@
+/**
+ * The known-client proof a password sign-in returns (decisions §892).
+ *
+ * The server counts failed passwords against the submitted address, so anyone
+ * typing it can spend that budget. A client that has proven the password
+ * before sends the proof it was given back, and its attempts are counted
+ * against a budget of its own instead: someone else's wrong guesses no longer
+ * refuse this browser. The proof is bound to the address it was minted for,
+ * so it is kept per address, under a SHA-256 digest of the normalised address
+ * so the stored map does not list who has signed in here.
+ *
+ * Losing it costs nothing but that relief: a missing or stale proof just
+ * means the shared budget, so every storage failure is swallowed.
+ */
+
+export type KnownClientScope = 'employee' | 'portal';
+
+const STORAGE_PREFIX = 'feoh.knownClient.';
+/** Addresses remembered per scope; the oldest is dropped past this. */
+export const KNOWN_CLIENT_MAX_ADDRESSES = 5;
+
+async function addressKey(email: string): Promise<string | null> {
+	const subtle = globalThis.crypto?.subtle;
+	if (!subtle) return null;
+	const bytes = new TextEncoder().encode(email.trim().toLowerCase());
+	const digest = await subtle.digest('SHA-256', bytes);
+	return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function readMap(scope: KnownClientScope): [string, string][] {
+	try {
+		const raw = localStorage.getItem(STORAGE_PREFIX + scope);
+		const parsed: unknown = raw ? JSON.parse(raw) : [];
+		return Array.isArray(parsed)
+			? parsed.filter(
+					(e): e is [string, string] =>
+						Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'string'
+				)
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+/** The proof stored for this address, or `undefined`. */
+export async function knownClientFor(
+	scope: KnownClientScope,
+	email: string
+): Promise<string | undefined> {
+	try {
+		const key = await addressKey(email);
+		if (!key) return undefined;
+		return readMap(scope).find(([k]) => k === key)?.[1];
+	} catch {
+		return undefined;
+	}
+}
+
+/** Keep the proof a sign-in returned for this address (newest first). */
+export async function rememberKnownClient(
+	scope: KnownClientScope,
+	email: string,
+	proof: string | null | undefined
+): Promise<void> {
+	if (!proof) return;
+	try {
+		const key = await addressKey(email);
+		if (!key) return;
+		const rest = readMap(scope).filter(([k]) => k !== key);
+		const next = [[key, proof], ...rest].slice(0, KNOWN_CLIENT_MAX_ADDRESSES);
+		localStorage.setItem(STORAGE_PREFIX + scope, JSON.stringify(next));
+	} catch {
+		// Private mode or a full quota: the shared budget still applies.
+	}
+}
