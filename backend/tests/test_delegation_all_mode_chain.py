@@ -317,7 +317,12 @@ async def test_a_delegator_who_signed_another_level_has_no_seat_to_fill(realdb, 
     x = await people["make"]("xavier", **_away(d))
     y = await people["make"]("yara")
     invoice_id = await _invoice_with_all_level(
-        realdb, [x["user_id"], y["user_id"]], uploaded_by=uuid.uuid4(), first_level=[x["user_id"]]
+        realdb,
+        [x["user_id"], y["user_id"]],
+        uploaded_by=uuid.uuid4(),
+        first_level=[x["user_id"]],
+        # `any`: Y can clear it alone, so X may sign the first level (§885).
+        parallel_mode="any",
     )
     # X, though away, signs the first level personally.
     assert (await _approve(realdb, x["token"], invoice_id)).status_code == 200

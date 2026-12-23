@@ -13,6 +13,7 @@ This module is the cross product, over real HTTP and a real database:
 
     doors  = single approve · bulk approve · email link
     kinds  = uploader · segregation_actor_ids · goods receiver · quality inspector
+             · a chain's later level needs the approver (decisions §885)
 
 A Slack button or Teams card is no approval door at all (decisions §668): a
 chat click acts only for the person who clicked and cannot be tied to a
@@ -43,11 +44,13 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.models.entity import Entity
 from app.models.invoice import Invoice, InvoiceStatus
-from app.models.workflow import AuditLog
+from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance
 from app.services.approval_chain import (
+    APPROVAL_SEAT_NEEDED_LATER,
     APPROVAL_SEGREGATION,
     APPROVAL_SEGREGATION_INSPECTOR,
     APPROVAL_SEGREGATION_RECEIVER,
+    chain_state_of,
 )
 from app.services.email_action_token import (
     ACTION_APPROVE,
@@ -76,6 +79,7 @@ KINDS = {
     "segregation_actor_ids": APPROVAL_SEGREGATION,
     "receiver": APPROVAL_SEGREGATION_RECEIVER,
     "inspector": APPROVAL_SEGREGATION_INSPECTOR,
+    "seat_needed_later": APPROVAL_SEAT_NEEDED_LATER,
 }
 
 
@@ -122,6 +126,26 @@ async def _arrange(realdb, kind: str) -> uuid.UUID:
             entity_id=entity_id,
         )
         s.add(inv)
+        if kind == "seat_needed_later":
+            # The first level names nobody; the second, only the approver.
+            chain = [{"approver_ids": []}, {"name": "Second", "approver_ids": [str(approver)]}]
+            config = {"approver_strategy": "chain", "approval_chain": chain}
+            snapshot = {"steps": [{"type": "approval", "enabled": True, "config": config}]}
+            definition = WorkflowDefinition(
+                name=f"matrix-{uuid.uuid4().hex[:6]}",
+                steps_config=snapshot,
+                is_active=False,
+                organization_id=realdb.info(TENANT).org_id,
+            )
+            s.add(definition)
+            await s.flush()
+            s.add(
+                WorkflowInstance(
+                    definition_id=definition.id,
+                    invoice_id=inv.id,
+                    steps_config_snapshot=snapshot,
+                )
+            )
         await s.commit()
         return inv.id
 
@@ -216,6 +240,16 @@ async def _approve_via(realdb, door: str, invoice_id: uuid.UUID):
     raise AssertionError(door)
 
 
+async def _chain_signatures(realdb, invoice_id) -> int:
+    async with realdb.sessionmaker(TENANT)() as s:
+        state = (
+            await s.execute(
+                select(WorkflowInstance.state_data).where(WorkflowInstance.invoice_id == invoice_id)
+            )
+        ).scalar_one_or_none()
+    return sum(len(lvl["approvals"]) for lvl in chain_state_of(state).get("levels") or [])
+
+
 async def _outcome(realdb, invoice_id):
     async with realdb.sessionmaker(TENANT)() as s:
         status, stamped = (
@@ -251,6 +285,7 @@ async def test_an_implicated_approver_is_refused_at_every_door(realdb, door_keys
     assert status == InvoiceStatus.ready_for_review, (door, kind)
     assert stamped is None, (door, kind)
     assert audits == 0, (door, kind)
+    assert await _chain_signatures(realdb, inv_id) == 0, (door, kind)
 
 
 @pytest.mark.parametrize("door", DOORS)

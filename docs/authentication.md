@@ -2676,7 +2676,9 @@ the ones that tripped. See [decisions.md](decisions.md) §169 and §420.
 `approval_segregation_receiver` (receiving ≠ approving, below),
 `approval_segregation_inspector` (inspecting ≠ approving, below),
 `approval_not_named_approver` (`check_level_approver`), `approval_level_reuse`
-(one approver on two chain levels), and the money gates in
+(one approver on two chain levels), `approval_seat_needed_later` (a later chain
+level, `params.level`, could not clear without this approver, who may sign only
+one; decisions §885), and the money gates in
 `services/review._enforce_approval_thresholds` — `approval_cfo_required`,
 `approval_max_amount_exceeded` and `approval_max_amount_misconfigured`, whose
 params carry every figure the sentence names as an exact string beside its
