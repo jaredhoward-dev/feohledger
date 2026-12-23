@@ -1615,7 +1615,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get mfaEnforcedNotice =>
-      'Sua organização exige autenticação de dois fatores. Verifique agora com um código por e-mail e depois conclua a configuração de um aplicativo autenticador no aplicativo web.';
+      'Um espaço de trabalho do qual você faz parte exige autenticação de dois fatores. Verifique agora com um código por e-mail e depois conclua a configuração de um aplicativo autenticador no aplicativo web.';
 
   @override
   String get mfaCode => 'Código';
@@ -7614,7 +7614,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get mfaEnforcedNotice =>
-      'Sua organização exige autenticação de dois fatores. Verifique agora com um código por e-mail e depois conclua a configuração de um aplicativo autenticador no aplicativo web.';
+      'Um espaço de trabalho do qual você faz parte exige autenticação de dois fatores. Verifique agora com um código por e-mail e depois conclua a configuração de um aplicativo autenticador no aplicativo web.';
 
   @override
   String get mfaCode => 'Código';

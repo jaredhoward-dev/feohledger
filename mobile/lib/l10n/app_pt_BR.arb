@@ -398,7 +398,7 @@
   "mfaHeading": "Verifique sua identidade",
   "mfaPromptEmail": "Digite o código de 6 dígitos que enviamos por e-mail.",
   "mfaPromptTotp": "Digite o código de 6 dígitos do seu aplicativo autenticador.",
-  "mfaEnforcedNotice": "Sua organização exige autenticação de dois fatores. Verifique agora com um código por e-mail e depois conclua a configuração de um aplicativo autenticador no aplicativo web.",
+  "mfaEnforcedNotice": "Um espaço de trabalho do qual você faz parte exige autenticação de dois fatores. Verifique agora com um código por e-mail e depois conclua a configuração de um aplicativo autenticador no aplicativo web.",
   "mfaCode": "Código",
   "mfaCodeRequired": "Obrigatório",
   "mfaCodeTooShort": "Digite ao menos 6 dígitos",

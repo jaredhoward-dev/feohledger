@@ -3517,7 +3517,7 @@ export const messages = {
 	'auth.mfa.subtitle.totp': 'Introduce el código de 6 dígitos de tu app de autenticación.',
 	'auth.mfa.subtitle.email': 'Enviaremos un código de un solo uso a la dirección de correo de tu cuenta.',
 	'auth.mfa.enrollNotice':
-		'Tu organización requiere MFA. Tras verificar por correo, se te pedirá configurar una app de autenticación.',
+		'Un espacio de trabajo al que perteneces requiere MFA. Tras verificar por correo, se te pedirá configurar una app de autenticación.',
 	'auth.mfa.verifyWithPasskey': 'Verificar con clave de acceso',
 	'auth.mfa.waitingForPasskey': 'Esperando la clave de acceso…',
 	'auth.mfa.emailMeCode': 'Enviarme un código por correo',

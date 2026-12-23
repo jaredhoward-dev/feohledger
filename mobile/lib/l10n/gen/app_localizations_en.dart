@@ -1606,7 +1606,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mfaEnforcedNotice =>
-      'Your organization requires two-factor authentication. Verify with an email code now, then finish setting up an authenticator app in the web app.';
+      'A workspace you belong to requires two-factor authentication. Verify with an email code now, then finish setting up an authenticator app in the web app.';
 
   @override
   String get mfaCode => 'Code';

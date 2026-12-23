@@ -1490,7 +1490,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get mfaEnforcedNotice =>
-      '組織で二要素認証が必須となっています。今はメールコードで認証し、後でWebアプリで認証アプリの設定を完了してください。';
+      '所属するワークスペースのいずれかで二要素認証が必須となっています。今はメールコードで認証し、後でWebアプリで認証アプリの設定を完了してください。';
 
   @override
   String get mfaCode => 'コード';

@@ -3467,7 +3467,7 @@ export const messages = {
 	'auth.mfa.subtitle.totp': '認証アプリの6桁のコードを入力してください。',
 	'auth.mfa.subtitle.email': 'アカウントのメールアドレスにワンタイムコードを送信します。',
 	'auth.mfa.enrollNotice':
-		'ご利用の組織はMFAを必須としています。メールで認証した後、認証アプリの設定を求められます。',
+		'所属するワークスペースのいずれかがMFAを必須としています。メールで認証した後、認証アプリの設定を求められます。',
 	'auth.mfa.verifyWithPasskey': 'パスキーで認証',
 	'auth.mfa.waitingForPasskey': 'パスキーを待っています…',
 	'auth.mfa.emailMeCode': 'コードをメールで送信',

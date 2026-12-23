@@ -3520,7 +3520,7 @@ export const messages = {
 	'auth.mfa.subtitle.totp': 'Geben Sie den 6-stelligen Code aus Ihrer Authenticator-App ein.',
 	'auth.mfa.subtitle.email': 'Wir senden einen Einmalcode an Ihre Konto-E-Mail-Adresse.',
 	'auth.mfa.enrollNotice':
-		'Ihre Organisation verlangt MFA. Nach der Verifizierung per E-Mail werden Sie aufgefordert, eine Authenticator-App einzurichten.',
+		'Ein Arbeitsbereich, dem Sie angehören, verlangt MFA. Nach der Verifizierung per E-Mail werden Sie aufgefordert, eine Authenticator-App einzurichten.',
 	'auth.mfa.verifyWithPasskey': 'Mit Passkey verifizieren',
 	'auth.mfa.waitingForPasskey': 'Warte auf Passkey…',
 	'auth.mfa.emailMeCode': 'Code per E-Mail senden',

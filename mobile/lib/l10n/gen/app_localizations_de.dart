@@ -1609,7 +1609,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get mfaEnforcedNotice =>
-      'Ihre Organisation erfordert eine Zwei-Faktor-Authentifizierung. Bestätigen Sie jetzt mit einem E-Mail-Code und richten Sie anschließend in der Web-App eine Authenticator-App ein.';
+      'Ein Arbeitsbereich, dem Sie angehören, erfordert eine Zwei-Faktor-Authentifizierung. Bestätigen Sie jetzt mit einem E-Mail-Code und richten Sie anschließend in der Web-App eine Authenticator-App ein.';
 
   @override
   String get mfaCode => 'Code';
