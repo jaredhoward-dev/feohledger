@@ -1381,6 +1381,7 @@ export const en = {
 	'payments.usdFigure.submit': "Record figure",
 	'payments.usdFigure.correct': "Save correction",
 	'payments.usdFigure.confirm': "Save {amount} anyway",
+	'payments.usdFigure.changedMeanwhile': "Not saved: you changed the figure while it was being checked. Save it again.",
 	'payments.usdFigure.failed': "Could not record the US-dollar figure",
 	'payments.usdFigure.loadFailed': "The form could not be loaded. Check your connection and try again.",
 	'payments.usdFigure.done': "US-dollar figure recorded",

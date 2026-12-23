@@ -72,14 +72,8 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
  * reader's calendar day (`localToday()`): the server refuses a rate dated
  * after tomorrow (UTC), which a local "today or earlier" always satisfies.
  * The rate date's window around the payment is the server's to state.
- * `confirmed` adds the acknowledgement of a `payment_usd_figure_implausible`
- * refusal; it is absent otherwise, so a figure is always checked first.
  */
-export function usdFigureBody(
-	input: UsdFigureInput,
-	today: string,
-	confirmed = false
-): UsdFigureResult {
+export function usdFigureBody(input: UsdFigureInput, today: string): UsdFigureResult {
 	const errors: Partial<Record<UsdFigureField, MessageKey>> = {};
 	const amount = input.amount.trim();
 	if (!AMOUNT.test(amount) || /^[0.]+$/.test(amount)) {
@@ -93,13 +87,26 @@ export function usdFigureBody(
 		errors.asOf = 'payments.usdFigure.dateInvalid';
 	}
 	if (Object.keys(errors).length > 0) return { ok: false, errors };
-	return {
-		ok: true,
-		body: {
-			usd_amount: amount,
-			rate_source: source,
-			rate_as_of: input.asOf,
-			...(confirmed ? { acknowledge_implausible: true } : {})
-		}
-	};
+	return { ok: true, body: { usd_amount: amount, rate_source: source, rate_as_of: input.asOf } };
+}
+
+/**
+ * The body that confirms a figure refused as `payment_usd_figure_implausible`,
+ * or `null` when there is nothing to confirm. `refused` is the exact body the
+ * server judged: the confirm stands only while the form still states it, so a
+ * figure edited since (even while the call was running) is never acknowledged.
+ */
+export function usdFigureConfirmBody(
+	input: UsdFigureInput,
+	today: string,
+	refused: PaymentUsdFigureBody | null
+): PaymentUsdFigureBody | null {
+	if (!refused) return null;
+	const now = usdFigureBody(input, today);
+	const same =
+		now.ok &&
+		now.body.usd_amount === refused.usd_amount &&
+		now.body.rate_source === refused.rate_source &&
+		now.body.rate_as_of === refused.rate_as_of;
+	return same ? { ...refused, acknowledge_implausible: true } : null;
 }

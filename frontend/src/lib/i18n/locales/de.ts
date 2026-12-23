@@ -1293,6 +1293,7 @@ export const messages = {
 	'payments.usdFigure.submit': "Betrag erfassen",
 	'payments.usdFigure.correct': "Korrektur speichern",
 	'payments.usdFigure.confirm': "{amount} trotzdem speichern",
+	'payments.usdFigure.changedMeanwhile': "Nicht gespeichert: Sie haben den Betrag während der Prüfung geändert. Speichern Sie ihn erneut.",
 	'payments.usdFigure.failed': "Der US-Dollar-Betrag konnte nicht erfasst werden",
 	'payments.usdFigure.loadFailed': "Das Formular konnte nicht geladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
 	'payments.usdFigure.done': "US-Dollar-Betrag erfasst",

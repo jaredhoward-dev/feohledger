@@ -1295,6 +1295,7 @@ export const messages = {
 	'payments.usdFigure.submit': "Registrar valor",
 	'payments.usdFigure.correct': "Salvar correção",
 	'payments.usdFigure.confirm': "Salvar {amount} mesmo assim",
+	'payments.usdFigure.changedMeanwhile': "Não foi salvo: você alterou o valor durante a verificação. Salve novamente.",
 	'payments.usdFigure.failed': "Não foi possível registrar o valor em dólares",
 	'payments.usdFigure.loadFailed': "Não foi possível carregar o formulário. Verifique sua conexão e tente novamente.",
 	'payments.usdFigure.done': "Valor em dólares registrado",

@@ -20,15 +20,16 @@
 	 *
 	 * `payment_usd_figure_implausible` (decisions §908) is a question, not a
 	 * wall: the sentence is shown, the button becomes "Save $X anyway" and
-	 * re-sends the same figure acknowledged. Any edit withdraws the question, so
-	 * a changed figure is checked again.
+	 * re-sends the refused figure acknowledged. The question stands only while
+	 * the fields still state the figure the server judged (`refused`): one
+	 * edited since, even while the call ran, is checked like any other.
 	 */
 	import { tick, untrack } from 'svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Money from '#lib/components/ui/Money.svelte';
 	import MoneyInput from '#lib/components/ui/MoneyInput.svelte';
 	import { ApiError } from '#lib/api.ts';
-	import { recordPaymentUsdFigure } from '#lib/api/payments.ts';
+	import { recordPaymentUsdFigure, type PaymentUsdFigureBody } from '#lib/api/payments.ts';
 	import { USD_FIGURE_IMPLAUSIBLE } from '#lib/api/refusalCodes.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
@@ -39,6 +40,7 @@
 		USD_FIGURE_SOURCE_MAX,
 		hasRecordedUsdFigure,
 		usdFigureBody,
+		usdFigureConfirmBody,
 		type UsdFigureField,
 		type UsdFigurePayment
 	} from '#lib/utils/paymentUsdFigure.ts';
@@ -67,8 +69,12 @@
 	let errors = $state<Partial<Record<UsdFigureField, MessageKey>>>({});
 	let saving = $state(false);
 	let error = $state('');
-	/** The server asked whether this exact figure is right. */
-	let implausible = $state(false);
+	/** The figure the server asked about, as sent, and its sentence. */
+	let refused = $state.raw<{ body: PaymentUsdFigureBody; message: string } | null>(null);
+	const confirmBody = $derived(
+		usdFigureConfirmBody({ amount, source, asOf }, maxDate, refused?.body ?? null)
+	);
+	const shownError = $derived(confirmBody && refused ? refused.message : error);
 	let form = $state<HTMLFormElement | null>(null);
 	let submitButton = $state<HTMLButtonElement | null>(null);
 	// The server's two refusals of the rate date (`services/payment_usd_figure`).
@@ -83,13 +89,6 @@
 		if (!saving) onclose();
 	}
 
-	// Runs for every field: `input` bubbles to the form.
-	function withdrawConfirm() {
-		if (!implausible) return;
-		implausible = false;
-		error = '';
-	}
-
 	/** The button is disabled while saving, which drops its focus; a refusal
 	 *  gives it back. Focus in a field was never lost and is left there. */
 	async function restoreFocus() {
@@ -100,7 +99,7 @@
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		if (saving) return;
-		const result = usdFigureBody({ amount, source, asOf }, maxDate, implausible);
+		const result = usdFigureBody({ amount, source, asOf }, maxDate);
 		if (!result.ok) {
 			errors = result.errors;
 			// Field errors sit beside their inputs; focus lands on the first.
@@ -108,14 +107,15 @@
 			form?.querySelector<HTMLInputElement>(`[data-field="${first}"]`)?.focus();
 			return;
 		}
+		const body = confirmBody ?? result.body;
 		errors = {};
 		error = '';
 		asOfRefusal = '';
-		implausible = false;
+		refused = null;
 		saving = true;
 		let saved: Payment;
 		try {
-			saved = await recordPaymentUsdFigure(payment.id, result.body);
+			saved = await recordPaymentUsdFigure(payment.id, body);
 		} catch (err) {
 			// A refusal about the rate date goes beside that field, already in
 			// the reader's language; every other one is about the payment.
@@ -123,8 +123,15 @@
 				asOfRefusal = err.message;
 				form?.querySelector<HTMLInputElement>('[data-field="asOf"]')?.focus();
 			} else {
-				implausible = err instanceof ApiError && err.code === USD_FIGURE_IMPLAUSIBLE;
-				error = errorMessage(err, m('payments.usdFigure.failed'));
+				const message = errorMessage(err, m('payments.usdFigure.failed'));
+				if (err instanceof ApiError && err.code === USD_FIGURE_IMPLAUSIBLE) {
+					refused = { body, message };
+					// Edited while it was being checked: the answer is about a
+					// figure no longer here, so say only that nothing was saved.
+					if (!confirmBody) error = m('payments.usdFigure.changedMeanwhile');
+				} else {
+					error = message;
+				}
 				void restoreFocus();
 			}
 			return;
@@ -164,7 +171,7 @@
 			</div>
 		{/if}
 	</dl>
-	<form bind:this={form} onsubmit={submit} oninput={withdrawConfirm} novalidate>
+	<form bind:this={form} onsubmit={submit} oninput={() => (error = '')} novalidate>
 		<label>
 			<span>{m('payments.usdFigure.amount')}</span>
 			<MoneyInput
@@ -221,15 +228,15 @@
 				{errors.asOf ? m(errors.asOf) : asOfRefusal}
 			</p>
 		{/if}
-		{#if error}
+		{#if shownError}
 			<p
 				class="uf-error"
-				class:uf-ask={implausible}
+				class:uf-ask={!!confirmBody}
 				role="alert"
 				id="{uid}-error"
 				data-testid="usd-figure-error"
 			>
-				{error}
+				{shownError}
 			</p>
 		{/if}
 		<div class="modal-footer">
@@ -242,13 +249,13 @@
 				class="btn-primary"
 				data-testid="usd-figure-submit"
 				disabled={saving}
-				aria-describedby={implausible ? `${uid}-error` : undefined}
+				aria-describedby={confirmBody ? `${uid}-error` : undefined}
 			>
 				{saving
 					? m('payments.recordOutside.submitting')
-					: implausible
+					: confirmBody
 						? m('payments.usdFigure.confirm', {
-								amount: formatMoney(amount, { currency: 'USD' })
+								amount: formatMoney(confirmBody.usd_amount, { currency: 'USD' })
 							})
 						: correcting
 							? m('payments.usdFigure.correct')

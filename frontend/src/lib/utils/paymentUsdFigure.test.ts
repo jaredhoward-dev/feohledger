@@ -4,7 +4,8 @@ import {
 	USD_FIGURE_SOURCE_MAX,
 	canRecordUsdFigure,
 	hasRecordedUsdFigure,
-	usdFigureBody
+	usdFigureBody,
+	usdFigureConfirmBody
 } from './paymentUsdFigure';
 
 describe('canRecordUsdFigure', () => {
@@ -93,13 +94,20 @@ describe('usdFigureBody', () => {
 		expect(usdFigureBody({ ...good, asOf: today }, today).ok).toBe(true);
 	});
 
-	it('acknowledges an implausible figure only when it was confirmed', () => {
+	it('confirms only the exact figure the server judged', () => {
 		const asked = usdFigureBody(good, today);
-		expect(asked.ok && 'acknowledge_implausible' in asked.body).toBe(false);
-		const confirmed = usdFigureBody(good, today, true);
-		expect(confirmed.ok && confirmed.body.acknowledge_implausible).toBe(true);
-		// A confirm never excuses a field the server cannot take.
-		expect(usdFigureBody({ ...good, amount: '' }, today, true).ok).toBe(false);
+		if (!asked.ok) throw new Error('the figure should be sendable');
+		expect(asked.body).not.toHaveProperty('acknowledge_implausible');
+		expect(usdFigureConfirmBody(good, today, null)).toBeNull();
+		expect(usdFigureConfirmBody(good, today, asked.body)).toEqual({
+			...asked.body,
+			acknowledge_implausible: true
+		});
+		// Any field edited since, the call still running or not, withdraws it.
+		for (const edit of [{ amount: '1.00' }, { source: 'Another bank' }, { asOf: '2026-01-02' }]) {
+			expect(usdFigureConfirmBody({ ...good, ...edit }, today, asked.body)).toBeNull();
+		}
+		expect(usdFigureConfirmBody({ ...good, amount: '' }, today, asked.body)).toBeNull();
 	});
 
 	it('names every field that is wrong at once', () => {
