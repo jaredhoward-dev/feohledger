@@ -4254,6 +4254,11 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return 'Die Sanktionsprüfung hat von $provider keine verwertbare Antwort erhalten';
+  }
+
+  @override
   String exceptionDescriptionComplianceUnrecognisedResult(
     String provider,
     String result,

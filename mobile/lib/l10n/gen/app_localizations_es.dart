@@ -4260,6 +4260,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return 'La verificación de sanciones no recibió una respuesta utilizable de $provider';
+  }
+
+  @override
   String exceptionDescriptionComplianceUnrecognisedResult(
     String provider,
     String result,

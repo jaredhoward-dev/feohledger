@@ -17,6 +17,7 @@ import hmac
 import json
 import uuid
 from decimal import Decimal
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import func, select
@@ -1255,6 +1256,15 @@ async def test_a_refused_cart_is_stated_on_the_session(realdb, code, body_for):
     assert str(row.entity_id) == sid
     # Our own code and provider name: nothing from the supplier's payload.
     assert row.details == {"provider": "mock", "reason": code}
+
+
+async def test_a_refusal_that_cannot_be_recorded_still_answers_204(realdb):
+    slug, cookie, sid = await _start_pending(realdb)
+    body = _cart_envelope(buyer_cookie=cookie, items=[_line(currency="USDX")])
+    with patch("app.api.catalogs.dispatch_audit", AsyncMock(side_effect=RuntimeError("down"))):
+        resp = await _post_cart(realdb, slug, cookie, body)
+    assert (resp.status_code, resp.content) == (204, b"")
+    assert (await _read_session(realdb, sid))["status"] == "pending"
 
 
 async def test_the_latest_refusal_is_stated_and_an_accepted_cart_clears_it(realdb):

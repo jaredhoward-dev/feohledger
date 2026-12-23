@@ -348,12 +348,30 @@ async def check_payment_compliance(
     bo_blob = vendor.beneficial_owner_data or {}
     beneficial_owners = bo_blob.get("owners") if isinstance(bo_blob, dict) else None
 
-    screening = await adapter.screen_vendor(
-        vendor_name=vendor.name,
-        vendor_country=(vendor.bank_details or {}).get("country") if vendor.bank_details else None,
-        vendor_tax_id=vendor.tax_id,
-        beneficial_owners=beneficial_owners,
-    )
+    try:
+        screening = await adapter.screen_vendor(
+            vendor_name=vendor.name,
+            vendor_country=(
+                (vendor.bank_details or {}).get("country") if vendor.bank_details else None
+            ),
+            vendor_tax_id=vendor.tax_id,
+            beneficial_owners=beneficial_owners,
+        )
+    except Exception as exc:  # noqa: BLE001 — no answer is never an allow, and never a 500
+        # An outage, a refused key, or a reply the adapter cannot read. The same
+        # `hold` as the two other ways of getting no verdict (the unknown
+        # provider above, the unrecognised result below): raised instead, it
+        # failed the payment as `unexpected_error`, which no retry picks up, and
+        # stopped a card batch half-way. The type only: a provider's error text
+        # can carry the vendor's details.
+        logger.warning(
+            "[compliance] vendor=%s screening via %s failed: %s",
+            vendor.id,
+            adapter.provider_name,
+            exc.__class__.__name__,
+        )
+        failed = exception_finding("compliance_screening_failed", provider=adapter.provider_name)
+        return ComplianceDecision(verdict="hold", reasons=[failed["message"]], findings=[failed])
 
     # Only a `match` / `review_required` answer can be covered by an
     # adjudicated false positive (decisions §477). `result` is provider data

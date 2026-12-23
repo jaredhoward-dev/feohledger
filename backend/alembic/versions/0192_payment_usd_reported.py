@@ -44,7 +44,9 @@ CONSTRAINT = "ck_payments_usd_reported_complete"
 CHECK = (
     "(usd_reported_amount IS NULL AND usd_reported_rate_source IS NULL "
     "AND usd_reported_as_of IS NULL AND usd_reported_at IS NULL) "
-    "OR (usd_reported_amount > 0 AND usd_reported_rate_source IS NOT NULL "
+    # `IS NOT NULL` first: `NULL > 0` would make the CHECK NULL, which passes.
+    "OR (usd_reported_amount IS NOT NULL AND usd_reported_amount > 0 "
+    "AND usd_reported_rate_source IS NOT NULL "
     "AND usd_reported_as_of IS NOT NULL AND usd_reported_at IS NOT NULL)"
 )
 COLUMNS = (

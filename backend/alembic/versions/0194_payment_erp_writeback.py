@@ -17,7 +17,7 @@ Nothing is backfilled: no stored fact says an old payment reached the ERP, and
 NULL reads as unknown.
 
 Revision ID: 0194_payment_erp_writeback
-Revises: 0192_payment_usd_reported
+Revises: 0193_payment_usd_reported_by
 Create Date: 2026-12-23
 
 TENANT DB ONLY: gated on ``payments`` existing, so a no-op on the control
@@ -32,7 +32,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0194_payment_erp_writeback"
-down_revision = "0192_payment_usd_reported"
+down_revision = "0193_payment_usd_reported_by"
 branch_labels = None
 depends_on = None
 

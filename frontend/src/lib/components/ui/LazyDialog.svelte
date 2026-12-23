@@ -71,7 +71,7 @@
 {:catch}
 	<Modal ariaLabel={title} {title} width="sm" {onclose}>
 		<LoadError
-			message={m('shell.accountLoad.errorBody')}
+			message={m('common.partLoadFailed')}
 			onretry={retry}
 			testId="lazy-dialog-error"
 		/>

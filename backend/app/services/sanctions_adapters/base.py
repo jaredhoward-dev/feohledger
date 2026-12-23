@@ -60,8 +60,8 @@ class UnrecognisedScreeningResponse(RuntimeError):
 
     Raised instead of reading "no hits found" out of a reply that never said
     so. It travels like any other provider failure: no `clear` is recorded and
-    no payment goes out. The message names the missing field only, never a
-    value from the reply (invariant #7).
+    the payment gate holds (`compliance_screening_failed`). The message names
+    the missing field only, never a value from the reply (invariant #7).
     """
 
 

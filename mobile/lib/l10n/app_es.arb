@@ -967,6 +967,7 @@
   "exceptionDescriptionComplianceProviderUnavailable": "No se pudo ejecutar la verificación de sanciones: no hay adaptador para el proveedor configurado «{provider}»",
   "exceptionDescriptionComplianceReviewRequired": "La verificación del proveedor mediante {provider} requiere revisión ({matchedList})",
   "exceptionDescriptionComplianceReviewRequiredUnlisted": "La verificación del proveedor mediante {provider} requiere revisión (consulte el registro de verificación)",
+  "exceptionDescriptionComplianceScreeningFailed": "La verificación de sanciones no recibió una respuesta utilizable de {provider}",
   "exceptionDescriptionComplianceUnrecognisedResult": "La verificación del proveedor mediante {provider} devolvió un resultado no reconocido «{result}»; se trata como pendiente de revisión",
   "exceptionDescriptionComplianceAdverseMedia": "La verificación del proveedor mediante {provider} encontró noticias adversas; se requiere revisión de cuentas por pagar",
   "exceptionDescriptionComplianceAdverseMediaUnnamedProvider": "La verificación del proveedor encontró noticias adversas; se requiere revisión de cuentas por pagar",

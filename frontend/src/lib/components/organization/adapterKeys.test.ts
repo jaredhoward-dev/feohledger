@@ -104,6 +104,15 @@ describe('the panel covers the backend registry', () => {
 });
 
 describe('adapterKeyState', () => {
+	it('reads the server’s live default when settings name no provider', () => {
+		const defaults = { peppol: 'as4_gateway' };
+		expect(adapterKeyState(block('peppol'), {}, defaults).kind).toBe('offered');
+		expect(adapterKeyState(block('peppol'), {}).kind).toBe('none');
+		// A workspace that chose `mock` stays off it.
+		const mock = { peppol: { provider: 'mock' } };
+		expect(adapterKeyState(block('peppol'), mock, defaults).kind).toBe('none');
+	});
+
 	it('offers a key only for a provider that would use it', () => {
 		const sanctions = (provider: unknown) =>
 			adapterKeyState(block('sanctions'), { compliance: { sanctions: { provider } } });

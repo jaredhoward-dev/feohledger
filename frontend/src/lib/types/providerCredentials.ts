@@ -46,6 +46,8 @@ export interface ProviderCredentialStatus {
 	punchout?: string[];
 	/** Blocks suspended until the owner or an independent admin confirms them (§703). */
 	paused_blocks?: string[];
+	/** Provider an adapter block uses when settings name none, where it is live. */
+	default_providers?: Record<string, string>;
 }
 
 export interface ProviderCredentialUpdate {

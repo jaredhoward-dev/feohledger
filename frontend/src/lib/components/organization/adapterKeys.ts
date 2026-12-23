@@ -115,15 +115,20 @@ export type AdapterKeyState =
 	/** The block names a provider with no adapter. */
 	| { kind: 'unsupported'; name: string };
 
-/** Whether a key can be entered for `block`, from the stored settings. */
-export function adapterKeyState(block: AdapterKeyBlock, settings: unknown): AdapterKeyState {
+/** Whether a key can be entered for `block`, from the stored settings and the
+ *  provider the server falls back to when they name none. */
+export function adapterKeyState(
+	block: AdapterKeyBlock,
+	settings: unknown,
+	defaults: Record<string, string> = {}
+): AdapterKeyState {
 	if (block.providers.every((p) => p.stage === 'unfinished')) return { kind: 'unfinished' };
 	let node = settings;
 	for (const key of [...block.location, 'provider']) {
 		node =
 			node && typeof node === 'object' ? (node as Record<string, unknown>)[key] : undefined;
 	}
-	const name = typeof node === 'string' ? node.trim() : '';
+	const name = (typeof node === 'string' && node.trim()) || defaults[block.block] || '';
 	if (!name || name.toLowerCase() === 'mock') return { kind: 'none' };
 	const provider = block.providers.find((p) => p.name === name.toLowerCase());
 	if (!provider) return { kind: 'unsupported', name };

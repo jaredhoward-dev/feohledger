@@ -48886,3 +48886,73 @@ in six locales for a state the dialog already states).
 filtered, and the phone's payment model does not carry the four fields
 (`docs/followups.md`). The plausibility check §901 left open named this
 screen as a trigger; the screen adds none.
+
+## 908. A stated US-dollar figure is checked against the FX provider's rate for its date, and the payment keeps who stated it (narrows the §901 follow-up (c), migration 0193)
+
+**Problem.** §901 took a payment's dollar figure as stated. $10.00 typed for EUR 10,000 was accepted and kept a vendor under the 1099 threshold. Who stated it was only on the audit row, which `FEOH_AUDIT_MODE=lambda` writes off the request.
+
+**Decision.** `PUT /api/payments/{id}/usd-reported-amount` compares the figure with the payment's own amount at the workspace's FX provider's rate for the rate date, and asks the person to confirm one that is far off.
+
+- **Advice, not a conversion (§35).** Outside the band the answer is 409 `payment_usd_figure_implausible` with `expected_amount`, `rate` and `rate_as_of`, until the body carries `acknowledge_implausible: true` (a JSON boolean, default false). What is stored is always the person's figure; the provider's is on the audit row only.
+- **The band is 10% of the provider's figure either way, both ends included, and never less than a cent.** An honest figure differs because its rate came from another source, or is a yearly average set beside one day's rate; for most currencies in most years that is a few percent. What the check is for moves a figure further: a slipped decimal is ten times off, an amount left in its own currency is off by the rate itself, and a rate applied upside down is off by its square (at 1.08 dollars to the euro, 14%, which a wider band such as 25% would pass). The cost of a wrong refusal is one confirmation. **The owner has not confirmed the number**; it is one constant, `PLAUSIBLE_SHARE`.
+- **What it misses.** A figure within 10% that is still wrong, including an amount left in a currency worth 0.91 to 1.11 dollars. A currency that moves fast in a year is asked about even when the yearly average is right.
+- **The rate is of the date, or there is no comparison.** `FXAdapter` gains `get_rate_on(source, target, on)`, which raises `FXRateDateUnavailable` when the provider cannot speak for the day. Open Exchange Rates reads `historical/<day>.json` (today: `latest.json`, as its docs advise). The `mock`'s table is of no day, so it answers only for days given in `mock_rates_by_date`. An answer dated more than a day from the one asked for is not used.
+- **No rate never blocks.** Provider down, currency not carried, unknown provider, no currency on the invoice, or the default `mock`: the figure is recorded as before and the audit row carries `plausibility: {compared: false}`. A workspace with no FX provider configured therefore has no check.
+- **Nothing is held across the call.** The route reads the payment without a lock, answers the refusals that need no rate, ends its transaction, asks the provider, then locks the payment and judges everything again on the locked row, the expected figure included. The tax-year lock (§901) is taken after the call, as before.
+- **Order.** The check runs last: a figure refused because the year is filed is not first sent back to be confirmed. The same figure again stays a no-op and needs no second confirmation.
+- **Who stated it is on the row.** `payments.usd_reported_by_user_id` (uuid, nullable, no FK: a control-plane id) is set with the figure and again on a correction, whose audit row names the previous recorder. This reverses §901's "not the payment": erasure keeps actor ids on every record (`backend/docs/privacy.md`) and the person's export carries their audit rows, so the column asks nothing new of either. Not backfilled: a figure recorded before 0193 keeps NULL, so the column is outside `ck_payments_usd_reported_complete`.
+- **The audit row** also says whether the figure was recorded over the check (`acknowledged_implausible`, true only when it was outside the band) and the expected figure, rate, rate date and provider.
+
+**Rejected.**
+- Refusing outright outside the band: a right figure in a volatile year could then never be recorded, and the year's e-file would stay blocked.
+- Falling back to today's rate when the day's is missing: it compares the figure with something else and says so nowhere.
+- Refusing when no rate is available: an outage at a rate provider would stop a filing.
+- Storing the expected figure on the payment: a second dollar amount beside the recorded one that a later reader could count.
+- Skipping the provider call for a repeat of the recorded figure: a correction landing between the two reads would then be overwritten with no comparison made.
+- A second approver: the owner's call, left open in `docs/followups.md`.
+
+**Where it is pinned.** `tests/test_payment_usd_figure_plausibility.py` (band edges, the route, the audit row, the recorder, no lock held during the call and the row judged again), `tests/test_fx_adapters.py` (the dated read), `tests/test_migration_0193_payment_usd_reported_by.py`. **Not verified:** Open Exchange Rates' historical endpoint was read in its docs (2026-12-23), never called.
+
+## 909. Each payment stores what became of its ERP write-back, and a run counts that (amends §777, migration 0194)
+
+**Context.** §777 counted a payment as recorded when its invoice was `paid` and
+no open `erp_reconciliation` flag of three kinds stood on it. Absence of a flag
+is weak evidence: an unconfirmed write (`erp_payment_writeback_unconfirmed`,
+§588) was not one of the kinds, a flag a person dismissed read as success, and
+so did a write whose outcome was never recorded.
+
+**Decision.** `payments` gets `erp_writeback_outcome` (`written`, `not_needed`,
+`failed`, `voided`), `erp_writeback_code` and `erp_writeback_at`, written only by
+`services/erp_writeback_outcome`. A run counts `written`.
+
+- **Display only.** Nothing that pays, transitions or retries reads it (§675's
+  first cut refused a needed retry on such an indicator); a test pins the
+  readers.
+- **NULL is unknown.** Nothing is backfilled, and unknown is counted apart
+  (`payments_record_unknown`): "2 of 4 payments recorded, 1 not known". A run
+  where none is known makes no claim, so a run settled before this release loses
+  its "Recorded in accounting system" line until "Retry recording" asks the ERP.
+- **What replaces what.** A success replaces anything. A failure does not
+  replace `written` unless it is the ERP's news about that very payment:
+  `bill_payment_voided`, or `bill_not_in_erp` / `payment_exceeds_balance`, which
+  an adapter answers only after it looked for our payment on the bill and found
+  none. Those two apply only while `erp_writeback_at` is what it was before the
+  ERP was asked. A leg that sent nothing never replaces what an attempt found.
+- **`recordable` stays a live test** of the bill and the connected company, not
+  the stored `not_needed`: a payment settled while the ERP was disconnected is
+  due again once it is back.
+- **A void** stores `voided` only when the ERP void finishes; until then the row
+  says `written`, because the ERP still shows the payment. No run counts a
+  voided payment. The void compares `erp_writeback_at` with what it read before
+  asking the ERP, so it cannot mark a write that landed meanwhile (§581).
+- **Its own transaction**, one guarded `UPDATE` committed before the invoice and
+  workflow locks are taken: no lock across an ERP call, and never the payment
+  after the invoice (§800). If the later bookkeeping fails, its pending-write
+  record has the sweep ask again (§584).
+
+**Rejected.** Writing it in the bookkeeping transaction (the payment lock after
+the invoice's, held across SQS in `lambda` audit mode). Backfilling from
+`payment.erp_posted` audit rows (nothing says the payment is still there).
+
+**Left as it is.** A payment someone deletes in the ERP is learned at the next
+retry, not when it happens.

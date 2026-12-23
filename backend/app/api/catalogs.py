@@ -1041,17 +1041,25 @@ async def punchout_cart_return(
                 # stays pending so a corrected cart is still accepted. PII-free
                 # reason code only — never the supplier payload.
                 logger.warning("Punch-out return: cart refused (%s)", exc.code)
-                await dispatch_audit(
-                    tenant_db,
-                    correlation_id=uuid.uuid4(),
-                    organization_id=org.id,
-                    actor_id=session.requested_by_user_id,
-                    action=CART_REFUSED_ACTION,
-                    entity_type="punchout_session",
-                    entity_id=session.id,
-                    details={"provider": session.provider, "reason": exc.code},
-                )
-                await tenant_db.commit()
+                # Best effort: a refusal the buyer cannot be shown still answers
+                # 204 here, like every other rejection on this public route.
+                try:
+                    await dispatch_audit(
+                        tenant_db,
+                        correlation_id=uuid.uuid4(),
+                        organization_id=org.id,
+                        actor_id=session.requested_by_user_id,
+                        action=CART_REFUSED_ACTION,
+                        entity_type="punchout_session",
+                        entity_id=session.id,
+                        details={"provider": session.provider, "reason": exc.code},
+                    )
+                    await tenant_db.commit()
+                except Exception as audit_exc:  # noqa: BLE001
+                    logger.warning(
+                        "Punch-out return: could not record the refusal (%s)",
+                        audit_exc.__class__.__name__,
+                    )
                 return Response(status_code=status.HTTP_204_NO_CONTENT)
             await dispatch_audit(
                 tenant_db,

@@ -54,6 +54,10 @@ COLUMN_OVERRIDES: dict[tuple[str, str], object] = {
     ("payments", "usd_reported_amount"): Decimal("1.00"),
     ("payments", "usd_reported_as_of"): date(2026, 1, 1),
     ("payments", "usd_reported_at"): datetime(2026, 1, 1, tzinfo=UTC),
+    # So is an ERP write-back outcome (`ck_payments_erp_writeback_complete`):
+    # the code carries the marker, and only two outcomes have one.
+    ("payments", "erp_writeback_outcome"): "failed",
+    ("payments", "erp_writeback_at"): datetime(2026, 1, 1, tzinfo=UTC),
 }
 
 #: Short string columns the marker does not fit in, by column name.

@@ -3773,6 +3773,14 @@
       }
     }
   },
+  "exceptionDescriptionComplianceScreeningFailed": "Sanctions screening got no usable answer from {provider}",
+  "@exceptionDescriptionComplianceScreeningFailed": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
   "exceptionDescriptionComplianceUnrecognisedResult": "Vendor screening via {provider} returned an unrecognised result “{result}”; treated as requiring review",
   "@exceptionDescriptionComplianceUnrecognisedResult": {
     "placeholders": {

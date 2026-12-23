@@ -30,11 +30,15 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, or_, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.payment import Payment
-from app.services.erp_adapters.base import BILL_PAYMENT_VOIDED
+from app.services.erp_adapters.base import (
+    BILL_NOT_IN_ERP,
+    BILL_PAYMENT_VOIDED,
+    PAYMENT_EXCEEDS_BALANCE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +72,12 @@ SYNC_BACK_FAILED = "payment_sync_back_failed"
 #: The ERP credential is suspended (``config_suspension.CREDENTIAL_SUSPENDED``).
 CREDENTIAL_SUSPENDED = "credential_suspended"
 UNSENT_CODES = frozenset({SYNC_BACK_FAILED, CREDENTIAL_SUSPENDED})
+
+#: Refusals an adapter gives only once the ERP has shown it that no payment of
+#: ours stands on the bill: the bill is gone, or the lookup for our payment
+#: found none and the balance was then read. ``test_erp_writeback_outcome`` pins
+#: that order in every adapter that answers them.
+NOT_ON_BILL_CODES = frozenset({BILL_NOT_IN_ERP, PAYMENT_EXCEEDS_BALANCE})
 
 
 async def _record(
@@ -124,12 +134,21 @@ async def record_unsent(db: AsyncSession, payment_id: uuid.UUID, code: str) -> b
     return await _record(db, payment_id, FAILED, code, _no_attempt_on_record())
 
 
-async def record_failed(db: AsyncSession, payment_id: uuid.UUID, code: str) -> bool:
-    """An attempt that did not land. Never over ``written``: a retry that fails
-    (the ERP is down, an account was unmapped since) says nothing about the
-    payment an earlier attempt saw on the bill. The one exception is the ERP
-    answering that our payment was voided there, which is news about that
-    payment."""
+async def read_seen_at(db: AsyncSession, payment_id: uuid.UUID) -> datetime | None:
+    """The row's ``erp_writeback_at``, read before the ERP is asked."""
+    return await db.scalar(select(Payment.erp_writeback_at).where(Payment.id == payment_id))
+
+
+async def record_failed(
+    db: AsyncSession, payment_id: uuid.UUID, code: str, *, seen_at: datetime | None = None
+) -> bool:
+    """An attempt that did not land. Not over ``written`` as a rule: a retry
+    that fails (the ERP is down, an account was unmapped since) says nothing
+    about the payment an earlier attempt saw on the bill. Two answers do, and
+    replace it: our payment was voided there, or it is no longer on the bill
+    (:data:`NOT_ON_BILL_CODES`). The second only while the row still reads
+    ``seen_at`` (:func:`read_seen_at`), so it never undoes a write recorded
+    since the ERP was asked."""
     if code == BILL_PAYMENT_VOIDED:
         guard = Payment.erp_writeback_outcome.is_distinct_from(VOIDED)
     else:
@@ -137,6 +156,14 @@ async def record_failed(db: AsyncSession, payment_id: uuid.UUID, code: str) -> b
             Payment.erp_writeback_outcome.is_(None),
             Payment.erp_writeback_outcome.in_((NOT_NEEDED, FAILED)),
         )
+        if code in NOT_ON_BILL_CODES and seen_at is not None:
+            guard = or_(
+                guard,
+                and_(
+                    Payment.erp_writeback_outcome == WRITTEN,
+                    Payment.erp_writeback_at == seen_at,
+                ),
+            )
     return await _record(db, payment_id, FAILED, code, guard)
 
 

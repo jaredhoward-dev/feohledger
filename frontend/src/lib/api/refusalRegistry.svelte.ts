@@ -67,6 +67,8 @@ export function codedRefusalText(
  * once the chunk lands.
  */
 export function openRecordParts(holds: unknown, t: Translate): string[] {
+	// A successful response reaches this without a refusal having retried the load.
+	if (!registry) void loadRefusalRegistry();
 	return registry ? registry.openRecordParts(holds, t) : [];
 }
 
@@ -76,5 +78,6 @@ export function openRecordLinks(
 	userId: string,
 	t: Translate
 ): ReturnType<Registry['openRecordLinks']> {
+	if (!registry) void loadRefusalRegistry();
 	return registry ? registry.openRecordLinks(holds, userId, t) : [];
 }

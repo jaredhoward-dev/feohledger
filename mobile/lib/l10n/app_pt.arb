@@ -1161,6 +1161,7 @@
   "exceptionDescriptionComplianceProviderUnavailable": "Não foi possível executar a verificação de sanções: não há adaptador para o provedor configurado “{provider}”",
   "exceptionDescriptionComplianceReviewRequired": "A verificação do fornecedor via {provider} exige revisão ({matchedList})",
   "exceptionDescriptionComplianceReviewRequiredUnlisted": "A verificação do fornecedor via {provider} exige revisão (consulte o registro da verificação)",
+  "exceptionDescriptionComplianceScreeningFailed": "A verificação de sanções não recebeu uma resposta utilizável de {provider}",
   "exceptionDescriptionComplianceUnrecognisedResult": "A verificação do fornecedor via {provider} retornou um resultado não reconhecido “{result}”; tratado como exigindo revisão",
   "exceptionDescriptionComplianceAdverseMedia": "A verificação do fornecedor via {provider} encontrou notícias negativas; revisão do contas a pagar necessária",
   "exceptionDescriptionComplianceAdverseMediaUnnamedProvider": "A verificação do fornecedor encontrou notícias negativas; revisão do contas a pagar necessária",

@@ -62,6 +62,7 @@ from app.services.sanctions_adapters import (
     UnknownSanctionsProviderError,
     get_sanctions_adapter,
 )
+from app.services.sanctions_adapters.base import UnrecognisedScreeningResponse
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 
 # --------------------------------------------------------------------------- #
@@ -505,6 +506,41 @@ async def test_the_unknown_provider_and_unreadable_result_paths_agree():
         organization_id=uuid.uuid4(),
     )
     assert unreadable.verdict == unknown_provider.verdict == "hold"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RuntimeError("Zebra Trading DOB 1970-01-01"),
+        UnrecognisedScreeningResponse("no list of hits at `content.data`"),
+        TimeoutError(),
+    ],
+    ids=["provider-error", "unreadable-reply", "timeout"],
+)
+async def test_a_screen_that_fails_holds_the_payment(failure, caplog):
+    """The third way of not getting an answer. Raised, it failed the payment as
+    `unexpected_error` (which no retry picks up) and stopped a card batch."""
+    db = _mock_db()
+    adapter = MagicMock(provider_name="complyadvantage")
+    adapter.screen_vendor = AsyncMock(side_effect=failure)
+    decision = await check_payment_compliance(
+        db,
+        vendor=_vendor(),
+        payment_amount=Decimal("100.00"),
+        payment_currency="USD",
+        payment_method="ach",
+        org_settings={},
+        organization_id=uuid.uuid4(),
+        sanctions_adapter=adapter,
+    )
+    assert decision.verdict == "hold"
+    assert [(f["code"], f["params"]) for f in decision.findings] == [
+        ("exception.compliance_screening_failed", {"provider": "complyadvantage"})
+    ]
+    assert decision.screening_result is None
+    db.add.assert_not_called()
+    # The provider's own text can carry the vendor's details.
+    assert "Zebra" not in caplog.text + " ".join(decision.reasons)
 
 
 # --------------------------------------------------------------------------- #
