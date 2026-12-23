@@ -203,6 +203,9 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     "app/services/subprocessor_notices.py": {
         "_admins": (1, MEMBERS, "the admins a sub-processor notice is sent to"),
     },
+    "app/services/tenant_deletion.py": {
+        "rehome_shared_accounts": (2, MEMBERS, "members of the workspace being deleted"),
+    },
     "app/services/tenant_provisioning.py": {
         "_usable_account": (1, LOCK, "the account row lock before a new workspace's membership"),
         "resend_link_target": (1, MEMBERS, "the admin of the named workspace, by membership"),
@@ -214,9 +217,6 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             "holds the accounts new workflow steps name, and which are active members; "
             "no name or address is read",
         ),
-    },
-    "app/services/workspace_closure.py": {
-        "_rehome_shared_accounts": (2, MEMBERS, "accounts homed in the closing workspace"),
     },
     "app/services/workspace_owner.py": {
         "new_homes": (2, LOCK, "which workspace row to lock; no name is read"),

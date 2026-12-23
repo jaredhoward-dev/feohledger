@@ -591,7 +591,7 @@ workspace's side:
   belongs to another workspace (#614 Phase 3) is kept: the closure ends its
   place here the way leaving does, re-homing it to its oldest other membership,
   and its sign-in and other workspaces are untouched
-  (`workspace_closure._rehome_shared_accounts`, decisions §713). It is refused, with the reasons listed
+  (`tenant_deletion.rehome_shared_accounts`, decisions §713). It is refused, with the reasons listed
   on the page, whenever the workspace holds anything that must be kept: other
   active users, an active supplier-portal login (a deactivated one does not
   count, decisions §715), approved invoices, payments, payment

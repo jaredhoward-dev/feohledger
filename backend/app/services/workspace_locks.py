@@ -18,7 +18,7 @@ row it is read from (the account's memberships, the accepted invitations that
 name it) is only ever added under that same lock.
 
 Deleting a workspace takes the same rows in the same order (decisions §877):
-:func:`hold_accounts_of`, then :func:`hold_closing_workspace`.
+:func:`hold_for_deletion`.
 """
 
 from __future__ import annotations
@@ -118,3 +118,56 @@ async def hold_closing_workspace(
             .with_for_update(read=shared, key_share=shared)
         )
     await lock_workspace_delegations(db, organization_id)
+
+
+#: How many times :func:`hold_for_deletion` starts again before giving up on a
+#: workspace people keep joining.
+LOCK_ATTEMPTS = 3
+
+
+class AccountsChanged(Exception):
+    """Someone joined the workspace each time its accounts were being locked."""
+
+
+async def hold_for_deletion(
+    db: AsyncSession, organization_id: uuid.UUID
+) -> dict[uuid.UUID, uuid.UUID]:
+    """Lock every control-plane row the deletion of a workspace relies on, in
+    the one order (decisions §877), until ``db`` commits; returns the workspace
+    each shared account homed here is re-homed to, whose row is held as well.
+    Anything ``db`` had loaded is dropped, to be read again under the locks.
+
+    Each attempt is a savepoint: rolling back to it releases the locks taken
+    since, so a changed set of accounts starts again from the first account."""
+    from app.services.workspace_owner import new_homes
+
+    for _ in range(LOCK_ATTEMPTS):
+        try:
+            async with db.begin_nested():
+                held = await hold_accounts_of(db, organization_id)
+                homes = await new_homes(db, organization_id, held)
+                # Loaded before the rows below were locked: read again after.
+                db.expunge_all()
+                await hold_closing_workspace(db, organization_id, new_homes=homes.values())
+                # Nobody can be added from here on: a new account, membership
+                # or home references the organisation row. One who left
+                # meanwhile is only a row locked for nothing.
+                if not await accounts_of(db, organization_id) <= held:
+                    raise AccountsChanged
+                # The organisation row does not hold off an UPDATE of a row
+                # that already exists: a deactivated member being reactivated,
+                # or a billing webhook moving the free subscription onto a
+                # priced plan. Locked too, so what a closure's blockers read is
+                # what the deletion removes.
+                for table in ("memberships", "subscriptions"):
+                    await db.execute(
+                        text(
+                            f"SELECT 1 FROM {table} WHERE organization_id = :org "
+                            "ORDER BY id FOR UPDATE"
+                        ),
+                        {"org": organization_id},
+                    )
+                return homes
+        except AccountsChanged:
+            continue
+    raise AccountsChanged

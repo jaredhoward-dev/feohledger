@@ -1510,13 +1510,19 @@ async def update_user(
         sorted(set(body.role_names)) if body.role_names is not None else previous_role_names
     )
     new_is_active = body.is_active if body.is_active is not None else was_active
-    if was_active and not new_is_active:
-        # A deactivation ends memberships elsewhere when the person is a
-        # partner's staff (`_members_leaving`): the account row first, as a
-        # delete takes it and as an acceptance does, so the two serialize
-        # (money-path re-review A). After the step-up, whose own commit would
-        # release it.
+    renames = body.full_name is not None and body.full_name != target.full_name
+    if email_changes or renames or (was_active and not new_is_active):
+        # The account row before the workspace's, which the guards below take:
+        # a new address or name writes it, and a removal of the person or a
+        # closure takes the two in this order (decisions §877). A deactivation
+        # ends memberships elsewhere when the person is a partner's staff
+        # (`_members_leaving`), so it serializes with an acceptance, which
+        # takes this row too (money-path re-review A). After the step-up,
+        # whose own commit would release it.
         await _lock_account(db, target.id)
+        # Re-read under the lock, as a delete does: they may be gone.
+        if await load_listed_member(db, user_id, org_id, active_only=False) is None:
+            raise HTTPException(status_code=404, detail="User not found")
     # The owner is never deactivated, nor demoted by someone else; the owner
     # may drop their own admin role (decisions §703, Owner model).
     await _guard_owner(
