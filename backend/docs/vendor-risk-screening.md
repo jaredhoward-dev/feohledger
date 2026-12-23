@@ -425,6 +425,15 @@ Both consumers absorb the raise rather than 500:
 | `compliance.check_payment_compliance` | returns `hold` with the reason `sanctions screening could not run: no adapter for configured provider '<name>'`. The payment waits in `pending_compliance` and the caller opens the usual `payment_compliance_hold` exception. Never `allow`. |
 | `vendor_screening.screen_vendor_record` | writes a `sanctions_checks` row with `provider="unconfigured"`, `result="review_required"`, `matched_list="provider_not_configured"` (the requested name rides `raw_response`, PII-free), and denormalises `vendors.screening_status="review"`. The vendor lands on `GET /api/vendors/screening/review-queue` instead of reading `clear`. No payment block is set — a misconfiguration is not a match. |
 
+### A reply the adapter cannot read is not a clear screen
+
+The ComplyAdvantage, Dow Jones and Refinitiv adapters clear a vendor only on an
+explicit empty list of hits (and, for ComplyAdvantage, a `total_hits` of 0).
+A 200 whose list is missing, null or another type raises
+`UnrecognisedScreeningResponse`, which travels like any other provider failure:
+no `clear` is recorded and no payment goes out. None of the three has run
+against a live account, so their response shapes are still unconfirmed.
+
 ## Env vars
 
 | Var | Default | Purpose |

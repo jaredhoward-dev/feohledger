@@ -22,7 +22,7 @@ from decimal import Decimal
 import pytest
 
 from app.services.sanctions_adapters import get_sanctions_adapter
-from app.services.sanctions_adapters.base import ScreeningResult
+from app.services.sanctions_adapters.base import ScreeningResult, UnrecognisedScreeningResponse
 from app.services.sanctions_adapters.complyadvantage import ComplyAdvantageAdapter
 from app.services.sanctions_adapters.dowjones import DowJonesAdapter
 from app.services.sanctions_adapters.mock_adapter import MockSanctionsAdapter
@@ -253,3 +253,43 @@ async def test_complyadvantage_raises_without_api_key():
     adapter = ComplyAdvantageAdapter()
     with pytest.raises(RuntimeError, match="api_key"):
         await adapter.screen_vendor(vendor_name="Acme", vendor_country="US")
+
+
+_UNREADABLE = {
+    ComplyAdvantageAdapter: [
+        {},
+        {"content": None},
+        {"content": {"data": {}}},
+        {"content": {"data": {"hits": None, "total_hits": 0}}},
+        {"content": {"data": {"hits": {}, "total_hits": 0}}},
+        {"content": {"data": {"hits": []}}},
+        {"content": {"data": {"hits": [], "total_hits": 3}}},
+        {"content": {"data": {"hits": [], "total_hits": False}}},
+        {"content": {"data": {"hits": ["x"], "total_hits": 1}}},
+    ],
+    DowJonesAdapter: [
+        {},
+        {"data": []},
+        {"data": {"attributes": {}}},
+        {"data": {"attributes": {"matches": None}}},
+        {"data": {"attributes": {"matches": "none"}}},
+    ],
+    RefinitivAdapter: [{}, [], {"results": None}, {"results": {}}, {"error": "x"}],
+}
+
+
+@pytest.mark.parametrize(
+    ("adapter_cls", "payload"),
+    [(cls, payload) for cls, payloads in _UNREADABLE.items() for payload in payloads],
+)
+def test_a_reply_the_adapter_cannot_read_is_never_a_clear_screen(adapter_cls, payload):
+    """Only an explicit empty list clears a vendor. A 200 in any other shape
+    raises, like any other provider failure."""
+    with pytest.raises(UnrecognisedScreeningResponse):
+        adapter_cls({"api_key": "k"})._parse(payload)
+
+
+def test_complyadvantage_hits_count_even_when_the_total_says_none():
+    payload = _ca_payload(["sanction"])
+    payload["content"]["data"]["total_hits"] = 0
+    assert ComplyAdvantageAdapter({"api_key": "k"})._parse(payload).result == "match"

@@ -25,7 +25,7 @@ from decimal import Decimal
 
 import httpx
 
-from app.services.sanctions_adapters.base import ScreeningResult
+from app.services.sanctions_adapters.base import ScreeningResult, screening_hits
 from app.services.sanctions_adapters.dispatcher import register_sanctions_adapter
 
 logger = logging.getLogger(__name__)
@@ -106,8 +106,7 @@ class DowJonesAdapter:
         clear. We surface only the match-type taxonomy (PII-free) in
         `categories` + `matched_list`, never the raw match detail.
         """
-        attrs = (payload.get("data") or {}).get("attributes") or {}
-        matches = attrs.get("matches") or []
+        matches = screening_hits(payload, "data", "attributes", "matches")
 
         if not matches:
             return ScreeningResult(

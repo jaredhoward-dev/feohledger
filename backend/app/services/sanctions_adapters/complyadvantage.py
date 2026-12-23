@@ -24,7 +24,11 @@ from decimal import Decimal
 
 import httpx
 
-from app.services.sanctions_adapters.base import ScreeningResult
+from app.services.sanctions_adapters.base import (
+    ScreeningResult,
+    UnrecognisedScreeningResponse,
+    screening_hits,
+)
 from app.services.sanctions_adapters.dispatcher import register_sanctions_adapter
 from app.services.sanctions_categories import (
     CATEGORY_ADVERSE_MEDIA,
@@ -113,11 +117,15 @@ class ComplyAdvantageAdapter:
         siblings) so the response contract is testable without a network call
         or a live key.
         """
-        data = (payload.get("content") or {}).get("data") or {}
-        hits = data.get("hits") or []
-        total_hits = int(data.get("total_hits", 0))
+        hits = screening_hits(payload, "content", "data", "hits")
+        total_hits = payload["content"]["data"].get("total_hits")
 
-        if total_hits == 0 or not hits:
+        if not hits:
+            # The count and the list must agree before a vendor is cleared.
+            if type(total_hits) is not int or total_hits != 0:
+                raise UnrecognisedScreeningResponse(
+                    "screening response lists no hits but its `total_hits` is not 0"
+                )
             return ScreeningResult(
                 provider=self.provider_name,
                 result="clear",
