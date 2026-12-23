@@ -301,6 +301,12 @@ should be writing at all*.
 Each sweep spells its re-check as a `_still_due(...)` helper carrying the same
 clauses as its own SELECT, so the two cannot drift.
 
+**No outside call under the lock.** With the LLM anomaly rule on,
+`recurring_invoices` asks the model between steps 1 and 2, with no transaction
+open, and the re-check under the lock also proves the answer is still about the
+same invoice (`docs/recurring-invoices.md` § The anomaly model is asked before
+the lock).
+
 **The id ordering has to be a _total_ order.** `recurring_invoices` sorted by
 `next_run_on` alone, which is only a partial order — templates sharing a due date
 come back in whatever order the plan produces, so two replicas can take the same

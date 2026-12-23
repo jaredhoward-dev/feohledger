@@ -105,6 +105,19 @@ kind. `warning(code, severity, **params)` is the ONLY way a warning is built —
 it renders `message` from the template, so the English and the parameters
 cannot disagree about what the finding says.
 
+## The LLM anomaly rule and row locks
+
+`llm_anomaly` is the one warning that calls an outside model (opt-in per org,
+off by default). A caller holding a row lock asks first and passes the answer
+in: `anomaly_facts` reads what the model will be shown, the caller ends its
+transaction, `ask_anomaly` calls the model, and
+`refresh_warnings(anomaly_answer=…)` re-reads the facts under the lock. It
+raises `AnomalyAnswerOutdated` if any differ, and never calls the model itself.
+
+Only recurring generation does this so far (`docs/decisions.md` §886). Without
+an `anomaly_answer`, `refresh_warnings` asks the model inline, inside the
+caller's transaction, as every other caller still does.
+
 ## Composing a warning
 
 ```python

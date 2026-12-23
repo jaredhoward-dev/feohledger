@@ -61,9 +61,12 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -88,6 +91,9 @@ from app.services.invoice_warning_catalog import warning
 from app.services.sweep_health import SWEEP_RECURRING_INVOICES, run_sweep_loop
 from app.services.workflow_engine import create_workflow_instance
 from app.utils.dates import utc_today
+
+if TYPE_CHECKING:
+    from app.services.invoice_warnings import AnomalyAnswer
 
 logger = logging.getLogger(__name__)
 
@@ -702,6 +708,79 @@ async def _gl_code_for_generation(
     ]
 
 
+def _bill_figures(template: RecurringInvoiceTemplate, run_on: date, invoice_number: str) -> dict:
+    """The generated invoice's own figures, in one place so the anomaly model
+    is asked about exactly the bill :func:`generate_one` then writes."""
+    return {
+        "invoice_number": invoice_number,
+        "vendor_name": template.vendor_name,
+        "vendor_id": template.vendor_id,
+        "description": template.description,
+        "amount": template.amount,
+        "currency": template.currency,
+        "invoice_date": run_on,
+        "po_number": template.po_number,
+    }
+
+
+#: How many times one generation asks the anomaly model before giving up on a
+#: bill that keeps changing between the answer and the lock.
+ANOMALY_ASK_ATTEMPTS = 3
+
+
+async def ask_anomaly_ahead(
+    db: AsyncSession,
+    template: RecurringInvoiceTemplate,
+    *,
+    run_on: date,
+    org_settings: dict | None,
+) -> AnomalyAnswer | None:
+    """Ask the LLM anomaly rule about the invoice ``template`` would generate
+    for ``run_on``, BEFORE the caller locks the template (decisions §886).
+
+    ``template`` is read unlocked, in a transaction that has only read. That
+    transaction is rolled back before the model is called, so the wait holds no
+    lock, snapshot or pooled tenant connection, and ``template`` is expired on
+    return: the caller re-reads it, locked. :func:`generate_one` re-reads every
+    fact under the lock and refuses an answer given about any other.
+
+    ``None`` when there is nothing to ask about: the rule is off, the template
+    cannot generate or names no vendor on file, or the period is already
+    raised. Should that change before the lock, ``generate_one`` says so.
+    """
+    from app.models.vendor import Vendor
+    from app.services.invoice_warnings import anomaly_facts, ask_anomaly, llm_anomaly_enabled
+
+    if not llm_anomaly_enabled(org_settings):
+        return None
+    facts = None
+    organization_id = template.organization_id
+    period_key = period_key_for(template.cadence, run_on)
+    if template.vendor_id is not None and not_generatable_reason(template) is None:
+        raised = (
+            await db.execute(
+                select(Invoice.id).where(
+                    Invoice.recurring_template_id == template.id,
+                    Invoice.recurring_period_key == period_key,
+                )
+            )
+        ).scalar_one_or_none()
+        vendor = await db.get(Vendor, template.vendor_id) if raised is None else None
+        if vendor is not None:
+            bill = SimpleNamespace(
+                id=None,
+                # What `generate_one` leaves unset on the invoice.
+                payment_method=None,
+                remit_to_address=None,
+                **_bill_figures(template, run_on, _generated_invoice_number(period_key)),
+            )
+            facts = await anomaly_facts(db, bill, vendor)
+    await db.rollback()
+    if facts is None:
+        return None
+    return await ask_anomaly(facts, org_settings=org_settings, organization_id=organization_id)
+
+
 async def generate_one(
     db: AsyncSession,
     template: RecurringInvoiceTemplate,
@@ -709,6 +788,7 @@ async def generate_one(
     run_on: date,
     actor_id: uuid.UUID | None = None,
     org_settings: dict | None = None,
+    anomaly_answer: AnomalyAnswer | None = None,
 ) -> Invoice | None:
     """Generate one pre-coded invoice for ``template`` for the ``run_on`` period.
 
@@ -749,6 +829,12 @@ async def generate_one(
     corrections never refreshes, so without this a generated invoice reached
     approval and a payment run having met none of them.
 
+    ``anomaly_answer`` comes from :func:`ask_anomaly_ahead`, called before the
+    template was locked. An org with the LLM anomaly rule on must pass one:
+    the caller holds the template's row lock, and no outside call may run under
+    it (decisions §886). A missing or outdated answer raises
+    ``AnomalyAnswerOutdated``; the caller rolls back and asks again.
+
     The cursor moves only when this run was the period the cursor pointed at.
     ``generate-now`` targets the CURRENT period from today; on a template with
     a backlog (a past ``start_date`` the sweep is still back-filling) the cursor
@@ -772,6 +858,22 @@ async def generate_one(
         logger.warning("[recurring] template %s not generatable (%s)", template.id, reason)
         return None
 
+    # Imported here: `invoice_warnings` imports this module lazily for the
+    # variance check, and this keeps the two from importing each other at load.
+    from app.services.invoice_warnings import (
+        AnomalyAnswerOutdated,
+        llm_anomaly_enabled,
+        refresh_warnings,
+    )
+
+    # The rule reads the vendor's history, so it has nothing to say without one.
+    if (
+        anomaly_answer is None
+        and template.vendor_id is not None
+        and llm_anomaly_enabled(org_settings)
+    ):
+        raise AnomalyAnswerOutdated
+
     # The guard above just established the template CAN generate, so any skip
     # marker is stale. Clearing here — in the shared primitive — is what makes
     # `POST /{id}/generate-now` reset the count too; leaving it to the sweep
@@ -790,19 +892,21 @@ async def generate_one(
     # lands in `uploaded_by_id`.
     uploader_id = actor_id or template.created_by_user_id
 
+    # The number ends in a random suffix, and the model was shown it: the bill
+    # takes the number it was asked about, unless that is another period's (the
+    # cadence changed), when a fresh one makes the answer read as outdated.
+    invoice_number = _generated_invoice_number(period_key)
+    if anomaly_answer is not None:
+        asked = anomaly_answer.facts.candidate.invoice_number
+        if asked.rpartition("-")[0] == invoice_number.rpartition("-")[0]:
+            invoice_number = asked
+
     invoice = Invoice(
         organization_id=template.organization_id,
         entity_id=template.entity_id,
         correlation_id=correlation_id,
-        invoice_number=_generated_invoice_number(period_key),
-        vendor_name=template.vendor_name,
-        vendor_id=template.vendor_id,
-        description=template.description,
-        amount=template.amount,
-        currency=template.currency,
-        invoice_date=run_on,
+        **_bill_figures(template, run_on, invoice_number),
         payment_terms=template.payment_terms,
-        po_number=template.po_number,
         gl_account=gl_account,
         warnings=gl_warnings,
         cost_center=template.cost_center,
@@ -869,11 +973,7 @@ async def generate_one(
     # Duplicate, fraud, vendor-status and PO-match checks, as on every other
     # ingest path. Not best-effort: an invoice that skipped them must not land
     # in the queue, and the sweep's per-template rollback retries next tick.
-    # Imported here: `invoice_warnings` imports this module lazily for the
-    # variance check, and this keeps the two from importing each other at load.
-    from app.services.invoice_warnings import refresh_warnings
-
-    await refresh_warnings(db, invoice, org_settings=org_settings)
+    await refresh_warnings(db, invoice, org_settings=org_settings, anomaly_answer=anomaly_answer)
 
     await dispatch_audit(
         db,
@@ -1306,10 +1406,17 @@ async def _sweep_tenant(
     The re-check is the half this sweep was missing, and
     ``uq_invoice_recurring_period`` does not substitute for it — see
     :func:`_still_due` for the not-yet-due period the index cannot catch.
+
+    With the LLM anomaly rule on, the model is asked before the lock is taken
+    (:func:`ask_anomaly_ahead`); a template that changes meanwhile is asked
+    about again, :data:`ANOMALY_ASK_ATTEMPTS` times in all.
     """
     cap = int(settings.recurring_invoices_max_per_sweep)
     ref_now = now or datetime.now(UTC)
     outcome = TenantSweepOutcome()
+    from app.services.invoice_warnings import AnomalyAnswerOutdated, llm_anomaly_enabled
+
+    asks_anomaly = llm_anomaly_enabled(org_settings)
     engine = create_async_engine(_make_tenant_url(db_name))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
@@ -1338,9 +1445,27 @@ async def _sweep_tenant(
                 .all()
             )
 
-            for template_id in template_ids:
+            queue = deque((template_id, 1) for template_id in template_ids)
+            while queue:
+                template_id, attempt = queue.popleft()
                 generating = False
                 try:
+                    anomaly_answer = None
+                    if asks_anomaly:
+                        due = await db.get(RecurringInvoiceTemplate, template_id)
+                        if (
+                            due is not None
+                            and _still_due(due, today)
+                            and not past_end_date(due, due.next_run_on)
+                        ):
+                            generating = True
+                            anomaly_answer = await ask_anomaly_ahead(
+                                db, due, run_on=due.next_run_on, org_settings=org_settings
+                            )
+                            generating = False
+                        # Ends the read, and expires the copy the lock below re-reads.
+                        await db.rollback()
+
                     # `with_for_update` bypasses the identity map, so this is a
                     # real `SELECT ... FOR UPDATE` on exactly one row.
                     template = await db.get(
@@ -1404,13 +1529,25 @@ async def _sweep_tenant(
                     if not already_generated:
                         generating = True
                         invoice = await generate_one(
-                            db, template, run_on=run_on, actor_id=None, org_settings=org_settings
+                            db,
+                            template,
+                            run_on=run_on,
+                            actor_id=None,
+                            org_settings=org_settings,
+                            anomaly_answer=anomaly_answer,
                         )
                         if invoice is not None:
                             outcome.generated += 1
                     _advance_cursor(template, run_on)
                     await db.commit()
                 except Exception as exc:  # noqa: BLE001 — one template must not halt the tenant
+                    if isinstance(exc, AnomalyAnswerOutdated) and attempt < ANOMALY_ASK_ATTEMPTS:
+                        # The bill changed while the model was answering: drop
+                        # the lock and ask about it as it stands. Given up on,
+                        # the period stays due and the next tick retries it.
+                        await db.rollback()
+                        queue.appendleft((template_id, attempt + 1))
+                        continue
                     # Class only — a DB/asyncpg error message can echo a vendor
                     # name or a denormalised amount (PII-out-of-logs).
                     logger.warning(
