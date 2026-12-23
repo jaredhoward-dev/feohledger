@@ -207,6 +207,10 @@ the replay could hand the model an answer before its question
 (`orchestrator.MESSAGE_ORDER`). Covered by `tests/test_assistant.py`
 (`test_demoted_user_cannot_reread_a_withheld_tool_result` and its neighbours).
 
+**Export and erasure** (decisions §888): the person's DSAR export carries their
+conversations under the same redaction, without tool results, and an erasure
+deletes them. See `privacy.md` § Assistant conversations.
+
 ## Token budget + usage meter (control plane)
 
 `assistant_usage` lives in the control plane: billing is a per-org concern and

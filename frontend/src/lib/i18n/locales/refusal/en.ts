@@ -233,6 +233,7 @@ export const enRefusal = {
 	'refusal.erasureOverrideBlocked': "This erasure can't be overridden yet: work still waits on this person (an invoice assigned to them, an approval step, a workflow that names them) or a payment run they created can still move money. Reassign that work and finish or cancel the run, then override again.",
 	'refusal.userDeleteOverrideBlocked': "This person can't be deleted past their open records yet: work still waits on them (an invoice assigned to them, an approval step, a workflow that names them) or a payment run they created can still move money. Reassign that work and finish or cancel the run, then try again.",
 	'refusal.erasureOverrideNotDeferred': "Only an erasure that is waiting on open records can be overridden, and this one is not.",
+	'refusal.scheduledReportNoRecipients': "This report has nobody to send to. Add at least one recipient before you switch it on.",
 	'refusal.erasureExtensionNotDeferred': "Only an erasure that is waiting on open records can have its answer date extended, and this one is not.",
 	'refusal.erasureExtensionTooLate': "The time to answer this request can no longer be extended. The person had to be told of an extension within one month of the request, by {tell_by}.",
 	'refusal.erasureExtensionAtLimit': "The time to answer this request is already extended to the latest date allowed, {latest}, three months after the request was received.",

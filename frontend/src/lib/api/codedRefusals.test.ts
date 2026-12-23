@@ -2245,11 +2245,12 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
-	it('states an override of a deferred erasure or a delete that is refused, in every locale (decisions §859, §864)', () => {
+	it('states an override of a deferred erasure or a delete that is refused, and a report nobody receives, in every locale (decisions §859, §864, §888)', () => {
 		for (const code of [
 			'erasure_override_blocked',
 			'erasure_override_not_deferred',
-			'user_delete_override_blocked'
+			'user_delete_override_blocked',
+			'scheduled_report_no_recipients'
 		]) {
 			expect(backendSource('api/refusals.py')).toContain(`= "${code}"`);
 			for (const [locale, messages] of LOCALES) {

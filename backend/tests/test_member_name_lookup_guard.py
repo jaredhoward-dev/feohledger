@@ -189,6 +189,11 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "_erased_at": (1, PRIVACY, "when each account was erased; no name or address is read"),
     },
     "app/services/privacy_erasure.py": {
+        "_erase_former_member": (
+            1,
+            MEMBERS,
+            "which of a former member's invited addresses a member here has now",
+        ),
         "erase_user": (3, PRIVACY, "the subject, as a member of the asking workspace, locked"),
     },
     "app/services/privacy_export.py": {

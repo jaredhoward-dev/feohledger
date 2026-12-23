@@ -47,7 +47,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -56,8 +57,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.scheduled_report import ScheduledReport
 from app.services.ap_commitments import aging_snapshot_buckets, commitment_rows
+from app.services.audit_dispatch import dispatch_audit
 from app.services.email_adapters import EmailMessage, get_email_adapter
 from app.services.email_text import free_text_for_email, lines_for_email
+from app.utils.emails import normalize_email
 
 logger = logging.getLogger(__name__)
 
@@ -239,6 +242,95 @@ async def _claim(db: AsyncSession, schedule_id) -> ScheduledReport | None:
     another replica holds it. ``with_for_update`` bypasses the identity map, so
     this is a real ``SELECT ... FOR UPDATE SKIP LOCKED`` and a fresh read."""
     return await db.get(ScheduledReport, schedule_id, with_for_update=_CLAIM)
+
+
+def audit_details(row: ScheduledReport) -> dict:
+    """PII-free audit payload.
+
+    The recipient ADDRESSES are third-party PII and the audit trail is
+    append-only + WORM-shipped, so they must never enter it. The count is the
+    part an auditor actually needs — "this schedule went to 4 people" answers
+    the control question; who they were is on the row, which is mutable and
+    correctable.
+    """
+    return {
+        "name": row.name,
+        "report_type": row.report_type,
+        "cadence": row.cadence,
+        "recipient_count": len(row.recipients or []),
+        "period_days": row.period_days,
+        "enabled": row.enabled,
+    }
+
+
+async def remove_recipients(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    addresses: Collection[str],
+    actor_id: uuid.UUID | None,
+) -> int:
+    """Take an erased person's ``addresses`` off every schedule of this
+    workspace, whatever their case (decisions §888). Returns how many
+    schedules named them. The caller commits.
+
+    A schedule left with nobody to send to is paused. Left enabled it would
+    fail each run until the 5-strike rule disabled it, and sending it to
+    anyone else would be choosing who receives the workspace's figures.
+    ``PATCH`` refuses to switch it back on until it names someone.
+
+    Each changed row is locked and read again under the lock. A run in
+    progress holds that lock while it sends, so this waits for it, and the
+    next run reads the shortened list.
+    """
+    gone = {normalize_email(a) for a in addresses if a}
+    if not gone:
+        return 0
+
+    def kept(recipients: list | None) -> list:
+        return [r for r in recipients or [] if normalize_email(str(r)) not in gone]
+
+    listed = (
+        await db.execute(
+            select(ScheduledReport.id, ScheduledReport.recipients)
+            .where(ScheduledReport.organization_id == organization_id)
+            .order_by(ScheduledReport.id)
+        )
+    ).all()
+    changed = 0
+    for schedule_id, recipients in listed:
+        if len(kept(recipients)) == len(recipients or []):
+            continue
+        row = await db.get(
+            ScheduledReport, schedule_id, with_for_update=True, populate_existing=True
+        )
+        if row is None:
+            continue
+        left = kept(row.recipients)
+        if len(left) == len(row.recipients or []):
+            continue
+        fields = ["recipients"]
+        row.recipients = left
+        if not left and row.enabled:
+            row.enabled = False
+            fields.append("enabled")
+        row.updated_at = datetime.now(UTC)
+        await dispatch_audit(
+            db,
+            correlation_id=uuid.uuid4(),
+            organization_id=organization_id,
+            actor_id=actor_id,
+            action="scheduled_report.updated",
+            entity_type="scheduled_report",
+            entity_id=row.id,
+            details={
+                **audit_details(row),
+                "fields_changed": sorted(fields),
+                "reason": "privacy_erasure",
+            },
+        )
+        changed += 1
+    return changed
 
 
 # Report types whose rows are money summed across possibly-different invoice
