@@ -671,10 +671,10 @@ production, were fixed in #856 (decisions §710).
 
 ### Surfaced by the portal-login deactivation (2026-12-09, decisions §715)
 
-- [ ] **(c) The gated web bundle total has about 25 KB left, and half the
+- [ ] **(c) The gated web bundle total has about 19 KB left, and half the
       shell is English copy.** Measured locally 2026-12-23, before the other
-      changes of the same PR: 466,088 bytes of 491,520 (25,432 left; was
-      478,912), shell 194,769 (was 204,362), heaviest route /payments 58,584,
+      changes of the same PR (with them: 461 KB of 480): 466,088 bytes of
+      491,520 (was 478,912), shell 194,769 (was 204,362), heaviest route /payments 58,584,
       then /organization 55,220, /expenses 53,421, /invoices 50,732 (was
       61,261), /admin 37,552 (was 61,815). The English help copy, the bell's
       rows and four /invoices dialogs are now fetched when needed.
