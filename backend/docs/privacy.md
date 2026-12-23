@@ -1011,8 +1011,8 @@ What a workspace sees afterwards is the same too:
   delegator's `auth.delegation.cleared` row, as every removal of a member
   does.
 - **An out-of-office the person had set: the same.** Ended in both. Nothing
-  in flight needs it: an approval still waiting on the person defers the
-  erasure (above).
+  in flight needs it: an approval still waiting on the person is handed to
+  the workspace's owner or defers the erasure (above).
 
 #### The person's own account: export and deletion
 

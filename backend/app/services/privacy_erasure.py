@@ -1569,9 +1569,9 @@ async def erase_user(
         account_fields += 1
     # The person's own out-of-office in this workspace ends with them, as it
     # does when the membership is what goes. Nothing in flight needs it: an
-    # approval still assigned to this person, or a seat that names them, held
-    # the erasure above until it was settled (decisions §754). Not counted,
-    # so a re-run answers as the other branch's does.
+    # approval still assigned to this person, or a seat that names them, was
+    # settled or handed to the workspace's owner above (decisions §754, §868).
+    # Not counted, so a re-run answers as the other branch's does.
     membership.delegate_to_id = None
     membership.delegate_until = None
     # The role grants go too, as they do when the membership is what goes
