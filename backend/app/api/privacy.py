@@ -286,6 +286,33 @@ async def dsar_export(
             control_db=control_db,
             tenant_db=db,
         )
+        # Recorded before the bundle is read, in the transaction that commits
+        # below, because this export is itself a request about the subject:
+        # its own `privacy_requests` lists it, as the download made from it
+        # does (decisions §879). A bundle that cannot be built rolls it back.
+        request_row = DataSubjectRequest(
+            id=uuid.uuid4(),
+            organization_id=org.id,
+            request_type=REQUEST_DSAR_EXPORT,
+            subject_type=body.subject_type,
+            subject_id=subject_id,
+            status=STATUS_COMPLETED,
+            requested_by=user.id,
+            # Asked and answered in this one call. Left to the column default,
+            # `created_at` is the transaction's start, which can fall after `now`.
+            created_at=now,
+            completed_at=now,
+            # The justification rides the request row too, so the privacy officer's
+            # own history (`GET /privacy/requests`) shows which exports were
+            # unmasked and why without cross-referencing the audit trail.
+            note=(
+                f"unmasked banking disclosure: {(body.banking_justification or '').strip()[:400]}"
+                if body.include_banking
+                else None
+            ),
+        )
+        db.add(request_row)
+        await db.flush()
         bundle = await build_dsar_bundle(
             subject_type=body.subject_type,
             subject_id=subject_id,
@@ -306,26 +333,7 @@ async def dsar_export(
         ) from exc
 
     cut = truncated_sections(bundle)
-    request_row = DataSubjectRequest(
-        id=uuid.uuid4(),
-        organization_id=org.id,
-        request_type=REQUEST_DSAR_EXPORT,
-        subject_type=body.subject_type,
-        subject_id=subject_id,
-        status=STATUS_COMPLETED,
-        requested_by=user.id,
-        completed_at=now,
-        record_counts=bundle.get("counts"),
-        # The justification rides the request row too, so the privacy officer's
-        # own history (`GET /privacy/requests`) shows which exports were
-        # unmasked and why without cross-referencing the audit trail.
-        note=(
-            f"unmasked banking disclosure: {(body.banking_justification or '').strip()[:400]}"
-            if body.include_banking
-            else None
-        ),
-    )
-    db.add(request_row)
+    request_row.record_counts = bundle.get("counts")
 
     # Append-only audit row — PII-free: subject UUID + type, never the email /
     # tax-id / bank details that the bundle itself carries.

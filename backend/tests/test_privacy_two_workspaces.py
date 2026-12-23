@@ -31,7 +31,7 @@ import json
 import re
 import uuid
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -63,6 +63,7 @@ pytestmark = pytest.mark.asyncio
 #: Belongs to workspace b, or to the account alone: never in a's export.
 B_MARKERS = (
     "GLOBEX-NOTE-MARKER",
+    "GLOBEX-EXTENSION-MARKER",
     "globex.marker.action",
     "GLOBEX-VANITY-KEY",
     "ap.globex-marker.test",
@@ -75,6 +76,7 @@ B_MARKERS = (
 #: Belongs to workspace a: never in b's export.
 A_MARKERS = (
     "ACME-NOTE-MARKER",
+    "ACME-EXTENSION-MARKER",
     "acme.marker.action",
     "acme_pref_marker",
     "ACME chat line",
@@ -298,6 +300,25 @@ async def org_names(realdb):
 # ---------------------------------------------------------------------------
 
 
+async def _record_extended_request(realdb, key: str, user_id: uuid.UUID, mark: str) -> None:
+    """In workspace ``key``: a privacy request about the person, extended with
+    a reason only that workspace gave."""
+    async with realdb.sessionmaker(key)() as s:
+        s.add(
+            DataSubjectRequest(
+                organization_id=realdb.info(key).org_id,
+                request_type="erasure",
+                subject_type="user",
+                subject_id=user_id,
+                status="deferred",
+                extended_due=date(2026, 3, 1),
+                extended_at=datetime(2026, 1, 5, tzinfo=UTC),
+                extension_reason=f"{mark}-EXTENSION-MARKER",
+            )
+        )
+        await s.commit()
+
+
 async def _workspace_export(realdb, key: str, email: str) -> tuple[dict, str]:
     """The inline export and the complete streamed bundle, as text."""
     async with realdb.client(key=key, role="admin") as c:
@@ -313,11 +334,19 @@ async def test_a_workspace_export_is_that_workspaces_view_and_nothing_of_the_oth
     realdb, bookkeeper, org_names
 ):
     f = bookkeeper
+    await _record_extended_request(realdb, "a", f["user_id"], "ACME")
+    await _record_extended_request(realdb, "b", f["user_id"], "GLOBEX")
     body_a, text_a = await _workspace_export(realdb, "a", f["email"])
     data = body_a["data"]
 
     # a's own data is all there.
-    for marker in ("ACME-NOTE-MARKER", "acme.marker.action", "acme_pref_marker", "2001-01-01-ACME"):
+    for marker in (
+        "ACME-NOTE-MARKER",
+        "ACME-EXTENSION-MARKER",
+        "acme.marker.action",
+        "acme_pref_marker",
+        "2001-01-01-ACME",
+    ):
         assert marker in text_a, marker
     assert data["roles"] == ["admin"]
     assert [d["platform"] for d in data["push_devices"]] == ["ios"]
@@ -345,6 +374,7 @@ async def test_a_workspace_export_is_that_workspaces_view_and_nothing_of_the_oth
     # And the other way round: b's admin sees b's clerk, nothing of a.
     body_b, text_b = await _workspace_export(realdb, "b", f["email"])
     assert body_b["data"]["roles"] == ["ap_clerk"]
+    assert "GLOBEX-EXTENSION-MARKER" in text_b
     assert "GLOBEX-NOTE-MARKER" in text_b and "1999-01-01-GLOBEX" in text_b
     for marker in A_MARKERS + _other_workspace_facts(realdb, "a", org_names) + SECRETS:
         assert marker not in text_b, marker
@@ -388,6 +418,8 @@ async def test_the_persons_own_export_holds_the_account_and_both_memberships(
     realdb, bookkeeper, session_redis, org_names
 ):
     f = bookkeeper
+    await _record_extended_request(realdb, "a", f["user_id"], "ACME")
+    await _record_extended_request(realdb, "b", f["user_id"], "GLOBEX")
     token_b = await _sign_in(realdb, "b", f)
     resp = await _own_export(realdb, "b", token_b)
     assert resp.status_code == 200, resp.text
@@ -425,9 +457,17 @@ async def test_the_persons_own_export_holds_the_account_and_both_memberships(
 
     # No workspace's business rows, from either tenant, and it says where
     # those are asked for.
-    for marker in ("NOTE-MARKER", "marker.action", "chat line", "INV-9001", "4200.50"):
+    for marker in (
+        "NOTE-MARKER",
+        "EXTENSION-MARKER",
+        "marker.action",
+        "chat line",
+        "INV-9001",
+        "4200.50",
+    ):
         assert marker not in resp.text, marker
     assert "administrator" in doc["notice"]
+    assert "privacy requests" in doc["notice"]
     # Facts, never the material.
     for secret in SECRETS + (f["hashed"],):
         assert secret not in resp.text, secret

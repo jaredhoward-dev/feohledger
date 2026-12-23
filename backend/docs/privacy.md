@@ -94,8 +94,9 @@ records). Per subject type:
   `assistant_usage` (one entry per month from the per-user assistant token
   meter for this workspace: input and output tokens and turns, decisions
   §629), `push_devices` (one entry per mobile platform registered for this
-  membership with its registration time — the push token itself is withheld)
-  and `documents`.
+  membership with its registration time — the push token itself is withheld),
+  `privacy_requests` ([below](#privacy-requests-about-the-subject)) and
+  `documents`.
 - **vendor_user** — `profile` + the parent `vendor_id`, `legal_acceptances`
   (which Privacy Policy version they acknowledged on the portal, when and
   through which control — kept by erasure, decisions §499), `audit_events`
@@ -109,7 +110,7 @@ records). Per subject type:
   masked** and a proposed email in full — it is their own submission —, the
   `supplier_message` the reviewer wrote to them and the dates — not the
   reviewer's id, and not the internal `review_note`, see § Internal
-  fraud-control notes), and `documents`. The
+  fraud-control notes), `privacy_requests`, and `documents`. The
   profile carries `locale` beside `notification_prefs`.
 - **vendor_contact** — `vendor` (name, code, email, phone, address, tax_id,
   **masked** bank_details + beneficial_owner_data, `banking_disclosure`), a
@@ -122,8 +123,9 @@ records). Per subject type:
   screen: provider, type, result, score, list, the PII-free category taxonomy
   and date — the provider's match payload is withheld, see § Screening data),
   `sanctions_adjudications` (each false-positive clearance with its `reason`
-  and any `revoke_reason`, without the employees' ids), `documents`, and
-  `counts`. The `vendor` record also carries the verification, KYC, screening,
+  and any `revoke_reason`, without the employees' ids), `privacy_requests`
+  (those about this vendor's contact; one about a portal login is in that
+  login's own export), `documents`, and `counts`. The `vendor` record also carries the verification, KYC, screening,
   payment-block and risk state (`kyc_status`, `screening_status`,
   `payments_blocked*`, `risk_score` / `risk_level` / `risk_factors`, and their
   dates); who verified (`verified_by`, `kyc_verified_by`) names an employee
@@ -134,7 +136,7 @@ records). Per subject type:
 
 The employee bundle has no separate section for the records their work
 touched: invoices they uploaded or approved, exceptions they raised, a
-workspace closure or DSAR they requested. Each of those acts is already one of
+workspace closure they requested, a DSAR they ran about someone else. Each of those acts is already one of
 their `audit_events` (action, target id, time, IP), which is the personal data
 about *them*; the records themselves are the organisation's business records
 about suppliers and amounts, and their other fields describe other people
@@ -142,6 +144,41 @@ about suppliers and amounts, and their other fields describe other people
 verifier) out of a supplier's bundle, and keeps a screening provider's payload
 — which describes the listed party a name was matched against — out of
 both.
+
+#### Privacy requests about the subject
+
+`privacy_requests`, in all three bundles, lists the `data_subject_requests`
+rows this workspace recorded about the subject, newest first (decisions
+§879). The match is on subject type and id, in this tenant's own table, so
+another workspace's requests about the same person are never in it. Each entry:
+
+| Field | Holds |
+|---|---|
+| `id`, `request`, `status` | the request, `dsar_export` or `erasure`, and where it stands |
+| `requested_at`, `answered_at` | when it was received and answered (`null` while it waits) |
+| `answer_due` | the date in force for a waiting erasure (`answer_term`), else `null` |
+| `requested_in_app_by_subject` | whether the subject made it in the app themselves. `false` means the workspace recorded it, which includes a request the person made by email or phone |
+| `held_by` | what a deferred erasure waits, or waited, on: a count per kind |
+| `extension` | `null`, or `due`, `reason`, `recorded_at` and `emailed_at` (`null` when an email is not known to have been sent). The reason is cleared once the erasure is carried out; the dates stay |
+| `note` | see below |
+
+- **The export lists itself.** `POST /api/privacy/dsar` records its row before
+  it reads the bundle, in the same transaction, so the inline view and the
+  download made from it hold the same entry. An export that fails records
+  nothing.
+- **Left out:** who recorded a request and who extended it, as every employee
+  id is.
+- **A staff note is marked, not quoted.** `note` can hold an erasure's note, an
+  override's reason (§859) or an unmasked export's justification. It is `null`
+  when nothing was written and otherwise
+  `privacy_export.PRIVACY_REQUEST_NOTE_WITHHELD`. Unlike the fraud-control
+  notes below, the marker claims no legal basis: these notes are about how a
+  request was handled, and whether one may be held back is the controller's
+  decision. An admin reads it in the request history and can release it. A note
+  on a request the subject made themselves is returned as written, since no one
+  else wrote it.
+- **An extension's reason is always included,** on a workspace's own request
+  too, and the extension form says so.
 
 #### Internal fraud-control notes
 
@@ -193,7 +230,7 @@ vendor bundle's `counts`).
 
 The collections that can grow without bound for one subject — `audit_events`,
 `notifications`, `expense_reports`, `expenses`, `chat_messages`, `contracts`,
-`virtual_cards`, a vendor's `sanctions_checks`, a vendor's `related_invoices` and `related_payments`, and the
+`virtual_cards`, `privacy_requests`, a vendor's `sanctions_checks`, a vendor's `related_invoices` and `related_payments`, and the
 `documents` manifest's listing — are wrapped as `{ total, returned, truncated,
 items }` (the manifest keeps its own shape and gains `returned` / `truncated`)
 and capped at `privacy_export.MAX_EXPORT_ROWS` (1000) per collection **in this
@@ -660,7 +697,8 @@ so the response already says how it went.
   another extension marks nothing.
 - A deactivated account is still emailed, since it cannot sign in to read its
   card. An account erased meanwhile, or one with no usable address, is not.
-- A workspace's own request emails nobody, and the form says so.
+- A workspace's own request emails nobody, and the form says so. It also says
+  that a copy of the person's data includes the date and the reason (§879).
 - The reason is free text sent from our address, so
   `email_text.free_text_for_email` puts it on one line, removes markup
   brackets and defangs links in any script and bare IP addresses
@@ -992,8 +1030,8 @@ spool file like the complete DSAR bundle and never stored:
 ```
 
 Control plane only. It opens no tenant database: a workspace's business
-records (invoices, approvals, expenses, notifications, the activity history)
-are that workspace's as controller, one workspace's session never reads
+records (invoices, approvals, expenses, notifications, the activity history,
+its privacy requests about the person) are that workspace's as controller, one workspace's session never reads
 another's tenant, and the `notice` says in plain words that each workspace's
 records are asked of that workspace's administrator. No secret is read: not
 the password hash, the authenticator seed, a passkey's credential id or public
@@ -1373,6 +1411,12 @@ sessions; a vendor's erasure strips the screening payload and keeps the
 verdict; an employee's erasure deletes their notifications and ends their
 own out-of-office; the export carries change requests (masked), screening and an
 employee's own audit IP; erasure idempotency; non-admin 403; and tenant isolation for both export and erasure.
+
+`backend/tests/test_privacy_requests_export.py`: the privacy requests about
+each subject kind, the same inline and in the download, the export itself
+included; dates, holds and an extension with its reason; staff ids absent and
+staff notes marked; the row cap; erased subjects; and no row left by an export
+that failed.
 
 `backend/tests/test_privacy_two_workspaces.py` (one account, `admin` in one
 workspace and `ap_clerk` in another, marker strings in each): a workspace's
