@@ -382,17 +382,18 @@ async def guard_owner_not_in(
     user_ids: Iterable[uuid.UUID],
     *,
     ends_membership: bool = True,
+    exclusive: bool = False,
 ) -> None:
     """Refuse a write that removes every one of ``user_ids`` when the owner is
     among them (a batch, an IdP group change): the whole write is refused.
     ``ends_membership`` as in :func:`guard_owner`; a group change only takes a
-    role."""
+    role. ``exclusive`` as in ``workspace_locks.hold_workspaces``."""
     ids = set(user_ids)
     if not ids:
         return
     if ends_membership:
         homes = await new_homes(db, org_id, ids)
-        await hold_workspaces(db, org_id, leaving=ids, also=homes.values())
+        await hold_workspaces(db, org_id, leaving=ids, also=homes.values(), exclusive=exclusive)
     else:
         await _lock_ownership(db, org_id)
     owner = await owner_user_id(db, org_id)

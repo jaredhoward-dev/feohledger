@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import delete, select, text, update
@@ -22,8 +23,8 @@ from app.api import partner as partner_api
 from app.models.membership import Membership
 from app.models.membership_invitation import MembershipInvitation
 from app.models.organization import Organization
-from app.models.user import User
-from app.services import tenant_provisioning, workspace_locks
+from app.models.user import Role, User
+from app.services import membership_invitations, tenant_provisioning, workspace_locks
 from tests.set_password_mail import capture_outbox
 from tests.test_membership_invitations import (  # noqa: F401 -- fixtures
     _accept_token,
@@ -82,10 +83,12 @@ async def _drop_invitations(realdb, org_id):
         await s.commit()
 
 
-async def _removal(realdb, account_id, org_id, started: asyncio.Event, go: asyncio.Event):
+async def _removal(
+    realdb, account_id, org_id, started: asyncio.Event, go: asyncio.Event, invitation_id=None
+):
     """What a removal of ``account_id`` holds and asks for, in its order: the
     account, then the workspace ``FOR UPDATE`` (a client of the partner they
-    leave). The error Postgres aborts it with, or None."""
+    leave), then ``invitation_id`` when given. The error Postgres aborts it with, or None."""
     async with realdb.control_sessionmaker()() as s:
         pid = (await s.execute(text("SELECT pg_backend_pid()"))).scalar_one()
         await s.execute(select(User.id).where(User.id == account_id).with_for_update())
@@ -96,6 +99,12 @@ async def _removal(realdb, account_id, org_id, started: asyncio.Event, go: async
             await s.execute(
                 select(Organization.id).where(Organization.id == org_id).with_for_update()
             )
+            if invitation_id is not None:
+                await s.execute(
+                    select(MembershipInvitation.id)
+                    .where(MembershipInvitation.id == invitation_id)
+                    .with_for_update()
+                )
         except DBAPIError as exc:
             return exc
         finally:
@@ -103,11 +112,11 @@ async def _removal(realdb, account_id, org_id, started: asyncio.Event, go: async
     return None
 
 
-async def _against_a_removal(realdb, act, *, account_id, org_id):
+async def _against_a_removal(realdb, act, *, account_id, org_id, invitation_id=None):
     """``act`` starts while a removal holds the account; once it waits on that
     removal, the removal asks for the workspace. Returns both outcomes."""
     started, go = asyncio.Event(), asyncio.Event()
-    removal = asyncio.create_task(_removal(realdb, account_id, org_id, started, go))
+    removal = asyncio.create_task(_removal(realdb, account_id, org_id, started, go, invitation_id))
     await started.wait()
     acting = asyncio.create_task(act())
     try:
@@ -386,3 +395,250 @@ async def test_a_request_refused_at_the_step_up_waits_for_nobodys_account(realdb
         )
         await holder.rollback()
     assert r.status_code == 403, r.text
+
+
+async def test_a_removal_that_arrives_while_a_client_is_provisioned_waits_its_turn(
+    realdb, monkeypatch
+):
+    """The other order: the request holds the caller and the partner's row, a
+    removal of the caller queues behind it, and only then does provisioning lock
+    the caller on its own session. It must not queue behind the removal, which
+    waits for the request, which waits for provisioning."""
+    a = realdb.info("a")
+    locked = []
+
+    async def _provision_tenant(**kwargs):
+        removal["task"] = asyncio.create_task(_remove())
+        async with asyncio.timeout(20):
+            await removal["started"].wait()
+        await _wait_until_blocked_by(realdb, await _holder_of(realdb, removal["pid"]))
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(text("SET LOCAL lock_timeout = '2s'"))
+            await tenant_provisioning._usable_account(s, kwargs["existing_user_id"], lock=True)
+            locked.append(not removal["task"].done())
+        raise partner_api.AccountUnavailable("stop here")
+
+    removal: dict = {"started": asyncio.Event()}
+
+    async def _remove():
+        async with realdb.control_sessionmaker()() as s:
+            removal["pid"] = (await s.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+            removal["started"].set()
+            await s.execute(select(User.id).where(User.id == a.users["admin"]).with_for_update())
+            await s.execute(
+                select(Organization.id).where(Organization.id == a.org_id).with_for_update()
+            )
+            await s.rollback()
+
+    monkeypatch.setattr(partner_api, "provision_tenant", _provision_tenant)
+    async with _b_child_of_a(realdb, provisioned=True):
+        answer = await asyncio.wait_for(_provision(realdb), 30)
+        await asyncio.wait_for(removal["task"], 30)
+    assert answer.status_code == 401, answer.text
+    assert locked == [True]
+
+
+async def _holder_of(realdb, pid: int) -> int:
+    """The backend ``pid`` waits for, once it waits."""
+    async with asyncio.timeout(20):
+        while True:
+            async with realdb.control_sessionmaker()() as s:
+                blocking = (
+                    await s.execute(text("SELECT pg_blocking_pids(:pid)"), {"pid": pid})
+                ).scalar_one()
+            if blocking:
+                return blocking[0]
+            await asyncio.sleep(0.02)
+
+
+# ---------------------------------------------------------------------------
+# Changes to a pending invitation: the accounts, the workspace, then the row
+# ---------------------------------------------------------------------------
+
+
+async def _pending(realdb, key: str) -> uuid.UUID:
+    async with realdb.control_sessionmaker()() as s:
+        return (
+            await s.execute(
+                select(MembershipInvitation.id).where(
+                    MembershipInvitation.organization_id == realdb.info(key).org_id
+                )
+            )
+        ).scalar_one()
+
+
+async def _set_by_somebody_else(realdb, invitation_id) -> None:
+    """So a role change by the admin writes the column, and needs their row."""
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(MembershipInvitation)
+            .where(MembershipInvitation.id == invitation_id)
+            .values(roles_set_by_id=realdb.info("a").users["cfo"])
+        )
+        await s.commit()
+
+
+async def _change(realdb, key, invitation_id, what):
+    url = f"/api/admin/users/{invitation_id}"
+    async with realdb.client(key=key, role="admin") as c:
+        if what == "roles":
+            return await c.patch(url, json={"role_names": ["ap_manager"]})
+        if what == "address":
+            fresh = f"moved.{uuid.uuid4().hex[:8]}@example.test"
+            return await c.patch(url, json={"email": fresh})
+        if what == "bulk":
+            return await c.post(
+                "/api/admin/users/bulk-delete", json={"user_ids": [str(invitation_id)]}
+            )
+        return await c.delete(url)
+
+
+async def _drop_account(realdb, account_id) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(delete(User).where(User.id == account_id))
+        await s.commit()
+
+
+@pytest.mark.parametrize("who", ["caller", "invited"])
+@pytest.mark.parametrize("what", ["roles", "address", "withdraw", "bulk"])
+async def test_a_change_to_an_invitation_and_a_removal_both_finish(realdb, monkeypatch, what, who):
+    """A removal holds the account, then the workspace, then the invitation
+    that names it (the foreign key clears or deletes it). An acceptance by the
+    invited person asks for the same three."""
+    capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    assert (await _add(realdb, realdb.email("b", "cfo"))).status_code == 201
+    invitation_id = await _pending(realdb, "a")
+    await _set_by_somebody_else(realdb, invitation_id)
+    account = a.users["admin"] if who == "caller" else b.users["cfo"]
+    try:
+        removal, answer = await _against_a_removal(
+            realdb,
+            lambda: _change(realdb, "a", invitation_id, what),
+            account_id=account,
+            org_id=a.org_id,
+            invitation_id=invitation_id,
+        )
+        assert removal is None, removal
+        assert not isinstance(answer, BaseException), answer
+        assert answer.status_code == (204 if what == "withdraw" else 200), answer.text
+        if what == "bulk":
+            assert answer.json()["deleted"] == [str(invitation_id)]
+    finally:
+        await _drop_account(realdb, invitation_id)
+
+
+@pytest.mark.parametrize("what", ["withdraw", "address", "bulk"])
+async def test_ending_a_detached_clients_handover_and_its_acceptance_both_finish(
+    realdb, monkeypatch, what
+):
+    """The owner's invitation: an acceptance holds the workspace ``FOR UPDATE``
+    before the invitation, so whoever withdraws it does too."""
+    capture_outbox(monkeypatch)
+    b = realdb.info("b")
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _strand(realdb, b.org_id)
+        named = await _name_owner(realdb, b.org_id, realdb.email("a", "ap_clerk"))
+        if named.status_code != 200:  # the partner's own staff are refused
+            async with realdb.control_sessionmaker()() as s:
+                s.add(
+                    MembershipInvitation(
+                        organization_id=b.org_id,
+                        email=realdb.email("a", "ap_clerk"),
+                        invited_user_id=realdb.info("a").users["ap_clerk"],
+                        full_name="Client Owner",
+                        role_ids=[],
+                        token_hash=uuid.uuid4().hex,
+                        via="admin",
+                        invited_by_id=realdb.info("a").users["admin"],
+                        expires_at=datetime.now(UTC) + timedelta(days=1),
+                        makes_owner=True,
+                    )
+                )
+                await s.execute(
+                    update(Organization)
+                    .where(Organization.id == b.org_id)
+                    .values(owner_handover_email=realdb.email("a", "ap_clerk"))
+                )
+                await s.commit()
+    invitation_id = await _pending(realdb, "b")
+    try:
+        removal, answer = await _against_a_removal(
+            realdb,
+            lambda: _change(realdb, "b", invitation_id, what),
+            account_id=realdb.info("a").users["ap_clerk"],
+            org_id=b.org_id,
+            invitation_id=invitation_id,
+        )
+        assert removal is None, removal
+        assert not isinstance(answer, BaseException), answer
+        assert answer.status_code == (204 if what == "withdraw" else 200), answer.text
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, b.org_id)
+            assert org.owner_handover_email is None
+    finally:
+        await _drop_account(realdb, invitation_id)
+
+
+@pytest.mark.parametrize("meanwhile", ["accepted", "edited"])
+async def test_an_invitation_changed_during_the_step_up_is_read_again(
+    realdb, monkeypatch, meanwhile
+):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    assert (await _add(realdb, realdb.email("b", "cfo"))).status_code == 201
+    invitation_id = await _pending(realdb, "a")
+
+    async def _someone_else():
+        now = datetime.now(UTC)
+        values = {"accepted_at": now} if meanwhile == "accepted" else {"full_name": "Edited"}
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(MembershipInvitation)
+                .where(MembershipInvitation.id == invitation_id)
+                .values(**values)
+            )
+            await s.commit()
+
+    _committing_step_up(monkeypatch, admin_api, "require_sensitive_step_up", _someone_else)
+    r = await _change(realdb, "a", invitation_id, "roles")
+    async with realdb.control_sessionmaker()() as s:
+        row = await s.get(MembershipInvitation, invitation_id)
+        granted = [role.name for role in await membership_invitations.invited_roles(s, row)]
+    if meanwhile == "accepted":
+        assert r.status_code == 404, r.text
+        assert granted == ["ap_clerk"]
+    else:
+        assert r.status_code == 200, r.text
+        assert r.json()["full_name"] == "Edited"
+        assert granted == ["ap_manager"]
+    assert row.organization_id == a.org_id
+
+
+async def test_a_gated_role_taken_off_meanwhile_needs_the_step_up_again(realdb, monkeypatch):
+    """Re-saving a role it holds asks for nothing; once somebody has taken the
+    role off, the same request would grant it."""
+    capture_outbox(monkeypatch)
+    assert (await _add(realdb, realdb.email("b", "cfo"), role="ap_manager")).status_code == 201
+    invitation_id = await _pending(realdb, "a")
+    hold = admin_api._hold_invitation
+
+    async def _taken_off_first(db, invitation, **kwargs):
+        async with realdb.control_sessionmaker()() as s:
+            clerk = (
+                await s.execute(
+                    select(Role.id).where(Role.name == "ap_clerk", Role.organization_id.is_(None))
+                )
+            ).scalar_one()
+            await s.execute(
+                update(MembershipInvitation)
+                .where(MembershipInvitation.id == invitation_id)
+                .values(role_ids=[str(clerk)])
+            )
+            await s.commit()
+        return await hold(db, invitation, **kwargs)
+
+    monkeypatch.setattr(admin_api, "_hold_invitation", _taken_off_first)
+    r = await _change(realdb, "a", invitation_id, "roles")
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "sensitive_step_up_required"

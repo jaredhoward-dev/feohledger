@@ -414,7 +414,8 @@ async def jit_provision(
         except RateLimitExceeded:
             raise EmailInOtherWorkspace() from None
         if await email_holder(db, email, org.id) == HELD_ELSEWHERE:
-            raise EmailInOtherWorkspace()  # the reservation stands: the spend
+            await reservation.keep()  # the spend
+            raise EmailInOtherWorkspace()
         await reservation.release()
         full_name = (
             claims.get("name")
