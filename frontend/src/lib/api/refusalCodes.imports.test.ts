@@ -50,11 +50,11 @@ describe('refusal codes are imported without the registry', () => {
 
 	it('only the known pages bundle the registry statically', () => {
 		// Each of these uses a registry FUNCTION beyond the shell-loaded reader
-		// (`refusalRegistry.svelte.ts`): signup's `refusalField`, the open-record
-		// list's `openRecordParts`. Move one to the reader, or to a small module,
+		// (`refusalRegistry.svelte.ts`), or pairs its rows with that reader's
+		// result by position: signup's `refusalField`, the privacy page's
+		// `openRecordParts`. Move one to the reader, or to a small module,
 		// before adding a page here: the gated budget counts the heaviest route.
 		const allowed = new Set([
-			'lib/components/admin/UsersPanel.svelte',
 			'routes/admin/privacy/+page.svelte',
 			'routes/signup/+page.svelte'
 		]);
