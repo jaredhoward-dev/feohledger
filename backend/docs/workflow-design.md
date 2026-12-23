@@ -441,7 +441,11 @@ does not refuse and whose authority has not signed another level of the chain
 (the approval gates refuse both), and any eligible escalation target
 (`any`-mode escalation adds them to the pool) — when at
 least one named approver is refused; a level that is short
-with nobody refused is a configuration gap, not reported here. The seat is kept — dropping it would
+with nobody refused is a configuration gap, not reported here. The verdict is
+the same before anyone has signed as after (decisions §878): until the chain has
+state, `chain_levels_for` reads the levels the invoice routes to in the shape a
+started chain stores (`approval_chain.started_level`, which `init_chain_state`
+uses too) and writes nothing. The seat is kept — dropping it would
 weaken a two-signature control to one — and instead
 `approval_chain.segregation_conflicts` detects it and
 `approval_chain_conflict.surface_segregation_conflict` opens one

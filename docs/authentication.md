@@ -2688,8 +2688,8 @@ server-side catchers (the exception agent's escalation rationale, the
 email-approval page, the bulk-approve skip reason) read the English through
 `utils/http.detail_text`. An `approval_segregation` refusal whose params carry
 `chain_conflict: "approval_chain_segregation_conflict"` and a `level` (the
-refused approver holds a seat on an `all`-mode level they can never sign,
-decisions §606) is stated on the web as its own sentence naming that level and
+refused approver holds a seat on a level that cannot clear without them, `all`
+or `any`, whether or not anyone has signed yet; decisions §606, §612, §878) is stated on the web as its own sentence naming that level and
 the `approval_chain_conflict` exception's remedy (reject and have it re-entered
 by someone not on that level; change the level in the workflow definition);
 without a usable `level` it states the base refusal.

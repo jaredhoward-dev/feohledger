@@ -215,6 +215,7 @@ async def nobody_left_to_approve(
         inspection_recorders,
         receipt_recorders,
         segregation_conflicts,
+        started_level,
     )
     from app.services.review_notifications import _named_ids
 
@@ -224,12 +225,9 @@ async def nobody_left_to_approve(
         named = set(_named_ids(approval_config))
     elif strategy == "chain" and instance is not None:
         applicable, _routing = _route_chain(invoice, approval_config, org_settings=org_settings)
-        # A configured level counts `required_approvals`; a routed one, which
-        # is what `segregation_conflicts` reads, calls it `required`
-        # (`init_chain_state`).
         levels = [
-            {**level, "required": level.get("required_approvals", 1)}
-            for level in applicable
+            started_level(level, i)
+            for i, level in enumerate(applicable)
             if level.get("approver_ids") and not _depends_on_the_figures(level)
         ]
         named = {
