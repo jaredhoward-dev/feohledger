@@ -109,7 +109,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "org_has_active_admin_outside": (1, MEMBERS, "the last-admin count of one workspace"),
     },
     "app/services/approval_chain.py": {
-        "active_approvers": (1, MEMBERS, "members_query of the invoice's workspace"),
+        "_active_signers": (1, MEMBERS, "members_query of the invoice's workspace"),
         "is_sole_active_user": (1, MEMBERS, "the active members of one workspace"),
     },
     "app/services/assistant/usage.py": {
