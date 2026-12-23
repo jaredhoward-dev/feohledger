@@ -37,6 +37,16 @@ so nothing in front of the API stops serving it first; the window is the few
 seconds between the two steps, on a tenant whose termination is already
 under way, and ends with the API answering the slug as an unknown tenant.
 
+**An account another workspace uses is never deleted** (decisions §877). A
+workspace that has one when the deletion starts is refused, so the operator sees
+who first. Someone can still join another workspace while the database is dropped
+and the documents are swept, which can take minutes, and refusing then would
+leave a workspace nobody can use or remove. So the control-plane step locks the
+accounts, moves those out the way leaving does, and deletes the rest in the same
+transaction. The locks are not held from the start: that would keep a former
+member from signing in where they work now for as long as the sweep runs. A
+re-run whose database is already gone does the same instead of refusing.
+
 **An ERP OAuth grant is revoked on the way out** (decisions §371). Its tokens
 are sealed in ``provider_credentials``, which the control-plane step deletes, so
 just before that step they are read once and the provider is asked to revoke
@@ -79,7 +89,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import control_session_factory
@@ -92,7 +102,7 @@ from app.services.tenant_provisioning import (
     _assert_safe_db_name,
     _drop_postgres_database,
 )
-from app.services.workspace_locks import hold_accounts_of, hold_closing_workspace
+from app.services.workspace_locks import hold_for_deletion
 
 logger = logging.getLogger(__name__)
 
@@ -279,6 +289,10 @@ class TenantDeletionResult:
     database_dropped: bool
     control_rows_deleted: dict[str, int] = field(default_factory=dict)
     dry_run: bool = False
+    #: Accounts homed here that joined another workspace while this one was
+    #: being deleted, so were moved there and kept (decisions §877). Always 0
+    #: on a closure, which moves them out before it calls.
+    accounts_kept: int = 0
     #: The tenant's ERP OAuth grant, read before its sealed tokens went with
     #: the control plane and revoked best-effort (decisions §371): the
     #: provider key and one of ``erp_oauth.REVOKED`` / ``REVOKE_FAILED`` /
@@ -420,23 +434,12 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
     # Accounts homed here that other workspaces still use would be deleted with
     # it (`DELETE FROM users WHERE organization_id = :org`), taking their other
     # memberships and the ids those workspaces' audit and SoD records key on.
-    # Refused before anything irreversible (#614, decisions §698). Removing
+    # Refused before anything irreversible (#614, decisions §698); once the
+    # database is gone, by an earlier run, they are moved out instead
+    # (`rehome_shared_accounts`, §877). Removing
     # such a person from this workspace first re-homes their account to one
     # they still belong to (`memberships.remove_membership`, §703); deleting
     # the workspace does not do it silently, so the operator sees who first.
-    shared = (
-        await session.execute(
-            text(
-                "SELECT count(DISTINCT u.id) FROM users u "
-                "JOIN memberships m ON m.user_id = u.id "
-                "WHERE u.organization_id = :org AND m.organization_id <> :org"
-            ),
-            {"org": org_id},
-        )
-    ).scalar_one()
-    if shared:
-        raise SharedAccountError(f"{shared} account(s) homed in {slug} belong to other workspaces")
-
     database_exists = bool(
         (
             await session.execute(
@@ -444,6 +447,8 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
             )
         ).scalar()
     )
+    if database_exists:
+        await _refuse_shared_accounts(session, org_id, slug)
 
     plan = TenantDeletionPlan(
         organization_id=org_id,
@@ -458,6 +463,23 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
             await session.execute(count_sql, {"org": org_id, "slug": slug})
         ).scalar_one()
     return plan
+
+
+async def _refuse_shared_accounts(session, org_id: uuid.UUID, slug: str) -> None:
+    """Raise :class:`SharedAccountError` when an account homed in the workspace
+    also belongs to another one."""
+    shared = (
+        await session.execute(
+            text(
+                "SELECT count(DISTINCT u.id) FROM users u "
+                "JOIN memberships m ON m.user_id = u.id "
+                "WHERE u.organization_id = :org AND m.organization_id <> :org"
+            ),
+            {"org": org_id},
+        )
+    ).scalar_one()
+    if shared:
+        raise SharedAccountError(f"{shared} account(s) homed in {slug} belong to other workspaces")
 
 
 def _count_sql_for(table: str):
@@ -561,15 +583,17 @@ async def delete_tenant(
 
     # 3. The control plane, in one transaction: either the tenant is gone from
     #    it or nothing changed, never a half-deleted org.
+    accounts_kept = 0
     if control_session is not None:
         deleted = await _delete_control_rows(control_session, plan)
     else:
         async with control_session_factory() as session:
             async with session.begin():
-                # The order a leave takes them in (decisions §877): the
-                # deletes alone reach the accounts and the organisation last.
-                await hold_accounts_of(session, plan.organization_id)
-                await hold_closing_workspace(session, plan.organization_id, new_homes=())
+                # Whoever joined another workspace since the plan was read
+                # keeps their account (decisions §877).
+                homes = await hold_for_deletion(session, plan.organization_id)
+                await rehome_shared_accounts(session, plan.organization_id, homes)
+                accounts_kept = len(homes)
                 deleted = await _delete_control_rows(session, plan)
 
     logger.info(
@@ -583,6 +607,7 @@ async def delete_tenant(
         objects_deleted=objects_deleted,
         database_dropped=database_dropped,
         control_rows_deleted=deleted,
+        accounts_kept=accounts_kept,
         erp_grant_provider=grant.provider if grant is not None else None,
         erp_grant_revocation=grant_revocation,
         erp_grant_provider_step=grant.provider_step if grant is not None else None,
@@ -590,6 +615,50 @@ async def delete_tenant(
     if grant is not None and grant_revocation == GRANT_REVOKE_AFTER_COMMIT:
         _revoke_after_commit(control_session, slug, grant, result)
     return result
+
+
+async def rehome_shared_accounts(
+    session: AsyncSession, org_id: uuid.UUID, homes: dict[uuid.UUID, uuid.UUID]
+) -> int:
+    """End, the way leaving does, the membership here of every account that
+    also belongs to another workspace, and return how many there were.
+
+    The deletion removes the accounts homed in the workspace, so one another
+    workspace still uses has to move first: the closer's own account, or
+    someone who joined or created another workspace with the same address
+    (#614 Phase 3, §703, §713). `memberships.remove_membership` ends each one's
+    place here; when this was the account's home it re-homes the account (and
+    clears an account-level delegation), so the workspace goes with the
+    membership and not the account.
+
+    Selected by membership, not by the account's home column (#614: new code
+    reads the membership, `tests/test_user_organization_id_readers.py`): the
+    accounts with a membership here and another elsewhere. One homed elsewhere
+    loses only the membership the deletion removes anyway. The rows are already
+    locked (`workspace_locks.hold_for_deletion`), those of the new homes
+    (``homes``) included: chosen again here, one could be another workspace,
+    locked late.
+    """
+    from sqlalchemy.orm import aliased
+
+    from app.models.membership import Membership
+    from app.models.user import User
+    from app.services.memberships import remove_membership
+
+    elsewhere = aliased(Membership)
+    rows = (
+        await session.execute(
+            select(User, Membership)
+            .join(Membership, Membership.user_id == User.id)
+            .where(
+                Membership.organization_id == org_id,
+                exists().where(elsewhere.user_id == User.id, elsewhere.organization_id != org_id),
+            )
+        )
+    ).all()
+    for user, here in rows:
+        await remove_membership(session, user, here, new_home=homes.get(user.id))
+    return len(rows)
 
 
 def _revoke_after_commit(
@@ -746,7 +815,9 @@ async def _stored_access_grant(
 
 
 async def _delete_control_rows(session: AsyncSession, plan: TenantDeletionPlan) -> dict[str, int]:
-    """Step 3's statements, on ``session``; the caller owns the transaction."""
+    """Step 3's statements, on ``session``; the caller owns the transaction,
+    and holds the accounts, so what this last check finds stays true."""
+    await _refuse_shared_accounts(session, plan.organization_id, plan.slug)
     deleted: dict[str, int] = {}
     for table, sql in CONTROL_DELETIONS:
         result = await session.execute(text(sql), {"org": plan.organization_id, "slug": plan.slug})
@@ -774,6 +845,10 @@ def format_confirmation(result: TenantDeletionResult) -> str:
     for table, count in result.control_rows_deleted.items():
         if count:
             lines.append(f"      {table}: {count}")
+    if result.accounts_kept:
+        lines.append(
+            f"  user accounts kept:   {result.accounts_kept}, which belong to another workspace"
+        )
     if result.erp_grant_provider is not None:
         label = "ERP credentials:" if result.erp_grant_provider_step else "ERP OAuth grant:"
         lines.append(

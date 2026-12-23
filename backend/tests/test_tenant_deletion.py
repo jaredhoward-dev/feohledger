@@ -154,10 +154,16 @@ async def test_the_database_goes_first_then_documents_then_the_control_row():
         def begin(self):
             return self
 
+        begin_nested = begin
+
+        def expunge_all(self):
+            pass
+
         async def execute(self, *_args, **_kwargs):
             if "control" not in order:
                 order.append("control")
             result = MagicMock()
+            result.scalar_one.return_value = 0  # no shared account
             result.rowcount = 1
             return result
 
@@ -247,8 +253,14 @@ async def test_an_object_put_after_the_first_listing_is_swept_by_the_second():
         def begin(self):
             return self
 
+        begin_nested = begin
+
+        def expunge_all(self):
+            pass
+
         async def execute(self, *_args, **_kwargs):
             result = MagicMock()
+            result.scalar_one.return_value = 0  # no shared account
             result.rowcount = 0
             return result
 
@@ -370,9 +382,13 @@ class _GrantSession:
         self.savepoints += 1
         return self
 
+    def expunge_all(self):
+        pass
+
     async def execute(self, statement, *_args, **_kwargs):
         result = MagicMock()
         result.scalar_one_or_none.return_value = self.org_settings
+        result.scalar_one.return_value = 0  # no shared account
         if str(statement).lstrip().upper().startswith("DELETE"):
             self.deletes += 1
             result.rowcount = 1

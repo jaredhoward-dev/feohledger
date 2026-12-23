@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 import pytest
 from sqlalchemy import delete, select, text
@@ -21,7 +21,8 @@ from app.api import memberships as memberships_api
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import tenant_deletion, workspace_closure
+from app.services import tenant_deletion, workspace_closure, workspace_locks, workspace_owner
+from app.services.memberships import SharedAccountError
 from app.utils.passwords import pwd_context
 from tests.members import add_member
 from tests.test_erasure_open_records import _role
@@ -31,13 +32,26 @@ from tests.test_membership_sessions import (  # noqa: F401
     _sign_in,
     session_redis,
 )
-from tests.test_workspace_closure import _close, _closure_row, _org_exists, trial  # noqa: F401
+from tests.test_workspace_closure import (  # noqa: F401
+    _close,
+    _closure_row,
+    _database_exists,
+    _org_exists,
+    trial,
+)
 
 
 @asynccontextmanager
-async def _member(realdb, *, home: str, also: str | None = None, ended_in_t: bool = False):
+async def _member(
+    realdb,
+    *,
+    home: str,
+    also: str | None = None,
+    ended_in_t: bool = False,
+    role: str = "ap_clerk",
+):
     """An account with a password, homed in ``home`` and a member there (and
-    in ``also``) as a clerk."""
+    in ``also``), as a clerk unless ``role`` says otherwise."""
     uid = uuid.uuid4()
     person = {"user_id": uid, "email": f"lee-{uid}@example.test"}
     async with realdb.control_sessionmaker()() as s:
@@ -58,7 +72,7 @@ async def _member(realdb, *, home: str, also: str | None = None, ended_in_t: boo
                 s,
                 user,
                 organization_id=realdb.info(key).org_id,
-                role_ids=[await _role(s, "ap_clerk")],
+                role_ids=[await _role(s, role)],
             )
             if key == "t" and ended_in_t:
                 membership.is_active = False
@@ -188,6 +202,88 @@ async def test_while_it_waits_for_an_account_the_workspace_is_free(
     assert done == {"closure": 200, "operator": True, "add_user": 201}[path]
 
 
+@pytest.mark.parametrize("what", ["email", "name_and_admin_role"])
+async def test_changing_a_members_account_takes_it_before_the_workspace(
+    realdb, trial, session_redis, what
+):
+    """The guards take the workspace; the change then writes the account."""
+    org_id = trial["result"].organization_id
+    async with _member(realdb, home="t", role="admin") as lee:
+        body = {
+            "email": {"email": f"new-{lee['email']}"},
+            "name_and_admin_role": {"full_name": "Lee Later", "role_names": ["ap_clerk"]},
+        }[what]
+
+        async def _change():
+            async with realdb.client(key="t", role="admin") as c:
+                return await c.patch(f"/api/admin/users/{lee['user_id']}", json=body)
+
+        async with realdb.control_sessionmaker()() as holder:
+            await holder.execute(select(User.id).where(User.id == lee["user_id"]).with_for_update())
+            running = asyncio.create_task(_change())
+            try:
+                await _someone_waits_for_a_lock(realdb)
+                free = await _free(realdb, _row(Organization, org_id))
+            finally:
+                await holder.rollback()
+            done = await running
+        assert free
+        assert done.status_code == 200, done.text
+
+
+async def test_an_address_changed_while_the_workspace_closes_both_finish(
+    realdb, trial, monkeypatch
+):
+    """The admin has asked for the workspace's lock and is about to write the
+    former member's address when the closure starts."""
+    monkeypatch.setattr(workspace_closure, "LOCK_TIMEOUT", "30s")
+    lock = workspace_owner.lock_ownership
+    workspace_held = asyncio.Event()
+
+    async def _once_the_closure_waits(db, org_id):
+        await lock(db, org_id)
+        workspace_held.set()
+        await _someone_waits_for_a_lock(realdb)
+
+    monkeypatch.setattr(workspace_owner, "lock_ownership", _once_the_closure_waits)
+
+    async with _member(realdb, home="t", ended_in_t=True) as lee:
+
+        async def _change():
+            async with realdb.client(key="t", role="admin") as c:
+                return await c.patch(
+                    f"/api/admin/users/{lee['user_id']}", json={"email": f"new-{lee['email']}"}
+                )
+
+        async def _close_after():
+            async with asyncio.timeout(20):
+                await workspace_held.wait()
+            return await _close(realdb, trial["slug"])
+
+        changed, closed = await asyncio.gather(_change(), _close_after())
+        assert changed.status_code == 200, changed.text
+        assert closed.status_code == 200, closed.text
+
+
+async def test_changing_an_account_deleted_meanwhile_is_not_found(realdb, trial):
+    async with _member(realdb, home="t") as lee:
+
+        async def _change():
+            async with realdb.client(key="t", role="admin") as c:
+                return await c.patch(
+                    f"/api/admin/users/{lee['user_id']}", json={"full_name": "Lee Later"}
+                )
+
+        async with realdb.control_sessionmaker()() as holder:
+            await holder.execute(delete(User).where(User.id == lee["user_id"]))
+            running = asyncio.create_task(_change())
+            try:
+                await _someone_waits_for_a_lock(realdb)
+            finally:
+                await holder.commit()
+            assert (await running).status_code == 404
+
+
 async def test_an_account_that_stays_locked_refuses_the_closure(realdb, trial, monkeypatch):
     monkeypatch.setattr(workspace_closure, "LOCK_TIMEOUT", "300ms")
     async with _member(realdb, home="b", also="t", ended_in_t=True) as lee:
@@ -245,13 +341,14 @@ async def test_every_account_and_new_home_is_held_until_the_end(realdb, trial):
 # ---------------------------------------------------------------------------
 
 
-def _joining(realdb, monkeypatch, *, active: bool, times: int) -> list[dict[str, bool]]:
+@contextmanager
+def _joining(realdb, monkeypatch, *, active: bool, times: int):
     """Add an account to t each time the closure holds the accounts and is
-    about to take the workspace, ``times`` at most. Returns what each attempt
+    about to take the workspace, ``times`` at most. Yields what each attempt
     found free: the workspace row, and the accounts added so far."""
     found: list[dict[str, bool]] = []
     added: list[uuid.UUID] = []
-    hold = workspace_closure.hold_closing_workspace
+    hold = workspace_locks.hold_closing_workspace
 
     async def _join_first(session, org_id, *, new_homes):
         found.append(
@@ -278,15 +375,17 @@ def _joining(realdb, monkeypatch, *, active: bool, times: int) -> list[dict[str,
             added.append(uid)
         await hold(session, org_id, new_homes=new_homes)
 
-    monkeypatch.setattr(workspace_closure, "hold_closing_workspace", _join_first)
-    return found
+    # Undone before `trial` removes what is left of the workspace.
+    with monkeypatch.context() as patched:
+        patched.setattr(workspace_locks, "hold_closing_workspace", _join_first)
+        yield found
 
 
 async def test_someone_who_joins_meanwhile_refuses_the_closure(realdb, trial, monkeypatch):
     """Seen under the workspace's lock, which is given up before their account
     is asked for: the second attempt finds the workspace free and holds them."""
-    found = _joining(realdb, monkeypatch, active=True, times=1)
-    resp = await _close(realdb, trial["slug"])
+    with _joining(realdb, monkeypatch, active=True, times=1) as found:
+        resp = await _close(realdb, trial["slug"])
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["params"]["blockers"] == [workspace_closure.BLOCKER_OTHER_USERS]
     assert found == [
@@ -304,8 +403,8 @@ async def test_an_ended_member_added_meanwhile_is_deleted_with_the_rest(realdb, 
         forgotten.append(user_ids)
 
     monkeypatch.setattr(workspace_closure, "_forget_runtime_state", _forget)
-    found = _joining(realdb, monkeypatch, active=False, times=1)
-    resp = await _close(realdb, trial["slug"])
+    with _joining(realdb, monkeypatch, active=False, times=1) as found:
+        resp = await _close(realdb, trial["slug"])
     assert resp.status_code == 200, resp.text
     assert len(found) == 2
     assert len(forgotten[0]) == 2  # the owner, and the account the retry found
@@ -315,13 +414,13 @@ async def test_an_ended_member_added_meanwhile_is_deleted_with_the_rest(realdb, 
 
 
 async def test_a_workspace_people_keep_joining_is_refused(realdb, trial, monkeypatch):
-    found = _joining(realdb, monkeypatch, active=False, times=99)
-    resp = await _close(realdb, trial["slug"])
+    with _joining(realdb, monkeypatch, active=False, times=99) as found:
+        resp = await _close(realdb, trial["slug"])
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["params"]["blockers"] == [
         workspace_closure.BLOCKER_RECORDS_UNVERIFIABLE
     ]
-    assert len(found) == workspace_closure.LOCK_ATTEMPTS
+    assert len(found) == workspace_locks.LOCK_ATTEMPTS
     assert await _closure_row(realdb, trial["result"].organization_id) is None
     trial["swept"].assert_not_awaited()
 
@@ -329,7 +428,7 @@ async def test_a_workspace_people_keep_joining_is_refused(realdb, trial, monkeyp
 async def test_a_closer_who_loses_their_place_meanwhile_is_refused(realdb, trial, monkeypatch):
     """The closer is judged under the locks, not by what was read to choose
     where a shared account goes."""
-    hold = workspace_closure.hold_closing_workspace
+    hold = workspace_locks.hold_closing_workspace
 
     async def _end_the_closer_first(session, org_id, *, new_homes):
         async with realdb.control_sessionmaker()() as s:
@@ -340,13 +439,14 @@ async def test_a_closer_who_loses_their_place_meanwhile_is_refused(realdb, trial
             await s.commit()
         await hold(session, org_id, new_homes=new_homes)
 
-    monkeypatch.setattr(workspace_closure, "hold_closing_workspace", _end_the_closer_first)
     async with realdb.control_sessionmaker()() as s:
         owner = await s.get(User, trial["result"].user_id)
         await add_member(s, owner, organization_id=realdb.info("b").org_id)
         await s.commit()
     try:
-        resp = await _close(realdb, trial["slug"])
+        with monkeypatch.context() as patched:
+            patched.setattr(workspace_locks, "hold_closing_workspace", _end_the_closer_first)
+            resp = await _close(realdb, trial["slug"])
         assert resp.status_code == 403, resp.text
         assert await _org_exists(realdb, trial["result"].organization_id)
     finally:
@@ -358,3 +458,102 @@ async def test_a_closer_who_loses_their_place_meanwhile_is_refused(realdb, trial
                 )
             )
             await s.commit()
+
+
+# ---------------------------------------------------------------------------
+# An operator's removal: someone joins another workspace while it runs
+# ---------------------------------------------------------------------------
+
+
+async def _join_b(realdb, uid) -> None:
+    """As an acceptance does: the account's lock, then the membership."""
+    async with realdb.control_sessionmaker()() as s:
+        user = (await s.execute(select(User).where(User.id == uid).with_for_update())).scalar_one()
+        await add_member(s, user, organization_id=realdb.info("b").org_id)
+        await s.commit()
+
+
+async def _lives_in_b(realdb, uid) -> bool:
+    b = realdb.info("b").org_id
+    async with realdb.control_sessionmaker()() as s:
+        home = (
+            await s.execute(select(User.organization_id).where(User.id == uid))
+        ).scalar_one_or_none()
+        member_of = (
+            (await s.execute(select(Membership.organization_id).where(Membership.user_id == uid)))
+            .scalars()
+            .all()
+        )
+    return home == b and member_of == [b]
+
+
+async def test_a_join_during_the_sweep_keeps_the_account(realdb, trial):
+    """The database is gone by then, so refusing is no answer: the account
+    moves to where it now belongs, and the confirmation says it was kept."""
+    async with _member(realdb, home="t") as lee:
+
+        async def _join_once(_prefix):
+            if trial["swept"].await_count == 1:
+                await _join_b(realdb, lee["user_id"])
+            return 0
+
+        trial["swept"].side_effect = _join_once
+        result = await tenant_deletion.delete_tenant(trial["slug"])
+        assert await _lives_in_b(realdb, lee["user_id"])
+        assert not await _org_exists(realdb, trial["result"].organization_id)
+        async with realdb.control_sessionmaker()() as s:
+            assert await s.get(User, trial["result"].user_id) is None
+        assert result.accounts_kept == 1
+        assert "user accounts kept:   1," in tenant_deletion.format_confirmation(result)
+
+
+async def test_a_removal_that_fails_after_a_join_is_finished_by_a_re_run(realdb, trial):
+    async with _member(realdb, home="t") as lee:
+
+        async def _join_then_fail(_prefix):
+            await _join_b(realdb, lee["user_id"])
+            raise RuntimeError("storage is down")
+
+        trial["swept"].side_effect = _join_then_fail
+        with pytest.raises(RuntimeError, match="storage is down"):
+            await tenant_deletion.delete_tenant(trial["slug"])
+        assert await _org_exists(realdb, trial["result"].organization_id)
+
+        trial["swept"].side_effect = None
+        result = await tenant_deletion.delete_tenant(trial["slug"])
+        assert not result.database_dropped
+        assert result.accounts_kept == 1
+        assert await _lives_in_b(realdb, lee["user_id"])
+        assert not await _org_exists(realdb, trial["result"].organization_id)
+
+
+async def test_an_account_shared_before_the_removal_starts_refuses_it(realdb, trial):
+    """Before anything is destroyed the operator is still told."""
+    async with _member(realdb, home="t", also="b"):
+        with pytest.raises(SharedAccountError):
+            await tenant_deletion.delete_tenant(trial["slug"])
+        trial["swept"].assert_not_awaited()
+        assert await _database_exists(trial["result"].db_name)
+
+
+async def test_someone_who_joins_both_while_the_removal_locks_is_kept(realdb, trial, monkeypatch):
+    """Added here and to b between the accounts' locks and the workspace's."""
+    hold = workspace_locks.hold_closing_workspace
+    async with _member(realdb, home="b") as lee:
+        joined = False
+
+        async def _join_first(session, org_id, *, new_homes):
+            nonlocal joined
+            if not joined:
+                joined = True
+                async with realdb.control_sessionmaker()() as s:
+                    user = await s.get(User, lee["user_id"])
+                    user.organization_id = org_id
+                    await add_member(s, user, organization_id=org_id)
+                    await s.commit()
+            await hold(session, org_id, new_homes=new_homes)
+
+        monkeypatch.setattr(workspace_locks, "hold_closing_workspace", _join_first)
+        result = await tenant_deletion.delete_tenant(trial["slug"])
+        assert result.accounts_kept == 1
+        assert await _lives_in_b(realdb, lee["user_id"])
