@@ -88,7 +88,11 @@ from app.services import discount_offers as offers_svc
 from app.services.analytics import bucket_outflows
 from app.services.ap_commitments import commitment_rows
 from app.services.assistant import usage as usage_service
-from app.services.assistant.orchestrator import run_turn, run_turn_streaming
+from app.services.assistant.orchestrator import (
+    AssistantMemberGone,
+    run_turn,
+    run_turn_streaming,
+)
 from app.services.assistant.tools.cashflow import _horizon, propose_payment_plan
 from app.services.assistant.tools.optimizer import _cost_of_capital, run_discount_optimization
 from app.services.assistant.tools.schemas import ProposePaymentPlanParams
@@ -106,6 +110,7 @@ from app.services.currency_conversion import (
     resolve_reporting_currency,
 )
 from app.services.discount_auto_trigger import settled_invoice_status
+from app.services.memberships import MEMBERSHIP_ENDED
 from app.services.payment_gates import PAYABLE_INVOICE_STATUSES
 from app.services.payment_run_notices import notify_run_awaiting_cfo
 from app.services.payment_runs import PaymentRunItemInput, create_payment_run_for_invoices
@@ -206,6 +211,11 @@ async def copilot(
         )
     except AssistantBudgetExceeded as exc:
         raise _budget_exceeded_http(exc)
+    except AssistantMemberGone:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(MEMBERSHIP_ENDED, "You are no longer a member of this workspace."),
+        ) from None
 
     return ChatResponse(
         conversation_id=conversation_id,

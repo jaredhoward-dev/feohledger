@@ -91,8 +91,11 @@ records). Per subject type:
   `assistant_conversations` + `assistant_messages` (what they asked the
   assistant and what it answered; [below](#assistant-conversations)),
   `expense_reports` + `expenses` (every line on their own reports, and every
-  line they created that is on no report; a line they added to a colleague's
-  report is the colleague's), `ownership_claims`
+  line they created that is on no report. A line they added to a colleague's
+  report is the colleague's. A line made from a corporate-card transaction is
+  left out while it is on no report: the transaction names no cardholder, so
+  whoever made the line is recorded as its creator though the spending may be a
+  colleague's), `ownership_claims`
   ([below](#ownership-claims)), `legal_acceptances` (the Terms / Privacy
   versions they accepted **while acting in this workspace**, when and through
   which control — kept by erasure as contract evidence, decisions §495),
@@ -162,6 +165,9 @@ tools it used; what a tool returned is the workspace's records and is left out.
 
 An erasure deletes the conversations with every message
 (`record_counts.assistant_conversations_deleted`), in the workspace it runs in.
+An answer still being written when the person is erased or removed is not kept:
+the turn checks they are still a member, under the account's lock, before it
+saves anything (`memberships.hold_member`).
 
 #### Ownership claims
 
@@ -170,7 +176,12 @@ took part in: `role` is `claimant`, `co_signer` or `owner`, with the dates, the
 backing, the outcome and its reason. Who else took part is left out
 (Art. 15(4)), and so is the DNS value that proves a claim. A workspace's export
 holds its own claims; the person's own export holds all of them, each with its
-`workspace`. An erasure keeps the rows: they hold ids and no name or address,
+`workspace`, one they have left included. **A limit:** a claim names the owner
+it was made against by their membership only. Once that membership is gone
+(they left, or were removed), a claim made against them is in neither export
+unless they ended it themselves, by cancelling it or transferring the
+workspace: nothing else on the row says who the owner was. The workspace's own
+trail of the claim is unaffected. An erasure keeps the rows: they hold ids and no name or address,
 and they record how control of the workspace changed hands.
 
 #### Privacy requests about the subject
@@ -336,7 +347,8 @@ audit trail names them by):
 
 - it resolves only on this tenant's own evidence of the id (an audit row they
   authored, a notification addressed to them, a chat message they wrote, an
-  assistant conversation of theirs, an expense line they created); an
+  assistant conversation of theirs, an expense line of their own on no
+  report, by the rule above); an
   id from anywhere else is the same 404 as an id that names nobody;
 - the export's `profile` is `{id, is_active: false, former_member: true,
   organization_id}`: no name, no address, no roles. The account row is not
@@ -344,8 +356,10 @@ audit trail names them by):
 - the erasure applies the same per-workspace rules as a member's (below) to
   what is left, and answers `noop` when nothing is. The one address it knows
   for the scheduled reports is the one this workspace invited them at, and it
-  is left alone if a member here has that address now. Without an invitation,
-  an admin removes the address on the report itself.
+  is left alone if a member here has that address now. Without an invitation
+  naming them (never invited, or the account was erased since and the
+  invitation redacted with it), an admin removes the address on the report
+  itself ([below](#scheduled-report-recipients)).
 
 An admin deleting someone whose account **only this workspace uses** deletes
 the account row itself, with its passkeys, roles and invitations (they go by
@@ -505,7 +519,9 @@ workspace.
 Refused with `409` for a `user` who is this workspace's owner
 (`workspace_owner_protected`, decisions §703), a party to its open backed
 ownership claim (`owner_claim_party_protected`, §709; not when they ask for
-themselves), or its last active admin (`erasure_last_admin`, the guard every
+themselves), someone a scheduled report is being sent to at that moment
+(`erasure_report_being_sent`, [below](#scheduled-report-recipients)), or its
+last active admin (`erasure_last_admin`, the guard every
 other removal of an admin has, §293). Each is asked of this workspace alone.
 
 #### Deferred while open records still name the person
@@ -995,8 +1011,27 @@ send to is **paused**: it is not run, does not fail each time, and is sent to
 no one else. Switching it on again is refused (`409
 scheduled_report_no_recipients`) until it names someone. Each change writes a
 `scheduled_report.updated` audit row with `reason: privacy_erasure`, the number
-of recipients left and no address. Another workspace's reports are that
-workspace's to change.
+of recipients left and no address.
+
+**A report being sent refuses the erasure.** A send holds the report's row
+until the last email is out, possibly for minutes, and the erasure holds the
+person's account and workspace rows. So it waits two seconds for the row and then
+answers `409 erasure_report_being_sent`: nothing was erased, no request is
+recorded, and the same request works once the send is over. The step runs
+before anything that cannot be undone (stored documents, sessions, a hand-over
+in another workspace), so an erasure is never reported done with the address
+still listed. The admin's erasure, its override and the person's own deletion
+all answer it. The `erasure-deferral-close` sweep never does: it closes
+requests whose account is already erased and erases nothing itself.
+
+**What it does not reach: the person's address on another workspace's
+reports.** Erasing the account changes the report lists of the workspace the
+request ran in and no other. A workspace the person had left, or was
+deactivated in, keeps the address on its reports and goes on sending to it. Its
+own later erasure of that person cannot find it either: the account's address
+is a tombstone by then, and the account's erasure also redacted the invitation
+that workspace held, which was its only other copy. An admin there has to take
+the address off the report by hand (`docs/followups.md`).
 
 ### Signup verifications
 
@@ -1005,7 +1040,9 @@ name, company, IP, user agent). The `signup-verification-purge` sweep deletes
 each one a day after its link expires, spent or not, and an account's erasure
 deletes the person's at once. A deleted link answers exactly as an expired one
 does (the uniform 410), so it can never be used again. The Terms acceptance it
-carried is already in `legal_acceptances`.
+carried is already in `legal_acceptances`. **Neither export lists these
+rows**: one that has not been purged yet (up to a day after its link expires)
+is not shown to the person or to a workspace.
 
 ### Erasing a membership and erasing an account
 
@@ -1016,10 +1053,10 @@ happens to the account.
 | | A workspace's erasure (`POST /api/privacy/erasure`) | The person's own (`POST /api/auth/account/erasure`) |
 |---|---|---|
 | Who | an admin of that workspace | the person, on a session their own password established, after the account's step-up |
-| This workspace's records of the person | erased by the row above: notifications and assistant conversations deleted, chat author name cleared, their address taken off the scheduled reports, the person's own documents deleted, its invitations of them and its assistant-meter rows deleted; money trail and audit trail kept | the same, in the workspace the request is made from |
+| This workspace's records of the person | erased by the row above: notifications and assistant conversations deleted, chat author name cleared, their address taken off this workspace's scheduled reports, the person's own documents deleted, its invitations of them and its assistant-meter rows deleted; money trail and audit trail kept | the same, in the workspace the request is made from |
 | The account, when **no other workspace uses it** | erased: the row above in full. The tombstone keeps its membership row so the trail can resolve the id, but not its role grants: they are removed (uncounted, as on the shared row below), so no custom role is left "assigned" to someone no roster shows | erased: the row above in full, role grants included |
 | The account, when **other workspaces use it** | **untouched**: address, name, password, second factor, passkeys, language and identity-provider link are the person's. The membership here is deleted, with its roles, notification preferences, push devices and out-of-office; delegations in this workspace that name the person are cleared; this workspace's sessions end | refused until the person is an active member of no other workspace |
-| Other workspaces | untouched: their memberships, sessions, data, money trail and invitations | untouched, apart from the account's identity now reading as erased wherever a row still points at it, including on the invitation they accepted there |
+| Other workspaces | untouched: their memberships, sessions, data, money trail and invitations | untouched, apart from the account's identity now reading as erased wherever a row still points at it, including on the invitation they accepted there. Their address stays on those workspaces' scheduled reports ([above](#scheduled-report-recipients)) |
 
 **A workspace's erasure of a shared person answers exactly as the erasure of
 a sole member does.** The response, the `privacy.erasure` audit row and the
@@ -1112,6 +1149,7 @@ spool file like the complete DSAR bundle and never stored:
     "assistant_usage": [{ "period", "input_tokens", "output_tokens", "turns", "workspace" }],
     "ownership_disputes": [ /* as in a workspace's export, plus "workspace" */ ],
     "ownership_claims": [ /* as in a workspace's export, plus "workspace" */ ]
+    // Not listed: a signup verification that has not been purged yet.
   },
   "record_counts": { "passkeys": 1, "workspaces": 2 /* … */ }
 }

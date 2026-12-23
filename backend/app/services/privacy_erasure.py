@@ -1017,8 +1017,6 @@ async def _erase_user_tenant_content(
     organization_id: uuid.UUID,
     tenant_db: AsyncSession,
     result: ErasureResult,
-    addresses: Collection[str],
-    actor_id: uuid.UUID | None,
 ) -> None:
     """ONE workspace's tenant-side content about an employee that is not a
     financial record. Shared by the account's erasure and a membership's, so
@@ -1033,9 +1031,9 @@ async def _erase_user_tenant_content(
 
     Their conversations with the assistant are deleted with every message:
     nobody else can open one, and the figures in them are copies of records
-    the workspace keeps. ``addresses`` (what this workspace knows them by)
-    come off its scheduled reports' recipient lists, last, because that waits
-    for a report being sent (decisions §888).
+    the workspace keeps. Their address on its scheduled reports is not here:
+    that step can refuse, so each caller runs it before its first irreversible
+    one (:func:`_take_off_reports`).
     """
     # The messages go by the foreign key's ON DELETE CASCADE.
     result.conversations_deleted = int(
@@ -1078,9 +1076,29 @@ async def _erase_user_tenant_content(
     for m in msgs:
         m.author_name = None
     result.chat_names_cleared = len(msgs)
-    result.report_recipient_entries_removed = await remove_recipients(
-        tenant_db, organization_id=organization_id, addresses=addresses, actor_id=actor_id
-    )
+
+
+async def _take_off_reports(
+    tenant_db: AsyncSession | None,
+    *,
+    organization_id: uuid.UUID,
+    addresses: Collection[str],
+    actor_id: uuid.UUID | None,
+    result: ErasureResult,
+) -> None:
+    """Take ``addresses`` (what this workspace knows the person by) off its
+    scheduled reports' recipient lists (decisions §888).
+
+    Raises ``scheduled_reports.ReportBeingSent`` when one of them is being
+    sent, so it runs before anything is deleted from storage, any session is
+    ended or another workspace's hand-over is committed: the caller rolls both
+    sessions back and the whole erasure is asked for again. It is never
+    reported done with the address still listed.
+    """
+    if tenant_db is not None:
+        result.report_recipient_entries_removed = await remove_recipients(
+            tenant_db, organization_id=organization_id, addresses=addresses, actor_id=actor_id
+        )
 
 
 async def _erase_former_member(
@@ -1140,6 +1158,13 @@ async def _erase_former_member(
                 )
             ).scalars()
         )
+    await _take_off_reports(
+        tenant_db,
+        organization_id=organization_id,
+        addresses=addresses,
+        actor_id=actor_id,
+        result=result,
+    )
     if tenant_db is not None:
         await _erase_documents(
             subject_type=SUBJECT_USER,
@@ -1154,8 +1179,6 @@ async def _erase_former_member(
             organization_id=organization_id,
             tenant_db=tenant_db,
             result=result,
-            addresses=addresses,
-            actor_id=actor_id,
         )
     result.assistant_usage_rows_deleted += int(
         (
@@ -1253,8 +1276,6 @@ async def _erase_membership(
             organization_id=organization_id,
             tenant_db=tenant_db,
             result=result,
-            addresses=[user.email],
-            actor_id=actor_id,
         )
 
     meter_rows = (
@@ -1348,7 +1369,9 @@ async def erase_user(
     (``LastAdminLockout``), nor anyone open records still rest on
     (``segregation_holds.HeldByOpenRecords``, decisions §754): the erasure is
     deferred until those records are settled, and the workspace deactivates
-    the member meanwhile. When all that holds them is work someone else put on
+    the member meanwhile. Nor while a report that lists their address is being
+    sent (``scheduled_reports.ReportBeingSent``): that one is not recorded, the
+    request is simply made again. When all that holds them is work someone else put on
     them, it goes to the workspace's owner and the erasure proceeds (§868).
     Someone already erased, or no longer a member, is never held: nothing
     about their id changes.
@@ -1493,6 +1516,13 @@ async def erase_user(
         # refuse.
         to_hand_over = await refuse_while_open_records_hold(control_db, organization_id, subject_id)
     if membership_only:
+        await _take_off_reports(
+            tenant_db,
+            organization_id=organization_id,
+            addresses=[user.email],
+            actor_id=actor_id,
+            result=result,
+        )
         await hand_over_or_refuse(
             tenant_db,
             control_db,
@@ -1545,6 +1575,14 @@ async def erase_user(
     # owner's account: this workspace's owner was refused above, and an owner
     # is an active member, so nothing should reach this line owning one.
     await refuse_if_owns_any(control_db, user.id)
+    # Before the hand-over, which commits in other workspaces.
+    await _take_off_reports(
+        tenant_db,
+        organization_id=organization_id,
+        addresses=[] if tombstoned else [user.email],
+        actor_id=actor_id,
+        result=result,
+    )
     await hand_over_or_refuse(
         tenant_db,
         control_db,
@@ -1670,8 +1708,6 @@ async def erase_user(
             organization_id=organization_id,
             tenant_db=tenant_db,
             result=result,
-            addresses=[] if tombstoned else [user.email],
-            actor_id=actor_id,
         )
 
     # The workspace's invitations of this person (#614 Phase 3, decisions

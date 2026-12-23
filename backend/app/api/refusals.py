@@ -818,6 +818,16 @@ SCHEDULED_REPORT_NO_RECIPIENTS_MESSAGE = (
 )
 
 
+#: An erasure (`POST /api/privacy/erasure`, `/requests/{id}/override`,
+#: `POST /api/auth/account/erasure`) met a scheduled report that lists the
+#: person and is being sent (decisions §888). Nothing was erased; ask again.
+ERASURE_REPORT_BEING_SENT = "erasure_report_being_sent"
+ERASURE_REPORT_BEING_SENT_MESSAGE = (
+    "A scheduled report that goes to this person is being sent right now, so nothing "
+    "was erased. Try again in a few minutes."
+)
+
+
 #: `POST /api/privacy/requests/{id}/extension` (decisions §867): the request
 #: named is not an erasure of a member that is still deferred.
 ERASURE_EXTENSION_NOT_DEFERRED = "erasure_extension_not_deferred"
