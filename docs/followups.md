@@ -361,6 +361,32 @@ nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
 
+### Punch-out: what a buyer is told when a cart is refused (2026-12-23)
+
+- [ ] **(c) A refused punch-out cart tells the buyer nothing, and
+      convert's two refusals are English only.** The supplier's cart
+      return (`POST /api/catalogs/punchout/return/{slug}`) is public and
+      answers 204 on every path, so `invalid_cart_currency`,
+      `invalid_cart_line` and `mixed_cart_currency`
+      (`catalog_service.apply_returned_cart`, decisions §650) reach only
+      the server log: the session stays `pending` and the buyer reads
+      "Awaiting cart" and "No cart returned yet" for a cart that did come
+      back and was refused. Separately,
+      `POST /api/catalogs/punchout/sessions/{id}/convert` answers two 422s
+      as a plain English `detail` (a session that is not `returned`, with
+      the raw status value in the sentence, and a session whose cart
+      states no currency), which the punch-out dialog toasts as sent in
+      every locale. **Durable fix:** record the PII-free refusal code on
+      the session when a matched, pending session's cart is refused (a
+      tenant column, every tenant migrated), return it on
+      `GET /api/catalogs/punchout/sessions/{id}`, and have the dialog say
+      in the reader's language why the cart was not accepted and what to
+      change at the supplier; the public route keeps its silent 204. Make
+      convert's two refusals `coded_refusal`s (status as a param, labelled
+      by `catalogs.punchout.status.*`) with `codedRefusals.ts` entries in
+      all six locales. **Trigger:** the first customer on a live cXML or
+      OCI supplier, or the next change to the punch-out dialog.
+
 ### Surfaced by the round of 2026-12-12 (PR #869)
 
 - [ ] **(c) Counsel: confirm the basis for withholding AP's fraud-control
