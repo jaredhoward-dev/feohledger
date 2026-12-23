@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import and_, case, extract, func, or_, select, true
+from sqlalchemy import and_, case, extract, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice import Invoice
@@ -798,7 +798,6 @@ async def build_1099_report(
     splits = rails.applies_to(Payment.amount)
     split_own = and_(splits, reported.is_payment_amount)
     split_recorded = and_(splits, reported.is_recorded_usd)
-    split = or_(split_own, split_recorded)
     card_share = case(
         (split_own, rails.card_amount),
         (split_recorded, func.round(reported.amount * rails.card_amount / Payment.amount, 2)),
