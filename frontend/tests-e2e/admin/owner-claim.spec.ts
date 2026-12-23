@@ -61,6 +61,17 @@ const CLAIM = {
 };
 
 test.describe('ownership claim', () => {
+	/**
+	 * Each action here ends with the page re-reading `/api/auth/me`, which
+	 * `meAs` answers through `route.fetch()`. That re-read can still be in
+	 * flight when the last assertion resolves, and the teardown then disposes
+	 * the response under the handler. Retire the handlers first, as
+	 * `a11y/target-size.spec.ts` explains.
+	 */
+	test.afterEach(async ({ page }) => {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
+
 	test('an independent admin claims ownership from the owner’s edit dialog', async ({ page }) => {
 		const email = ownerEmail();
 		expect(email, 'the worker workspace has an owner (scripts/seed.py)').toContain('@');
