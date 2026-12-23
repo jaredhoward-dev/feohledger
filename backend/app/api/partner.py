@@ -664,8 +664,8 @@ async def _vet_owner_address(
     if owner_account is None:
         await reservation.release()
     else:
+        await reservation.keep()  # the spend, whatever the checks below answer
         await _refuse_own_people(db, partner.id, caller.id, owner_account)
-    # Otherwise the reservation stands: it is the spend.
     return owner_account
 
 

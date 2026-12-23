@@ -121,7 +121,7 @@ from app.services.workspace_locks import (
     hold_invitation_rows,
     hold_people,
 )
-from app.utils.emails import normalize_email
+from app.utils.emails import email_matches, normalize_email
 from app.utils.search import ilike_contains
 from app.utils.tenant_urls import tenant_base_url
 
@@ -925,7 +925,7 @@ async def _refuse_taken_email(
         await _refuse_held_email(db, org_id, email, exclude_user_id=exclude_user_id)
     except HTTPException as exc:
         if exc.detail == EMAIL_IN_OTHER_WORKSPACE_DETAIL:
-            reservation.keep()
+            await reservation.keep()
         raise
     finally:
         await reservation.release()
@@ -1137,45 +1137,12 @@ async def create_user(
 
     # Case-insensitive, and stored normalized: `users.email` is a login
     # identifier, so `Jane@Acme.com` and `jane@acme.com` are one person
-    # (`utils/emails`). The budget is checked before the address is looked up.
+    # (`utils/emails`).
     email = normalize_email(body.email)
-    # Reserved in Redis, atomically, before anything is looked up or locked: a
-    # burst of parallel adds cannot all pass it before any spends (security
-    # review M4), and a step-up's commit does not give it back.
-    reservation = await _reserve_email_budget(org_id, email)
-    try:
-        return await _add_reserved(
-            db,
-            body=body,
-            email=email,
-            user=user,
-            org_id=org_id,
-            host=host,
-            reservation=reservation,
-        )
-    finally:
-        # Given back unless an account elsewhere was met (`email_budget`).
-        await reservation.release()
-
-
-async def _add_reserved(
-    db: AsyncSession,
-    *,
-    body: CreateUserRequest,
-    email: str,
-    user: User,
-    org_id: uuid.UUID,
-    host: str | None,
-    reservation: email_budget.Reservation,
-):
-    """The rest of :func:`create_user`, under the address's reservation.
-
-    Every refusal that needs no lock comes first, the step-up last of them:
-    a passkey's commits this session, which would release a lock taken before
-    it. Then the accounts the new row names, by id, then the workspace
-    (decisions §884), and what was decided without them is decided again. A
-    request refused before that has waited for nobody's account, so probing
-    with one shows nothing about the address."""
+    # Every refusal that needs neither the budget nor a lock comes first, the
+    # step-up last of them. A request refused here has looked up no account
+    # elsewhere, waited for nobody's and reserved nothing, so it neither shows
+    # anything about the address nor holds a place others need (§884).
     await _refuse_already_here(db, org_id, email)
 
     # Nowhere to point a set-password link → refuse before creating anything.
@@ -1195,6 +1162,43 @@ async def _add_reserved(
         user, body.step_up, _step_up_gated_roles(roles), db=db, host=host
     )
 
+    # Reserved in Redis, atomically, before an account elsewhere is looked up
+    # or locked: a burst of parallel adds cannot all pass it before any spends
+    # (security review M4).
+    reservation = await _reserve_email_budget(org_id, email)
+    try:
+        return await _add_reserved(
+            db,
+            body=body,
+            email=email,
+            roles=roles,
+            user=user,
+            org_id=org_id,
+            org_row=org_row,
+            step_up_proof=step_up_proof,
+            reservation=reservation,
+        )
+    finally:
+        # Given back unless an account elsewhere was met (`email_budget`).
+        await reservation.release()
+
+
+async def _add_reserved(
+    db: AsyncSession,
+    *,
+    body: CreateUserRequest,
+    email: str,
+    roles: list[Role],
+    user: User,
+    org_id: uuid.UUID,
+    org_row: Organization,
+    step_up_proof: str | None,
+    reservation: email_budget.Reservation,
+):
+    """The rest of :func:`create_user`, under the address's reservation: the
+    accounts the new row names, by id, then the workspace (decisions §884), and
+    what was decided without them is decided again. After the step-up, whose
+    commit (a passkey's) would release a lock taken before it."""
     for _ in range(LOCK_ATTEMPTS):
         try:
             existing, locks = await hold_invitation_rows(
@@ -1211,7 +1215,7 @@ async def _add_reserved(
         _authorize_role_grant(user, roles)
         await _refuse_already_here(db, org_id, email)
         if existing is not None:
-            reservation.keep()  # the answer met an account elsewhere: the spend
+            await reservation.keep()  # the answer met an account elsewhere: the spend
             return await _invite_existing_account(
                 db,
                 body=body,
@@ -1251,9 +1255,17 @@ async def _refuse_already_here(db: AsyncSession, org_id: uuid.UUID, email: str) 
     invitation: the same refusal either way, so adding an address a second time
     answers alike whether the first add made an account or an invitation
     (fraudster review H1)."""
-    if await email_holder(
-        db, email, org_id
-    ) == HELD_HERE or await membership_invitations.pending_for_email(db, org_id, email):
+    # Asked of this workspace's memberships alone, in one statement: an account
+    # elsewhere runs the same queries as no account.
+    member_here = await db.execute(
+        select(Membership.id).where(
+            Membership.organization_id == org_id,
+            Membership.user_id.in_(select(User.id).where(email_matches(User.email, email))),
+        )
+    )
+    if member_here.first() is not None or await membership_invitations.pending_for_email(
+        db, org_id, email
+    ):
         raise HTTPException(status_code=409, detail=EMAIL_IN_THIS_WORKSPACE_DETAIL)
 
 

@@ -264,7 +264,7 @@ async def _refuse_taken_username(
         )
     # An account elsewhere is never joined to this workspace by SCIM: the
     # person accepts an invitation by signing in (#614 Phase 3, decisions §703).
-    # The reservation stands: it is the spend.
+    await reservation.keep()  # the spend
     raise _scim_http_error(
         409,
         f"userName {email} already has a FeohLedger account. SCIM cannot add an existing "
