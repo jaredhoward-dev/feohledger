@@ -1,4 +1,4 @@
-"""Every pull-request check reaches `CI gate`, the one required check on `main`.
+"""Every pull-request check reaches `CI gate`, the required check that fans them in.
 
 Branch protection on `main` requires two contexts: `CI gate` (ci.yml's
 `ci-gate` job) and `lint title` (pr-title-lint.yml). A check in any other

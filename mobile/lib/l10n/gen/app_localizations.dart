@@ -1206,11 +1206,39 @@ abstract class AppLocalizations {
   /// **'This invoice has a payment on record, so its vendor, remittance address and payment method cannot be changed: the payment states who was paid. A different payee needs a new invoice.'**
   String get codedRefusalInvoicePayeeHasPayments;
 
-  /// Coded refusal `approval_level_reuse`: the approver already signed an earlier chain level.
+  /// Coded refusal `approval_level_reuse`: the approver already signed a level of the chain, this one included.
   ///
   /// In en, this message translates to:
-  /// **'You already approved an earlier level of this chain; a different approver is required.'**
+  /// **'You already approved a level of this chain; a different approver is required.'**
   String get codedRefusalApprovalLevelReuse;
+
+  /// Coded refusal `approval_seat_needed_later` (backend decisions §885): a later chain level cannot clear without this approver, who may sign only one level. The placeholder is the later level's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Approving here would leave the later level “{level}” without enough approvers, because one person can approve only one level of this chain. Someone else has to approve this level. If nobody else can, reject the invoice and have it entered again after the levels are changed in the workflow definition.'**
+  String codedRefusalApprovalSeatNeededLater(String level);
+
+  /// Coded refusal `workflow_approval_invalid` (backend decisions §883, §885): the invoice's stored approval step holds a value no approval can be decided on. `step` counts from 1; `field` is the setting's stored name.
+  ///
+  /// In en, this message translates to:
+  /// **'Step {step}: the value of “{field}” is not valid.'**
+  String codedRefusalWorkflowApprovalInvalid(int step, String field);
+
+  /// As codedRefusalWorkflowApprovalInvalid, for one level of the step's approval chain. `level` counts from 1.
+  ///
+  /// In en, this message translates to:
+  /// **'Step {step}, approval level {level}: the value of “{field}” is not valid.'**
+  String codedRefusalWorkflowApprovalLevelInvalid(
+    int step,
+    int level,
+    String field,
+  );
+
+  /// Coded refusal `workflow_approval_invalid` with way_out `reenter` (backend decisions §885): the value is in the invoice's own copy of the steps. {problem} is codedRefusalWorkflowApprovalInvalid or its Level variant, a full sentence.
+  ///
+  /// In en, this message translates to:
+  /// **'{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn't change them. Once the workflow is right, delete the invoice and enter it again.'**
+  String codedRefusalWorkflowApprovalEnterAgain(String problem);
 
   /// Coded refusal `approval_not_named_approver`.
   ///
@@ -7908,6 +7936,12 @@ abstract class AppLocalizations {
   /// **'CFO approved your payment run'**
   String get notificationEventPaymentRunCfoApproved;
 
+  /// Notification event label: the email telling a person that the time to answer their erasure request was extended bounced or was reported as spam, so an administrator must tell them.
+  ///
+  /// In en, this message translates to:
+  /// **'An extension email did not reach a person'**
+  String get notificationEventErasureExtensionUndelivered;
+
   /// Create-user form and edit-roles sheet: shown under the role checkboxes while none is ticked (Create / Apply stays disabled), and the localized `user_roles_required` refusal (invite or role edit).
   ///
   /// In en, this message translates to:
@@ -7967,6 +8001,138 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This action needs two-factor authentication, which is not enabled on this deployment.'**
   String get codedRefusalSensitiveStepUpUnavailable;
+
+  /// The coded `erasure_report_being_sent` refusal (backend api/privacy.py and api/account_privacy.py): an erasure met a scheduled report that lists the person and is being sent. Nothing was erased.
+  ///
+  /// In en, this message translates to:
+  /// **'A scheduled report that goes to this person is being sent right now, so nothing was erased. Try again in a few minutes.'**
+  String get codedRefusalErasureReportBeingSent;
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_invoices` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} unpaid invoice they entered, changed or approved} other {{count} unpaid invoices they entered, changed or approved}}'**
+  String codedRefusalOpenRecordsInvoices(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_receiving` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} goods receipt they recorded, on an order still to be billed or paid} other {{count} goods receipts they recorded, on orders still to be billed or paid}}'**
+  String codedRefusalOpenRecordsReceiving(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_quality_inspections` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} quality inspection they recorded, on goods still to be billed or paid} other {{count} quality inspections they recorded, on goods still to be billed or paid}}'**
+  String codedRefusalOpenRecordsQualityInspections(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_exceptions` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} open payment hold their action raised} other {{count} open payment holds their actions raised}}'**
+  String codedRefusalOpenRecordsExceptions(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_approvals` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} invoice waiting on them} other {{count} invoices waiting on them}}'**
+  String codedRefusalOpenRecordsApprovals(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_approval_steps` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} invoice with an approval step of theirs} other {{count} invoices with an approval step of theirs}}'**
+  String codedRefusalOpenRecordsApprovalSteps(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `workflow_approver` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} approval workflow that names them, itself or in an experiment} other {{count} approval workflows that name them, themselves or in an experiment}}'**
+  String codedRefusalOpenRecordsWorkflowApprover(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_payment_runs` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} unfinished payment run they created} other {{count} unfinished payment runs they created}}'**
+  String codedRefusalOpenRecordsPaymentRuns(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_expenses` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} expense report they own or keyed a line of, awaiting a decision} other {{count} expense reports they own or keyed a line of, awaiting a decision}}'**
+  String codedRefusalOpenRecordsExpenses(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_expense_preapprovals` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} expense pre-approval request of theirs awaiting a decision} other {{count} expense pre-approval requests of theirs awaiting a decision}}'**
+  String codedRefusalOpenRecordsExpensePreapprovals(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_requisitions` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} purchase requisition they requested or edited, not yet approved} other {{count} purchase requisitions they requested or edited, not yet approved}}'**
+  String codedRefusalOpenRecordsRequisitions(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_vendor_changes` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} vendor bank or tax change they staged, waiting for a second person} other {{count} vendor bank or tax changes they staged, waiting for a second person}}'**
+  String codedRefusalOpenRecordsVendorChanges(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_vendor_reviews` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} sanctions review waiting for a second person} other {{count} sanctions reviews waiting for a second person}}'**
+  String codedRefusalOpenRecordsVendorReviews(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_portal_logins` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} working supplier-portal login they set up} other {{count} working supplier-portal logins they set up}}'**
+  String codedRefusalOpenRecordsPortalLogins(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `recurring_templates` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} recurring invoice template they set up or edited that has not been ended} other {{count} recurring invoice templates they set up or edited that have not been ended}}'**
+  String codedRefusalOpenRecordsRecurringTemplates(int count);
+
+  /// One part of codedRefusalErasureOpenRecords / codedRefusalUserDeleteOpenRecords: how many open records of the kind `open_intake_requests` (backend services/segregation_holds.KINDS) still name the person.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one {{count} intake request they raised or edited that can still become a requisition} other {{count} intake requests they raised or edited that can still become a requisition}}'**
+  String codedRefusalOpenRecordsIntakeRequests(int count);
+
+  /// Coded refusal `erasure_open_records` (backend decisions §754). `parts` is the codedRefusalOpenRecords* counts, joined with semicolons.
+  ///
+  /// In en, this message translates to:
+  /// **'This person can\'t be erased yet. Open records still name them: {parts}. Deactivate them now, which ends their access, and erase them once those records are settled.'**
+  String codedRefusalErasureOpenRecords(String parts);
+
+  /// As codedRefusalErasureOpenRecords, when the refusal counts no kind this build can name.
+  ///
+  /// In en, this message translates to:
+  /// **'This person can\'t be erased yet: open records still name them. Deactivate them now, which ends their access, and erase them once those records are settled.'**
+  String get codedRefusalErasureOpenRecordsNoList;
+
+  /// Coded refusal `user_delete_open_records` (backend decisions §754). `parts` is the codedRefusalOpenRecords* counts, joined with semicolons.
+  ///
+  /// In en, this message translates to:
+  /// **'This person can\'t be deleted yet. Open records still name them: {parts}. Deactivate them instead, which ends their access and keeps their history, and delete them once those records are settled.'**
+  String codedRefusalUserDeleteOpenRecords(String parts);
+
+  /// As codedRefusalUserDeleteOpenRecords, when the refusal counts no kind this build can name.
+  ///
+  /// In en, this message translates to:
+  /// **'This person can\'t be deleted yet: open records still name them. Deactivate them instead, which ends their access and keeps their history, and delete them once those records are settled.'**
+  String get codedRefusalUserDeleteOpenRecordsNoList;
+
+  /// Coded refusal `membership_leave_open_records` (backend decisions §754, §864): the person cannot leave the workspace while open records name them.
+  ///
+  /// In en, this message translates to:
+  /// **'You can\'t leave this workspace yet: open records here still name you (unpaid invoices, approvals, payment runs or reviews waiting for a second person), and you can\'t set aside a hold on your own records. Ask an admin: they can deactivate you now, which ends your access, or remove you from the workspace with a recorded reason. Otherwise leave once those records are settled.'**
+  String get codedRefusalMembershipLeaveOpenRecords;
 
   /// Website (sideloaded APK) build only: heading of the non-blocking banner saying a newer app version is published (decisions §707).
   ///

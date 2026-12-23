@@ -1052,6 +1052,38 @@ async def test_admin_add_repeats_never_reach_the_limit_and_a_burst_cannot_pass_i
     await _withdraw_all(realdb, a.org_id)
 
 
+async def test_an_add_refused_at_the_step_up_reserves_nothing(realdb, monkeypatch, cleanup):
+    """And answers alike for a known and a new address, with the budget open
+    or spent (decisions §884)."""
+    from app.config import settings as app_settings
+    from app.services import email_budget
+
+    _budget_on(monkeypatch, 1)
+    monkeypatch.setattr(app_settings, "mfa_enabled", True)
+    reserved = []
+    reserve = email_budget.reserve
+
+    async def _seen(org_id, email, **kwargs):
+        reserved.append(email)
+        return await reserve(org_id, email, **kwargs)
+
+    monkeypatch.setattr(email_budget, "reserve", _seen)
+    a = realdb.info("a")
+    answers = []
+    async with realdb.client(key="a", role="admin") as c:
+        for _ in range(2):
+            for email in (_held(realdb)[0], f"free-{uuid.uuid4().hex[:8]}@example.test"):
+                r = await c.post(
+                    "/api/admin/users",
+                    json={"email": email, "full_name": "Probe", "role_names": ["ap_manager"]},
+                )
+                answers.append((r.status_code, r.json()))
+            await email_budget.spend(a.org_id, "someone.else@example.test")
+    assert answers[0][0] == 403
+    assert all(x == answers[0] for x in answers), answers
+    assert reserved == []
+
+
 async def test_rename_repeats_never_reach_the_limit_and_a_burst_cannot_pass_it(
     realdb, monkeypatch, cleanup
 ):

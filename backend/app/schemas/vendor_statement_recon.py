@@ -188,9 +188,25 @@ class CloseReadinessVendor(BaseModel):
     # threshold and adds nothing to ``unreconciled_amount``, so a vendor
     # blocked only by these shows 0.00 there (decisions §647).
     unknown_amount_line_count: int = 0
+    # The threshold this run was measured against, in ``currency``: the
+    # response's ``materiality_threshold`` converted from
+    # ``materiality_currency`` at the current rate and rounded to
+    # ``currency``'s minor unit. ``None`` with ``threshold_unconverted`` when
+    # no rate was available: the run could not be judged, so it blocks
+    # (decisions §899).
+    materiality_threshold: MoneyAmount | None = None
+    threshold_unconverted: bool = False
 
 
 class CloseReadinessResponse(BaseModel):
+    # An amount of ``materiality_currency`` (the organisation's reporting
+    # currency), not of each run's own. "" when the reporting currency is
+    # misconfigured: nothing can then be judged against the threshold.
     materiality_threshold: MoneyAmount
+    materiality_currency: str
     blocking_vendors: list[CloseReadinessVendor]
     is_close_ready: bool
+    # Blocking vendors whose run could not be measured against the threshold
+    # for want of a rate into the run's currency. Named as the reporting
+    # rollups name the same condition.
+    unconverted_count: int = 0

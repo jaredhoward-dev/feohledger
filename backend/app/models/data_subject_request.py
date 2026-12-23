@@ -30,7 +30,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, Integer, String
+from sqlalchemy import Date, DateTime, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -115,8 +115,13 @@ class DataSubjectRequest(Base, EntityMixin, TimestampMixin):
     # When the mail service accepted the email telling the person of the
     # extension in force (decisions §874). NULL: not known to be sent, so the
     # admin tells them; always NULL on a workspace's own request, which emails
-    # nobody. Cleared by a further extension, which is told anew.
+    # nobody. Cleared by a further extension, which is told anew, and when that
+    # email bounces for good or is reported as spam (decisions §880).
     extension_emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The mail service's id for that email, which a later bounce or complaint
+    # names. NULL when the service gives none, or none was sent. Opaque; kept
+    # when the stamp is cleared, and replaced by a further extension's.
+    extension_email_message_id: Mapped[str | None] = mapped_column(Text)
 
     # Denormalised count of redacted PII fields, for the list view.
     fields_redacted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -216,7 +216,7 @@ before changing any router; the summaries below are only an index.
 | `/dashboard` | KPI aggregates (pipeline, aging, spend, trends) |
 | `/billing` | Platform billing & metering — the AP platform's OWN customer billing (control-plane) |
 | `/commerce` | Commerce platform connection (admin), location + SKU mapping, per-receipt inventory push status + retry |
-| `/erp`, `/email-intake`, `/peppol` | Inbound webhooks — ERP status (incl. QuickBooks CloudEvents, `/erp/webhook/quickbooks`, Xero invoices, `/erp/webhook/xero`, and Merge.dev per tenant, `/erp/webhook/merge_dev/{slug}`), email-to-invoice, PEPPOL AS4 receive |
+| `/erp`, `/email-intake`, `/email-events`, `/peppol` | Inbound webhooks — ERP status (incl. QuickBooks CloudEvents, `/erp/webhook/quickbooks`, Xero invoices, `/erp/webhook/xero`, and Merge.dev per tenant, `/erp/webhook/merge_dev/{slug}`), email-to-invoice, SES bounce / complaint events (`/email-events/ses`, off until its key is set, decisions §880), PEPPOL AS4 receive |
 | `/approvals/slack`, `/approvals/teams` | Interactive approval from a chat message — public, HMAC + single-use action token |
 | `/organization/email-intake`, `/signup`, `/workspace-lookup` | Per-tenant intake address (read by every employee role and shown on the Invoices page beside Upload; rotated by an admin only, decisions §770); self-service tenant signup (requires Terms / Privacy acceptance; an address that already has an account continues signed in as it, `POST /signup/continue`, §703); public "email me my workspace address" (same answer for every address, sent after the response, decisions §518) |
 | `/public/mobile` | Public: the website APK's current release (`GET /android-latest`), read from GitHub by the server so no visitor's device contacts GitHub (decisions §708) |
@@ -371,7 +371,7 @@ Prefer reading docs over guessing. Update them when behavior changes.
 | Data privacy (GDPR/CCPA) | `backend/docs/privacy.md` + `docs/data-residency.md` + `docs/ropa.md` |
 | Platform billing & metering (plans / subscriptions / entitlements) | `backend/docs/billing.md` |
 | White-label / partner branding | `docs/white-label.md` |
-| Founder runbooks (non-code) | `docs/founder-runbooks/` — production deployment, breach notification, custom-domain provisioning, SSO break-glass, sub-processor notices, workspace closure; business runbooks are kept in the private companion repo |
+| Founder runbooks (non-code) | `docs/founder-runbooks/` — production deployment, breach notification, custom-domain provisioning, SSO break-glass, email bounce events, sub-processor notices, workspace closure; business runbooks are kept in the private companion repo |
 | **Published legal pages** | `frontend/src/routes/legal/` (Privacy, Terms, DPA, sub-processors, Cookie Notice, Accessibility Statement — six, and the last is the one routinely dropped) + `frontend/src/lib/legal/` — **`operator.ts` is the fail-closed seam: a `null` fact renders a marked gap, never an invented one.** Reasoning: `docs/decisions.md` §175 |
 | Accessibility (WCAG 2.2 AA) | `docs/accessibility.md` + `docs/accessibility-vpat.md` + `frontend/docs/ui-patterns.md` |
 | CSV data import | `backend/docs/csv-import.md` |
@@ -478,8 +478,8 @@ below or in `## Project invariants` — this is the index.)
     other's edits (a path-scoped commit grabs whatever is in the one shared tree);
     a worktree is the only real fix. A worktree commits on its own branch, and
     that branch reaches `main` **only through a pull request**: branch protection
-    on `main` requires a PR, a green `CI gate` check, linear history and resolved
-    conversations, enforced on admins too, so a local `git merge` into `main`
+    on `main` requires a PR, green `CI gate` and `lint title` checks, linear
+    history and resolved conversations, enforced on admins too, so a local `git merge` into `main`
     cannot be pushed. Root the branch on `origin/main`, push it, open the PR
     (`gh pr create`), and let it be squash-merged once green — merging is the
     operator's call. Retiring a worktree does NOT open or merge anything, so
@@ -583,8 +583,8 @@ Worktree notes:
   those variables do **not** reach, is [`frontend/tests-e2e/README.md` § Running
   from a worktree → Ports](frontend/tests-e2e/README.md#ports-e2e_web_origin--public_api_url).
 - **All work must end up on `main`, and only a PR gets it there.** Branch
-  protection on `main` requires a pull request with the `CI gate` check green,
-  linear history and every conversation resolved; it is enforced on admins, and
+  protection on `main` requires a pull request with the `CI gate` and
+  `lint title` checks green, linear history and every conversation resolved; it is enforced on admins, and
   force-pushes and deletions are refused (`gh api
   repos/jaredhoward-dev/feohledger/branches/main/protection`; also
   `docs/soc2-readiness.md`). A local `git merge` into `main` therefore cannot

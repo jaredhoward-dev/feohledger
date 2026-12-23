@@ -23,6 +23,8 @@ PER TRIGGER
 ├── Custom domains            ← per-customer, only when one asks for a vanity host
 │     └── custom-domain-provisioning.md
 │
+├── Email bounce events       ← once, after CISO sign-off (decisions §880)
+│     └── ses-bounce-events.md
 ├── SSO break-glass           ← per-incident, when an SSO-only tenant's IdP breaks
 │     └── sso-break-glass.md
 │

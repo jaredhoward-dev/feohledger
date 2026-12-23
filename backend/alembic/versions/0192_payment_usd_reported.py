@@ -20,7 +20,7 @@ positive amount. Nothing is backfilled: no rate is on record for any existing
 payment, and inventing one is what §35 forbids.
 
 Revision ID: 0192_payment_usd_reported
-Revises: 0189_dsr_extension_emailed
+Revises: 0191_vcr_raised_for_vendor
 Create Date: 2026-12-23
 
 TENANT DB ONLY: gated on ``payments`` existing, so a no-op on the control
@@ -36,7 +36,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0192_payment_usd_reported"
-down_revision = "0189_dsr_extension_emailed"
+down_revision = "0191_vcr_raised_for_vendor"
 branch_labels = None
 depends_on = None
 

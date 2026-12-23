@@ -217,6 +217,12 @@ class Settings(BaseSettings):
     # off, that workspace shows a request due that was already carried out.
     erasure_deferral_sweep_enabled: bool = True
     erasure_deferral_sweep_interval_seconds: int = Field(default=3600, ge=60)
+    # Expired signup verifications (`services/signup_verifications`, decisions
+    # §888): deletes a row a day after its link stopped working, with the
+    # address, name and IP it holds. ON by default: it touches only our own
+    # control plane, and off, those rows are kept for ever.
+    signup_verification_purge_enabled: bool = True
+    signup_verification_purge_interval_seconds: int = Field(default=3600, ge=60)
     # The DNS TXT lookup behind a domain-backed ownership claim (decisions
     # §709, `services/dns_resolver_adapters`): "mock" (default — no network,
     # answers from FEOH_DNS_MOCK_RECORDS_FILE, local-first) | "dnspython"
@@ -373,7 +379,9 @@ class Settings(BaseSettings):
     scheduled_reports_enabled: bool = False
     scheduled_reports_tick_seconds: int = 3600
     # Vendor statement reconciliation: the platform-default materiality
-    # threshold (in the run's currency) above which a vendor's leftover
+    # threshold, an amount of the ORGANISATION'S REPORTING CURRENCY (converted
+    # into each run's own currency at the current rate; a run with no rate is
+    # not judged and blocks, decisions §899), above which a vendor's leftover
     # unreconciled balance (missing-on-our-side + amount-mismatch, unresolved)
     # flags the vendor as not-close-ready on GET /api/vendor-statements/
     # close-readiness. A per-call `?materiality=` query param overrides it.
@@ -876,6 +884,13 @@ class Settings(BaseSettings):
     email_provider: str = "console"  # "console" (dev default) | "ses" | "smtp"
     email_from: str = "no-reply@localhost"
     aws_ses_region: str = "us-east-1"
+    # What became of an email (decisions §880). The configuration set publishes
+    # bounce and complaint events to EventBridge; an EventBridge API destination
+    # posts them to /api/email-events/ses with the secret in the
+    # `X-Feoh-Email-Events-Key` header. Each empty = off: no message names a
+    # configuration set, and the webhook refuses every delivery.
+    ses_configuration_set: str = ""
+    ses_events_secret: str = ""  # secret, set via sops in deployed envs
 
     # SMTP email (used when email_provider="smtp"). Defaults target a local
     # Mailpit sink (`pnpm mail:up`) — no auth, no TLS — so outbound mail lands in
@@ -1719,6 +1734,17 @@ class Settings(BaseSettings):
                 "FEOH_CREDENTIAL_KMS_KEY_ID must be set when FEOH_ENVIRONMENT is deployed "
                 f"({self.environment!r}); refusing to boot with tenant provider credentials "
                 "sealed under the local development key."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_weak_ses_events_secret_in_deployed_envs(self) -> "Settings":
+        # The header value is all that authenticates a delivery (there is no
+        # body signature), on a public route. Empty is off, not weak.
+        if self.is_deployed and self.ses_events_secret and len(self.ses_events_secret) < 32:
+            raise ValueError(
+                "FEOH_SES_EVENTS_SECRET must be a cryptographically random value of at least "
+                "32 characters, or empty to leave SES bounce and complaint events off."
             )
         return self
 

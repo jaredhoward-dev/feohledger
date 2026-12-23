@@ -270,3 +270,75 @@ def test_validate_builder_steps_still_accepts_canonical_and_builder_types():
 def test_validate_builder_steps_rejects_a_missing_step_type():
     errors = workflow_builder.validate_builder_steps([{"number": 1, "name": "Nameless"}])
     assert errors
+
+
+def _raw_type(node) -> bool:
+    """``x["type"]`` or ``x.get("type")``, not passed through anything."""
+    import ast
+
+    key = None
+    if isinstance(node, ast.Subscript):
+        key = node.slice
+    elif (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and node.args
+    ):
+        key = node.args[0]
+    return isinstance(key, ast.Constant) and key.value == "type"
+
+
+def _raw_comparisons(source: str) -> list[int]:
+    """Lines comparing a raw step type, or a name holding one, with a pipeline
+    name. A row under an old alias would not match."""
+    import ast
+
+    names = set(CANONICAL_STEP_TYPES) | set(STEP_TYPE_ALIASES)
+    found = set()
+    for scope in ast.walk(ast.parse(source)):
+        if not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef | ast.Module):
+            continue
+        held = {
+            target.id
+            for node in ast.walk(scope)
+            if isinstance(node, ast.Assign) and _raw_type(node.value)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+        for node in ast.walk(scope):
+            if not isinstance(node, ast.Compare):
+                continue
+            sides = [node.left, *node.comparators]
+            raw = any(_raw_type(s) or (isinstance(s, ast.Name) and s.id in held) for s in sides)
+            constants = {c.value for s in sides for c in ast.walk(s) if isinstance(c, ast.Constant)}
+            if raw and constants & names:
+                found.add(node.lineno)
+    return sorted(found)
+
+
+def test_nothing_compares_a_raw_step_type_with_a_pipeline_name():
+    """Decisions §883: such a reader finds no approval step in a workflow that
+    names it by its alias, and every approval gate with it."""
+    from pathlib import Path
+
+    app = Path(__file__).resolve().parents[1] / "app"
+    hits = {
+        f"{module.relative_to(app)}:{line}"
+        for module in app.rglob("*.py")
+        for line in _raw_comparisons(module.read_text())
+    }
+    assert not hits, f"read steps through services/workflow_step_types: {sorted(hits)}"
+
+
+def test_the_raw_comparison_scan_sees_each_shape():
+    for bad in (
+        "step.get('type') == 'approval'",
+        "step['type'] != 'erp_export'",
+        "'review' == step.get('type')",
+        "step.get('type') in ('approval', 'review')",
+    ):
+        assert _raw_comparisons(bad), bad
+    assert _raw_comparisons("def f(step):\n    t = step.get('type')\n    return t == 'done'\n")
+    assert not _raw_comparisons("resolve_step_type(step.get('type')) == 'approval'")
+    assert not _raw_comparisons("event.get('type') == 'payment.settled'")

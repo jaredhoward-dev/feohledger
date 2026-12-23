@@ -89,6 +89,34 @@ Every engine 409 is a coded refusal (`api/refusals.coded_refusal`), so a client 
 
 `POST /api/invoices/bulk/status` carries the code and `params` on the row's skip beside its English `reason` (`api/invoices._refused_skip`), as it does for every coded refusal a row meets (the approval gates, resubmit, the close rule of §357). The web registry is `frontend/src/lib/api/codedRefusals.ts`, whose vitest reads these constants from the engine and fails on one with no sentence.
 
+## Every invoice carries its workflow
+
+Every path that creates an `Invoice` calls
+`workflow_engine.create_workflow_instance` in the same transaction (decisions
+§891); `tests/test_invoice_workflow_instance.py` fails on one that does not.
+The instance is where a chain's levels, the review round that approval links
+bind and an ERP push's claim are recorded.
+
+An invoice stored without one, before that held for every path, gets it from the
+first write that needs it, through `ensure_workflow_instance`: `/complete`, an
+approval, a rejection, a resubmit, a recall, an ERP push, a failed read taken
+over by hand. It freezes the active
+workflow of the invoice's entity, outside any A/B experiment, under the
+invoice's row lock. Until then every reader is answered from that same active
+workflow (`review.resolve_approval_config`) and writes nothing, so the page's
+verdict, the "awaiting my decision" queue and the notifications say what the
+approval will do. A workspace with no active workflow has nothing to freeze and
+nothing to enforce: the approval goes through on its own gates and creates no
+workflow.
+
+An instance created that way says so (`state_data.created_late`, never cleared).
+What was done to the invoice before then was recorded on no instance, so nothing
+approves it unattended: `/complete`'s amount floor and the extraction worker's
+auto-approve both leave it to a person, whichever write created the instance.
+Creating it also reads the audit trail once for who keyed the bill by hand while
+it was a draft, and adds them to `segregation_actor_ids`; `keyed_by_hand()` reads
+the same trail wherever the instance carries no marker.
+
 ## Stage 1: Upload & Extraction
 
 **Endpoint:** `POST /api/invoices/upload` (multipart/form-data)
@@ -108,7 +136,7 @@ Every engine 409 is a coded refusal (`api/refusals.coded_refusal`), so a client 
 
 **Extraction outcomes:**
 - **Success:** Extracted fields are written to the invoice, vendor matching links the invoice to a `Vendor`, the per-vendor correction cache overlays cached priors, RAG few-shots inform the prompt, and `services.invoice_warnings.refresh_warnings` runs to populate warnings, exceptions, and the **2/3-way PO match** (persisted on `invoice.po_match`). Before that final call, `run_extraction` appends its own findings straight onto `invoice.warnings` — arithmetic/self-correction violations (`extraction_self_correction`), a hallucinated/deactivated GL code (`gl_account_invalid`), a semantic near-duplicate (`duplicate_similar`). `refresh_warnings` recomputes every category IT owns from scratch on each call, but preserves these three upstream categories (`invoice_warnings.UPSTREAM_WARNING_TYPES`) instead of blind-overwriting `invoice.warnings` — otherwise they'd be silently erased the moment it runs (its own fully-recomputed categories are unaffected: a stale one that no longer applies is correctly dropped, not kept forever). An `InvoiceExtractionResult` row is created with the confidence score and raw output, and the invoice transitions to `ready_for_review`.
-- **Failure:** Invoice transitions to `failed`. Error details are stored in `WorkflowInstance.state_data`. The way on is **Re-extract** (`failed → pending`) or **entering it by hand** (`failed → new`, decisions §697): the first `PATCH` that changes a field, or `PUT /line-items` that moves a line, of a never-approved `failed` invoice takes it to draft (`workflow_engine.take_over_failed_read`, audited as `invoice.manual_entry_started` with `via: "edit"` / `"line_items"`; the instance is active again, marked `state_data.keyed_by_hand`, and the upload step closes as `entered_manually`), and Submit for review (`/complete`) then works as for any draft. `POST /bulk/status → new` does the same (`via: "bulk_status"`, open to an AP clerk). The edge is walked by that function alone (`MANUAL_ENTRY_EDGES`), and a once-approved `failed` (a failed ERP push) is refused it. The rule is held on the bill: while it is a draft marked keyed, every `PATCH` / `PUT /line-items` editor, of any role, is added to `segregation_actor_ids` (`workflow_engine.record_hand_keying`; the bulk move itself stamps nobody), and `/complete`'s amount floor never approves a keyed bill, whoever submits it. A read the reaper failed but which answers late writes nothing once the row has left `pending` (`extraction._still_this_read`). The `extraction_failed` exception stays open until someone resolves it.
+- **Failure:** Invoice transitions to `failed`. Error details are stored in `WorkflowInstance.state_data`. The way on is **Re-extract** (`failed → pending`) or **entering it by hand** (`failed → new`, decisions §697): the first `PATCH` that changes a field, or `PUT /line-items` that moves a line, of a never-approved `failed` invoice takes it to draft (`workflow_engine.take_over_failed_read`, audited as `invoice.manual_entry_started` with `via: "edit"` / `"line_items"`; the instance is active again, marked `state_data.keyed_by_hand`, and the upload step closes as `entered_manually`), and Submit for review (`/complete`) then works as for any draft. `POST /bulk/status → new` does the same (`via: "bulk_status"`, open to an AP clerk). The edge is walked by that function alone (`MANUAL_ENTRY_EDGES`), and a once-approved `failed` (a failed ERP push) is refused it. The rule is held on the bill: while it is a draft marked keyed, every `PATCH` / `PUT /line-items` editor, of any role, is added to `segregation_actor_ids` (`workflow_engine.record_hand_keying`; the bulk move itself stamps nobody), and `/complete`'s amount floor never approves a keyed bill, whoever submits it. An invoice stored without an instance gets one before it is marked; with no active workflow there is none to mark, and the keyer is added all the same (§891). A read the reaper failed but which answers late writes nothing once the row has left `pending` (`extraction._still_this_read`). The `extraction_failed` exception stays open until someone resolves it.
 - **Timeout:** If extraction has not completed within 5 minutes, the invoice is transitioned to `failed` with reason `extraction_timeout`.
 
 ## Stage 2: Review
@@ -261,18 +289,42 @@ rather than formatting a value that would raise); an unusable
 send the invoice to a human. `NaN`/`Infinity` count as unusable everywhere, for
 the reasons in `finite_money_threshold`'s docstring.
 
-**These values are also refused at the save boundary.** `steps_config` is JSONB
-and `POST /api/workflows/import` accepts it as a free-form dict — the one save
-path no Pydantic `Decimal | None` field constrains (create/update go through
-`WorkflowStepConfig`). `workflow_builder.validate_builder_steps` therefore now
-checks the canonical `approval` step's three money thresholds and each chain
-level's `min_amount` / `max_amount`, plus the `extraction` step's
-`auto_approve_threshold`, and returns a per-field 422. The runtime fail-closed
-behaviour above stays the backstop for definitions that predate this check or
-were edited directly in the database. Chain bounds matter here even though
-`resolve_applicable_levels` never raises on them: it reads an unparseable bound
-as *no bound*, silently widening the level to every amount and routing money
-past the tier that should have seen it.
+**A step is held to one schema at every door that stores it** (decisions §883).
+`schemas/workflow.WorkflowStepConfig`, with `ApprovalStepConfig` for an approval
+step and `ApprovalLevelConfig` for each chain level, is the rule: create and edit
+take it as their request model, and `workflow_builder.step_problems` asks the same
+models about steps that arrive as free-form JSON (`POST /api/workflows/import`,
+an experiment's arms) or from storage. It is strict where the runtime is: a
+count or an escalation time is a whole number of at least 1, never `true` or
+`"2"`; an approver is an account id in lower case with hyphens, because the
+approve gate compares text; the strategy is one of the four; a switch is `true`
+or `false`; a list is a list. The deprecated single `approver_id` is checked
+only when `"specific"` would read it.
+
+| Door | Answer |
+|---|---|
+| Create, edit | 422, FastAPI's list of fields |
+| Import | 422 `workflow_approval_invalid`; `params` are `step`, `level` (from 1, null for the step itself) and `field`, for the first problem, and `errors` lists every one. The refused value is never repeated |
+| An experiment's arms, saved | 422, FastAPI's list |
+| Restore a version, switch a workflow on, start an experiment, apply the adaptive threshold | 409 `workflow_approval_invalid`, when the stored steps hold such a value |
+
+An import is stored as it came once it passes, except that a step under an old
+type name gets the canonical one (see `STEP_TYPE_ALIASES` below): no value is converted,
+and a key this version does not know is kept. A field missing
+from a step's `config` takes its default; a step with no `number` or `name` is
+refused, as create refuses it. The `extraction` step's
+`auto_approve_threshold` has its own check (`_validate_extraction`).
+
+Nothing already stored is rewritten, neither a definition nor an invoice's
+frozen snapshot: it keeps failing closed at runtime (above, and §878). To find
+what is wrong with one, export it and import the file: the refusal names the
+step, level and field. Correct the file, import it again, switch the new
+workflow on. An invoice already on the old steps keeps its frozen copy and has
+to be entered again.
+
+Chain bounds matter here even though `resolve_applicable_levels` never raises on
+them: it reads an unparseable bound as *no bound*, silently widening the level
+to every amount and routing money past the tier that should have seen it.
 
 **Structuring guard**: both gates above compare against `invoice.amount` **plus** the same vendor's other invoice amounts over a trailing window (`services/structuring.py`, called from `review._enforce_approval_thresholds` on the human path and from `extraction.resolve_gate_aggregate` on the unattended one) — closing the "split one large payable into several under-threshold invoices with distinct invoice numbers" bypass (the exact-match duplicate check in `invoice_warnings.py` never fires on distinct numbers, and per-invoice thresholds never aggregated). Config lives alongside the other fraud-rule knobs on `Organization.settings.fraud_rules`: `structuring_enabled` (default `true`) and `structuring_window_days` (default `7`). Rejected/failed invoices don't count toward the aggregate; everything else does, including still-pending ones. The rejection/CFO-required message names the aggregate and the vendor's other recent spend when the single invoice alone would have passed.
 
@@ -356,8 +408,8 @@ Each `ApprovalLevelConfig`:
 |---|---|
 | `min_amount` | Lower bound for this level to apply (reporting currency — see *Approval Thresholds*) |
 | `max_amount` | Upper bound, nullable for open-ended (reporting currency) |
-| `approver_ids` | List of eligible approver UUIDs |
-| `required_approvals` | Number of approvals needed at this level |
+| `approver_ids` | List of eligible approver UUIDs, lower case with hyphens |
+| `required_approvals` | Number of approvals needed at this level, a whole number from 1 |
 | `name` | Display name (e.g. "Manager", "CFO") |
 
 Chain state is tracked in `WorkflowInstance.state_data["approval_levels"]`. Levels are sequential: all approvals at level N must complete before level N+1 becomes active. The invoice stays in `ready_for_review` until all applicable levels are satisfied.
@@ -421,7 +473,7 @@ replicas.
 the payable's implicated actors (`uploaded_by_id` ∪ `segregation_actor_ids`)
 and whoever recorded a goods receipt it is billed against (unless the approval
 step sets `require_segregation: false`), and
-`advance_approval_chain` refuses anyone who already approved a different level.
+`advance_approval_chain` refuses anyone who already signed any level of the chain.
 `apply_escalation` filters both out of the targets (`ineligible=` from
 `approval_chain.escalation_ineligible`, plus the chain's own earlier approvals).
 Adding them gained nothing in `any` mode — it only notified them to approve
@@ -437,11 +489,15 @@ on this invoice, with no escalation able to substitute them (no
 signer of another level), can never clear. So can an `any` level (decisions
 §612) whose `required` count exceeds the seats that could still be filled —
 those already filled, every named approver's seat whose holder segregation
-does not refuse and whose authority has not signed another level of the chain
-(the approval gates refuse both), and any eligible escalation target
+does not refuse, whose authority has not signed another level of the chain and
+whom no later level needs (the approval gates refuse all three), and any eligible escalation target
 (`any`-mode escalation adds them to the pool) — when at
 least one named approver is refused; a level that is short
-with nobody refused is a configuration gap, not reported here. The seat is kept — dropping it would
+with nobody refused is a configuration gap, not reported here. The verdict is
+the same before anyone has signed as after (decisions §878): until the chain has
+state, `chain_levels_for` reads the levels the invoice routes to in the shape a
+started chain stores (`approval_chain.started_level`, which `init_chain_state`
+uses too) and writes nothing. The seat is kept — dropping it would
 weaken a two-signature control to one — and instead
 `approval_chain.segregation_conflicts` detects it and
 `approval_chain_conflict.surface_segregation_conflict` opens one
@@ -465,6 +521,80 @@ takes the invoice's lock first, re-reads the invoice under it, and ends that
 transaction before the next instance whether or not it opened a row. The refused approver's 403 keeps its code
 `approval_segregation` and adds `params.chain_conflict:
 "approval_chain_segregation_conflict"` and `params.level`.
+
+**A signature a later level needs is refused** (decisions §885). One person
+signs one level of a chain, and only a recall takes a signature back. So
+`advance_approval_chain` refuses an approver (403 `approval_seat_needed_later`,
+`params.level`, nothing recorded) when a later level could clear now and could
+not once they had signed this one. It matters most on a level that names nobody,
+which anyone who may approve can sign. `approval_chain.later_level_needing` is
+the rule; who can still fill a level is `_ways_to_clear`, which
+`segregation_conflicts` reads too:
+
+- an `all` level needs every unsigned seat, an `any` level `required` of them,
+  and an escalation target can stand in, as above;
+- someone segregation refuses on the invoice, or who has signed, is no reserve;
+- the later levels are judged together, each person counted once: two levels
+  that both rest on the same one person cannot both clear;
+- a delegate's signature uses up their own authority and the delegator's. A
+  stand-in for several people signs for one whom no later level needs, if there
+  is one;
+- what the current level still needs after the signature is counted with the
+  later levels, so a delegate's signature does not leave one person as the only
+  approver for two of them;
+- a level that could not clear anyway, or that names nobody, refuses no one;
+- when the CFO gate (`require_cfo_above`) applies to the invoice, a later seat
+  counts only if its holder has the `cfo` role, or their active delegate has: the
+  gate reads the signer's roles (`approval_chain.cfo_seat_signers`). A departed
+  or roleless holder is nobody there;
+- a chain with too many ways to share its people out to try them all
+  (`_MAX_CHOICES`) refuses whoever holds a later seat, never the reverse.
+
+The same rule keeps such a person out of the escalation targets a level takes on
+and out of the seats the conflict report counts. On an `all` level every target
+taken on must then sign, so the targets are judged together, in the configured
+order: a later level that can spare either of two people, but not both, keeps the
+second, and the next sweep does not swap them. The review verdict, the
+"awaiting my decision" queue and the review notification run the approval's own
+gates, so they agree. When the only person who could sign this level is needed
+later, no order of signatures can complete the chain: the refusal says so before
+a signature is spent, and names the way out. Reject the invoice (always open to
+a reviewer), change the levels in the workflow definition, and have it entered
+again. On a level that names nobody, another approver joining the workspace is
+enough. Who is still active is checked only under the CFO gate.
+
+**A stored step no approval can be decided on is refused, not an error**
+(decisions §885). Saving, importing and restoring check the step (above), but an
+invoice can carry one frozen earlier. The approval, its verdict, bulk approve and
+an edit that restarts a signed chain answer 409 `workflow_approval_invalid` with
+the same `step` / `level` / `field`, whoever asks, when: `approver_strategy` is
+none of the four, `config` is not an object, or two steps under different type
+names are both the approval step (a missing `config` or strategy keeps its
+default); a `specific` step's
+`approver_ids` is not a list (`[]` or a missing key still opens the step to every
+approver, and the older single `approver_id` still names one person, also beside
+an empty value such as `null`); a `chain` step's
+`approval_chain` is not a list (an empty or missing one is a chain with no
+levels), one of its levels or its `routing_rules` has the wrong shape, or a
+band's bound is not a finite number; or a
+level still to clear has `approver_ids` that is not a list, a `parallel_mode`
+other than `any` or `all` (`null` included; a missing key is `any`) or, except on
+an `all` level, a `required_approvals` that is not a number. Only what the approval cannot
+read refuses: the editor's stricter check does not reach back to invoices that
+work. Reject stays open, and the lists and queues leave such an invoice out of
+"awaiting my decision" instead of failing. Nothing approves such a step by itself
+either (`decide_auto_approve`).
+
+The way out depends on where the value is, and `params.way_out` says so.
+`reenter`: it is in the invoice's own frozen steps, which neither correcting the
+workflow nor a rejection and a resubmit changes, so the refusal adds that the
+workflow is put right first, then the invoice deleted and entered again. Null:
+the invoice has no steps of its own yet, so correcting the workflow is enough, or
+only the chain started from sound steps is unreadable, which a rejection clears.
+Because of the first case an approval is not recalled into it: `recall-approval`
+and its verdict answer the same 409 when an approval starting again from the
+steps would be refused for one of these values on the invoice as it stands
+(`approval_chain.refuse_unapprovable_step`).
 
 **Level 0 escalates before anyone approves.** Chain state is still created
 lazily by the first approval, so a chain whose first approver never acts has no
@@ -537,7 +667,7 @@ Users can designate a delegate who receives their approval assignments while the
 - `memberships.delegate_until` — datetime after which delegation expires.
 - Ending either membership ends the delegation: the delegator's goes with their membership, and one naming a member who is removed or deactivated is cleared and audited (`auth.delegation.cleared`, reason `delegate_membership_ended`).
 - `assign_reviewer()` checks delegation and reassigns to the delegate when active — on every assignment path (manual `POST /api/invoices/{id}/assign` and smart routing's apply both pass `control_db`). It follows the delegation only when the delegate passes `services/delegation.is_eligible_delegate` today (active, same org, holds `invoice.approve`) and `review.delegate_refusal` finds no approval gate that would refuse them on this invoice (segregation, money gates, named approvers); otherwise the original reviewer keeps it and the audit row has no `delegated_from` (decisions §511).
-- Chain levels, `all` and `any` alike: the active delegate's approval fills the delegator's seat (decisions §858). `approval_chain.delegated_seat` picks the seat at the moment of approval and `advance_approval_chain` records it as `{"user_id": <delegate>, "on_behalf_of": <delegator>}`; the `invoice.approval_step` / `invoice.approved` audit row carries `on_behalf_of` too. A level counts **seats filled**, not signers (`approval_chain.filled_seats`: the delegator a delegate signed for, else the signer): `all` needs every named seat filled, `any` needs `required` of them, so a person and their delegate are one signature between them. `filled_seats` is also what escalation keeps and what the awaited seats leave out; `approval_chain.signed_seats` (signers plus the delegators they signed for) is the cross-level rule's reading, so a delegator whose seat was filled on one level cannot sign another, nor can a delegate who signed there. Because a delegate fills only a seat its holder could fill, delegation never changes the segregation-conflict report, and that report looks up no delegation. One person, one signature per level: a delegate who holds their own seat on the level fills only that one; a delegate who already signed the level fills nothing more (standing in for two people fills one seat); a delegator who is refused on the invoice (implicated, a receipt or inspection recorder — `escalation_ineligible`) or whose authority signed another level has no seat to fill. A stand-in left with no seat is refused (403 `approval_not_named_approver`), not recorded as a signature that fills nothing. An unrestricted level (empty `approver_ids`) has no seats to stand in for: it counts its signers.
+- Chain levels, `all` and `any` alike: the active delegate's approval fills the delegator's seat (decisions §858). `approval_chain.delegated_seat` picks the seat at the moment of approval and `advance_approval_chain` records it as `{"user_id": <delegate>, "on_behalf_of": <delegator>}`; the `invoice.approval_step` / `invoice.approved` audit row carries `on_behalf_of` too. A level counts **seats filled**, not signers (`approval_chain.filled_seats`: the delegator a delegate signed for, else the signer): `all` needs every named seat filled, `any` needs `required` of them, so a person and their delegate are one signature between them. `filled_seats` is also what escalation keeps and what the awaited seats leave out; `approval_chain.signed_seats` (signers plus the delegators they signed for) is the cross-level rule's reading, so a delegator whose seat was filled on one level cannot sign another, nor can a delegate who signed there. Because a delegate fills only a seat its holder could fill, delegation never changes the segregation-conflict report, and that report looks up no delegation. A level counts each person once, whatever seats they hold, come to hold or stand in for (`approval_chain.refuse_repeat_signature`): whoever has signed the level, or was signed for on it, is refused a second signature there (403 `approval_level_reuse`), and an escalation passes them over. A delegate who holds their own seat on the level fills only that one, and standing in for two people fills one seat; a delegator who is refused on the invoice (implicated, a receipt or inspection recorder — `escalation_ineligible`) or whose authority signed another level has no seat to fill. A stand-in left with no seat is refused (403 `approval_not_named_approver`), not recorded as a signature that fills nothing. An unrestricted level (empty `approver_ids`) has no seats to stand in for: it counts its signers.
 - `WorkflowStep.original_assigned_to` records the intended user so the audit trail shows both the original assignee and the delegate.
 - The delegate acts as themselves: their own roles and approval limits, and their own segregation-of-duties set — routing confers no privilege, and a delegate must already hold `invoice.approve` (decisions §511). Full rules: `docs/authentication.md` § Delegation / Out-of-Office.
 - Set by each user on **Profile → Out of office** (`/profile?section=delegation`).
@@ -695,7 +825,8 @@ It applies when **all** of these hold:
   never the live definition) has an enabled `erp_export` step whose config holds
   `auto_send_on_approval: true` exactly. A missing key is off, which is what the
   builder shows for it, and so is the schema default a save fills in; an
-  invoice with no workflow instance never auto-sends;
+  invoice with no workflow instance never auto-sends (approving one creates it,
+  § Every invoice carries its workflow);
 - the approval **finalised** the invoice: `review.approve_invoice`'s last level
   (single, bulk, email / Slack / Teams, mobile, the exception agents),
   `/complete`'s amount-floor auto-approve, or the extraction worker's
@@ -796,7 +927,22 @@ Represents the workflow template. The `steps_config` JSONB column defines the st
 }
 ```
 
-Step types `extraction`, `approval`, `erp_export`, `done` are canonical. Legacy aliases `upload`, `review`, `erp_push` are still accepted (`STEP_TYPE_ALIASES`) for backwards compatibility but new configs should use the canonical names.
+Step types `extraction`, `approval`, `erp_export`, `done` are canonical. Legacy aliases `upload`, `review`, `erp_push` are still accepted (`STEP_TYPE_ALIASES`) and mean the same step everywhere (decisions §883): import,
+restore, the adaptive threshold and an experiment's arms store the canonical
+name, responses show it, and the engine reads a row or frozen snapshot that
+still has the old one. Nothing compares a raw `type` with a pipeline name; it
+asks `workflow_step_types` (`step_config`, `step_enabled`, `steps_of`), and
+`tests/test_workflow_step_types.py` scans `app/` for code that does not.
+
+The first step of a kind decides. Two of one kind under *different* names are
+refused at every door above (`workflow_approval_invalid`, field `type`), since
+either could be the one meant. Where such a pair is already stored, neither is
+picked: an approval refuses every invoice (409 `workflow_approval_invalid`,
+naming the same step and `type`), AI
+reading does not approve on its own, and nothing is sent to the ERP on approval.
+
+A null `enabled` on a stored approval step reads as on. Only `false` switches
+approval off.
 
 Seeded per tenant at organization creation. Configurable for custom approval chains.
 
@@ -877,7 +1023,7 @@ scope**, never org-wide:
   (`params.count`) when the steps it puts in force name anyone who is not an
   active member of the workspace, however long they have (decisions §873):
   nothing holds or hands over a switched-off workflow when someone leaves, and
-  an import is not checked when it is stored. The arms of an experiment running
+  who an import names is not checked when it is stored. The arms of an experiment running
   on the workflow count too, and `params.experiment` then names it. Checked
   only when the row goes from off to on: renaming, editing or switching off a
   workflow that names someone gone still works. No door makes a stored
@@ -998,7 +1144,11 @@ every executor runs on a dev laptop with no cloud and no network:
   send belongs to deployed orchestration. Even when `config.enabled` is set, the
   engine records intent rather than calling out from the dev/simulation path. A
   missing `url` returns `status: "error"`.
-- **email** — sends via the existing email adapter (`console` by default).
+- **email** — sends via the existing email adapter (`console` by default). A link
+  in the rendered subject or body is defanged (`https[://]pay[.]example`), since
+  `to_addresses` may name anyone and `{vendor_name}` is a supplier's text
+  (decisions §882). The simulation shows the subject the mail would carry, so the
+  admin sees the brackets before anyone else does.
   `to: "custom"` with no addresses returns `skipped`; `approver`/`vendor`
   recipients are resolved by the caller at runtime (the engine records the kind
   only, never an address — PII-free). Adapter failures degrade to `error`,

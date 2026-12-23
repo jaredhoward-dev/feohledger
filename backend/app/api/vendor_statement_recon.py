@@ -86,7 +86,13 @@ from app.services import storage
 from app.services import vendor_statement_extraction as extraction
 from app.services import vendor_statement_recon as recon
 from app.services.audit_dispatch import dispatch_audit
-from app.services.currency_conversion import invoice_currency_key_sql
+from app.services.currency_conversion import (
+    invoice_currency_key_sql,
+    resolve_reporting_currency,
+)
+from app.services.fx_adapters import get_fx_adapter
+from app.services.provider_credentials import org_adapter_config
+from app.services.statement_close_materiality import materiality_in_run_currency
 from app.tenant import (
     apply_entity_scope,
     get_entity_id,
@@ -737,6 +743,8 @@ async def reconciliation_summary(
 async def close_readiness(
     materiality: Decimal | None = Query(None, ge=0),
     db: AsyncSession = Depends(get_tenant_db),
+    ctrl_db: AsyncSession = Depends(get_control_db),
+    org_id: uuid.UUID = Depends(get_org_id),
     user: User = Depends(require_roles(*_READ_ROLES)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
@@ -750,6 +758,18 @@ async def close_readiness(
     threshold = (
         materiality if materiality is not None else settings.statement_recon_materiality_default
     )
+    # The figure is an amount of the organisation's REPORTING currency, the
+    # setting and the `?materiality=` override alike, and each run is judged
+    # against it converted into the run's own currency (decisions §899). A
+    # malformed reporting currency resolves to "" (a currency nothing is
+    # denominated in), so no run can be judged against it and each one with an
+    # open balance blocks.
+    org = (
+        await ctrl_db.execute(select(Organization).where(Organization.id == org_id))
+    ).scalar_one_or_none()
+    if org is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    threshold_currency = resolve_reporting_currency(org.settings)
 
     # Every OPEN run in scope, newest first — we keep only the most recent per
     # vendor (a vendor's prior runs are superseded by their latest statement).
@@ -799,6 +819,37 @@ async def close_readiness(
         for ln in all_lines:
             lines_by_run.setdefault(ln.reconciliation_id, []).append(ln)
 
+    # One rate per currency per request, fetched only for a currency that has
+    # a balance to judge. The adapter is built on first need: a workspace whose
+    # statements are all in its reporting currency never touches the FX config.
+    fx_adapter_loaded = False
+    fx_adapter = None
+    thresholds: dict[str, Decimal | None] = {}
+
+    async def threshold_for(run_currency: str) -> Decimal | None:
+        nonlocal fx_adapter_loaded, fx_adapter
+        if run_currency not in thresholds:
+            if run_currency != threshold_currency and not fx_adapter_loaded:
+                fx_adapter_loaded = True
+                try:
+                    fx_adapter = get_fx_adapter(await org_adapter_config(org, "fx"))
+                except Exception as exc:  # noqa: BLE001 - no usable provider means "no rate"
+                    # An unsupported provider, or a stored credential that
+                    # cannot be opened: only the runs that need a rate go
+                    # unjudged, never the whole read (decisions §899).
+                    logger.warning(
+                        "close-readiness: FX provider unavailable (%s); runs "
+                        "outside the reporting currency are not judged",
+                        type(exc).__name__,
+                    )
+            thresholds[run_currency] = await materiality_in_run_currency(
+                threshold,
+                threshold_currency=threshold_currency,
+                run_currency=run_currency,
+                fx_adapter=fx_adapter,
+            )
+        return thresholds[run_currency]
+
     blocking: list[CloseReadinessVendor] = []
     for run in latest_runs:
         contributions = [
@@ -813,7 +864,17 @@ async def close_readiness(
         # so the vendor row explains a blocked "unreconciled 0.00".
         unknown = sum(1 for c in contributions if c is None)
         unreconciled = sum((c for c in contributions if c is not None), Decimal("0"))
-        if unknown or unreconciled > threshold:
+        # Nothing open is under every threshold in every currency, so such a
+        # run needs no rate. Anything else is measured against the threshold in
+        # the run's currency; with no rate for that currency the run is not
+        # judged, and a run that is not judged blocks (fail closed on currency).
+        run_threshold: Decimal | None = None
+        unconverted = False
+        if unknown or unreconciled > 0:
+            run_threshold = await threshold_for(run.currency)
+            unconverted = run_threshold is None
+        over = run_threshold is not None and unreconciled > run_threshold
+        if unknown or unconverted or over:
             blocking.append(
                 CloseReadinessVendor(
                     vendor_id=str(run.vendor_id) if run.vendor_id else None,
@@ -825,13 +886,17 @@ async def close_readiness(
                     missing_our_side_count=run.missing_our_side_count,
                     amount_mismatch_count=run.amount_mismatch_count,
                     unknown_amount_line_count=unknown,
+                    materiality_threshold=run_threshold,
+                    threshold_unconverted=unconverted,
                 )
             )
 
     return CloseReadinessResponse(
         materiality_threshold=threshold,
+        materiality_currency=threshold_currency,
         blocking_vendors=blocking,
         is_close_ready=not blocking,
+        unconverted_count=sum(1 for v in blocking if v.threshold_unconverted),
     )
 
 

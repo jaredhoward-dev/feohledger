@@ -460,6 +460,9 @@ AUTO_APPROVE_SUPPRESSED_DOCUMENT_REPLACED = "document_replaced_during_read"
 #: ``drop_itemised_shipping`` corrected the read's header shipping (issue #804):
 #: a person confirms the figures before it is approved.
 AUTO_APPROVE_SUPPRESSED_ITEMISED_SHIPPING = "itemised_shipping_dropped"
+#: The invoice's workflow was created after it was
+#: (``workflow_engine.CREATED_LATE_KEY``, decisions §891).
+AUTO_APPROVE_SUPPRESSED_WORKFLOW_CREATED_LATE = "workflow_created_late"
 
 
 async def _locked_auto_approve_suppression(
@@ -605,7 +608,11 @@ def decide_auto_approve(
     means "already in the gate currency", the correct reading for a
     single-currency tenant and what every pre-existing caller meant.
     """
-    from app.services.approval_chain import _coerce_gate_amount
+    from app.services.approval_chain import (
+        UnreadableApprovalStep,
+        _coerce_gate_amount,
+        refuse_unreadable_step,
+    )
 
     amount_gate = _coerce_gate_amount(amount)
     gate_amount = amount_gate if aggregate_amount is None else _coerce_gate_amount(aggregate_amount)
@@ -618,6 +625,13 @@ def decide_auto_approve(
     # past every max / CFO cap. Same `<= 0` rule as the `missing_amount`
     # warning in `invoice_warnings.refresh_warnings` (`decisions.md` §308).
     if amount_gate.amount <= 0:
+        return False
+
+    # A step that does not say who decides is nobody's to skip: the approval
+    # itself refuses it (`review._identity_gates`, decisions §885).
+    try:
+        refuse_unreadable_step(approval_cfg)
+    except UnreadableApprovalStep:
         return False
 
     # A confidence outside 0..1 is not evidence of anything — it is an adapter
@@ -1469,7 +1483,7 @@ async def run_extraction(
 
         # Decide target status: auto-approve, ready_for_review, or (an
         # entry-only uploader's read) back to draft
-        from app.services.workflow_engine import get_step_config
+        from app.services.workflow_engine import created_late, get_step_config
 
         target_status = InvoiceStatus.ready_for_review
         auto_approved = False
@@ -1503,6 +1517,8 @@ async def run_extraction(
         # Recorded only when the gates fired: "suppressed" means a person was
         # required where the policy alone would have approved.
         recorded_suppression = None
+        if auto_approved and suppression_reason is None and created_late(instance):
+            suppression_reason = AUTO_APPROVE_SUPPRESSED_WORKFLOW_CREATED_LATE
         if auto_approved and suppression_reason is None:
             # The reason above was read when the worker started, unlocked, and
             # the file download and the provider call sit between it and here.

@@ -95,7 +95,7 @@ from app.services.email_adapters import (
     get_email_adapter,
     is_supported_locale,
 )
-from app.services.email_text import name_on_one_line
+from app.services.email_text import name_for_email, name_on_one_line
 from app.services.memberships import (
     active_memberships,
     bind_membership,
@@ -390,6 +390,7 @@ async def _user_response(
         **(await _no_admin_notice(db, org, user)),
         **(await _suspended_config_notice(db, org, user)),
         **(await _owner_claim_notice(db, org, user)),
+        **(await _owner_claim_offer(db, org, user)),
         # Decides ownership disputes on /admin/ownership-disputes (§709).
         is_platform_support=await is_platform_support(db, org, user),
         # Money roles held until the workspace confirms this person (§703).
@@ -437,6 +438,24 @@ async def _owner_claim_notice(
         "owner_claim_backing_domain": view.backing_domain,
         "owner_claim_cancellable": view.backing is None and not view.owner_departed,
     }
+
+
+async def _owner_claim_offer(db: AsyncSession, org: Organization | None, user: User | None) -> dict:
+    """Whether the caller may claim this workspace's ownership (§898): the
+    claim route's own rule (``owner_claims.can_claim``), so no page restates
+    it. Asked for admins only (every eligible claimant is one,
+    ``admin_independence.admin_standings``), which spares everyone else's
+    ``/me`` the read."""
+    from app.api.deps import ROLE_ADMIN
+    from app.services.owner_claims import can_claim
+
+    membership = getattr(user, "membership", None) if user is not None else None
+    if org is None or membership is None:
+        return {}
+    out = {"workspace_without_owner": org.owner_membership_id is None, "can_claim_owner": False}
+    if any(r.name == ROLE_ADMIN and r.organization_id is None for r in user.roles):
+        out["can_claim_owner"] = await can_claim(db, org, membership_id=membership.id)
+    return out
 
 
 async def _suspended_config_notice(
@@ -522,11 +541,12 @@ async def _no_admin_notice(
 
 async def _send_email_otp(user: User, code: str) -> None:
     """Best-effort delivery — log + raise back if the adapter blows up."""
+    greeting = name_for_email(user.full_name, fallback="there")
     msg = EmailMessage(
         to=user.email,
         subject="Your sign-in code",
         body_text=(
-            f"Hi {user.full_name},\n\n"
+            f"Hi {greeting},\n\n"
             f"Your sign-in code is: {code}\n\n"
             f"It expires in {settings.mfa_email_otp_ttl_seconds // 60} minutes. "
             "If you didn't try to sign in, ignore this email and consider "
@@ -1254,6 +1274,7 @@ def _password_reset_url(
 def _password_reset_message(*, to: str, full_name: str, reset_url: str) -> EmailMessage:
     """The forgot-password email: the link is declared, so it renders as the
     button, and the preheader never carries it."""
+    full_name = name_for_email(full_name, fallback="there")
     return EmailMessage(
         to=to,
         subject="Reset your FeohLedger password",

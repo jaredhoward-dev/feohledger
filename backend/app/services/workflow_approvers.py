@@ -206,6 +206,9 @@ async def nobody_left_to_approve(
     routing rule, since the corrected invoice may not route to it; and a chain
     only segregation strands, which stays a recall that opens an
     ``approval_chain_conflict`` (§606).
+
+    The caller has asked ``approval_chain.refuse_unapprovable_step`` first, so
+    the steps can be read.
     """
     from app.services.approval_chain import (
         _route_chain,
@@ -215,28 +218,26 @@ async def nobody_left_to_approve(
         inspection_recorders,
         receipt_recorders,
         segregation_conflicts,
+        specific_approver_ids,
+        started_level,
     )
-    from app.services.review_notifications import _named_ids
 
     strategy = approval_config.get("approver_strategy")
     levels: list[dict] = []
     if strategy == "specific":
-        named = set(_named_ids(approval_config))
-    elif strategy == "chain" and instance is not None:
-        applicable, _routing = _route_chain(invoice, approval_config, org_settings=org_settings)
-        # A configured level counts `required_approvals`; a routed one, which
-        # is what `segregation_conflicts` reads, calls it `required`
-        # (`init_chain_state`).
+        named = set(specific_approver_ids(approval_config))
+    elif strategy == "chain":
+        applicable, _ = _route_chain(invoice, approval_config, org_settings=org_settings)
         levels = [
-            {**level, "required": level.get("required_approvals", 1)}
-            for level in applicable
+            started_level(level, i)
+            for i, level in enumerate(applicable)
             if level.get("approver_ids") and not _depends_on_the_figures(level)
         ]
         named = {
             str(uid)
             for level in levels
             for key in ("approver_ids", "escalation_to_user_ids")
-            for uid in level.get(key) or []
+            for uid in level[key]
         }
     else:
         return None

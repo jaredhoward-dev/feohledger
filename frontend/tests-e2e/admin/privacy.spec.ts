@@ -570,7 +570,7 @@ test.describe('/admin/privacy (a deferred erasure)', () => {
 
 		// The workspace's own request is not shown to the person, and says so.
 		const dialog = page.getByRole('dialog', { name: 'Extend the time to answer' });
-		await expect(dialog).toContainText('shown neither the new date nor your reason');
+		await expect(dialog).toContainText('a copy of their data includes both');
 		await expect(dialog).not.toContainText('Their profile');
 		await dialog.getByLabel('New date for the answer').fill('2027-02-01');
 		await dialog.getByLabel('Reason (kept with this request; name no one)').fill(REASON);

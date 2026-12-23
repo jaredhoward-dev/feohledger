@@ -6,8 +6,8 @@ abandoned trial held its signer-up's address and only support could delete it
 (`scripts/delete_tenant.py`). Since §703 an account can belong to several
 workspaces, and closing deletes the workspace with every membership in it: an
 account that belongs only here is deleted (its address is free afterwards), and
-one that also belongs elsewhere is re-homed and kept (`_rehome_shared_accounts`,
-§713).
+one that also belongs elsewhere is re-homed and kept
+(`tenant_deletion.rehome_shared_accounts`, §713).
 
 The deletion itself is `services/tenant_deletion.delete_tenant` — the tenant
 database, then documents, then the control-plane rows. What this module adds is
@@ -24,17 +24,26 @@ that cannot be evaluated counts as a blocker (`records_unverifiable`), never as
 a pass. Every tenant table is either guarded or named in `CLOSURE_ALLOWED` with
 the reason, and `tests/test_workspace_closure.py` fails on one that is neither.
 
-**Nothing it checked can change before the delete.** Two locks, held from the
-checks to the end:
+**Nothing it checked can change before the delete.** Its locks are held from
+the checks to the end, and taken in the order a leave, an erasure and a removal
+take theirs (`services/workspace_locks`, decisions §872, §877), so that none of
+them and a closure can wait on each other:
 
+* the accounts homed in the workspace or with a membership in it, ended or not,
+  by id. Every write that changes how many workspaces an account is in takes
+  that lock first.
 * the organisation row, `FOR UPDATE`, on the control plane. Every insert that
   references the organisation (a user, a subscription) takes `FOR KEY SHARE` on
   that row for its foreign key, and every `settings` writer takes `FOR UPDATE`
-  (`tenant.lock_organization`), so none can land while the closure runs. The
-  organisation's existing `subscriptions` and `users` rows are locked too,
-  because an UPDATE of one (a plan change, a reactivation) does not touch the
-  organisation row. The actor is re-validated under that lock. The control-plane
-  rows are deleted, and the closure recorded complete, in that same transaction
+  (`tenant.lock_organization`), so none can land while the closure runs. Someone
+  who joined after the accounts were read is seen once this row is locked: both
+  are released and taken again, `workspace_locks.LOCK_ATTEMPTS` times at most,
+  never an account after the row. The rows of the workspaces its shared accounts
+  are re-homed to are taken with it, in id order, then the delegation lock.
+* its existing `memberships` and `subscriptions` rows, because an UPDATE of one
+  (a plan change, a reactivation) does not touch the organisation row. The
+  actor is re-validated under these locks. The control-plane rows are deleted,
+  and the closure recorded complete, in that same transaction
   (`delete_tenant(control_session=…)`).
 * `SHARE` on every guarded tenant table, in a transaction kept open until
   `DROP DATABASE … WITH (FORCE)` terminates it. No approval or payment can land
@@ -95,6 +104,7 @@ from app.services.audit_dispatch import (
     settle_auth_audits,
 )
 from app.services.memberships import load_member
+from app.services.workspace_locks import hold_for_deletion
 
 logger = logging.getLogger(__name__)
 
@@ -978,7 +988,7 @@ async def _close_locked(
     step_up_proof: str,
     ip: str | None,
 ) -> tuple[ClosureOutcome, str, list[uuid.UUID]]:
-    """Everything under the organisation-row lock; returns the outcome, the
+    """Everything under the control-plane locks; returns the outcome, the
     dropped database's name and the deleted users' ids. The caller commits."""
     await session.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
     locked = (
@@ -991,39 +1001,15 @@ async def _close_locked(
         raise ClosureInProgress
 
     try:
-        org = (
-            await session.execute(
-                select(Organization)
-                .where(Organization.id == org_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        # The org-row lock holds off every INSERT that references it (its
-        # foreign key takes KEY SHARE on that row) and every settings writer,
-        # but not an UPDATE of a row that already exists: a billing webhook
-        # moving the free subscription onto a priced plan, or a deactivated
-        # member being reactivated (a `memberships` UPDATE since #614 Phase 2).
-        # Lock those rows too, so what the blockers read below is what the
-        # deletion removes. The accounts homed here are locked as well: they
-        # are the ones the deletion removes, and whose runtime state is
-        # forgotten afterwards.
-        await session.execute(
-            text("SELECT 1 FROM memberships WHERE organization_id = :org FOR UPDATE"),
-            {"org": org_id},
-        )
-        user_ids = [
-            row[0]
-            for row in (
+        homes = await hold_for_deletion(session, org_id)
+        org = await session.get(Organization, org_id)
+        user_ids = list(
+            (
                 await session.execute(
-                    text("SELECT id FROM users WHERE organization_id = :org FOR UPDATE"),
+                    text("SELECT id FROM users WHERE organization_id = :org ORDER BY id"),
                     {"org": org_id},
                 )
-            ).all()
-        ]
-        await session.execute(
-            text("SELECT 1 FROM subscriptions WHERE organization_id = :org FOR UPDATE"),
-            {"org": org_id},
+            ).scalars()
         )
     except Exception as exc:  # noqa: BLE001 — a lock we cannot take is a refusal
         logger.warning(
@@ -1045,7 +1031,7 @@ async def _close_locked(
 
     if not await _database_exists(db_name) and await _started_closure_exists(session, org_id):
         logger.info("[workspace-close] org %s: resuming a closure whose database is gone", org_id)
-        result = await _delete(slug, session)
+        result = await _delete(slug, session, homes)
     else:
         result = await _guard_and_delete(
             session,
@@ -1056,6 +1042,7 @@ async def _close_locked(
             step_up_proof=step_up_proof,
             ip=ip,
             roles=roles,
+            homes=homes,
         )
 
     await _record_completed(session, org_id, result)
@@ -1079,6 +1066,7 @@ async def _guard_and_delete(
     step_up_proof: str,
     ip: str | None,
     roles: list[str],
+    homes: dict[uuid.UUID, uuid.UUID],
 ) -> tenant_deletion.TenantDeletionResult:
     """Re-check under locks held until the database drop, then delete."""
     engine = create_async_engine(_make_tenant_url(db_name), poolclass=NullPool)
@@ -1116,7 +1104,7 @@ async def _guard_and_delete(
         # the deletion terminates these very connections, which is what
         # releases them — there is no moment between the check and the drop
         # when a guarded row, or an audit row, could be written.
-        return await _delete(slug, session)
+        return await _delete(slug, session, homes)
     finally:
         for conn in held:
             try:
@@ -1133,62 +1121,19 @@ async def _guard_and_delete(
 DELETE_LOCK_TIMEOUT = "30s"
 
 
-async def _rehome_shared_accounts(session: AsyncSession, org_id: uuid.UUID) -> int:
-    """End, the way leaving does, the membership here of every account that
-    also belongs to another workspace, and return how many there were.
-
-    `delete_tenant` deletes the accounts homed in the workspace, so it refuses
-    one another workspace still uses (`SharedAccountError`, decisions §698) and
-    leaves the operator to decide. A self-service closure has already decided:
-    no OTHER active member may remain (`BLOCKER_OTHER_USERS`), so what is left
-    is the closer's own account, or someone this workspace already removed,
-    who joined or created another workspace with the same address (#614 Phase
-    3, §703). `memberships.remove_membership` ends each one's place here; when
-    this was the account's home it re-homes the account to its oldest other
-    membership (and clears an account-level delegation), so the deletion goes
-    on to delete the workspace with the membership and not the account. Before
-    this, such a closure failed part-way (`ClosureIncomplete`) after its audit
-    trail was sealed, and every retry failed the same way.
-
-    Selected by membership, not by the account's home column (#614: new code
-    reads the membership, `tests/test_user_organization_id_readers.py`): the
-    accounts with a membership here and another elsewhere. One homed elsewhere
-    loses only the membership the deletion removes anyway. The rows are
-    already locked (`close_workspace`).
-    """
-    from sqlalchemy.orm import aliased
-
-    from app.models.membership import Membership
-    from app.models.user import User
-    from app.services.memberships import remove_membership
-
-    elsewhere = aliased(Membership)
-    rows = (
-        await session.execute(
-            select(User, Membership)
-            .join(Membership, Membership.user_id == User.id)
-            .where(
-                Membership.organization_id == org_id,
-                exists().where(elsewhere.user_id == User.id, elsewhere.organization_id != org_id),
-            )
-        )
-    ).all()
-    for user, here in rows:
-        await remove_membership(session, user, here)
-    return len(rows)
-
-
-async def _delete(slug: str, session: AsyncSession) -> tenant_deletion.TenantDeletionResult:
+async def _delete(
+    slug: str, session: AsyncSession, homes: dict[uuid.UUID, uuid.UUID]
+) -> tenant_deletion.TenantDeletionResult:
     """`delete_tenant`, with the control-plane rows deleted on ``session`` — the
     transaction holding the organisation row's lock. Accounts other workspaces
-    still use are moved out first (:func:`_rehome_shared_accounts`)."""
+    still use are moved out first (`tenant_deletion.rehome_shared_accounts`)."""
     await session.execute(text(f"SET LOCAL lock_timeout = '{DELETE_LOCK_TIMEOUT}'"))
     try:
         org_id = (
             await session.execute(select(Organization.id).where(Organization.slug == slug))
         ).scalar_one_or_none()
         if org_id is not None:
-            moved = await _rehome_shared_accounts(session, org_id)
+            moved = await tenant_deletion.rehome_shared_accounts(session, org_id, homes)
             if moved:
                 # Ids and counts only (module docstring).
                 logger.info(

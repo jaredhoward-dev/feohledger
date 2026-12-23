@@ -214,6 +214,8 @@ whole; a failure after the drop leaves a workspace that is already unusable.
 Finish it with the ordinary operator deletion (`deploy/remove-tenant.sh
 <slug>`, which is idempotent): it completes the same row, keeping the
 administrator as its requester, and the backups join the erasure queue.
+Someone who joined another workspace in the meantime keeps their account there;
+the written confirmation counts them as "user accounts kept".
 
 ## When a customer asks support to close a workspace the page refused
 

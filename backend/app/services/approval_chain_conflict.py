@@ -94,12 +94,14 @@ async def find_conflicts(
     inspection recorders), and nothing when the step opted out of segregation.
     """
     from app.services.approval_chain import (
+        cfo_seat_signers,
         chain_levels_for,
         escalation_ineligible,
         inspection_recorders,
         receipt_recorders,
         segregation_conflicts,
     )
+    from app.services.review import cfo_signature_required
 
     if approval_config.get("require_segregation", True) is False:
         return []
@@ -112,7 +114,13 @@ async def find_conflicts(
         await receipt_recorders(db, invoice),
         await inspection_recorders(db, invoice),
     )
-    return segregation_conflicts(levels, ineligible, start=start)
+    if not ineligible:
+        return []
+    # Past the CFO limit every signature is a CFO's (decisions §885).
+    seat_signers = None
+    if await cfo_signature_required(db, invoice, approval_config, org_settings=org_settings):
+        seat_signers = await cfo_seat_signers(levels[start:], invoice.organization_id)
+    return segregation_conflicts(levels, ineligible, start=start, seat_signers=seat_signers)
 
 
 async def surface_segregation_conflict(

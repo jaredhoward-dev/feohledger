@@ -294,7 +294,15 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
 * **Claiming ownership when the owner has left.** Any active **independent**
   admin (below) who is not the owner can claim ownership from the owner's
   edit dialog (`POST /api/organization/owner/claim`, the account step-up),
-  one claim at a time. The owner is emailed at once and every day while it
+  one claim at a time. Who may claim is one rule,
+  `services/owner_claims.standing_refusal`: the route refuses on it,
+  `start_claim` re-reads it under the lock, and `GET /api/auth/me` answers it
+  as `can_claim_owner`, which is all the page reads (decisions §898). A
+  workspace with **no owner** has no row to claim from, so the notice at the
+  top of each page (`layout/NoAdminNotice`) offers **Claim ownership** there
+  (`workspace_without_owner` on `/me`), and likewise to an admin of a
+  workspace with no admin of its own whose handover went stale (below). A
+  cooldown does not hide the offer: its refusal names the date. The owner is emailed at once and every day while it
   is open, sees it at the top of every page and on the roster, and cancels it
   in one action, confirmed with their account step-up
   (`POST /api/organization/owner/claim/cancel`, `{"step_up"}`); transferring
@@ -397,7 +405,9 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   (`partner_can_name`, Partner Admin's **Name the client's owner**), or
   neither (`none`), with FeohLedger support's address in each case. It never
   says an owner "has not joined" when nobody was named. The owner sees their own
-  version, with **Restore admin access**.
+  version, with **Restore admin access**. An admin `/me` says may claim
+  ownership (`can_claim_owner`) is offered **Claim ownership** under it, the
+  roster's claim with the same account step-up (decisions §898).
 * **The no-admin emails.** When a partner's leaver leaves a client workspace
   with no independent admin (offboarding or detach), one email goes to each
   of: the owner, told how to restore their admin access (the notice's
@@ -415,6 +425,18 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   none** (one from before owners existed): Partner Admin's **Name the
   client's owner** (`POST /api/partner/children/{id}/owner`, the sensitive
   step-up), the same new-account or owner-invitation paths as provisioning.
+* **A partner's re-send leaves a new owner's link alone for an hour.**
+  **Send owner a new link** (`POST
+  /api/partner/children/{id}/owner-invitation/resend`) for an owner whose
+  account is new replaces the set-password link, and the earlier ones stop
+  working. If the owner's last mail went less than an hour ago, nothing is
+  sent and nothing is ended: the partner is told a link is already out and
+  when it stops working (`sent: false`). The hour is measured from the
+  membership's `invite_expires_at`, which every send writes and a first mail
+  that failed clears. Each held request is recorded with the staffer who
+  made it, `user.invitation_resend_held` in the client's trail and
+  `partner.owner_invitation_resend_held` in the partner's, so the client can
+  see repeated attempts (decisions §897).
 * **The operator** sets an owner when none of these can (no owner and no
   partner to name one, a lost account): `scripts/set_workspace_owner.py --slug --email --reason`,
   for an active member only, recorded `workspace.owner_set_by_operator` first.
@@ -443,7 +465,11 @@ per-workspace budget of 20 per hour (`admin.EMAIL_COLLISION_LIMIT`), as the old
 refusal did ([`decisions.md`](decisions.md) §291): once spent, **every** add and
 email rename in the workspace gets the coded `429 email_check_throttled` (free
 addresses too, so the 429 is not the oracle), lifting on its own within the
-hour. It never says WHICH workspace.
+hour. It never says WHICH workspace. A request that is refused before the
+address is looked up (no step-up proof, for one) spends nothing and can give
+back nothing another request spent. Adding many people at the same instant
+near the limit can be refused for a moment though none of them had an account:
+each open request holds a place until it is answered (§884).
 
 **Still refused.** An address that is already a member of **this** workspace
 is `409 email_in_this_workspace` (edit them instead). **Renaming** someone onto
@@ -591,7 +617,7 @@ workspace's side:
   belongs to another workspace (#614 Phase 3) is kept: the closure ends its
   place here the way leaving does, re-homing it to its oldest other membership,
   and its sign-in and other workspaces are untouched
-  (`workspace_closure._rehome_shared_accounts`, decisions §713). It is refused, with the reasons listed
+  (`tenant_deletion.rehome_shared_accounts`, decisions §713). It is refused, with the reasons listed
   on the page, whenever the workspace holds anything that must be kept: other
   active users, an active supplier-portal login (a deactivated one does not
   count, decisions §715), approved invoices, payments, payment

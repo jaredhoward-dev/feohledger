@@ -16,7 +16,7 @@ name: Env isolation guard
 # caught would publish the leak it just found.
 
 # How it blocks a merge: on a pull request this is a reusable workflow, called
-# by the `env-isolation` job in ci.yml, which the `CI gate` job (the single
+# by the `env-isolation` job in ci.yml, which the `CI gate` job (a
 # required check on `main`) needs. As a standalone `pull_request` workflow it
 # ran outside the gate, so a red result here could not stop a merge (#800 C1).
 # ci.yml calls it on EVERY pull request, with no path filter: it takes seconds,

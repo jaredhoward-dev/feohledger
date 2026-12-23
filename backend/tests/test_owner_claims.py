@@ -860,3 +860,96 @@ async def test_a_claim_whose_claimant_and_a_cosigner_have_left_names_neither(rea
             )
             await s.execute(delete(User).where(User.id.in_(gone_ids)))
             await s.commit()
+
+
+# ---------------------------------------------------------------------------
+# `/api/auth/me` `can_claim_owner`: the route's own verdict (decisions §898)
+# ---------------------------------------------------------------------------
+
+
+async def _offer(realdb, role="admin") -> tuple[bool, bool]:
+    """``(can_claim_owner, workspace_without_owner)`` as ``/me`` tells ``role``."""
+    async with realdb.client(key="a", role=role) as c:
+        me = (await c.get("/api/auth/me")).json()
+    return me["can_claim_owner"], me["workspace_without_owner"]
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
+async def test_me_offers_the_claim_to_an_admin_of_a_workspace_with_no_owner(realdb, monkeypatch):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    assert await _owner_mid(realdb, a.org_id) is None
+    assert await _offer(realdb) == (True, True)
+    # Not an admin: nothing to offer, though the workspace still has no owner.
+    assert await _offer(realdb, "cfo") == (False, True)
+    # The route agrees, and an open claim ends the offer for its claimant.
+    assert (await _start(realdb)).status_code == 201
+    assert await _offer(realdb) == (False, True)
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
+async def test_me_offers_the_claim_against_an_owner_and_never_to_the_owner(realdb, monkeypatch):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    await _set_owner(realdb, a.org_id, a.users["admin"])
+    assert await _offer(realdb) == (False, False)
+    r = await _start(realdb)
+    assert r.status_code == 409 and _code(r) == "workspace_owner_already"
+    await _set_owner(realdb, a.org_id, a.users["cfo"])
+    assert await _offer(realdb) == (True, False)
+    assert await _offer(realdb, "cfo") == (False, False)
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
+async def test_me_does_not_offer_the_claim_to_a_held_admin(realdb, monkeypatch):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    await _set_owner(realdb, a.org_id, a.users["cfo"])
+    await _hold(realdb, a.org_id, a.users["admin"])
+    assert await _offer(realdb) == (False, False)
+    assert _code(await _start(realdb)) == "owner_claim_not_allowed"
+
+
+@pytest.mark.usefixtures("cleanup", "session_redis", "claims")
+async def test_me_offers_the_claim_only_once_the_handover_is_stale(realdb, monkeypatch):
+    """A dependent admin is offered the claim exactly when the route would
+    take it: not while the named owner may still accept, then once the
+    handover has gone stale."""
+    from app.models.membership_invitation import MembershipInvitation
+
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    now = svc._now()
+    inv = await _owner_invitation(
+        realdb, a.org_id, "named-owner@example.test", expires_at=now + timedelta(days=1)
+    )
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership)
+            .where(Membership.user_id == a.users["admin"], Membership.organization_id == a.org_id)
+            .values(admin_grant_independent=False)
+        )
+        await s.commit()
+    assert await _offer(realdb) == (False, True)
+    assert _code(await _start(realdb)) == "workspace_owner_handover_pending"
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(MembershipInvitation)
+            .where(MembershipInvitation.id == inv)
+            .values(expires_at=now - svc.STALE_HANDOVER_AFTER - timedelta(hours=1))
+        )
+        await s.commit()
+    assert await _offer(realdb) == (True, True)
+    assert (await _start(realdb)).status_code == 201
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
+async def test_a_cooldown_does_not_hide_the_offer_whose_refusal_names_the_date(realdb, monkeypatch):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    await _set_owner(realdb, a.org_id, a.users["cfo"])
+    assert (await _start(realdb)).status_code == 201
+    assert (await _cancel(realdb)).status_code == 204
+    assert await _offer(realdb) == (True, False)
+    r = await _start(realdb)
+    assert r.status_code == 409 and r.json()["detail"]["params"]["until"]

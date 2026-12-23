@@ -506,8 +506,9 @@ async def test_import_invoices_reuses_existing_vendor_by_code():
     # `AuditLog` beside it is that invoice's own `invoice.imported_csv` row; a
     # second `AuditLog` here would mean the importer had minted a vendor stub it
     # should have found by code.
-    assert [type(o).__name__ for o in db.added] == ["Invoice", "AuditLog"]
-    assert db.added[0].vendor_id == vendor.id
+    added = [o for o in db.added if not type(o).__name__.startswith("Workflow")]
+    assert [type(o).__name__ for o in added] == ["Invoice", "AuditLog"]
+    assert added[0].vendor_id == vendor.id
 
 
 # A CSV `vendor_code` names a payee only when exactly one vendor in scope

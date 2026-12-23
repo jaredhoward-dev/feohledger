@@ -31,6 +31,7 @@ def get_email_adapter() -> EmailAdapter:
     config = {
         "from_address": settings.email_from or "no-reply@example.com",
         "region": settings.aws_ses_region,
+        "configuration_set": settings.ses_configuration_set,
         "smtp_host": settings.smtp_host,
         "smtp_port": settings.smtp_port,
         "smtp_username": settings.smtp_username,

@@ -1,23 +1,31 @@
-"""No mail builder prints a workspace's name that skipped the filter
-(decisions §809).
+"""No mail builder prints text someone typed that skipped the filters
+(decisions §809, §882).
 
 A static walk over every module under ``app/`` that builds mail (it names
-``EmailMessage``, ``send_email`` or the email catalogue). In each function it
-finds the places a workspace's name is printed:
+``EmailMessage``, ``send_email``, the email catalogue or
+``RenderedNotification``). In each function it finds the places typed text is
+printed (an f-string, a ``translate`` / ``portal_string`` keyword, a layout block
+or ``EmailMessage`` itself) and fails on:
 
-* an f-string interpolating a workspace-name variable (``org_name``,
-  ``workspace_name``, ``company_name``, ``child_name``, ``partner_name``,
-  ``org_display_name``, ``customer_name``) or the ``.name`` of a
-  workspace-like object (``org.name``, ``child.name``, ...);
-* a ``translate`` / ``portal_string`` call passing one as ``org=`` /
-  ``org_name=`` / ``workspace=`` / ``partner=`` / ``child=`` / ``company=``.
+* a workspace's, person's or supplier's name, an invoice or contract number, or
+  a reason, by variable (``org_name``, ``full_name``, ``invoice_number``,
+  ``reason``, ...) or by attribute (``org.name``, ``vu.full_name``,
+  ``invoice.invoice_number``, ``schedule.name``, ...), also inside ``a or b``,
+  ``str(...)`` and any other call but a filter;
+* a variable assigned from one of those (``ref = invoice.invoice_number or ...``);
+* a catalogue keyword that names typed text (``name=``, ``number=``,
+  ``vendor=``, ``reason=``, ...) given a variable or attribute nothing here
+  shows to be filtered.
 
-A variable passes only if the same function binds it, earlier, from the
-filter (``name_for_email``, ``as_email_name``, ``org_name_for_email``,
-``workspace_label_for_email``) or declares it an ``EmailName``. The
-attribute form never passes: run it through the filter first. This is the
-check that would have caught the virtual-card mail, which printed a caller's
-``org_name`` as given.
+A variable passes only if the same function binds it, earlier, from a filter of
+``services/email_text`` or declares it an ``EmailName``. This is the check that
+would have caught the virtual-card mail, which printed a caller's ``org_name`` as
+given, and the sign-in-code mails, which printed ``user.full_name``.
+
+What it cannot see: text in ``**params``, text built in one function and mailed by
+another under a name that says nothing, and which branch of an ``if`` bound a
+variable (the last one written wins). ``tests/test_email_typed_text.py`` builds
+the mails that carry typed text with hostile values.
 """
 
 from __future__ import annotations
@@ -37,17 +45,85 @@ NAME_VARS = frozenset(
         "partner_name",
         "org_display_name",
         "customer_name",
+        # People
+        "full_name",
+        "admin_name",
+        "recipient_name",
+        "requester_name",
+        "claimant_name",
+        "owner_name",
+        "actor_name",
+        "inviter_name",
+        "display_name",
+        # Suppliers, and the references on their documents
+        "vendor_name",
+        "supplier_name",
+        "schedule_name",
+        "invoice_number",
+        "contract_number",
+        "po_number",
+        # Sentences
+        "reason",
+        "note",
+        "decision_note",
+        "rejection_reason",
     }
 )
 OWNER_OBJECTS = frozenset(
-    {"org", "organization", "child", "partner", "parent", "workspace", "tenant", "parent_org"}
+    {
+        "org",
+        "organization",
+        "child",
+        "partner",
+        "parent",
+        "workspace",
+        "tenant",
+        "parent_org",
+        "vendor",
+        "supplier",
+        "schedule",
+        "contract",
+        "entity",
+    }
 )
 FILTERS = frozenset(
-    {"name_for_email", "as_email_name", "org_name_for_email", "workspace_label_for_email"}
+    {
+        "name_for_email",
+        "as_email_name",
+        "org_name_for_email",
+        "workspace_label_for_email",
+        "reference_for_email",
+        "vendor_name_for_email",
+        "free_text_for_email",
+        "lines_for_email",
+        # Functions that filter what they are given, and are scanned here
+        # themselves: `api/vendors.py`, `api/signup.py`,
+        # `services/subprocessor_notices.py`.
+        "_supplier_portal_names",
+        "_welcome_email",
+        "render_notice",
+    }
 )
 CATALOGUE_CALLS = frozenset({"translate", "portal_string"})
-NAME_KEYWORDS = frozenset({"org", "org_name", "workspace", "partner", "child", "company"})
-MAIL_MARKERS = ("EmailMessage", "send_email", "email_catalogue")
+NAME_KEYWORDS = frozenset(
+    {
+        *("org", "org_name", "workspace", "partner", "child", "company"),
+        *("name", "number", "vendor", "reason", "note", "ref"),
+    }
+)
+#: Blocks of the HTML layout, and the message itself: what they are given is
+#: printed, f-string or not.
+PRINTING_CALLS = frozenset(
+    {
+        "EmailMessage",
+        "email_paragraph",
+        "email_note",
+        "email_button",
+        "email_credentials",
+        "email_fallback_link",
+    }
+)
+MAIL_MARKERS = ("EmailMessage", "send_email", "email_catalogue", "RenderedNotification")
 
 #: (file, function, printed expression) → why it is not mail text. Keep it
 #: short: each entry is a place the guard was shown a name that is never put
@@ -64,6 +140,21 @@ EXEMPT = {
         "name_child_owner",
         "child.name",
     ): "the stored display name of a named owner's new account, not mail text",
+    (
+        "app/api/workspace_lookup.py",
+        "workspace_address_message",
+        "workspace",
+    ): "taken from the list this function built with name_for_email; "
+    "test_workspace_lookup.py pins it",
+    **{
+        (
+            "app/services/notification_templates.py",
+            "render",
+            f"typed.{field}",
+        ): "one function writes both copies: the app's, as typed, and the mail's, given "
+        "filtered fields; test_email_typed_text.py pins the mail"
+        for field in ("invoice_number", "vendor_name", "reason", "note")
+    },
 }
 
 
@@ -77,45 +168,102 @@ def _call_name(node: ast.AST) -> str | None:
     return None
 
 
-def _is_owner_name_attr(node: ast.AST) -> bool:
-    return (
-        isinstance(node, ast.Attribute)
-        and node.attr == "name"
-        and isinstance(node.value, ast.Name)
-        and node.value.id in OWNER_OBJECTS
-    )
+def _is_typed(node: ast.AST) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in NAME_VARS
+    if not isinstance(node, ast.Attribute):
+        return False
+    if node.attr == "name":
+        return isinstance(node.value, ast.Name) and node.value.id in OWNER_OBJECTS
+    return node.attr in NAME_VARS
 
 
-def _filtered_bindings(func: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, int]:
-    """Variable → the first line it is bound from the filter (0: a parameter
-    declared ``EmailName``)."""
-    bound: dict[str, int] = {}
-    args = func.args
-    for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
-        if arg.annotation is not None and "EmailName" in ast.unparse(arg.annotation):
-            bound.setdefault(arg.arg, 0)
-    for node in ast.walk(func):
-        if isinstance(node, ast.Assign) and _call_name(node.value) in FILTERS:
-            for target in node.targets:
-                for leaf in ast.walk(target):
-                    if isinstance(leaf, ast.Name):
-                        bound.setdefault(leaf.id, node.lineno)
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if (node.value is not None and _call_name(node.value) in FILTERS) or (
-                "EmailName" in ast.unparse(node.annotation)
-            ):
-                bound.setdefault(node.target.id, node.lineno)
-    return bound
+def _printed_leaves(expr: ast.AST):
+    """The names and attributes ``expr`` prints: not what a filter is given,
+    nor the condition of ``a if b else c``."""
+    if isinstance(expr, ast.Name | ast.Attribute):
+        yield expr
+    elif isinstance(expr, ast.IfExp):
+        yield from _printed_leaves(expr.body)
+        yield from _printed_leaves(expr.orelse)
+    elif isinstance(expr, ast.Compare):
+        return
+    elif isinstance(expr, ast.Call):
+        if _call_name(expr) in FILTERS | CATALOGUE_CALLS:
+            return  # filtered, or looked at as a call of its own
+        if isinstance(expr.func, ast.Attribute):
+            yield from _printed_leaves(expr.func.value)
+        for arg in [*expr.args, *(kw.value for kw in expr.keywords)]:
+            yield from _printed_leaves(arg)
+    else:
+        for child in ast.iter_child_nodes(expr):
+            yield from _printed_leaves(child)
 
 
-def _unfiltered(expr: ast.AST, line: int, bound: dict[str, int]) -> str | None:
-    if _is_owner_name_attr(expr):
-        return ast.unparse(expr)
-    if isinstance(expr, ast.Name) and expr.id in NAME_VARS:
-        first = bound.get(expr.id)
-        if first is None or first > line:
-            return expr.id
-    return None
+class _Bindings:
+    """What a function's variables hold, by the line that binds them: "safe"
+    (from a filter, or made only of filtered and fixed text), "typed" (from
+    unfiltered typed text) or "unknown". A use reads the last binding above it."""
+
+    def __init__(self, func: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        self._bound: dict[str, list[tuple[int, str]]] = {}
+        for inner in ast.walk(func):
+            if isinstance(inner, ast.FunctionDef | ast.AsyncFunctionDef):
+                args = inner.args
+                for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
+                    if arg.annotation is not None and "EmailName" in ast.unparse(arg.annotation):
+                        self._bound.setdefault(arg.arg, []).append((0, "safe"))
+        assigns = [n for n in ast.walk(func) if isinstance(n, ast.Assign | ast.AnnAssign)]
+        for node in sorted(assigns, key=lambda n: n.lineno):
+            if node.value is None:
+                continue
+            if isinstance(node, ast.AnnAssign):
+                pairs = [(node.target, node.value)]
+            else:
+                pairs = [pair for t in node.targets for pair in _unpacked(t, node.value)]
+            declared = isinstance(node, ast.AnnAssign) and "EmailName" in ast.unparse(
+                node.annotation
+            )
+            for target, value in pairs:
+                if not isinstance(target, ast.Name):
+                    continue
+                if declared or self.unproven(value, node.lineno - 1) is None:
+                    kind = "safe"
+                elif self.unfiltered(value, node.lineno - 1):
+                    kind = "typed"
+                else:
+                    kind = "unknown"
+                self._bound.setdefault(target.id, []).append((node.lineno, kind))
+
+    def _kind(self, name: str, line: int) -> str:
+        above = [kind for at, kind in self._bound.get(name, []) if at <= line]
+        return above[-1] if above else "unknown"
+
+    def unfiltered(self, expr: ast.AST, line: int) -> str | None:
+        """The first piece of typed text ``expr`` prints unfiltered."""
+        for leaf in _printed_leaves(expr):
+            kind = self._kind(leaf.id, line) if isinstance(leaf, ast.Name) else "unknown"
+            if kind == "typed" or (kind == "unknown" and _is_typed(leaf)):
+                return ast.unparse(leaf)
+        return None
+
+    def unproven(self, expr: ast.AST, line: int) -> str | None:
+        """The first variable or attribute ``expr`` prints that no filter is
+        shown to have made: the test for a slot that is typed text by its name."""
+        for leaf in _printed_leaves(expr):
+            if not (isinstance(leaf, ast.Name) and self._kind(leaf.id, line) == "safe"):
+                return ast.unparse(leaf)
+        return None
+
+
+def _unpacked(target: ast.AST, value: ast.AST) -> list[tuple[ast.AST, ast.AST]]:
+    """``a, b = x, y`` as its pairs; every name of any other tuple gets the
+    whole value."""
+    if not isinstance(target, ast.Tuple | ast.List):
+        return [(target, value)]
+    if isinstance(value, ast.Tuple | ast.List) and len(value.elts) == len(target.elts):
+        return list(zip(target.elts, value.elts, strict=True))
+    return [(element, value) for element in target.elts]
 
 
 def _outermost_functions(tree: ast.Module):
@@ -135,24 +283,29 @@ def _findings(app_dir: Path) -> list[str]:
         tree = ast.parse(source)
         rel = src_file.relative_to(app_dir.parent)
         for func in _outermost_functions(tree):
-            bound = _filtered_bindings(func)
+            bound = _Bindings(func)
             for node in ast.walk(func):
                 if isinstance(node, ast.JoinedStr):
                     for part in node.values:
                         if isinstance(part, ast.FormattedValue):
-                            hit = _unfiltered(part.value, node.lineno, bound)
+                            hit = bound.unfiltered(part.value, node.lineno)
                             if hit and (str(rel), func.name, hit) not in EXEMPT:
                                 found.append(f"{rel}:{node.lineno} {func.name}: {{{hit}}}")
                 elif isinstance(node, ast.Call) and _call_name(node) in CATALOGUE_CALLS:
                     for kw in node.keywords:
                         if kw.arg in NAME_KEYWORDS:
-                            hit = _unfiltered(kw.value, node.lineno, bound)
+                            hit = bound.unproven(kw.value, node.lineno)
                             if hit and (str(rel), func.name, hit) not in EXEMPT:
                                 found.append(f"{rel}:{node.lineno} {func.name}: {kw.arg}={hit}")
+                elif isinstance(node, ast.Call) and _call_name(node) in PRINTING_CALLS:
+                    for arg in [*node.args, *(kw.value for kw in node.keywords)]:
+                        hit = bound.unfiltered(arg, node.lineno)
+                        if hit and (str(rel), func.name, hit) not in EXEMPT:
+                            found.append(f"{rel}:{node.lineno} {func.name}: ({hit})")
     return found
 
 
-def test_no_mail_builder_prints_an_unfiltered_workspace_name():
+def test_no_mail_builder_prints_unfiltered_typed_text():
     assert _findings(APP) == []
 
 
@@ -186,6 +339,41 @@ def test_the_guard_catches_the_shape_it_exists_for(tmp_path):
     assert any("late: {org_name}" in f for f in found)
     assert any("notice: org=org_name" in f for f in found)
     assert not any(" good:" in f or " typed:" in f for f in found)
+
+
+def test_the_guard_catches_people_references_and_reasons(tmp_path):
+    """The shapes §882 fixed: a person's name by attribute, a number behind
+    ``or`` or ``str()`` or a variable, a reason in a catalogue keyword, a layout
+    row; and a filtered value rebound from typed text."""
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / "mails.py").write_text(
+        "from app.services.email_adapters import EmailMessage\n"
+        "def code(user):\n"
+        "    return EmailMessage(to='v', subject='s', body_text=f'Hi {user.full_name}')\n"
+        "def card(invoice):\n"
+        "    return f'pay {invoice.invoice_number or invoice.id}'\n"
+        "def row(invoice):\n"
+        "    return email_credentials([('Invoice', str(invoice.invoice_number))])\n"
+        "def chat(invoice):\n"
+        "    inv = invoice.invoice_number or str(invoice.id)\n"
+        "    return translate('k', None, ref=inv)\n"
+        "def why(ctx):\n"
+        "    return translate('k', None, reason=ctx.text)\n"
+        "def rebound(reason):\n"
+        "    shown = free_text_for_email(reason, max_length=9)\n"
+        "    shown = reason\n"
+        "    return f'{shown}'\n"
+        "def good(user, invoice, reason):\n"
+        "    number = reference_for_email(invoice.invoice_number or invoice.id)\n"
+        "    ref = translate('r', None, number=number)\n"
+        "    why = free_text_for_email(reason, max_length=9) if reason else ''\n"
+        "    return translate('k', None, ref=ref, reason=why) + f'{number} {why}'\n"
+    )
+    found = _findings(app_dir)
+    for name in ("code", "card", "row", "chat", "why", "rebound"):
+        assert any(f" {name}: " in f for f in found), name
+    assert not any(" good:" in f for f in found), found
 
 
 if __name__ == "__main__":  # pragma: no cover - a local listing

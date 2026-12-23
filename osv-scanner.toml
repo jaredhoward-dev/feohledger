@@ -1,0 +1,10 @@
+# Reviewed, expiring ignores for osv-scanner (decisions §349, §900).
+# .github/workflows/supply-chain-scan.yml passes this file to every scan.
+# An entry needs a reason and an `ignoreUntil`: when the date passes the
+# finding comes back, so an ignore cannot outlive its review.
+# backend/tests/test_osv_ignores.py holds both.
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9" # CVE-2026-137940
+ignoreUntil = 2027-01-31
+reason = "Pillow <= 13.0.0: ImageMath integer divide or modulo by -1 can crash the process. No fixed release yet (fix merged upstream in python-pillow/Pillow#10641). Nothing here or in our dependencies runs ImageMath. Remove when Pillow is upgraded past 13.0.0."

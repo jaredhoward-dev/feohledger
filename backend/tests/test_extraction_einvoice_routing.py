@@ -157,7 +157,9 @@ def _auto_approve_instance():
             {"type": "approval", "config": {}},
         ]
     }
-    return SimpleNamespace(id=uuid.uuid4(), steps_config_snapshot=snapshot, state="running")
+    return SimpleNamespace(
+        id=uuid.uuid4(), steps_config_snapshot=snapshot, state="running", state_data=None
+    )
 
 
 @pytest.mark.asyncio

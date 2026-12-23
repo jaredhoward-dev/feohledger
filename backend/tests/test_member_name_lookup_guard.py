@@ -77,6 +77,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/api/deps.py": {
         "get_authenticated_user": (1, SELF, "the session's own account"),
+        "require_still_in_force": (1, SELF, "whether the caller's own account is still active"),
     },
     "app/api/memberships.py": {
         "leave_workspace": (1, LOCK, "the caller's own account row lock"),
@@ -108,7 +109,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "org_has_active_admin_outside": (1, MEMBERS, "the last-admin count of one workspace"),
     },
     "app/services/approval_chain.py": {
-        "active_approvers": (1, MEMBERS, "members_query of the invoice's workspace"),
+        "_active_signers": (1, MEMBERS, "members_query of the invoice's workspace"),
         "is_sole_active_user": (1, MEMBERS, "the active members of one workspace"),
     },
     "app/services/assistant/usage.py": {
@@ -128,7 +129,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "_erased_with_a_membership": (1, MEMBERS, "ids only: which of its members are erased"),
     },
     "app/services/membership_invitations.py": {
-        "accept": (1, LOCK, "the accepting account's row lock"),
+        "accept": (1, LOCK, "the accepting account's row lock, and the inviter's"),
         "inviter_label": (
             1,
             NOTICE,
@@ -136,6 +137,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         ),
     },
     "app/services/memberships.py": {
+        "hold_member": (1, LOCK, "locks the account and reads whether it is erased, no name"),
         "load_member": (1, MEMBERS, "loaded only after the membership in that workspace"),
         "members_query": (1, MEMBERS, "the roster query itself"),
     },
@@ -183,11 +185,21 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             NOTICE,
             "the person an extension of their own erasure request is emailed to (§874)",
         ),
+        "notify_extension_undelivered": (
+            1,
+            PRIVACY,
+            "whether the person's account is erased (§887); no name or address is read",
+        ),
     },
     "app/services/erasure_deferral_sweep.py": {
         "_erased_at": (1, PRIVACY, "when each account was erased; no name or address is read"),
     },
     "app/services/privacy_erasure.py": {
+        "_erase_former_member": (
+            1,
+            MEMBERS,
+            "which of a former member's invited addresses a member here has now",
+        ),
         "erase_user": (3, PRIVACY, "the subject, as a member of the asking workspace, locked"),
     },
     "app/services/privacy_export.py": {
@@ -202,6 +214,9 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     "app/services/subprocessor_notices.py": {
         "_admins": (1, MEMBERS, "the admins a sub-processor notice is sent to"),
     },
+    "app/services/tenant_deletion.py": {
+        "rehome_shared_accounts": (2, MEMBERS, "members of the workspace being deleted"),
+    },
     "app/services/tenant_provisioning.py": {
         "_usable_account": (1, LOCK, "the account row lock before a new workspace's membership"),
         "resend_link_target": (1, MEMBERS, "the admin of the named workspace, by membership"),
@@ -214,11 +229,11 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             "no name or address is read",
         ),
     },
-    "app/services/workspace_closure.py": {
-        "_rehome_shared_accounts": (2, MEMBERS, "accounts homed in the closing workspace"),
+    "app/services/workspace_locks.py": {
+        "hold_people": (1, LOCK, "row locks on the accounts a new row names, ids only"),
     },
     "app/services/workspace_owner.py": {
-        "_new_homes": (2, LOCK, "which workspace row to lock; no name is read"),
+        "new_homes": (2, LOCK, "which workspace row to lock; no name is read"),
         "active_owner_account": (1, MEMBERS, "the workspace's owner by its membership id"),
         "notify_admin_recovered": (1, NOTICE, "the owner who acted, named to this workspace"),
         "set_owner_by_operator": (1, MEMBERS, "the named address's membership in the workspace"),

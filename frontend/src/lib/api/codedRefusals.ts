@@ -655,6 +655,12 @@ const BUILDERS: Record<string, Builder> = {
 				: null,
 	approval_segregation_inspector: fixed('refusal.approvalSegregationInspector'),
 	approval_level_reuse: fixed('refusal.approvalLevelReuse'),
+	// `approval_chain.later_level_needing` (decisions §885): a later chain level
+	// cannot clear without this signature. `params.level` names that level.
+	approval_seat_needed_later: (p, t) =>
+		typeof p.level === 'string' && p.level.trim()
+			? t('refusal.approvalSeatNeededLater', { level: p.level.trim() })
+			: null,
 	approval_not_named_approver: fixed('refusal.approvalNotNamedApprover'),
 	// `services/review.py::refuse_unless_in_review`
 	invoice_not_in_review: fixed('refusal.invoiceNotInReview'),
@@ -857,6 +863,7 @@ const BUILDERS: Record<string, Builder> = {
 	vendor_change_self_provisioned: fixed('refusal.vendorChangeSelfProvisioned'),
 	// …and its apply step: an email request staged against an address since changed (decisions §639)
 	vendor_change_email_changed: fixed('refusal.vendorChangeEmailChanged'),
+	vendor_change_vendor_merged: fixed('refusal.vendorChangeVendorMerged'),
 	// `services/sanctions_adjudication.py` — the screening queue's verdicts (decisions §477)
 	sanctions_adjudication_not_flagged: fixed('refusal.sanctionsAdjudicationNotFlagged'),
 	sanctions_adjudication_already_cleared: fixed('refusal.sanctionsAdjudicationAlreadyCleared'),
@@ -1174,6 +1181,24 @@ const BUILDERS: Record<string, Builder> = {
 			? t('refusal.workflowApproverNotMember', { n: p.count })
 			: t('refusal.workflowExperimentApproverNotMember', { n: p.count, name });
 	},
+	// `services/workflow_builder.py::approval_refusal` — an import, a restore, or
+	// steps put in force, with a value on an approval step that no approval
+	// could be decided on (decisions §883). `params.field` is the key as the
+	// file spells it, so it is shown as is; `params.level` is null for a field
+	// of the step itself.
+	workflow_approval_invalid: (p, t) => {
+		const field = str(p, 'field');
+		if (field === null || typeof p.step !== 'number') return null;
+		const problem =
+			typeof p.level === 'number'
+				? t('refusal.workflowApprovalLevelInvalid', { step: p.step, level: p.level, field })
+				: t('refusal.workflowApprovalStepInvalid', { step: p.step, field });
+		// Only an invoice's own copy of the steps says this (decisions §885): an
+		// import, a restore or a switch-on is put right in the workflow itself.
+		return p.way_out === 'reenter'
+			? t('refusal.workflowApprovalEnterAgain', { problem })
+			: problem;
+	},
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {
 		const status = str(p, 'status');
@@ -1402,6 +1427,12 @@ const BUILDERS: Record<string, Builder> = {
 	erasure_last_admin: fixed('refusal.erasureLastAdmin'),
 	erasure_override_blocked: fixed('refusal.erasureOverrideBlocked'),
 	erasure_override_not_deferred: fixed('refusal.erasureOverrideNotDeferred'),
+	// `api/scheduled_reports.py` — switching on a report an erasure left with
+	// nobody to send to (decisions §888).
+	scheduled_report_no_recipients: fixed('refusal.scheduledReportNoRecipients'),
+	// An erasure, an admin's or the person's own, that met a report to the
+	// person mid-send (decisions §888): nothing was erased, ask again.
+	erasure_report_being_sent: fixed('refusal.erasureReportBeingSent'),
 	// `api/privacy.py` — an extension of the time to answer a deferred erasure
 	// (decisions §867).
 	erasure_extension_not_deferred: fixed('refusal.erasureExtensionNotDeferred'),

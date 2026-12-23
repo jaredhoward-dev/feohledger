@@ -208,6 +208,7 @@ def engine_emits(monkeypatch):
     monkeypatch.setattr(webhooks_pkg, "emit_payment_voided", _recorder("payment_voided"))
     monkeypatch.setattr(we, "dispatch_audit", AsyncMock())
     monkeypatch.setattr(we, "_maybe_notify_transition", AsyncMock())
+    monkeypatch.setattr(we, "ensure_workflow_instance", AsyncMock())
     return calls
 
 

@@ -317,7 +317,12 @@ async def test_a_delegator_who_signed_another_level_has_no_seat_to_fill(realdb, 
     x = await people["make"]("xavier", **_away(d))
     y = await people["make"]("yara")
     invoice_id = await _invoice_with_all_level(
-        realdb, [x["user_id"], y["user_id"]], uploaded_by=uuid.uuid4(), first_level=[x["user_id"]]
+        realdb,
+        [x["user_id"], y["user_id"]],
+        uploaded_by=uuid.uuid4(),
+        first_level=[x["user_id"]],
+        # `any`: Y can clear it alone, so X may sign the first level (§885).
+        parallel_mode="any",
     )
     # X, though away, signs the first level personally.
     assert (await _approve(realdb, x["token"], invoice_id)).status_code == 200
@@ -384,8 +389,8 @@ async def test_a_person_and_their_delegate_are_one_signature_on_an_any_level(rea
     assert inv.status == InvoiceStatus.ready_for_review
     assert [a["user_id"] for a in approvals] == [str(x["user_id"])]
 
-    # The other order: the delegate signs for X first, then X signs too —
-    # still one seat, so the level waits for Y.
+    # The other order: the delegate signs for X first, so X's signature is
+    # there already and the level waits for Y.
     other = await _invoice_with_all_level(
         realdb,
         [x["user_id"], y["user_id"]],
@@ -394,7 +399,9 @@ async def test_a_person_and_their_delegate_are_one_signature_on_an_any_level(rea
         required=2,
     )
     assert (await _approve(realdb, people["d_token"], other)).status_code == 200
-    assert (await _approve(realdb, x["token"], other)).status_code == 200
+    resp = await _approve(realdb, x["token"], other)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["code"] == "approval_level_reuse"
     inv, _approvals, _rows = await _state(realdb, other)
     assert inv.status == InvoiceStatus.ready_for_review
     assert (await _approve(realdb, y["token"], other)).status_code == 200

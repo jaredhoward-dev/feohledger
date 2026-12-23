@@ -24,6 +24,7 @@ from app.config import settings
 from app.database import control_session_factory
 from app.models.assistant import AssistantUsage, AssistantUserUsage
 from app.models.organization import Organization
+from app.services.memberships import hold_member
 
 logger = logging.getLogger(__name__)
 
@@ -272,7 +273,7 @@ async def check_user_turn_rate(org: Organization, user_id: uuid.UUID) -> None:
 async def record(
     control_db: AsyncSession,
     org_id: uuid.UUID,
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None,
     in_tokens: int,
     out_tokens: int,
 ) -> None:
@@ -281,7 +282,7 @@ async def record(
 
     Does **not** commit: :func:`record_detached` is the one caller, and owns the
     transaction. Both rows ride it, so the user's share can never fall behind
-    what the org was debited for them.
+    what the org was debited for them. ``user_id`` None debits the org alone.
     """
     period = _current_period()
     now = datetime.now(UTC)
@@ -305,6 +306,9 @@ async def record(
             },
         )
     )
+    if user_id is None:
+        await control_db.flush()
+        return
     await control_db.execute(
         insert(AssistantUserUsage)
         .values(
@@ -333,7 +337,10 @@ async def _write_detached(
     org_id: uuid.UUID, user_id: uuid.UUID, in_tokens: int, out_tokens: int
 ) -> None:
     async with control_session_factory() as session:
-        await record(session, org_id, user_id, in_tokens, out_tokens)
+        # An erasure deletes the person's own meter rows: a turn it overtook
+        # must not write one back. The org still owes the tokens.
+        debited = user_id if await hold_member(session, user_id, org_id) else None
+        await record(session, org_id, debited, in_tokens, out_tokens)
         await session.commit()
 
 

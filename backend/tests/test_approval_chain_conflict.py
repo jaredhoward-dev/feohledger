@@ -8,6 +8,7 @@ lookups and `create_exception` patched.
 
 from __future__ import annotations
 
+import copy
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from app.services.approval_chain import (
     advance_approval_chain,
     apply_escalation,
     chain_levels_for,
+    init_chain_for_invoice,
     init_chain_state,
     segregation_conflicts,
 )
@@ -201,6 +203,117 @@ def test_chain_levels_for_routes_a_chain_nobody_has_initialised():
     )
 
 
+# --- a chain nobody has signed reads as the started one (decisions §878) ----
+
+THIRD = str(uuid.uuid4())
+
+
+def _started(config, invoice=None):
+    """An instance whose chain was initialised the way the first approval does."""
+    instance = SimpleNamespace(state_data=None)
+    init_chain_for_invoice(instance, invoice or _invoice(), config, org_settings=None)
+    return instance
+
+
+@pytest.mark.parametrize(
+    "level_kw",
+    [
+        {},
+        {"parallel_mode": "any"},
+        {"parallel_mode": "any", "required_approvals": 2},
+        {
+            "parallel_mode": "any",
+            "required_approvals": 2,
+            "approver_ids": [UPLOADER, APPROVER_B, THIRD],
+        },
+        {
+            "parallel_mode": "any",
+            "required_approvals": 3,
+            "approver_ids": [UPLOADER, APPROVER_B, THIRD],
+        },
+        {
+            "required_approvals": 2,
+            "parallel_mode": "any",
+            "escalation_hours": 24,
+            "escalation_to_user_ids": [TARGET_C],
+        },
+        {
+            "required_approvals": 2,
+            "parallel_mode": "any",
+            "escalation_hours": 24,
+            "escalation_to_user_ids": [UPLOADER],
+        },
+        {"parallel_mode": "any", "required_approvals": 2, "name": ""},
+        {"parallel_mode": "any", "required_approvals": 2, "approver_ids": []},
+        # What only a definition import can store (it takes a free-form dict).
+        {"parallel_mode": "any", "required_approvals": None},
+        {"parallel_mode": "any", "required_approvals": 0},
+        {"parallel_mode": "any", "required_approvals": -1, "approver_ids": [UPLOADER]},
+        {"parallel_mode": "any", "required_approvals": "2"},
+        {"parallel_mode": "any", "required_approvals": "two"},
+        {"parallel_mode": "any", "required_approvals": 2, "escalation_to_user_ids": None},
+    ],
+)
+def test_a_chain_reads_the_same_just_before_and_just_after_it_starts(level_kw):
+    config = _chain_config(**level_kw)
+    before, start = chain_levels_for(None, _invoice(), config, org_settings=None)
+    after, started_at = chain_levels_for(_started(config), _invoice(), config, org_settings=None)
+    assert (start, started_at) == (0, 0)
+    # Only the escalation clock differs: a chain nobody started has none.
+    assert [{**lv, "entered_at": None} for lv in after] == before
+    assert segregation_conflicts(before, {UPLOADER}) == segregation_conflicts(after, {UPLOADER})
+
+
+@pytest.mark.parametrize(
+    ("required", "stranded"),
+    [
+        (2, True),
+        ("2", True),
+        # Not a count at all: `_level_satisfied` could never clear it.
+        ("two", True),
+        (1, False),
+        (None, False),
+        (0, False),
+    ],
+)
+def test_an_unstarted_any_level_counts_its_configured_approvals(required, stranded):
+    config = _chain_config(parallel_mode="any", required_approvals=required)
+    levels, start = chain_levels_for(None, _invoice(), config, org_settings=None)
+    assert bool(segregation_conflicts(levels, {UPLOADER}, start=start)) is stranded
+
+
+def test_reading_an_unstarted_chain_writes_nothing_and_shares_nothing():
+    config = _chain_config(
+        parallel_mode="any",
+        required_approvals=2,
+        escalation_hours=24,
+        escalation_to_user_ids=[TARGET_C],
+    )
+    untouched = copy.deepcopy(config)
+    instance = SimpleNamespace(state_data={"rejection_count": 1})
+    levels, _ = chain_levels_for(instance, _invoice(), config, org_settings=None)
+    assert instance.state_data == {"rejection_count": 1}
+    # The levels are the caller's own: changing one cannot reach the frozen
+    # snapshot the config was read from.
+    levels[0]["approver_ids"].append(TARGET_C)
+    levels[0]["escalation_to_user_ids"].clear()
+    levels[0]["approvals"].append({"user_id": TARGET_C})
+    assert config == untouched
+
+
+@pytest.mark.parametrize("stored", [None, 0, False, 5, "", "abc", {}])
+def test_a_level_whose_approver_list_is_no_list_never_starts(stored):
+    """It is unreadable, not "anyone may approve"."""
+    instance = SimpleNamespace(state_data=None)
+    with pytest.raises(ValueError, match="approver_ids"):
+        init_chain_state(instance, [{"name": "Directors", "approver_ids": stored}])
+    assert instance.state_data is None
+    # Reading it for a conflict names nobody, and does not fail the queue.
+    config = _chain_config(approver_ids=stored)
+    levels, _ = chain_levels_for(None, _invoice(), config, org_settings=None)
+    assert segregation_conflicts(levels, {UPLOADER}) == []
+
+
 # --- the refusal names the conflict -----------------------------------------
 
 
@@ -228,6 +341,20 @@ async def test_the_segregation_refusal_keeps_its_code_and_names_the_stranded_sea
     with pytest.raises(HTTPException) as caught:
         await _identity_gates(_invoice(), uuid.UUID(UPLOADER), _chain_config())
     assert caught.value.status_code == 403
+    assert caught.value.detail["code"] == APPROVAL_SEGREGATION
+    assert caught.value.detail["params"] == {
+        "chain_conflict": APPROVAL_CHAIN_SEGREGATION_CONFLICT,
+        "level": "Directors",
+    }
+
+
+async def test_the_first_refusal_names_an_any_level_left_short(several_users):
+    """Before anyone has signed: two of two needed, and the reader is barred."""
+    from app.services.review import _identity_gates
+
+    config = _chain_config(parallel_mode="any", required_approvals=2)
+    with pytest.raises(HTTPException) as caught:
+        await _identity_gates(_invoice(), uuid.UUID(UPLOADER), config)
     assert caught.value.detail["code"] == APPROVAL_SEGREGATION
     assert caught.value.detail["params"] == {
         "chain_conflict": APPROVAL_CHAIN_SEGREGATION_CONFLICT,
@@ -434,6 +561,29 @@ async def test_no_conflict_exception_when_nothing_is_stranded_or_one_is_live(cas
     created.assert_not_awaited()
 
 
+@pytest.mark.parametrize("state", ["never_started", "just_started"])
+@pytest.mark.parametrize(
+    ("approver_ids", "opens"),
+    [([UPLOADER, APPROVER_B], True), ([UPLOADER, APPROVER_B, THIRD], False)],
+)
+async def test_an_any_level_needing_two_is_judged_before_the_first_approval(
+    state, approver_ids, opens
+):
+    from app.services.approval_chain_conflict import surface_segregation_conflict
+
+    config = _chain_config(parallel_mode="any", required_approvals=2, approver_ids=approver_ids)
+    instance = _started(config) if state == "just_started" else SimpleNamespace(state_data={})
+    stored = copy.deepcopy(instance.state_data)
+    receipts, inspections, create = _patched()
+    with receipts, inspections, create as created:
+        row = await surface_segregation_conflict(
+            _db(), _invoice(), instance, approval_config=config
+        )
+    assert (row == "row") is opens
+    assert created.await_count == int(opens)
+    assert instance.state_data == stored
+
+
 async def test_a_receipt_recorder_holding_a_seat_is_a_conflict_too():
     from app.services.approval_chain_conflict import find_conflicts
 
@@ -584,7 +734,7 @@ async def test_find_conflicts_looks_up_no_delegation():
     """Who is out of office cannot change the report, so none is read."""
     from app.services.approval_chain_conflict import find_conflicts
 
-    config = _chain_config(parallel_mode="any", required=2)
+    config = _chain_config(parallel_mode="any", required_approvals=2)
     receipts, inspections, _ = _patched()
     lookup = AsyncMock(return_value={APPROVER_B: DELEGATE_D})
     with receipts, inspections, patch("app.services.approval_chain.active_delegates", lookup):
@@ -598,10 +748,11 @@ async def test_find_conflicts_looks_up_no_delegation():
 # --- two callers at once open one row (decisions §806) ----------------------
 
 
-async def _seed_stranded_chain(realdb):
+async def _seed_stranded_chain(realdb, *, step_type="approval", **level_kw):
     """An invoice in review whose one `all` level seats its own uploader, with
-    no escalation: a chain segregation has made unclearable. Returns
-    ``(invoice_id, instance_id)``."""
+    no escalation: a chain segregation has made unclearable. ``level_kw``
+    overrides the level's config, ``step_type`` the name the step is stored
+    under. Returns ``(invoice_id, instance_id)``."""
     from decimal import Decimal
 
     from app.models.invoice import Invoice
@@ -613,7 +764,7 @@ async def _seed_stranded_chain(realdb):
     snapshot = {
         "steps": [
             {
-                "type": "approval",
+                "type": step_type,
                 "enabled": True,
                 "config": {
                     "approver_strategy": "chain",
@@ -622,6 +773,7 @@ async def _seed_stranded_chain(realdb):
                             "name": "Directors",
                             "parallel_mode": "all",
                             "approver_ids": [str(uploader), str(other)],
+                            **level_kw,
                         }
                     ],
                 },
@@ -731,7 +883,15 @@ async def test_two_concurrent_callers_open_one_conflict_row(realdb):
     assert emits.await_count == 1
 
 
-async def test_the_sweep_opens_the_conflict_once_under_the_invoice_lock(realdb):
+@pytest.mark.parametrize(
+    "level_kw",
+    [
+        {},
+        {"parallel_mode": "any", "required_approvals": 2},
+        {"step_type": "review"},  # the step's old name, on a snapshot stored before §883
+    ],
+)
+async def test_the_sweep_opens_the_conflict_once_under_the_invoice_lock(realdb, level_kw):
     """The sweep cannot escalate a chain whose only level seats the uploader,
     so it opens the conflict, reading the invoice under its row lock after the
     instance lock is released; the next tick finds the row and opens nothing."""
@@ -740,11 +900,12 @@ async def test_the_sweep_opens_the_conflict_once_under_the_invoice_lock(realdb):
     from sqlalchemy import func, select
 
     from app.models.exception import Exception as APException
+    from app.models.workflow import WorkflowInstance
     from app.services.approval_chain_conflict import APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE
     from app.services.approval_escalation import _escalate_tenant
 
     info = realdb.info("a")
-    invoice_id, _ = await _seed_stranded_chain(realdb)
+    invoice_id, instance_id = await _seed_stranded_chain(realdb, **level_kw)
 
     for _tick in range(2):
         escalated, failed = await _escalate_tenant(
@@ -761,7 +922,10 @@ async def test_the_sweep_opens_the_conflict_once_under_the_invoice_lock(realdb):
                 APException.exception_type == APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
             )
         )
+        instance = await s.get(WorkflowInstance, instance_id)
     assert rows == 1
+    # Nobody has approved, and reporting the conflict did not start the chain.
+    assert not instance.state_data
 
 
 async def test_a_dedupe_hit_releases_the_invoice_lock_before_the_next_instance(realdb):
