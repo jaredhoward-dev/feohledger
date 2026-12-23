@@ -671,7 +671,7 @@ def dispute_decided_email(
     *, to: str, full_name: str, org_name: str, granted: bool, note: str, for_requester: bool
 ):
     from app.services.email_adapters.base import EmailMessage
-    from app.services.email_text import name_for_email
+    from app.services.email_text import MAX_REASON_LENGTH, free_text_for_email, name_for_email
 
     full_name = name_for_email(full_name, fallback="there")
     org_name = name_for_email(org_name, fallback="the workspace")
@@ -684,7 +684,9 @@ def dispute_decided_email(
         )
     else:
         outcome = f"Support has decided that ownership of {org_name} stays as it is."
-    reason = name_for_email(note, fallback="")
+    # A sentence, not a name: every word is kept, only its links are defanged
+    # (decisions §882).
+    reason = free_text_for_email(note, max_length=MAX_REASON_LENGTH)
     return EmailMessage(
         to=to,
         subject=f"Support's decision on the ownership of {org_name}",

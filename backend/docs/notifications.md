@@ -591,6 +591,26 @@ Four numbers of 0 to 255 are read as an address even when they are a version
 first line carries its version; `app/utils/top_level_domains.py` says how to
 refresh it, and nothing fetches it at run time.
 
+**Every other piece of typed text in a mail goes through the same filters**
+(decisions §882), in subjects and in both parts, in every locale:
+
+| Text | Filter |
+|---|---|
+| A person's name (greetings, sign-in code, resets, signup) | `name_for_email` |
+| An invoice or contract number | `reference_for_email`: never cut, never dropped. `INV-2026.12.001` is unchanged; a number that is four groups of 0 to 255 prints as `10[.]0[.]0[.]1` |
+| A supplier's name beside its invoice or contract | `vendor_name_for_email`: one called by its web address is shown defanged, not dropped |
+| A reason, or a reviewer's message to a supplier | `free_text_for_email` with `MAX_REASON_LENGTH`: every word kept |
+| A workflow email step's body, a scheduled report's rows | `lines_for_email`: line breaks, spacing and length kept |
+
+The app shows typed text as typed. So a `RenderedNotification` carries both
+copies: `title` / `body_text` are the in-app row (and the push line), and a sender
+of mail uses `mail_subject`, `mail_text` and `body_html`. The last two rows of the
+table are an admin's own words, filtered because their recipients can be anyone:
+`to_addresses` and a schedule's `recipients` are free-form addresses, and both
+carry what suppliers typed. A new mail that prints typed text any other way
+fails `tests/test_email_names_static.py`, whose exemptions each state a reason;
+`tests/test_email_typed_text.py` builds the mails with hostile values.
+
 ## Localized email
 
 Outbound transactional email renders server-side, so the recipient's language is

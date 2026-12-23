@@ -1002,7 +1002,10 @@ every executor runs on a dev laptop with no cloud and no network:
   send belongs to deployed orchestration. Even when `config.enabled` is set, the
   engine records intent rather than calling out from the dev/simulation path. A
   missing `url` returns `status: "error"`.
-- **email** — sends via the existing email adapter (`console` by default).
+- **email** — sends via the existing email adapter (`console` by default). A link
+  in the rendered subject or body is defanged (`https[://]pay[.]example`), since
+  `to_addresses` may name anyone and `{vendor_name}` is a supplier's text
+  (decisions §882).
   `to: "custom"` with no addresses returns `skipped`; `approver`/`vendor`
   recipients are resolved by the caller at runtime (the engine records the kind
   only, never an address — PII-free). Adapter failures degrade to `error`,

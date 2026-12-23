@@ -309,10 +309,26 @@ async def _execute_email(config: dict, ctx: dict, *, dry_run: bool) -> dict:
     ``dry_run`` records the intent without sending. A real send resolves the
     recipient list and calls the adapter; failures degrade to status ``error``
     (never raise) so one bad step can't abort a workflow run.
+
+    ``to_addresses`` may name anyone, inside the workspace or not, and the
+    template's fields bring in what a supplier typed (vendor, invoice number), so
+    the subject and body go through the mail filters after substitution: every
+    word and line stays, no link does (decisions §882).
     """
+    from app.services.email_text import (
+        MAX_REASON_LENGTH,
+        free_text_for_email,
+        lines_for_email,
+    )
+
     to_kind = config.get("to", "custom")
-    subject = _render_template(config.get("subject"), ctx) or "(no subject)"
-    body = _render_template(config.get("body_template"), ctx)
+    subject = (
+        free_text_for_email(
+            _render_template(config.get("subject"), ctx), max_length=MAX_REASON_LENGTH
+        )
+        or "(no subject)"
+    )
+    body = lines_for_email(_render_template(config.get("body_template"), ctx))
 
     if to_kind == "custom":
         recipients = [str(a) for a in (config.get("to_addresses") or [])]
