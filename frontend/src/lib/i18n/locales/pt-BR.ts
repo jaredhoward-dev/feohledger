@@ -1274,7 +1274,7 @@ export const messages = {
 	'payments.settlement.done': 'Liquidação aceita — fatura liberada como paga',
 	'payments.settlement.failed': 'Não foi possível aceitar esta liquidação',
 	'payments.history.usdFigure': "Valor em USD",
-	'payments.history.usdFigureAria': "Valor em dólares — fatura {invoice}",
+	'payments.history.usdFigureAria': "Valor em USD — fatura {invoice}",
 	'payments.history.usdReported': "Para o 1099: {amount}",
 	'payments.usdFigure.title': "Valor em dólares para o 1099",
 	'payments.usdFigure.intro': "Este pagamento não foi feito em dólares americanos. Informe quanto ele representou em dólares e a taxa usada. Nada é convertido para você.",

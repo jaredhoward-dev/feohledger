@@ -1273,7 +1273,7 @@ export const messages = {
 	'payments.settlement.done': 'Règlement accepté — facture passée à payée',
 	'payments.settlement.failed': "Impossible d'accepter ce règlement",
 	'payments.history.usdFigure': "Montant en USD",
-	'payments.history.usdFigureAria': "Montant en dollars US — facture {invoice}",
+	'payments.history.usdFigureAria': "Montant en USD — facture {invoice}",
 	'payments.history.usdReported': "Pour le 1099 : {amount}",
 	'payments.usdFigure.title': "Montant en dollars US pour le 1099",
 	'payments.usdFigure.intro': "Ce paiement n’a pas été effectué en dollars US. Indiquez ce qu’il représente en dollars et le taux utilisé. Rien n’est converti pour vous.",

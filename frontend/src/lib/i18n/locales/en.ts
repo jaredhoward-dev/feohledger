@@ -1360,7 +1360,7 @@ export const en = {
 	'payments.settlement.done': 'Settlement accepted — invoice released to paid',
 	'payments.settlement.failed': 'Could not accept this settlement',
 	'payments.history.usdFigure': "USD figure",
-	'payments.history.usdFigureAria': "US-dollar figure — invoice {invoice}",
+	'payments.history.usdFigureAria': "USD figure — invoice {invoice}",
 	'payments.history.usdReported': "For the 1099: {amount}",
 	'payments.usdFigure.title': "US-dollar figure for the 1099",
 	'payments.usdFigure.intro': "This payment was not made in US dollars. Enter what it came to in dollars and the rate you used. Nothing is converted for you.",

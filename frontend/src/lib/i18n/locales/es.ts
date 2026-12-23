@@ -1272,7 +1272,7 @@ export const messages = {
 	'payments.settlement.done': 'Liquidación aceptada: la factura pasa a pagada',
 	'payments.settlement.failed': 'No se pudo aceptar esta liquidación',
 	'payments.history.usdFigure': "Importe en USD",
-	'payments.history.usdFigureAria': "Importe en dólares — factura {invoice}",
+	'payments.history.usdFigureAria': "Importe en USD — factura {invoice}",
 	'payments.history.usdReported': "Para el 1099: {amount}",
 	'payments.usdFigure.title': "Importe en dólares para el 1099",
 	'payments.usdFigure.intro': "Este pago no se hizo en dólares estadounidenses. Indique a cuánto ascendió en dólares y el tipo de cambio que usó. No se convierte nada por usted.",
