@@ -102,6 +102,7 @@ export const messages = {
 	'refusal.vendorChangeSelfRequested': "Vous ne pouvez pas approuver une modification de fournisseur que vous avez demandée.",
 	'refusal.vendorChangeSelfProvisioned': "Vous ne pouvez pas approuver une modification soumise par un accès au portail fournisseur que vous avez créé. Un autre approbateur doit l'examiner.",
 	'refusal.vendorChangeEmailChanged': "L’adresse e-mail du fournisseur a changé depuis cette demande. Rejetez-la et demandez à son auteur de refaire la demande.",
+	'refusal.vendorChangeVendorMerged': "Cette demande est passée à un autre fournisseur, car celui auquel elle était rattachée a été fusionné. Vérifiez quel fournisseur elle modifierait désormais, puis décidez à nouveau.",
 	'refusal.sanctionsAdjudicationNotFlagged': "Seul un fournisseur dont le contrôle est un résultat positif ou à examiner peut faire l’objet d’une décision.",
 	'refusal.sanctionsAdjudicationAlreadyCleared': "Ce résultat de contrôle est déjà jugé faux positif.",
 	'refusal.sanctionsAdjudicationNoScreen': "Aucun contrôle enregistré à juger. Contrôlez d’abord à nouveau le fournisseur.",

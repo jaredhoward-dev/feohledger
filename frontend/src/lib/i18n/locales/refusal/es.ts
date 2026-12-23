@@ -102,6 +102,7 @@ export const messages = {
 	'refusal.vendorChangeSelfRequested': "No puede aprobar un cambio de proveedor que usted solicitó.",
 	'refusal.vendorChangeSelfProvisioned': "No puede aprobar un cambio enviado desde un acceso al portal de proveedores que usted creó. Otro aprobador debe revisarlo.",
 	'refusal.vendorChangeEmailChanged': "El correo del proveedor cambió desde que se hizo esta solicitud. Recházala y pide a quien la hizo que vuelva a solicitar el cambio.",
+	'refusal.vendorChangeVendorMerged': "Esta solicitud pasó a otro proveedor porque el proveedor al que pertenecía se combinó. Comprueba qué proveedor cambiaría ahora y vuelve a decidir.",
 	'refusal.sanctionsAdjudicationNotFlagged': "Solo se puede dictaminar un proveedor cuya evaluación sea una coincidencia o requiera revisión.",
 	'refusal.sanctionsAdjudicationAlreadyCleared': "Este resultado de la evaluación ya está dictaminado como falso positivo.",
 	'refusal.sanctionsAdjudicationNoScreen': "No hay ninguna evaluación registrada que dictaminar. Vuelva a evaluar al proveedor primero.",

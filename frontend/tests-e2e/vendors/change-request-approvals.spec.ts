@@ -353,3 +353,67 @@ test.describe('/vendors/change-requests — internal note vs message to the supp
 		});
 	});
 });
+
+test.describe('/vendors/change-requests — a request moved by a vendor merge', () => {
+	const MOVED = {
+		...STUB_REQUEST,
+		vendor_name: 'Merged Fixture Ltd',
+		raised_for_vendor_id: '00000000-0000-4000-8000-000000000889',
+		raised_for_vendor_name: 'Merged Fixture Corp'
+	};
+
+	test('the row and the detail name the vendor it was raised for', async ({ page }) => {
+		await page.route(
+			(url) => url.pathname === '/api/vendors/change-requests',
+			(route) => route.fulfill({ json: { items: [MOVED], total: 1, page: 1, page_size: 25 } })
+		);
+		await page.route(
+			(url) => url.pathname === `/api/vendors/${MOVED.vendor_id}/change-requests`,
+			(route) => route.fulfill({ json: [MOVED] })
+		);
+		let posted: Record<string, unknown> | null = null;
+		await page.route(
+			(url) => url.pathname === `/api/vendors/change-requests/${MOVED.id}/approve`,
+			async (route) => {
+				posted = route.request().postDataJSON() as Record<string, unknown>;
+				// What the server answers when a merge moved it after the page loaded.
+				await route.fulfill({
+					status: 409,
+					json: { detail: { code: 'vendor_change_vendor_merged', message: 'moved', params: {} } }
+				});
+			}
+		);
+
+		await page.goto('/vendors/change-requests');
+		await expect(page.getByTestId('raised-for')).toHaveText(
+			'Raised for Merged Fixture Corp, since merged'
+		);
+		await page
+			.getByRole('button', { name: /^Review the bank details change for Merged Fixture Ltd$/i })
+			.click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog.getByTestId('raised-for-detail')).toHaveText(
+			/raised for Merged Fixture Corp.*merged into Merged Fixture Ltd\.\s+Approving it replaces the details held for Merged Fixture Ltd\./
+		);
+
+		// Approve sends the vendor on screen; a refusal closes the stale detail.
+		await dialog.getByRole('button', { name: 'Approve', exact: true }).click();
+		await dialog.getByRole('button', { name: 'Confirm approve' }).click();
+		await expect(
+			page.locator('.toast', { hasText: 'This request has moved to another vendor' })
+		).toBeVisible();
+		expect(posted).toEqual({ vendor_id: MOVED.vendor_id });
+		await expect(dialog).toHaveCount(0);
+	});
+
+	test('a request still on its own vendor says nothing', async ({ page }) => {
+		const own = { ...MOVED, raised_for_vendor_id: MOVED.vendor_id };
+		await page.route(
+			(url) => url.pathname === '/api/vendors/change-requests',
+			(route) => route.fulfill({ json: { items: [own], total: 1, page: 1, page_size: 25 } })
+		);
+		await page.goto('/vendors/change-requests');
+		await expect(page.getByTestId('change-request-row')).toHaveCount(1);
+		await expect(page.getByTestId('raised-for')).toHaveCount(0);
+	});
+});
