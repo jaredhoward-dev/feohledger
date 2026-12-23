@@ -749,10 +749,11 @@ async def test_find_conflicts_looks_up_no_delegation():
 # --- two callers at once open one row (decisions §806) ----------------------
 
 
-async def _seed_stranded_chain(realdb, **level_kw):
+async def _seed_stranded_chain(realdb, *, step_type="approval", **level_kw):
     """An invoice in review whose one `all` level seats its own uploader, with
     no escalation: a chain segregation has made unclearable. ``level_kw``
-    overrides the level's config. Returns ``(invoice_id, instance_id)``."""
+    overrides the level's config, ``step_type`` the name the step is stored
+    under. Returns ``(invoice_id, instance_id)``."""
     from decimal import Decimal
 
     from app.models.invoice import Invoice
@@ -764,7 +765,7 @@ async def _seed_stranded_chain(realdb, **level_kw):
     snapshot = {
         "steps": [
             {
-                "type": "approval",
+                "type": step_type,
                 "enabled": True,
                 "config": {
                     "approver_strategy": "chain",
@@ -883,7 +884,14 @@ async def test_two_concurrent_callers_open_one_conflict_row(realdb):
     assert emits.await_count == 1
 
 
-@pytest.mark.parametrize("level_kw", [{}, {"parallel_mode": "any", "required_approvals": 2}])
+@pytest.mark.parametrize(
+    "level_kw",
+    [
+        {},
+        {"parallel_mode": "any", "required_approvals": 2},
+        {"step_type": "review"},  # the step's old name, on a snapshot stored before §883
+    ],
+)
 async def test_the_sweep_opens_the_conflict_once_under_the_invoice_lock(realdb, level_kw):
     """The sweep cannot escalate a chain whose only level seats the uploader,
     so it opens the conflict, reading the invoice under its row lock after the

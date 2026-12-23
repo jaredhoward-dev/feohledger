@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.refusals import coded_refusal
 from app.models.invoice import Invoice
 from app.models.workflow import WorkflowInstance
+from app.services.workflow_step_types import spellings_of
 
 logger = logging.getLogger(__name__)
 
@@ -1371,13 +1372,14 @@ def init_chain_state(
     instance.state_data = state
 
 
-#: JSONB containment marker for "this snapshot's approval step is a chain". The
-#: escalation sweep uses it (``@>``) to find instances whose chain nobody has
-#: approved yet, and so has no state to read; ``get_step_config`` matches the
-#: step by exactly this ``type``.
-CHAIN_SNAPSHOT_MARKER: dict = {
-    "steps": [{"type": "approval", "config": {"approver_strategy": "chain"}}]
-}
+#: JSONB containment markers for "this snapshot's approval step is a chain", one
+#: per name the step can be stored under (decisions §883). The escalation sweep
+#: uses them (``@>``) to find instances whose chain nobody has approved yet, and
+#: so has no state to read.
+CHAIN_SNAPSHOT_MARKERS: tuple[dict, ...] = tuple(
+    {"steps": [{"type": name, "config": {"approver_strategy": "chain"}}]}
+    for name in spellings_of("approval")
+)
 
 
 def init_chain_for_invoice(

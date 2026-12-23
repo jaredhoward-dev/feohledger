@@ -32,7 +32,7 @@ from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
 from app.models.workflow import WorkflowInstance, WorkflowStep
 from app.services.approval_chain import (
-    CHAIN_SNAPSHOT_MARKER,
+    CHAIN_SNAPSHOT_MARKERS,
     CHAIN_STATE_KEY,
     _stored_ids,
     active_approvers,
@@ -392,8 +392,11 @@ async def _escalate_tenant(
                             # `_prepare_for_escalation`.
                             and_(
                                 chain_state.is_(None),
-                                WorkflowInstance.steps_config_snapshot.contains(
-                                    CHAIN_SNAPSHOT_MARKER
+                                or_(
+                                    *(
+                                        WorkflowInstance.steps_config_snapshot.contains(marker)
+                                        for marker in CHAIN_SNAPSHOT_MARKERS
+                                    )
                                 ),
                                 WorkflowInstance.invoice_id.in_(
                                     select(Invoice.id).where(
