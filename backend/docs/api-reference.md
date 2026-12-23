@@ -804,7 +804,7 @@ CFO-grade aggregates beyond the basic dashboard, plus CSV/PDF export and recurri
 | `GET`  | `/api/analytics/export/{report}`            | cfo, admin, ap_manager | CSV export: invoice_register, vendor_spend, payment_register, aging_snapshot, cashflow_forecast |
 | `GET`  | `/api/analytics/scheduled-reports`          | cfo, admin | List scheduled-report definitions |
 | `POST` | `/api/analytics/scheduled-reports`          | cfo, admin | Create a recurring report (cron + recipients + format) |
-| `PATCH`| `/api/analytics/scheduled-reports/{id}`     | cfo, admin | Update a scheduled report |
+| `PATCH`| `/api/analytics/scheduled-reports/{id}`     | admin | Update a scheduled report. `409` `scheduled_report_no_recipients` when it would switch on a report with nobody to send to (decisions §888) |
 | `DELETE`|`/api/analytics/scheduled-reports/{id}`     | cfo, admin | Delete a scheduled report |
 
 ## Email Intake

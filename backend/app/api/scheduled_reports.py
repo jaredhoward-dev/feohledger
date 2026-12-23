@@ -44,6 +44,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, ROLE_CFO, get_org_id, require_roles
+from app.api.refusals import (
+    SCHEDULED_REPORT_NO_RECIPIENTS,
+    SCHEDULED_REPORT_NO_RECIPIENTS_MESSAGE,
+    coded_refusal,
+)
 from app.models.scheduled_report import ScheduledReport
 from app.models.user import User
 from app.schemas.scheduled_report import (
@@ -53,6 +58,7 @@ from app.schemas.scheduled_report import (
     ScheduledReportUpdate,
 )
 from app.services.audit_dispatch import dispatch_audit
+from app.services.scheduled_reports import audit_details
 from app.tenant import get_tenant_db
 
 router = APIRouter(prefix="/analytics/scheduled-reports", tags=["analytics"])
@@ -61,29 +67,13 @@ _READ_ROLES = (ROLE_ADMIN, ROLE_CFO)
 _WRITE_ROLES = (ROLE_ADMIN,)
 
 
-def _audit_details(row: ScheduledReport) -> dict:
-    """PII-free audit payload.
-
-    The recipient ADDRESSES are third-party PII and the audit trail is
-    append-only + WORM-shipped, so they must never enter it. The count is the
-    part an auditor actually needs — "this schedule went to 4 people" answers
-    the control question; who they were is on the row, which is mutable and
-    correctable.
-    """
-    return {
-        "name": row.name,
-        "report_type": row.report_type,
-        "cadence": row.cadence,
-        "recipient_count": len(row.recipients or []),
-        "period_days": row.period_days,
-        "enabled": row.enabled,
-    }
-
-
-async def _get_or_404(db: AsyncSession, schedule_id: uuid.UUID) -> ScheduledReport:
-    row = (
-        await db.execute(select(ScheduledReport).where(ScheduledReport.id == schedule_id))
-    ).scalar_one_or_none()
+async def _get_or_404(
+    db: AsyncSession, schedule_id: uuid.UUID, *, lock: bool = False
+) -> ScheduledReport:
+    stmt = select(ScheduledReport).where(ScheduledReport.id == schedule_id)
+    if lock:
+        stmt = stmt.with_for_update()
+    row = (await db.execute(stmt)).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="Scheduled report not found")
     return row
@@ -134,7 +124,7 @@ async def create_scheduled_report(
         action="scheduled_report.created",
         entity_type="scheduled_report",
         entity_id=row.id,
-        details=_audit_details(row),
+        details=audit_details(row),
     )
     await db.commit()
     await db.refresh(row)
@@ -163,7 +153,8 @@ async def update_scheduled_report(
     otherwise `_mark_failure` reads the stale `[retry 5]` prefix and the very
     next failure disables it again immediately, which is indistinguishable from
     the re-enable not having worked."""
-    row = await _get_or_404(db, schedule_id)
+    # Locked: an erasure can be emptying this list at the same moment.
+    row = await _get_or_404(db, schedule_id, lock=True)
 
     # Only a value that differs from the stored one is applied and named in the
     # audit row — the edit form resends every field, and recording presence
@@ -171,6 +162,15 @@ async def update_scheduled_report(
     # schedule (#575).
     submitted = body.model_dump(exclude_unset=True)
     changes = {field: value for field, value in submitted.items() if getattr(row, field) != value}
+    # A schedule can hold no recipients once an erasure removed the last one
+    # (decisions §888). Switched on like that it would fail every run.
+    if changes.get("enabled") is True and not submitted.get("recipients", row.recipients):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                SCHEDULED_REPORT_NO_RECIPIENTS, SCHEDULED_REPORT_NO_RECIPIENTS_MESSAGE
+            ),
+        )
     for field, value in changes.items():
         setattr(row, field, value)
 
@@ -194,7 +194,7 @@ async def update_scheduled_report(
             entity_id=row.id,
             # Field NAMES only for what changed — a recipient list edit must not
             # write the addresses into the append-only trail.
-            details={**_audit_details(row), "fields_changed": sorted(changes)},
+            details={**audit_details(row), "fields_changed": sorted(changes)},
         )
     await db.commit()
     await db.refresh(row)
@@ -209,7 +209,7 @@ async def delete_scheduled_report(
     org_id: uuid.UUID = Depends(get_org_id),
 ):
     row = await _get_or_404(db, schedule_id)
-    details = _audit_details(row)
+    details = audit_details(row)
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),

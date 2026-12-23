@@ -1372,6 +1372,9 @@ const BUILDERS: Record<string, Builder> = {
 	erasure_last_admin: fixed('refusal.erasureLastAdmin'),
 	erasure_override_blocked: fixed('refusal.erasureOverrideBlocked'),
 	erasure_override_not_deferred: fixed('refusal.erasureOverrideNotDeferred'),
+	// `api/scheduled_reports.py` — switching on a report an erasure left with
+	// nobody to send to (decisions §888).
+	scheduled_report_no_recipients: fixed('refusal.scheduledReportNoRecipients'),
 	// `api/privacy.py` — an extension of the time to answer a deferred erasure
 	// (decisions §867).
 	erasure_extension_not_deferred: fixed('refusal.erasureExtensionNotDeferred'),

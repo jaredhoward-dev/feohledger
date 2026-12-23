@@ -237,6 +237,7 @@ export const messages = {
 	'refusal.erasureOverrideBlocked': "Esta supresión aún no se puede forzar: todavía hay trabajo que espera a esta persona (una factura asignada, un paso de aprobación, un flujo que la nombra) o una ejecución de pagos que creó aún puede mover dinero. Reasigne ese trabajo y termine o cancele la ejecución, y vuelva a forzarla.",
 	'refusal.userDeleteOverrideBlocked': "Aún no se puede eliminar a esta persona pese a sus registros abiertos: todavía hay trabajo que la espera (una factura asignada, un paso de aprobación, un flujo que la nombra) o un lote de pagos que creó todavía puede mover dinero. Reasigne ese trabajo y termine o cancele el lote; después, inténtelo de nuevo.",
 	'refusal.erasureOverrideNotDeferred': "Solo se puede forzar una supresión que espera a registros abiertos, y esta no lo hace.",
+	'refusal.scheduledReportNoRecipients': "Este informe no tiene a quién enviarse. Añada al menos un destinatario antes de activarlo.",
 	'refusal.erasureExtensionNotDeferred': "Solo se puede ampliar el plazo de respuesta de una supresión que espera a registros abiertos, y esta no lo hace.",
 	'refusal.erasureExtensionTooLate': "Ya no se puede ampliar el plazo de respuesta de esta solicitud. Había que informar a la persona de la ampliación en el plazo de un mes desde la solicitud, a más tardar el {tell_by}.",
 	'refusal.erasureExtensionAtLimit': "El plazo de respuesta de esta solicitud ya está ampliado hasta la última fecha permitida, el {latest}, tres meses después de recibir la solicitud.",

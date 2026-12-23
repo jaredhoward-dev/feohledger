@@ -88,6 +88,7 @@ SWEEP_BILLING_SUBSCRIPTION_RECONCILE = "billing-subscription-reconcile"
 SWEEP_AUDIT_OUTBOX = "audit-outbox"
 SWEEP_OWNER_CLAIMS = "owner-claims"
 SWEEP_ERASURE_DEFERRAL = "erasure-deferral-close"
+SWEEP_SIGNUP_VERIFICATIONS = "signup-verification-purge"
 
 #: Every sweep name → the ``Settings`` attribute that gates it. The mapping is
 #: what lets the health endpoint distinguish "operator turned this off" from
@@ -120,6 +121,7 @@ SWEEP_ENABLED_FLAGS: dict[str, str] = {
     SWEEP_AUDIT_OUTBOX: "audit_outbox_drain_enabled",
     SWEEP_OWNER_CLAIMS: "owner_claim_sweep_enabled",
     SWEEP_ERASURE_DEFERRAL: "erasure_deferral_sweep_enabled",
+    SWEEP_SIGNUP_VERIFICATIONS: "signup_verification_purge_enabled",
 }
 
 ALL_SWEEPS: tuple[str, ...] = tuple(SWEEP_ENABLED_FLAGS)

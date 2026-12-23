@@ -8,7 +8,8 @@ Three subject types, each living in a different place:
                          holds, the membership and its settings and roles from
                          the control DB; the tenant DB contributes the CONTENT
                          of their activity (the audit actions they authored,
-                         their in-app notifications, their expense reports).
+                         their in-app notifications, their assistant
+                         conversations, their expenses).
                          Never another workspace's data, and never a fact that
                          belongs to the person's account (passkeys, IdP link,
                          second-factor state, language, acceptances given
@@ -78,11 +79,11 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.assistant import AssistantUserUsage
+from app.models.assistant import AssistantUserUsage, Conversation, ConversationMessage
 from app.models.contract import Contract
 from app.models.data_subject_request import (
     SUBJECT_USER,
@@ -97,6 +98,7 @@ from app.models.membership import Membership
 from app.models.membership_invitation import MembershipInvitation
 from app.models.notification import Notification
 from app.models.organization import Organization
+from app.models.owner_claim import OwnerClaim, OwnerClaimCosignature
 from app.models.ownership_dispute import OwnershipDispute, OwnershipDisputeDocument
 from app.models.payment import Payment
 from app.models.sanctions_adjudication import SanctionsAdjudication
@@ -162,8 +164,11 @@ DSAR_COUNTED_SECTIONS: tuple[str, ...] = (
     "legal_acceptances",
     "assistant_usage",
     "ownership_disputes",
+    "ownership_claims",
     "audit_events",
     "notifications",
+    "assistant_conversations",
+    "assistant_messages",
     "expense_reports",
     "expenses",
     "related_invoices",
@@ -537,7 +542,8 @@ async def _tenant_holds_records_of(
 ) -> bool:
     """Does THIS tenant hold anything an employee with ``account_id`` did or
     was sent: an audit row they authored, a notification addressed to them, a
-    chat message they wrote for the AP team, or a privacy request this
+    chat message they wrote for the AP team, a conversation they had with the
+    assistant, an expense line they created, or a privacy request this
     workspace itself recorded about that id (its request history, which an
     erasure always writes, so a person this workspace erased is found here
     whatever else it holds of them)? Tenant rows only; the control plane is
@@ -559,6 +565,12 @@ async def _tenant_holds_records_of(
             SupplierChatMessage.author_user_id == account_id,
             SupplierChatMessage.author_role == ChatAuthorRole.ap_team,
         ),
+        select(Conversation.id).where(
+            Conversation.user_id == account_id, Conversation.organization_id == organization_id
+        ),
+        select(Expense.id).where(
+            Expense.created_by_user_id == account_id, Expense.organization_id == organization_id
+        ),
     ):
         if (await tenant_db.execute(stmt.limit(1))).first() is not None:
             return True
@@ -570,8 +582,11 @@ async def _tenant_holds_records_of(
 # ---------------------------------------------------------------------------
 
 
-def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_Section]:
-    """The CONTENT of a user's activity.
+def _user_sections(
+    subject_id: uuid.UUID, organization_id: uuid.UUID, *, held_roles: set[str]
+) -> list[_Section]:
+    """The CONTENT of a user's activity. ``held_roles`` are the person's roles
+    in force here, which decide what of an old assistant answer they may see.
 
     Audit rows omit ``details`` deliberately: an audit row an admin authored
     ABOUT another subject carries that subject's identifiers, and Art. 15(4)
@@ -588,10 +603,28 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
     are the organisation's business records about other parties — see
     ``backend/docs/privacy.md`` § What the export does not contain.
     """
+    # Local: the orchestrator pulls in every assistant tool.
+    from app.services.assistant.orchestrator import redact_stored_turn
+
     report_filter = (
         ExpenseReport.employee_user_id == subject_id,
         ExpenseReport.organization_id == organization_id,
     )
+
+    def assistant_message(m: Any) -> dict:
+        # As the person's own conversation history shows it: an answer built on
+        # a tool their roles no longer allow is withheld. The tools are named;
+        # what one returned is the workspace's records, not the person's data.
+        content, invocations = redact_stored_turn(m.content, m.tool_calls, held_roles)
+        return {
+            "id": str(m.id),
+            "conversation_id": str(m.conversation_id),
+            "role": m.role,
+            "content": content,
+            "tools": [i.get("tool") for i in invocations],
+            "created_at": _jsonable(m.created_at),
+        }
+
     return [
         _Section(
             name="audit_events",
@@ -643,6 +676,50 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
             },
         ),
         _Section(
+            name="assistant_conversations",
+            query=select(
+                Conversation.id,
+                Conversation.title,
+                Conversation.created_at,
+                Conversation.updated_at,
+            )
+            .where(
+                Conversation.user_id == subject_id,
+                Conversation.organization_id == organization_id,
+            )
+            .order_by(Conversation.created_at.desc(), Conversation.id),
+            serialize=lambda c: {
+                "id": str(c.id),
+                "title": c.title,
+                "created_at": _jsonable(c.created_at),
+                "updated_at": _jsonable(c.updated_at),
+            },
+        ),
+        _Section(
+            name="assistant_messages",
+            query=select(
+                ConversationMessage.id,
+                ConversationMessage.conversation_id,
+                ConversationMessage.role,
+                ConversationMessage.content,
+                ConversationMessage.tool_calls,
+                ConversationMessage.created_at,
+            )
+            .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
+            .where(
+                Conversation.user_id == subject_id,
+                Conversation.organization_id == organization_id,
+            )
+            # A turn's question and answer share one timestamp: question first.
+            .order_by(
+                ConversationMessage.created_at.desc(),
+                ConversationMessage.conversation_id,
+                case((ConversationMessage.role == "user", 0), else_=1),
+                ConversationMessage.id,
+            ),
+            serialize=assistant_message,
+        ),
+        _Section(
             name="expense_reports",
             query=select(
                 ExpenseReport.id,
@@ -671,7 +748,10 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
         ),
         # Every line on every one of the subject's reports — joined, not
         # restricted to the reports the inline response happened to return, so
-        # the section and its total are the same set.
+        # the section and its total are the same set. And every line they
+        # created that sits on no report yet, which is theirs until it does
+        # (`Expense.created_by_user_id`). One they added to a colleague's
+        # report is the colleague's claim.
         _Section(
             name="expenses",
             query=select(
@@ -685,8 +765,17 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
                 Expense.currency,
                 Expense.status,
             )
-            .join(ExpenseReport, Expense.report_id == ExpenseReport.id)
-            .where(*report_filter)
+            .outerjoin(ExpenseReport, Expense.report_id == ExpenseReport.id)
+            .where(
+                or_(
+                    and_(*report_filter),
+                    and_(
+                        Expense.report_id.is_(None),
+                        Expense.created_by_user_id == subject_id,
+                        Expense.organization_id == organization_id,
+                    ),
+                )
+            )
             .order_by(Expense.expense_date, Expense.id),
             serialize=lambda e: {
                 "id": str(e.id),
@@ -791,6 +880,68 @@ def _dispute_entry(d: OwnershipDispute, docs: list[OwnershipDisputeDocument]) ->
             for doc in docs
         ],
     }
+
+
+async def _ownership_claims(
+    control_db: AsyncSession,
+    *,
+    subject_id: uuid.UUID,
+    membership_ids: list[uuid.UUID],
+    organization_id: uuid.UUID | None = None,
+) -> list[tuple[uuid.UUID, dict]]:
+    """The claims on a workspace's ownership the person took part in, as
+    ``(organization_id, entry)``, oldest first: as the claimant, as an admin
+    who co-signed, or as the owner it was made against (known by membership).
+    ``None`` for ``organization_id`` reads every workspace, for the person's
+    own export only.
+
+    Left out: who else took part, which is about them (Art. 15(4)), and the
+    DNS value that proves a claim, which is a credential while one is open.
+    """
+    signed_at = (
+        select(OwnerClaimCosignature.signed_at)
+        .where(
+            OwnerClaimCosignature.claim_id == OwnerClaim.id,
+            OwnerClaimCosignature.user_id == subject_id,
+        )
+        .scalar_subquery()
+    )
+    stmt = (
+        select(OwnerClaim, signed_at)
+        .where(
+            or_(
+                OwnerClaim.claimant_user_id == subject_id,
+                OwnerClaim.owner_membership_id.in_(membership_ids),
+                signed_at.is_not(None),
+            )
+        )
+        .order_by(OwnerClaim.started_at, OwnerClaim.id)
+    )
+    if organization_id is not None:
+        stmt = stmt.where(OwnerClaim.organization_id == organization_id)
+    out = []
+    for claim, co_signed_at in (await control_db.execute(stmt)).all():
+        if claim.claimant_user_id == subject_id:
+            role = "claimant"
+        elif co_signed_at is not None:
+            role = "co_signer"
+        else:
+            role = "owner"
+        entry = {
+            "id": str(claim.id),
+            "role": role,
+            "started_at": _jsonable(claim.started_at),
+            "completes_at": _jsonable(claim.completes_at),
+            "co_signed_at": _jsonable(co_signed_at),
+            "backing": claim.backing,
+            "backed_at": _jsonable(claim.backed_at),
+            "backing_domain": claim.backing_domain,
+            "resolved_at": _jsonable(claim.resolved_at),
+            "outcome": claim.outcome,
+            "resolution_reason": claim.resolution_reason,
+        }
+        out.append((claim.organization_id, entry))
+    return out
 
 
 def _assistant_usage_entry(u: AssistantUserUsage) -> dict:
@@ -931,6 +1082,13 @@ async def _plan_user(
         ):
             dispute_docs.setdefault(d.dispute_id, []).append(d)
 
+    claims = await _ownership_claims(
+        control_db,
+        subject_id=subject_id,
+        membership_ids=[membership.id] if membership is not None else [],
+        organization_id=organization_id,
+    )
+
     documents = await collect_subject_documents(
         subject_type=SUBJECT_USER,
         subject_id=subject_id,
@@ -1013,6 +1171,7 @@ async def _plan_user(
         # control (decisions §495).
         "legal_acceptances": [_acceptance_entry(a) for a in acceptances],
         "ownership_disputes": [_dispute_entry(d, dispute_docs.get(d.id, [])) for d in disputes],
+        "ownership_claims": [entry for _org_id, entry in claims],
         # AI assistant tokens debited for the subject's turns, per month.
         "assistant_usage": [_assistant_usage_entry(u) for u in assistant_usage],
     }
@@ -1030,7 +1189,11 @@ async def _plan_user(
     return _BundlePlan(
         head=head,
         documents=documents,
-        sections=_user_sections(subject_id, organization_id),
+        sections=_user_sections(
+            subject_id,
+            organization_id,
+            held_roles={r.name for r in user.roles} if user is not None else set(),
+        ),
         tail=tail,
     )
 
@@ -1048,6 +1211,7 @@ ACCOUNT_EXPORT_SECTIONS: tuple[str, ...] = (
     "pending_invitations",
     "assistant_usage",
     "ownership_disputes",
+    "ownership_claims",
 )
 
 #: Said at the top of every account export: what it is and what it is not.
@@ -1057,7 +1221,8 @@ ACCOUNT_EXPORT_NOTICE = (
     "versions you accepted, your active sessions, the workspaces you belong to with "
     "your roles and settings in each, and invitations waiting for you. It does not "
     "contain the business records of any workspace (invoices, approvals, expenses, "
-    "notifications, activity history, privacy requests about you). Each workspace is "
+    "notifications, assistant conversations, activity history, privacy requests about "
+    "you). Each workspace is "
     "the controller of its own records: to receive a copy of what a workspace holds "
     "about you, ask that workspace's administrator for a data export."
 )
@@ -1174,6 +1339,9 @@ async def build_account_export(
             .all()
         ):
             dispute_docs.setdefault(doc.dispute_id, []).append(doc)
+    claims = await _ownership_claims(
+        control_db, subject_id=user_id, membership_ids=[m.id for m, _org in memberships]
+    )
 
     return {
         "account": {
@@ -1240,6 +1408,9 @@ async def build_account_export(
                 "workspace": org_slugs.get(d.organization_id),
             }
             for d in disputes
+        ],
+        "ownership_claims": [
+            {**entry, "workspace": org_slugs.get(org_id)} for org_id, entry in claims
         ],
     }
 
