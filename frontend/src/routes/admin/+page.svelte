@@ -5,7 +5,7 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import UsersPanel from '#lib/components/admin/UsersPanel.svelte';
-	import RolesPanel from '#lib/components/admin/RolesPanel.svelte';
+	import type RolesPanel from '#lib/components/admin/RolesPanel.svelte';
 	import { PERM_USER_MANAGE } from '#lib/types/admin.ts';
 
 	// RBAC: `/api/admin/users` is `require_permission(user.manage)` (defaults
@@ -45,13 +45,21 @@
 	// panel to open its create modal.
 	let usersPanel = $state<UsersPanel>();
 	let rolesPanel = $state<RolesPanel>();
+
+	// The Roles tab is admin-only and opened far less than Users, so its panel
+	// is a chunk of its own rather than weight on every /admin visit (web
+	// bundle budget, .github/workflows/web-bundle-budget.yml; decisions §893),
+	// as /organization's rarely opened panels are. The toolbar's "Create role"
+	// appears once the panel has mounted, so it is never a button that does
+	// nothing.
+	const rolesPanelModule = () => import('#lib/components/admin/RolesPanel.svelte');
 </script>
 
 <PageHeader title={m('admin.usersRoles.title')}>
 	{#snippet actions()}
 		{#if tab === 'users'}
 			<button class="btn-primary" onclick={() => usersPanel?.openCreate()}>{m('admin.usersRoles.inviteUser')}</button>
-		{:else}
+		{:else if rolesPanel}
 			<button class="btn-primary" onclick={() => rolesPanel?.openCreate()}>{m('admin.usersRoles.createRole')}</button>
 		{/if}
 	{/snippet}
@@ -61,7 +69,9 @@
 			{#if tab === 'users'}
 				<UsersPanel bind:this={usersPanel} />
 			{:else}
-				<RolesPanel bind:this={rolesPanel} />
+				{#await rolesPanelModule() then { default: Panel }}
+					<Panel bind:this={rolesPanel} />
+				{/await}
 			{/if}
 		{/if}
 	</div>

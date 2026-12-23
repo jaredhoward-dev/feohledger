@@ -3,6 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { en } from '#lib/i18n/locales/en.ts';
 import { enPortal } from '#lib/i18n/locales/portal/en.ts';
 import { enSettings } from '#lib/i18n/locales/settings/en.ts';
+import { enVendors } from '#lib/i18n/locales/vendors/en.ts';
 import { NAV } from '#lib/nav.ts';
 
 import { expect, NO_TENANT_BASE, stubPartnerWorkspace, stubPlatformSupport, test } from '../fixtures/helpers';
@@ -32,7 +33,7 @@ import { expect, NO_TENANT_BASE, stubPartnerWorkspace, stubPlatformSupport, test
  * the assertion is about the page, never the nav.
  */
 
-const MESSAGES: Record<string, string> = { ...en, ...enSettings, ...enPortal };
+const MESSAGES: Record<string, string> = { ...en, ...enSettings, ...enPortal, ...enVendors };
 
 /** English text for a message key; fails loudly on a key that does not exist. */
 function t(key: string): string {

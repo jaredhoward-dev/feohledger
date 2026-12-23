@@ -139,6 +139,7 @@ from app.services.erp_adapters.base import (
     GLAccountPayload,
     InvoicePayload,
     ListingGap,
+    ListingPage,
     PoListing,
     PoPayload,
     PoSkipReason,
@@ -267,6 +268,46 @@ def _results(body: object) -> list[dict] | None:
     if not isinstance(body, dict) or not isinstance(body.get("Results"), list):
         return None
     return [r for r in body["Results"] if isinstance(r, dict)]
+
+
+def _vendor_payloads(rows: list[dict]) -> list[VendorPayload]:
+    """Suppliers as payloads; a row with no positive integer ``ID`` is skipped
+    (it was never a Sage record this adapter can post against)."""
+    vendors = []
+    for row in rows:
+        supplier_id = _int_id(row.get("ID"))
+        if supplier_id is None:
+            continue
+        vendors.append(
+            VendorPayload(
+                erp_vendor_id=str(supplier_id),
+                name=str(row.get("Name") or supplier_id),
+                email=row.get("Email") or None,
+                phone=row.get("Telephone") or None,
+                tax_id=row.get("TaxReference") or None,
+                active=row.get("Active") is not False,
+            )
+        )
+    return vendors
+
+
+def _account_payloads(rows: list[dict]) -> list[GLAccountPayload]:
+    """Accounts as payloads: the ID is both ``code`` and ``erp_account_id``."""
+    accounts = []
+    for row in rows:
+        account_id = _int_id(row.get("ID"))
+        if account_id is None:
+            continue
+        accounts.append(
+            GLAccountPayload(
+                code=str(account_id),
+                name=str(row.get("Name") or account_id),
+                account_type=gl_account_type(row.get("Category")),
+                erp_account_id=str(account_id),
+                active=row.get("Active") is not False,
+            )
+        )
+    return accounts
 
 
 def split_inclusive(gross: Decimal, percentage: Decimal) -> tuple[Decimal, Decimal]:
@@ -1034,6 +1075,90 @@ class SageAccountingZaAdapter(ErpAdapter):
             )
         return rows or []
 
+    async def _keyset_page(
+        self, resource: str, cursor: str | None
+    ) -> tuple[list[dict], str | None]:
+        """One page of a streamed chart or vendor listing (decisions §896): up
+        to :data:`_PAGE_SIZE` rows of ``resource`` whose ``ID`` is past the
+        cursor, in ``ID`` order, and the cursor for the next page (None at the
+        end).
+
+        Keyed, not ``$skip``ped: a row deleted between two ``$skip`` requests
+        shifts every later row up one, and the live row that slides over the
+        page boundary is never read, which the syncs read as a dead link
+        (§284). ``ID`` is a positive integer, Sage filters and orders integers
+        (it cannot filter or order strings, decisions §385), so ``$filter=ID gt
+        <last ID read>`` under ``$orderby=ID`` starts each page exactly where
+        the last ended. Sources: the 2.0.0 Help pages ("This method supports
+        OData queries", the ``TotalResults`` / ``ReturnedResults`` / ``Results``
+        paging envelope) — https://accounting.sageone.co.za/api/2.0.0/Help/Api/GET-Supplier-Get
+        and .../GET-Account-Get — and the developer programme page ("Get()
+        method calls support a subset of the OData protocol", "pagination by
+        using the skip and top key words", "A maximum of 100 results will be
+        returned for list methods", "Filter and Orderby will not work for
+        string values") — https://accounting.sageone.co.za/Marketing/DeveloperProgram.aspx,
+        both checked 2026-12-22. Neither names the comparison operators, so
+        ``gt`` is assumed; a server that ignored it is caught below, never
+        read as an end.
+
+        Raises :class:`ErpListingIncomplete` ``fetch_failed`` — never an empty
+        last page — for a cursor this adapter never issued (before any
+        request), a non-200, a transport or 401 failure, a body without a
+        ``Results`` list, a row that is not an object or has no positive
+        integer ``ID``, or IDs that do not rise strictly past the cursor (the
+        filter or the order not honoured, which would leave rows out silently).
+        """
+        after: int | None = None
+        if cursor is not None:
+            after = _int_id(cursor)
+            if after is None or str(after) != cursor:
+                raise ErpListingIncomplete(PROVIDER, resource, ListingGap.fetch_failed)
+        query = {"$orderby": "ID", "$top": str(_PAGE_SIZE)}
+        if after is not None:
+            query["$filter"] = f"ID gt {after}"
+        base = await self._base()
+        try:
+            async with self._client(30) as client:
+                resp = await self._call(
+                    client, base, "GET", f"{resource}/Get", f"{resource} sync", query
+                )
+        except SageZaError:  # a transport error, or SageZaUnauthorized (a 401)
+            raise ErpListingIncomplete(PROVIDER, resource, ListingGap.fetch_failed) from None
+        payload = _json(resp) if resp.status_code == 200 else None
+        raw = payload.get("Results") if isinstance(payload, dict) else None
+        if not isinstance(raw, list) or not all(isinstance(r, dict) for r in raw):
+            raise ErpListingIncomplete(PROVIDER, resource, ListingGap.fetch_failed)
+        last = after or 0
+        for row in raw:
+            row_id = _int_id(row.get("ID"))
+            if row_id is None or row_id <= last:
+                raise ErpListingIncomplete(PROVIDER, resource, ListingGap.fetch_failed)
+            last = row_id
+        total = _decimal(payload.get("TotalResults"))  # type: ignore[union-attr]
+        # If Sage counts what the filter matched, this page ends the collection
+        # once it holds that many; if it counts the whole collection, the walk
+        # ends on the empty page past the last ID instead (below). With no
+        # count, a short page ends it. A page shorter than asked while the
+        # count says more goes on: "a default
+        # paging limit of 100 is applied to all API keys, [but] can be
+        # adjusted" (DeveloperProgram.aspx), so a short page alone proves
+        # nothing. The next request answers what is past it, and an empty page
+        # there is a true end ("nothing past ID n"), not a failure.
+        if (total is not None and len(raw) >= total) or (total is None and len(raw) < _PAGE_SIZE):
+            return raw, None
+        if not raw:
+            if after is not None:
+                # Nothing past the last ID read: the end, whether ``TotalResults``
+                # counts the filtered rows or (unconfirmed either way) the whole
+                # collection. The strictly-rising check above is what guards
+                # against a filter Sage ignored, not this count.
+                return raw, None
+            # The first page empty while the count says there are rows: there
+            # is no ID to move on from, and reading it as an empty chart would
+            # mark every linked row dead.
+            raise ErpListingIncomplete(PROVIDER, resource, ListingGap.fetch_failed)
+        return raw, str(last)
+
     async def list_vendors(self) -> list[VendorPayload]:
         """Every supplier, or :class:`ErpListingIncomplete`; never a partial list.
 
@@ -1043,23 +1168,7 @@ class SageAccountingZaAdapter(ErpAdapter):
         Information was cleared", so a supplier missing from the pull may have
         been erased under POPIA rather than deleted; both read as a dead link.
         """
-        rows = await self._list("Supplier")
-        vendors = []
-        for row in rows or []:
-            supplier_id = _int_id(row.get("ID"))
-            if supplier_id is None:
-                continue
-            vendors.append(
-                VendorPayload(
-                    erp_vendor_id=str(supplier_id),
-                    name=str(row.get("Name") or supplier_id),
-                    email=row.get("Email") or None,
-                    phone=row.get("Telephone") or None,
-                    tax_id=row.get("TaxReference") or None,
-                    active=row.get("Active") is not False,
-                )
-            )
-        return vendors
+        return _vendor_payloads(await self._list("Supplier"))
 
     async def list_gl_accounts(self) -> list[GLAccountPayload]:
         """The whole chart, or :class:`ErpListingIncomplete`.
@@ -1070,22 +1179,20 @@ class SageAccountingZaAdapter(ErpAdapter):
         a line against one, so the sync never creates a row for it, but it
         still exists and a row linked to it is not a dead link (§284).
         """
-        rows = await self._list("Account")
-        accounts = []
-        for row in rows or []:
-            account_id = _int_id(row.get("ID"))
-            if account_id is None:
-                continue
-            accounts.append(
-                GLAccountPayload(
-                    code=str(account_id),
-                    name=str(row.get("Name") or account_id),
-                    account_type=gl_account_type(row.get("Category")),
-                    erp_account_id=str(account_id),
-                    active=row.get("Active") is not False,
-                )
-            )
-        return accounts
+        return _account_payloads(await self._list("Account"))
+
+    async def list_vendor_page(self, cursor: str | None) -> ListingPage[VendorPayload]:
+        """One page of 100 suppliers by ``ID`` for the streamed sync
+        (:meth:`_keyset_page`, decisions §896); the walk is bounded by
+        ``SYNC_STREAM_MAX_PAGES``, so 100,000 suppliers."""
+        rows, next_cursor = await self._keyset_page("Supplier", cursor)
+        return ListingPage(rows=_vendor_payloads(rows), next_cursor=next_cursor)
+
+    async def list_gl_account_page(self, cursor: str | None) -> ListingPage[GLAccountPayload]:
+        """One page of 100 accounts by ``ID``: :meth:`list_vendor_page` for the
+        chart."""
+        rows, next_cursor = await self._keyset_page("Account", cursor)
+        return ListingPage(rows=_account_payloads(rows), next_cursor=next_cursor)
 
     async def list_pos(self) -> list[PoPayload]:
         return (await self.list_pos_report()).pos

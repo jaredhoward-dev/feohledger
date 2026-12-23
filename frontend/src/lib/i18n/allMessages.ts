@@ -6,6 +6,7 @@ import { enMarketing } from './locales/marketing/en';
 import { enRefusal } from './locales/refusal/en';
 import { enAudit } from './locales/audit/en';
 import { enWorkspaces } from './locales/workspaces/en';
+import { enVendors } from './locales/vendors/en';
 import { CATALOGUE_LOADERS, SLICE_LOADERS, SLICE_NAMES } from './catalogues';
 import type { Locale } from './locale';
 import type { MessageKey, SliceMessages, SliceName } from './messages';
@@ -25,6 +26,7 @@ export const EN_SLICES: { [S in SliceName]: SliceMessages[S] } = {
 	refusal: enRefusal,
 	audit: enAudit,
 	workspaces: enWorkspaces,
+	vendors: enVendors,
 };
 
 /** Every English string, by any key `m()` accepts. */

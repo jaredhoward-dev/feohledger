@@ -394,6 +394,19 @@ env:
   # 56; /organization 48), largest chunk 98 (the main catalogue, 100,217
   # bytes). Next trims: the shell, then the main catalogue (a route's copy
   # into a slice).
+  # 2026-12-22 — no ceiling change. The main catalogue had grown to about
+  # 101.5 KB of its 100 KB per-chunk ceiling (estimated from this build,
+  # 0.9 KB under). The /vendors and /vendor-statements copy (vendors.*,
+  # vendorStatements.*) moved into a route-loaded `vendors` slice in all six
+  # locales (decisions §893): main catalogue 92,347 bytes, the new slice
+  # 10,403 (both ja). The gated total gains nothing from a slice, since it
+  # counts one catalogue of each kind. Measured locally: gated 469 KB of 480
+  # (480,180 bytes, 11,340 left; shell 203,607, heaviest route /admin 63,430,
+  # then /invoices 61,316, /payments 57,544), largest chunk 91 (the main
+  # catalogue). /admin's Roles panel then became an awaited import, not
+  # measured locally; it should leave /invoices the heaviest route. Next
+  # trims: the shell, then the heaviest route; a route slice now buys
+  # per-chunk headroom only.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 

@@ -644,7 +644,10 @@ reactivate), `frontend/tests-e2e/vendors/portal-user-deactivate.spec.ts`.
   there already has the password). The bucket key is **tenant-scoped**
   (`slug + identity`): a vendor address is unique only within a tenant DB,
   so keying on the address alone would let one tenant's traffic throttle
-  another tenant's supplier. Full contract + the accepted DoS trade-off:
+  another tenant's supplier. A browser that has signed in to the address
+  before sends the `known_client` proof its last sign-in returned and spends
+  a budget of its own, so someone else's wrong passwords do not refuse it
+  (decisions §892). Full contract + the remaining DoS trade-off:
   [`docs/authentication.md`](../../docs/authentication.md) §
   Brute-force protection.
 - **An accepted sign-in is on the record too, once MFA is on:** with a second

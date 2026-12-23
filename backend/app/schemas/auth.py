@@ -13,6 +13,10 @@ class LoginRequest(BaseModel):
     # response then also carries `device_token`. With a second factor the ask
     # goes on `MFAVerifyRequest` instead, where the token is issued.
     device_session: bool = False
+    # The known-client proof an earlier sign-in from this client returned
+    # (`known_client` below). With it, failed passwords are counted against
+    # this client's own budget, not the address's shared one (decisions §892).
+    known_client: str | None = None
 
 
 class LogoutRequest(BaseModel):
@@ -86,6 +90,9 @@ class TokenResponse(BaseModel):
     # session (decisions §796); kept in the phone's secure storage and traded
     # at `POST /api/auth/session/device`. Null otherwise.
     device_token: str | None = None
+    # Set only by `/auth/login` (the password step): the client keeps it per
+    # address and sends it back on its next `LoginRequest` (decisions §892).
+    known_client: str | None = None
 
 
 class MFAChallengeResponse(BaseModel):
@@ -97,6 +104,7 @@ class MFAChallengeResponse(BaseModel):
     mfa_challenge_token: str
     methods: list[str]  # ["totp", "email"] — what the user can submit
     must_enroll: bool = False  # True when org enforces MFA but user isn't enrolled
+    known_client: str | None = None  # as on `TokenResponse` (decisions §892)
 
 
 class UserResponse(BaseModel):

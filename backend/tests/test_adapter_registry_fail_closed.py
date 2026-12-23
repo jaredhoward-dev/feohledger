@@ -694,7 +694,7 @@ async def test_punchout_start_422s_and_persists_no_session(realdb):
         resp = await c.post(f"/api/catalogs/{catalog_id}/punchout/start")
 
     assert resp.status_code == 422, resp.text
-    assert resp.json()["detail"] == "punchout_provider_not_configured"
+    assert resp.json()["detail"]["code"] == "punchout_provider_not_configured"
     # The PII-free code only — distinct from `punchout_not_configured`, which
     # means the cXML adapter resolved but has no shared secret.
     assert "ariba_xyz" not in resp.text

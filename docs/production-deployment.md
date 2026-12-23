@@ -167,6 +167,18 @@ alerts topic (`infra/README.md` § Sweep alerts, `docs/decisions.md` §604). On
 this architecture the ECS task definition's `awslogs` log configuration would point
 at the same group, and the filters and alarms would carry over unchanged.
 
+**Frontend missing-asset alarm.** A publish that leaves hashed chunks out
+shows up as 404s under `/_app/`. The distribution's access logs go to S3 and,
+trimmed to the path, status and a few fields to diagnose with (no client IP,
+user agent, query string or cookie), to the CloudWatch Logs group
+`feohledger-prod-frontend-access` (14 days, app key); a metric filter counts
+404s under `/_app/` and an alarm emails the alerts topic when more than 5 arrive
+in each of two 5-minute periods (`infra/frontend.tf`, `infra/README.md` §
+Frontend on CloudFront, `docs/decisions.md` §894). Unknown paths elsewhere on
+the apex are 404s by design (§711) and do not count, which is why this replaced
+CloudFront's distribution-wide `404ErrorRate`. The 5xx rate alarm beside it is
+unchanged.
+
 ## Environment Configuration
 
 The FastAPI app uses `pydantic-settings` (`backend/app/config.py`) with the `FEOH_` prefix. **Every variable below MUST be prefixed with `FEOH_`** — pydantic-settings ignores unprefixed names and silently falls back to defaults.

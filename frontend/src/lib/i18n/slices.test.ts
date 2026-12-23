@@ -322,6 +322,31 @@ describe('catalogue slices', () => {
 		}
 		expect(failures).toEqual([]);
 	});
+
+	it('leave a vendors key in the main catalogue only while shared code renders it', () => {
+		// The converse of the check above, for the vendors slice (decisions
+		// §893): a `vendors.*` / `vendorStatements.*` key in the main catalogue
+		// that only the vendor routes render belongs in the slice, or the main
+		// catalogue — the chunk every page downloads — creeps back toward its
+		// per-chunk ceiling one key at a time.
+		const slice: SliceName = 'vendors';
+		const mainKeys = Object.keys(en).filter((k) => sliceOf(k) === slice);
+		const namers = new Map<string, string[]>(mainKeys.map((k) => [k, []]));
+		for (const [file, text] of Object.entries(SOURCES)) {
+			const literal = new Set(text.match(/[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)+/g) ?? []);
+			const prefixes = [
+				...[...text.matchAll(/([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)*\.)\$\{/g)].map((m) => m[1]),
+				...[...text.matchAll(/['"]([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)*\.)['"]\s*\+/g)].map((m) => m[1])
+			];
+			for (const k of mainKeys)
+				if (literal.has(k) || prefixes.some((p) => k.startsWith(p))) namers.get(k)!.push(file);
+		}
+		const onlyInSliceRoutes = mainKeys.filter((k) => {
+			const files = namers.get(k)!;
+			return files.length > 0 && files.every((f) => uncoveredPath(f, slice) === null);
+		});
+		expect(onlyInSliceRoutes, `move these to locales/${slice}/ in every locale`).toEqual([]);
+	});
 });
 
 describe('catalogue slice scan', () => {

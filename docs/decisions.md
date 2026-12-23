@@ -48324,3 +48324,285 @@ Docs: `backend/docs/privacy.md`, `backend/docs/background-sweeps.md`, `backend/d
 Docs: `backend/docs/privacy.md` § A former member, § Deferred while open records still name the person and § `GET /api/privacy/requests`; `docs/user-management.md`.
 
 **Not verified.** The five translations have had no native reader. Leaving and an IdP's removal read the same rule but have no test of their own here.
+
+## 892. A client that has signed in to an address before keeps its own password budget (closes the §759 follow-up (c); amends the accepted trade-off in `docs/authentication.md` § Brute-force protection)
+
+**Context.** The password sign-in failure budget (10 failures in 15 minutes)
+is keyed on the submitted address and checked before the password, so an
+unknown address throttles like a known one. Since one account signs in to
+every workspace it belongs to (#614, §759), anyone who typed the address with
+wrong passwords, on any of those workspaces' pages, refused the real person's
+next sign-in on all of them until the window passed. Ten attempts fit under
+the per-IP cap. The follow-up proposed keeping the budget on the password path
+only so a passkey sign-in and a mailed sign-in code still work. That premise
+does not hold here: the passkey (`/mfa/passkey/authenticate`) and the mailed
+code (`/mfa/challenge/email`, `/mfa/verify`) are second factors, reached only
+with the challenge token the password step issues, so the budget already
+gates the password path alone and still refuses them.
+
+**Decision.** A known-client proof (OWASP's "device cookie"). Once the
+password checks out, `/auth/login` and `/portal/auth/login` answer
+`known_client` (on the token and on the MFA challenge). The client sends it
+back on its next login for that address. A valid proof moves the request's
+attempts to a budget of that client's own (`auth_login_client` /
+`portal_login_client`, keyed on the address and the client id, the same 10 in
+15 minutes); without one, or with a stale or forged one, the shared budget
+applies exactly as before (`services/rate_limit.login_failure_bucket`).
+
+- **Stateless.** `<client id>.<expiry>.<HMAC>`, under a key derived from
+  `FEOH_SECRET_KEY` for this purpose, over the scope, the address's identity
+  key (tenant-scoped on the portal), the expiry and the account's stored
+  password hash. A proof for one address, one tenant's portal, or the
+  employee sign-in is worthless for any other. Valid 90 days. Rotating the
+  secret key forgets every client, which fails safe: they meet the shared
+  budget.
+- **It dies with the password it proved.** Binding the stored hash means a
+  password change or reset ends every proof of the old password, so someone
+  who once knew it cannot keep a pile of minted proofs as extra budgets. A
+  legacy hash re-encoded at sign-in (§163) also ends them; the proof is
+  minted after that upgrade, so only proofs from before it are lost.
+- **Minted only after the password verifies**, so it gives an attacker
+  nothing they did not already have, and never on a rejection.
+- **When it is checked.** A request without a proof is checked against the
+  shared budget before the account lookup, unchanged. A request carrying
+  something shaped like a live proof is checked just after the lookup, since
+  the proof's check needs the stored hash; the lookup runs for every address
+  alike, and a valid proof exists only for an account whose password was
+  proven, so it tells its holder nothing about whether the address has an
+  account. A malformed or forged proof is never an error, only the shared
+  budget (the schema puts no length limit on the field, so a corrupt stored
+  value cannot turn into a 422 that blocks sign-in).
+- **A proof is not a pass.** Its holder meets the same limit, in its own
+  bucket; a success clears both buckets.
+- **The mailed code keeps its own budgets and gains no bypass**: it is only
+  sent behind a password-step challenge, sends are capped per account per hour
+  (`EMAIL_OTP_PER_ACCOUNT_PER_HOUR`), guesses by the `/mfa/verify` failure
+  budget. None changes.
+- **The web app** keeps one proof per address in `localStorage`, under a
+  SHA-256 of the normalised address, at most five per scope
+  (`frontend/src/lib/utils/knownClient.ts`); blocked storage only loses the
+  relief. The phone app does not send one: its device session (§796) keeps
+  it signed in without the password step.
+
+**Rejected.** Removing the shared budget, or checking it after the password:
+both reopen the distributed spray, the second also makes the response a
+password oracle. Letting a request through on the session client digest of
+§681: it digests a User-Agent class ("Chrome on macOS"), which anyone can
+send, so it would hand the spray the owner's bucket. A passwordless passkey or
+mailed-code sign-in that skips the password step: a new authentication method,
+larger than this defect, and still needing its own budget.
+
+**Consequences.** A client that has never signed in to the address (a new
+browser, cleared storage, the phone's first sign-in) still meets the shared
+budget, so someone who knows the address can delay that first sign-in by up to
+15 minutes; this is the remaining trade-off `docs/authentication.md` states.
+Minting a proof needs the current password, so the many per-proof budgets an
+attacker could mint are worth nothing to them while the password stands and
+die when it changes. A proof outlives a sign-out on the browser that holds it;
+it only moves that browser's budget, so someone else at a shared browser gets a
+budget of that browser's own on top of the shared one: twice the guesses per
+window at most, still under the per-IP cap that runs first. Every part of a
+proof is checked against the exact alphabet the minter writes before the MAC is
+compared, so no value a request sends can make the comparison raise: a 500
+reached only for an address with a password would tell a caller which
+addresses have accounts.
+
+Tests: `backend/tests/test_auth_throttle.py` (the proof's binding, expiry and
+tampering; a spray refusing a proof-less client while the owner's client
+signs in; a proof's own budget running out without touching the shared one;
+a proof of a changed password meeting the shared budget; the portal twin), `frontend/src/lib/utils/knownClient.test.ts`,
+`frontend/src/lib/stores/auth.svelte.test.ts`.
+
+## 893. The vendor screens' copy loads with those screens, as a `vendors` catalogue slice; a route slice buys per-chunk headroom, not gated-total headroom (2026-12-22; follows §300, §745)
+
+The main message catalogue had grown to about 101.5 KB gzipped (ja, estimated
+from this build), 0.9 KB under `MAX_LARGEST_CHUNK_KB`'s 100 KB in
+`web-bundle-budget.yml`. The follow-up named the durable fix: move a route's
+copy into a route-loaded slice, as §300 did for settings and the portal.
+
+§300 kept `vendors.*` in the main catalogue because it "renders across the
+app". That is true of a few dozen keys, not of the 600. `slices.test.ts`
+already decides key by key, so the split follows it rather than the
+namespace:
+
+| Slice | Namespaces | Keys moved | Kept in main | Loaded by |
+|---|---|---|---|---|
+| `vendors` | `vendors`, `vendorStatements` | 530 of 603 | 73 | `/vendors/**`, `/vendor-statements`, `/help` |
+
+The 73 that stay are named by code that renders on other routes: `ui/VendorPicker`
+(`/discounts`, `/invoices`, …), `lib/types/vendor.ts` (reached from the
+coded-refusal registry, so from every page), `lib/utils/erpSyncReport.ts`
+(`/gl-accounts`), `lib/nav.ts` (the section tabs) and the help diagram
+`BankChangeDualControl` (also on the supplier portal's help). `/help` loads
+the slice because eight guides name the vendor controls with `{ui:vendors.…}`.
+
+Measured locally after the split: main catalogue 92,347 bytes (ja), the
+vendors slice 10,403 (ja), largest chunk 91 KB of 100. Gated total 480,180
+bytes of 491,520 (11,340 left; shell 203,607, heaviest route /admin 63,430).
+
+**What it does not buy.** The gated total counts one catalogue of each kind,
+so a new slice adds its own largest file as the main one shrinks: about
++10.4 KB against −9.2 KB, a net 1.2 KB the wrong way. The saving is real for a
+visitor (every page outside the vendor screens downloads 9 KB less), and it is
+real against the per-chunk ceiling, but another route slice is not a way to
+make room under `MAX_TOTAL_KB`. To give that back, `/admin`'s Roles panel
+(admin-only, the less used of its two tabs) became an awaited import like
+`/organization`'s rarely opened panels; that leaves `/invoices` (61,316) the
+heaviest route, about 2 KB back if the chunk split as expected (not measured
+locally; CI's `bundle-budget` job measures it). Its **Create role** button
+appears only once the panel has mounted, so it is never a dead button.
+
+**`/payments`' trims, as the follow-up listed them.** `GenerateCardsModal` has
+been lazy since 2026-12-10. `RecordPaymentFields` and `ErpPaymentSplit` stay
+static: /exceptions shares them, together they are about 6 KB of source, and
+/payments (57,544) does not set the gate.
+
+**Rejected.**
+- *Put the vendor copy in the settings slice.* The gate would count the same
+  bytes there, and /organization and /admin would download vendor copy they
+  never show.
+- *Move every `vendors.*` key and load the slice on every route that renders
+  one.* Most of the main catalogue's readers would then load it, giving back
+  the saving; the picker alone is on half a dozen routes.
+- *Change the gate to count a route-loaded slice as part of its route.* A
+  defensible metric, but a change to what the budget means belongs in its own
+  decision, not a slice move.
+
+**The guard.** `slices.test.ts` gains the converse of its route check: a
+`vendors.*` / `vendorStatements.*` key left in the main catalogue must be
+named by some file reachable from a route that does not load the slice, or it
+fails, naming the keys to move. Without it the main catalogue creeps back one
+key at a time. The existing checks (no key in two catalogues, every slice key
+rendered only where the slice is loaded, parity across locales) cover the
+rest.
+
+Docs: `frontend/docs/i18n.md` § Catalogue slices, `frontend/CLAUDE.md`,
+`catalogues.ts`'s slice list, `docs/followups.md` (the entry rewritten to what
+remains: the gated total), the budget workflow's dated log.
+
+**Not verified.** No browser run: the slice load on `/vendors` is the same
+`+layout.ts` mechanism `tests-e2e/i18n/catalogue-slices.spec.ts` proves for
+settings and the portal, but no spec exercises the vendors slice. The Roles
+panel's chunk and the resulting gate were not measured locally.
+
+## 894. The frontend missing-asset alarm counts 404s under `/_app/` from the access logs, not CloudFront's distribution-wide 404 rate (amends §711; closes its follow-up (c))
+
+**Problem.** The `frontend-404` alarm watched `404ErrorRate` to catch a publish that left referenced files out. Since §711 the router answers any unknown path on the apex with a 404 of its own, so a crawler working through a stale index or a scanner probing the apex raised the same rate with no publish behind it. The rate cannot tell the two apart; only the request's path can, and CloudFront's metrics do not carry it.
+
+**Decision.**
+
+1. **The access logs also go to CloudWatch Logs.** CloudFront standard logging (v2) allows one delivery source per distribution and several deliveries from it, so the existing source gets a second delivery (`aws_cloudwatch_log_delivery.frontend_cloudwatch`) to a log group, `feohledger-prod-frontend-access`, in JSON. The S3 delivery under `cloudfront/` is unchanged and still keeps every field.
+2. **The CloudWatch copy is trimmed.** `record_fields` keeps date, time, host, method, path, status, referrer, edge result type and request id: what the filter reads and what the person answering the alarm needs to find the page and the release behind it. No client IP, user agent, query string or cookie, so the group is not a second record of who visited. Kept 14 days and encrypted under the app key, like the API's log (§604); the app key's CloudWatch Logs statement now names both groups by encryption context.
+3. **The group's resource policy is declared.** AWS would add the same grant to `delivery.logs.amazonaws.com` at CreateDelivery if the applying principal may `logs:PutResourcePolicy`; declaring it (`aws_cloudwatch_log_resource_policy`, resource-scoped, AWS's documented shape) keeps it in review and in Terraform. The group's name has no slashes because CloudFront's guide limits a CloudWatch Logs destination's log group name to `[\w-]`.
+4. **The filter counts 404s under `/_app/` only:** `{ ($.sc-status = "404") && ($.cs-uri-stem = "/_app/*") }`. CloudFront's JSON output writes every value as a string, so the status is compared as `"404"`. The alarm fires on more than 5 such requests in each of two 5-minute periods: one page load of a broken build asks for several chunks, while one stale tab asking for a chunk the 30-day prune removed does not reach it. It emails the alerts topic and sends no OK, as the sweep alerts do: the metric exists only while matching lines arrive, so OK means the 404s stopped, not that the release was fixed.
+5. **The old alarm and its subscription are retired.** `aws_cloudwatch_metric_alarm.frontend_404` and `aws_cloudfront_monitoring_subscription.frontend` (which existed only to publish `404ErrorRate`, up to ~$2.40 a month) are removed. The 5xx rate alarm is unchanged.
+
+**Provider support.** The pinned AWS provider (`~> 6.44`, locked at 6.75.0) has `aws_cloudwatch_log_delivery`, `_delivery_source` and `_delivery_destination` (already used for the S3 delivery), `record_fields` on the delivery, and `resource_arn` on `aws_cloudwatch_log_resource_policy` for a log-group-scoped policy (checked in the provider's own schema, `terraform providers schema -json`). No provider bump.
+
+**Rejected.**
+- *A rate with a request floor, or a higher threshold, on `404ErrorRate`.* Still blind to the path: a busy scanner looks like a broken release.
+- *Counting `/marketing/` as well.* It holds a few committed renders that one page names, not a hashed chunk set a publish can half-ship, and a crawler can ask for old names there. The follow-up and the publish's own smoke check (a missing asset answers 404, not the shell) cover what matters.
+- *Making the router answer unknown paths with the SPA shell again.* That is the soft 404 §711 removed for search engines.
+- *Athena over the S3 copy on a schedule.* A query engine, a table and a scheduler for one count.
+- *Every field in the CloudWatch copy.* It would duplicate client IPs and user agents into a second store for no use the alarm has.
+
+**Cost**, at list price (re-check the CloudWatch pricing page): vended-log ingestion into CloudWatch Logs at $0.50/GB in the first tier; a trimmed line is about 300 bytes, so roughly $0.15 a month per million requests, plus one standard alarm ($0.10). Retiring the monitoring subscription saves up to ~$2.40 a month.
+
+**Where it is pinned.** `infra/tests/guardrails.tftest.hcl`: `missing_asset_alarm_counts_404s_under_app_only` (the exact pattern on the access-log group, the alarm reading the filter's metric summed, email-only with no OK) and `frontend_access_logs_reach_cloudwatch_as_well_as_s3` (both deliveries share the one source, the destination is the group in JSON, no client IP / user agent / query / cookie / x-forwarded-for, path and status present, the app key, 14 days, a `[\w-]` name); `api_log_group_is_encrypted_and_short_lived` now expects the key policy to name both groups; `only_customer_facing_alarms_page` keeps the new alarm off the pager.
+
+Docs: `infra/frontend.tf` (the comment block above the alarm), `infra/kms.tf`, `infra/README.md` § Frontend on CloudFront, `docs/production-deployment.md` § Frontend missing-asset alarm, `docs/followups.md` (entry removed).
+
+**Owner step.** Plan and apply as in `infra/README.md` § Workload stack step 3, from `~/github/feohledger/infra` (one line each):
+`AWS_PROFILE=feohledger TF_VAR_db_master_password="$(AWS_PROFILE=feohledger sops -d --extract '["db_master_password"]' ../../infra-secrets/feohledger/terraform.sops.yaml)" sops exec-file --no-fifo --filename prod.tfvars ../../infra-secrets/feohledger/prod.tfvars.sops 'terraform plan -var-file={} -out=tfplan'`
+then
+`AWS_PROFILE=feohledger TF_VAR_db_master_password="$(AWS_PROFILE=feohledger sops -d --extract '["db_master_password"]' ../../infra-secrets/feohledger/terraform.sops.yaml)" terraform apply tfplan`.
+The plan should add the log group, its resource policy, the CloudWatch delivery destination and delivery, the metric filter and the `frontend-missing-asset` alarm; update the app key's policy in place; and destroy the `frontend-404` alarm and the monitoring subscription. Nothing else, and no change to the S3 delivery. After CloudFront picks up the logging change (up to 12 hours), check lines arrive in CloudWatch Logs (us-east-1) → `feohledger-prod-frontend-access`, then prove the filter as `infra/README.md` § Frontend on CloudFront describes (seven requests for a missing `/_app/immutable/` chunk in two consecutive 5-minute windows email the alarm; a missing page outside `/_app/` does not count).
+
+**Not verified.** Nothing was planned or applied against AWS. The filter pattern was not tested against a real delivered line: that the status arrives as the string `"404"` rests on CloudFront's documented example, and whether `cs-uri-stem` records the path the viewer asked for or the router's rewrite was not checked; it does not matter here, because `/_app/` paths pass the router unchanged. The `[\w-]` log-group-name limit is from CloudFront's guide and was followed rather than tested. Whether CreateDelivery accepts the declared resource policy without adding its own was not observed.
+
+## 895. The punch-out shared secret is bound to the supplier host it was entered for (closes the §659 follow-up (c))
+
+**Context.** Since §659 the cXML `shared_secret` is sealed and `PATCH
+/api/organization` drops it when the punch-out provider changes. But the
+PunchOutSetupRequest carries it to each catalog's own `punchout_url`, and any
+catalog writer (admin or ap_manager) sets that URL with no credential step. A
+catalog manager could point a catalog at a host they control and start a
+session to receive the secret, a destination the §659 drop rule cannot see
+because it is per catalog, not in the block.
+
+**Decision.** The secret is stored with the host it may be sent to.
+`provider_credentials.BOUND_HOSTS` pairs `punchout.shared_secret` with
+`punchout.shared_secret_host`, which is in `SECRET_FIELDS["punchout"]` so it
+is sealed in the same envelope. It has the secret's one audited writer (`PUT
+/api/organization/credentials/punchout`), the `PATCH` refusal and the §659
+provider-change drop. A plain copy in the JSONB is stripped and never read.
+`validate_update` writes the pair together: a secret without a host, or a host
+without the secret, is a 422 naming the paths. A host is lower-cased by
+`normalize_host`, which accepts a bare host or an http(s) URL and ignores the
+port. Clearing the secret clears its host. Re-pointing the secret therefore
+means typing it again for the new host, so an admin cannot re-point a stored
+secret and read it back by proxy. The process-level fallback
+`FEOH_PUNCHOUT_SHARED_SECRET` is bound the same way by the new
+`FEOH_PUNCHOUT_SHARED_SECRET_HOST`, so no secret is exempt. The cXML adapter's
+`build_setup_request`, the one place the secret is sent, compares the
+catalog URL's host with the bound one before it builds anything. The start
+route then answers 422 before any `PunchoutSession` row exists:
+`punchout_secret_host_unbound` when no host is stored, and
+`punchout_secret_host_mismatch` when the hosts differ (a subdomain counts as
+another host). Neither refusal names the host. The start route's refusals are
+now coded (`api/refusals.punchout_start_refusal_detail`: `{code, message,
+params}` with the earlier codes unchanged), so the page shows an English
+sentence in place of a bare code. A catalog's `punchout_url` change is audited
+`catalog.updated` with `punchout_url_host: {from, to}`, and `catalog.created`
+records the host. Only the host is recorded, because a query string can carry
+a supplier token. The audit makes a catalog moved off the secret's host
+visible even though the move itself is allowed.
+
+**A secret stored before this has no host and fails closed.** That includes
+every value migration 0163 moved and every save between §659 and now. Those
+sessions are refused with `punchout_secret_host_unbound` until an admin
+enters the secret again with its host. Inferring the host from the catalog's
+current `punchout_url` would accept the very value this check distrusts,
+because a catalog manager may already have changed it. Inferring it from the
+oldest catalog or the audit trail is a guess that could just as easily pick
+the wrong host. No tenant has a live cXML supplier yet (the follow-up's
+trigger), so the cost is one re-entry, and no migration is needed.
+
+**Rejected.** Making a `punchout_url` change admin-only plus audited, the
+follow-up's other option. An admin can still point the URL at their own host,
+and the secret is then sent wherever the URL points; binding the secret
+removes the path, while restricting the role only narrows who can take it.
+Storing the host as a column, or as configuration in the JSONB. A column needs
+a migration for a value that belongs to one secret. A JSONB value would be a
+second writer that could re-point a sealed secret without the secret being
+typed again. A list of hosts per secret. A cXML shared secret is one supplier
+relationship's credential, so one secret has one supplier. A second supplier's
+secret would need a per-catalog credential, which this block does not model.
+
+## 896. Sage Accounting (ZA), Blackbaud FE NXT and SYSPRO page their chart and vendor syncs, each by what its API allows (narrows the §615 follow-up (c))
+
+**Problem.** Three adapters still served their whole bounded listing as one page, so a chart or vendor master past `SYNC_LISTING_MAX_ROWS` (10,000) raised `ErpListingIncomplete` `truncated` and the sync answered 502 every time. Removing the bound alone would not do for the two that walk by position: Sage Accounting (ZA) pages by `$skip` and Blackbaud FE NXT by `offset`, and a row deleted between two requests shifts every later row up one, so the live row that slides over the page boundary is never read, which the syncs read as a dead link (§284, §287). SYSPRO's COMFND does not page at all; the listings asked for one row past the bound.
+
+**Decision.** Each adapter overrides `list_vendor_page` and `list_gl_account_page`, so the syncs walk it through `read_listing_pages` (§610). In every one, a page that cannot carry the walk on raises `ErpListingIncomplete` `fetch_failed`, never an empty last page, and a cursor the adapter never issued is refused before any request. The payload mapping is shared with the one-shot listings, so a page maps exactly as the whole listing does. The one-shot `list_vendors` / `list_gl_accounts` and the PO listings are unchanged.
+
+- **Sage Accounting (ZA): by `ID`, 100 a page.** The first page is `$orderby=ID&$top=100`; each later one adds `$filter=ID gt <last ID read>`, and the cursor is that ID, so the walk reaches 100,000 rows. A row deleted mid-walk changes nothing for rows not yet read; a row created mid-walk has a higher ID and is read. `ID` is a positive integer, which Sage filters and orders (§385), so the text-versus-number question §870 guarded against for Intacct does not arise. Sources, read 2026-12-22: "Get() method calls support a subset of the OData protocol", "pagination by using the skip and top key words", "If no default order clause is specified, you will need to provide one", "A maximum of 100 results will be returned for list methods, regardless of the parameter sent through", "a default paging limit of 100 is applied to all API keys, [but] this limit can be adjusted", "Filter and Orderby will not work for string values of any kind" (https://accounting.sageone.co.za/Marketing/DeveloperProgram.aspx); `Supplier/Get` and `Account/Get` "support OData queries" and answer a `TotalResults` / `ReturnedResults` / `Results` envelope (https://accounting.sageone.co.za/api/2.0.0/Help/Api/GET-Supplier-Get, .../GET-Account-Get).
+  - **The count, not the page length, ends the walk.** A page ends the collection when it holds as many rows as `TotalResults` counted for the filter, or, with no count, when it is short. A short page the count says is not the last goes on, because a key's paging limit can be changed; an empty page asked past the last ID is a true end.
+  - `fetch_failed`: a non-200, a transport error or 401, no `Results` list, a row that is not an object or has no positive integer `ID`, IDs that do not rise strictly past the cursor (a server that ignored `gt` answers the first page again, which is refused, never read as the end), and an empty page with a count above zero. A cursor must be a positive integer in canonical form.
+- **Blackbaud FE NXT: by `offset`, 100 a page, proven by SKY's `count`.** ListVendors and ListAccounts page by `limit` / `offset` and answer `{"count", "value"}` (the SKY API reference's Accounts Payable and General Ledger definitions, https://developer.sky.blackbaud.com/api, as the adapter has read them since it was built); neither offers a filter on the id to page by key. So the walk proves it read everything, as §870 does for Intacct's one-shot walk: the cursor is `<next offset>:<count last reported>`; every page but the last is full; a later `count` below the cursor's means a row went before the offset and one may have slid past it; the last page must end exactly at its `count`, and more rows than counted is refused too. A row created mid-walk raises the count and is read. `fetch_failed` also covers a non-200, a transport error, a body that does not parse, no `value` list of objects and no whole-number `count`. **One change still passes,** as in §870: a deletion hidden by as many creations ahead of it in SKY's order, and a live row can then be missed. The call budget (§322) still guards each page.
+- **SYSPRO: by key with `GT`, 1,000 a page.** COMFND has no paging of its own (`ReturnRows` caps a query; nothing offsets it), so this is the keyset walk the PO listing already uses (`_walk`): the query is ordered by the table's primary key (`ApSupplier.Supplier`, `GenMaster.GlCode`) with a `GT` expression on the last key read, which is the cursor. `GT` and `OrderBy` are the host's one SQL comparison under one collation, so, unlike Intacct's `$gt` (§870), they cannot disagree, and the adapter does not compare keys itself. Each page is its own request, so its own logon session. `fetch_failed`: a failed query, a row with no key, a key read twice, the cursor's own key on the page (the host ignored `GT`, and the walk would never move), or a cursor that is blank, over 128 characters or not printable. `SYNC_STREAM_MAX_PAGES` bounds the walk at a million rows.
+- **fake-erp's Sage ZA collections honour `ID gt <n>`**, beside the `ID eq` they already modelled. Its SKY collections already page by `limit` / `offset` with a `count`, and its COMFND already applies `GT`.
+
+**Rejected.**
+- `$skip` / `offset` paging without a proof: the skipped row on a mid-walk delete.
+- §870's count proof for Sage ZA: keying by an integer ID has no gap, where the count proof lets a hidden delete through.
+- Ending a Sage ZA walk on a short page alone: a key whose limit Sage lowered would end after its first page and drop every later link.
+- Keeping one SYSPRO session across pages: the walk spans requests, and a session left open between them holds a licence.
+
+**Where it is pinned.**
+- `backend/tests/test_erp_sage_accounting_za_adapter.py`: both walks equal the one-shot listings over three pages; every later page filtered past the last ID, never `$skip`ped; a row deleted after its page and a row created mid-walk; a full last page ending on its count, and with no count on the empty page after it; 10,001 suppliers walked where the one-shot listing is `truncated`; a short page with more counted goes on; an empty page the count says is not empty; eleven unusable second pages for both page methods, each `fetch_failed` with the first page applied; seven cursors never issued sending nothing.
+- `backend/tests/test_erp_blackbaud_adapter.py`: both walks equal the one-shot listings; 10,001 vendors walked where the one-shot listing is `truncated`; an empty collection; a row deleted mid-walk failing the walk with one page applied; a row created mid-walk read; fourteen unusable second pages for both page methods; nine cursors never issued sending nothing.
+- `backend/tests/test_erp_syspro_adapter.py`: both walks equal the one-shot listings over three pages with the `GT` cursor on the last key; 10,001 suppliers walked where the one-shot listing is `truncated`; a row deleted mid-walk not hiding a live one; a host ignoring `GT` failing the walk; a failed later query for both page methods, with no session left open; a missing, blank or repeated key; four cursors never issued sending nothing.
+
+Docs: `backend/docs/erp-integration.md` (§ SYSPRO direct adapter, § Sage Business Cloud Accounting — South Africa, § Blackbaud Financial Edge NXT direct adapter) and `docs/followups.md`, where the §615 follow-up (c) now names Sage Accounting (the global v3.1 adapter) as the one listing adapter still unpaged; it had been missing from that list.
+
+**Not verified:** nothing has run against a real Sage SA company, FE NXT environment or SYSPRO host, and fake-erp's e2e was not run. Sage's pages do not name the comparison operators or define `TotalResults`, so `ID gt` and "the count of rows the filter matched" are assumed; were either wrong, the walk fails `fetch_failed` (or the request 400s) and no link is lost. SKY's paging pages (developer.blackbaud.com) refused automated reads on 2026-12-22, so its `limit` / `offset` / `count` contract is as the adapter already relied on, not re-read; SKY's row order between requests is undocumented, which is why the count proof is there. SYSPRO's COMFND documentation was not re-read; the `GT` walk is the one the PO listing already depends on.

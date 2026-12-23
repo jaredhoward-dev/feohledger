@@ -32,6 +32,7 @@ from app.services.erp_adapters.base import (
     ListingGap,
     PoSkipReason,
     SkippedPo,
+    read_listing_pages,
 )
 from app.services.erp_adapters.blackbaud_fe_nxt import (
     DEFAULT_API_BASE,
@@ -1891,3 +1892,152 @@ def test_a_po_sync_refused_by_the_budget_says_so_rather_than_finding_none(monkey
     with pytest.raises(ErpCallBudgetExhausted):
         _run(fake, BlackbaudFeNxtAdapter(_org_config("org-a")).list_pos)
     assert len(fake.requests) == 1
+
+
+# -- streamed listings by offset, proven by the count (decisions §896) --------
+
+_PATHS = {"vendors": "/accountspayable/v1/vendors", "accounts": "/generalledger/v1/accounts"}
+
+
+def _rows(n: int, start: int = 1) -> list[dict]:
+    return [
+        {
+            "vendor_id": i,
+            "vendor_name": f"V{i}",
+            "account_id": i,
+            "account_number": f"01-{i:05d}",
+        }
+        for i in range(start, start + n)
+    ]
+
+
+def _walk(fake: FakeSky, collection: str, on_page=None):
+    adapter = BlackbaudFeNxtAdapter(CONFIG)
+    fetch = adapter.list_vendor_page if collection == "vendors" else adapter.list_gl_account_page
+    return _run(
+        fake,
+        lambda: read_listing_pages(
+            fetch, provider="blackbaud_fe_nxt", collection=collection, on_partial_page=on_page
+        ),
+    )
+
+
+@pytest.mark.parametrize("collection", ["vendors", "accounts"])
+def test_streamed_walk_equals_the_one_shot_listing(collection):
+    fake = FakeSky()
+    fake.collections[_PATHS[collection]] = _rows(250)
+    walked = _walk(fake, collection)
+    offsets = [r.url.params["offset"] for r in fake.requests if r.url.path == _PATHS[collection]]
+    assert offsets == ["0", "100", "200"]
+    adapter = BlackbaudFeNxtAdapter(CONFIG)
+    one_shot = _run(
+        fake, adapter.list_vendors if collection == "vendors" else adapter.list_gl_accounts
+    )
+    assert walked == one_shot and len(walked) == 250
+
+
+def test_a_walk_past_the_one_shot_bound_completes():
+    fake = FakeSky()
+    fake.collections[_PATHS["vendors"]] = _rows(SYNC_LISTING_MAX_ROWS + 1)
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run(fake, lambda: BlackbaudFeNxtAdapter(CONFIG).list_vendors())
+    assert exc.value.gap is ListingGap.truncated
+    assert len(_walk(fake, "vendors")) == SYNC_LISTING_MAX_ROWS + 1
+
+
+def test_an_empty_collection_is_one_empty_final_page():
+    fake = FakeSky()
+    fake.collections[_PATHS["accounts"]] = []
+    assert _walk(fake, "accounts") == []
+
+
+def test_a_row_deleted_mid_walk_fails_the_walk_rather_than_skip_a_live_row():
+    """Offset paging: deleting row 5 after page one slides row 101 to offset
+    99, which page two never asks for. The count falls, so the walk fails and
+    the sync unlinks nothing."""
+    fake = FakeSky()
+    rows = _rows(250)
+    fake.collections[_PATHS["vendors"]] = rows
+
+    async def delete_a_read_row(_page):
+        del rows[4]
+
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _walk(fake, "vendors", on_page=delete_a_read_row)
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 1
+
+
+def test_a_row_created_mid_walk_is_read():
+    fake = FakeSky()
+    rows = _rows(150)
+    fake.collections[_PATHS["accounts"]] = rows
+
+    async def create(_page):
+        rows.append(_rows(1, start=999)[0])
+
+    walked = _walk(fake, "accounts", on_page=create)
+    assert len(walked) == 151 and walked[-1].erp_account_id == "id:999"
+
+
+_FULL = {"count": 250, "value": _rows(100)}
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        httpx.Response(503, json={}),
+        httpx.Response(200, content=b"not json"),
+        httpx.Response(200, content=b""),
+        httpx.Response(200, json={"count": 250}),
+        httpx.Response(200, json={"count": 250, "value": {"vendor_id": 1}}),
+        httpx.Response(200, json={"count": 250, "value": ["x"] * 100}),
+        httpx.Response(200, json={"value": _rows(100, 101)}),
+        httpx.Response(200, json={"count": "250", "value": _rows(100, 101)}),
+        httpx.Response(200, json={"count": True, "value": _rows(1, 101)}),
+        # The count fell: a row went before the offset.
+        httpx.Response(200, json={"count": 249, "value": _rows(100, 101)}),
+        # Short before the count.
+        httpx.Response(200, json={"count": 250, "value": _rows(50, 101)}),
+        httpx.Response(200, json={"count": 250, "value": []}),
+        # More rows than counted.
+        httpx.Response(200, json={"count": 250, "value": _rows(160, 101)}),
+        httpx.ConnectError("down"),
+    ],
+    ids=lambda r: getattr(r, "status_code", None) or type(r).__name__,
+)
+@pytest.mark.parametrize("collection", ["vendors", "accounts"])
+def test_an_unusable_later_page_is_a_failed_read_never_an_end(collection, second):
+    fake = FakeSky()
+    calls = {"n": 0}
+    applied: list[int] = []
+
+    def handler(request, _orig=fake.handler):
+        if request.url.path == _PATHS[collection]:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return httpx.Response(200, json=_FULL)
+            if isinstance(second, Exception):
+                raise second
+            return second
+        return _orig(request)
+
+    async def on_page(rows):
+        applied.append(len(rows))
+
+    fake.handler = handler
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _walk(fake, collection, on_page=on_page)
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 1 and applied == [100]
+
+
+@pytest.mark.parametrize(
+    "cursor", ["", "0:100", "100", "100:100", "150:300", "100:-1", "0100:200", "a:b", "100:200 "]
+)
+def test_a_cursor_never_issued_sends_nothing(cursor):
+    fake = FakeSky()
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run(fake, lambda: BlackbaudFeNxtAdapter(CONFIG).list_vendor_page(cursor))
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert not [r for r in fake.requests if r.url.path == _PATHS["vendors"]]

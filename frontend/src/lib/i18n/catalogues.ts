@@ -63,8 +63,15 @@ export const CATALOGUE_LOADERS: Record<Locale, () => Promise<Messages>> = {
 //              itself, which the sidebar mounts only for an account with
 //              somewhere to switch to and which draws nothing until the
 //              slice lands.
+//   vendors  — the /vendors screens (list, change requests, screening, portal
+//              logins), their dialogs, and /vendor-statements (`vendors.*`,
+//              `vendorStatements.*`). Loaded by the `+layout.ts` of /vendors
+//              and /vendor-statements (§893). A `vendors.*` key a shared
+//              component renders on other routes (the vendor picker, the
+//              screening badge, the vendor modal opened from an invoice) stays
+//              in the main catalogue.
 //
-// A route-scoped slice (settings, portal, marketing, audit, workspaces) is lazy in EVERY locale, English
+// A route-scoped slice (settings, portal, marketing, audit, workspaces, vendors) is lazy in EVERY locale, English
 // included: the route's `+layout.ts` awaits it before rendering, so nothing
 // ever reads it unloaded, and keeping English out of the entry chunk is half
 // of what the split buys. The help slice keeps a static English copy
@@ -131,6 +138,14 @@ export const SLICE_LOADERS: { [S in SliceName]: Record<Locale, () => Promise<Sli
 		'pt-BR': () => import('./locales/workspaces/pt-BR').then((m) => m.messages),
 		ja: () => import('./locales/workspaces/ja').then((m) => m.messages),
 	},
+	vendors: {
+		en: () => import('./locales/vendors/en').then((m) => m.enVendors),
+		de: () => import('./locales/vendors/de').then((m) => m.messages),
+		fr: () => import('./locales/vendors/fr').then((m) => m.messages),
+		es: () => import('./locales/vendors/es').then((m) => m.messages),
+		'pt-BR': () => import('./locales/vendors/pt-BR').then((m) => m.messages),
+		ja: () => import('./locales/vendors/ja').then((m) => m.messages),
+	},
 };
 
 /**
@@ -149,6 +164,7 @@ export const SLICE_PREFIXES: Record<SliceName, readonly string[]> = {
 	refusal: ['refusal.', 'erpRefusal.'],
 	audit: ['audit.action.', 'audit.actionPattern.', 'audit.extractionReason.', 'audit.via'],
 	workspaces: ['workspaces.'],
+	vendors: ['vendors.', 'vendorStatements.'],
 };
 
 /** The static English copy a slice shows until its chunk lands — help only (see above). */

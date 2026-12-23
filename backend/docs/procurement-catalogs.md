@@ -212,6 +212,31 @@ Registered:
   (`punchout_not_configured`), mirroring the PEPPOL `as4_gateway` posture. The
   OCI shape slots in behind the same interface (`protocol="oci"`).
 
+#### The shared secret is sent only to the supplier host it was entered for
+
+The secret is set by an admin through the credentials endpoint; each catalog's
+`punchout_url` is set by any catalog writer (admin / ap_manager) with no
+credential step. So the secret is **bound to a host** (decisions §895):
+
+- `PUT /api/organization/credentials/punchout` takes `shared_secret` together
+  with `shared_secret_host` (a bare host or an http(s) URL; stored as its
+  lower-cased host name, port ignored), sealed in the same row. A secret
+  without a host, or a host without the secret, is a 422 naming the paths;
+  clearing the secret clears its host. Re-pointing the secret means typing it
+  again for the new host. `PATCH /api/organization` refuses the host like the
+  secret, and a provider change drops both.
+- The process-level `FEOH_PUNCHOUT_SHARED_SECRET` is bound the same way, by
+  `FEOH_PUNCHOUT_SHARED_SECRET_HOST`; empty means it is never sent.
+- `CxmlPunchoutAdapter.build_setup_request` compares the catalog URL's host
+  with the bound one and refuses, before any setup request or session row
+  exists: `punchout_secret_host_unbound` (a secret stored with no host — every
+  secret sealed before §895, including migration 0163's moves; an admin enters
+  it again, with its host) and `punchout_secret_host_mismatch` (the catalog URL
+  is on another host; a subdomain is another host). Neither names the host.
+- A catalog's `punchout_url` change is audited `catalog.updated` with
+  `punchout_url_host: {from, to}` (host only — a query string can carry a
+  supplier token); `catalog.created` records `punchout_url_host` too.
+
 #### Every cXML `ItemIn` field is read from the sub-element that owns it
 
 `_parse_item_in` resolves the price from `ItemDetail > UnitPrice > Money`, the
@@ -251,7 +276,7 @@ book the requisition, its approval cap and its budget draw in an invented one.
 
 | Endpoint | Auth | Notes |
 |----------|------|-------|
-| `POST /catalogs/{id}/punchout/start` | admin / ap_manager / **ap_clerk** | Buyers shop, so a clerk may start. 422 (`catalog_not_punchout` / `no_punchout_url` / `punchout_not_configured`) fails closed. |
+| `POST /catalogs/{id}/punchout/start` | admin / ap_manager / **ap_clerk** | Buyers shop, so a clerk may start. 422 coded refusal (`detail = {code, message, params}`, `api/refusals.punchout_start_refusal_detail`): `catalog_not_punchout` / `no_punchout_url` / `punchout_not_configured` / `punchout_provider_not_configured` / `punchout_secret_host_unbound` / `punchout_secret_host_mismatch` (decisions §895) — fails closed. |
 | `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart. |
 | `POST /catalogs/punchout/sessions/{id}/convert` | admin / ap_manager / ap_clerk | Returned cart → requisition. **Idempotent + row-locked** (`SELECT … FOR UPDATE` on the session; a session already carrying `converted_requisition_id` returns its existing requisition with `created=false`). Reuses `requisition_service` primitives (`line_total` / `recompute_total` / `next_requisition_number`) — never duplicated. |
 | `POST /catalogs/punchout/return/{slug}` | **PUBLIC-by-design** | The supplier cart return. No JWT. |
@@ -352,6 +377,7 @@ session's `cart_items`), so the cart reads as the requisition line will.
 |----------|---------|---------|
 | `FEOH_PUNCHOUT_PROVIDER` | `mock` | Adapter — `mock` (in-process default) \| `cxml`. Per-org override `Organization.settings.punchout.provider`. |
 | `FEOH_PUNCHOUT_SHARED_SECRET` | (empty) | cXML supplier credential — **no hardcoded fallback**; sops in deployed. Per-org override: the `punchout` block's `shared_secret`, sealed in `provider_credentials`, written only by `PUT /api/organization/credentials/punchout`; `PATCH /api/organization` refuses it (decisions §659). |
+| `FEOH_PUNCHOUT_SHARED_SECRET_HOST` | (empty) | The supplier host the process-level secret may be sent to; empty → it is never sent. The per-org secret's host is `shared_secret_host`, sealed beside it (decisions §895). |
 | `FEOH_PUNCHOUT_RETURN_SIGNING_SECRET` | (empty) | HMAC key the supplier signs the cart-return POST with — **no hardcoded fallback**; boot refuses if `FEOH_PUNCHOUT_PROVIDER` is live (non-`mock`) without it; the committed `.env.development` sets a NON-secret dev value. |
 | `FEOH_PUNCHOUT_RETURN_MAX_BYTES` | `4194304` | Hard cap on the cart-return body before parsing. |
 
