@@ -378,8 +378,11 @@ def test_notification_email_html_escapes_the_vendor_name_and_reason():
     )
     assert "<script" not in rendered.body_html
     assert "<b>bad" not in rendered.body_html
-    assert "&lt;script&gt;" in rendered.body_html
-    # The plaintext (also the in-app body) is unchanged by the escaping.
+    # The mail filter drops the brackets (decisions §882); what is left is
+    # escaped, once.
+    assert "&amp; &quot;Acme&quot;" in rendered.body_html
+    assert "&amp;amp;" not in rendered.body_html
+    # The in-app body is the text as typed.
     assert HOSTILE in rendered.body_text
 
 

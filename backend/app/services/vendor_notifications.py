@@ -165,7 +165,7 @@ async def notify_vendor_of_invoice_event(
                     event_type,
                 )
                 continue
-            body_text, body_html = rendered.body_text, rendered.body_html
+            body_text, body_html = rendered.mail_text, rendered.body_html
             if link:
                 # The shared template has no portal link; the supplier's page
                 # for this event is appended here, in the recipient's language.
@@ -173,7 +173,7 @@ async def notify_vendor_of_invoice_event(
                 body_html = (body_html or "") + _portal_link_html(link, locale, brand)
             await _send_vendor_email_best_effort(
                 email,
-                rendered.title,
+                rendered.mail_subject,
                 body_text,
                 body_html,
                 event_type=event_type,
@@ -533,15 +533,22 @@ async def notify_vendor_of_change_request_outcome(
 
     from app.services.branding import get_brand_context
     from app.services.email_adapters.layout import email_note, email_paragraph
-    from app.services.email_text import org_name_for_email, workspace_label_for_email
+    from app.services.email_text import (
+        MAX_REASON_LENGTH,
+        free_text_for_email,
+        org_name_for_email,
+        workspace_label_for_email,
+    )
     from app.utils.tenant_urls import tenant_base_url
 
     vendor_id = req.vendor_id
     outcome = req.status
     change_type = req.change_type
     # The supplier message only: `review_note` is the reviewer's internal
-    # control note and never leaves the AP app.
-    note = (getattr(req, "supplier_message", None) or "").strip() or None
+    # control note and never leaves the AP app. Typed text from our address to
+    # someone outside the workspace, so no link in it reaches the mail as one
+    # (decisions §882); the portal shows it as typed.
+    note = free_text_for_email(getattr(req, "supplier_message", None), max_length=MAX_REASON_LENGTH)
     org_settings = org.settings or {}
     brand = get_brand_context(org_settings)
     base = tenant_base_url(org.slug, org_settings)

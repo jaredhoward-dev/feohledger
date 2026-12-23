@@ -525,8 +525,8 @@ async def notify_event(
                     email_rendered = localized(recipient_locale)
                 except Exception:  # noqa: BLE001 — never let a locale render break the send
                     email_rendered = final_rendered
-            email_subject = email_rendered.title
-            email_text = email_rendered.body_text
+            email_subject = email_rendered.mail_subject
+            email_text = email_rendered.mail_text
             email_html = email_rendered.body_html
             if open_url is not None:
                 text_block, html_block = render_open_invoice_link(

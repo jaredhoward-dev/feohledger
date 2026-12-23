@@ -45,6 +45,7 @@ Delivery is per-recipient, so `last_run_status` has three values:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -56,8 +57,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.scheduled_report import ScheduledReport
 from app.services.ap_commitments import aging_snapshot_buckets, commitment_rows
 from app.services.email_adapters import EmailMessage, get_email_adapter
+from app.services.email_text import free_text_for_email, lines_for_email
 
 logger = logging.getLogger(__name__)
+
+#: Room for the longest stored name (120 characters) with its links defanged.
+SCHEDULE_NAME_MAX_LENGTH = 480
 
 
 #: Cadences whose step is a fixed duration.
@@ -491,6 +496,13 @@ async def execute_schedule(
     # so the next tick regenerated the same report and re-sent it to recipient
     # 1 — up to five times before the auto-disable, while 3-5 never received it
     # once and then lost the schedule altogether.
+    # A recipient may be anyone (an outside accountant), the schedule's name is an
+    # admin's text, and the rows carry what suppliers typed (vendor names, invoice
+    # numbers): no link in either reaches the mail as one (decisions §882). Off the
+    # event loop, since a report has no length cap.
+    schedule_name = free_text_for_email(schedule.name, max_length=SCHEDULE_NAME_MAX_LENGTH)
+    report_text = await asyncio.to_thread(lines_for_email, payload)
+
     adapter = get_email_adapter()
     delivered = 0
     failed = 0
@@ -503,11 +515,11 @@ async def execute_schedule(
             await adapter.send(
                 EmailMessage(
                     to=str(recipient),
-                    subject=f"AP Report: {schedule.name}",
+                    subject=f"AP Report: {schedule_name}",
                     body_text=(
                         f"Attached: {schedule.report_type} for the trailing "
                         f"{schedule.period_days} days.\n\n"
-                        f"{payload}\n"
+                        f"{report_text}\n"
                     ),
                     body_html=None,
                 )

@@ -897,21 +897,28 @@ async def notify_vendor_of_card(
         return False
     link = f"{public_url_template.rstrip('/')}/portal/cards/{plaintext_token}"
 
-    from app.services.email_text import as_email_name, name_for_email, workspace_label_for_email
+    from app.services.email_text import (
+        as_email_name,
+        name_for_email,
+        reference_for_email,
+        workspace_label_for_email,
+    )
 
     # The customer's name, through the shared filter, with the workspace's
     # address beside it: the vendor is outside that workspace, and this mail
     # carries the card-reveal link (decisions §809). The vendor's own name is
-    # typed text too.
+    # typed text too, and so is the invoice number, which may be a supplier's
+    # (decisions §882).
     org_name = workspace_label_for_email(
         as_email_name(org_name, fallback="Your customer"), public_url_template
     )
     vendor_name = name_for_email(vendor.name, fallback="there")
+    invoice_ref = reference_for_email(invoice.invoice_number or invoice.id)
     subject = f"{org_name} sent you a virtual card payment"
     body_text = (
         f"Hi {vendor_name},\n\n"
         f"{org_name} has issued a virtual card to pay invoice "
-        f"{invoice.invoice_number or invoice.id} for "
+        f"{invoice_ref} for "
         f"{_money_label(invoice.currency, card.amount_limit)}.\n\n"
         f"View your one-time card details:\n  {link}\n\n"
         "This link will expire in 7 days and can only be used once. "
@@ -933,7 +940,7 @@ async def notify_vendor_of_card(
         + email_paragraph(f"{org_name} has issued a virtual card to pay this invoice.")
         + email_credentials(
             [
-                ("Invoice", str(invoice.invoice_number or invoice.id)),
+                ("Invoice", invoice_ref),
                 ("Amount", _money_label(invoice.currency, card.amount_limit)),
             ]
         )

@@ -110,11 +110,12 @@ async def _send_vendor_email_otp(vu: VendorUser, code: str) -> None:
     """Deliver the email-OTP backup code to the vendor user's account address via
     the configured email adapter (console in dev). The code is the only sensitive
     field and is passed in the body only — never logged."""
+    greeting = name_for_email(vu.full_name, fallback="there")
     msg = EmailMessage(
         to=vu.email,
         subject="Your supplier portal sign-in code",
         body_text=(
-            f"Hi {vu.full_name},\n\n"
+            f"Hi {greeting},\n\n"
             f"Your sign-in code is: {code}\n\n"
             f"It expires in {settings.mfa_email_otp_ttl_seconds // 60} minutes. "
             "If you didn't try to sign in, ignore this email and consider "
