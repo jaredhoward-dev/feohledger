@@ -2035,11 +2035,6 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by round 66 (2026-12-05, round PR #811, decisions §683–§691)
 
-- [ ] **(c) The `/api/v1/invoices` `page` maximum (2026-12-03) was a breaking
-      change inside v1.** `public-api-diff` (§685) would now catch it; nothing
-      announced it. **Durable fix:** a public changelog entry, or an operator
-      call that the bound stays unannounced. **Trigger:** the next public API
-      changelog edit.
 - [ ] **(c) The late-fee and off-contract checks have no substantiation
       rows.** `docs/marketing-substantiation.md` covers line totals, price
       variance, new charge lines and fee increases only. **Durable fix:** two

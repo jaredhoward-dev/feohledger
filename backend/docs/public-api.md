@@ -376,6 +376,22 @@ entry, `python scripts/public_api_change_report.py --change <id>` lists,
 read-only, the active subscriptions it affects that lack the event types it
 asks for, so the operator can tell those organisations directly.
 
+### 2026-12-06: GET /api/v1/invoices refuses a page above 1,000,000 (breaking)
+
+Id `2026-12-06-invoice-list-page-maximum`. The `page` query parameter of
+`GET /api/v1/invoices` now has a maximum of 1,000,000. A request with a larger
+`page` is answered `422` with the usual validation error body (`loc`
+`["query", "page"]`) and returns no rows. Before, a `page` past your last
+invoice answered `200` with an empty `data` list, and a far larger number
+failed with a `500`. This narrows what `v1` accepts and was not announced when
+it shipped. Pages 1 to 1,000,000 answer as before, and `page_size` is
+unchanged (1 to 200). No other `/api/v1` route takes a `page` parameter.
+
+- **If your client finds the end of the list by asking for a very high
+  `page`**, stop instead when `next_cursor` is `null`, or when `data` is empty.
+- A `422` is not worth retrying: the same request gets the same answer.
+- To read a long list, follow `next_cursor`; a cursor walk has no depth limit.
+
 ### 2026-12-03: GET /api/v1/invoices pages by cursor; page can skip rows
 
 Id `2026-12-03-invoice-list-cursor`. Every page of `GET /api/v1/invoices` now

@@ -10,6 +10,8 @@
   and date, and names its events;
 * the doc's event catalogue names exactly `WEBHOOK_EVENT_TYPES`, and every
   type has one payload example whose `data` keys are its model's fields;
+* the `page` maximum on `GET /api/v1/invoices` is announced with the number
+  the spec publishes, and no other v1 operation takes a `page`;
 * `missing_subscriptions` (behind `scripts/public_api_change_report.py`) picks
   only an affected subscription, and only the types it lacks.
 
@@ -24,6 +26,7 @@ from datetime import date
 
 import pytest
 
+from app.api.pagination import MAX_PAGE
 from app.api.v1_changelog import (
     PUBLIC_API_CHANGES,
     PublicApiChange,
@@ -73,6 +76,31 @@ def test_the_void_events_change_is_announced():
     (change,) = [c for c in PUBLIC_API_CHANGES if c.id == "2026-11-25-void-events"]
     assert change.affects == (EVENT_INVOICE_APPROVED,)
     assert change.subscribe_to == (EVENT_PAYMENT_VOIDED, EVENT_INVOICE_ERP_BILL_VOIDED)
+
+
+def test_the_invoice_list_page_maximum_is_announced_with_the_published_number():
+    """The bound narrowed what v1 accepts (a larger `page` went from a 200 with
+    no rows to a 422), so integrators are told. The note names the number the
+    spec publishes, and says no other v1 route takes a `page`: both are read
+    from the spec here, so a changed bound or a second paged route fails."""
+    (change,) = [c for c in PUBLIC_API_CHANGES if c.id == "2026-12-06-invoice-list-page-maximum"]
+    spec = build_public_openapi(app)
+    paged = {
+        (method, path): param["schema"]
+        for path, item in spec["paths"].items()
+        for method, op in item.items()
+        if isinstance(op, dict)
+        for param in op.get("parameters", [])
+        if param.get("in") == "query" and param.get("name") == "page"
+    }
+    assert list(paged) == [("get", "/api/v1/invoices")]
+    assert paged["get", "/api/v1/invoices"]["maximum"] == MAX_PAGE
+    assert f"{MAX_PAGE:,}" in change.title
+    assert f"maximum of {MAX_PAGE:,}" in change.detail
+    assert "422" in change.detail
+    assert "next_cursor" in change.detail
+    assert "breaking" in change.title
+    assert not change.affects and not change.subscribe_to  # no webhook is involved
 
 
 # ── Where it is published ───────────────────────────────────────────────────
