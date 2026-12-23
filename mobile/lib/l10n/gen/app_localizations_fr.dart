@@ -5665,6 +5665,222 @@ class AppLocalizationsFr extends AppLocalizations {
       'Cette action exige la double authentification, qui n’est pas activée sur ce déploiement.';
 
   @override
+  String codedRefusalOpenRecordsInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count factures impayées qu’elle a saisies, modifiées ou approuvées',
+      one: '$count facture impayée qu’elle a saisie, modifiée ou approuvée',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsReceiving(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count réceptions de marchandises qu’elle a enregistrées, sur des commandes encore à facturer ou à payer',
+      one:
+          '$count réception de marchandises qu’elle a enregistrée, sur une commande encore à facturer ou à payer',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsQualityInspections(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count inspections qualité qu’elle a enregistrées, sur des marchandises encore à facturer ou à payer',
+      one:
+          '$count inspection qualité qu’elle a enregistrée, sur des marchandises encore à facturer ou à payer',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count blocages de paiement ouverts déclenchés par ses actions',
+      one: '$count blocage de paiement ouvert déclenché par son action',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsApprovals(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count factures en attente de sa décision',
+      one: '$count facture en attente de sa décision',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsApprovalSteps(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count factures avec une de ses étapes d’approbation',
+      one: '$count facture avec une de ses étapes d’approbation',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsWorkflowApprover(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count workflows d’approbation qui la nomment, dans leurs étapes ou dans une expérience',
+      one:
+          '$count workflow d’approbation qui la nomme, dans ses étapes ou dans une expérience',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsPaymentRuns(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count lots de paiement non terminés qu’elle a créés',
+      one: '$count lot de paiement non terminé qu’elle a créé',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsExpenses(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count notes de frais à son nom ou dont elle a saisi une ligne, en attente de décision',
+      one:
+          '$count note de frais à son nom ou dont elle a saisi une ligne, en attente de décision',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsExpensePreapprovals(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count demandes d’accord préalable à son nom en attente de décision',
+      one: '$count demande d’accord préalable à son nom en attente de décision',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsRequisitions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count demandes d’achat non encore approuvées qu’elle a émises ou modifiées',
+      one:
+          '$count demande d’achat non encore approuvée qu’elle a émise ou modifiée',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsVendorChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count modifications bancaires ou fiscales de fournisseur qu’elle a soumises, en attente d’une seconde personne',
+      one:
+          '$count modification bancaire ou fiscale de fournisseur qu’elle a soumise, en attente d’une seconde personne',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsVendorReviews(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count examens de sanctions en attente d’une seconde personne',
+      one: '$count examen de sanctions en attente d’une seconde personne',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsPortalLogins(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count accès actifs au portail fournisseur qu’elle a créés',
+      one: '$count accès actif au portail fournisseur qu’elle a créé',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsRecurringTemplates(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count modèles de facture récurrente non terminés qu’elle a créés ou modifiés',
+      one:
+          '$count modèle de facture récurrente non terminé qu’elle a créé ou modifié',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsIntakeRequests(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count requêtes de réception qu’elle a émises ou modifiées et qui peuvent encore devenir une demande d’achat',
+      one:
+          '$count requête de réception qu’elle a émise ou modifiée et qui peut encore devenir une demande d’achat',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalErasureOpenRecords(String parts) {
+    return 'Cette personne ne peut pas encore être effacée. Des dossiers ouverts la nomment encore : $parts. Désactivez-la dès maintenant, ce qui met fin à son accès, et effacez-la une fois ces dossiers réglés.';
+  }
+
+  @override
+  String get codedRefusalErasureOpenRecordsNoList =>
+      'Cette personne ne peut pas encore être effacée : des dossiers ouverts la nomment encore. Désactivez-la dès maintenant, ce qui met fin à son accès, et effacez-la une fois ces dossiers réglés.';
+
+  @override
+  String codedRefusalUserDeleteOpenRecords(String parts) {
+    return 'Cette personne ne peut pas encore être supprimée. Des dossiers ouverts la nomment encore : $parts. Désactivez-la plutôt, ce qui met fin à son accès et conserve son historique, et supprimez-la une fois ces dossiers réglés.';
+  }
+
+  @override
+  String get codedRefusalUserDeleteOpenRecordsNoList =>
+      'Cette personne ne peut pas encore être supprimée : des dossiers ouverts la nomment encore. Désactivez-la plutôt, ce qui met fin à son accès et conserve son historique, et supprimez-la une fois ces dossiers réglés.';
+
+  @override
+  String get codedRefusalMembershipLeaveOpenRecords =>
+      'Vous ne pouvez pas encore quitter cet espace de travail : des dossiers ouverts vous y nomment encore (factures impayées, approbations, lots de paiement ou examens en attente d’une seconde personne), et vous ne pouvez pas lever vous-même un blocage sur vos propres dossiers. Demandez à un administrateur : il peut vous désactiver dès maintenant, ce qui met fin à votre accès, ou vous retirer de l’espace avec un motif consigné. Sinon, quittez l’espace une fois ces dossiers réglés.';
+
+  @override
   String get updateAvailableTitle => 'Une nouvelle version est disponible';
 
   @override

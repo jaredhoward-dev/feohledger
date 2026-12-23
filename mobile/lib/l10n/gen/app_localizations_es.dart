@@ -5650,6 +5650,220 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esta acción requiere la verificación en dos pasos, que no está habilitada en esta instalación.';
 
   @override
+  String codedRefusalOpenRecordsInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count facturas impagadas que registró, modificó o aprobó',
+      one: '$count factura impagada que registró, modificó o aprobó',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsReceiving(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count recepciones de mercancías que registró, de pedidos aún por facturar o pagar',
+      one:
+          '$count recepción de mercancías que registró, de un pedido aún por facturar o pagar',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsQualityInspections(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count inspecciones de calidad que registró, de mercancías aún por facturar o pagar',
+      one:
+          '$count inspección de calidad que registró, de mercancías aún por facturar o pagar',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count retenciones de pago abiertas que originaron sus acciones',
+      one: '$count retención de pago abierta que originó su acción',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsApprovals(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count facturas pendientes de su decisión',
+      one: '$count factura pendiente de su decisión',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsApprovalSteps(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count facturas con un paso de aprobación suyo',
+      one: '$count factura con un paso de aprobación suyo',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsWorkflowApprover(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count flujos de trabajo que la nombran, en sus pasos o en un experimento',
+      one:
+          '$count flujo de trabajo que la nombra, en sus pasos o en un experimento',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsPaymentRuns(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count lotes de pagos sin terminar que creó',
+      one: '$count lote de pagos sin terminar que creó',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsExpenses(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count informes de gastos suyos o con una línea que registró, pendientes de decisión',
+      one:
+          '$count informe de gastos suyo o con una línea que registró, pendiente de decisión',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsExpensePreapprovals(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count solicitudes de aprobación previa suyas pendientes de decisión',
+      one: '$count solicitud de aprobación previa suya pendiente de decisión',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsRequisitions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count solicitudes de compra aún sin aprobar que pidió o editó',
+      one: '$count solicitud de compra aún sin aprobar que pidió o editó',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsVendorChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count cambios bancarios o fiscales de proveedor que preparó, a la espera de una segunda persona',
+      one:
+          '$count cambio bancario o fiscal de proveedor que preparó, a la espera de una segunda persona',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsVendorReviews(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count revisiones de sanciones a la espera de una segunda persona',
+      one: '$count revisión de sanciones a la espera de una segunda persona',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsPortalLogins(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count accesos activos al portal de proveedores que creó',
+      one: '$count acceso activo al portal de proveedores que creó',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsRecurringTemplates(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count plantillas de facturas recurrentes sin finalizar que creó o editó',
+      one:
+          '$count plantilla de facturas recurrentes sin finalizar que creó o editó',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalOpenRecordsIntakeRequests(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count peticiones de recepción que pidió o editó y que aún pueden convertirse en solicitud de compra',
+      one:
+          '$count petición de recepción que pidió o editó y que aún puede convertirse en solicitud de compra',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String codedRefusalErasureOpenRecords(String parts) {
+    return 'Esta persona aún no se puede borrar. Hay registros abiertos que todavía la nombran: $parts. Desactívela ahora, lo que pone fin a su acceso, y bórrela cuando esos registros estén cerrados.';
+  }
+
+  @override
+  String get codedRefusalErasureOpenRecordsNoList =>
+      'Esta persona aún no se puede borrar: hay registros abiertos que todavía la nombran. Desactívela ahora, lo que pone fin a su acceso, y bórrela cuando esos registros estén cerrados.';
+
+  @override
+  String codedRefusalUserDeleteOpenRecords(String parts) {
+    return 'Esta persona aún no se puede eliminar. Hay registros abiertos que todavía la nombran: $parts. Desactívela en su lugar, lo que pone fin a su acceso y conserva su historial, y elimínela cuando esos registros estén cerrados.';
+  }
+
+  @override
+  String get codedRefusalUserDeleteOpenRecordsNoList =>
+      'Esta persona aún no se puede eliminar: hay registros abiertos que todavía la nombran. Desactívela en su lugar, lo que pone fin a su acceso y conserva su historial, y elimínela cuando esos registros estén cerrados.';
+
+  @override
+  String get codedRefusalMembershipLeaveOpenRecords =>
+      'Aún no puede abandonar este espacio de trabajo: hay registros abiertos que todavía le nombran (facturas impagadas, aprobaciones, lotes de pagos o revisiones a la espera de una segunda persona), y no puede levantar usted mismo un bloqueo sobre sus propios registros. Pida ayuda a un administrador: puede desactivarle ahora, lo que pone fin a su acceso, o quitarle del espacio con un motivo registrado. Si no, abandone el espacio cuando esos registros estén cerrados.';
+
+  @override
   String get updateAvailableTitle => 'Hay una nueva versión disponible';
 
   @override

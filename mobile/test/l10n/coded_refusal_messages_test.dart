@@ -5,6 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:feohledger_mobile/l10n/coded_refusal_messages.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations_de.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations_en.dart';
+import 'package:feohledger_mobile/l10n/gen/app_localizations_es.dart';
+import 'package:feohledger_mobile/l10n/gen/app_localizations_fr.dart';
+import 'package:feohledger_mobile/l10n/gen/app_localizations_ja.dart';
+import 'package:feohledger_mobile/l10n/gen/app_localizations_pt.dart';
 
 // The coded approval / exception-queue refusals
 // (`backend/app/api/refusals.py::coded_refusal`) are stated in the reader's
@@ -898,6 +902,173 @@ void main() {
       }
       expect(entry.value(de), isNot(entry.value(en)), reason: entry.key);
     }
+  });
+
+  group('open records still name the person (§754)', () {
+    final everyLanguage = [
+      en,
+      de,
+      AppLocalizationsEs(),
+      AppLocalizationsFr(),
+      AppLocalizationsJa(),
+      AppLocalizationsPt(),
+      AppLocalizationsPtBr(),
+    ];
+
+    test('the erase and delete refusals count each kind, in server order', () {
+      final holds = {
+        // Sent out of order: the sentence follows the server's own.
+        'open_payment_runs': 1,
+        'open_invoices': 2,
+      };
+      expect(
+        localizeCodedRefusal(
+          en,
+          refusal('erasure_open_records', {'holds': holds}),
+        ),
+        "This person can't be erased yet. Open records still name them: "
+        '2 unpaid invoices they entered, changed or approved; '
+        '1 unfinished payment run they created. Deactivate them now, which '
+        'ends their access, and erase them once those records are settled.',
+      );
+      expect(
+        localizeCodedRefusal(
+          en,
+          refusal('user_delete_open_records', {'holds': holds}),
+        ),
+        "This person can't be deleted yet. Open records still name them: "
+        '2 unpaid invoices they entered, changed or approved; '
+        '1 unfinished payment run they created. Deactivate them instead, '
+        'which ends their access and keeps their history, and delete them '
+        'once those records are settled.',
+      );
+      for (final l in everyLanguage) {
+        final parts =
+            '${l.codedRefusalOpenRecordsInvoices(2)}; '
+            '${l.codedRefusalOpenRecordsPaymentRuns(1)}';
+        expect(
+          localizeCodedRefusal(
+            l,
+            refusal('erasure_open_records', {'holds': holds}),
+          ),
+          l.codedRefusalErasureOpenRecords(parts),
+          reason: l.localeName,
+        );
+        expect(
+          localizeCodedRefusal(
+            l,
+            refusal('user_delete_open_records', {'holds': holds}),
+          ),
+          l.codedRefusalUserDeleteOpenRecords(parts),
+          reason: l.localeName,
+        );
+      }
+    });
+
+    test('every kind the backend counts is stated in every language', () {
+      // Read from the backend, so a kind added there fails here naming it.
+      final source = File(
+        '../backend/app/services/segregation_holds.py',
+      ).readAsStringSync();
+      final values = {
+        for (final m in RegExp(
+          r'^(KIND_\w+) = "(\w+)"$',
+          multiLine: true,
+        ).allMatches(source))
+          m.group(1)!: m.group(2)!,
+      };
+      final reported = RegExp(
+        r'^KINDS: tuple\[str, \.\.\.\] = \(([^)]*)\)',
+        multiLine: true,
+      ).firstMatch(source)!.group(1)!;
+      final kinds = [
+        for (final m in RegExp(r'KIND_\w+').allMatches(reported))
+          values[m.group(0)!]!,
+      ];
+      expect(kinds, contains('open_invoices'));
+      for (final kind in kinds) {
+        for (final l in everyLanguage) {
+          final reason = '$kind in ${l.localeName}';
+          for (final count in [1, 3]) {
+            final said = localizeCodedRefusal(
+              l,
+              refusal('erasure_open_records', {
+                'holds': {kind: count},
+              }),
+            );
+            expect(
+              said,
+              isNot(l.codedRefusalErasureOpenRecordsNoList),
+              reason: reason,
+            );
+            expect(said, contains('$count'), reason: reason);
+          }
+        }
+      }
+    });
+
+    test('with no kind it knows, the way out is still stated', () {
+      for (final l in everyLanguage) {
+        for (final params in <Map<String, dynamic>>[
+          {},
+          {'holds': <String, dynamic>{}},
+          {'holds': 'many'},
+          {
+            'holds': {'open_something_else': 4, 'open_invoices': 0},
+          },
+          {
+            'holds': {'open_invoices': '2'},
+          },
+        ]) {
+          expect(
+            localizeCodedRefusal(l, refusal('erasure_open_records', params)),
+            l.codedRefusalErasureOpenRecordsNoList,
+            reason: '$params',
+          );
+          expect(
+            localizeCodedRefusal(
+              l,
+              refusal('user_delete_open_records', params),
+            ),
+            l.codedRefusalUserDeleteOpenRecordsNoList,
+            reason: '$params',
+          );
+        }
+      }
+    });
+
+    test('the leave refusal sends the person to an admin', () {
+      for (final l in everyLanguage) {
+        expect(
+          localizeCodedRefusal(
+            l,
+            refusal('membership_leave_open_records', {
+              'holds': {'open_invoices': 1},
+            }),
+          ),
+          l.codedRefusalMembershipLeaveOpenRecords,
+          reason: l.localeName,
+        );
+      }
+      expect(
+        en.codedRefusalMembershipLeaveOpenRecords,
+        contains('Ask an admin'),
+      );
+    });
+
+    test('each sentence is translated', () {
+      final sentences = <String Function(dynamic)>[
+        (l) => l.codedRefusalErasureOpenRecordsNoList,
+        (l) => l.codedRefusalUserDeleteOpenRecordsNoList,
+        (l) => l.codedRefusalMembershipLeaveOpenRecords,
+      ];
+      for (final sentence in sentences) {
+        expect(
+          everyLanguage.map(sentence).toSet(),
+          hasLength(everyLanguage.length),
+        );
+      }
+    });
   });
 
   test('a payment held for compliance review is named in a refusal', () {
