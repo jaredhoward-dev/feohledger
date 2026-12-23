@@ -24,6 +24,7 @@ from app.config import settings
 from app.models.procurement import UNISSUED_PO_STATUS
 from app.services.erp_adapters.base import (
     SYNC_LISTING_MAX_ROWS,
+    SYNC_STREAM_MAX_PAGES,
     ErpInvoiceStatus,
     ErpListingIncomplete,
     InvoicePayload,
@@ -32,6 +33,7 @@ from app.services.erp_adapters.base import (
     PoSkipReason,
     SkippedPo,
     erp_failure_message,
+    read_listing_pages,
 )
 from app.services.erp_adapters.dispatcher import get_erp_adapter
 from app.services.erp_adapters.log_redaction import REDACTED, redact_url_query
@@ -122,6 +124,9 @@ class FakeSage:
         ordered by ``$orderby`` when it names ``ID``. A test's own handler that
         answers before ``handler`` runs passes its ``request``."""
         params = (request or self._request).url.params
+        after = re.search(r"\bID gt (\d+)", params.get("$filter", ""))
+        if after:
+            rows = [r for r in rows if int(r.get("ID", 0)) > int(after.group(1))]
         if params.get("$orderby", "").startswith("ID"):
             rows = sorted(rows, key=lambda r: r.get("ID", 0), reverse="desc" in params["$orderby"])
         skip = int(params.get("$skip") or 0)
@@ -183,7 +188,7 @@ class FakeSage:
             self.invoices.append(saved)
             return httpx.Response(201, content=_dumps(saved))
         if path == "Account/Get":
-            ids = {int(p.split(" eq ")[1]) for p in flt.split(" or ")} if flt else None
+            ids = {int(p.split(" eq ")[1]) for p in flt.split(" or ")} if " eq " in flt else None
             return self._paged([a for a in self.accounts if ids is None or a["ID"] in ids])
         if path.startswith("Account/Get/"):
             acct = next((a for a in self.accounts if str(a["ID"]) == path.rsplit("/", 1)[1]), None)
@@ -1388,3 +1393,256 @@ def test_the_lookup_raises_on_a_namesake_under_an_earlier_date():
     fake.invoices = [_earlier_invoice(ID=78, Reference="manual", DocumentNumber="INV-1", Total=115)]
     with pytest.raises(SageZaError):
         _lookup(fake, _payload(prior_invoice_dates=[EARLIER]))
+
+
+# -- streamed listings by ID (decisions §896) ---------------------------------
+
+
+def _walk(fake: FakeSage, collection: str, rows: list[dict], *, page_hook=None):
+    """Walk ``list_vendor_page`` / ``list_gl_account_page`` over ``rows``
+    through ``read_listing_pages``; ``page_hook(n)`` runs before page n."""
+    resource = "Supplier" if collection == "vendors" else "Account"
+    state = {"pages": 0}
+
+    def handler(request, _orig=fake.handler):
+        if request.url.path.endswith(f"/{resource}/Get"):
+            fake.requests.append(request)
+            if page_hook is not None:
+                page_hook(state["pages"], rows)
+            state["pages"] += 1
+            return fake._paged(rows, request)
+        return _orig(request)
+
+    fake.handler = handler
+    adapter = SageAccountingZaAdapter(CONFIG)
+    fetch = adapter.list_vendor_page if collection == "vendors" else adapter.list_gl_account_page
+    return _run(
+        fake,
+        lambda: read_listing_pages(fetch, provider="sage_accounting_za", collection=collection),
+    )
+
+
+@pytest.mark.parametrize("collection", ["vendors", "accounts"])
+def test_streamed_walk_reads_every_row_by_id_and_equals_the_one_shot_listing(collection):
+    rows = [{"ID": i * 3, "Name": f"R{i}", "Active": i % 7 != 0} for i in range(1, 251)]
+    walked = _walk(FakeSage(), collection, list(rows))
+    fake = FakeSage()
+    resource = "Supplier" if collection == "vendors" else "Account"
+
+    def handler(request, _orig=fake.handler):
+        if request.url.path.endswith(f"/{resource}/Get"):
+            return fake._paged(rows, request)
+        return _orig(request)
+
+    fake.handler = handler
+    adapter = SageAccountingZaAdapter(CONFIG)
+    one_shot = _run(
+        fake, adapter.list_vendors if collection == "vendors" else adapter.list_gl_accounts
+    )
+    assert walked == one_shot
+    assert len(walked) == 250
+
+
+def test_each_page_filters_past_the_last_id_read_never_skips():
+    fake = FakeSage()
+    rows = [{"ID": i, "Name": f"S{i}"} for i in range(1, 251)]
+    _walk(fake, "vendors", rows)
+    params = [dict(r.url.params) for r in fake.requests]
+    assert [p.get("$filter") for p in params] == [None, "ID gt 100", "ID gt 200"]
+    assert all(p["$orderby"] == "ID" and p["$top"] == "100" for p in params)
+    assert all("$skip" not in p for p in params)
+
+
+def test_a_row_deleted_mid_walk_does_not_hide_a_live_row():
+    """With ``$skip`` a deletion on page one slides row 101 onto page one's
+    range and it is never read; keyed by ID, every live row is read."""
+    rows = [{"ID": i, "Name": f"S{i}"} for i in range(1, 251)]
+
+    def delete_a_read_row(page, live):
+        if page == 1:
+            live[:] = [r for r in live if r["ID"] != 5]
+
+    walked = _walk(FakeSage(), "vendors", rows, page_hook=delete_a_read_row)
+    ids = [int(v.erp_vendor_id) for v in walked]
+    assert ids == list(range(1, 251))  # 5 was read before it went; 101 is not lost
+
+
+def test_a_row_created_mid_walk_is_read():
+    rows = [{"ID": i, "Name": f"S{i}"} for i in range(1, 201)]
+
+    def create(page, live):
+        if page == 1:
+            live.append({"ID": 999, "Name": "New"})
+
+    walked = _walk(FakeSage(), "accounts", rows, page_hook=create)
+    assert walked[-1].erp_account_id == "999"
+    assert len(walked) == 201
+
+
+def test_a_full_last_page_ends_on_its_count_or_on_an_empty_next_page():
+    fake = FakeSage()
+    rows = [{"ID": i, "Name": f"S{i}"} for i in range(1, 201)]
+    assert len(_walk(fake, "vendors", rows)) == 200
+    # TotalResults on the filtered page equals the page: no third request.
+    assert len(fake.requests) == 2
+
+    fake = FakeSage()
+
+    def no_count(request, _orig=fake.handler):
+        if request.url.path.endswith("/Supplier/Get"):
+            fake.requests.append(request)
+            resp = fake._paged(rows, request)
+            body = json.loads(resp.content)
+            del body["TotalResults"]
+            return httpx.Response(200, json=body)
+        return _orig(request)
+
+    fake.handler = no_count
+    adapter = SageAccountingZaAdapter(CONFIG)
+    walked = _run(
+        fake,
+        lambda: read_listing_pages(
+            adapter.list_vendor_page, provider="sage_accounting_za", collection="vendors"
+        ),
+    )
+    assert len(walked) == 200
+    assert len(fake.requests) == 3  # the third, empty, page is the end
+
+
+def test_a_walk_past_the_one_shot_bound_completes():
+    rows = [{"ID": i, "Name": f"S{i}"} for i in range(1, SYNC_LISTING_MAX_ROWS + 2)]
+    fake = FakeSage()
+
+    def handler(request, _orig=fake.handler):
+        if request.url.path.endswith("/Supplier/Get"):
+            return fake._paged(rows, request)
+        return _orig(request)
+
+    fake.handler = handler
+    adapter = SageAccountingZaAdapter(CONFIG)
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run(fake, adapter.list_vendors)
+    assert exc.value.gap is ListingGap.truncated
+    walked = _run(
+        fake,
+        lambda: read_listing_pages(
+            adapter.list_vendor_page, provider="sage_accounting_za", collection="vendors"
+        ),
+    )
+    assert len(walked) == SYNC_LISTING_MAX_ROWS + 1
+    assert SYNC_STREAM_MAX_PAGES * 100 > SYNC_LISTING_MAX_ROWS
+
+
+_FULL_PAGE = [{"ID": i, "Name": f"S{i}"} for i in range(1, 101)]
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        httpx.Response(500, json={"Message": "boom"}),
+        httpx.Response(200, content=b"not json"),
+        httpx.Response(200, json={"TotalResults": 5}),
+        httpx.Response(200, json={"TotalResults": 5, "Results": {"ID": 101}}),
+        httpx.Response(200, json={"TotalResults": 5, "Results": ["x"]}),
+        httpx.Response(200, json={"TotalResults": 5, "Results": [{"Name": "no id"}]}),
+        httpx.Response(200, json={"TotalResults": 5, "Results": [{"ID": "abc"}]}),
+        # The filter ignored: the first page again.
+        httpx.Response(200, json={"TotalResults": 200, "Results": _FULL_PAGE}),
+        # Out of order.
+        httpx.Response(200, json={"TotalResults": 2, "Results": [{"ID": 102}, {"ID": 101}]}),
+        httpx.Response(401),
+        httpx.ConnectError("down"),
+    ],
+    ids=lambda r: getattr(r, "status_code", None) or type(r).__name__,
+)
+@pytest.mark.parametrize("collection", ["vendors", "accounts"])
+def test_an_unusable_later_page_is_a_failed_read_never_an_end(collection, second):
+    fake = FakeSage()
+    resource = "Supplier" if collection == "vendors" else "Account"
+    calls = {"n": 0}
+    applied: list[int] = []
+
+    def handler(request, _orig=fake.handler):
+        if request.url.path.endswith(f"/{resource}/Get"):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return httpx.Response(200, json={"TotalResults": 200, "Results": _FULL_PAGE})
+            if isinstance(second, Exception):
+                raise second
+            return second
+        return _orig(request)
+
+    async def on_page(rows):
+        applied.append(len(rows))
+
+    fake.handler = handler
+    adapter = SageAccountingZaAdapter(CONFIG)
+    fetch = adapter.list_vendor_page if collection == "vendors" else adapter.list_gl_account_page
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run(
+            fake,
+            lambda: read_listing_pages(
+                fetch,
+                provider="sage_accounting_za",
+                collection=collection,
+                on_partial_page=on_page,
+            ),
+        )
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 1
+    assert applied == [100]
+
+
+def test_a_short_page_with_more_counted_goes_on():
+    """A key whose paging limit Sage lowered answers short pages; the count,
+    not the page length, says whether more remain."""
+    fake = FakeSage()
+    rows = [{"ID": i, "Name": f"S{i}"} for i in range(1, 121)]
+
+    def forty_a_page(request, _orig=fake.handler):
+        if request.url.path.endswith("/Supplier/Get"):
+            fake.requests.append(request)
+            body = json.loads(fake._paged(rows, request).content)
+            body["Results"] = body["Results"][:40]
+            return httpx.Response(200, json=body)
+        return _orig(request)
+
+    fake.handler = forty_a_page
+    adapter = SageAccountingZaAdapter(CONFIG)
+    walked = _run(
+        fake,
+        lambda: read_listing_pages(
+            adapter.list_vendor_page, provider="sage_accounting_za", collection="vendors"
+        ),
+    )
+    assert [int(v.erp_vendor_id) for v in walked] == list(range(1, 121))
+    assert [r.url.params.get("$filter") for r in fake.requests] == [
+        None,
+        "ID gt 40",
+        "ID gt 80",
+    ]
+
+
+def test_an_empty_page_the_count_says_is_not_empty_is_a_failed_read():
+    fake = FakeSage()
+
+    def handler(request, _orig=fake.handler):
+        if request.url.path.endswith("/Account/Get"):
+            return httpx.Response(200, json={"TotalResults": 3, "Results": []})
+        return _orig(request)
+
+    fake.handler = handler
+    adapter = SageAccountingZaAdapter(CONFIG)
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run(fake, lambda: adapter.list_gl_account_page(None))
+    assert exc.value.gap is ListingGap.fetch_failed
+
+
+@pytest.mark.parametrize("cursor", ["", "0", "-1", "01", "1.5", "ID gt 1", "abc"])
+def test_a_cursor_never_issued_sends_nothing(cursor):
+    fake = FakeSage()
+    adapter = SageAccountingZaAdapter(CONFIG)
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _run(fake, lambda: adapter.list_vendor_page(cursor))
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert fake.requests == []

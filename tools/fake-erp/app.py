@@ -3740,6 +3740,11 @@ def _sageza_page(request: Request, rows: list[dict]) -> dict:
     ids = {int(m) for m in re.findall(r"\bID eq (\d+)", flt)}
     if ids:
         rows = [r for r in rows if r.get("ID") in ids]
+    # The streamed chart and vendor syncs page by `ID gt <last ID read>`
+    # (decisions §896); `gt` on an integer is the same OData subset.
+    after = re.search(r"\bID gt (\d+)", flt)
+    if after:
+        rows = [r for r in rows if int(r.get("ID", 0)) > int(after.group(1))]
     if orderby:
         rows = sorted(rows, key=lambda r: r.get("ID", 0), reverse=orderby.endswith(" desc"))
     skip = int(params.get("$skip") or 0)
