@@ -1125,6 +1125,18 @@ const BUILDERS: Record<string, Builder> = {
 			? t('refusal.workflowApproverNotMember', { n: p.count })
 			: t('refusal.workflowExperimentApproverNotMember', { n: p.count, name });
 	},
+	// `services/workflow_builder.py::approval_refusal` — an import, a restore, or
+	// steps put in force, with a value on an approval step that no approval
+	// could be decided on (decisions §883). `params.field` is the key as the
+	// file spells it, so it is shown as is; `params.level` is null for a field
+	// of the step itself.
+	workflow_approval_invalid: (p, t) => {
+		const field = str(p, 'field');
+		if (field === null || typeof p.step !== 'number') return null;
+		return typeof p.level === 'number'
+			? t('refusal.workflowApprovalLevelInvalid', { step: p.step, level: p.level, field })
+			: t('refusal.workflowApprovalStepInvalid', { step: p.step, field });
+	},
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {
 		const status = str(p, 'status');

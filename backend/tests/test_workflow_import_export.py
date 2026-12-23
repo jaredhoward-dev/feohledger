@@ -147,8 +147,8 @@ async def test_import_rejects_malformed_condition(realdb):
 
 
 async def test_import_rejects_a_non_numeric_approval_money_threshold(realdb):
-    """Import is the ONE save path that takes `steps_config` as a free-form dict
-    — every other one types these fields `Decimal | None` through Pydantic. A
+    """Import takes `steps_config` as a free-form dict, so the approval schema is
+    asked about it rather than typing the request (decisions §883). A
     non-numeric `max_invoice_amount` persisted here used to raise
     `InvalidOperation` out of `review._enforce_approval_thresholds`: a 500 on
     every approval under that workflow, with no path forward. The gates now fail
