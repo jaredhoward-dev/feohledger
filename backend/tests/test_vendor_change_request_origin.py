@@ -8,11 +8,12 @@ rows of the merge and of the decision. Real Postgres throughout.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from app.models.vendor import Vendor
 from app.models.vendor_change_request import VendorChangeRequest
@@ -294,3 +295,40 @@ async def test_an_approval_from_a_page_older_than_the_merge_is_refused(realdb, m
         assert (await _request(mk, req_id)).status == "pending"
         looked_again = await client.post(url, json={"vendor_id": str(c)})
     assert looked_again.status_code == 200, looked_again.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+async def test_a_decision_that_waits_for_a_merge_finds_the_request_it_moved(realdb, mk, decision):
+    """The merge has moved the request and not committed when the reviewer
+    decides: the answer is about the moved request, never "not found"."""
+    a = await _vendor(realdb, mk, "Racing Corp")
+    c = await _vendor(realdb, mk, "Racing Ltd")
+    req_id = await _stage(realdb, mk, a)
+    async with mk() as merging, realdb.client(key=TENANT, role="admin") as client:
+        pid = (await merging.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+        await merging.execute(
+            update(VendorChangeRequest).where(VendorChangeRequest.id == req_id).values(vendor_id=c)
+        )
+        deciding = asyncio.create_task(
+            client.post(
+                f"/api/vendors/change-requests/{req_id}/{decision}", json={"vendor_id": str(a)}
+            )
+        )
+        waiting = text(
+            "SELECT count(*) FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid))"
+        )
+        async with asyncio.timeout(20), mk() as watcher:
+            while not (await watcher.execute(waiting, {"pid": pid})).scalar_one():
+                assert not deciding.done(), (await deciding).text
+                await watcher.rollback()  # the view is read once per transaction
+                await asyncio.sleep(0.02)
+        await merging.commit()
+        r = await deciding
+    if decision == "approve":
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "vendor_change_vendor_merged"
+        assert (await _request(mk, req_id)).status == "pending"
+    else:
+        assert r.status_code == 200, r.text
+        assert r.json()["vendor_id"] == str(c)

@@ -3387,19 +3387,25 @@ async def _get_scoped_change_request_for_update(
     scoped to subsidiary B can neither approve nor reject a bank-detail change
     staged against A's supplier.
     """
+    # By id alone, then the scope: a merge can be moving the request at this
+    # moment. Joined, the wait would end on a row that no longer matches the
+    # vendor it was joined to, and a moved request would read as missing.
     req = (
         await db.execute(
-            apply_entity_scope(
-                select(VendorChangeRequest)
-                .join(Vendor, Vendor.id == VendorChangeRequest.vendor_id)
-                .where(VendorChangeRequest.id == request_id)
-                .with_for_update(of=VendorChangeRequest),
-                Vendor,
-                entity_id,
-                include_shared=True,
-            )
+            select(VendorChangeRequest)
+            .where(VendorChangeRequest.id == request_id)
+            .with_for_update()
         )
     ).scalar_one_or_none()
+    if req is not None:
+        await ensure_in_entity_scope(
+            db,
+            Vendor,
+            req.vendor_id,
+            entity_id,
+            detail="Change request not found",
+            include_shared=True,
+        )
     if not req:
         raise HTTPException(status_code=404, detail="Change request not found")
     return req
