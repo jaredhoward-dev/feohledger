@@ -34,12 +34,12 @@ audit (booleans only, never raw values). Admin-only on every mutation.
 import logging
 import secrets
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import AliasChoices, BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -872,6 +872,22 @@ async def provision_child(
             child, user_id=result.user_id, admin_name=admin_name, admin_email=owner_email
         )
         link_expiry = link_expires_at() if email_sent else None
+        if not email_sent and child.owner_membership_id is not None:
+            # No link reached the owner, so the membership records none: its
+            # date is what a re-send reads to tell whether a link is still
+            # fresh (decisions §897), and a link that never went must not
+            # hold the partner's first re-send back.
+            from app.models.membership import Membership
+
+            await db.execute(
+                update(Membership)
+                .where(
+                    Membership.id == child.owner_membership_id,
+                    Membership.accepted_at.is_(None),
+                )
+                .values(invite_expires_at=None)
+            )
+            await db.commit()
 
     # Audit BOTH org trails. Each names the owner address the partner chose
     # (decisions §703): whoever is named owner controls the workspace, so the
@@ -1048,10 +1064,34 @@ PARTNER_OWNER_ALREADY_JOINED = "partner_owner_already_joined"
 PARTNER_OWNER_ALREADY_JOINED_MSG = "This workspace's owner has already joined."
 
 
+#: How long a new owner's set-password link is left alone after it is sent: a
+#: re-send inside this window mails nothing and ends nothing, so the newest
+#: link always has this long to be used (decisions §897).
+OWNER_LINK_FRESH_WINDOW = timedelta(hours=1)
+
+
+def _owner_link_still_fresh(invite_expires_at: datetime | None) -> bool:
+    """Whether the owner's last link went inside the fresh window. The
+    membership's ``invite_expires_at`` is written by every send (and cleared
+    when the first mail fails), so the send time is that date less the link
+    lifetime. A date that puts the send in the future (the lifetime was
+    shortened since) proves nothing and holds nothing back."""
+    if invite_expires_at is None:
+        return False
+    from app.services import password_reset
+
+    sent_at = invite_expires_at - timedelta(seconds=password_reset.set_password_link_ttl_seconds())
+    now = datetime.now(UTC)
+    return now - OWNER_LINK_FRESH_WINDOW < sent_at <= now
+
+
 class OwnerInvitationResent(BaseModel):
     child_id: uuid.UUID
-    #: When the new link stops working.
+    #: When the owner's newest link stops working.
     expires_at: datetime
+    #: Whether this request mailed anything. ``False``: a link went to the
+    #: owner within the last hour and is left to be used (decisions §897).
+    sent: bool = True
 
 
 @router.post("/children/{child_id}/owner-invitation/resend", response_model=OwnerInvitationResent)
@@ -1076,6 +1116,13 @@ async def resend_child_owner_invitation(
       uses too, and has still not signed in here: a mail saying where to sign
       in. No link is minted and none is voided, and the answer is the same.
 
+    For the last two, a re-send within an hour of the last mail
+    (``OWNER_LINK_FRESH_WINDOW``, read from the membership's
+    ``invite_expires_at``) sends nothing and ends nothing: it answers
+    ``sent: false`` with the expiry of the link already out, so repeated
+    re-sends cannot keep ending a link before its owner uses it. Both trails
+    still name who asked (``*.invitation_resend_held``, decisions §897).
+
     Partner admins only, for the partner's own children; budgeted per child
     (5 an hour). ``409 partner_owner_already_joined`` when there is nothing to
     re-send."""
@@ -1093,6 +1140,7 @@ async def resend_child_owner_invitation(
     require_link_base(child.slug, child.settings)
     partner_id, partner_name = org.id, org.name
 
+    held = False
     if child.owner_handover_email:
         email = child.owner_handover_email
         account = await membership_invitations.account_for_email(db, email)
@@ -1174,6 +1222,9 @@ async def resend_child_owner_invitation(
             )
         membership, account = owner
         email = account.email
+        # Decided before the account's state is read, so the answer is the
+        # same for both mails below (decisions §897).
+        held = _owner_link_still_fresh(membership.invite_expires_at)
         # A set-password link, and the end of every earlier one, is only for
         # the account this was made for: one that has never had a password
         # and that this workspace alone uses. A membership stays "not joined"
@@ -1183,10 +1234,13 @@ async def resend_child_owner_invitation(
         # (another workspace's sign-in page may have issued one) and nobody
         # needs a new password: they are told where to sign in.
         fresh_account = (
-            account.hashed_password is None
+            not held
+            and account.hashed_password is None
             and await membership_count_any_state(db, account.id) <= 1
         )
-        if fresh_account:
+        if held:
+            message = None
+        elif fresh_account:
             # Earlier links die first: only the newest one works.
             await password_reset.revoke_outstanding(account.id)
             link = await mint_employee_link(
@@ -1205,29 +1259,36 @@ async def resend_child_owner_invitation(
             )
         else:
             message = _owner_sign_in_reminder(child, account)
-        await send_set_password_email(message, log_ref=f"child_org={child.id}")
-        # The same answer and roster date either way: which mail went says
-        # whether the person already uses the account, which is theirs to say.
-        expires_at = link_expires_at()
-        membership.invite_expires_at = expires_at
+        if message is None:
+            # The link already out keeps working, and its date stands.
+            expires_at = membership.invite_expires_at
+        else:
+            await send_set_password_email(message, log_ref=f"child_org={child.id}")
+            # The same answer and roster date either way: which mail went says
+            # whether the person already uses the account, which is theirs to
+            # say.
+            expires_at = link_expires_at()
+            membership.invite_expires_at = expires_at
         entity_id = account.id
         # The owner's state (a pending account, not a handover), whichever of
         # the two mails went: the partner reads this row, and a kind per mail
         # would tell it what the answer does not.
         kind = "set_password_link"
     await db.commit()
+    # A re-send that mailed nothing is recorded under its own action, with
+    # its actor, in both trails: the owner's side can see a pattern of them.
     for audit_org, action, details in (
         (
             partner_id,
-            "partner.owner_invitation_resent",
+            "partner.owner_invitation_resend_held" if held else "partner.owner_invitation_resent",
             {"child_org_id": str(child.id), "kind": kind},
         ),
         (
             child.id,
-            "user.invitation_resent",
+            "user.invitation_resend_held" if held else "user.invitation_resent",
             {
                 "email": email,
-                "delivery": "email_link",
+                "delivery": "none" if held else "email_link",
                 "partner_org_id": str(partner_id),
                 "partner_name": partner_name,
                 "owner": True,
@@ -1241,7 +1302,7 @@ async def resend_child_owner_invitation(
             entity_id=entity_id,
             details=details,
         )
-    return OwnerInvitationResent(child_id=child.id, expires_at=expires_at)
+    return OwnerInvitationResent(child_id=child.id, expires_at=expires_at, sent=not held)
 
 
 def _owner_sign_in_reminder(child: Organization, account: User) -> EmailMessage:

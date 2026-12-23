@@ -149,11 +149,13 @@ export function resendPartnerInvitation(id: string): Promise<PartnerInvitation> 
 }
 
 /** A new link for a child's named owner who has not joined yet, whatever
- *  state the first one is in (re-sent, or issued afresh). */
+ *  state the first one is in (re-sent, or issued afresh). `sent: false`: a
+ *  link went within the last hour and is left to be used; nothing was mailed
+ *  and `expires_at` is that link's (decisions §897). */
 export function resendChildOwnerInvitation(
 	childId: string
-): Promise<{ child_id: string; expires_at: string }> {
-	return api.post<{ child_id: string; expires_at: string }>(
+): Promise<{ child_id: string; expires_at: string; sent: boolean }> {
+	return api.post<{ child_id: string; expires_at: string; sent: boolean }>(
 		`/api/partner/children/${childId}/owner-invitation/resend`,
 		{}
 	);

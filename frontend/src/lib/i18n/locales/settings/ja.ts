@@ -1840,6 +1840,7 @@ export const messages = {
 	'admin.partner.ownerPending': "オーナー招待済み・未参加",
 	'admin.partner.row.resendOwner': "オーナーに新しいリンクを送信",
 	'admin.partner.resendOwner.sent': "{name} のオーナーに新しいリンクを送信しました。{date} まで有効です。以前のリンクは使えなくなりました。",
+	'admin.partner.resendOwner.held': "{name} のオーナーには 1 時間以内にリンクを送信済みです。{date} まで有効です。新しいリンクは送信していません。",
 	'admin.partner.resendOwner.failed': "リンクを送信できませんでした。",
 	'admin.partner.ownerMissing': "オーナーなし",
 	'admin.partner.row.nameOwner': "クライアントのオーナーを指定",

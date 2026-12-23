@@ -1850,6 +1850,7 @@ export const messages = {
 	'admin.partner.ownerPending': "Inhaber eingeladen, noch nicht beigetreten",
 	'admin.partner.row.resendOwner': "Inhaber neuen Link senden",
 	'admin.partner.resendOwner.sent': "Ein neuer Link wurde an den Inhaber von {name} gesendet. Er gilt bis {date}; frühere Links funktionieren nicht mehr.",
+	'admin.partner.resendOwner.held': "Der Inhaber von {name} hat in der letzten Stunde einen Link erhalten. Er gilt bis {date}; es wurde nichts Neues gesendet.",
 	'admin.partner.resendOwner.failed': "Der Link konnte nicht gesendet werden.",
 	'admin.partner.ownerMissing': "Kein Inhaber",
 	'admin.partner.row.nameOwner': "Inhaber beim Kunden benennen",

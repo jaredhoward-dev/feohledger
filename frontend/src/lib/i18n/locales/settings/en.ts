@@ -1867,6 +1867,7 @@ export const enSettings = {
 	'admin.partner.ownerPending': "Owner invited, not yet joined",
 	'admin.partner.row.resendOwner': "Send owner a new link",
 	'admin.partner.resendOwner.sent': "A new link went to {name}'s owner. It works until {date}; earlier links no longer work.",
+	'admin.partner.resendOwner.held': "{name}'s owner was sent a link in the last hour. It works until {date}; nothing new was sent.",
 	'admin.partner.resendOwner.failed': "The link could not be sent.",
 	'admin.partner.ownerMissing': "No owner",
 	'admin.partner.row.nameOwner': "Name the client's owner",
