@@ -139,6 +139,8 @@ export const messages = {
 	'refusal.discountOfferDeclineWindowClosed': "この提示の有効期間は終了しました。期限切れのため辞退できません。",
 	'refusal.workflowApproverNotMember': "{n, plural, other {これらのステップには、このワークスペースの有効なメンバーではない承認者が # 人指定されています。}}有効なメンバーを選んでください。",
 	'refusal.workflowExperimentApproverNotMember': "このワークフローで実行中の実験「{name}」には、このワークスペースの有効なメンバーではない承認者が{n, plural, other {# 人}}指定されています。先に実験を停止または終了してください。",
+	'refusal.workflowApprovalLevelInvalid': "ステップ {step}、承認レベル {level}: 「{field}」の値が正しくありません。",
+	'refusal.workflowApprovalStepInvalid': "ステップ {step}: 「{field}」の値が正しくありません。",
 	'refusal.experimentNotStartable': "開始できるのは下書きの実験だけです(この実験は {status} です)。",
 	'refusal.workflowSuggestionNotDismissable': "ステータスが {status} の提案は却下できません。",
 	'refusal.organizationHomeCurrencyInvalid': "基準通貨は USD や EUR のような3文字の通貨コードで指定してください。",

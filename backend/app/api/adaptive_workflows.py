@@ -1447,6 +1447,7 @@ async def apply_threshold_recommendation(
     admin can never apply a number the deterministic stats no longer support; the
     optional `expected_recommended_threshold` adds an optimistic-concurrency
     guard (409 on a mismatch)."""
+    from app.services.workflow_builder import refuse_stored_approval_problems
     from app.services.workflow_versions import snapshot_version
 
     defn = await _active_workflow_definition(
@@ -1495,6 +1496,10 @@ async def apply_threshold_recommendation(
             rationale=rec.rationale,
             version_number=None,
         )
+
+    # The steps go back whole, so what is wrong with them is refused here as at
+    # every other door that stores them (decisions §883).
+    refuse_stored_approval_problems(defn.steps_config)
 
     # Snapshot the PRIOR steps_config into history BEFORE mutating — exactly the
     # manual PATCH path's behaviour (audit + version, then overwrite).

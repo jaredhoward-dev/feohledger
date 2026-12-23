@@ -1,10 +1,19 @@
 """Pydantic schemas for workflow action endpoints."""
 
+import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StrictBool,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from app.api.pagination import PageMeta
 from app.schemas.audit import tenant_visible_details
@@ -36,16 +45,43 @@ class RoutingRule(BaseModel):
     value: str | list[str]
 
 
+def _account_id(value: str) -> str:
+    """An account id exactly as the approve gate compares it: as text, against
+    ``str(user.id)``. ``uuid.UUID`` also reads capitals, braces and a missing
+    hyphen, none of which would ever match a signer."""
+    try:
+        canonical = str(uuid.UUID(value))
+    except ValueError:
+        canonical = None
+    if value != canonical:
+        raise ValueError("must be an account id, in lower case with hyphens")
+    return value
+
+
+ApproverId = Annotated[str, AfterValidator(_account_id)]
+
+# Strict: an import stores what the file holds, not what pydantic would have
+# read it as, so a value is accepted only in the type the runtime compares.
+# Lax mode takes `true` and `"2"` for a count; stored, one is not a count and
+# the other fails every approval (decisions §883).
+_StrictPositiveInt = Annotated[int, Field(strict=True, ge=1)]
+
+
 class ApprovalLevelConfig(BaseModel):
-    """One level in a multi-level approval chain."""
+    """One level in a multi-level approval chain.
+
+    With :class:`ApprovalStepConfig`, the one rule for what an approval step may
+    hold: the request models of create and edit use them directly, and
+    ``services/workflow_builder.approval_problems`` asks them about steps that
+    arrive as free-form JSON or from storage (decisions §883)."""
 
     # Money is exact — never float (project invariant). The routing engine reads
     # these off the JSONB snapshot via `_to_decimal`, which already coerces
     # str/number/Decimal; typing them Decimal keeps the API boundary exact too.
     min_amount: Decimal | None = None
     max_amount: Decimal | None = None
-    approver_ids: list[str] = []
-    required_approvals: int = Field(default=1, ge=1)
+    approver_ids: list[ApproverId] = []
+    required_approvals: _StrictPositiveInt = 1
     name: str = ""
     # Optional dept/GL/vendor filter — level only applies when every rule
     # evaluates True against the invoice. Empty list = no filter.
@@ -57,22 +93,37 @@ class ApprovalLevelConfig(BaseModel):
     # Escalation knobs. After this many hours sitting at the current level,
     # the sweeper appends `escalation_to_user_ids` to `approver_ids` so
     # those users become eligible to approve. None disables escalation.
-    escalation_hours: int | None = Field(default=None, ge=1)
-    escalation_to_user_ids: list[str] = []
+    escalation_hours: _StrictPositiveInt | None = None
+    escalation_to_user_ids: list[ApproverId] = []
 
 
 class ApprovalStepConfig(BaseModel):
-    required: bool = True
+    required: StrictBool = True
+    approver_ids: list[ApproverId] = []
+    # A closed list: the runtime reads any other word as "manual", which leaves
+    # the step's named approvers or its chain unenforced.
+    approver_strategy: Literal["manual", "specific", "auto", "chain"] = "manual"
     approver_id: str | None = None  # deprecated, use approver_ids
-    approver_ids: list[str] = []
-    approver_strategy: str = "manual"  # "manual", "specific", "auto", "chain"
     # Money is exact — never float (project invariant). Consumed off the JSONB
     # snapshot by `decide_auto_approve` / `_to_decimal`, which coerce safely.
     auto_approve_below: Decimal | None = None  # auto-approve invoices below this amount
     require_cfo_above: Decimal | None = None  # require CFO approval above this amount
     max_invoice_amount: Decimal | None = None  # reject invoices above this amount
     approval_chain: list[ApprovalLevelConfig] = []  # used when strategy="chain"
-    require_segregation: bool = True  # approver ≠ uploader (classic AP invariant; SOC 2 baseline)
+    require_segregation: StrictBool = (
+        True  # approver ≠ uploader (classic AP invariant; SOC 2 baseline)
+    )
+
+    @field_validator("approver_id")
+    @classmethod
+    def _approver_id_names_an_account(cls, value: str | None, info: ValidationInfo) -> str | None:
+        """Asked only where it is read: "specific" with no `approver_ids`. The
+        first editor took it as typed text, so an old export can carry anything
+        here under a strategy that never looks at it."""
+        data = info.data
+        if value and data.get("approver_strategy") == "specific" and data.get("approver_ids") == []:
+            _account_id(value)
+        return value
 
 
 class ErpExportStepConfig(BaseModel):

@@ -698,6 +698,25 @@ describe('codedRefusalText', () => {
 		}
 	});
 
+	it('names the step, level and field of an approval value that is not valid (decisions §883)', () => {
+		const code = 'workflow_approval_invalid';
+		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+			const t = translator(catalogue as typeof en, loc);
+			const inLevel = codedRefusalText(
+				code,
+				{ step: 7, level: 3, field: 'required_approvals' },
+				t
+			);
+			for (const part of ['7', '3', 'required_approvals']) {
+				expect(inLevel, loc).toContain(part);
+			}
+			const inStep = codedRefusalText(code, { step: 7, level: null, field: 'approver_ids' }, t);
+			for (const part of ['7', 'approver_ids']) expect(inStep, loc).toContain(part);
+		}
+		expect(codedRefusalText(code, { level: 1, field: 'approver_ids' }, enT)).toBeNull();
+		expect(codedRefusalText(code, { step: 1, level: 1 }, enT)).toBeNull();
+	});
+
 	it("names an expense report's status by its label, and refuses without one", () => {
 		expect(codedRefusalText('expense_report_not_draft', { status: 'submitted' }, enT)).toContain(
 			EN_ALL['expenses.reports.status.submitted']

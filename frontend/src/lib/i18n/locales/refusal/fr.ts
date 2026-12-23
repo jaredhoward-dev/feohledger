@@ -139,6 +139,8 @@ export const messages = {
 	'refusal.discountOfferDeclineWindowClosed': "La période de validité de cette offre est close : elle a expiré et ne peut plus être refusée.",
 	'refusal.workflowApproverNotMember': "{n, plural, one {Ces étapes nomment # approbateur qui n’est pas membre actif} other {Ces étapes nomment # approbateurs qui ne sont pas membres actifs}} de cet espace de travail. Choisissez des membres actifs.",
 	'refusal.workflowExperimentApproverNotMember': "L’expérience « {name} » en cours sur ce flux de travail nomme {n, plural, one {# approbateur qui n’est pas membre actif} other {# approbateurs qui ne sont pas membres actifs}} de cet espace de travail. Arrêtez ou concluez d’abord l’expérience.",
+	'refusal.workflowApprovalLevelInvalid': "Étape {step}, niveau d’approbation {level} : la valeur de « {field} » n’est pas valide.",
+	'refusal.workflowApprovalStepInvalid': "Étape {step} : la valeur de « {field} » n’est pas valide.",
 	'refusal.experimentNotStartable': "Seule une expérience en brouillon peut être démarrée (celle-ci est au statut {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Une suggestion au statut {status} ne peut pas être écartée.",
 	'refusal.organizationHomeCurrencyInvalid': "La devise de référence doit être un code de devise à trois lettres, comme USD ou EUR.",

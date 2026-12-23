@@ -261,18 +261,40 @@ rather than formatting a value that would raise); an unusable
 send the invoice to a human. `NaN`/`Infinity` count as unusable everywhere, for
 the reasons in `finite_money_threshold`'s docstring.
 
-**These values are also refused at the save boundary.** `steps_config` is JSONB
-and `POST /api/workflows/import` accepts it as a free-form dict — the one save
-path no Pydantic `Decimal | None` field constrains (create/update go through
-`WorkflowStepConfig`). `workflow_builder.validate_builder_steps` therefore now
-checks the canonical `approval` step's three money thresholds and each chain
-level's `min_amount` / `max_amount`, plus the `extraction` step's
-`auto_approve_threshold`, and returns a per-field 422. The runtime fail-closed
-behaviour above stays the backstop for definitions that predate this check or
-were edited directly in the database. Chain bounds matter here even though
-`resolve_applicable_levels` never raises on them: it reads an unparseable bound
-as *no bound*, silently widening the level to every amount and routing money
-past the tier that should have seen it.
+**An approval step is held to one schema at every door that stores it**
+(decisions §883). `schemas/workflow.ApprovalStepConfig`, with
+`ApprovalLevelConfig` for each chain level, is the rule: create and edit take it
+as their request model, and `workflow_builder.approval_problems` asks the same
+model about steps that arrive as free-form JSON (`POST /api/workflows/import`,
+an experiment's arms) or from storage. It is strict where the runtime is: a
+count or an escalation time is a whole number of at least 1, never `true` or
+`"2"`; an approver is an account id in lower case with hyphens, because the
+approve gate compares text; the strategy is one of the four; a switch is `true`
+or `false`; a list is a list. The deprecated single `approver_id` is checked
+only when `"specific"` would read it.
+
+| Door | Answer |
+|---|---|
+| Create, edit | 422, FastAPI's list of fields |
+| Import | 422 `workflow_approval_invalid`; `params` are `step`, `level` (from 1, null for the step itself) and `field`, for the first problem, and `errors` lists every one. The refused value is never repeated |
+| An experiment's arms, saved | 422, FastAPI's list |
+| Restore a version, switch a workflow on, start an experiment, apply the adaptive threshold | 409 `workflow_approval_invalid`, when the stored steps hold such a value |
+
+An import is stored exactly as it came once it passes: nothing is converted, and
+a key this version does not know is kept. Files this app exported still import,
+the older ones with fields missing included. The `extraction` step's
+`auto_approve_threshold` has its own check (`_validate_extraction`).
+
+Nothing already stored is rewritten, neither a definition nor an invoice's
+frozen snapshot: it keeps failing closed at runtime (above, and §878). To find
+what is wrong with one, export it and import the file: the refusal names the
+step, level and field. Correct the file, import it again, switch the new
+workflow on. An invoice already on the old steps keeps its frozen copy and has
+to be entered again.
+
+Chain bounds matter here even though `resolve_applicable_levels` never raises on
+them: it reads an unparseable bound as *no bound*, silently widening the level
+to every amount and routing money past the tier that should have seen it.
 
 **Structuring guard**: both gates above compare against `invoice.amount` **plus** the same vendor's other invoice amounts over a trailing window (`services/structuring.py`, called from `review._enforce_approval_thresholds` on the human path and from `extraction.resolve_gate_aggregate` on the unattended one) — closing the "split one large payable into several under-threshold invoices with distinct invoice numbers" bypass (the exact-match duplicate check in `invoice_warnings.py` never fires on distinct numbers, and per-invoice thresholds never aggregated). Config lives alongside the other fraud-rule knobs on `Organization.settings.fraud_rules`: `structuring_enabled` (default `true`) and `structuring_window_days` (default `7`). Rejected/failed invoices don't count toward the aggregate; everything else does, including still-pending ones. The rejection/CFO-required message names the aggregate and the vendor's other recent spend when the single invoice alone would have passed.
 
@@ -356,8 +378,8 @@ Each `ApprovalLevelConfig`:
 |---|---|
 | `min_amount` | Lower bound for this level to apply (reporting currency — see *Approval Thresholds*) |
 | `max_amount` | Upper bound, nullable for open-ended (reporting currency) |
-| `approver_ids` | List of eligible approver UUIDs |
-| `required_approvals` | Number of approvals needed at this level |
+| `approver_ids` | List of eligible approver UUIDs, lower case with hyphens |
+| `required_approvals` | Number of approvals needed at this level, a whole number from 1 |
 | `name` | Display name (e.g. "Manager", "CFO") |
 
 Chain state is tracked in `WorkflowInstance.state_data["approval_levels"]`. Levels are sequential: all approvals at level N must complete before level N+1 becomes active. The invoice stays in `ready_for_review` until all applicable levels are satisfied.
@@ -881,7 +903,7 @@ scope**, never org-wide:
   (`params.count`) when the steps it puts in force name anyone who is not an
   active member of the workspace, however long they have (decisions §873):
   nothing holds or hands over a switched-off workflow when someone leaves, and
-  an import is not checked when it is stored. The arms of an experiment running
+  who an import names is not checked when it is stored. The arms of an experiment running
   on the workflow count too, and `params.experiment` then names it. Checked
   only when the row goes from off to on: renaming, editing or switching off a
   workflow that names someone gone still works. No door makes a stored

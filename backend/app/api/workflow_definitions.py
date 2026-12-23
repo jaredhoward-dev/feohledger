@@ -38,6 +38,7 @@ from app.schemas.workflow import (
 from app.services.audit_dispatch import dispatch_audit
 from app.services.segregation_holds import KIND_WORKFLOW_APPROVER
 from app.services.workflow_approvers import naming_approvers
+from app.services.workflow_builder import refuse_stored_approval_problems
 from app.services.workflow_engine import DEFAULT_STEPS_CONFIG
 from app.services.workflow_versions import snapshot_version
 from app.tenant import (
@@ -434,12 +435,15 @@ async def import_workflow(
 ):
     """Create an inactive workflow from an exported definition.
 
-    Validates the builder step config (Worker A's validator) before persisting
-    so a malformed import is rejected with a clear 422. Who it names is asked
-    when it is switched on (decisions §873), not here: an import often comes
-    from another workspace, for its approvers to be chosen in this one.
+    Validates the step config before persisting, so a malformed import is
+    rejected with a clear 422: an approval step by the schema create and edit
+    use (`workflow_approval_invalid`, naming the step, level and field;
+    decisions §883). What passes is stored as it came, unknown keys included.
+    Who it names is asked when it is switched on (decisions §873), not here: an
+    import often comes from another workspace, for its approvers to be chosen
+    in this one.
     """
-    from app.services.workflow_builder import validate_builder_steps
+    from app.services.workflow_builder import approval_refusal, validate_builder_steps
 
     export = body.definition
     steps = (export.steps_config or {}).get("steps")
@@ -448,9 +452,8 @@ async def import_workflow(
 
     errors = validate_builder_steps(steps)
     if errors:
-        raise HTTPException(
-            status_code=422, detail={"message": "Invalid workflow", "errors": errors}
-        )
+        refusal = approval_refusal(steps) or {"message": "Invalid workflow"}
+        raise HTTPException(status_code=422, detail={**refusal, "errors": errors})
 
     defn = WorkflowDefinition(
         name=body.name or export.name,
@@ -541,6 +544,7 @@ async def update_workflow(
     async with naming_approvers(org_id, new_steps_config, *stored) as approvers:
         defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
         if body.is_active and not defn.is_active:
+            refuse_stored_approval_problems(new_steps_config or defn.steps_config)
             approvers.refuse_in_force(new_steps_config or defn.steps_config)
             for name, *arms in await _running_arms(db, workflow_id):
                 approvers.refuse_in_force(arms, experiment=name)
@@ -754,7 +758,9 @@ async def restore_version(
     The current state is first snapshotted as a new version (so a restore is
     itself undoable), then the chosen version's steps are applied. A version
     naming someone the current steps do not, who is no longer an active
-    member, is refused (`workflow_approver_not_member`, decisions §868).
+    member, is refused (`workflow_approver_not_member`, decisions §868), and so
+    is one whose approval step holds a value the schema refuses
+    (`workflow_approval_invalid`, §883).
     """
     await ensure_in_entity_scope(
         db,
@@ -776,6 +782,7 @@ async def restore_version(
     if not version:
         raise HTTPException(status_code=404, detail="Version not found")
 
+    refuse_stored_approval_problems(version.steps_config)
     async with naming_approvers(org_id, version.steps_config) as approvers:
         defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
         approvers.refuse_added(version.steps_config, before=defn.steps_config)

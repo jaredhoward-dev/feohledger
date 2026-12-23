@@ -317,28 +317,33 @@ async def test_patch_steps_replaces_snapshotless_config(realdb):
 # those fields as Decimal objects, and the JSONB column's json.dumps has no
 # encoder for Decimal — a 500 on every create/patch carrying an approval
 # chain with money thresholds. json mode serializes them as exact strings.
-_STEPS_WITH_APPROVAL_CHAIN = [
-    {
-        "number": 1,
-        "type": "approval",
-        "name": "Chain Approval",
-        "enabled": True,
-        "config": {
-            "approver_strategy": "chain",
-            "auto_approve_below": "500.00",
-            "require_cfo_above": "50000.00",
-            "approval_chain": [
-                {"min_amount": "0", "max_amount": "5000.00", "approver_ids": ["u1"]},
-                {"min_amount": "5000.00", "max_amount": None, "approver_ids": ["u2"]},
-            ],
+
+
+def _steps_with_approval_chain(realdb) -> list[dict]:
+    users = realdb.info("a").users
+    first, second = users["ap_manager"], users["cfo"]
+    return [
+        {
+            "number": 1,
+            "type": "approval",
+            "name": "Chain Approval",
+            "enabled": True,
+            "config": {
+                "approver_strategy": "chain",
+                "auto_approve_below": "500.00",
+                "require_cfo_above": "50000.00",
+                "approval_chain": [
+                    {"min_amount": "0", "max_amount": "5000.00", "approver_ids": [str(first)]},
+                    {"min_amount": "5000.00", "max_amount": None, "approver_ids": [str(second)]},
+                ],
+            },
         },
-    },
-]
+    ]
 
 
 async def test_create_workflow_with_approval_chain_money_fields(realdb):
     async with realdb.client(key="a", role="admin") as c:
-        resp = await _create_workflow(c, name="Chain WF", steps=_STEPS_WITH_APPROVAL_CHAIN)
+        resp = await _create_workflow(c, name="Chain WF", steps=_steps_with_approval_chain(realdb))
     assert resp.status_code == 201, resp.text
     config = resp.json()["steps_config"]["steps"][0]["config"]
     assert config["auto_approve_below"] == "500.00"
@@ -349,7 +354,9 @@ async def test_create_workflow_with_approval_chain_money_fields(realdb):
 async def test_patch_workflow_with_approval_chain_money_fields(realdb):
     async with realdb.client(key="a", role="admin") as c:
         wf_id = (await _create_workflow(c)).json()["id"]
-        resp = await c.patch(f"/api/workflows/{wf_id}", json={"steps": _STEPS_WITH_APPROVAL_CHAIN})
+        resp = await c.patch(
+            f"/api/workflows/{wf_id}", json={"steps": _steps_with_approval_chain(realdb)}
+        )
     assert resp.status_code == 200, resp.text
     config = resp.json()["steps_config"]["steps"][0]["config"]
     assert config["approval_chain"][0]["max_amount"] == "5000.00"
