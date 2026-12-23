@@ -123,6 +123,8 @@ export const enSettings = {
 	'org.noAdmin.noOwner': "Its owner has not joined yet. {partner}, who manages it with you, can send them a new invitation from Partner Admin. FeohLedger support: {supportEmail}.",
 	'org.noAdmin.nameOwner': "It has no owner yet. {partner}, who manages it with you, can name its owner from Partner Admin. FeohLedger support: {supportEmail}.",
 	'org.noAdmin.noOwnerNoPartner': "It has no owner who can restore admin access. One of its members can be made admin by anyone who manages users here; otherwise contact FeohLedger support at {supportEmail}.",
+	'org.noOwner.claim': "This workspace has no owner of its own. You can claim ownership: its admins and any interim owner are emailed, and it moves to you after a waiting period.",
+	'org.noOwner.claimed': "Ownership claimed.",
 	'org.branding.tenantUrlUnconfirmed': "Saved, not used yet: emails link to {url} until FeohLedger support ({supportEmail}) confirms this address.",
 	'org.branding.tenantUrlPlatformAddress': "the platform address",
 	'org.branding.tenantUrlClearTitle': "Use the platform address?",

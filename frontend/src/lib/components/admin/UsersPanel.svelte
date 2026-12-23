@@ -277,18 +277,16 @@
 	}
 	let transferTarget = $state<AdminUser | null>(null);
 
-	// Ownership claim (decisions §703, §709): an independent admin who is not
-	// the owner claims ownership of a workspace whose owner has left; the
-	// owner is emailed and can cancel until the claim is backed. Offered in
-	// the owner's edit dialog; an open claim shows above the table to admins
+	// Ownership claim (decisions §703, §709): an admin who is not the owner
+	// claims ownership of a workspace whose owner has left; the owner is
+	// emailed and can cancel until the claim is backed. Who may is the
+	// server's verdict (`/api/auth/me` `can_claim_owner`, decisions §898).
+	// Offered in the owner's edit dialog (with no owner, by
+	// `layout/NoAdminNotice`); an open claim shows above the table to admins
 	// and the owner (`OwnerClaimPanel`, with its backing and the dispute
 	// fallback, `OwnershipDisputePanel`).
 	let ownerClaim = $state<OwnerClaim | null>(null);
 	let claimDialogOpen = $state(false);
-	const callerIndependent = $derived(
-		adminStore.users.some((u) => u.id === auth.user?.id && u.independent === true)
-	);
-
 	async function loadClaim() {
 		try {
 			ownerClaim = (await getOwnerClaim()).claim;
@@ -305,7 +303,7 @@
 
 	function canClaimFrom(user: AdminUser): boolean {
 		return (
-			!!user.is_owner && !callerIsOwner && callerIndependent && ownerClaim === null && !isSelf(user.id)
+			!!user.is_owner && auth.user?.can_claim_owner === true && ownerClaim === null && !isSelf(user.id)
 		);
 	}
 
@@ -318,6 +316,13 @@
 		ownerClaim = (await startOwnerClaim(proof)).claim;
 		claimDialogOpen = false;
 		toast(m('admin.users.toast.claimStarted'), 'success');
+		void auth.fetchUser();
+	}
+
+	/** A claim ended or changed: `can_claim_owner` counts an open claim. */
+	function claimChanged(next: OwnerClaim | null) {
+		ownerClaim = next;
+		void auth.fetchUser();
 	}
 
 	const ownerRow = $derived(adminStore.users.find((u) => u.is_owner) ?? null);
@@ -730,7 +735,7 @@
      retry, on the page an admin opens precisely when access is misbehaving. -->
 {#if ownerClaim}
 	<!-- An open ownership claim (decisions §703, §709). -->
-	<OwnerClaimPanel claim={ownerClaim} {callerIsOwner} onchange={(next) => (ownerClaim = next)} />
+	<OwnerClaimPanel claim={ownerClaim} {callerIsOwner} onchange={claimChanged} />
 {/if}
 <OwnershipDisputePanel claim={ownerClaim} />
 
@@ -1138,7 +1143,7 @@
 	{/if}
 </Modal>
 
-<!-- Claim ownership: an independent admin confirms with their account step-up -->
+<!-- Claim ownership: the claimant confirms with their account step-up -->
 <AccountStepUpDialog
 	open={claimDialogOpen}
 	operation="workspace_owner_claim"

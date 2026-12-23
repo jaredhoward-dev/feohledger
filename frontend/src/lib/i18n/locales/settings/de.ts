@@ -121,6 +121,8 @@ export const messages = {
 	'org.noAdmin.noOwner': "Sein Inhaber ist noch nicht beigetreten. {partner}, der ihn mit Ihnen betreut, kann ihm unter Partner-Verwaltung eine neue Einladung senden. FeohLedger-Support: {supportEmail}.",
 	'org.noAdmin.nameOwner': "Er hat noch keinen Inhaber. {partner}, der ihn mit Ihnen betreut, kann unter Partner-Verwaltung einen Inhaber benennen. FeohLedger-Support: {supportEmail}.",
 	'org.noAdmin.noOwnerNoPartner': "Er hat keinen Inhaber, der den Admin-Zugriff wiederherstellen kann. Wer hier Benutzer verwaltet, kann einem Mitglied die Admin-Rolle geben; sonst wenden Sie sich an den FeohLedger-Support unter {supportEmail}.",
+	'org.noOwner.claim': "Dieser Arbeitsbereich hat keinen eigenen Inhaber. Sie können die Inhaberschaft beanspruchen: Seine Admins und ein vorläufiger Inhaber erhalten eine E-Mail, und nach einer Wartezeit geht sie an Sie über.",
+	'org.noOwner.claimed': "Inhaberschaft beansprucht.",
 	'org.branding.tenantUrlUnconfirmed': "Gespeichert, aber noch nicht verwendet: E-Mails verlinken auf {url}, bis der FeohLedger-Support ({supportEmail}) diese Adresse bestätigt.",
 	'org.branding.tenantUrlPlatformAddress': "die Plattformadresse",
 	'org.branding.tenantUrlClearTitle': "Plattformadresse verwenden?",

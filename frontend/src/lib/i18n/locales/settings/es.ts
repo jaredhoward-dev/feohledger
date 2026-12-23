@@ -121,6 +121,8 @@ export const messages = {
 	'org.noAdmin.noOwner': "Su propietario aún no se ha unido. {partner}, que lo gestiona con usted, puede enviarle una nueva invitación desde Administración de socios. Soporte de FeohLedger: {supportEmail}.",
 	'org.noAdmin.nameOwner': "Aún no tiene propietario. {partner}, que lo gestiona con usted, puede indicar su propietario desde Administración de socios. Soporte de FeohLedger: {supportEmail}.",
 	'org.noAdmin.noOwnerNoPartner': "No tiene un propietario que pueda restablecer el acceso de administrador. Quien gestione los usuarios aquí puede hacer administrador a un miembro; si no, contacte con el soporte de FeohLedger en {supportEmail}.",
+	'org.noOwner.claim': "Este espacio de trabajo no tiene un propietario propio. Puede reclamar la propiedad: sus administradores y cualquier propietario provisional reciben un correo, y pasa a usted tras un periodo de espera.",
+	'org.noOwner.claimed': "Propiedad reclamada.",
 	'org.branding.tenantUrlUnconfirmed': "Guardada, aún sin usar: los correos enlazan a {url} hasta que el soporte ({supportEmail}) de FeohLedger confirme esta dirección.",
 	'org.branding.tenantUrlPlatformAddress': "la dirección de la plataforma",
 	'org.branding.tenantUrlClearTitle': "¿Usar la dirección de la plataforma?",

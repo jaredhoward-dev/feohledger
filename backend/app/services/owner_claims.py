@@ -403,6 +403,50 @@ async def claim_cooldown_refusal(
     return None
 
 
+async def standing_refusal(
+    db: AsyncSession, org: Organization, *, membership_id: uuid.UUID
+) -> OwnerClaimRefused | None:
+    """Why the member acting through ``membership_id`` may not claim ``org``
+    at all, or None: they own it, a named owner may still accept, they are
+    not an eligible admin, or a claim is open already. The one rule the
+    claim route, :func:`start_claim` and ``GET /api/auth/me``'s
+    ``can_claim_owner`` read (decisions §898)."""
+    from app.services import workspace_owner as owner_svc
+
+    if org.owner_membership_id == membership_id:
+        return OwnerClaimRefused(
+            409, owner_svc.WORKSPACE_OWNER_ALREADY, owner_svc.OWNER_ALREADY_MESSAGE
+        )
+    if await claim_blocked_by_handover(db, org):
+        return OwnerClaimRefused(
+            409, owner_svc.WORKSPACE_OWNER_HANDOVER_PENDING, owner_svc.HANDOVER_PENDING_MESSAGE
+        )
+    if not await _claimant_eligible(db, org, membership_id):
+        return OwnerClaimRefused(403, OWNER_CLAIM_NOT_ALLOWED, OWNER_CLAIM_NOT_ALLOWED_MESSAGE)
+    if await open_claim(db, org.id) is not None:
+        return OwnerClaimRefused(409, OWNER_CLAIM_OPEN, OWNER_CLAIM_OPEN_MESSAGE)
+    return None
+
+
+async def start_refusal(
+    db: AsyncSession, org: Organization, *, user_id: uuid.UUID, membership_id: uuid.UUID
+) -> OwnerClaimRefused | None:
+    """Why a claim by ``user_id`` cannot start now, or None:
+    :func:`standing_refusal`, then a cooldown, which ends on a date the
+    refusal names."""
+    refusal = await standing_refusal(db, org, membership_id=membership_id)
+    if refusal is not None:
+        return refusal
+    return await claim_cooldown_refusal(db, org, user_id)
+
+
+async def can_claim(db: AsyncSession, org: Organization, *, membership_id: uuid.UUID) -> bool:
+    """Whether the page offers "Claim ownership" to this member: no
+    :func:`standing_refusal`. A cooldown does not hide the offer: its
+    refusal says when the claim may start."""
+    return await standing_refusal(db, org, membership_id=membership_id) is None
+
+
 @dataclass
 class StartedClaim:
     claim_id: uuid.UUID
@@ -426,19 +470,7 @@ async def start_claim(
     from app.tenant import lock_organization
 
     org = await lock_organization(db, org)
-    if org.owner_membership_id == membership_id:
-        raise OwnerClaimRefused(
-            409, owner_svc.WORKSPACE_OWNER_ALREADY, owner_svc.OWNER_ALREADY_MESSAGE
-        )
-    if await claim_blocked_by_handover(db, org):
-        raise OwnerClaimRefused(
-            409, owner_svc.WORKSPACE_OWNER_HANDOVER_PENDING, owner_svc.HANDOVER_PENDING_MESSAGE
-        )
-    if not await _claimant_eligible(db, org, membership_id):
-        raise OwnerClaimRefused(403, OWNER_CLAIM_NOT_ALLOWED, OWNER_CLAIM_NOT_ALLOWED_MESSAGE)
-    if await open_claim(db, org.id) is not None:
-        raise OwnerClaimRefused(409, OWNER_CLAIM_OPEN, OWNER_CLAIM_OPEN_MESSAGE)
-    refusal = await claim_cooldown_refusal(db, org, user_id)
+    refusal = await start_refusal(db, org, user_id=user_id, membership_id=membership_id)
     if refusal is not None:
         raise refusal
     # The short wait is for the workspace's own admins against an owner who

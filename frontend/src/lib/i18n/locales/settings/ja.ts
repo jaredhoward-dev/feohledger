@@ -120,6 +120,8 @@ export const messages = {
 	'org.noAdmin.noOwner': "オーナーはまだ参加していません。一緒に管理している {partner} がパートナー管理から新しい招待を送れます。FeohLedger サポート：{supportEmail}",
 	'org.noAdmin.nameOwner': "まだオーナーがいません。一緒に管理している {partner} がパートナー管理からオーナーを指定できます。FeohLedger サポート：{supportEmail}",
 	'org.noAdmin.noOwnerNoPartner': "管理者アクセスを復元できるオーナーがいません。ここでユーザーを管理している人がメンバーを管理者にできます。それ以外の場合は FeohLedger サポート（{supportEmail}）にご連絡ください。",
+	'org.noOwner.claim': "このワークスペースには自身のオーナーがいません。オーナー権限を申請できます。管理者と暫定オーナーにメールが届き、待機期間の後にオーナー権限があなたに移ります。",
+	'org.noOwner.claimed': "オーナー権限を申請しました。",
 	'org.branding.tenantUrlUnconfirmed': "保存済み・未使用：FeohLedger サポート（{supportEmail}）がこのアドレスを確認するまで、メールのリンク先は {url} です。",
 	'org.branding.tenantUrlPlatformAddress': "プラットフォームのアドレス",
 	'org.branding.tenantUrlClearTitle': "プラットフォームのアドレスを使いますか？",
