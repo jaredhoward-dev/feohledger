@@ -177,6 +177,8 @@ COLUMN_FOR: dict[tuple[str, str, str], tuple[str, str]] = {
     # --- payments ---------------------------------------------------------
     ("payment", "PaymentCreate", "amount"): ("payments", "amount"),
     ("payment", "RecordPaymentOutsideRequest", "amount"): ("payments", "amount"),
+    # The recorded US-dollar figure of a completed payment (decisions §900).
+    ("payments", "RecordUsdFigureRequest", "usd_amount"): ("payments", "usd_reported_amount"),
     # --- recurring / subscription invoices --------------------------------
     ("recurring_invoice", "RecurringTemplateCreate", "amount"): (
         "recurring_invoice_templates",

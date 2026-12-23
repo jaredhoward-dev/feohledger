@@ -27,6 +27,7 @@ from app.models.payment import Payment
 from app.models.tax_filing import Tax1099Filing
 from app.services.audit_dispatch import dispatch_audit
 from app.services.currency_conversion import RECORDED_FIGURE_CURRENCY, _row_currency
+from app.utils.currency_code import iso_currency_or_none
 
 USD_FIGURE_NOT_COMPLETED = "payment_usd_figure_not_completed"
 USD_FIGURE_ESTABLISHED = "payment_usd_figure_established"
@@ -78,7 +79,7 @@ def usd_figure_refusal(payment: Payment, invoice: Invoice | None) -> ActionRefus
             USD_FIGURE_NOT_COMPLETED,
             "A US-dollar figure can be recorded only for a completed payment.",
         )
-    source_currency = (payment.source_currency or "").strip().upper()
+    source_currency = iso_currency_or_none(payment.source_currency)
     if payment.source_amount is not None and source_currency == RECORDED_FIGURE_CURRENCY:
         return _refusal(
             USD_FIGURE_ESTABLISHED,

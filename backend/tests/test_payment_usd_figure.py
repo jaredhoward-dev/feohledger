@@ -13,6 +13,7 @@ The route, the audit rows and the 1099 totals are in ``tests/test_tax.py``.
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import uuid
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -239,20 +240,23 @@ def _squash(sql: str) -> str:
     return re.sub(r"\s+", " ", sql).replace("( ", "(").replace(" )", ")").strip()
 
 
+def _migration_0192():
+    revision = BACKEND / "alembic/versions/0192_payment_usd_reported.py"
+    spec = importlib.util.spec_from_file_location("_mig_0192", revision)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_the_model_check_and_migration_0192_state_the_same_rule():
-    constraint = next(
-        c for c in Payment.__table__.constraints if c.name == "ck_payments_usd_reported_complete"
-    )
-    migration = (BACKEND / "alembic/versions/0192_payment_usd_reported.py").read_text()
-    in_migration = re.search(
-        r"ADD CONSTRAINT \{CONSTRAINT\} CHECK \((.*?)\);", migration, re.S
-    ).group(1)
-    assert _squash(in_migration) == _squash(str(constraint.sqltext))
-    for column in (
+    migration = _migration_0192()
+    constraint = next(c for c in Payment.__table__.constraints if c.name == migration.CONSTRAINT)
+    assert _squash(migration.CHECK) == _squash(str(constraint.sqltext))
+    assert {name for name, _ in migration.COLUMNS} == {
         "usd_reported_amount",
         "usd_reported_rate_source",
         "usd_reported_as_of",
         "usd_reported_at",
-    ):
-        assert column in Payment.__table__.c
-        assert f'("{column}", ' in migration
+    }
+    for name, _ in migration.COLUMNS:
+        assert name in Payment.__table__.c
