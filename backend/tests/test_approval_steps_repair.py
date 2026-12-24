@@ -436,19 +436,19 @@ async def test_the_cfo_limit_needs_a_cfo_among_those_left(realdb, set_roles):
 async def test_open_levels_each_need_a_person_of_their_own(realdb):
     """Two people are left, a manager and the CFO: two levels, never three."""
     manager = str(realdb.info("a").users["ap_manager"])
+    definition_id = await _active(realdb, _steps({}))
     for config, enough in (
         (_chain(_lvl(), _lvl()), True),
         (_chain(_lvl(), _lvl(manager)), True),
         (_chain(_lvl(), _lvl(), _lvl()), False),
         (_chain(_lvl(manager), _lvl(), _lvl()), False),
     ):
-        definition_id = await _active(realdb, _steps(config))
+        async with realdb.sessionmaker("a")() as s:
+            (await s.get(WorkflowDefinition, definition_id)).steps_config = _steps(config)
+            await s.commit()
         invoice_id = await _invoice(realdb, approval_config=UNREADABLE)
         resp = await _replace(realdb, invoice_id)
         assert (resp.status_code == 200) is enough, resp.text
-        async with realdb.sessionmaker("a")() as s:
-            (await s.get(WorkflowDefinition, definition_id)).is_active = False
-            await s.commit()
 
 
 def _banded(realdb) -> dict:
@@ -504,6 +504,7 @@ async def test_the_old_steps_come_back_when_an_edit_makes_them_apply(realdb, rai
 async def test_an_edit_while_the_invoice_is_rejected_brings_them_back_too(realdb):
     await _active(realdb, _steps(_chain(_lvl())))
     invoice_id = await _invoice(realdb, amount="10001.00", approval_config=_banded(realdb))
+    _, before = await _rows(realdb, invoice_id)
     assert (await _replace(realdb, invoice_id)).status_code == 200
     async with realdb.client(key="a", role="ap_manager") as c:
         assert (
@@ -511,7 +512,7 @@ async def test_an_edit_while_the_invoice_is_rejected_brings_them_back_too(realdb
         ).status_code == 200
     await _edit(realdb, invoice_id, amount="500.00")
     _, instance = await _rows(realdb, invoice_id)
-    assert instance.steps_config_snapshot == _steps(_banded(realdb))
+    assert instance.steps_config_snapshot == before.steps_config_snapshot
 
 
 async def test_a_correction_given_with_an_approval_brings_them_back(realdb):

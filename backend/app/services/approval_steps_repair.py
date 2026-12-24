@@ -380,6 +380,9 @@ async def replace_unreadable_steps(
             else status.HTTP_409_CONFLICT
         )
         raise HTTPException(status_code=code, detail=refused)
+        if not anyone:
+            # An empty list below would read as open to everyone.
+            return True
 
     previous_steps = instance.steps_config_snapshot
     previous_definition_id = instance.definition_id
