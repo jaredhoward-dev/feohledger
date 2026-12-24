@@ -1317,6 +1317,10 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	close_materiality_currency_changed: fixed('refusal.closeMaterialityCurrencyChanged'),
 	close_materiality_owned: fixed('refusal.closeMaterialityOwned'),
+	// `api/organization_privacy_contact.py` — the privacy contact panel's save,
+	// and the generic PATCH naming its block (decisions §950).
+	privacy_contact_invalid: fixed('refusal.privacyContactInvalid'),
+	privacy_contact_owned: fixed('refusal.privacyContactOwned'),
 	credit_memo_invoice_settled: (p, t) => {
 		const status = str(p, 'status');
 		return status === null

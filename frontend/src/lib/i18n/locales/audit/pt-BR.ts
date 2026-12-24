@@ -254,6 +254,7 @@ export const messages = {
 	'audit.action.organization.match_rule_updated': "Regra de conciliação com PC alterada",
 	'audit.action.organization.billing_drift_thresholds_updated': "Limites de desvio de cobrança alterados",
 	'audit.action.organization.close_materiality_updated': "Limite de prontidão para o fechamento alterado",
+	'audit.action.organization.privacy_contact_updated': "Contato de privacidade alterado",
 	'audit.action.organization.match_rule_removed': "Regra de conciliação com PC removida",
 	'audit.action.organization.provider_config_updated': "Configurações do provedor atualizadas",
 	'audit.action.organization.device_sessions_updated': "Política de login no app móvel atualizada",

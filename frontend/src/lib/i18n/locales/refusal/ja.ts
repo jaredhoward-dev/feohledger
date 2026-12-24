@@ -165,6 +165,8 @@ export const messages = {
 	'refusal.closeMaterialityPlaces': "{currency} の金額には{places, plural, =0 {小数を使用できません} other {小数点以下 # 桁まで使用できます}}。",
 	'refusal.closeMaterialityCurrencyChanged': "このページの読み込み後に報告通貨が変更されました。ページを再読み込みして、金額をもう一度入力してください。",
 	'refusal.closeMaterialityOwned': "締め準備のしきい値は、変更が記録される専用の設定セクションで変更します。この保存には含めないでください。",
+	'refusal.privacyContactInvalid': "有効なメールアドレスを入力してください。",
+	'refusal.privacyContactOwned': "プライバシー連絡先は、変更が記録される専用の設定セクションで変更します。この保存には含めないでください。",
 	'refusal.billingProviderUnavailable': "請求プロバイダーを利用できません。もう一度お試しください。",
 	'refusal.paymentMethodRequired': "有料プランに変更する前にカードを追加してください。",
 	'refusal.billingPaymentDeclined': "カードが拒否されたため、プランは変更されませんでした。カードを更新して、もう一度お試しください。",

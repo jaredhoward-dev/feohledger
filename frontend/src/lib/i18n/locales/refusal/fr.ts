@@ -165,6 +165,8 @@ export const messages = {
 	'refusal.closeMaterialityPlaces': "Un montant en {currency} {places, plural, =0 {ne peut pas avoir de décimales} one {peut avoir au plus # décimale} other {peut avoir au plus # décimales}}.",
 	'refusal.closeMaterialityCurrencyChanged': "La devise de reporting a changé depuis le chargement de cette page. Rechargez la page et saisissez à nouveau le montant.",
 	'refusal.closeMaterialityOwned': "Le seuil d’aptitude à la clôture se modifie dans sa propre section des paramètres, qui consigne la modification. Laissez-le en dehors de cet enregistrement.",
+	'refusal.privacyContactInvalid': "Saisissez une adresse e-mail valide.",
+	'refusal.privacyContactOwned': "Le contact confidentialité se modifie dans sa propre section des paramètres, qui consigne la modification. Laissez-le en dehors de cet enregistrement.",
 	'refusal.billingProviderUnavailable': "Le prestataire de facturation est indisponible. Veuillez réessayer.",
 	'refusal.paymentMethodRequired': "Ajoutez une carte avant de passer à une formule payante.",
 	'refusal.billingPaymentDeclined': "Votre carte a été refusée, votre formule n'a donc pas été modifiée. Mettez à jour votre carte et réessayez.",

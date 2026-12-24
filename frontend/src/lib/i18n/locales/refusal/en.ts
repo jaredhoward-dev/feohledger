@@ -162,6 +162,8 @@ export const enRefusal = {
 	'refusal.closeMaterialityPlaces': "An amount in {currency} can have {places, plural, =0 {no decimal places} one {at most # decimal place} other {at most # decimal places}}.",
 	'refusal.closeMaterialityCurrencyChanged': "The reporting currency has changed since this page loaded. Reload the page and enter the figure again.",
 	'refusal.closeMaterialityOwned': "The close-readiness threshold is changed in its own settings section, which records the change. Leave it out of this save.",
+	'refusal.privacyContactInvalid': "Enter a valid email address.",
+	'refusal.privacyContactOwned': "The privacy contact is changed in its own settings section, which records the change. Leave it out of this save.",
 	'refusal.billingProviderUnavailable': "The billing provider is unavailable. Please try again.",
 	'refusal.paymentMethodRequired': "Add a card before moving to a paid plan.",
 	'refusal.billingPaymentDeclined': "Your card was declined, so your plan was not changed. Update your card and try again.",

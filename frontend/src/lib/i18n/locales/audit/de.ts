@@ -254,6 +254,7 @@ export const messages = {
 	'audit.action.organization.match_rule_updated': "Bestellabgleich-Regel geändert",
 	'audit.action.organization.billing_drift_thresholds_updated': "Schwellenwerte für Abrechnungsabweichungen geändert",
 	'audit.action.organization.close_materiality_updated': "Schwellenwert für den Abschluss geändert",
+	'audit.action.organization.privacy_contact_updated': "Datenschutzkontakt geändert",
 	'audit.action.organization.match_rule_removed': "Bestellabgleich-Regel entfernt",
 	'audit.action.organization.provider_config_updated': "Anbietereinstellungen aktualisiert",
 	'audit.action.organization.device_sessions_updated': "Richtlinie für die Anmeldung in der Mobil-App aktualisiert",

@@ -165,6 +165,8 @@ export const messages = {
 	'refusal.closeMaterialityPlaces': "Um valor em {currency} {places, plural, =0 {não pode ter casas decimais} one {pode ter no máximo # casa decimal} other {pode ter no máximo # casas decimais}}.",
 	'refusal.closeMaterialityCurrencyChanged': "A moeda de relatório mudou desde que esta página foi carregada. Recarregue a página e informe o valor novamente.",
 	'refusal.closeMaterialityOwned': "O limite de prontidão para o fechamento é alterado na própria seção de configurações, que registra a alteração. Deixe-o fora deste salvamento.",
+	'refusal.privacyContactInvalid': "Informe um endereço de e-mail válido.",
+	'refusal.privacyContactOwned': "O contato de privacidade é alterado na própria seção de configurações, que registra a alteração. Deixe-o fora deste salvamento.",
 	'refusal.billingProviderUnavailable': "O provedor de cobrança está indisponível. Tente novamente.",
 	'refusal.paymentMethodRequired': "Adicione um cartão antes de mudar para um plano pago.",
 	'refusal.billingPaymentDeclined': "Seu cartão foi recusado, então seu plano não foi alterado. Atualize seu cartão e tente novamente.",

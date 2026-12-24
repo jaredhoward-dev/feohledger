@@ -88,6 +88,7 @@ const ORG_PANELS: [slug: string, heading: string][] = [
 	['line-total-check', 'Line-total check'],
 	['exception-agents', 'Exception agents'],
 	['residency', 'Data Residency'],
+	['privacy-contact', 'Privacy contact'],
 	['plan', 'Plan'],
 	['partner-access', 'Partner access'],
 	['partner-link', 'Join a partner'],
@@ -198,6 +199,7 @@ test.describe('accessibility — authenticated app (WCAG 2.2 AA)', () => {
 	// wait for the loaded form (its save button) and scan that.
 	for (const [slug, testId] of [
 		['close-materiality', 'close-materiality'],
+		['privacy-contact', 'privacy-contact'],
 		['line-total-check', 'line-total'],
 		['exception-agents', 'agent-autonomy']
 	] as const) {

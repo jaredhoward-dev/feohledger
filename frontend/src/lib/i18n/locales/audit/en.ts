@@ -257,6 +257,7 @@ export const enAudit = {
 	'audit.action.organization.match_rule_updated': "PO match rule changed",
 	'audit.action.organization.billing_drift_thresholds_updated': "Billing-drift thresholds changed",
 	'audit.action.organization.close_materiality_updated': "Close-readiness threshold changed",
+	'audit.action.organization.privacy_contact_updated': "Privacy contact changed",
 	'audit.action.organization.match_rule_removed': "PO match rule removed",
 	'audit.action.organization.provider_config_updated': "Provider settings updated",
 	'audit.action.organization.device_sessions_updated': "Mobile app sign-in policy updated",
