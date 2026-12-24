@@ -17,6 +17,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.erp_listing_sync import read_listing_committing_pages
+from app.api.openapi_refusals import refusal_responses
 from app.database import get_control_db
 from app.models.entity import Entity
 from app.models.gl_account import GLAccount
@@ -121,7 +122,9 @@ def _duplicate_detail(code: str, entity_id: uuid.UUID | None) -> str:
     return f"GL account code '{code}' already exists in {where}."
 
 
-@router.get("")
+@router.get(
+    "", responses=refusal_responses({400: "`entity_id` names no entity in this workspace."})
+)
 async def list_gl_accounts(
     search: str | None = None,
     account_type: str | None = None,
@@ -185,7 +188,11 @@ async def list_gl_accounts(
     return [_serialize(a) for a in accounts]
 
 
-@router.post("", status_code=201)
+@router.post(
+    "",
+    status_code=201,
+    responses=refusal_responses({409: "An account with this code already exists in this chart."}),
+)
 async def create_gl_account(
     body: GLAccountCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -308,7 +315,7 @@ async def _parent_chain_would_cycle(
     return False
 
 
-@router.patch("/{account_id}")
+@router.patch("/{account_id}", responses=refusal_responses({404: "No such GL account."}))
 async def update_gl_account(
     account_id: uuid.UUID,
     body: GLAccountUpdate,
@@ -461,7 +468,10 @@ async def update_gl_account(
     return _serialize(account)
 
 
-@router.post("/sync-erp")
+@router.post(
+    "/sync-erp",
+    responses=refusal_responses({400: "No ERP is configured, or its adapter is not supported."}),
+)
 async def sync_gl_accounts_from_erp(
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
@@ -586,7 +596,16 @@ async def sync_gl_accounts_from_erp(
     }
 
 
-@router.post("/{account_id}/erp-link")
+@router.post(
+    "/{account_id}/erp-link",
+    responses=refusal_responses(
+        {
+            400: "No ERP is configured.",
+            404: "No such GL account.",
+            409: "Already linked, or the candidates came from another ERP connection.",
+        }
+    ),
+)
 async def confirm_gl_account_erp_link(
     account_id: uuid.UUID,
     body: GLAccountErpLinkConfirm,
