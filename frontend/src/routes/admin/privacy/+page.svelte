@@ -118,6 +118,14 @@
 	// A merged duplicate's erasure left these on the vendor it went into
 	// (decisions §954): shown until the next erasure, for a person to check.
 	let unattributed = $state<UnattributedChangeRequest[]>([]);
+	// Each line opens the change requests at that request's own status, and
+	// carries the start of its id: two requests of one type are otherwise the
+	// same line, and the list opens on Pending alone.
+	const CHANGE_REQUEST_STATUSES = ['pending', 'approved', 'rejected'];
+	function unattributedHref(req: UnattributedChangeRequest): string {
+		const status = CHANGE_REQUEST_STATUSES.includes(req.status) ? req.status : 'all';
+		return `/vendors/change-requests?status=${status}`;
+	}
 	const UNATTRIBUTED_TYPE_KEYS: Record<string, MessageKey> = {
 		bank_details: 'admin.privacy.unattributed.type.bankDetails',
 		tax_id: 'admin.privacy.unattributed.type.taxId',
@@ -559,9 +567,12 @@
 				<ul>
 					{#each unattributed as req (req.request_id)}
 						<li data-request-id={req.request_id}>
-							{UNATTRIBUTED_TYPE_KEYS[req.change_type]
-								? m(UNATTRIBUTED_TYPE_KEYS[req.change_type])
-								: req.change_type}
+							<a href={unattributedHref(req)}>
+								{UNATTRIBUTED_TYPE_KEYS[req.change_type]
+									? m(UNATTRIBUTED_TYPE_KEYS[req.change_type])
+									: req.change_type}
+							</a>
+							<code>{req.request_id.slice(0, 8)}</code>
 						</li>
 					{/each}
 				</ul>
