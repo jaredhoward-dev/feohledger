@@ -36,6 +36,24 @@ from app.api.refusals import ActionRefusal
 from app.utils.currency_code import iso_currency_or_none
 
 
+def payment_gate_config(org_settings: dict | None) -> dict:
+    """``settings.payments`` as every gate here is given it (``payment_config``).
+
+    A run-segregation opt-out flagged for review, because the partner's person
+    who set it left, is left out, so it reads as ON until the workspace's own
+    people confirm it (decisions §948). The flag is in ``org_settings`` itself,
+    so opt-out and flag are one row version. Pass a gate this, never the block
+    itself: ``tests/test_control_review.py`` refuses that.
+    """
+    from app.services.control_review import RUN_SEGREGATION, segregation_flagged
+
+    block = (org_settings or {}).get("payments")
+    config = dict(block) if isinstance(block, dict) else {}
+    if segregation_flagged(org_settings, RUN_SEGREGATION):
+        config.pop("require_run_segregation", None)
+    return config
+
+
 def run_segregation_enabled(payment_config: dict | None) -> bool:
     """Whether maker-checker is enforced for this org's payment runs.
 

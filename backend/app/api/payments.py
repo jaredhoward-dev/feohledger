@@ -135,6 +135,7 @@ from app.services.payment_controls import (
     check_run_segregation,
     compliance_hold_refusal,
     compliance_release_refusal,
+    payment_gate_config,
     payment_settlement_coverage,
     payment_void_refusal,
     run_approve_refusal,
@@ -736,7 +737,7 @@ async def list_payments(
         if run_ids
         else {}
     )
-    payment_config = (org.settings or {}).get("payments")
+    payment_config = payment_gate_config(org.settings)
     # The tax years on this page with a 1099 filing in force, for the
     # US-dollar-figure verdict: one query for the page, and only for the years
     # of payments that carry a recorded figure (the only rows it can refuse).
@@ -2053,7 +2054,7 @@ def _run_policy(org_settings: dict | None) -> dict:
     run (`cfo_approval_decision` fails closed), and the page says so rather
     than inventing a number. Display only; `/execute` and `/approve` enforce.
     """
-    payment_config = (org_settings or {}).get("payments") or {}
+    payment_config = payment_gate_config(org_settings)
     raw = payment_config.get("cfo_approval_above")
     threshold: str | None = None
     if raw is not None:
@@ -3495,7 +3496,7 @@ async def release_compliance_hold(
         else None
     )
     refusal = compliance_release_refusal(
-        payment, run_initiated_by, user.id, (org.settings or {}).get("payments")
+        payment, run_initiated_by, user.id, payment_gate_config(org.settings)
     )
     if refusal is not None:
         raise refusal.http()
@@ -4098,7 +4099,7 @@ async def create_payment(
     # face value made the gate fail OPEN below it (a GBP 9,000 invoice slipping
     # under a USD 10,000 threshold). No FX call: the rate was locked onto the
     # invoice row when it was last saved, and a row we can't price fails closed.
-    pmt_cfg = (org.settings or {}).get("payments") or {}
+    pmt_cfg = payment_gate_config(org.settings)
     reporting_currency = resolve_reporting_currency(org.settings)
     reporting_net, reporting_unconverted = reporting_amount_at_locked_rate(
         amount=net_amount,
@@ -4800,7 +4801,7 @@ def run_action_refusals(
     ``holds_any_permission`` over the same role / permission set) followed by
     the endpoint's own gate function (``payment_controls.run_*_refusal``).
     """
-    payment_config = (org.settings or {}).get("payments")
+    payment_config = payment_gate_config(org.settings)
     may_execute = holds_any_permission(user, {PERM_PAYMENT_EXECUTE})
     record_only = resolve_execution_mode(org.settings).record_only
     problems = originator_problems((payment_config or {}).get("nacha"))
@@ -5027,7 +5028,7 @@ async def approve_payment_run(
     run = await _get_scoped_run(db, run_id, entity_id, for_update=True)
     # Draft, needs and lacks a CFO sign-off, not the run's creator — the ONE
     # definition `GET /runs/{id}`'s `actions.approve` is read from.
-    refusal = run_approve_refusal(run, user.id, (org.settings or {}).get("payments"))
+    refusal = run_approve_refusal(run, user.id, payment_gate_config(org.settings))
     if refusal is not None:
         raise refusal.http()
 
@@ -6020,7 +6021,7 @@ async def execute_payment_run(
     run = await _get_scoped_run(db, run_id, entity_id, for_update=True)
     # Draft, not the run's creator (maker-checker), CFO-signed when required —
     # the ONE definition `GET /runs/{id}`'s `actions.execute` is read from.
-    refusal = run_execute_refusal(run, user.id, (org.settings or {}).get("payments"))
+    refusal = run_execute_refusal(run, user.id, payment_gate_config(org.settings))
     if refusal is not None:
         raise refusal.http()
 
@@ -6067,7 +6068,7 @@ async def record_run_paid_outside(
     """
     _refuse_future_paid_on(body.paid_on)
     run = await _get_scoped_run(db, run_id, entity_id, for_update=True)
-    payment_config = (org.settings or {}).get("payments")
+    payment_config = payment_gate_config(org.settings)
     # The run-level refusals come from the ONE gate the run dialog's
     # `actions.record_outside` is read from
     # (`payment_controls.run_record_outside_refusal`): a `draft` or `exported`
@@ -6392,7 +6393,7 @@ async def export_run_nacha(
         .scalars()
         .all()
     )
-    nacha_cfg = ((org.settings or {}).get("payments") or {}).get("nacha")
+    nacha_cfg = payment_gate_config(org.settings).get("nacha")
     # Every run-level refusal — the run's state (a first file from `draft`, a
     # regenerated one only from `exported`), a record-only tenant, the bank file
     # configured, maker-checker, CFO sign-off, something left to send — comes
@@ -6403,7 +6404,7 @@ async def export_run_nacha(
     run_refusal = run_nacha_export_refusal(
         run,
         user.id,
-        (org.settings or {}).get("payments"),
+        payment_gate_config(org.settings),
         regenerate=regenerate,
         record_only=resolve_execution_mode(org.settings).record_only,
         originator_problems=originator_problems(nacha_cfg),
@@ -6838,7 +6839,7 @@ async def resume_payment_run(
     check_run_segregation(
         run.initiated_by,
         user.id,
-        (org.settings or {}).get("payments"),
+        payment_gate_config(org.settings),
         action="execute",
     )
 
@@ -7080,7 +7081,7 @@ async def retry_failed_payments(
         effective_status,
         count_retryable_failures(active),
         user.id,
-        (org.settings or {}).get("payments"),
+        payment_gate_config(org.settings),
     )
     if refusal is not None:
         raise refusal.http()

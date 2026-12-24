@@ -358,7 +358,10 @@ show, linking to the Runs tab.
 
 **Default-on.** Single-operator accounts opt out per-org with
 `Organization.settings.payments.require_run_segregation: false` (any value other
-than an explicit `false` keeps the secure default). A legacy run with a NULL
+than an explicit `false` keeps the secure default). An opt-out whose dependent
+writer left reads as on until the workspace confirms it, so every gate is given
+`payment_controls.payment_gate_config(org.settings)`, never the block itself
+(decisions §948). A legacy run with a NULL
 `initiated_by` is never blocked (nothing to compare against).
 
 **The refusal is coded on the wire.** Maker-checker (403

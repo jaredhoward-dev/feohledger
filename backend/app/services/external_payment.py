@@ -79,7 +79,7 @@ from app.models.payment import Payment, PaymentRun
 from app.services.applied_credit_integrity import applied_credit_conflicts
 from app.services.approval_chain import violates_segregation
 from app.services.discount_opportunities import capture_discount_offers
-from app.services.payment_controls import run_segregation_enabled
+from app.services.payment_controls import payment_gate_config, run_segregation_enabled
 from app.services.payment_methods import (
     RAIL_SPLIT_APPLIED,
     RAIL_SPLIT_SUPERSEDED,
@@ -213,7 +213,7 @@ def segregation_refusal(
     """
     if actor_id is None:
         return None
-    if not run_segregation_enabled((org_settings or {}).get("payments")):
+    if not run_segregation_enabled(payment_gate_config(org_settings)):
         return None
     if violates_segregation(invoice, actor_id, {}):
         return Refusal(

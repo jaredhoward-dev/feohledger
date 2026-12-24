@@ -70,7 +70,9 @@ const FLAGGED_THRESHOLD = {
 	kind: 'control',
 	item_key: 'cfo_approval_above',
 	label: null,
-	target: '5000',
+	target: null,
+	amount: '5000',
+	currency: 'EUR',
 	suspended_at: null,
 	suspended: false,
 	flagged: true
@@ -80,7 +82,27 @@ const FLAGGED_OPT_OUT = {
 	...FLAGGED_THRESHOLD,
 	id: '00000000-0000-4000-8000-000000000007',
 	item_key: 'exception_segregation',
-	target: 'off'
+	target: 'off',
+	amount: null,
+	currency: null
+};
+
+const FLAGGED_RUN_OPT_OUT = {
+	...FLAGGED_OPT_OUT,
+	id: '00000000-0000-4000-8000-000000000008',
+	item_key: 'run_segregation'
+};
+
+/** A switch from sandbox to live, and cards on the workspace's own keys. */
+const FLAGGED_RAILS = {
+	...FLAGGED_OPT_OUT,
+	id: '00000000-0000-4000-8000-000000000009',
+	item_key: 'payment_rail',
+	target: null,
+	rails: [
+		{ rail: 'payments', provider: 'increase', environment: 'live', mode: 'record_only' },
+		{ rail: 'cards', provider: 'nium', environment: 'sandbox', program: 'byok', region: 'ZA' }
+	]
 };
 
 const OWNER = { owner_name: 'Olive Owner', owner_email: 'olive@client.example' };
@@ -234,7 +256,7 @@ test.describe('suspended settings', () => {
 		await expect(items).toHaveCount(2);
 		await expect(items.getByRole('button', { name: 'Discard' })).toHaveCount(0);
 		const threshold = items.filter({ hasText: 'CFO sign-off threshold for payments' });
-		await expect(threshold.getByTestId('suspended-config-target')).toHaveText('Set to: 5000');
+		await expect(threshold.getByTestId('suspended-config-target')).toHaveText('Set to: €5,000.00');
 		await expect(threshold.getByTestId('suspended-config-held-on')).toHaveCount(0);
 		const optOut = items.filter({ hasText: 'Separation of duties on exceptions' });
 		await expect(optOut.getByTestId('suspended-config-target')).toHaveText('Set to: Off');
@@ -251,6 +273,26 @@ test.describe('suspended settings', () => {
 		await dialog.getByTestId('suspended-config-dialog-submit').click();
 		await expect(items).toHaveCount(1);
 		await expect(banner).toContainText('1 payment control still applies but needs your review');
+	});
+
+	test('a changed rail is shown in words, and the run opt-out as held on', async ({ page }) => {
+		await answer(page, [FLAGGED_RAILS, FLAGGED_RUN_OPT_OUT], { canConfirm: true });
+		await page.goto('/organization/suspended-config');
+		const items = page.getByTestId('suspended-config-item');
+		await expect(
+			items.filter({ hasText: 'Payment and card providers' }).getByTestId('suspended-config-target')
+		).toHaveText(
+			'Set to: Payments: Increase · Production · Record only; ' +
+				'Virtual cards: Nium · Sandbox (testing) · Bring Your Own Keys · South Africa'
+		);
+		const run = items.filter({ hasText: 'Separation of duties on payment runs' });
+		await expect(run.getByTestId('suspended-config-held-on')).toContainText(
+			'treated as on until you confirm it'
+		);
+		await run.getByRole('button', { name: 'Confirm', exact: true }).click();
+		await expect(page.getByTestId('suspended-config-dialog')).toContainText(
+			'one person can then create, approve and send a run'
+		);
 	});
 
 	test('an admin who may not confirm sees who can', async ({ page }) => {

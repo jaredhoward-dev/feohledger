@@ -5,14 +5,17 @@ leaves (``services/control_review``, decisions §948).
   when its value changed.
 * When a partner's staffer leaves, the controls a dependent person wrote are
   named in ``partner.members_ended`` and listed as flagged. They stay in force.
-* The exception queue's segregation opt-out alone reads as on while flagged,
-  and nothing but the confirm route ends that.
+* The two segregation opt-outs alone read as on while flagged, and nothing but
+  the confirm route ends that.
 """
 
 from __future__ import annotations
 
 import ast
+import inspect
+import textwrap
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,8 +26,10 @@ from sqlalchemy import select, update
 from app.models.organization import Organization
 from app.models.user import Role
 from app.models.workspace_config_write import WorkspaceConfigWrite
-from app.services import admin_independence, config_suspension, control_review
+from app.services import admin_independence, config_suspension, control_review, payment_controls
+from app.services.card_adapters.dispatcher import get_default_provider
 from app.services.config_suspension import KIND_CONTROL
+from app.services.currency_conversion import resolve_reporting_currency
 from app.services.exception_lifecycle import exception_segregation_enabled
 from tests.test_admin_independence import (  # noqa: F401 — fixtures and helpers
     _as_admin,
@@ -39,6 +44,7 @@ from tests.test_config_suspension import (  # noqa: F401
     _write_settings,
     _written_by,
 )
+from tests.test_erasure_open_records import _admin_erase, _drop, _person
 from tests.test_membership_invitations import (  # noqa: F401 — fixtures
     PASSWORD,
     _b_child_of_a,
@@ -50,6 +56,7 @@ from tests.test_workspace_owner import _code, _last_audit, _set_owner, owners  #
 
 APP = Path(__file__).resolve().parent.parent / "app"
 SEGREGATION = control_review.EXCEPTION_SEGREGATION
+RUN_SEGREGATION = control_review.RUN_SEGREGATION
 STEP_UP = {"step_up": {"password": PASSWORD}}
 OPTED_OUT = {"require_segregation": False}
 
@@ -91,6 +98,10 @@ def _changed(before: dict, after: dict) -> set[str]:
         ({}, {"payments": {"mode": "record_only"}}, {"payment_rail"}),
         ({}, {"payments": {"sandbox": False}}, {"payment_rail"}),
         ({}, {"cards": {"provider": "lithic"}}, {"payment_rail"}),
+        ({}, {"cards": {"program_type": "byok"}}, {"payment_rail"}),
+        ({}, {"cards": {"program_type": "platform", "enabled": False}}, set()),
+        ({}, {"payments": {"require_run_segregation": False}}, {RUN_SEGREGATION}),
+        ({}, {"payments": {"require_run_segregation": "no"}}, set()),
         ({}, {"payments": {"originating_account_id": "acct-1"}}, {"originating_account"}),
         ({}, {"payments": {"check_account_number": "000123"}}, {"originating_account"}),
         ({}, {"payments": {"nacha": {"company_id": "1234567890"}}}, {"originating_account"}),
@@ -142,6 +153,54 @@ def test_a_flagged_opt_out_reads_as_on_from_the_settings_alone():
     assert exception_segregation_enabled({**opted_out, control_review.MARKER_KEY: None}) is False
 
 
+def test_a_flagged_run_opt_out_reads_as_on_from_the_settings_alone():
+    opted_out = {"payments": {"provider": "mock", "require_run_segregation": False}}
+    gate = payment_controls.payment_gate_config
+    assert payment_controls.run_segregation_enabled(gate(opted_out)) is False
+    flagged = {**opted_out, control_review.MARKER_KEY: {RUN_SEGREGATION: True}}
+    assert payment_controls.run_segregation_enabled(gate(flagged)) is True
+    # The rest of the block is untouched, and so is the stored opt-out.
+    assert gate(flagged) == {"provider": "mock"}
+    assert flagged["payments"]["require_run_segregation"] is False
+    # One opt-out's flag says nothing of the other.
+    other = {**opted_out, control_review.MARKER_KEY: {SEGREGATION: True}}
+    assert payment_controls.run_segregation_enabled(gate(other)) is False
+    assert gate(None) == gate({"payments": "x"}) == {}
+
+
+def test_a_rail_is_shown_in_parts_with_its_environment():
+    def rails(**settings):
+        row = SimpleNamespace(kind=KIND_CONTROL, item_key="payment_rail")
+        return control_review.detail_of(SimpleNamespace(settings=settings), row)["rails"]
+
+    sandbox = {"provider": "increase", "sandbox": True}
+    assert rails(payments=sandbox) == [
+        {
+            "rail": "payments",
+            "provider": "increase",
+            "environment": "sandbox",
+            "mode": "processor",
+        }
+    ]
+    live = rails(payments={**sandbox, "sandbox": False, "mode": "record_only"})
+    assert (live[0]["environment"], live[0]["mode"]) == ("live", "record_only")
+    # Each block's own default, and the provider the region picks.
+    _, card = rails(cards={"enabled": True, "region": "GB"})
+    assert card == {
+        "rail": "cards",
+        "provider": get_default_provider("GB"),
+        "provider_auto": True,
+        "environment": "live",
+        "region": "GB",
+        "program": "platform",
+    }
+    routes = rails(payments={"providers": [{"provider": "dwolla", "sandbox": False}, None]})
+    assert [(r["provider"], r["environment"]) for r in routes] == [
+        (None, "sandbox"),
+        ("dwolla", "live"),
+    ]
+
+
 def test_the_marker_is_nobodys_to_save():
     stored = {control_review.MARKER_KEY: {SEGREGATION: True}}
     same = {control_review.MARKER_KEY: {SEGREGATION: True}, "company": {}}
@@ -183,6 +242,36 @@ def test_every_reader_of_the_exceptions_block_is_known():
     }
     # `invoice_warnings` reads who a flag is assigned to, not the opt-out.
     assert readers == {"services/exception_lifecycle.py", "services/invoice_warnings.py"}
+
+
+def test_no_payment_gate_is_given_the_raw_payments_block():
+    """A gate handed ``settings.payments`` itself would honour a run
+    segregation opt-out that is flagged. The one door is
+    ``payment_controls.payment_gate_config``."""
+    gates = {
+        name
+        for name, fn in vars(payment_controls).items()
+        if inspect.isfunction(fn) and "payment_config" in inspect.signature(fn).parameters
+    }
+    assert {"check_run_segregation", "run_execute_refusal", "run_segregation_enabled"} <= gates
+    callers = set()
+    for module in APP.rglob("*.py"):
+        if module.name == "payment_controls.py":
+            continue
+        source = module.read_text()
+        for fn in ast.walk(ast.parse(source)):
+            if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            called = {
+                n.func.id
+                for n in ast.walk(fn)
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+            }
+            if called & gates:
+                callers.add(fn.name)
+                body = ast.get_source_segment(source, fn) or ""
+                assert not _reads_block(textwrap.dedent(body), "payments"), fn.name
+    assert {"execute_payment_run", "_run_policy", "segregation_refusal"} <= callers
 
 
 def test_every_settings_writer_that_names_a_controls_block_records_it():
@@ -244,6 +333,10 @@ async def _rows(realdb, org_id) -> dict[str, WorkspaceConfigWrite]:
             )
         )
         return {r.item_key: r for r in rows.scalars()}
+
+
+def _runs_segregated(settings: dict) -> bool:
+    return payment_controls.run_segregation_enabled(payment_controls.payment_gate_config(settings))
 
 
 async def _settings(realdb, org_id) -> dict:
@@ -367,7 +460,11 @@ async def test_a_leavers_controls_stay_in_force_flagged_and_the_opt_out_reads_on
     a, b = realdb.info("a"), realdb.info("b")
     staffer, owner, client = a.users["ap_clerk"], b.users["cfo"], b.users["ap_manager"]
     configured = {
-        "payments": {"cfo_approval_above": 5000, "check_account_number": "000123456"},
+        "payments": {
+            "cfo_approval_above": 5000,
+            "check_account_number": "000123456",
+            "require_run_segregation": False,
+        },
         "exceptions": OPTED_OUT,
     }
     confirm = "/api/organization/suspended-config/{}/confirm"
@@ -377,6 +474,7 @@ async def test_a_leavers_controls_stay_in_force_flagged_and_the_opt_out_reads_on
         await _write_settings(realdb, b.org_id, **configured)
         await _written_by(realdb, b.org_id, KIND_CONTROL, "cfo_approval_above", staffer)
         await _written_by(realdb, b.org_id, KIND_CONTROL, SEGREGATION, staffer)
+        await _written_by(realdb, b.org_id, KIND_CONTROL, RUN_SEGREGATION, staffer)
         # Another dependent person's, and an independent one's.
         await _written_by(
             realdb, b.org_id, KIND_CONTROL, "originating_account", client, independent=False
@@ -391,6 +489,7 @@ async def test_a_leavers_controls_stay_in_force_flagged_and_the_opt_out_reads_on
                 "cfo_approval_above",
                 SEGREGATION,
                 "originating_account",
+                RUN_SEGREGATION,
             ]
             # No account number in the trail, and suspension is as it was.
             assert "123456" not in str(row.details)
@@ -400,12 +499,13 @@ async def test_a_leavers_controls_stay_in_force_flagged_and_the_opt_out_reads_on
             assert stored["payments"] == configured["payments"]
             assert stored["exceptions"] == OPTED_OUT
             assert exception_segregation_enabled(stored) is True
+            assert _runs_segregated(stored) is True
             for key in ("cfo_approval_above", SEGREGATION, "originating_account"):
                 assert not await _suspended(realdb, b.org_id, KIND_CONTROL, key)
 
             async with realdb.client(key="b", role="admin") as c:
                 me = (await c.get("/api/auth/me")).json()
-                assert (me["suspended_config_count"], me["config_review_count"]) == (1, 3)
+                assert (me["suspended_config_count"], me["config_review_count"]) == (1, 4)
                 # Saving the opt-out again, or dropping its block, is no review.
                 for exceptions in (OPTED_OUT, {"sla_hours_by_type": {}}, OPTED_OUT):
                     r = await c.patch(
@@ -413,6 +513,11 @@ async def test_a_leavers_controls_stay_in_force_flagged_and_the_opt_out_reads_on
                     )
                     assert r.status_code == 200, r.text
                     assert exception_segregation_enabled(await _settings(realdb, b.org_id))
+                r = await c.patch(
+                    "/api/organization", json={"settings": {"payments": configured["payments"]}}
+                )
+                assert r.status_code == 200, r.text
+                assert _runs_segregated(await _settings(realdb, b.org_id))
 
             # A dependent admin cannot confirm; nobody discards a control.
             async with _as_admin(
@@ -429,10 +534,14 @@ async def test_a_leavers_controls_stay_in_force_flagged_and_the_opt_out_reads_on
                     assert r.status_code == 403, r.text
                     assert _code(r) == config_suspension.RECONFIRM_REQUIRES_INDEPENDENT
             assert {k: (i["kind"], i["target"], i["suspended"]) for k, i in items.items()} == {
-                "cfo_approval_above": ("control", "5000", False),
+                "cfo_approval_above": ("control", None, False),
                 SEGREGATION: ("control", "off", False),
+                RUN_SEGREGATION: ("control", "off", False),
                 "originating_account": ("control", "****3456", False),
             }
+            threshold = items["cfo_approval_above"]
+            currency = resolve_reporting_currency(await _settings(realdb, b.org_id))
+            assert (threshold["amount"], threshold["currency"]) == ("5000", currency)
             async with realdb.client(key="b", role="cfo") as c:
                 r = await c.post(
                     f"/api/organization/suspended-config/{items[SEGREGATION]['id']}/discard",
@@ -448,6 +557,7 @@ async def test_a_leavers_controls_stay_in_force_flagged_and_the_opt_out_reads_on
             stored = await _settings(realdb, b.org_id)
             assert control_review.MARKER_KEY not in stored
             assert exception_segregation_enabled(stored) is False
+            assert _runs_segregated(stored) is False
             rows = await _rows(realdb, b.org_id)
             assert rows[SEGREGATION].written_by_id == owner
             assert rows[SEGREGATION].suspended_by_event is None
@@ -531,3 +641,102 @@ async def test_a_roles_target_says_whether_it_still_approves_bank_changes(realdb
         await s.flush()
         assert await config_suspension.target_of(s, org, row) == "off"
         await s.rollback()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "session_redis")
+async def test_erasing_a_dependent_writers_only_account_suspends_and_flags_too(realdb):
+    """The account's own branch of ``erase_user``: no membership row goes, so
+    nothing of the ordinary removal ran."""
+    a = realdb.info("a")
+    before = await _settings(realdb, a.org_id)
+    person = await _person(realdb)
+    hook = (config_suspension.KIND_WEBHOOK, str(uuid.uuid4()))
+    try:
+        await _write_settings(realdb, a.org_id, exceptions=OPTED_OUT)
+        await _written_by(
+            realdb, a.org_id, KIND_CONTROL, SEGREGATION, person["user_id"], independent=False
+        )
+        await _written_by(realdb, a.org_id, *hook, person["user_id"], independent=False)
+        r = await _admin_erase(realdb, person["email"])
+        assert r.status_code == 200, r.text
+        assert await _suspended(realdb, a.org_id, *hook)
+        row = (await _rows(realdb, a.org_id))[SEGREGATION]
+        assert row.suspended_by_event == "config.review_flagged"
+        assert exception_segregation_enabled(await _settings(realdb, a.org_id)) is True
+        for action in ("config.suspended", "config.review_flagged"):
+            audit = await _last_audit(realdb, "a", action)
+            assert audit.details["user_ids"] == [str(person["user_id"])]
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Organization).where(Organization.id == a.org_id).values(settings=before)
+            )
+            await s.commit()
+        await _drop(realdb, person["user_id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "session_redis")
+async def test_a_deletion_stands_when_its_record_cannot_be_removed(realdb, b_settings, monkeypatch):
+    """The tenant commit landed: the answer is 204, not a 500 whose retry is a
+    404. The record left behind is not listed, and goes once it is old enough
+    not to be a workflow still being saved."""
+    b = realdb.info("b")
+    dependent = b.users["ap_manager"]
+
+    async def refuse(*_a, **_k):
+        raise RuntimeError("control plane down")
+
+    steps = [
+        {"number": 1, "type": "approval", "name": "A", "enabled": True, "config": {}},
+        {"number": 2, "type": "done", "name": "Done", "enabled": True, "config": {}},
+    ]
+    listing = "/api/organization/suspended-config"
+
+    async def make(c) -> str:
+        r = await c.post("/api/workflows", json={"name": "Gone", "steps": steps})
+        assert r.status_code == 201, r.text
+        key = f"workflow:{r.json()['id']}"
+        await _written_by(realdb, b.org_id, KIND_CONTROL, key, dependent, independent=False)
+        return key
+
+    async with realdb.client(key="b", role="admin") as c:
+        kept, one, many = await make(c), await make(c), await make(c)
+        listed = {i["item_key"] for i in (await c.get(listing)).json()["items"]}
+        assert {kept, one, many} <= listed
+
+        with monkeypatch.context() as patched:
+            patched.setattr(config_suspension, "record_removed", refuse)
+            r = await c.delete(f"/api/workflows/{one.split(':')[1]}")
+            assert r.status_code == 204, r.text
+            r = await c.post(
+                "/api/workflows/bulk-delete", json={"workflow_ids": [many.split(":")[1]]}
+            )
+            assert r.status_code == 200, r.text
+            assert r.json()["deleted"] == [many.split(":")[1]]
+        assert {one, many} <= set(await _rows(realdb, b.org_id))
+
+        listed = {i["item_key"] for i in (await c.get(listing)).json()["items"]}
+        assert kept in listed and not {one, many} & listed
+        # Just written: hidden, not deleted.
+        assert {one, many} <= set(await _rows(realdb, b.org_id))
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(WorkspaceConfigWrite)
+                .where(WorkspaceConfigWrite.item_key.in_([kept, one, many]))
+                .values(written_at=datetime.now(UTC) - timedelta(hours=2))
+            )
+            await s.commit()
+        await c.get(listing)
+        rows = set(await _rows(realdb, b.org_id))
+        assert kept in rows and not {one, many} & rows
+
+        # A tenant database that cannot be read hides nothing.
+        async def unread(*_a):
+            return None
+
+        monkeypatch.setattr(control_review, "_governing", unread)
+        listed = {i["item_key"] for i in (await c.get(listing)).json()["items"]}
+        assert kept in listed
+        assert (await c.delete(f"/api/workflows/{kept.split(':')[1]}")).status_code == 204

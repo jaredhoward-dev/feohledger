@@ -635,8 +635,10 @@ Confirm and no Discard.
 decisions §948). Some settings do not give access but weaken a payment
 control: the CFO threshold, a workflow's or an experiment's approval steps,
 the segregation opt-out for exceptions
-(`settings.exceptions.require_segregation: false`), the payment and card
-providers, the accounts payments are sent from, the remit-to change check
+(`settings.exceptions.require_segregation: false`) and the one for payment
+runs (`settings.payments.require_run_segregation: false`), the payment and
+card providers (with their environment, and whose credentials issue the
+cards), the accounts payments are sent from, the remit-to change check
 (`settings.fraud_rules.bank_change_enabled`), and a custom role that may
 approve a vendor's bank change. Whoever last changed the value of one is
 recorded in the same table (kind `control`); a save that changes no value
@@ -649,11 +651,16 @@ owner or an independent admin confirms each one through the same route and
 step-up; a save does not clear the flag, and there is no Discard: a wrong
 value is changed where it is set.
 
-The segregation opt-out alone is not honoured while it is flagged: nobody can
-clear a payment-blocking exception on an invoice they entered or approved
-until it is confirmed. The flag is kept in the settings themselves
+The two segregation opt-outs alone are not honoured while they are flagged:
+until each is confirmed, nobody can clear a payment-blocking exception on an
+invoice they entered or approved, and whoever creates a payment run cannot
+approve or send it. The flag is kept in the settings themselves
 (`settings.control_review`, which `PATCH /api/organization` refuses to
 change), so every reader sees the opt-out and its flag together.
+
+Erasing a writer counts as the workspace ending their membership, whether the
+account goes or only the membership. A workflow or an experiment that no
+longer exists is not listed.
 
 ### Freeing an address held by an abandoned workspace
 

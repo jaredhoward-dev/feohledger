@@ -66,6 +66,23 @@ router = APIRouter(prefix="/organization/suspended-config", tags=["organization"
 _AUDIT_UNAVAILABLE = "The change could not be recorded in the audit trail, so it was not made."
 
 
+class ControlRail(BaseModel):
+    """Where payments or cards go now (``control_review.detail_of``)."""
+
+    #: ``payments`` | ``cards``.
+    rail: str
+    provider: str | None = None
+    #: The provider was picked by the card region, not chosen.
+    provider_auto: bool = False
+    #: ``sandbox`` | ``live``.
+    environment: str
+    #: Payments: ``processor`` | ``record_only``. None on an extra route.
+    mode: str | None = None
+    #: Cards: ``platform`` | ``byok``, and the country code cards are issued in.
+    program: str | None = None
+    region: str | None = None
+
+
 class SuspendedConfigItem(BaseModel):
     id: str
     #: ``sso`` | ``credential`` | ``webhook`` | ``custom_domain`` |
@@ -79,6 +96,12 @@ class SuspendedConfigItem(BaseModel):
     #: custom domain, the webhook's URL, the credential's provider, the
     #: intake address. Shown only to the people who may see the list.
     target: str | None = None
+    #: The CFO threshold (a decimal string) in the reporting currency it is
+    #: compared in; None when unset, and the currency None when unknown.
+    amount: str | None = None
+    currency: str | None = None
+    #: The ``payment_rail`` control, in parts for the page to label.
+    rails: list[ControlRail] = []
     #: The account that last wrote it, as the roster shows it to admins.
     written_by_id: str | None = None
     written_by_name: str | None = None
@@ -91,7 +114,7 @@ class SuspendedConfigItem(BaseModel):
     #: until confirmed. Never discarded from here.
     suspended: bool = True
     #: A payment control whose writer left (§948): still in force, except that
-    #: the exception queue's segregation opt-out reads as on meanwhile.
+    #: the two segregation opt-outs read as on meanwhile.
     flagged: bool = False
     #: The ``partner.members_ended`` reason (``partner_staff_removed`` /
     #: ``partner_detached``).
@@ -115,13 +138,16 @@ class ReconfirmRequest(BaseModel):
     step_up: MFAStepUpRequest | None = None
 
 
-def _item(row, *, target: str | None, writer: MemberName | None) -> SuspendedConfigItem:
+def _item(
+    row, *, target: str | None, detail: dict, writer: MemberName | None
+) -> SuspendedConfigItem:
     return SuspendedConfigItem(
         id=str(row.id),
         kind=row.kind,
         item_key=row.item_key,
         label=row.label,
         target=target,
+        **detail,
         written_by_id=str(row.written_by_id) if row.written_by_id else None,
         written_by_name=writer.full_name if writer is not None else None,
         written_by_email=writer.email if writer is not None else None,
@@ -135,6 +161,7 @@ def _item(row, *, target: str | None, writer: MemberName | None) -> SuspendedCon
 async def _list(db: AsyncSession, org: Organization, *, can_confirm: bool) -> SuspendedConfigList:
     rows = await config_suspension.list_suspended(db, org.id)
     rows += await config_suspension.list_unconfirmed(db, org.id)
+    rows = await control_review.drop_gone(db, org, rows)
     ids = {r.written_by_id for r in rows if r.written_by_id}
     owner_id = await workspace_owner.owner_user_id(db, org.id)
     if owner_id is not None:
@@ -146,6 +173,7 @@ async def _list(db: AsyncSession, org: Organization, *, can_confirm: bool) -> Su
         _item(
             r,
             target=await config_suspension.target_of(db, org, r),
+            detail=control_review.detail_of(org, r),
             writer=people.get(r.written_by_id) if r.written_by_id else None,
         )
         for r in rows
@@ -241,12 +269,9 @@ async def reconfirm_suspended_config(
         "was_flagged": config_suspension.flagged_for_review(row),
     }
     config_suspension.reconfirm(row, confirmer_id=user_id)
-    if (row.kind, row.item_key) == (
-        config_suspension.KIND_CONTROL,
-        control_review.EXCEPTION_SEGREGATION,
-    ):
+    if row.kind == config_suspension.KIND_CONTROL and row.item_key in control_review.HELD_ON:
         # The opt-out counts again, from this commit.
-        control_review.set_segregation_marker(org, False)
+        control_review.set_segregation_marker(org, row.item_key, False)
     try:
         await db.flush()
         await record_auth_audit_or_raise(
