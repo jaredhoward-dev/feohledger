@@ -69,8 +69,10 @@ describe('ApprovalMatrixEditor', () => {
 	});
 
 	it('says under the level what would stop it from being saved', () => {
-		expect(html(sound)).not.toContain('role="status"');
-		expect(html({ ...sound, required_approvals: 2 })).toContain('data-testid="approvers-short"');
+		expect(html(sound)).not.toContain('field-warning');
+		const short = html({ ...sound, required_approvals: 2 });
+		expect(short).toContain('data-testid="approvers-short"');
+		expect(short).toContain('field-warning');
 		expect(html({ ...sound, min_amount: '9', max_amount: '1' })).toContain(
 			en['approvalMatrix.bandEmpty']
 		);
