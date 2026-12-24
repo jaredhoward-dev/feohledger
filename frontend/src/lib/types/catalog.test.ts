@@ -8,10 +8,12 @@ import {
 	PUNCHOUT_STATUS_LABEL_KEYS,
 	PUNCHOUT_STATUS_TONES,
 	punchoutStatusLabelKey,
+	resumablePunchoutSessions,
 	type PunchoutSessionStatus
 } from './catalog';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
 import punchoutModal from '#lib/components/modals/PunchoutModal.svelte?raw';
+import type { PunchoutSessionSummary } from './catalog.ts';
 
 /**
  * Map-completeness guard for the punch-out session-status labels.
@@ -104,5 +106,40 @@ describe('PunchoutModal, a session that has waited', () => {
 
 	it('has its sentence in the catalogue', () => {
 		expect(EN_ALL['catalogs.punchout.cartNotArrived']).toBeTruthy();
+	});
+});
+
+/**
+ * The way back to a session the buyer left (decisions §939). The server lists
+ * the caller's own open sessions; the panel offers exactly the ones it can do
+ * something with.
+ */
+describe('resuming a punch-out session', () => {
+	const row = (id: string, status: string): PunchoutSessionSummary => ({
+		id,
+		catalog_id: 'c1',
+		status,
+		cart_line_count: 0,
+		cart_total: null,
+		currency: null,
+		created_at: '2026-12-24T10:00:00+00:00',
+		returned_at: null
+	});
+
+	it('offers the sessions still waiting for a cart or holding one, in the order given', () => {
+		const rows = [row('a', 'returned'), row('b', 'pending'), row('c', 'pending')];
+		expect(resumablePunchoutSessions(rows).map((r) => r.id)).toEqual(['a', 'b', 'c']);
+	});
+
+	it('offers nothing it could not act on, whatever the server sends', () => {
+		const rows = [row('a', 'converted'), row('b', 'expired'), row('c', 'abandoned')];
+		expect(resumablePunchoutSessions(rows)).toEqual([]);
+	});
+
+	it('opens a session through the session read, which states the wait', () => {
+		// A session the panel started and one it resumed are read the same way,
+		// so the overdue note needs nothing of its own (§916).
+		expect(punchoutModal).toMatch(/async function resume\([^)]*\)[^}]*getPunchoutSession\(/);
+		expect(punchoutModal).toContain('listOpenPunchoutSessions(catalog.id)');
 	});
 });
