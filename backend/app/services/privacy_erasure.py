@@ -139,6 +139,7 @@ from app.services.privacy_documents import (
     collect_subject_documents,
     delete_subject_documents,
 )
+from app.services.report_leavers import settle_in_erasure, without_members
 from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 from app.services.scheduled_reports import remove_recipients
@@ -1082,14 +1083,17 @@ async def _erase_user_tenant_content(
 
 async def _take_off_reports(
     tenant_db: AsyncSession | None,
+    control_db: AsyncSession,
     *,
+    subject_id: uuid.UUID,
     organization_id: uuid.UUID,
     addresses: Collection[str],
     actor_id: uuid.UUID | None,
     result: ErasureResult,
 ) -> None:
     """Take ``addresses`` (what this workspace knows the person by) off its
-    scheduled reports' recipient lists (decisions §888).
+    scheduled reports' recipient lists (decisions §888), with any address an
+    ended membership still owes them (§947). Nothing is queued for later.
 
     Raises ``scheduled_reports.ReportBeingSent`` when one of them is being
     sent, so it runs before anything is deleted from storage, any session is
@@ -1098,8 +1102,18 @@ async def _take_off_reports(
     reported done with the address still listed.
     """
     if tenant_db is not None:
+        owed = await without_members(
+            control_db,
+            organization_id,
+            await settle_in_erasure(
+                control_db, organization_id=organization_id, user_id=subject_id
+            ),
+        )
         result.report_recipient_entries_removed = await remove_recipients(
-            tenant_db, organization_id=organization_id, addresses=addresses, actor_id=actor_id
+            tenant_db,
+            organization_id=organization_id,
+            addresses={*addresses, *owed},
+            actor_id=actor_id,
         )
 
 
@@ -1162,6 +1176,8 @@ async def _erase_former_member(
         )
     await _take_off_reports(
         tenant_db,
+        control_db,
+        subject_id=subject_id,
         organization_id=organization_id,
         addresses=addresses,
         actor_id=actor_id,
@@ -1520,6 +1536,8 @@ async def erase_user(
     if membership_only:
         await _take_off_reports(
             tenant_db,
+            control_db,
+            subject_id=subject_id,
             organization_id=organization_id,
             addresses=[user.email],
             actor_id=actor_id,
@@ -1580,6 +1598,8 @@ async def erase_user(
     # Before the hand-over, which commits in other workspaces.
     await _take_off_reports(
         tenant_db,
+        control_db,
+        subject_id=subject_id,
         organization_id=organization_id,
         addresses=[] if tombstoned else [user.email],
         actor_id=actor_id,

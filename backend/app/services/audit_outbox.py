@@ -40,6 +40,11 @@ twice — the ``subscription_audits`` pattern (``services/billing/dunning_sweep`
 ``lambda`` mode an SQS hand-off is not "the row exists", and the
 already-written check could not see a row still on its way.
 
+**One kind of row is work, not a copy.** ``report_leavers.ACTION`` owes the
+workspace the removal of a leaver's address from its scheduled reports, which
+writes its own audit rows (decisions §947). It is queued, retried and stamped
+like the rest; delivered, it keeps no address.
+
 **PII.** ``details`` holds what the audit row holds (addresses of the people
 it is about, as ``user.deleted`` does; an erased account's row holds its id
 and no address, §875). Nothing here logs it; errors are
@@ -61,6 +66,7 @@ from app.config import settings
 from app.models.audit_outbox import AuditOutbox
 from app.models.organization import Organization
 from app.models.workflow import AuditLog
+from app.services import report_leavers
 from app.services.sweep_health import SWEEP_AUDIT_OUTBOX, run_sweep_loop
 
 logger = logging.getLogger(__name__)
@@ -253,7 +259,9 @@ async def deliver_now(row_ids: list[uuid.UUID]) -> None:
                     await _deliver(control_db, row_id, now=_now(), late=False)
                 except Exception as exc:  # noqa: BLE001 — still queued
                     kind = exc.__class__.__name__
-                    logger.error("%s: outbox_id=%s err=%s", ALERT_ENQUEUED, row_id, kind)
+                    # A report mid-send is ordinary: the sweep tries again.
+                    level = logging.INFO if kind == "ReportBeingSent" else logging.ERROR
+                    logger.log(level, "%s: outbox_id=%s err=%s", ALERT_ENQUEUED, row_id, kind)
                     await control_db.rollback()
                     await _record_failure(control_db, row_id, kind, now=_now())
     except Exception as exc:  # noqa: BLE001 — the control plane went; the rows are committed
@@ -286,6 +294,22 @@ async def _deliver(
         await control_db.rollback()
         return
     row, db_name = found
+    delivered: dict = {"delivered_at": now}
+    if row.action == report_leavers.ACTION:
+        leaver = dict(
+            row_id=row.id,
+            db_name=db_name,
+            organization_id=row.organization_id,
+            user_id=row.entity_id,
+            addresses=await report_leavers.without_members(
+                control_db, row.organization_id, row.details.get("addresses", ())
+            ),
+        )
+        await control_db.rollback()
+        await report_leavers.deliver(**leaver)
+        delivered["details"] = {}
+        await _stamp_delivered(control_db, row_id, delivered)
+        return
     payload = dict(
         row_id=row.id,
         db_name=db_name,
@@ -302,10 +326,14 @@ async def _deliver(
     )
     await control_db.rollback()  # no control lock held across the tenant round trip
     await _write_tenant_row(**payload)
+    await _stamp_delivered(control_db, row_id, delivered)
+
+
+async def _stamp_delivered(control_db: AsyncSession, row_id: uuid.UUID, values: dict) -> None:
     await control_db.execute(
         update(AuditOutbox)
         .where(AuditOutbox.id == row_id, AuditOutbox.delivered_at.is_(None))
-        .values(delivered_at=now)
+        .values(**values)
     )
     await control_db.commit()
 

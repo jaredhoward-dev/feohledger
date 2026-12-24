@@ -263,6 +263,17 @@ def _end_delegations_to_ended(session, _flush_context, _instances) -> None:
         )
 
 
+@event.listens_for(Session, "before_flush")
+def _take_leavers_off_reports(session, _flush_context, _instances) -> None:
+    """A membership ended or deleted here also leaves this workspace's
+    scheduled reports (decisions §947). A listener for the reason above: the
+    paths that end one share the attribute, not a function."""
+    if session.dirty or session.deleted:
+        from app.services.report_leavers import owe_for_flush
+
+        owe_for_flush(session)
+
+
 def roles_in_force(membership) -> list:
     """The roles of ``membership`` that grant anything: every role, less the
     money roles (`api/permissions.money_role`) while they are HELD

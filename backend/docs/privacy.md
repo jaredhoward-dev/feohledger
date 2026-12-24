@@ -363,7 +363,8 @@ and ends that workspace's sessions. It does **not** erase the workspace's
 records of the person: their notifications, the name stamped on chat messages
 they wrote, their documents, the invitations the workspace sent them and its
 assistant-meter rows stay, as the audit trail does, and so do their assistant
-conversations and their address on a scheduled report. Those are still personal
+conversations. (Their address does come off the scheduled reports,
+[below](#scheduled-report-recipients).) Those are still personal
 data the workspace holds, so both routes accept the **account id** as the
 `identifier` of a `user` subject (it is the `actor_id` the workspace's own
 audit trail names them by):
@@ -382,7 +383,9 @@ audit trail names them by):
   is left alone if a member here has that address now. Without an invitation
   naming them (never invited, or the account was erased since and the
   invitation redacted with it), an admin removes the address on the report
-  itself ([below](#scheduled-report-recipients)).
+  itself ([below](#scheduled-report-recipients)). That matters only for someone
+  who went before decisions §947: since then the ending itself takes the
+  address off, and an erasure also takes off whatever that still owed.
 
 An admin deleting someone whose account **only this workspace uses** deletes
 the account row itself, with its passkeys, roles and invitations (they go by
@@ -1048,14 +1051,31 @@ still listed. The admin's erasure, its override and the person's own deletion
 all answer it. The `erasure-deferral-close` sweep never does: it closes
 requests whose account is already erased and erases nothing itself.
 
-**What it does not reach: the person's address on another workspace's
-reports.** Erasing the account changes the report lists of the workspace the
-request ran in and no other. A workspace the person had left, or was
-deactivated in, keeps the address on its reports and goes on sending to it. Its
-own later erasure of that person cannot find it either: the account's address
-is a tombstone by then, and the account's erasure also redacted the invitation
-that workspace held, which was its only other copy. An admin there has to take
-the address off the report by hand (`docs/followups.md`).
+**Ending a membership takes the address off too** (decisions §947): leaving,
+an admin's removal or deactivation, SCIM, and a partner's offboarding or
+detach. Each workspace changes its own lists, when it ends the membership.
+
+- The change that ends the membership writes one control-plane `audit_outbox`
+  row (`scheduled_report.member_left`) in its own transaction, with the
+  addresses the workspace knows the person by: the account's, and any it
+  invited them at. It is acted on right after the commit
+  (`services/report_leavers`), and by the `audit-outbox` sweep if that fails.
+  Once done the row keeps no address.
+- Ending access never waits for a report being sent, and is never refused by
+  one. That run may still reach the person; the next does not.
+- Each report changed gets a `scheduled_report.updated` audit row with
+  `reason: membership_ended` and the person's `user_id`, no address. Switching
+  the membership back on does not restore the address; those rows name the
+  reports, so an admin can add it again.
+- An address a member in force here has stays. So does any recipient who is
+  not a member: nothing matches them.
+
+**What neither reaches.** A person's own account deletion changes the report
+lists of the workspace it runs in and no other; the others are controllers of
+their own lists, and took the address off when they ended the membership. Two
+kinds of address stay until an admin removes them by hand
+(`docs/followups.md`): those of people who went before §947, and an address the
+person had before they changed it, which the workspace no longer knows.
 
 ### Signup verifications
 
@@ -1080,7 +1100,7 @@ happens to the account.
 | This workspace's records of the person | erased by the row above: notifications and assistant conversations deleted, chat author name cleared, their address taken off this workspace's scheduled reports, the person's own documents deleted, its invitations of them and its assistant-meter rows deleted; money trail and audit trail kept | the same, in the workspace the request is made from |
 | The account, when **no other workspace uses it** | erased: the row above in full. The tombstone keeps its membership row so the trail can resolve the id, but not its role grants: they are removed (uncounted, as on the shared row below), so no custom role is left "assigned" to someone no roster shows | erased: the row above in full, role grants included |
 | The account, when **other workspaces use it** | **untouched**: address, name, password, second factor, passkeys, language and identity-provider link are the person's. The membership here is deleted, with its roles, notification preferences, push devices and out-of-office; delegations in this workspace that name the person are cleared; this workspace's sessions end | refused until the person is an active member of no other workspace |
-| Other workspaces | untouched: their memberships, sessions, data, money trail and invitations | untouched, apart from the account's identity now reading as erased wherever a row still points at it, including on the invitation they accepted there. Their address stays on those workspaces' scheduled reports ([above](#scheduled-report-recipients)) |
+| Other workspaces | untouched: their memberships, sessions, data, money trail and invitations | untouched, apart from the account's identity now reading as erased wherever a row still points at it, including on the invitation they accepted there. Their address on those workspaces' scheduled reports is those workspaces' to remove, and went when each ended the membership ([above](#scheduled-report-recipients)) |
 
 **A workspace's erasure of a shared person answers exactly as the erasure of
 a sole member does.** The response, the `privacy.erasure` audit row and the
