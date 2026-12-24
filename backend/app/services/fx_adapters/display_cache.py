@@ -27,7 +27,7 @@ its own costs one call per worker per TTL, and Redis stays the token blocklist.
 from __future__ import annotations
 
 import asyncio
-import hmac
+import hashlib
 import json
 import logging
 import secrets
@@ -53,9 +53,12 @@ MAX_ENTRIES = 1024
 #: again. Without it every read in the window would wait out a timeout.
 OUTAGE_RETRY_SECONDS = 30.0
 
-#: Keys the configuration digest. Random per process and never written
-#: anywhere, so a digest says nothing about the credential behind it.
-_DIGEST_KEY = secrets.token_bytes(32)
+#: Salts the configuration digest. Random per process and never written
+#: anywhere, so a digest says nothing about the credential behind it. That is
+#: what protects it, not the rounds: they stay few because every display read
+#: derives one on the event loop.
+_DIGEST_SALT = secrets.token_bytes(32)
+_DIGEST_ROUNDS = 1_000
 
 
 @dataclass(frozen=True)
@@ -101,7 +104,9 @@ def _now() -> float:
 
 def _config_digest(config: dict) -> str:
     canonical = json.dumps(config, sort_keys=True, default=str).encode()
-    return hmac.new(_DIGEST_KEY, canonical, "sha256").hexdigest()
+    # A key derivation, as in `services/mfa._keyed_digest`: the configuration
+    # holds a credential, and a plain or keyed SHA-256 is not for those.
+    return hashlib.pbkdf2_hmac("sha256", canonical, _DIGEST_SALT, _DIGEST_ROUNDS).hex()
 
 
 def _is_outage(exc: Exception) -> bool:

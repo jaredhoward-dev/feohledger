@@ -50194,8 +50194,8 @@ gets a live rate.
   answer) is raised at once. Those are answers, and an old rate would hide
   them. No failure is ever stored, nor is a zero, negative or non-finite rate.
 * **Key:** workspace, provider, a digest of its configuration, currency pair,
-  and the rate date (none for the current rate). The digest is an HMAC under a
-  key drawn per process, so it is of no use outside the process and is never
+  and the rate date (none for the current rate). The digest is a PBKDF2 under a
+  salt drawn per process, so it is of no use outside the process and is never
   logged; a changed credential or setting starts afresh. The workspace is in
   the key as well, so two workspaces never share a rate even on one credential.
 * **Seen by the reader:** both responses carry `fx_rates[]` with each rate's
