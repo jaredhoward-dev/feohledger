@@ -1371,6 +1371,7 @@ export const en = {
 	'payments.history.usdFigureCorrect': "Correct USD figure",
 	'payments.history.usdFigureCorrectAria': "Correct USD figure — invoice {invoice}",
 	'payments.history.filter.needsUsdFigure': "No USD figure",
+	'payments.history.filter.vendor': "Filter by vendor",
 	'payments.history.usdReported': "For the 1099: {amount}",
 	'payments.usdFigure.title': "US-dollar figure for the 1099",
 	'payments.usdFigure.intro': "This payment was not made in US dollars. Enter what it came to in dollars and the rate you used. Nothing is converted for you.",

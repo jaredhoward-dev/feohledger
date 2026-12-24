@@ -1,7 +1,7 @@
 /**
  * The `/payments` query parameters that are not plain strings: the `?run=`
  * deep link, the queue's `?currency=` filter and History's
- * `?needs_usd_figure=` filter. Pure, so the parsing and the
+ * `?needs_usd_figure=` and `?vendor_id=` filters. Pure, so the parsing and the
  * chip roster are unit-tested apart from the 5,000-line page.
  */
 
@@ -13,8 +13,23 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * run dialog's request path, so anything else is dropped rather than sent.
  */
 export function runIdFromUrl(params: Pick<URLSearchParams, 'get'>): string | null {
-	const raw = params.get('run')?.trim() ?? '';
+	return uuidParam(params, 'run');
+}
+
+function uuidParam(params: Pick<URLSearchParams, 'get'>, name: string): string | null {
+	const raw = params.get(name)?.trim() ?? '';
 	return UUID_RE.test(raw) ? raw.toLowerCase() : null;
+}
+
+/**
+ * History's vendor filter (`?vendor_id=<id>`, the name the API uses too): the
+ * payments of that vendor's invoices. `''` for every vendor. Only a UUID:
+ * anything else would be a 422, so it reads as no filter.
+ */
+export const VENDOR_ID_PARAM = 'vendor_id';
+
+export function vendorIdFromUrl(params: Pick<URLSearchParams, 'get'>): string {
+	return uuidParam(params, VENDOR_ID_PARAM) ?? '';
 }
 
 /**

@@ -1285,6 +1285,7 @@ export const messages = {
 	'payments.history.usdFigureCorrect': "Corrigir valor em USD",
 	'payments.history.usdFigureCorrectAria': "Corrigir valor em USD — fatura {invoice}",
 	'payments.history.filter.needsUsdFigure': "Sem valor em USD",
+	'payments.history.filter.vendor': "Filtrar por fornecedor",
 	'payments.history.usdReported': "Para o 1099: {amount}",
 	'payments.usdFigure.title': "Valor em dólares para o 1099",
 	'payments.usdFigure.intro': "Este pagamento não foi feito em dólares americanos. Informe quanto ele representou em dólares e a taxa usada. Nada é convertido para você.",

@@ -181,6 +181,57 @@ async def test_payment_counts_honour_the_lists_population_filters(realdb):
 
 
 @pytest.mark.asyncio
+async def test_the_vendor_filter_narrows_the_list_and_its_counts_alike(realdb):
+    """`vendor_id` is the vendor of the invoice paid, by id and never by name:
+    a second vendor under the same printed name stays out of both answers
+    (the History vendor control, decisions §915)."""
+    import uuid
+
+    from app.models.vendor import Vendor
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    wanted, namesake, unpaid = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        for vid in (wanted, namesake, unpaid):
+            s.add(Vendor(id=vid, organization_id=org_id, entity_id=ent, name="Samename Ltd"))
+        await s.flush()
+        for n, (vid, status) in enumerate(
+            [(wanted, "completed"), (wanted, "pending"), (namesake, "completed"), (None, "failed")]
+        ):
+            inv = Invoice(
+                organization_id=org_id,
+                entity_id=ent,
+                invoice_number=f"PVEND-{n}",
+                vendor_name="Samename Ltd",
+                vendor_id=vid,
+                amount=Decimal("10.00"),
+                currency="USD",
+                status=InvoiceStatus.approved,
+            )
+            s.add(inv)
+            await s.flush()
+            s.add(Payment(invoice_id=inv.id, entity_id=ent, amount=Decimal("10.00"), status=status))
+        await s.commit()
+
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        listed = (await c.get(f"/api/payments?vendor_id={wanted}")).json()
+        counted = (await c.get(f"/api/payments/counts?vendor_id={wanted}")).json()
+        assert {i["invoice_number"] for i in listed["items"]} == {"PVEND-0", "PVEND-1"}
+        assert counted == {"total": 2, "by_status": {"completed": 1, "pending": 1}}
+        assert listed["total"] == counted["total"]
+
+        # It combines with the search leg, which shares its invoice join.
+        both = f"vendor_id={wanted}&search=PVEND-1"
+        assert (await c.get(f"/api/payments?{both}")).json()["total"] == 1
+        assert (await c.get(f"/api/payments/counts?{both}")).json()["by_status"] == {"pending": 1}
+
+        none = (await c.get(f"/api/payments/counts?vendor_id={unpaid}")).json()
+        assert none == {"total": 0, "by_status": {}}
+
+
+@pytest.mark.asyncio
 async def test_payment_counts_ignore_a_status_param(realdb):
     """`status` is the dimension being tallied, so the chips must not apply it.
 

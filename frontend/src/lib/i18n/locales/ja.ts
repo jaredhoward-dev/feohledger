@@ -1272,6 +1272,7 @@ export const messages = {
 	'payments.history.usdFigureCorrect': "米ドル額を訂正",
 	'payments.history.usdFigureCorrectAria': "米ドル額を訂正 — 請求書 {invoice}",
 	'payments.history.filter.needsUsdFigure': "米ドル額なし",
+	'payments.history.filter.vendor': "取引先で絞り込む",
 	'payments.history.usdReported': "1099 用: {amount}",
 	'payments.usdFigure.title': "1099 用の米ドル額",
 	'payments.usdFigure.intro': "この支払いは米ドル建てではありません。米ドルでの金額と使用したレートを入力してください。自動では換算されません。",
