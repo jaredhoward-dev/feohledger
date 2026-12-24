@@ -487,7 +487,7 @@ async def record_ended(
     sweep (`services/audit_outbox`); the other children's rows are written
     and the offboarding goes ahead. One client's trail being down must not
     keep a firm's leaver in every client (decisions §703)."""
-    from app.services import audit_outbox, config_suspension
+    from app.services import audit_outbox, config_suspension, control_review
     from app.services.admin_independence import dependent_admin_user_ids, has_independent_admin
     from app.services.audit_dispatch import record_auth_audit_or_raise
 
@@ -533,6 +533,16 @@ async def record_ended(
             # keeps writing after the leaver is gone (§703).
             "suspended": await config_suspension.suspend_dependent_writes(
                 db, org_id=child_id, leaver_ids=staff, reason=reason
+            ),
+            # The payment controls among them: still in force, listed for the
+            # owner or an independent admin to confirm (§948).
+            "controls_to_review": await control_review.flag_for_review(
+                db,
+                org_id=child_id,
+                leaver_ids=staff,
+                dependents_too=True,
+                reason=reason,
+                event="partner.members_ended",
             ),
         }
         # Everyone the leavers added here, whatever their role, and the money

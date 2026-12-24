@@ -81,6 +81,8 @@ from app.schemas.auth import (
 )
 from app.services import (
     admin_independence,
+    config_suspension,
+    control_review,
     email_budget,
     membership_invitations,
     partner_staff,
@@ -574,6 +576,8 @@ async def create_role(
         permissions=permissions,
     )
     db.add(role)
+    await db.flush()
+    await control_review.record_bank_change_role(db, role=role, before=None, writer=user)
     await db.commit()
     await db.refresh(role)
 
@@ -641,8 +645,10 @@ async def update_role(
         role.description = body.description
         changed_fields.append("description")
     if new_permissions is not None and set(new_permissions) != set(role.permissions or []):
+        had = role.permissions
         role.permissions = new_permissions
         changed_fields.append("permissions")
+        await control_review.record_bank_change_role(db, role=role, before=had, writer=user)
     await db.commit()
     await db.refresh(role)
 
@@ -717,6 +723,12 @@ async def delete_role(
         )
     )
     await db.delete(role)
+    await config_suspension.record_removed(
+        db,
+        org_id=org_id,
+        kind=config_suspension.KIND_CONTROL,
+        item_key=f"{control_review.BANK_CHANGE_ROLE_PREFIX}{role_id}",
+    )
     await db.commit()
 
     await dispatch_auth_audit(

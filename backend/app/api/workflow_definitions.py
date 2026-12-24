@@ -35,6 +35,7 @@ from app.schemas.workflow import (
 from app.schemas.workflow import (
     WorkflowVersion as WorkflowVersionSchema,
 )
+from app.services import control_review
 from app.services.audit_dispatch import dispatch_audit
 from app.services.segregation_holds import KIND_WORKFLOW_APPROVER
 from app.services.workflow_approvers import naming_approvers
@@ -338,6 +339,28 @@ async def create_workflow(
         return await _add_workflow(db, defn, user=user, org_id=org_id)
 
 
+async def _record_controls(
+    defn: WorkflowDefinition,
+    user: User,
+    *,
+    before: object = None,
+    created: bool = False,
+    in_force: bool = False,
+) -> None:
+    """Who decided what this workflow approves on (decisions §948). Before the
+    caller commits the steps."""
+    await control_review.record_approval_steps(
+        org_id=defn.organization_id,
+        item_key=f"{control_review.WORKFLOW_PREFIX}{defn.id}",
+        label=defn.name,
+        writer=user,
+        before=[before],
+        after=[defn.steps_config],
+        in_force=in_force,
+        created=created,
+    )
+
+
 async def _add_workflow(
     db: AsyncSession, defn: WorkflowDefinition, *, user: User, org_id: uuid.UUID
 ) -> WorkflowDefinitionResponse:
@@ -370,6 +393,7 @@ async def _add_workflow(
             "entity_id": str(defn.entity_id),
         },
     )
+    await _record_controls(defn, user, created=True)
     await db.commit()
     await db.refresh(defn)
     return _shown(defn)
@@ -430,6 +454,7 @@ async def create_workflow_from_template(
         entity_id=defn.id,
         details={"template_key": body.template_key, "name": body.name},
     )
+    await _record_controls(defn, user, created=True)
     await db.commit()
     await db.refresh(defn)
     return _shown(defn)
@@ -499,6 +524,7 @@ async def import_workflow(
         entity_id=defn.id,
         details={"name": defn.name, "schema_version": export.schema_version},
     )
+    await _record_controls(defn, user, created=True)
     await db.commit()
     await db.refresh(defn)
     return _shown(defn)
@@ -577,7 +603,11 @@ async def update_workflow(
                 refuse_unsignable_levels(*arms, status_code=409)
         elif new_steps_config is not None:
             approvers.refuse_added(new_steps_config, before=defn.steps_config)
+        steps_before, was_active = defn.steps_config, defn.is_active
         await _apply_update(db, defn, body, new_steps_config, user=user, org_id=org_id)
+        await _record_controls(
+            defn, user, before=steps_before, in_force=defn.is_active and not was_active
+        )
         await db.commit()
     await db.refresh(defn)
     return _shown(defn)
@@ -823,6 +853,7 @@ async def restore_version(
             actor_id=user.id,
             note=f"Auto-saved before restoring version {version.version_number}",
         )
+        steps_before = defn.steps_config
         defn.steps_config = with_canonical_types(version.steps_config)
 
         await dispatch_audit(
@@ -835,6 +866,7 @@ async def restore_version(
             entity_id=defn.id,
             details={"restored_version_number": version.version_number},
         )
+        await _record_controls(defn, user, before=steps_before)
         await db.commit()
     await db.refresh(defn)
     return _shown(defn)
@@ -1082,6 +1114,8 @@ async def delete_workflow(
     )
     await db.execute(sql_delete(WorkflowVersion).where(WorkflowVersion.definition_id == defn.id))
     await db.delete(defn)
+    await db.commit()
+    await control_review.forget(org_id, f"{control_review.WORKFLOW_PREFIX}{workflow_id}")
 
 
 class BulkDeleteWorkflowRequest(BaseModel):
@@ -1178,4 +1212,8 @@ async def bulk_delete_workflows(
         await db.delete(defn)
         deleted.append(raw_id)
 
+    await db.commit()
+    await control_review.forget(
+        org_id, *(f"{control_review.WORKFLOW_PREFIX}{uuid.UUID(d)}" for d in deleted)
+    )
     return BulkDeleteWorkflowResponse(deleted=deleted, failed=failed)
