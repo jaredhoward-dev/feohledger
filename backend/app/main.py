@@ -12,6 +12,7 @@ from app.api import (
     admin,
     analytics,
     api_keys,
+    approval_steps,
     assistant,
     audit,
     auth,
@@ -861,6 +862,7 @@ app.include_router(goods_receipts.router, prefix="/api")
 app.include_router(commerce.router, prefix="/api")
 app.include_router(inspections.router, prefix="/api")
 app.include_router(invoices.router, prefix="/api")
+app.include_router(approval_steps.router, prefix="/api")
 app.include_router(email_actions.public_router, prefix="/api")
 app.include_router(notifications.router, prefix="/api")
 app.include_router(purchase_orders.router, prefix="/api")

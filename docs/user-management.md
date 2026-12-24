@@ -125,6 +125,9 @@ Approve / reject, and recalling an approval back to review
 (`POST /recall-approval`, decisions §374), are gated on the `invoice.approve`
 permission (`require_permission`), which admin, AP manager and CFO hold by
 default and a clerk does not (`backend/app/api/permissions.py::ROLE_DEFAULT_PERMISSIONS`).
+Replacing an invoice's unreadable approval steps (`POST /replace-approval-steps`,
+decisions §945) is the admin role's alone, and whoever does it cannot approve
+that invoice.
 The detail modal mirrors this with `canWrite` (a manage role, or an entry role
 inside the entry window) for Save, the line-item editor, the file controls,
 Extract and Reset; an entry-only caller's Submit is offered on a `new` invoice

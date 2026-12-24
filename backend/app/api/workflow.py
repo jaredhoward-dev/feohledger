@@ -56,6 +56,7 @@ from app.schemas.workflow import (
 )
 from app.services import paid_invoice_freeze
 from app.services import review as review_svc
+from app.services.approval_steps_repair import replace_steps_verdicts
 from app.services.erp_send import schedule_auto_send, start_erp_send
 from app.services.extraction_dispatch import dispatch_extraction
 from app.services.invoice_warnings import (
@@ -646,7 +647,9 @@ async def review_actions(
     ``erp_bill_confirm_refusal``, what ``GET /erp-bill-confirmation`` and ``POST
     /confirm-erp-bill`` answer before they call the ERP (§587), and
     ``erp_bill_void.invoice_void_refusal`` what ``POST /void-erp`` answers
-    before it calls the ERP (§595). The modal offers
+    before it calls the ERP (§595), and, only on an invoice in review whose own
+    steps can't be read, ``replace_steps``, what ``POST
+    /replace-approval-steps`` answers (§945). The modal offers
     an action exactly when its verdict is ``null`` and states the refusal
     otherwise, so it never restates a rule.
 
@@ -701,6 +704,9 @@ async def review_actions(
         "void_erp": ebv.invoice_void_refusal(
             invoice, user, void_scope=ebv.bill_void_scope(org.settings)
         ),
+        # `POST /replace-approval-steps` (decisions §945): present only while the
+        # invoice's own steps are what stops its approval.
+        **await replace_steps_verdicts(db, invoice, actor=user, org_settings=org.settings),
     }
 
 
