@@ -73,6 +73,10 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
       color: Theme.of(context).colorScheme.onSurfaceVariant,
       fontSize: 12,
     );
+    // Beside enlarged text the chip leaves the figure no width (a tile gives
+    // its trailing widget all it asks for), so it goes under it instead.
+    final chipBelow = MediaQuery.textScalerOf(context).scale(14) / 14 > 1.15;
+    final plain = reason == null && usdFigure.isEmpty && !chipBelow;
     // One merged announcement for the whole payment row.
     return Semantics(
       label:
@@ -88,7 +92,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
           amount,
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
-        subtitle: reason == null && usdFigure.isEmpty
+        subtitle: plain
             ? Text(detail)
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -101,10 +105,15 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                       style: noteStyle,
                     ),
                   for (final line in usdFigure) Text(line, style: noteStyle),
+                  if (chipBelow)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: _statusChip(l, p.status),
+                    ),
                 ],
               ),
-        isThreeLine: reason != null || usdFigure.isNotEmpty,
-        trailing: _statusChip(l, p.status),
+        isThreeLine: !plain,
+        trailing: chipBelow ? null : _statusChip(l, p.status),
       ),
     );
   }

@@ -409,7 +409,7 @@ Follow these conventions on every new screen/widget:
   `expectNoClippedTextWhileScrolling`, which fail on an overflow, a `Text`
   shorter than its lines, or a `Text` cut by a clipping ancestor. The
   screens with KPI cards (Pay, cash flow, contract detail), the Home tab
-  (in every catalogue), the invoices list, the workspace switcher sheet and
+  and the payment history (in every catalogue), the invoices list, the workspace switcher sheet and
   the refused sign-in (both in every catalogue) run it; a new screen with cards or a chip row adds a
   `group('on a 360dp phone', …)` the same way.
 

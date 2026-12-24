@@ -15,6 +15,8 @@ import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/payment_store.dart';
 import 'package:feohledger_mobile/utils/format_locale.dart';
 
+import '../support/layout_guard.dart';
+
 /// The history list is a page of the Pay tab's tab view, with no scaffold of
 /// its own: the test hosts it in one, as `PaymentQueueScreen` does.
 Widget _localized(Widget page) => MaterialApp(
@@ -396,11 +398,7 @@ void main() {
     expect(find.textContaining('Rate '), findsNothing);
   });
 
-  testWidgets('the US-dollar figure is localized, and fits a narrow phone at '
-      'text x1.3', (tester) async {
-    tester.view.physicalSize = const Size(360, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+  testWidgets('the US-dollar figure is localized', (tester) async {
     ApiClient().debugConfigure(
       client: MockClient((req) async => _list([
             _paymentJson('1', currency: 'CAD', extra: _usdFigure),
@@ -413,12 +411,8 @@ void main() {
         locale: const Locale('de'),
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(textScaler: const TextScaler.linear(1.3)),
-          // As main.dart does: figures and dates follow the words.
-          child: FormatLocaleScope(child: child!),
-        ),
+        // As main.dart does: figures and dates follow the words.
+        builder: (context, child) => FormatLocaleScope(child: child!),
         home: const Scaffold(body: PaymentsScreen()),
       ),
     );
@@ -430,7 +424,40 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Kursdatum: 1. Juli 2026'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+  });
+
+  group('on a 360dp phone', () {
+    setUpAll(loadRoboto);
+
+    for (final locale in AppLocalizations.supportedLocales) {
+      for (final scale in phoneTextScales) {
+        testWidgets('every row is whole in $locale at text x$scale',
+            (tester) async {
+          usePhone(tester, textScale: scale);
+          addTearDown(() => setActiveFormatLocale(null));
+          ApiClient().debugConfigure(
+            client: MockClient((req) async => _list([
+                  _paymentJson('1',
+                      amount: '1234567.89', currency: 'CAD', extra: _usdFigure),
+                  _paymentJson('2',
+                      status: 'failed', failureCode: 'provider_declined'),
+                  _paymentJson('3', status: 'pending_compliance'),
+                ])),
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              localizationsDelegates: appLocalizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              builder: (context, child) => FormatLocaleScope(child: child!),
+              home: const Scaffold(body: PaymentsScreen()),
+            ),
+          );
+          await _pumpUntil(tester, find.byType(ListTile));
+          await expectNoClippedTextWhileScrolling(tester);
+        });
+      }
+    }
   });
 
   testWidgets('renders a method icon (CircleAvatar) for each payment',
