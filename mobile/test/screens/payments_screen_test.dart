@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -735,10 +736,12 @@ void main() {
       await tester.pumpWidget(_localized(const PaymentsScreen()));
       await _pumpUntil(tester, find.byType(ListTile));
 
-      expect(
-        find.bySemanticsLabel('Record USD figure, REF-7'),
-        findsOneWidget,
-      );
+      // The button's own node: its name, and the tap that opens the form.
+      final node = tester.getSemantics(action('7'));
+      expect(node.label, 'Record USD figure, REF-7');
+      final data = node.getSemanticsData();
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
+      expect(data.flagsCollection.isButton, isTrue);
       handle.dispose();
     });
 

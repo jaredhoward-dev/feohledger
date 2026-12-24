@@ -146,6 +146,9 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Semantics(
+            // A node of its own: without `container` its name and tap are
+            // merged into the row's announcement above it.
+            container: true,
             button: true,
             enabled: onPressed != null,
             label: '$label, $reference',
