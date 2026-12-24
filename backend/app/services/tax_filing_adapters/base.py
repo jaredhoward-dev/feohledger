@@ -34,8 +34,21 @@ from typing import Protocol
 
 # Batch-level status.
 BATCH_ACCEPTED = "accepted"  # partner accepted the batch for transmission
-BATCH_REJECTED = "rejected"  # partner rejected the whole batch (auth, schema)
+# The partner EXPLICITLY rejected the whole batch: nothing was filed. This is
+# the only status that frees the idempotency key for another send (decisions
+# §911), so an adapter returns it only when the partner's reply says so, never
+# because the reply was empty, unfinished or not understood.
+BATCH_REJECTED = "rejected"
 BATCH_PARTIAL = "partial"  # some forms accepted, some rejected
+# The partner took the batch and its outcome is not final or cannot be told
+# from the reply. In force: the key is held and nothing is sent again.
+BATCH_PENDING = "pending"
+
+IN_FORCE_STATUSES = frozenset({BATCH_ACCEPTED, BATCH_PARTIAL, BATCH_PENDING})
+
+#: ``FilingFormResult.reason_code`` of a form whose outcome the partner has
+#: not given (or gave in a word the adapter does not know).
+FORM_PENDING = "status_pending"
 
 
 @dataclass(frozen=True)
@@ -65,6 +78,9 @@ class FilingFormResult:
     form_type: str
     accepted: bool
     reason_code: str | None = None
+    # The partner holds the form and has not said accepted or rejected. Not
+    # accepted, and NOT rejected either: it may yet be filed.
+    pending: bool = False
 
 
 @dataclass(frozen=True)
@@ -97,10 +113,31 @@ class FilingBatchResult:
                     "form_type": f.form_type,
                     "accepted": f.accepted,
                     "reason_code": f.reason_code,
+                    "pending": f.pending,
                 }
                 for f in self.forms
             ],
         }
+
+
+def status_to_store(result: FilingBatchResult) -> str:
+    """The status a filing row takes for ``result``: the API layer's own check
+    on an adapter's verdict, failing closed toward "in force" (decisions §911).
+
+    ``rejected`` frees the key for another send, so it is stored only when
+    nothing in the result contradicts it: no confirmation number, no accepted
+    form, no form still pending. Anything else an adapter called rejected, and
+    any status word this module does not define, is stored ``pending``."""
+    if result.status in IN_FORCE_STATUSES:
+        return result.status
+    if (
+        result.status == BATCH_REJECTED
+        and not result.confirmation_number
+        and result.accepted_count == 0
+        and not any(f.accepted or f.pending for f in result.forms)
+    ):
+        return BATCH_REJECTED
+    return BATCH_PENDING
 
 
 class TaxFilingAdapter(Protocol):

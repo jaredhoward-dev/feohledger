@@ -2059,6 +2059,20 @@ the runbook, no acceptance record on signup).
       `/payments` that names the vendor. **Trigger:** a user who records or
       checks these figures from the phone, or a request to open one vendor's
       payments in History.
+- [ ] **(c) A 1099 filing stored `pending` is never reconciled with the
+      partner.** A batch the partner took without a final verdict (a
+      confirmation number and no per-form results, a `received` / `queued`
+      form, a reply that cannot be read) is stored `pending`: in force, its
+      key held, so it is never sent twice (decisions §911). Nothing moves it
+      on: no poll, no partner webhook, no operator action, and `/tax` shows a
+      filing's counts and confirmation number but not its status, so the
+      modal reads "0 of N accepted". The `tax1099` adapter's reply mapping is
+      also unconfirmed against the live partner. **Durable fix:** read the
+      partner's status for a pending filing (a sweep or a "check status"
+      action on the adapter interface) and write the final outcome and
+      per-form results onto the same row with an audit row; show a filing's
+      status on `/tax`; confirm the reply shape against the partner's sandbox.
+      **Trigger:** before the first live filing partner.
 - [ ] **(c) A change to a filed 1099 year is shown on `/tax` but cannot be
       filed.** A first recorded dollar figure (decisions §901), or a payment
       recorded afterwards with a date inside the filed year, can take a vendor

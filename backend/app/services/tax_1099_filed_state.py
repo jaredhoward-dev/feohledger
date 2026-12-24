@@ -87,9 +87,10 @@ def filed_state_from_filings(filings: Iterable[_StoredFiling]) -> FiledState:
     """Reduce a year's filings, oldest first, to ``FiledState``.
 
     A batch the partner rejected whole filed nothing and is skipped. Within a
-    batch a form counts as filed only when its own ``accepted`` is true, so a
-    vendor the partner turned away in a ``partial`` batch is still owed a
-    form. A later accepted form for the same vendor and form replaces the
+    batch a form counts as filed when its own ``accepted`` is true, or when
+    the partner still holds it (``pending``), so a vendor the partner turned
+    away in a ``partial`` batch is still owed a form and one whose form is
+    not yet answered is not. A later accepted form for the same vendor and form replaces the
     earlier one: it is the last thing the partner was told."""
     in_force = False
     forms_filed: set[str] = set()
@@ -110,7 +111,9 @@ def filed_state_from_filings(filings: Iterable[_StoredFiling]) -> FiledState:
             if form_type not in _FORMS or form.get("vendor_id") is None:
                 continue
             forms_filed.add(form_type)
-            if form.get("accepted") is True:
+            # A form the partner still holds (``pending``) may yet be filed:
+            # it is not owed a second one (decisions §911).
+            if form.get("accepted") is True or form.get("pending") is True:
                 vendor = _vendor_key(form["vendor_id"])
                 filed[(vendor, form_type)] = amounts.get(vendor)
     return FiledState(filing_in_force=in_force, forms_filed=frozenset(forms_filed), filed=filed)

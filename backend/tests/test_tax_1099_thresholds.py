@@ -151,6 +151,11 @@ async def _filed_vendor_ids(c, year, form_type):
             "idempotency_key": f"thr-{uuid.uuid4().hex[:10]}",
         },
     )
+    if resp.status_code == 409:
+        # No vendor reaches a threshold on this form: nothing is sent
+        # (decisions §911), so nobody was filed.
+        assert resp.json()["detail"]["code"] == "tax_1099_nothing_to_file", resp.text
+        return set()
     assert resp.status_code == 200, resp.text
     return {e["vendor_id"] for e in resp.json()["box_breakdown"]}
 

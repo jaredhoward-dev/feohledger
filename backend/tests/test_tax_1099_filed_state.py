@@ -284,3 +284,39 @@ def test_only_a_filing_in_force_holds_its_idempotency_key():
     assert str(index.dialect_options["postgresql"]["where"]) == f"status <> '{BATCH_REJECTED}'"
     assert not [c for c in table.constraints if isinstance(c, UniqueConstraint)]
     assert not [i for i in table.indexes if i.unique and i is not index]
+
+
+def test_a_form_the_partner_still_holds_is_not_owed_a_second_one():
+    """A `pending` filing is in force (decisions §911). A form in it with no
+    answer yet may still be filed, so the vendor is not marked as owed one; a
+    form the partner did turn away still is."""
+    from types import SimpleNamespace
+
+    held = _row(("NEC-1", "900.00"))
+    refused = _row(("NEC-1", "950.00"))
+    filing = SimpleNamespace(
+        status="pending",
+        result={
+            "forms": [
+                {
+                    "vendor_id": str(held.vendor_id),
+                    "form_type": FORM_NEC,
+                    "accepted": False,
+                    "pending": True,
+                    "reason_code": "status_pending",
+                },
+                {
+                    "vendor_id": str(refused.vendor_id),
+                    "form_type": FORM_NEC,
+                    "accepted": False,
+                    "pending": False,
+                    "reason_code": "tin_invalid",
+                },
+            ],
+            "box_breakdown": [{"vendor_id": str(held.vendor_id), "form_total": "900.00"}],
+        },
+    )
+    state = filed_state_from_filings([filing])
+    assert state.filing_in_force is True
+    assert changes_since_filing(held, state) == ((), ())
+    assert changes_since_filing(refused, state) == ((FORM_NEC,), ())

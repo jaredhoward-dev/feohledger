@@ -58,6 +58,54 @@ def _org(org_id: uuid.UUID):
     return SimpleNamespace(id=org_id, name="PyTest", slug="pytesta", settings={})
 
 
+async def _seed_filable_vendor(realdb) -> None:
+    """One vendor over the year's threshold, so the batch has a form in it: an
+    empty batch is refused before anything is claimed (decisions §911)."""
+    from datetime import datetime
+    from decimal import Decimal
+
+    from app.models.invoice import Invoice, InvoiceStatus
+    from app.models.payment import Payment
+    from app.models.vendor import Vendor
+
+    org_id = realdb.info("a").org_id
+    vendor_id, invoice_id = uuid.uuid4(), uuid.uuid4()
+    async with realdb.sessionmaker("a")() as s:
+        s.add(
+            Vendor(
+                id=vendor_id,
+                name="Race Contractor",
+                organization_id=org_id,
+                tax_id="12-3456789",
+                is_1099_eligible=True,
+                tax_classification="individual",
+            )
+        )
+        s.add(
+            Invoice(
+                id=invoice_id,
+                organization_id=org_id,
+                invoice_number="RACE-1",
+                vendor_name="Race Contractor",
+                vendor_id=vendor_id,
+                amount=Decimal("3000.00"),
+                currency="USD",
+                status=InvoiceStatus.paid,
+            )
+        )
+        await s.flush()
+        s.add(
+            Payment(
+                id=uuid.uuid4(),
+                invoice_id=invoice_id,
+                amount=Decimal("3000.00"),
+                status="completed",
+                completed_at=datetime(YEAR, 6, 1),
+            )
+        )
+        await s.commit()
+
+
 async def test_concurrent_1099_file_calls_partner_exactly_once(realdb):
     """Two concurrent /1099/file submits with the SAME idempotency key must
     result in the partner adapter's submit_batch being called exactly ONCE.
@@ -66,6 +114,7 @@ async def test_concurrent_1099_file_calls_partner_exactly_once(realdb):
     """
     from app.api.tax import FileBatchRequest, file_1099_batch
 
+    await _seed_filable_vendor(realdb)
     info = realdb.info("a")
     org_id = info.org_id
     admin_id = info.users["admin"]
@@ -160,6 +209,7 @@ async def test_a_send_in_flight_does_not_follow_a_concurrent_rejection_with_its_
     from app.api import tax as tax_api
     from app.api.tax import FileBatchRequest, file_1099_batch
 
+    await _seed_filable_vendor(realdb)
     info = realdb.info("a")
     org_id = info.org_id
     admin_id = info.users["admin"]
