@@ -203,14 +203,14 @@ async def test_nothing_is_held_while_the_rate_and_the_model_are_asked(realdb, mo
 
     monkeypatch.setattr(invoices_api, "dispatch_audit", _dispatch)
 
-    resp = await _save(realdb, door, invoice_id, patch={"amount": "640.00"})
+    resp = await _save(realdb, door, invoice_id, patch={"amount": "640.25"})
     assert resp.status_code == 200, resp.text
 
     # Both callers swallow errors, so the probes must be seen to have passed.
     assert free == ["rate", "model"]
     assert asked == [("EUR", "USD")]
     assert len(audited) == 1
-    amount = Decimal("640.00") if door == "patch" else Decimal("512.34")
+    amount = Decimal("640.25") if door == "patch" else Decimal("512.34")
     # The invoice as edited, not as stored.
     assert str(amount) in json.dumps(fake.calls[0]["messages"])
     invoice = await _invoice(mk, invoice_id)
@@ -250,7 +250,7 @@ async def test_a_new_amount_uses_the_rate_in_hand_and_asks_the_model_again(
 
     async def during(n):
         if n == 1:
-            await _set(mk, invoice_id, amount=Decimal("777.00"))
+            await _set(mk, invoice_id, amount=Decimal("777.11"))
 
     asked = _provider(monkeypatch)
     fake = _model(monkeypatch, FLAGGED, CLEAN, during=during)
@@ -258,9 +258,9 @@ async def test_a_new_amount_uses_the_rate_in_hand_and_asks_the_model_again(
     assert resp.status_code == 200, resp.text
     assert asked == [("EUR", "USD")]
     assert len(fake.calls) == 2
-    assert "777.00" in json.dumps(fake.calls[1]["messages"])
+    assert "777.11" in json.dumps(fake.calls[1]["messages"])
     invoice = await _invoice(mk, invoice_id)
-    assert invoice.reporting_amount == Decimal("854.70")
+    assert invoice.reporting_amount == Decimal("854.82")
     assert await _holds(mk, invoice_id) == []  # the first answer's finding went with it
 
 
@@ -314,7 +314,7 @@ async def test_a_bill_that_keeps_changing_is_refused_not_saved_unchecked(realdb,
 async def test_a_refused_edit_asks_nothing(realdb, monkeypatch, door, role, status, refused):
     mk, invoice_id = await _setup(realdb, status=status)
     asked, fake = _provider(monkeypatch), _model(monkeypatch, CLEAN)
-    resp = await _save(realdb, door, invoice_id, role=role, patch={"amount": "640.00"})
+    resp = await _save(realdb, door, invoice_id, role=role, patch={"amount": "640.25"})
     assert resp.status_code == refused, resp.text
     assert asked == []
     assert fake.calls == []
