@@ -227,7 +227,7 @@ async def test_the_canonicals_approver_is_refused_the_clearing_after_a_merge(rea
             },
         )
     assert r.status_code == 403, r.text
-    assert "sanctions_adjudication_segregation" in r.text
+    assert "put its current bank details in place" in r.json()["detail"]
 
 
 @pytest.mark.asyncio
