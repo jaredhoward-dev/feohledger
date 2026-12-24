@@ -1412,6 +1412,7 @@ async def _refresh_reporting_amount(
     if invoice.amount is None:
         return
     from app.services.currency_conversion import (
+        clear_lock_for_another_currency,
         materialize_reporting_amount,
         reporting_rate_pair,
         resolve_reporting_currency,
@@ -1432,6 +1433,7 @@ async def _refresh_reporting_amount(
             else:
                 raise RateAnswerOutdated
             if rate.fx is None:
+                clear_lock_for_another_currency(invoice, reporting_currency=reporting_currency)
                 return
         await materialize_reporting_amount(
             invoice, reporting_currency=reporting_currency, fx_adapter=rate

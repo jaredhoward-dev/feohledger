@@ -278,6 +278,27 @@ async def test_a_failed_rate_leaves_the_fields_null_and_saves(realdb, monkeypatc
     assert await _saved_edits(mk, invoice_id) == 1
 
 
+async def test_a_failed_rate_drops_the_figure_of_the_currency_the_bill_had(realdb, monkeypatch):
+    """The euro figure must not stand as the converted value of a sterling bill."""
+    mk, invoice_id = await _setup(realdb, rule=False)
+    await _set(
+        mk,
+        invoice_id,
+        reporting_currency="USD",
+        reporting_amount=Decimal("1100.00"),
+        reporting_fx_rate=Decimal("1.1"),
+        reporting_source_currency="EUR",
+    )
+    asked = _provider(monkeypatch, fails=True)
+    resp = await _save(realdb, "patch", invoice_id, patch={"currency": "GBP"})
+    assert resp.status_code == 200, resp.text
+    assert asked == [("GBP", "USD")]
+    invoice = await _invoice(mk, invoice_id)
+    assert invoice.currency == "GBP"
+    assert (invoice.reporting_amount, invoice.reporting_fx_rate) == (None, None)
+    assert (invoice.reporting_currency, invoice.reporting_source_currency) == (None, None)
+
+
 @pytest.mark.parametrize("door", DOORS)
 async def test_a_bill_that_keeps_changing_is_refused_not_saved_unchecked(realdb, monkeypatch, door):
     mk, invoice_id = await _setup(realdb, currency="USD")

@@ -305,6 +305,36 @@ class ReportingRate:
         return self.fx
 
 
+_LOCK_FIELDS = (
+    "reporting_currency",
+    "reporting_amount",
+    "reporting_fx_rate",
+    "reporting_source_currency",
+    "reporting_fx_locked_at",
+)
+
+
+def _clear_lock(invoice) -> bool:
+    if all(getattr(invoice, f, None) is None for f in _LOCK_FIELDS):
+        return False
+    for f in _LOCK_FIELDS:
+        setattr(invoice, f, None)
+    return True
+
+
+def clear_lock_for_another_currency(invoice, *, reporting_currency: str) -> bool:
+    """Drop a lock into ``reporting_currency`` that was made for a currency the
+    row no longer has, for when no rate can be read to replace it. Left in
+    place, the rollups would count the old currency's figure as converted; with
+    none they count the row as ``unconverted`` (decisions §934). A lock into
+    another reporting currency is already ignored by the rollups and is kept."""
+    if (getattr(invoice, "reporting_currency", None) or "").upper() != reporting_currency.upper():
+        return False
+    if reporting_rate_pair(invoice, reporting_currency=reporting_currency) is None:
+        return False
+    return _clear_lock(invoice)
+
+
 async def materialize_reporting_amount(
     invoice,
     *,
@@ -347,18 +377,7 @@ async def materialize_reporting_amount(
     tgt = reporting_currency.upper()
     src = _row_currency(invoice.currency)
     if src is None:
-        lock_fields = (
-            "reporting_currency",
-            "reporting_amount",
-            "reporting_fx_rate",
-            "reporting_source_currency",
-            "reporting_fx_locked_at",
-        )
-        if all(getattr(invoice, f, None) is None for f in lock_fields):
-            return False
-        for f in lock_fields:
-            setattr(invoice, f, None)
-        return True
+        return _clear_lock(invoice)
 
     rate = None if force else _locked_rate_in_force(invoice, src=src, tgt=tgt)
     if rate is not None:
