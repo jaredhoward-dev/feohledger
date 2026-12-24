@@ -69,8 +69,8 @@
 			adopt((await savePrivacyContact(next)).email);
 			toast(m(next ? 'org.privacyContact.saved' : 'org.privacyContact.removed'), 'success');
 		} catch (err) {
+			// Stated and announced on the field, so no toast repeats it.
 			error = errorMessage(err, m('org.toast.saveFailed'));
-			toast(error, 'error');
 		} finally {
 			saving = false;
 		}
@@ -114,7 +114,7 @@
 			data-testid="privacy-contact-email"
 		/>
 		{#if error}
-			<p id="{uid}-error" class="error">{error}</p>
+			<p id="{uid}-error" class="error" role="alert">{error}</p>
 		{/if}
 		<p id="{uid}-hint" class="hint">{m('org.privacyContact.hint')}</p>
 	</form>
