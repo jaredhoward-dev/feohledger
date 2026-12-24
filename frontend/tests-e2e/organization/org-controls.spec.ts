@@ -10,7 +10,8 @@ import {
 } from '../fixtures/helpers';
 
 /**
- * /organization → Line-total check and Exception agents (decisions §502).
+ * /organization → Line-total check and Exception agents (decisions §502), and
+ * the close-readiness threshold (decisions §919).
  *
  * Each panel reads and writes one key through its own audited endpoint
  * (`backend/app/api/organization_controls.py`); the server-side audit row,
@@ -25,6 +26,7 @@ import {
 
 const LINE_TOTAL = '/api/organization/line-total-check';
 const AUTONOMY = '/api/organization/exception-agents/autonomy';
+const CLOSE_MATERIALITY = '/api/organization/close-materiality';
 
 async function resetControls(page: Page): Promise<void> {
 	const headers = await authedTenantHeaders(page);
@@ -38,6 +40,11 @@ async function resetControls(page: Page): Promise<void> {
 		data: { autonomy_level: 'conservative' }
 	});
 	expect(b.ok()).toBe(true);
+	const c = await page.request.put(`${API_BASE}${CLOSE_MATERIALITY}`, {
+		headers,
+		data: { materiality: null }
+	});
+	expect(c.ok()).toBe(true);
 }
 
 function savedResponse(page: Page, path: string) {
@@ -46,7 +53,7 @@ function savedResponse(page: Page, path: string) {
 	);
 }
 
-test.describe('/organization — line-total check and exception-agent autonomy', () => {
+test.describe('/organization — single-setting panels', () => {
 	test.beforeEach(async ({ page }) => {
 		await resetControls(page);
 	});
@@ -101,6 +108,62 @@ test.describe('/organization — line-total check and exception-agent autonomy',
 		await expect(page.getByTestId('agent-autonomy-balanced')).toBeChecked();
 	});
 
+	test('close-readiness threshold: a figure saves, a reload shows it, the default can be restored', async ({
+		page
+	}) => {
+		await page.goto('/organization?section=close-materiality');
+		const panel = page.getByTestId('close-materiality-panel');
+		const figure = panel.getByTestId('close-materiality-figure');
+		const save = panel.getByTestId('close-materiality-save');
+		const clear = panel.getByTestId('close-materiality-clear');
+
+		// The label names the reporting currency the figure is entered in.
+		await expect(panel.getByLabel(/^Threshold \([A-Z]{3}\)$/)).toHaveValue('');
+		await expect(save).toBeDisabled();
+		await expect(clear).toHaveCount(0);
+
+		await figure.fill('2500');
+		let saved = savedResponse(page, CLOSE_MATERIALITY);
+		await save.click();
+		expect((await saved).status()).toBe(200);
+		await expect(clear).toBeVisible();
+
+		await page.reload();
+		await expect(figure).toHaveValue('2500.00');
+		await expect(save).toBeDisabled();
+
+		saved = savedResponse(page, CLOSE_MATERIALITY);
+		await clear.click();
+		expect((await saved).status()).toBe(200);
+		await expect(clear).toHaveCount(0);
+		await expect(figure).toHaveValue('');
+		await expect(figure).toBeFocused();
+	});
+
+	test('close-readiness threshold: a figure set in another currency is stated in it, not offered for editing', async ({
+		page
+	}) => {
+		await page.route(
+			(url) => url.pathname === CLOSE_MATERIALITY,
+			(route) =>
+				route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({
+						materiality: '1500.00',
+						currency: 'USD',
+						reporting_currency: 'EUR',
+						platform_default: '1000.00'
+					})
+				})
+		);
+		await page.goto('/organization?section=close-materiality');
+		const panel = page.getByTestId('close-materiality-panel');
+		await expect(panel.getByTestId('close-materiality-state')).toContainText('$1,500.00 still applies');
+		await expect(panel.getByLabel('Threshold (EUR)')).toHaveValue('');
+		await expect(panel.getByTestId('close-materiality-clear')).toBeVisible();
+	});
+
 	test('saving Fraud Detection leaves the line-total check as the panel set it', async ({
 		page
 	}) => {
@@ -122,7 +185,8 @@ test.describe('/organization — line-total check and exception-agent autonomy',
 
 	for (const [section, testId, path] of [
 		['line-total-check', 'line-total', LINE_TOTAL],
-		['exception-agents', 'agent-autonomy', AUTONOMY]
+		['exception-agents', 'agent-autonomy', AUTONOMY],
+		['close-materiality', 'close-materiality', CLOSE_MATERIALITY]
 	] as const) {
 		test(`a failed ${section} read shows the error with Retry, and Retry loads it`, async ({
 			page
@@ -159,7 +223,8 @@ test.describe('/organization — line-total check and exception-agent autonomy',
 
 	for (const [section, testId, path] of [
 		['line-total-check', 'line-total', LINE_TOTAL],
-		['exception-agents', 'agent-autonomy', AUTONOMY]
+		['exception-agents', 'agent-autonomy', AUTONOMY],
+		['close-materiality', 'close-materiality', CLOSE_MATERIALITY]
 	] as const) {
 		test(`a non-admin sees the ${section} notice and the page asks the server nothing`, async ({
 			page,

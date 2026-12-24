@@ -356,6 +356,8 @@ export const messages = {
 	'vendorStatements.kpi.openRecons': 'Conciliações abertas',
 	'vendorStatements.kpi.ready': 'Pronto',
 	'vendorStatements.kpi.threshold': 'Limite {amount}',
+	'vendorStatements.kpi.thresholdDefault': 'Limite padrão {amount}',
+	'vendorStatements.kpi.thresholdWorkspace': 'Limite definido {amount}',
 	'vendorStatements.kpi.unknownAmountLines': '{n, plural, one {# linha com um valor que não conseguimos ler} other {# linhas com um valor que não conseguimos ler}}',
 	'vendorStatements.loadMore': 'Carregar mais ({shown} de {total})',
 	'vendorStatements.new': '+ Nova conciliação',

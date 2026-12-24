@@ -253,6 +253,7 @@ export const messages = {
 	'audit.action.organization.fraud_rule_updated': "Contrôle antifraude modifié",
 	'audit.action.organization.match_rule_updated': "Règle de rapprochement BC modifiée",
 	'audit.action.organization.billing_drift_thresholds_updated': "Seuils de dérive de facturation modifiés",
+	'audit.action.organization.close_materiality_updated': "Seuil d’aptitude à la clôture modifié",
 	'audit.action.organization.match_rule_removed': "Règle de rapprochement BC supprimée",
 	'audit.action.organization.provider_config_updated': "Paramètres du prestataire mis à jour",
 	'audit.action.organization.device_sessions_updated': "Règle de connexion à l'application mobile mise à jour",

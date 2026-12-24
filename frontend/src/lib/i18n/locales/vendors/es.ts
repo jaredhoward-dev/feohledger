@@ -354,6 +354,8 @@ export const messages = {
 	'vendorStatements.kpi.openRecons': 'Conciliaciones abiertas',
 	'vendorStatements.kpi.ready': 'Listo',
 	'vendorStatements.kpi.threshold': 'Umbral {amount}',
+	'vendorStatements.kpi.thresholdDefault': 'Umbral predeterminado {amount}',
+	'vendorStatements.kpi.thresholdWorkspace': 'Umbral propio {amount}',
 	'vendorStatements.kpi.unknownAmountLines': '{n, plural, one {# línea con un importe que no pudimos leer} other {# líneas con un importe que no pudimos leer}}',
 	'vendorStatements.loadMore': 'Cargar más ({shown} de {total})',
 	'vendorStatements.new': '+ Nueva conciliación',

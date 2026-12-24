@@ -347,6 +347,8 @@ export const messages = {
 	'vendorStatements.kpi.openRecons': '未処理の照合',
 	'vendorStatements.kpi.ready': '準備完了',
 	'vendorStatements.kpi.threshold': 'しきい値 {amount}',
+	'vendorStatements.kpi.thresholdDefault': '既定のしきい値 {amount}',
+	'vendorStatements.kpi.thresholdWorkspace': '設定しきい値 {amount}',
 	'vendorStatements.kpi.unknownAmountLines': '{n, plural, other {読み取れない金額の行が#件}}',
 	'vendorStatements.loadMore': 'さらに読み込む（{total} 件中 {shown} 件）',
 	'vendorStatements.new': '+ 新しい照合',

@@ -84,6 +84,7 @@ const ORG_PANELS: [slug: string, heading: string][] = [
 	['scim', 'SCIM provisioning'],
 	['fraud', 'Fraud Detection'],
 	['match-rules', 'PO match rules'],
+	['close-materiality', 'Close-readiness threshold'],
 	['line-total-check', 'Line-total check'],
 	['exception-agents', 'Exception agents'],
 	['residency', 'Data Residency'],
@@ -192,10 +193,11 @@ test.describe('accessibility — authenticated app (WCAG 2.2 AA)', () => {
 		});
 	}
 
-	// The two single-setting panels draw their heading before their setting
+	// The single-setting panels draw their heading before their setting
 	// arrives, so the ORG_PANELS entries above may scan the loading frame. These
 	// wait for the loaded form (its save button) and scan that.
 	for (const [slug, testId] of [
+		['close-materiality', 'close-materiality'],
 		['line-total-check', 'line-total'],
 		['exception-agents', 'agent-autonomy']
 	] as const) {
