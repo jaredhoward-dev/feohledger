@@ -149,6 +149,7 @@ export const messages = {
 	'refusal.workflowLevelApproversShort': "Etapa {step}, nível de aprovação {level}: exige {required} aprovações, mais do que os aprovadores que tem ({people}, contando para quem escala). Adicione aprovadores ou exija menos aprovações.",
 	'refusal.workflowLevelsShareApprovers': "Etapa {step}: os níveis de aprovação {levels} precisam de mais pessoas diferentes do que nomeiam. Uma pessoa só pode aprovar um nível. Adicione aprovadores a esses níveis.",
 	'refusal.workflowLevelsMayShareApprovers': "Etapa {step}: os níveis de aprovação {levels} podem se aplicar à mesma fatura e então precisam de mais pessoas diferentes do que nomeiam. Uma pessoa só pode aprovar um nível, então essa fatura não poderia ser aprovada. Adicione aprovadores a esses níveis.",
+	'refusal.workflowLevelOpenWithoutCfo': "Etapa {step}, nível de aprovação {level}: não nomeia nenhum aprovador, então qualquer pessoa que possa aprovar pode assiná-lo. Acima do limite de CFO desta etapa só conta a aprovação de um CFO, e ninguém ativo neste espaço de trabalho é CFO, então as faturas acima do limite ficariam aguardando neste nível. Dê a alguém a função de CFO ou altere o limite.",
 	'refusal.experimentNotStartable': "Somente um experimento em rascunho pode ser iniciado (este está com status {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Não é possível dispensar uma sugestão com status {status}.",
 	'refusal.organizationHomeCurrencyInvalid': "A moeda local deve ser um código de moeda de três letras, como USD ou EUR.",
