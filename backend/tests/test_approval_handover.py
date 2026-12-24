@@ -509,6 +509,8 @@ async def test_the_admins_are_told_which_workflows_moved_and_where_the_owner_is_
             .scalars()
             .all()
         )
+    # This leave's own notices: other tests in this database hand over too.
+    rows = [row for row in rows if names[shared] in (row.body or "")]
     assert admin in {row.recipient_user_id for row in rows}
     assert uid not in {row.recipient_user_id for row in rows}
     assert len([row for row in rows if row.recipient_user_id == admin]) == 1
@@ -527,13 +529,18 @@ async def test_admins_are_not_told_when_only_invoices_move(realdb, pat, session_
     uid, a = pat["user_id"], realdb.info("a")
     owner = a.users["cfo"]
     await _invoice(realdb, snapshot=_specific(uid))
+    async with realdb.sessionmaker("a")() as s:
+        since = (await s.execute(text("SELECT now()"))).scalar_one()
     token = await _sign_in(realdb, "a", pat)
     async with _owned_by(realdb, owner):
         assert (await _leave(realdb, token)).status_code == 204
     async with realdb.sessionmaker("a")() as s:
         told = (
             await s.execute(
-                select(Notification.id).where(Notification.event_type == "approvals_handed_over")
+                select(Notification.id).where(
+                    Notification.event_type == "approvals_handed_over",
+                    Notification.created_at >= since,
+                )
             )
         ).first()
     assert told is None
