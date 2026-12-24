@@ -552,7 +552,8 @@ nobody re-reads outlives the thing it describes.
       `recall_approval`, `resubmit_invoice` (staff and portal), `/complete`,
       approve-with-corrections (`services/review.py`), the `missing_po` and
       `multi_po_split` agents, and `refresh_invoices_citing_pos` for goods
-      receipts (which also hold the PO lock) and inspections, looping over
+      receipts (which also hold the PO lock), inspections (typed or synced from
+      a QMS) and the ERP purchase-order sync (`sync_pos_from_erp`), looping over
       invoices. In an open transaction: create, upload, extraction, CSV import
       (one call per row, one transaction), linking and unlinking a contract, and
       the portal's submit and PO flip. **Durable fix:** `with_outside_answers`
