@@ -644,4 +644,5 @@ export const messages = {
 	'refusal.punchoutCartLine': "O carrinho do fornecedor não foi aceito porque o preço ou a quantidade de um item não pode ser usado; por exemplo, por ser um valor negativo, grande demais, não ser um número simples ou ter casas decimais demais. Confira o carrinho no site do fornecedor e envie-o novamente, ou peça ao fornecedor que o corrija.",
 	'refusal.punchoutCartUnreadable': "O fornecedor enviou um carrinho que não pôde ser lido. Envie o carrinho novamente. Se acontecer de novo, peça ao fornecedor que verifique o formato dos carrinhos que envia.",
 	'refusal.punchoutCartNotReturned': "Este punch-out não tem um carrinho retornado para converter. Atualize-o ou inicie um novo punch-out.",
+	'refusal.punchoutCartNotArrived': "Nenhum carrinho chegou a este espaço de trabalho. Se você já enviou o carrinho pelo site do fornecedor, ele não foi aceito como vindo do fornecedor. Peça a um administrador que verifique o endereço de retorno e o segredo de assinatura combinados com o fornecedor e envie o carrinho novamente.",
 } satisfies RefusalMessages;
