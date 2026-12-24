@@ -620,7 +620,11 @@ def test_the_filing_door_takes_the_tax_year_lock_before_it_builds_its_report():
     assert filing.index("tax_year_lock_sql(") < filing.index("build_1099_report(")
 
     writer = inspect.getsource(payment_usd_figure.record_usd_figure)
-    assert writer.index("tax_year_lock_sql(") < writer.index("_year_has_filing(")
+    # The writer reads the filed years, then judges the write by them, both
+    # under the lock (the gate the History verdict shares, decisions §912).
+    lock = writer.index("tax_year_lock_sql(")
+    filed = writer.index("years_with_filing(")
+    assert lock < filed < writer.index("usd_figure_write_refusal(")
 
 
 @pytest.mark.parametrize(
