@@ -12,6 +12,7 @@ idempotent + row-locked). Plus RBAC and tenant isolation. Mirrors
 sequentially at the end.
 """
 
+import ast
 import hashlib
 import hmac
 import json
@@ -1389,3 +1390,165 @@ def test_a_cxml_quantity_of_zero_is_not_read_as_one():
     line = _cxml_line('<Money currency="USD">5.00</Money>').replace('quantity="2"', 'quantity="0"')
     cart = parse_cxml_order_message(_cxml_cart("cookie-6", line))
     assert cart.items[0].quantity == Decimal("0")
+
+
+# ---------------------------------------------------------------------------
+# a cart that is not verified: one answer, counted for the operator, and
+# nothing an unverified sender can write (decisions §915)
+# ---------------------------------------------------------------------------
+
+
+def _return_route_returns() -> list[ast.Return]:
+    import inspect
+
+    from app.api import catalogs
+
+    tree = ast.parse(inspect.getsource(catalogs.punchout_cart_return))
+    return [n for n in ast.walk(tree) if isinstance(n, ast.Return)]
+
+
+def test_every_exit_of_the_return_route_is_the_one_silent_answer():
+    """Source guard, no database: each `return` in the public route is
+    `_dropped(<a known reason>)` or `_silent_204()`, so no path can grow a
+    different status, body or header."""
+    from app.api.catalogs import RETURN_DROP_REASONS
+
+    used: set[str] = set()
+    accepted = 0
+    for node in _return_route_returns():
+        call = node.value
+        assert isinstance(call, ast.Call) and isinstance(call.func, ast.Name), ast.dump(node)
+        if call.func.id == "_silent_204":
+            assert not call.args and not call.keywords
+            accepted += 1
+            continue
+        assert call.func.id == "_dropped", call.func.id
+        (arg,) = call.args
+        assert isinstance(arg, ast.Constant), "a drop reason is a literal, never sender input"
+        used.add(arg.value)
+    assert accepted == 1
+    assert used == set(RETURN_DROP_REASONS)
+
+
+def test_a_dropped_return_is_counted_by_reason_and_answers_like_an_accepted_one(caplog):
+    from app.api.catalogs import RETURN_DROP_REASONS, _dropped, _silent_204
+
+    ok = _silent_204()
+    for reason in sorted(RETURN_DROP_REASONS):
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="app.api.catalogs"):
+            resp = _dropped(reason)
+        assert (resp.status_code, resp.body) == (ok.status_code, ok.body) == (204, b"")
+        assert resp.raw_headers == ok.raw_headers
+        assert [r.getMessage() for r in caplog.records] == [
+            f"punchout_return_dropped reason={reason}"
+        ]
+    with pytest.raises(ValueError):
+        _dropped("anything the sender wrote")
+
+
+class _NoDatabase:
+    """A control-plane session that fails the test if it is touched."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"an unverified return reached the database ({name})")
+
+
+def _return_request(body: bytes, headers: dict[str, str]):
+    from starlette.requests import Request
+
+    raw = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+    raw.append((b"content-length", str(len(body)).encode()))
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    scope = {"type": "http", "method": "POST", "path": "/", "query_string": b"", "headers": raw}
+    return Request(scope, receive)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signature", [None, "deadbeef", ""])
+async def test_an_unsigned_return_reaches_no_database_whatever_cookie_it_names(signature):
+    """The abuse case: someone who knows a waiting session's cookie (it rides
+    in the supplier's return URL) but not the signing secret. The delivery is
+    dropped before the tenant or the session is looked up, so it cannot mark,
+    spam or lock a buyer's session, and it costs no query."""
+    from app.api.catalogs import _silent_204, punchout_cart_return
+
+    body = _cart_envelope(buyer_cookie="poc_a_live_cookie")
+    headers = {} if signature is None else {"X-Punchout-Signature": signature}
+    resp = await punchout_cart_return(
+        "acme", _return_request(body, headers), "poc_a_live_cookie", _NoDatabase()
+    )
+    ok = _silent_204()
+    assert (resp.status_code, resp.body, resp.raw_headers) == (204, b"", ok.raw_headers)
+
+
+@pytest.mark.asyncio
+async def test_an_oversized_return_reaches_no_database(monkeypatch):
+    from app.api.catalogs import punchout_cart_return
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "punchout_return_max_bytes", 8)
+    body = b"x" * 64
+    resp = await punchout_cart_return(
+        "acme", _return_request(body, {"X-Punchout-Signature": _sign(body)}), None, _NoDatabase()
+    )
+    assert (resp.status_code, resp.body) == (204, b"")
+
+
+async def test_every_rejection_answers_exactly_like_an_accepted_cart(realdb):
+    """Over HTTP: status, body and header names are the same on every path."""
+    slug, cookie, _sid = await _start_pending(realdb)
+    _slug, done_cookie, _done = await _start_pending(realdb)
+    url = f"/api/catalogs/punchout/return/{slug}"
+    good = _cart_envelope(buyer_cookie=cookie)
+    other = _cart_envelope(buyer_cookie=done_cookie)
+    bad = b"<cXML><Zebra"
+    accepted = await _post_cart(realdb, slug, done_cookie, other)
+    shape = (accepted.status_code, accepted.content, sorted(accepted.headers.keys()))
+    assert shape[:2] == (204, b"")
+    async with realdb.client(key="a", role=None) as c:
+        for target, body, headers in (
+            (f"{url}?buyer_cookie={cookie}", good, {"X-Punchout-Signature": "deadbeef"}),
+            (f"{url}?buyer_cookie={cookie}", good, {}),
+            (f"/api/catalogs/punchout/return/no-such-workspace?buyer_cookie={cookie}", good, None),
+            (url, bad, None),
+            (f"{url}?buyer_cookie=poc_unknown", bad, None),
+            (f"{url}?buyer_cookie=poc_other", good, None),
+            (f"{url}?buyer_cookie={done_cookie}", other, None),
+            (f"{url}?buyer_cookie={cookie}", bad, None),
+        ):
+            sent = {"X-Punchout-Signature": _sign(body)} if headers is None else headers
+            resp = await c.post(target, content=body, headers=sent)
+            assert (resp.status_code, resp.content, sorted(resp.headers.keys())) == shape, target
+
+
+async def test_unsigned_returns_naming_a_live_session_leave_it_untouched(realdb):
+    """Repeated unsigned deliveries with the session's real cookie write no
+    audit row, state nothing on the session, do not move it, and do not stop
+    the genuine cart that follows."""
+    slug, cookie, sid = await _start_pending(realdb)
+    before = await _read_session(realdb, sid)
+    body = _cart_envelope(buyer_cookie=cookie)
+    async with realdb.client(key="a", role=None) as c:
+        for signature in ("deadbeef", _sign(body, "not-the-secret"), None):
+            headers = {"X-Punchout-Signature": signature} if signature else {}
+            resp = await c.post(
+                f"/api/catalogs/punchout/return/{slug}?buyer_cookie={cookie}",
+                content=body,
+                headers=headers,
+            )
+            assert (resp.status_code, resp.content) == (204, b"")
+    assert await _read_session(realdb, sid) == before
+    async with realdb.sessionmaker("a")() as s:
+        actions = (
+            (await s.execute(select(AuditLog.action).where(AuditLog.entity_id == uuid.UUID(sid))))
+            .scalars()
+            .all()
+        )
+    assert list(actions) == ["punchout.session_started"]
+
+    assert (await _post_cart(realdb, slug, cookie, body)).status_code == 204
+    assert (await _read_session(realdb, sid))["status"] == "returned"
