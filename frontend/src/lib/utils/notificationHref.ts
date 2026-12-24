@@ -50,6 +50,10 @@ export const NOTIFICATION_ROUTES: Record<string, Resolver> = {
 	// erasure_extension_undelivered — the email about an extension did not get
 	// through (§887); the same row says to tell the person, with the reason.
 	privacy_request: () => '/admin/privacy',
+	// approvals_handed_over — a member's place in workflows went to the owner
+	// (decisions §868), maybe as a level's only approver (§957); Workflows is
+	// where an admin adds another.
+	workflow_definition: () => '/workflows',
 	// erp_connection_expiring / erp_call_quota — both about the org's ERP
 	// connection, which lives in the ERP section of the settings screen.
 	// partner_linked — a partner now manages this workspace (decisions §679);
