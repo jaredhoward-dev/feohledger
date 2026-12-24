@@ -1127,7 +1127,7 @@ async def test_the_recall_notice_binds_the_round_it_opens(realdb, monkeypatch):
 
     async with realdb.sessionmaker(TENANT)() as s:
         row = await s.get(Invoice, invoice_id)
-        review_round = await review_round_of(s, invoice_id)
+        review_round = await review_round_of(s, row)
         assert review_round == 1
         assert facts == await approval_message_facts(s, row)
 

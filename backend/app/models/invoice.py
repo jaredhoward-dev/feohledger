@@ -123,6 +123,17 @@ class Invoice(Base, EntityMixin, TimestampMixin):
     # (decisions §389, migration 0129). No FK: a control-plane id.
     approved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     rejected_by: Mapped[str | None] = mapped_column(String(255))
+    # The invoice's review round: how many rounds of review a rejection, a
+    # recall or a discarded signed chain has ended (`review.start_review_round`).
+    # Every emailed, Slack and Teams Approve / Reject link binds the round it
+    # was minted in (`email_action_token.digest_of_invoice`), so it stops
+    # verifying once that round ends. Kept on the row, not only on the workflow
+    # instance, so it is counted where the workspace has no active workflow and
+    # the invoice no instance (decisions §956, migration 0208, which copied each
+    # instance's count here). Only grows.
+    review_round: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     uploaded_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     # Control-plane user ids (stringified UUIDs) implicated in this payable's
     # terms BESIDES the one in `uploaded_by_id`.
