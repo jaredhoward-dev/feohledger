@@ -425,6 +425,19 @@ env:
   # /organization 54, /expenses 53), largest chunk 90 (the main catalogue).
   # Next trims: /payments, then the English main catalogue (~80 KB of the
   # shell), which a reader in another language downloads beside their own.
+  # 2026-12-24 — no ceiling change. The /payments copy (424 payments.* /
+  # paymentRuns.* keys; the 95 that shared code renders stay in main) moved
+  # into a route-loaded `payments` slice in all six locales (decisions §959).
+  # Its English (8,667 bytes gzipped) left the shell; the largest payments
+  # slice is 10,042 (de 10,028, ja 10,020). Measured locally after the move
+  # only: gated 466 KB of 480 (476,763 bytes, 14,757 left; shell 189,005,
+  # heaviest route /payments 66,782, then /organization 55,763, /expenses
+  # 53,448), largest chunk 83 (the ja main catalogue, 84,737). Not measured
+  # before it; estimated about 8 KB more (the English chunk out of the shell,
+  # less the payments kind's ~0.5 KB over what left the largest main).
+  # /payments has grown 58.6 → 66.8 KB since 2026-12-23 with the US-dollar
+  # figure work. Next trims: /payments' own code, then the English main
+  # catalogue.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 
