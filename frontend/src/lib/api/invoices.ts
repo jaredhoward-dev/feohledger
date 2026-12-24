@@ -128,7 +128,7 @@ export function recallApproval(invoiceId: string, reason: string): Promise<Invoi
  * from the `replace_steps` verdict only.
  */
 export function replaceApprovalSteps(invoiceId: string): Promise<Invoice> {
-	return api.post<Invoice>(`/api/invoices/${invoiceId}/replace-approval-steps`);
+	return api.post<Invoice>(`/api/invoices/${invoiceId}/replace-approval-steps`, {});
 }
 
 /** What `POST /void-erp` answers: 201 on a void, 200 `replayed` on a repeat. */
