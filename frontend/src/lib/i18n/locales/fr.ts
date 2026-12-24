@@ -2800,6 +2800,8 @@ export const messages = {
 	'catalogs.punchout.toast.startFailed': 'Impossible de démarrer le punch-out',
 	'catalogs.punchout.toast.noCartYet':
 		'Aucun panier renvoyé pour l’instant — terminez vos achats chez le fournisseur, puis actualisez.',
+	'catalogs.punchout.cartNotArrived':
+		"Aucun panier n’est parvenu à cet espace de travail. Si vous avez déjà envoyé le panier depuis le site du fournisseur, il n’a pas été accepté comme provenant du fournisseur. Demandez à un administrateur de vérifier l’adresse de retour et le secret de signature convenus avec le fournisseur, puis renvoyez le panier.",
 	'catalogs.punchout.toast.refreshFailed': 'Impossible d’actualiser la session',
 	'catalogs.punchout.toast.converted': 'Demande d’achat {number} créée',
 	'catalogs.punchout.toast.alreadyConverted': 'Demande d’achat {number} déjà créée',

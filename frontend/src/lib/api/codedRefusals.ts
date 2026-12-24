@@ -1844,10 +1844,6 @@ const BUILDERS: Record<string, Builder> = {
 	invalid_cart_line: fixed('refusal.punchoutCartLine'),
 	unreadable_cart: fixed('refusal.punchoutCartUnreadable'),
 	punchout_cart_not_returned: fixed('refusal.punchoutCartNotReturned'),
-	// Not sent by the server: the punch-out panel's own note for a session that
-	// has waited with no cart (`types/catalog.PUNCHOUT_CART_NOT_ARRIVED`,
-	// decisions §915). It is stated here so it reads from the preloaded slice.
-	punchout_cart_not_arrived: fixed('refusal.punchoutCartNotArrived'),
 	// A Lithic card webhook secret without its `whsec_` prefix (decisions §562).
 	card_webhook_secret_format: fixed('refusal.cardWebhookSecretFormat'),
 	// A CSV invoice row whose number is the same payable as another once

@@ -644,5 +644,4 @@ export const messages = {
 	'refusal.punchoutCartLine': "Le panier du fournisseur n’a pas été accepté, car le prix ou la quantité d’un article est inutilisable, par exemple une valeur négative, trop grande, qui n’est pas un simple nombre ou qui a trop de décimales. Vérifiez le panier chez le fournisseur et renvoyez-le, ou demandez au fournisseur de le corriger.",
 	'refusal.punchoutCartUnreadable': "Le fournisseur a envoyé un panier illisible. Renvoyez le panier. Si cela se reproduit, demandez au fournisseur de vérifier le format des paniers qu’il envoie.",
 	'refusal.punchoutCartNotReturned': "Ce punch-out n’a aucun panier retourné à convertir. Actualisez-le ou démarrez un nouveau punch-out.",
-	'refusal.punchoutCartNotArrived': "Aucun panier n’est parvenu à cet espace de travail. Si vous avez déjà envoyé le panier depuis le site du fournisseur, il n’a pas été accepté comme provenant du fournisseur. Demandez à un administrateur de vérifier l’adresse de retour et le secret de signature convenus avec le fournisseur, puis renvoyez le panier.",
 } satisfies RefusalMessages;

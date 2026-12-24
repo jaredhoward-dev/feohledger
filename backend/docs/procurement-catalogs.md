@@ -364,9 +364,9 @@ session that is not pending) name no session waiting on that cart.
   `PunchoutModal` shows a note in place of the "no cart yet" toast: no cart has
   reached the workspace, and if one was sent it was not accepted as the
   supplier's, so an administrator should check the return address and signing
-  secret agreed with the supplier (`refusal.punchoutCartNotArrived`, six
-  locales; stated through `codedRefusals.ts` under the panel's own code
-  `punchout_cart_not_arrived`, which the server never sends). It is a `role="status"` note, not an alert: it says what to check,
+  secret agreed with the supplier (`catalogs.punchout.cartNotArrived`, six
+  locales, in the main catalogue: it is the panel's own sentence, not a code
+  the server sends, so it is not in `codedRefusals.ts`). It is a `role="status"` note, not an alert: it says what to check,
   not what happened. A stated refusal or an accepted cart replaces it.
 
 ### The cart's own currency is a rejection path

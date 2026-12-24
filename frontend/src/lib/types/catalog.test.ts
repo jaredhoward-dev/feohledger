@@ -9,12 +9,10 @@ import {
 	PUNCHOUT_STATUS_TONES,
 	punchoutStatusLabelKey,
 	punchoutCartOverdue,
-	PUNCHOUT_CART_NOT_ARRIVED,
 	PUNCHOUT_CART_OVERDUE_MS,
 	type PunchoutSessionStatus
 } from './catalog';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
-import { codedRefusalText } from '#lib/api/codedRefusals.ts';
 
 /**
  * Map-completeness guard for the punch-out session-status labels.
@@ -124,8 +122,6 @@ describe('punchoutCartOverdue', () => {
 	});
 
 	it('has its sentence in the catalogue', () => {
-		expect(codedRefusalText(PUNCHOUT_CART_NOT_ARRIVED, {}, (key) => EN_ALL[key])).toBe(
-			EN_ALL['refusal.punchoutCartNotArrived']
-		);
+		expect(EN_ALL['catalogs.punchout.cartNotArrived']).toBeTruthy();
 	});
 });

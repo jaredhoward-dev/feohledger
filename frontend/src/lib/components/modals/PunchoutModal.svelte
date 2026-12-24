@@ -2,7 +2,6 @@
 	import type { Catalog, PunchoutSession } from '#lib/types/catalog.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import {
-		PUNCHOUT_CART_NOT_ARRIVED,
 		punchoutCartOverdue,
 		punchoutStatusLabelKey,
 		punchoutStatusTone
@@ -13,7 +12,6 @@
 	import Money from '#lib/components/ui/Money.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { refusalText } from '#lib/api/actionVerdicts.ts';
-	import { codedRefusalText } from '#lib/api/codedRefusals.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import {
 		startPunchout,
@@ -43,10 +41,8 @@
 	// writes nothing to the session (decisions §915), so once the session has
 	// waited the panel says what to check, measured at that check.
 	let checkedAt = $state<number | null>(null);
-	const overdueNote = $derived(
+	const overdue = $derived(
 		session !== null && checkedAt !== null && punchoutCartOverdue(session, checkedAt)
-			? codedRefusalText(PUNCHOUT_CART_NOT_ARRIVED, {}, m)
-			: null
 	);
 
 	// The session status is a message key, not an English literal — an
@@ -97,7 +93,7 @@
 			checkedAt = Date.now();
 			// A refused cart is stated in the panel; "no cart yet" would be untrue.
 			// So is the note for a session that has waited.
-			if (!session.cart_refusal && !returned && !converted && !overdueNote) {
+			if (!session.cart_refusal && !returned && !converted && !overdue) {
 				toast(m('catalogs.punchout.toast.noCartYet'), 'info');
 			}
 		} catch (err) {
@@ -156,9 +152,9 @@
 				</p>
 			{/if}
 
-			{#if overdueNote}
+			{#if overdue}
 				<p class="cart-overdue" role="status" data-testid="punchout-cart-overdue">
-					{overdueNote}
+					{m('catalogs.punchout.cartNotArrived')}
 				</p>
 			{/if}
 

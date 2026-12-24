@@ -2800,6 +2800,8 @@ export const messages = {
 	'catalogs.punchout.toast.startFailed': 'Não foi possível iniciar o punch-out',
 	'catalogs.punchout.toast.noCartYet':
 		'Nenhum carrinho retornado ainda — conclua a compra no fornecedor e depois atualize.',
+	'catalogs.punchout.cartNotArrived':
+		"Nenhum carrinho chegou a este espaço de trabalho. Se você já enviou o carrinho pelo site do fornecedor, ele não foi aceito como vindo do fornecedor. Peça a um administrador que verifique o endereço de retorno e o segredo de assinatura combinados com o fornecedor e envie o carrinho novamente.",
 	'catalogs.punchout.toast.refreshFailed': 'Não foi possível atualizar a sessão',
 	'catalogs.punchout.toast.converted': 'Requisição {number} criada',
 	'catalogs.punchout.toast.alreadyConverted': 'Requisição {number} já criada',

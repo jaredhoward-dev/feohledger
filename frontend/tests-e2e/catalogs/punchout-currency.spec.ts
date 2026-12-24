@@ -6,6 +6,7 @@ import type {
 } from '#lib/types/catalog.ts';
 
 import type { Locator, Page } from '@playwright/test';
+import { en } from '#lib/i18n/locales/en.ts';
 import { enRefusal } from '#lib/i18n/locales/refusal/en.ts';
 
 import { expect, test } from '../fixtures/helpers';
@@ -182,7 +183,7 @@ test('a session that has waited with no cart says what to check', async ({ page 
 	// Still pending well after it started: the note, in place of the toast.
 	current = { ...pending, created_at: '2026-01-01T00:00:00Z' };
 	await refresh.click();
-	await expect(note).toHaveText(enRefusal['refusal.punchoutCartNotArrived']);
+	await expect(note).toHaveText(en['catalogs.punchout.cartNotArrived']);
 	await expect(modal.getByRole('alert')).toHaveCount(0);
 
 	// A cart that is accepted clears it.
