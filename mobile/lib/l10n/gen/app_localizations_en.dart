@@ -6246,4 +6246,124 @@ class AppLocalizationsEn extends AppLocalizations {
   String loginWorkspaceFilled(String slug) {
     return 'Workspace set to $slug';
   }
+
+  @override
+  String get paymentsFilterNeedsUsdFigure => 'No USD figure';
+
+  @override
+  String get paymentsNeedsUsdFigureEmpty =>
+      'No payments need a US-dollar figure';
+
+  @override
+  String get paymentsUsdFigureRecord => 'Record USD figure';
+
+  @override
+  String get paymentsUsdFigureCorrect => 'Correct USD figure';
+
+  @override
+  String get paymentsUsdFigureUnavailable =>
+      'This figure can’t be changed right now.';
+
+  @override
+  String get usdFigureTitle => 'US-dollar figure for the 1099';
+
+  @override
+  String get usdFigureIntro =>
+      'This payment was not made in US dollars. Enter what it came to in dollars and the rate you used. Nothing is converted for you.';
+
+  @override
+  String usdFigurePaid(String amount) {
+    return 'Paid: $amount';
+  }
+
+  @override
+  String get usdFigureAmount => 'Amount in US dollars';
+
+  @override
+  String get usdFigureSource => 'Rate source';
+
+  @override
+  String get usdFigureSourceHint =>
+      'Where the rate came from, such as your bank or a published yearly average.';
+
+  @override
+  String get usdFigureAsOf => 'Rate date';
+
+  @override
+  String get usdFigureAsOfNotChosen => 'Choose a date';
+
+  @override
+  String get usdFigureAmountInvalid =>
+      'Enter dollars and cents, more than zero.';
+
+  @override
+  String get usdFigureSourceRequired => 'Say where the rate came from.';
+
+  @override
+  String get usdFigureDateInvalid => 'Enter the rate’s date, today or earlier.';
+
+  @override
+  String get usdFigureSubmit => 'Record figure';
+
+  @override
+  String get usdFigureSaveCorrection => 'Save correction';
+
+  @override
+  String usdFigureConfirm(String amount) {
+    return 'Save $amount anyway';
+  }
+
+  @override
+  String get usdFigureFailed => 'Could not record the US-dollar figure';
+
+  @override
+  String get usdFigureDone => 'US-dollar figure recorded';
+
+  @override
+  String get codedRefusalUsdFigureNotCompleted =>
+      'A US-dollar figure can be recorded only once the payment has completed.';
+
+  @override
+  String get codedRefusalUsdFigureEstablished =>
+      'This payment already has a US-dollar figure. Nothing needs recording.';
+
+  @override
+  String get codedRefusalUsdFigureEstablishedSourceAmount =>
+      'This payment already has its US-dollar figure: the amount debited when it was sent. Nothing needs recording.';
+
+  @override
+  String get codedRefusalUsdFigureEstablishedInvoiceCurrency =>
+      'This payment was made in US dollars, so its own amount is the figure. Nothing needs recording.';
+
+  @override
+  String get codedRefusalUsdFigureAsOfFuture =>
+      'The rate\'s date can\'t be in the future. Enter the date the rate is for.';
+
+  @override
+  String codedRefusalUsdFigureAsOfOutOfRange(String earliest, String latest) {
+    return 'Enter a rate date from $earliest to $latest for this payment.';
+  }
+
+  @override
+  String codedRefusalUsdFigureYearFiled(String year) {
+    return '1099s for $year have been filed, so this payment\'s US-dollar figure can no longer be changed. A correction now needs a corrected 1099, which can\'t be filed here.';
+  }
+
+  @override
+  String codedRefusalUsdFigureFilingInProgress(String year) {
+    return '1099s for $year are being filed right now. Try again once the filing has finished.';
+  }
+
+  @override
+  String codedRefusalUsdFigureImplausible(
+    String rate,
+    String date,
+    String expected,
+  ) {
+    return 'At a rate of $rate on $date, this payment comes to about $expected, which is far from the figure you entered. Check the amount, or save it anyway if it is right.';
+  }
+
+  @override
+  String get codedRefusalUsdFigureImplausibleNoFigures =>
+      'This figure is far from what the exchange rate for that date gives. Check the amount, or save it anyway if it is right.';
 }

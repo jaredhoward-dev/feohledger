@@ -6283,4 +6283,126 @@ class AppLocalizationsEs extends AppLocalizations {
   String loginWorkspaceFilled(String slug) {
     return 'Espacio de trabajo: $slug';
   }
+
+  @override
+  String get paymentsFilterNeedsUsdFigure => 'Sin importe en USD';
+
+  @override
+  String get paymentsNeedsUsdFigureEmpty =>
+      'Ningún pago necesita un importe en dólares estadounidenses';
+
+  @override
+  String get paymentsUsdFigureRecord => 'Registrar importe en USD';
+
+  @override
+  String get paymentsUsdFigureCorrect => 'Corregir importe en USD';
+
+  @override
+  String get paymentsUsdFigureUnavailable =>
+      'Este importe no se puede cambiar en este momento.';
+
+  @override
+  String get usdFigureTitle => 'Importe en dólares para el 1099';
+
+  @override
+  String get usdFigureIntro =>
+      'Este pago no se hizo en dólares estadounidenses. Indique a cuánto ascendió en dólares y el tipo de cambio que usó. No se convierte nada por usted.';
+
+  @override
+  String usdFigurePaid(String amount) {
+    return 'Pagado: $amount';
+  }
+
+  @override
+  String get usdFigureAmount => 'Importe en dólares estadounidenses';
+
+  @override
+  String get usdFigureSource => 'Fuente del tipo de cambio';
+
+  @override
+  String get usdFigureSourceHint =>
+      'De dónde procede el tipo, como su banco o un promedio anual publicado.';
+
+  @override
+  String get usdFigureAsOf => 'Fecha del tipo de cambio';
+
+  @override
+  String get usdFigureAsOfNotChosen => 'Elija una fecha';
+
+  @override
+  String get usdFigureAmountInvalid =>
+      'Introduzca dólares y centavos, más de cero.';
+
+  @override
+  String get usdFigureSourceRequired =>
+      'Indique de dónde procede el tipo de cambio.';
+
+  @override
+  String get usdFigureDateInvalid =>
+      'Introduzca la fecha del tipo de cambio, hoy o anterior.';
+
+  @override
+  String get usdFigureSubmit => 'Registrar importe';
+
+  @override
+  String get usdFigureSaveCorrection => 'Guardar corrección';
+
+  @override
+  String usdFigureConfirm(String amount) {
+    return 'Guardar $amount de todos modos';
+  }
+
+  @override
+  String get usdFigureFailed => 'No se pudo registrar el importe en dólares';
+
+  @override
+  String get usdFigureDone => 'Importe en dólares registrado';
+
+  @override
+  String get codedRefusalUsdFigureNotCompleted =>
+      'Un importe en dólares estadounidenses solo se puede registrar cuando el pago se ha completado.';
+
+  @override
+  String get codedRefusalUsdFigureEstablished =>
+      'Este pago ya tiene un importe en dólares estadounidenses. No hay nada que registrar.';
+
+  @override
+  String get codedRefusalUsdFigureEstablishedSourceAmount =>
+      'Este pago ya tiene su importe en dólares estadounidenses: el importe cargado al enviarlo. No hay nada que registrar.';
+
+  @override
+  String get codedRefusalUsdFigureEstablishedInvoiceCurrency =>
+      'Este pago se hizo en dólares estadounidenses, así que vale su propio importe. No hay nada que registrar.';
+
+  @override
+  String get codedRefusalUsdFigureAsOfFuture =>
+      'La fecha del tipo de cambio no puede estar en el futuro. Indique la fecha a la que corresponde el tipo.';
+
+  @override
+  String codedRefusalUsdFigureAsOfOutOfRange(String earliest, String latest) {
+    return 'Indique para este pago una fecha del tipo de cambio entre el $earliest y el $latest.';
+  }
+
+  @override
+  String codedRefusalUsdFigureYearFiled(String year) {
+    return 'Los 1099 de $year ya se presentaron, por lo que el importe en dólares de este pago ya no se puede cambiar. Una corrección requiere ahora un 1099 corregido, que no se puede presentar aquí.';
+  }
+
+  @override
+  String codedRefusalUsdFigureFilingInProgress(String year) {
+    return 'Los 1099 de $year se están presentando en este momento. Inténtelo de nuevo cuando termine la presentación.';
+  }
+
+  @override
+  String codedRefusalUsdFigureImplausible(
+    String rate,
+    String date,
+    String expected,
+  ) {
+    return 'Con un tipo de cambio de $rate del $date, este pago equivale a unos $expected, muy lejos del importe introducido. Revise el importe o guárdelo de todos modos si es correcto.';
+  }
+
+  @override
+  String get codedRefusalUsdFigureImplausibleNoFigures =>
+      'Este importe está lejos de lo que da el tipo de cambio de esa fecha. Compruebe el importe o guárdelo de todos modos si es correcto.';
 }

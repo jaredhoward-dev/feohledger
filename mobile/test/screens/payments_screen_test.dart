@@ -791,7 +791,7 @@ void main() {
       expect(find.text('Enter dollars and cents, more than zero.'),
           findsOneWidget);
       expect(find.text('Say where the rate came from.'), findsOneWidget);
-      expect(find.text('Choose the rate’s date, today or earlier.'),
+      expect(find.text('Enter the rate’s date, today or earlier.'),
           findsOneWidget);
       expect(sent, isNull);
 
