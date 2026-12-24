@@ -1797,6 +1797,15 @@ async def erase_user(
     for invitation in accepted_elsewhere:
         invitation.email = _redacted_email(subject_id)
         invitation.full_name = REDACTED
+    # What they configured here while dependent is suspended, and the payment
+    # controls they set are flagged, as when the membership is what goes
+    # (`partner_staff.mark_ended_by_workspace`): erasing the writer is no review
+    # of what they wrote (§703, §948). After the invitations, that function's
+    # order, under this workspace's row, held above. A workspace that had
+    # already ended them did this then.
+    from app.services.config_suspension import suspend_writes_of
+
+    await suspend_writes_of(control_db, org_id=organization_id, user_ids=[subject_id])
     # A change of address they asked for and never confirmed (§952). Not counted.
     await control_db.execute(
         sa_delete(EmailChangeRequest).where(EmailChangeRequest.user_id == subject_id)

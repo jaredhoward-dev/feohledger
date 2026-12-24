@@ -21,6 +21,7 @@
 		discardSuspendedConfig,
 		listSuspendedConfig,
 		reconfirmSuspendedConfig,
+		type ControlRail,
 		type SuspendedConfigItem,
 		type SuspendedConfigKind,
 		type SuspendedConfigList
@@ -28,8 +29,9 @@
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
 	import { apiErrorMessage } from '#lib/utils/apiError.ts';
+	import { formatMoney } from '#lib/utils/money.ts';
 	import { formatDate } from '#lib/utils/time.ts';
-	import { m } from '#lib/i18n/store.svelte.ts';
+	import { currentLocale, m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import { onMount } from 'svelte';
 
@@ -46,6 +48,7 @@
 	const CONTROL_LABEL: Record<string, MessageKey> = {
 		cfo_approval_above: 'org.suspendedConfig.control.cfoApproval',
 		exception_segregation: 'org.suspendedConfig.control.exceptionSegregation',
+		run_segregation: 'org.suspendedConfig.control.runSegregation',
 		payment_rail: 'org.suspendedConfig.control.paymentRail',
 		originating_account: 'org.suspendedConfig.control.originatingAccount',
 		bank_change_check: 'org.fraud.bankChange',
@@ -71,12 +74,75 @@
 	function controlValue(item: SuspendedConfigItem): string {
 		if (item.target === 'on') return m('org.suspendedConfig.control.on');
 		if (item.target === 'off') return m('org.suspendedConfig.control.off');
+		if (item.amount) return formatMoney(item.amount, { currency: item.currency ?? null });
+		if (item.rails?.length) return item.rails.map(railText).join('; ');
 		return item.target ?? m('org.suspendedConfig.control.notSet');
 	}
 
-	/** The opt-out that is treated as on until it is confirmed. */
+	/** Provider names are proper nouns: the same in every language. */
+	const PROVIDER_NAME: Record<string, string> = {
+		modern_treasury: 'Modern Treasury',
+		stripe_treasury: 'Stripe Treasury',
+		increase: 'Increase',
+		column: 'Column',
+		dwolla: 'Dwolla',
+		checkeeper: 'Checkeeper',
+		lithic: 'Lithic',
+		nium: 'Nium'
+	};
+	const regionNames = $derived(new Intl.DisplayNames([currentLocale()], { type: 'region' }));
+
+	function regionName(code: string): string {
+		try {
+			return regionNames.of(code) ?? code;
+		} catch {
+			return code; // stored text that is no country code
+		}
+	}
+
+	/** One rail in words: who sends it, in which environment, and how. */
+	function railText(rail: ControlRail): string {
+		const provider = !rail.provider
+			? m('org.suspendedConfig.control.providerUnset')
+			: rail.provider === 'mock'
+				? m('org.payments.providerMock')
+				: (PROVIDER_NAME[rail.provider] ?? rail.provider);
+		const facts = [
+			rail.provider_auto ? m('org.cards.providerAuto', { provider }) : provider,
+			m(rail.environment === 'sandbox' ? 'org.cards.sandboxTesting' : 'org.cards.production')
+		];
+		if (rail.mode) {
+			facts.push(
+				m(
+					rail.mode === 'record_only'
+						? 'org.suspendedConfig.control.modeRecordOnly'
+						: 'org.suspendedConfig.control.modeProcessor'
+				)
+			);
+		}
+		if (rail.program) {
+			facts.push(m(rail.program === 'byok' ? 'org.cards.programByok' : 'org.cards.programPlatform'));
+		}
+		if (rail.region) facts.push(regionName(rail.region));
+		return m('org.suspendedConfig.control.rail', {
+			rail: m(rail.rail === 'cards' ? 'org.section.cardsSaved' : 'org.section.paymentsSaved'),
+			facts: facts.join(' · ')
+		});
+	}
+
+	/** The opt-outs that are treated as on until they are confirmed. */
+	const HELD_ON: Record<string, { note: MessageKey; confirm: MessageKey }> = {
+		exception_segregation: {
+			note: 'org.suspendedConfig.control.heldOn',
+			confirm: 'org.suspendedConfig.control.heldOnConfirm'
+		},
+		run_segregation: {
+			note: 'org.suspendedConfig.control.runHeldOn',
+			confirm: 'org.suspendedConfig.control.runHeldOnConfirm'
+		}
+	};
 	const heldOn = (item: SuspendedConfigItem) =>
-		item.flagged === true && item.item_key === 'exception_segregation' && item.target === 'off';
+		item.flagged === true && item.target === 'off' ? HELD_ON[item.item_key] : undefined;
 
 	const DISCARD_BODY: Partial<Record<SuspendedConfigKind, MessageKey>> = {
 		sso: 'org.suspendedConfig.discardBody.sso',
@@ -210,6 +276,7 @@
 				{/if}
 				<ul class="items">
 					{#each group.items as item (item.id)}
+						{@const held = heldOn(item)}
 						<li data-testid="suspended-config-item" data-kind={item.kind}>
 							<div>
 								<strong>{m(settingLabel(item))}</strong>
@@ -229,9 +296,9 @@
 										{m('org.suspendedConfig.target', { target: item.target })}
 									</div>
 								{/if}
-								{#if heldOn(item)}
+								{#if held}
 									<div class="sub" data-testid="suspended-config-held-on">
-										{m('org.suspendedConfig.control.heldOn')}
+										{m(held.note)}
 									</div>
 								{/if}
 								{#if person(item.written_by_name, item.written_by_email)}
@@ -320,9 +387,7 @@
 					{m(
 						item.suspended
 							? 'org.suspendedConfig.confirmBody'
-							: heldOn(item)
-								? 'org.suspendedConfig.control.heldOnConfirm'
-								: 'org.suspendedConfig.adoptBody'
+							: (heldOn(item)?.confirm ?? 'org.suspendedConfig.adoptBody')
 					)}
 				</p>
 				{#if item.kind === 'sso'}

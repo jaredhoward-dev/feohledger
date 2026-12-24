@@ -218,6 +218,7 @@ REFUSAL_CODES: dict[str, str] = {
     # Not a refusal either: the key the exception queue's opt-out is reviewed
     # under (`services/control_review`, decisions §948).
     "exception_segregation": holds.KIND_OPEN_EXCEPTIONS,
+    "run_segregation": holds.KIND_OPEN_PAYMENT_RUNS,
     "requisition_approval_segregation": holds.KIND_OPEN_REQUISITIONS,
     "expense_report_approval_segregation": holds.KIND_OPEN_EXPENSES,
     "expense_preapproval_segregation": holds.KIND_OPEN_EXPENSE_PREAPPROVALS,

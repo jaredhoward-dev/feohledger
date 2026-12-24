@@ -14,15 +14,16 @@ admin confirms it there.
 Flagged is ``suspended_by_event`` set with ``suspended_at`` NULL, so no reader
 of a suspension ever sees a control. As with a suspension, no save lifts it.
 
-**The one exception** is the exception queue's segregation opt-out
-(``settings.exceptions.require_segregation: false``), which does have a safe
-value, on. While it is flagged every reader takes it as on. They are
+**The exceptions** are the two segregation opt-outs, the exception queue's
+(``settings.exceptions.require_segregation: false``) and the payment runs'
+(``settings.payments.require_run_segregation: false``), which do have a safe
+value, on. While one is flagged every reader takes it as on. They are
 synchronous reads of ``Organization.settings`` on the money path, so the flag
 travels in the settings themselves: :data:`MARKER_KEY` is written by the
 transaction that flags the row, and removed by the one that confirms it, both
 under the organisation's row lock. A reader therefore sees the opt-out and its
 flag in one row version, or neither, with no query of its own. The marker is a
-top-level key, so nothing that rewrites the ``exceptions`` block can drop it,
+top-level key, so nothing that rewrites the opt-out's own block can drop it,
 and ``PATCH /api/organization`` refuses to change it.
 
 What is recorded, by ``item_key``:
@@ -30,9 +31,9 @@ What is recorded, by ``item_key``:
 * ``cfo_approval_above``: ``payments.cfo_approval_above``;
 * ``workflow:<id>`` / ``experiment:<id>``: what decides who approves, and
   whether anyone does, in a workflow's steps or an experiment's two arms;
-* ``exception_segregation``: the opt-out above;
-* ``payment_rail``: the processors and the card issuer, their environment, and
-  whether payments are only recorded;
+* ``exception_segregation`` / ``run_segregation``: the opt-outs above;
+* ``payment_rail``: the processors and the card issuer, their environment,
+  whose credentials issue the cards, and whether payments are only recorded;
 * ``originating_account``: the accounts money is sent from (none of them a
   credential);
 * ``bank_change_check``: ``fraud_rules.bank_change_enabled``;
@@ -42,11 +43,13 @@ What is recorded, by ``item_key``:
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -56,8 +59,11 @@ from app.services import config_suspension
 from app.services.config_suspension import KIND_CONTROL
 from app.utils.bank_masking import mask_secret
 
+logger = logging.getLogger(__name__)
+
 CFO_APPROVAL = "cfo_approval_above"
 EXCEPTION_SEGREGATION = "exception_segregation"
+RUN_SEGREGATION = "run_segregation"
 PAYMENT_RAIL = "payment_rail"
 ORIGINATING_ACCOUNT = "originating_account"
 BANK_CHANGE_CHECK = "bank_change_check"
@@ -66,22 +72,31 @@ EXPERIMENT_PREFIX = "experiment:"
 BANK_CHANGE_ROLE_PREFIX = "bank_change_role:"
 
 #: Controls held by one value: a save that changes it replaces all of it.
-_SINGLE_VALUED = frozenset({CFO_APPROVAL, EXCEPTION_SEGREGATION, BANK_CHANGE_CHECK})
+_SINGLE_VALUED = frozenset(
+    {CFO_APPROVAL, EXCEPTION_SEGREGATION, RUN_SEGREGATION, BANK_CHANGE_CHECK}
+)
+#: The opt-outs that read as on while they are flagged.
+HELD_ON = frozenset({EXCEPTION_SEGREGATION, RUN_SEGREGATION})
 
-#: ``Organization.settings`` key: ``{"exception_segregation": true}`` while the
-#: opt-out is flagged. Written here only.
+#: ``Organization.settings`` key: ``{"exception_segregation": true}`` while that
+#: opt-out is flagged, and likewise for the other. Written here only.
 MARKER_KEY = "control_review"
+
+#: How old a record is before its missing workflow is taken as deleted rather
+#: than still being saved.
+GONE_AFTER = timedelta(hours=1)
 
 #: What an on/off control's target reads; the page translates them.
 ON, OFF = "on", "off"
 
-_RAIL_KEYS = frozenset({"mode", "provider", "region", "sandbox"})
+_RAIL_KEYS = frozenset({"mode", "program_type", "provider", "region", "sandbox"})
 _ACCOUNT_KEYS = frozenset(
     {
         "account_id",
         "account_number",
         "bank_account_id",
         "check_account_number",
+        "client_id",
         "customer_hash_id",
         "financial_account_id",
         "nacha",
@@ -100,11 +115,11 @@ _ACCOUNT_NAMES = frozenset({"bank_name", "company_name", "offset_account_type"})
 # ---------------------------------------------------------------------------
 
 
-def segregation_flagged(org_settings: dict | None) -> bool:
-    """Whether the exception queue's opt-out is flagged for review, and so
+def segregation_flagged(org_settings: dict | None, control: str = EXCEPTION_SEGREGATION) -> bool:
+    """Whether this opt-out (:data:`HELD_ON`) is flagged for review, and so
     reads as on. Pure; the settings are the caller's own."""
     marker = (org_settings or {}).get(MARKER_KEY)
-    return isinstance(marker, Mapping) and bool(marker.get(EXCEPTION_SEGREGATION))
+    return isinstance(marker, Mapping) and bool(marker.get(control))
 
 
 def refuse_marker_change(incoming: dict, stored: dict | None) -> None:
@@ -126,16 +141,16 @@ def refuse_marker_change(incoming: dict, stored: dict | None) -> None:
     del incoming[MARKER_KEY]
 
 
-def set_segregation_marker(org: Organization, flagged: bool) -> None:
-    """Write or remove the marker. The caller holds ``org``'s row lock."""
-    if segregation_flagged(org.settings) == flagged:
+def set_segregation_marker(org: Organization, control: str, flagged: bool) -> None:
+    """Write or remove one opt-out's marker. The caller holds ``org``'s row lock."""
+    if segregation_flagged(org.settings, control) == flagged:
         return
     settings_ = dict(org.settings or {})
     marker = dict(settings_.get(MARKER_KEY) or {})
     if flagged:
-        marker[EXCEPTION_SEGREGATION] = True
+        marker[control] = True
     else:
-        marker.pop(EXCEPTION_SEGREGATION, None)
+        marker.pop(control, None)
     if marker:
         settings_[MARKER_KEY] = marker
     else:
@@ -179,7 +194,12 @@ def _rail_values(rails: Mapping) -> dict[str, object]:
     field would otherwise read as choosing a rail."""
     from app.services.provider_credentials import _RAIL_SANDBOX_DEFAULT
 
-    unset = {"provider": "mock", "mode": "processor", "region": "US"}
+    unset = {
+        "provider": "mock",
+        "mode": "processor",
+        "region": "US",
+        "program_type": "platform",
+    }
     out = {}
     for path, value in _leaves(rails, _RAIL_KEYS).items():
         block, name = path.split(".", 1)[0], path.rsplit(".", 1)[-1]
@@ -221,6 +241,9 @@ def control_values(org_settings: dict | None) -> dict[str, dict[str, object]]:
         CFO_APPROVAL: {} if _blank(threshold) else {"above": _amount(threshold)},
         EXCEPTION_SEGREGATION: (
             {"off": True} if block("exceptions").get("require_segregation", True) is False else {}
+        ),
+        RUN_SEGREGATION: (
+            {"off": True} if block("payments").get("require_run_segregation", True) is False else {}
         ),
         PAYMENT_RAIL: _rail_values(rails),
         ORIGINATING_ACCOUNT: _leaves(rails, _ACCOUNT_KEYS),
@@ -345,17 +368,95 @@ async def record_approval_steps(
 
 
 async def forget(org_id: uuid.UUID, *item_keys: str) -> None:
-    """These workflows or experiments are gone (their deletion committed)."""
+    """These workflows or experiments are gone (their deletion committed).
+    Best effort: the deletion has landed whatever happens here, and
+    :func:`drop_gone` clears a record this leaves behind."""
     from app.database import control_session_factory
 
     if not item_keys:
         return
-    async with control_session_factory() as control:
-        for key in item_keys:
-            await config_suspension.record_removed(
-                control, org_id=org_id, kind=KIND_CONTROL, item_key=key
+    try:
+        async with control_session_factory() as control:
+            for key in item_keys:
+                await config_suspension.record_removed(
+                    control, org_id=org_id, kind=KIND_CONTROL, item_key=key
+                )
+            await control.commit()
+    except Exception as exc:  # noqa: BLE001 — never fails a deletion that landed
+        logger.error(
+            "Control records of deleted items not removed (org=%s, items=%d): %s",
+            org_id,
+            len(item_keys),
+            type(exc).__name__,
+        )
+
+
+async def _governing(org: Organization, keys: Iterable[str]) -> set[str] | None:
+    """Which of these ``workflow:`` / ``experiment:`` keys name something that
+    still exists (an experiment: and is not concluded). None when the tenant's
+    database cannot be read."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.database import get_tenant_engine
+    from app.models.workflow import WorkflowDefinition
+    from app.models.workflow_experiment import WorkflowExperiment
+
+    def ids(prefix: str) -> list[uuid.UUID]:
+        return [uuid.UUID(k.removeprefix(prefix)) for k in keys if k.startswith(prefix)]
+
+    try:
+        async with async_sessionmaker(get_tenant_engine(org.db_name))() as db:
+            workflows = await db.execute(
+                select(WorkflowDefinition.id).where(
+                    WorkflowDefinition.organization_id == org.id,
+                    WorkflowDefinition.id.in_(ids(WORKFLOW_PREFIX)),
+                )
             )
-        await control.commit()
+            experiments = await db.execute(
+                select(WorkflowExperiment.id).where(
+                    WorkflowExperiment.organization_id == org.id,
+                    WorkflowExperiment.id.in_(ids(EXPERIMENT_PREFIX)),
+                    WorkflowExperiment.status != "concluded",
+                )
+            )
+            return {f"{WORKFLOW_PREFIX}{i}" for i in workflows.scalars()} | {
+                f"{EXPERIMENT_PREFIX}{i}" for i in experiments.scalars()
+            }
+    except Exception as exc:  # noqa: BLE001 — then every record is shown
+        logger.warning("Control records not checked (org=%s): %s", org.id, type(exc).__name__)
+        return None
+
+
+async def drop_gone(
+    db: AsyncSession, org: Organization, rows: list[WorkspaceConfigWrite]
+) -> list[WorkspaceConfigWrite]:
+    """``rows`` without the workflows and experiments that no longer exist.
+    Their records are deleted too, so the count in the notice follows; one
+    written within :data:`GONE_AFTER` is only left out, because a record is
+    committed before the workflow it is for. Commits what it deletes."""
+    keys = {
+        r.item_key
+        for r in rows
+        if r.kind == KIND_CONTROL and r.item_key.startswith((WORKFLOW_PREFIX, EXPERIMENT_PREFIX))
+    }
+    if not keys:
+        return rows
+    there = await _governing(org, keys)
+    if there is None:
+        return rows
+    gone = keys - there
+    if not gone:
+        return rows
+    await db.execute(
+        delete(WorkspaceConfigWrite).where(
+            WorkspaceConfigWrite.organization_id == org.id,
+            WorkspaceConfigWrite.kind == KIND_CONTROL,
+            WorkspaceConfigWrite.item_key.in_(gone),
+            WorkspaceConfigWrite.written_at < datetime.now(UTC) - GONE_AFTER,
+        )
+    )
+    await db.commit()
+    return [r for r in rows if r.kind != KIND_CONTROL or r.item_key not in gone]
 
 
 # ---------------------------------------------------------------------------
@@ -414,10 +515,10 @@ async def flag_for_review(
     )
     flagged = []
     for row in rows:
-        if row.item_key == EXCEPTION_SEGREGATION:
-            if not control_values(org.settings)[EXCEPTION_SEGREGATION]:
+        if row.item_key in HELD_ON:
+            if not control_values(org.settings)[row.item_key]:
                 continue
-            set_segregation_marker(org, True)
+            set_segregation_marker(org, row.item_key, True)
         row.suspended_reason = reason[:50]
         row.suspended_by_event = event[:100]
         flagged.append(config_suspension.describe(row, for_audit=True))
@@ -426,9 +527,10 @@ async def flag_for_review(
 
 
 async def target_of(db: AsyncSession, org: Organization, row: WorkspaceConfigWrite) -> str | None:
-    """The control's present value, for the person confirming it: an amount,
-    ``on`` / ``off``, the providers, the masked accounts. None for a workflow
-    or an experiment, which the page links to instead."""
+    """The control's present value, for the person confirming it: ``on`` /
+    ``off`` or the masked accounts. None for the threshold and the rails, which
+    :func:`detail_of` gives in parts to label and format, and for a workflow or
+    an experiment, which the page links to instead."""
     key = row.item_key
     if key.startswith(BANK_CHANGE_ROLE_PREFIX):
         from app.api.permissions import PERM_VENDOR_BANK_CHANGE_APPROVE
@@ -446,14 +548,70 @@ async def target_of(db: AsyncSession, org: Organization, row: WorkspaceConfigWri
     values = control_values(org.settings).get(key)
     if values is None:
         return None
-    if key in {EXCEPTION_SEGREGATION, BANK_CHANGE_CHECK}:
+    if key in HELD_ON or key == BANK_CHANGE_CHECK:
         return OFF if values else ON
-    if key == CFO_APPROVAL:
-        return str(values["above"]) if values else None
-    if key == PAYMENT_RAIL:
-        shown = [str(v) for path, v in values.items() if not path.endswith("sandbox")]
-        return " · ".join(dict.fromkeys(shown)) or None
+    if key != ORIGINATING_ACCOUNT:
+        return None
     return " · ".join(_account_lines(values)) or None
+
+
+def detail_of(org: Organization, row: WorkspaceConfigWrite) -> dict:
+    """The threshold with its currency, or each rail in parts: what
+    :func:`target_of` cannot say in one untranslated string. Empty for every
+    other item."""
+    if row.kind != KIND_CONTROL:
+        return {}
+    if row.item_key == CFO_APPROVAL:
+        from app.services.currency_conversion import resolve_reporting_currency
+        from app.utils.currency_code import iso_currency_or_none
+
+        above = control_values(org.settings)[CFO_APPROVAL].get("above")
+        return {
+            "amount": None if above is None else str(above),
+            "currency": iso_currency_or_none(resolve_reporting_currency(org.settings)),
+        }
+    if row.item_key == PAYMENT_RAIL:
+        return {"rails": _rails(org.settings or {})}
+    return {}
+
+
+def _rails(org_settings: Mapping) -> list[dict]:
+    """Where payments and cards go now, defaults included: a switch back to
+    one is as much to review as a switch away from it."""
+    from app.services.card_adapters.dispatcher import get_default_provider
+    from app.services.provider_credentials import _RAIL_SANDBOX_DEFAULT
+
+    def block(name: str) -> Mapping:
+        value = org_settings.get(name)
+        return value if isinstance(value, Mapping) else {}
+
+    def text(value: object) -> str | None:
+        return (value.strip() or None) if isinstance(value, str) else None
+
+    def rail(name: str, cfg: Mapping, **parts) -> dict:
+        sandbox = bool(cfg.get("sandbox", _RAIL_SANDBOX_DEFAULT[name]))
+        return {
+            "rail": name,
+            "provider": text(cfg.get("provider")),
+            "environment": "sandbox" if sandbox else "live",
+            **parts,
+        }
+
+    payments, cards = block("payments"), block("cards")
+    record_only = payments.get("mode") == "record_only"
+    out = [rail("payments", payments, mode="record_only" if record_only else "processor")]
+    routes = payments.get("providers")
+    for route in routes if isinstance(routes, list) else []:
+        if isinstance(route, Mapping):
+            out.append(rail("payments", route))
+    if cards:
+        region = text(cards.get("region")) or "US"
+        byok = cards.get("program_type") == "byok"
+        entry = rail("cards", cards, region=region, program="byok" if byok else "platform")
+        if entry["provider"] is None:
+            entry |= {"provider": get_default_provider(region), "provider_auto": True}
+        out.append(entry)
+    return out
 
 
 def _account_lines(values: Mapping) -> list[str]:
