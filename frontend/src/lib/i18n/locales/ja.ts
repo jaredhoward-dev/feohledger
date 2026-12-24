@@ -237,6 +237,8 @@ export const messages = {
 	'profile.notifications.event.erasureDeferred': 'ある人物の消去が未完了のレコードを待っています',
 	'profile.notifications.event.erasureExtensionUndelivered':
 		'期限延長のメールがご本人に届きませんでした',
+	'profile.notifications.event.approvalsHandedOver':
+		'ワークフローの承認がオーナーに引き継がれました',
 	'profile.notifications.inAppFor': '「{event}」のアプリ内通知',
 	'profile.notifications.emailFor': '「{event}」のメール通知',
 

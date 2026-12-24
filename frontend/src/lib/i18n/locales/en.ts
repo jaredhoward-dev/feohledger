@@ -266,6 +266,8 @@ export const en = {
 	'profile.notifications.event.erasureDeferred': "A person's erasure is waiting on open records",
 	'profile.notifications.event.erasureExtensionUndelivered':
 		'An extension email did not reach a person',
+	'profile.notifications.event.approvalsHandedOver':
+		'Workflow approvals handed to the owner',
 	'profile.notifications.inAppFor': 'In-app notifications for {event}',
 	'profile.notifications.emailFor': 'Email notifications for {event}',
 

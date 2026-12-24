@@ -83,6 +83,12 @@ EVENT_ERASURE_DEFERRED = "erasure_deferred"
 # the transaction that takes the "emailed" stamp back (decisions §887).
 # entity_type "privacy_request", entity_id the request.
 EVENT_ERASURE_EXTENSION_UNDELIVERED = "erasure_extension_undelivered"
+# A departing or erased member's place in active workflows was handed to the
+# workspace's owner (decisions §868) — emitted by services.approval_handover to
+# this workspace's admins, naming the workflows and each level that now names
+# the owner alone (decisions §957). entity_type "workflow_definition",
+# entity_id the first workflow moved.
+EVENT_APPROVALS_HANDED_OVER = "approvals_handed_over"
 
 NOTIFICATION_EVENT_TYPES = (
     EVENT_INVOICE_ASSIGNED,
@@ -101,6 +107,7 @@ NOTIFICATION_EVENT_TYPES = (
     EVENT_PARTNER_LINKED,
     EVENT_ERASURE_DEFERRED,
     EVENT_ERASURE_EXTENSION_UNDELIVERED,
+    EVENT_APPROVALS_HANDED_OVER,
 )
 
 

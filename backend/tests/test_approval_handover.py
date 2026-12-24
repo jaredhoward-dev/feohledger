@@ -465,6 +465,87 @@ async def test_a_leave_hands_everything_waiting_on_the_person_to_the_owner(
         assert signed_off.status_code == 200, signed_off.text
 
 
+def test_the_levels_that_name_the_owner_alone_are_found():
+    """Decisions §957: a level the owner shares, or that names nobody (open to
+    anyone who may approve), is not one of them."""
+    owner = uuid.uuid4()
+    assert approval_handover.owner_alone_levels(_specific(owner), owner) == (None,)
+    assert approval_handover.owner_alone_levels(_specific(owner, owner), owner) == (None,)
+    assert approval_handover.owner_alone_levels(_specific(owner, SOMEONE), owner) == ()
+    assert approval_handover.owner_alone_levels(_specific(), owner) == ()
+    chain = _chain((SOMEONE,), (owner,), (owner, SOMEONE), (), (owner,))
+    assert approval_handover.owner_alone_levels(chain, owner) == (2, 5)
+    assert approval_handover.owner_alone_levels({"steps": []}, owner) == ()
+    assert approval_handover.owner_alone_levels(None, owner) == ()
+
+
+@pytest.mark.asyncio
+async def test_the_admins_are_told_which_workflows_moved_and_where_the_owner_is_alone(
+    realdb, pat, session_redis
+):
+    """Decisions §957: a workflow handed to the owner may now name them alone,
+    so an invoice they enter there waits with no approver. Every admin but the
+    person is told, once, in the leave's own commit."""
+    uid, a = pat["user_id"], realdb.info("a")
+    owner, other, admin = a.users["cfo"], a.users["ap_manager"], a.users["admin"]
+    shared = await _workflow(realdb, _chain((uid, other), (uid,)))
+    single = await _workflow(realdb, _specific(uid))
+    async with realdb.sessionmaker("a")() as s:
+        names = {
+            d.id: d.name
+            for d in (await s.execute(select(WorkflowDefinition))).scalars()
+            if d.id in (shared, single)
+        }
+    token = await _sign_in(realdb, "a", pat)
+    async with _owned_by(realdb, owner):
+        assert (await _leave(realdb, token)).status_code == 204
+    async with realdb.sessionmaker("a")() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(Notification).where(Notification.event_type == "approvals_handed_over")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    # This leave's own notices: other tests in this database hand over too.
+    rows = [row for row in rows if names[shared] in (row.body or "")]
+    assert admin in {row.recipient_user_id for row in rows}
+    assert uid not in {row.recipient_user_id for row in rows}
+    assert len([row for row in rows if row.recipient_user_id == admin]) == 1
+    told = next(row for row in rows if row.recipient_user_id == admin)
+    assert told.entity_type == "workflow_definition"
+    assert told.entity_id in (shared, single)
+    assert names[shared] in told.body and names[single] in told.body
+    assert f"{names[shared]}, level 2" in told.body
+    assert f"{names[single]}, approval step" in told.body
+    assert f"{names[shared]}, level 1" not in told.body
+
+
+@pytest.mark.asyncio
+async def test_admins_are_not_told_when_only_invoices_move(realdb, pat, session_redis):
+    """The owner hears of each invoice; a workflow is what an admin must check."""
+    uid, a = pat["user_id"], realdb.info("a")
+    owner = a.users["cfo"]
+    await _invoice(realdb, snapshot=_specific(uid))
+    async with realdb.sessionmaker("a")() as s:
+        since = (await s.execute(text("SELECT now()"))).scalar_one()
+    token = await _sign_in(realdb, "a", pat)
+    async with _owned_by(realdb, owner):
+        assert (await _leave(realdb, token)).status_code == 204
+    async with realdb.sessionmaker("a")() as s:
+        told = (
+            await s.execute(
+                select(Notification.id).where(
+                    Notification.event_type == "approvals_handed_over",
+                    Notification.created_at >= since,
+                )
+            )
+        ).first()
+    assert told is None
+
+
 @pytest.mark.asyncio
 async def test_any_other_kind_refuses_and_hands_over_nothing(realdb, pat, session_redis):
     uid = pat["user_id"]

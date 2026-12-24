@@ -8,6 +8,7 @@ emails and log-adjacent in-app rows.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -619,6 +620,46 @@ def render_erasure_extension_undelivered(
         received=long_date(received, locale),
         due=long_date(due, locale),
         tell_by=long_date(tell_by, locale),
+    )
+    return RenderedNotification(title=title, body_text=body, body_html=_html(body))
+
+
+def render_approvals_handed_over(
+    *,
+    workflows: Sequence[tuple[str, bool, Sequence[int | None]]],
+    locale: str | None = None,
+) -> RenderedNotification:
+    """Tell a workspace's admins that a member's place in these workflows went
+    to the workspace's owner (decisions §868), and each level that now names
+    the owner alone (decisions §957).
+
+    ``workflows`` is ``(name, is an experiment, levels)`` per workflow moved,
+    a level by its number from 1 or ``None`` for a single approval step. The
+    names are the workspace's own, shown to its own admins and escaped in the
+    HTML; the title names nothing, and neither the person nor the owner is
+    named: the Workflows page shows who each level names now.
+    """
+    from app.services.email_adapters.email_catalogue import translate
+
+    key = "notif.approvals_handed_over"
+    sep = translate(f"{key}.separator", locale)
+
+    def label(name: str, experiment: bool) -> str:
+        return translate(f"{key}.experiment", locale, workflow=name) if experiment else name
+
+    names = sep.join(label(name, experiment) for name, experiment, _ in workflows)
+    alone = sep.join(
+        translate(f"{key}.step", locale, workflow=label(name, experiment))
+        if number is None
+        else translate(f"{key}.level", locale, workflow=label(name, experiment), number=number)
+        for name, experiment, levels in workflows
+        for number in levels
+    )
+    title = translate(f"{key}.title", locale)
+    body = (
+        translate(f"{key}.body_alone", locale, workflows=names, levels=alone)
+        if alone
+        else translate(f"{key}.body", locale, workflows=names)
     )
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
 

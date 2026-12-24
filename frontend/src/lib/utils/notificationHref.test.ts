@@ -167,6 +167,16 @@ describe('notificationHref', () => {
 		).toBe('/admin/privacy');
 	});
 
+	it('workflows handed to the owner open Workflows, where another approver is added', () => {
+		expect(
+			notificationHref({
+				entity_type: 'workflow_definition',
+				event_type: 'approvals_handed_over',
+				entity_id: null
+			})
+		).toBe('/workflows');
+	});
+
 	it('every event in the roster resolves somewhere when it carries an id', () => {
 		// The entity type each event is written with (backend/app/models/notification.py).
 		const ENTITY: Record<NotificationEventType, string> = {
@@ -185,7 +195,8 @@ describe('notificationHref', () => {
 			payment_run_cfo_approved: 'payment_run',
 			partner_linked: 'organization',
 			erasure_deferred: 'privacy_request',
-			erasure_extension_undelivered: 'privacy_request'
+			erasure_extension_undelivered: 'privacy_request',
+			approvals_handed_over: 'workflow_definition'
 		};
 		expect(Object.keys(ENTITY).sort()).toEqual([...EVENT_ORDER].sort());
 		for (const event of EVENT_ORDER) {

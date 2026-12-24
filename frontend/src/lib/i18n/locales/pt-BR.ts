@@ -237,6 +237,8 @@ export const messages = {
 	'profile.notifications.event.erasureDeferred': 'A exclusão de uma pessoa aguarda registros em aberto',
 	'profile.notifications.event.erasureExtensionUndelivered':
 		'Um e-mail sobre a prorrogação do prazo não chegou a uma pessoa',
+	'profile.notifications.event.approvalsHandedOver':
+		'Aprovações de fluxos de trabalho passadas ao proprietário',
 	'profile.notifications.inAppFor': 'Notificações no aplicativo para “{event}”',
 	'profile.notifications.emailFor': 'Notificações por e-mail para “{event}”',
 
