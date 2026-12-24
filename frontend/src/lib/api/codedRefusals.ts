@@ -1258,6 +1258,16 @@ const BUILDERS: Record<string, Builder> = {
 	// billing-drift threshold other than the stored one: the thresholds have
 	// their own audited writer (decisions §804).
 	billing_drift_threshold_owned: fixed('refusal.billingDriftThresholdOwned'),
+	// `api/organization_close_materiality.py` — the close-readiness threshold
+	// panel's save, and the generic PATCH naming its block (decisions §919).
+	close_materiality_places: (p, t) => {
+		const currency = str(p, 'currency');
+		return currency !== null && typeof p.places === 'number'
+			? t('refusal.closeMaterialityPlaces', { currency, places: p.places })
+			: null;
+	},
+	close_materiality_currency_changed: fixed('refusal.closeMaterialityCurrencyChanged'),
+	close_materiality_owned: fixed('refusal.closeMaterialityOwned'),
 	credit_memo_invoice_settled: (p, t) => {
 		const status = str(p, 'status');
 		return status === null

@@ -384,7 +384,9 @@ class Settings(BaseSettings):
     # not judged and blocks, decisions §899), above which a vendor's leftover
     # unreconciled balance (missing-on-our-side + amount-mismatch, unresolved)
     # flags the vendor as not-close-ready on GET /api/vendor-statements/
-    # close-readiness. A per-call `?materiality=` query param overrides it.
+    # close-readiness. A workspace's own figure (settings.close_readiness, PUT
+    # /api/organization/close-materiality) replaces it and a per-call
+    # `?materiality=` query param overrides both (decisions §919).
     # No background sweep — reconciliation is user-triggered. A currency amount,
     # so Decimal (never float) per the money-is-exact invariant. See
     # backend/docs/vendor-statement-reconciliation.md.

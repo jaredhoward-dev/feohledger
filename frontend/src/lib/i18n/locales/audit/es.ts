@@ -253,6 +253,7 @@ export const messages = {
 	'audit.action.organization.fraud_rule_updated': "Comprobación de fraude cambiada",
 	'audit.action.organization.match_rule_updated': "Regla de conciliación con OC cambiada",
 	'audit.action.organization.billing_drift_thresholds_updated': "Umbrales de desviación de facturación cambiados",
+	'audit.action.organization.close_materiality_updated': "Umbral de preparación para el cierre cambiado",
 	'audit.action.organization.match_rule_removed': "Regla de conciliación con OC quitada",
 	'audit.action.organization.provider_config_updated': "Configuración del proveedor actualizada",
 	'audit.action.organization.device_sessions_updated': "Política de inicio de sesión en la app móvil actualizada",

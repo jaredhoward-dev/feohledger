@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.schemas.currency import CurrencyCode
 from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.services.statement_close_materiality import MaterialitySource
 from app.utils.minor_units import excess_places
 
 
@@ -199,11 +200,16 @@ class CloseReadinessVendor(BaseModel):
 
 
 class CloseReadinessResponse(BaseModel):
-    # An amount of ``materiality_currency`` (the organisation's reporting
-    # currency), not of each run's own. "" when the reporting currency is
-    # misconfigured: nothing can then be judged against the threshold.
+    # An amount of ``materiality_currency``, not of each run's own. That is the
+    # reporting currency, except for a workspace figure set before the
+    # reporting currency changed, which stays in the currency it was set in
+    # (decisions §919). "" when the currency is misconfigured: nothing can then
+    # be judged against the threshold.
     materiality_threshold: MoneyAmount
     materiality_currency: str
+    # Which figure applied: this call's ``?materiality=``, the workspace's own
+    # setting, or the platform default.
+    materiality_source: MaterialitySource
     blocking_vendors: list[CloseReadinessVendor]
     is_close_ready: bool
     # Blocking vendors whose run could not be measured against the threshold

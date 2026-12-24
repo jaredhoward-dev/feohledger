@@ -383,6 +383,14 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('billing_drift_threshold_invalid', { field: 'x' }, deT)).toBeNull();
 	});
 
+	it('states how many decimals a close-readiness threshold may have', () => {
+		const say = (places: number) =>
+			codedRefusalText('close_materiality_places', { currency: 'XYZ', places }, enT);
+		expect(say(0)).toBe('An amount in XYZ can have no decimal places.');
+		expect(say(2)).toBe('An amount in XYZ can have at most 2 decimal places.');
+		expect(codedRefusalText('close_materiality_places', { currency: 'XYZ' }, enT)).toBeNull();
+	});
+
 	it('states a refused workspace closure only when it can read the blockers', () => {
 		expect(
 			codedRefusalText('workspace_close_refused', { blockers: ['payments'] }, deT)
