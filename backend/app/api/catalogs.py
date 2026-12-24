@@ -79,6 +79,7 @@ from app.services.catalog_service import (
     build_requisition_lines_from_cart,
     last_cart_refusal,
     resolve_punchout_adapter,
+    session_cart_wait,
     start_punchout_session,
 )
 from app.services.gl_chart import resolve_gl_account_id
@@ -398,7 +399,7 @@ async def guided_buying(
 
 
 def _punchout_session_to_response(
-    s: PunchoutSession, *, refusal_code: str | None
+    s: PunchoutSession, *, refusal_code: str | None, overdue_in: int | None
 ) -> PunchoutSessionResponse:
     items: list[dict] = []
     for raw in s.cart_items or []:
@@ -427,6 +428,8 @@ def _punchout_session_to_response(
         cart_total=s.cart_total,
         currency=s.currency,
         cart_refusal=punchout_cart_refusal_detail(refusal_code) if refusal_code else None,
+        cart_overdue=overdue_in == 0,
+        cart_overdue_in_seconds=overdue_in or None,
         returned_at=s.returned_at.isoformat() if s.returned_at else None,
         converted_requisition_id=(
             str(s.converted_requisition_id) if s.converted_requisition_id else None
@@ -539,9 +542,15 @@ async def get_punchout_session(
 ):
     """View a punch-out session — start state, and the returned cart once the
     supplier has posted it back, or why the last one posted was refused
-    (``cart_refusal``), which the supplier's own response never says."""
+    (``cart_refusal``), which the supplier's own response never says. A session
+    that has waited too long for a cart says so (``cart_overdue``)."""
     session = await _get_punchout_session_or_404(db, session_id, entity_id)
-    return _punchout_session_to_response(session, refusal_code=await last_cart_refusal(db, session))
+    refusal_code = await last_cart_refusal(db, session)
+    return _punchout_session_to_response(
+        session,
+        refusal_code=refusal_code,
+        overdue_in=await session_cart_wait(db, session, refusal_code=refusal_code),
+    )
 
 
 @router.post("/punchout/sessions/{session_id}/convert", response_model=PunchoutConvertResponse)
@@ -917,7 +926,7 @@ async def create_item(
 #     trail, and the buyer reads why on the session (`cart_refusal`).
 #   - a delivery that is not verified, or names no pending session, writes
 #     nothing to the workspace: it is counted by reason in the log (`_dropped`),
-#     and the panel tells a buyer who has waited what to check (decisions §913).
+#     and the panel tells a buyer who has waited what to check (decisions §913, §916).
 # ===========================================================================
 
 

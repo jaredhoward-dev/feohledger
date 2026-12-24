@@ -17,11 +17,12 @@ import hashlib
 import hmac
 import json
 import uuid
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.models.procurement import (
     Catalog,
@@ -31,6 +32,7 @@ from app.models.procurement import (
     PurchaseRequisition,
 )
 from app.models.workflow import AuditLog
+from app.services.catalog_service import CART_OVERDUE_AFTER, cart_overdue_in_seconds
 
 _DEV_SECRET = "dev-punchout-return-secret"  # matches .env.development
 
@@ -1541,7 +1543,10 @@ async def test_unsigned_returns_naming_a_live_session_leave_it_untouched(realdb)
                 headers=headers,
             )
             assert (resp.status_code, resp.content) == (204, b"")
-    assert await _read_session(realdb, sid) == before
+    after = await _read_session(realdb, sid)
+    # The countdown to the "what to check" note runs whatever is posted.
+    assert 0 < after.pop("cart_overdue_in_seconds") <= before.pop("cart_overdue_in_seconds")
+    assert after == before
     async with realdb.sessionmaker("a")() as s:
         actions = (
             (await s.execute(select(AuditLog.action).where(AuditLog.entity_id == uuid.UUID(sid))))
@@ -1552,3 +1557,80 @@ async def test_unsigned_returns_naming_a_live_session_leave_it_untouched(realdb)
 
     assert (await _post_cart(realdb, slug, cookie, body)).status_code == 204
     assert (await _read_session(realdb, sid))["status"] == "returned"
+
+
+# ---------------------------------------------------------------------------
+# a session that has waited too long for its cart (decisions §916)
+# ---------------------------------------------------------------------------
+
+
+_STARTED = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+
+
+def _wait(waited: timedelta, *, status=PunchoutSessionStatus.pending, refusal_code=None):
+    session = PunchoutSession(status=status)
+    session.created_at = _STARTED
+    return cart_overdue_in_seconds(session, refusal_code=refusal_code, now=_STARTED + waited)
+
+
+def test_a_session_counts_down_to_the_threshold_and_stops_there():
+    whole = int(CART_OVERDUE_AFTER.total_seconds())
+    assert _wait(timedelta(0)) == whole
+    # Rounded up: waiting the seconds given always reaches the threshold.
+    assert _wait(timedelta(milliseconds=1)) == whole
+    assert _wait(CART_OVERDUE_AFTER - timedelta(milliseconds=1)) == 1
+    assert _wait(CART_OVERDUE_AFTER) == 0
+    assert _wait(CART_OVERDUE_AFTER * 100) == 0
+
+
+@pytest.mark.parametrize("waited", [timedelta(0), CART_OVERDUE_AFTER * 100])
+def test_only_a_session_still_waiting_for_a_cart_is_measured(waited):
+    for status in PunchoutSessionStatus:
+        if status != PunchoutSessionStatus.pending:
+            assert _wait(waited, status=status) is None, status
+    assert _wait(waited, refusal_code="mixed_cart_currency") is None
+
+
+async def _backdate(realdb, sid: str, waited: timedelta, **values) -> None:
+    """Move the session's start into the past, by the database's own clock."""
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            update(PunchoutSession)
+            .where(PunchoutSession.id == uuid.UUID(sid))
+            .values(created_at=func.now() - waited, **values)
+        )
+        await s.commit()
+
+
+def _stated_wait(session: dict) -> tuple[bool, int | None]:
+    return session["cart_overdue"], session["cart_overdue_in_seconds"]
+
+
+async def test_the_session_read_says_when_a_cart_is_overdue(realdb):
+    slug, cookie, sid = await _start_pending(realdb)
+    overdue, left = _stated_wait(await _read_session(realdb, sid))
+    assert overdue is False
+    assert 0 < left <= CART_OVERDUE_AFTER.total_seconds()
+
+    await _backdate(realdb, sid, CART_OVERDUE_AFTER)
+    assert _stated_wait(await _read_session(realdb, sid)) == (True, None)
+
+    # A refused cart is stated instead, and an accepted one ends the wait.
+    bad = _cart_envelope(buyer_cookie=cookie, items=[_line(currency="USDX")])
+    await _post_cart(realdb, slug, cookie, bad)
+    refused = await _read_session(realdb, sid)
+    assert refused["cart_refusal"]["code"] == "invalid_cart_currency"
+    assert _stated_wait(refused) == (False, None)
+
+    await _post_cart(realdb, slug, cookie, _cart_envelope(buyer_cookie=cookie))
+    returned = await _read_session(realdb, sid)
+    assert returned["status"] == "returned"
+    assert _stated_wait(returned) == (False, None)
+
+
+async def test_an_expired_session_is_never_overdue(realdb):
+    _slug, _cookie, sid = await _start_pending(realdb)
+    await _backdate(realdb, sid, CART_OVERDUE_AFTER * 2, status=PunchoutSessionStatus.expired)
+    session = await _read_session(realdb, sid)
+    assert session["status"] == "expired"
+    assert _stated_wait(session) == (False, None)

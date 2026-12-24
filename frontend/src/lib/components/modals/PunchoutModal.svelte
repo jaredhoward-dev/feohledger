@@ -2,7 +2,6 @@
 	import type { Catalog, PunchoutSession } from '#lib/types/catalog.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import {
-		punchoutCartOverdue,
 		punchoutStatusLabelKey,
 		punchoutStatusTone
 	} from '#lib/types/catalog.ts';
@@ -13,6 +12,7 @@
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { refusalText } from '#lib/api/actionVerdicts.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
+	import { createRequestSequencer } from '#lib/utils/requestSequence.ts';
 	import {
 		startPunchout,
 		getPunchoutSession,
@@ -37,13 +37,32 @@
 	let starting = $state(false);
 	let refreshing = $state(false);
 	let converting = $state(false);
-	// When the buyer last checked for the cart. A return that is not verified
-	// writes nothing to the session (decisions §913), so once the session has
-	// waited the panel says what to check, measured at that check.
-	let checkedAt = $state<number | null>(null);
-	const overdue = $derived(
-		session !== null && checkedAt !== null && punchoutCartOverdue(session, checkedAt)
-	);
+
+	// A return that is not verified writes nothing to the session (decisions
+	// §913), so once the session has waited the panel says what to check. The
+	// server decides when (`cart_overdue`) and says how long that is away; the
+	// panel reads the session once more then, and never again by itself (§916).
+	// A Refresh in between brings a newer answer, which re-times the read.
+	const reads = createRequestSequencer();
+	let rechecked = false;
+	$effect(() => {
+		const wait = session?.cart_overdue_in_seconds;
+		if (wait == null || rechecked) return;
+		const timer = setTimeout(recheck, wait * 1000);
+		return () => clearTimeout(timer);
+	});
+
+	async function recheck() {
+		if (!session) return;
+		rechecked = true;
+		const read = reads.start();
+		try {
+			const fresh = await getPunchoutSession(session.id);
+			if (reads.canCommit(read)) session = fresh;
+		} catch {
+			// Nobody asked for this read; the Refresh button stays.
+		}
+	}
 
 	// The session status is a message key, not an English literal — an
 	// unrecognised value from the API renders raw rather than blank.
@@ -89,11 +108,13 @@
 		if (!session) return;
 		refreshing = true;
 		try {
-			session = await getPunchoutSession(session.id);
-			checkedAt = Date.now();
+			const read = reads.start();
+			const fresh = await getPunchoutSession(session.id);
+			if (!reads.canCommit(read)) return;
+			session = fresh;
 			// A refused cart is stated in the panel; "no cart yet" would be untrue.
 			// So is the note for a session that has waited.
-			if (!session.cart_refusal && !returned && !converted && !overdue) {
+			if (!session.cart_refusal && !returned && !converted && !session.cart_overdue) {
 				toast(m('catalogs.punchout.toast.noCartYet'), 'info');
 			}
 		} catch (err) {
@@ -139,22 +160,25 @@
 				<p class="muted">{m('catalogs.punchout.noRole')}</p>
 			{/if}
 		{:else}
-			<div class="status-row">
-				<span class="label">{m('catalogs.punchout.status')}</span>
-				<Badge tone={punchoutStatusTone(session.status)} variant={session.status}>
-					{statusLabel(session.status)}
-				</Badge>
+			<!-- The live region is here before the note is, so the note is
+			     announced when it appears, and only then. -->
+			<div role="status">
+				<div class="status-row">
+					<span class="label">{m('catalogs.punchout.status')}</span>
+					<Badge tone={punchoutStatusTone(session.status)} variant={session.status}>
+						{statusLabel(session.status)}
+					</Badge>
+				</div>
+				{#if session.cart_overdue}
+					<p class="cart-overdue" data-testid="punchout-cart-overdue">
+						{m('catalogs.punchout.cartNotArrived')}
+					</p>
+				{/if}
 			</div>
 
 			{#if session.cart_refusal}
 				<p class="cart-refusal" role="alert" data-testid="punchout-cart-refusal">
 					{refusalText(session.cart_refusal, m)}
-				</p>
-			{/if}
-
-			{#if overdue}
-				<p class="cart-overdue" role="status" data-testid="punchout-cart-overdue">
-					{m('catalogs.punchout.cartNotArrived')}
 				</p>
 			{/if}
 
@@ -237,7 +261,7 @@
 		color: var(--danger);
 	}
 	.cart-overdue {
-		margin: 0;
+		margin: 12px 0 0;
 		font-size: 0.86rem;
 		color: var(--text);
 	}
