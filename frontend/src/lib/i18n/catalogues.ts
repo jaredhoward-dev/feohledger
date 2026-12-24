@@ -75,10 +75,17 @@ export const CATALOGUE_LOADERS: Record<Locale, () => Promise<Messages>> = {
 //              payments that need a US-dollar figure (`tax.usdFigures.*`,
 //              §910). Loaded by /tax's `+layout.ts`.
 //              The rest of `tax.*` stays in the main catalogue.
+//   payments — the /payments screens (queue, runs, payment history, cards,
+//              rebates) and their dialogs (`payments.*`, `paymentRuns.*`).
+//              Loaded by /payments' `+layout.ts` and by /help's (§959). A
+//              key shared code renders elsewhere (the payment status labels
+//              in lib/types/payment.ts, the run-retry wording, the USD-figure
+//              dialogs /tax opens, the help PaymentRun diagram) stays in the
+//              main catalogue.
 //
 // Every slice is lazy in EVERY locale, English included: keeping English out of
 // the entry chunk is half of what the split buys. A route-scoped slice
-// (settings, portal, marketing, audit, workspaces, vendors, tax) is awaited by
+// (settings, portal, marketing, audit, workspaces, vendors, tax, payments) is awaited by
 // the route's `+layout.ts` before it renders, so nothing ever reads it unloaded.
 // A HelpTip renders on any page with no route load to wait on, so it shows the
 // term in plain words, and says its definition is loading, until help lands.
@@ -159,6 +166,14 @@ export const SLICE_LOADERS: { [S in SliceName]: Record<Locale, () => Promise<Sli
 		'pt-BR': () => import('./locales/tax/pt-BR').then((m) => m.messages),
 		ja: () => import('./locales/tax/ja').then((m) => m.messages),
 	},
+	payments: {
+		en: () => import('./locales/payments/en').then((m) => m.enPayments),
+		de: () => import('./locales/payments/de').then((m) => m.messages),
+		fr: () => import('./locales/payments/fr').then((m) => m.messages),
+		es: () => import('./locales/payments/es').then((m) => m.messages),
+		'pt-BR': () => import('./locales/payments/pt-BR').then((m) => m.messages),
+		ja: () => import('./locales/payments/ja').then((m) => m.messages),
+	},
 };
 
 /**
@@ -179,6 +194,7 @@ export const SLICE_PREFIXES: Record<SliceName, readonly string[]> = {
 	workspaces: ['workspaces.'],
 	vendors: ['vendors.', 'vendorStatements.'],
 	tax: ['tax.filedMarks.', 'tax.filings.', 'tax.usdFigures.'],
+	payments: ['payments.', 'paymentRuns.'],
 };
 
 /**

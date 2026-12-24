@@ -318,13 +318,12 @@ describe('catalogue slices', () => {
 		expect(failures).toEqual([]);
 	});
 
-	it('leave a vendors key in the main catalogue only while shared code renders it', () => {
-		// The converse of the check above, for the vendors slice (decisions
-		// §893): a `vendors.*` / `vendorStatements.*` key in the main catalogue
-		// that only the vendor routes render belongs in the slice, or the main
-		// catalogue — the chunk every page downloads — creeps back toward its
-		// per-chunk ceiling one key at a time.
-		const slice: SliceName = 'vendors';
+	// The converse of the check above, for the route slices carved out of the
+	// main catalogue by prefix (vendors, decisions §893; payments, §959): a key
+	// under the slice's prefix in the main catalogue that only the slice's routes
+	// render belongs in the slice, or the main catalogue — the chunk every page
+	// downloads — creeps back toward its per-chunk ceiling one key at a time.
+	it.each(['vendors', 'payments'] as SliceName[])('leave a %s key in the main catalogue only while shared code renders it', (slice) => {
 		const mainKeys = Object.keys(en).filter((k) => sliceOf(k) === slice);
 		const namers = new Map<string, string[]>(mainKeys.map((k) => [k, []]));
 		for (const [file, text] of Object.entries(SOURCES)) {
