@@ -33,7 +33,10 @@ AWS_STUB = r"""#!/usr/bin/env bash
 printf '%s\x1f' "$@" >> "$STUB_DIR/aws_calls"
 printf '\n' >> "$STUB_DIR/aws_calls"
 case "$1 $2" in
-"ecs run-task") echo "${RUN_TASK_ARN}" ;;
+"ecs run-task")
+	[ "${RUN_TASK_EXIT:-0}" = 0 ] || exit "$RUN_TASK_EXIT"
+	echo "${RUN_TASK_ARN}"
+	;;
 "ecs wait") exit "${WAIT_EXIT:-0}" ;;
 "ecs describe-tasks") echo "${TASK_EXIT:-0}" ;;
 "ecs describe-task-definition") echo '{"awslogs-group":"/ecs/api","awslogs-stream-prefix":"ecs"}' ;;
@@ -157,6 +160,16 @@ def test_a_task_that_does_not_start_fails(smoke: Smoke) -> None:
     assert result.returncode == 1
     assert "the Fargate task did not start" in result.stderr
     assert not [c for c in smoke.calls() if c[:2] == ["ecs", "wait"]]
+
+
+def test_a_run_task_that_errors_still_runs_the_lambda_smoke(smoke: Smoke) -> None:
+    """`aws ecs run-task` failing outright (a missing PassRole, a bad subnet)
+    is reported like a task that never started, and the Lambda is still asked:
+    under `set -e` the assignment would otherwise end the script there."""
+    result = smoke.run(RUN_TASK_EXIT="254")
+    assert result.returncode == 1
+    assert "the Fargate task did not start" in result.stderr
+    assert [c for c in smoke.calls() if c[:2] == ["lambda", "invoke"]]
 
 
 def test_a_failed_lambda_read_fails_with_its_diagnosis(smoke: Smoke) -> None:

@@ -54,9 +54,9 @@ task_arn=$(aws ecs run-task \
 	--launch-type FARGATE \
 	--network-configuration "awsvpcConfiguration={subnets=[${SUBNETS}],securityGroups=[${SECURITY_GROUPS}],assignPublicIp=DISABLED}" \
 	--overrides "$overrides" \
-	--query 'tasks[0].taskArn' --output text)
+	--query 'tasks[0].taskArn' --output text) || task_arn=""
 if [ -z "$task_arn" ] || [ "$task_arn" = "None" ]; then
-	failures+=("the Fargate task did not start (aws ecs run-task returned no task)")
+	failures+=("the Fargate task did not start (aws ecs run-task failed or returned no task)")
 else
 	echo "Smoke task: ${task_arn##*/}"
 	# A waiter timeout is not a pass: the exit code below reads None.
