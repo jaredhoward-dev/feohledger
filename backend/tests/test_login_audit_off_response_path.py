@@ -580,6 +580,7 @@ async def test_lifespan_shutdown_drains_queued_audit_writes():
         patch.object(db_mod, "dispose_all_engines", _dispose),
         patch.object(main_mod.settings, "debug", True),
         patch.object(main_mod.settings, "extraction_reaper_enabled", False),
+        patch.object(main_mod.settings, "extraction_queue_enabled", False),
         patch.object(main_mod.settings, "audit_outbox_drain_enabled", False),
         patch.object(main_mod.settings, "owner_claim_sweep_enabled", False),
         patch.object(main_mod.settings, "erasure_deferral_sweep_enabled", False),

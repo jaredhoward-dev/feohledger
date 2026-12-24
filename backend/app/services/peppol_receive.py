@@ -158,7 +158,7 @@ async def receive_peppol_message(
     from app.database import _make_tenant_url
     from app.db_engine import create_async_engine
     from app.models.entity import Entity
-    from app.services.extraction_dispatch import dispatch_extraction
+    from app.services.extraction_dispatch import dispatch_extraction, queue_extraction
     from app.services.storage import _put_object, invoice_file_url
 
     tenant_engine = create_async_engine(_make_tenant_url(org.db_name), pool_size=1, max_overflow=0)
@@ -323,6 +323,8 @@ async def receive_peppol_message(
                 },
             )
 
+            # The read this invoice is owed commits with it (decisions §953).
+            await queue_extraction(tenant_db, invoice, SYSTEM_ACTOR_ID)
             await tenant_db.commit()
 
         # 8. Dispatch extraction OUTSIDE the tenant transaction so a dispatch

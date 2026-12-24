@@ -1,11 +1,11 @@
 """Let the in-process jobs a stopping API holds finish before it exits.
 
 In local dispatch mode the API runs work its requests started but did not wait
-for: the extraction queue (`extraction_dispatch`, worker threads over an
-in-memory queue), ERP pushes (`erp_dispatch`) and payment-run ERP sync-backs
-(`payment_erp_sync`), both tasks on the app's loop. None of it is durable: a
-process that exits drops it. Until issue #855 that was every deploy, which
-stopped the old container with Docker's default 10 s and nothing waiting.
+for: extractions (`extraction_dispatch`, worker threads), ERP pushes
+(`erp_dispatch`) and payment-run ERP sync-backs (`payment_erp_sync`), both tasks
+on the app's loop. A process that exits drops what it is running. Until issue
+#855 that was every deploy, which stopped the old container with Docker's
+default 10 s and nothing waiting.
 
 A deploy now starts the new container beside the old one and only then stops
 the old one (deploy/lib.sh `feoh_roll_api`, docs/decisions.md §710), so the
@@ -13,11 +13,12 @@ old container can take its time: the lifespan shutdown calls `drain_background_w
 after the sweeps are cancelled (no new work is started) and before the engines
 are disposed (the ERP tasks commit through them). One deadline covers all
 three. What is still running at it dies with the process, as before, and is
-recovered by the existing backstops: an extraction stays `pending` until the
-extraction reaper fails it for a retry; a push stranded at `sending_to_erp` is
-re-driven or failed by the ERP auto-send sweep's second pass where that sweep
-is enabled (decisions §428);
-a payment run's sync-back is retried from the run (`/sync-erp`).
+recovered by the existing backstops: an extraction's job is in the tenant
+database, so the next container runs it again once its lease runs out, and runs
+the ones this container never started at once (`extraction_jobs`, decisions
+§953); a push stranded at `sending_to_erp` is re-driven or failed by the ERP
+auto-send sweep's second pass where that sweep is enabled (decisions §428); a
+payment run's sync-back is retried from the run (`/sync-erp`).
 """
 
 from __future__ import annotations

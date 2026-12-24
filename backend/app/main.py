@@ -250,6 +250,8 @@ async def lifespan(app: FastAPI):
     from app.services.erp_connection_health import run_connection_health_loop
     from app.services.erp_status_poll_sweep import run_status_poll_sweep_loop
     from app.services.erp_status_sync import run_status_sync_loop
+    from app.services.extraction_dispatch import resume_local_jobs
+    from app.services.extraction_queue_sweep import run_extraction_queue_loop
     from app.services.extraction_reaper import run_reaper_loop
     from app.services.merge_readback_sweep import run_merge_readback_loop
     from app.services.owner_claims import run_claim_loop as run_owner_claims_loop
@@ -278,6 +280,7 @@ async def lifespan(app: FastAPI):
         return supervise_task(asyncio.create_task(coro, name=name))
 
     reaper_task: asyncio.Task | None = None
+    extraction_queue_task: asyncio.Task | None = None
     shipper_task: asyncio.Task | None = None
     escalation_task: asyncio.Task | None = None
     reconciler_task: asyncio.Task | None = None
@@ -295,6 +298,10 @@ async def lifespan(app: FastAPI):
     ai_overage_task: asyncio.Task | None = None
     if settings.extraction_reaper_enabled:
         reaper_task = start_sweep(run_reaper_loop(), name="extraction-reaper")
+    # Reads a stopped or dead container left behind (decisions §953).
+    resume_local_jobs()
+    if settings.extraction_queue_enabled:
+        extraction_queue_task = start_sweep(run_extraction_queue_loop(), name="extraction-queue")
     # Centralized audit-log shipper (SOC 2). Disabled by default so local
     # dev doesn't spin up AWS clients; flip FEOH_AUDIT_SHIPPING_ENABLED on in
     # deployed envs.
@@ -475,6 +482,7 @@ async def lifespan(app: FastAPI):
     finally:
         for task in (
             reaper_task,
+            extraction_queue_task,
             shipper_task,
             escalation_task,
             reconciler_task,

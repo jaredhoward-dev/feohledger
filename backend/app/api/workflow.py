@@ -57,7 +57,7 @@ from app.schemas.workflow import (
 from app.services import paid_invoice_freeze
 from app.services import review as review_svc
 from app.services.erp_send import schedule_auto_send, start_erp_send
-from app.services.extraction_dispatch import dispatch_extraction
+from app.services.extraction_dispatch import dispatch_extraction, queue_extraction
 from app.services.invoice_warnings import (
     po_match_hold_refusal,
     refresh_document_duplicate,
@@ -372,10 +372,6 @@ async def upload_invoice(
                 details={"filename": file.filename, "content_type": file.content_type},
             )
             await create_workflow_step(db, instance, "upload")
-            await db.commit()
-            await db.refresh(invoice)
-
-            print(f"[upload] Dispatching extraction for invoice {invoice.id}")
             # An entry-only caller's upload never auto-approves: the
             # unattended confidence / amount gates would otherwise approve a
             # document they chose with no second person involved
@@ -383,13 +379,13 @@ async def upload_invoice(
             # entry window, so they can correct the read and submit it
             # (decisions §667).
             entry_only = is_entry_only(user)
-            await dispatch_extraction(
-                invoice.id,
-                org_id,
-                user.id,
-                suppress_auto_approve=entry_only,
-                land_in_draft=entry_only,
-            )
+            read_options = {"suppress_auto_approve": entry_only, "land_in_draft": entry_only}
+            await queue_extraction(db, invoice, user.id, **read_options)
+            await db.commit()
+            await db.refresh(invoice)
+
+            print(f"[upload] Dispatching extraction for invoice {invoice.id}")
+            await dispatch_extraction(invoice.id, org_id, user.id, **read_options)
             print(f"[upload] Extraction dispatched for invoice {invoice.id}")
 
             # Log that extraction was dispatched
@@ -485,23 +481,17 @@ async def trigger_extraction(
         action_name="invoice.extraction_triggered",
         details={"manual": True},
     )
-    await db.commit()
-    await db.refresh(invoice)
-
-    # Dispatch extraction
-    from app.services.extraction_dispatch import dispatch_extraction
+    from app.services.extraction_dispatch import dispatch_extraction, queue_extraction
 
     # Same as upload: a clerk may have just attached or swapped the document,
     # so their extraction never auto-approves, and it lands back in draft for
     # them to check and submit (decisions §667).
     entry_only = is_entry_only(user)
-    await dispatch_extraction(
-        invoice.id,
-        org_id,
-        user.id,
-        suppress_auto_approve=entry_only,
-        land_in_draft=entry_only,
-    )
+    read_options = {"suppress_auto_approve": entry_only, "land_in_draft": entry_only}
+    await queue_extraction(db, invoice, user.id, **read_options)
+    await db.commit()
+    await db.refresh(invoice)
+    await dispatch_extraction(invoice.id, org_id, user.id, **read_options)
 
     return {
         "id": str(invoice.id),

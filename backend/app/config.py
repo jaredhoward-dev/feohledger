@@ -194,6 +194,12 @@ class Settings(BaseSettings):
     extraction_timeout_seconds: int = 600
     extraction_reaper_interval_seconds: int = 60
     extraction_reaper_enabled: bool = True
+    # Local mode's queue sweep (`services/extraction_queue_sweep`, decisions
+    # §953): hands jobs nobody holds (their container stopped or died) to this
+    # process's workers. ON by default: our own databases only, and off, such a
+    # read waits for the reaper to fail it. A tick does nothing in lambda mode.
+    extraction_queue_enabled: bool = True
+    extraction_queue_interval_seconds: int = 30
     # Audit outbox drain (`services/audit_outbox`, decisions §703): delivers the
     # audit rows a change committed while a workspace's trail could not be
     # written (a partner offboarding whose client's tenant DB was down). ON by
