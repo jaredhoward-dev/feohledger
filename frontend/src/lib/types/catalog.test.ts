@@ -9,11 +9,11 @@ import {
 	PUNCHOUT_STATUS_TONES,
 	punchoutStatusLabelKey,
 	resumablePunchoutSessions,
-	type PunchoutSessionStatus
+	type PunchoutSessionStatus,
+	type PunchoutSessionSummary
 } from './catalog';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
 import punchoutModal from '#lib/components/modals/PunchoutModal.svelte?raw';
-import type { PunchoutSessionSummary } from './catalog.ts';
 
 /**
  * Map-completeness guard for the punch-out session-status labels.
