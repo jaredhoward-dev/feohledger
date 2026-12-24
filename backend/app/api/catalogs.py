@@ -37,6 +37,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import (
     PUNCHOUT_CART_NOT_RETURNED,
@@ -465,7 +466,11 @@ async def _get_punchout_session_or_404(
     return session
 
 
-@router.post("/{catalog_id}/punchout/start", response_model=PunchoutStartResponse)
+@router.post(
+    "/{catalog_id}/punchout/start",
+    response_model=PunchoutStartResponse,
+    responses=refusal_responses({404: "No such catalog, or no such organization."}),
+)
 async def start_punchout(
     catalog_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
