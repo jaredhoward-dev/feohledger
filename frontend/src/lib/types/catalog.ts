@@ -242,6 +242,10 @@ export interface PunchoutSession {
 	updated_at: string;
 }
 
+/** The panel's own code for "this session has waited with no cart". The server
+ *  never sends it; `codedRefusals.ts` holds its sentence (decisions §915). */
+export const PUNCHOUT_CART_NOT_ARRIVED = 'punchout_cart_not_arrived';
+
 /** How long a session waits before the panel says what to check. */
 export const PUNCHOUT_CART_OVERDUE_MS = 3 * 60 * 1000;
 

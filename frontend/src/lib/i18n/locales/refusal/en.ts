@@ -644,6 +644,6 @@ export const enRefusal = {
 	'refusal.punchoutCartUnreadable': "The supplier sent a cart that could not be read. Send the cart again. If it happens again, ask the supplier to check the format of the carts they send.",
 	'refusal.punchoutCartNotReturned': "This punch-out has no returned cart to convert. Refresh it, or start a new punch-out.",
 	// Not a server code: the panel's own note when a session has waited with no
-	// cart (`types/catalog.punchoutCartOverdue`, decisions §915).
+	// cart (`punchout_cart_not_arrived`, `types/catalog.punchoutCartOverdue`, decisions §915).
 	'refusal.punchoutCartNotArrived': "No cart has reached this workspace. If you already sent the cart from the supplier's site, it was not accepted as coming from the supplier. Ask an administrator to check the return address and signing secret agreed with the supplier, then send the cart again.",
 };
