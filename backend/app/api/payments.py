@@ -197,7 +197,10 @@ from app.services.payment_usd_figure import (
     UsdFigure,
     dated_usd_rate,
     record_usd_figure,
+    tax_year_of,
     usd_figure_input_refusal,
+    usd_figure_write_refusal,
+    years_with_filing,
 )
 from app.services.provider_credentials import (
     block_settings,
@@ -207,6 +210,7 @@ from app.services.provider_credentials import (
     strip_secrets,
 )
 from app.services.segregation_holds import KIND_OPEN_PAYMENT_RUNS
+from app.services.tax_1099 import payment_needs_usd_figure_sql
 from app.services.webhook_unseal_budget import record_unverified_unseal, unseal_budget_open
 from app.services.workflow_engine import (
     PAYMENT_VOID_ACTION,
@@ -519,6 +523,8 @@ def _payment_list_filters(
     search: str | None,
     amount_min: Decimal | None,
     amount_max: Decimal | None,
+    vendor_id: uuid.UUID | None = None,
+    needs_usd_figure: bool = False,
     invoice_joined: bool = False,
 ):
     """Apply the payment-list population filters to ``query``.
@@ -559,9 +565,18 @@ def _payment_list_filters(
         query = query.where(Payment.amount >= snap_lower_bound(amount_min, Payment.amount))
     if amount_max is not None:
         query = query.where(Payment.amount <= snap_upper_bound(amount_max, Payment.amount))
+    # Every leg that reads the invoice shares ONE join, added once.
+    if (search or vendor_id is not None or needs_usd_figure) and not invoice_joined:
+        query = query.outerjoin(Invoice, Payment.invoice_id == Invoice.id)
+    if vendor_id is not None:
+        query = query.where(Invoice.vendor_id == vendor_id)
+    if needs_usd_figure:
+        # The payments the 1099 leaves out for want of a US-dollar figure, by
+        # the 1099's own predicate (`tax_1099.payment_needs_usd_figure_sql`,
+        # decisions §913). The report reads a payment through its invoice, so
+        # one whose invoice is gone is not among them.
+        query = query.where(Invoice.id.is_not(None), payment_needs_usd_figure_sql())
     if search:
-        if not invoice_joined:
-            query = query.outerjoin(Invoice, Payment.invoice_id == Invoice.id)
         query = query.where(
             ilike_contains(Invoice.vendor_name, search)
             | ilike_contains(Invoice.invoice_number, search)
@@ -588,8 +603,9 @@ def payment_row_verdicts(
     *,
     run_initiated_by: uuid.UUID | None,
     payment_config: dict | None,
+    filed_years: set[int],
 ) -> dict:
-    """What the History row's four actions would answer ``user``, each the
+    """What the History row's five actions would answer ``user``, each the
     endpoint's permission (``holds_any_permission``, the predicate
     ``require_permission`` enforces) then the gate it raises from:
 
@@ -603,7 +619,14 @@ def payment_row_verdicts(
       ``payment.void`` + the same hold gate;
     * ``accept_settlement_refusal`` — ``POST /{id}/settlement/accept``:
       ``payment.execute`` + ``payment_controls.settlement_accept_refusal`` over
-      ``invoice``, the invoice the payment pays (``None`` when it is gone).
+      ``invoice``, the invoice the payment pays (``None`` when it is gone);
+    * ``usd_figure_refusal`` — ``PUT /{id}/usd-reported-amount``:
+      ``payment.record_external`` +
+      ``payment_usd_figure.usd_figure_write_refusal``, the rule the writer
+      applies on the locked row, over ``filed_years`` (the tax years with a
+      1099 filing in force, fetched once for the page). It covers what a read
+      can know: a filing being submitted this moment, and the figure's own
+      date and plausibility, are still the route's to answer (decisions §913).
 
     Release also refuses on a record-only tenant (``payments_record_only``) —
     org configuration the page reads once from ``GET /execution-mode``, not a
@@ -621,6 +644,10 @@ def payment_row_verdicts(
             holds_any_permission(user, {PERM_PAYMENT_EXECUTE}),
             settlement_accept_refusal(payment, invoice),
         ),
+        "usd_figure_refusal": _verdict(
+            holds_any_permission(user, {PERM_PAYMENT_RECORD_EXTERNAL}),
+            usd_figure_write_refusal(payment, invoice, filed_years=filed_years),
+        ),
     }
 
 
@@ -633,6 +660,11 @@ async def list_payments(
     search: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    # The payments of one vendor (through the invoice each pays).
+    vendor_id: uuid.UUID | None = None,
+    # Only the completed payments the 1099 leaves out for want of a US-dollar
+    # figure (decisions §913).
+    needs_usd_figure: bool = False,
     sort: SortParams = Depends(sort_params),
     db: AsyncSession = Depends(get_tenant_db),
     # `payment.execute` OR `payment.void`: the History-tab list a custom-role
@@ -657,6 +689,8 @@ async def list_payments(
         "search": search,
         "amount_min": amount_min,
         "amount_max": amount_max,
+        "vendor_id": vendor_id,
+        "needs_usd_figure": needs_usd_figure,
     }
     query = _payment_list_filters(
         select(Payment, Invoice, VirtualCard)
@@ -703,20 +737,33 @@ async def list_payments(
         else {}
     )
     payment_config = (org.settings or {}).get("payments")
+    # The tax years on this page with a 1099 filing in force, for the
+    # US-dollar-figure verdict: one query for the page, and only for the years
+    # of payments that carry a recorded figure (the only rows it can refuse).
+    filed_years = await years_with_filing(
+        db,
+        org.id,
+        {
+            tax_year_of(p)
+            for p, _, _ in rows
+            if p.usd_reported_amount is not None and p.completed_at is not None
+        },
+    )
 
     return PaymentListResponse(
         items=[
             PaymentListItem(
                 **PaymentResponse.from_db(p, inv, card).model_dump(),
-                # What void / release / dismiss / accept-settlement would
-                # answer the caller: each endpoint's permission, then the gate
-                # it raises from.
+                # What void / release / dismiss / accept-settlement / the
+                # US-dollar figure would answer the caller: each endpoint's
+                # permission, then the gate it raises from.
                 **payment_row_verdicts(
                     p,
                     inv,
                     user,
                     run_initiated_by=run_initiators.get(p.payment_run_id),
                     payment_config=payment_config,
+                    filed_years=filed_years,
                 ),
             )
             for p, inv, card in rows
@@ -2029,6 +2076,8 @@ async def payment_status_counts(
     search: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    vendor_id: uuid.UUID | None = None,
+    needs_usd_figure: bool = False,
     db: AsyncSession = Depends(get_tenant_db),
     # Exactly the list's gate, not the older role set. A custom-role holder of
     # only one of the two permissions could read the History list and got a 403
@@ -2063,6 +2112,8 @@ async def payment_status_counts(
         search=search,
         amount_min=amount_min,
         amount_max=amount_max,
+        vendor_id=vendor_id,
+        needs_usd_figure=needs_usd_figure,
     ).group_by(Payment.status)
     rows = (await db.execute(query)).all()
     by_status = {str(s): int(n) for s, n in rows}

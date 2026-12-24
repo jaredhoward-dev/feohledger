@@ -846,6 +846,151 @@ async def test_the_settlement_verdict_matches_what_accept_answers(realdb, role):
     }, seen
 
 
+# ── The US-dollar figure — the History row's `usd_figure_refusal` ──────────
+#
+# The page used to offer "USD figure" on every completed payment not in
+# dollars, and the endpoint refused a payment with a dollar leg, or a
+# correction in a filed year, after three fields were typed. The verdict runs
+# `payment_usd_figure.usd_figure_write_refusal`, the writer's own rule
+# (decisions §913).
+
+_USD_FIGURE = {
+    "usd_amount": "73.00",
+    "rate_source": "Bank of Canada daily rate",
+    "rate_as_of": "2025-07-01",
+}
+
+_USD_FIGURE_SCENARIOS = {
+    # (payment status, invoice currency, dollar leg, recorded already, tax year filed)
+    "open": ("completed", "CAD", False, False, False),
+    "open_in_a_filed_year": ("completed", "CAD", False, False, True),
+    "correction": ("completed", "CAD", False, True, False),
+    "correction_in_a_filed_year": ("completed", "CAD", False, True, True),
+    "in_dollars": ("completed", "USD", False, False, False),
+    "dollar_leg": ("completed", "CAD", True, False, False),
+    "not_completed": ("submitted", "CAD", False, False, False),
+}
+
+
+async def _usd_figure_payment(realdb, pay_status, currency, dollar_leg, recorded) -> uuid.UUID:
+    from datetime import UTC, date, datetime
+
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _invoice(mk, realdb.info(TENANT).org_id, status=InvoiceStatus.paid)
+    pay_id = uuid.uuid4()
+    completed = pay_status == "completed"
+    async with mk() as s:
+        (await s.get(Invoice, inv_id)).currency = currency
+        s.add(
+            Payment(
+                id=pay_id,
+                invoice_id=inv_id,
+                amount=Decimal("100.00"),
+                method="ach",
+                status=pay_status,
+                completed_at=datetime(2025, 7, 1, tzinfo=UTC) if completed else None,
+                source_amount=Decimal("73.00") if dollar_leg else None,
+                source_currency="USD" if dollar_leg else None,
+                usd_reported_amount=Decimal("72.00") if recorded else None,
+                usd_reported_rate_source="Bank statement" if recorded else None,
+                usd_reported_as_of=date(2025, 7, 1) if recorded else None,
+                usd_reported_at=datetime(2025, 8, 1, tzinfo=UTC) if recorded else None,
+                correlation_id=uuid.uuid4(),
+            )
+        )
+        await s.commit()
+    return pay_id
+
+
+async def _set_2025_filing(realdb, present: bool) -> None:
+    from sqlalchemy import delete
+
+    from app.models.tax_filing import Tax1099Filing
+
+    org_id = realdb.info(TENANT).org_id
+    async with realdb.sessionmaker(TENANT)() as s:
+        await s.execute(delete(Tax1099Filing).where(Tax1099Filing.tax_year == 2025))
+        if present:
+            s.add(
+                Tax1099Filing(
+                    organization_id=org_id,
+                    tax_year=2025,
+                    provider="mock",
+                    idempotency_key=f"verdict-{uuid.uuid4().hex[:8]}",
+                    status="accepted",
+                )
+            )
+        await s.commit()
+
+
+@pytest.mark.parametrize("role", ROLES)
+async def test_the_usd_figure_verdict_matches_what_the_put_answers(realdb, role):
+    seen: dict[str, str | None] = {}
+    for name, (*payment_args, filed) in _USD_FIGURE_SCENARIOS.items():
+        await _set_2025_filing(realdb, filed)
+        pay_id = await _usd_figure_payment(realdb, *payment_args)
+        async with realdb.client(key=TENANT, role=role) as c:
+            listing = await c.get("/api/payments", params={"page_size": 100})
+            resp = await c.put(f"/api/payments/{pay_id}/usd-reported-amount", json=_USD_FIGURE)
+        if listing.status_code == 403:
+            assert resp.status_code == 403, (role, name, resp.text)
+            continue
+        assert listing.status_code == 200, listing.text
+        row = {item["id"]: item for item in listing.json()["items"]}[str(pay_id)]
+        verdict = row["usd_figure_refusal"]
+        if verdict is None:
+            assert resp.status_code == 200, (role, name, resp.text)
+        else:
+            # The route answers with the coded detail: the verdict, exactly.
+            assert resp.status_code == 409, (role, name, resp.text)
+            assert resp.json()["detail"] == verdict, (role, name, resp.text)
+        seen[name] = verdict and verdict["code"]
+    await _set_2025_filing(realdb, False)
+
+    if role == "ap_clerk":
+        assert seen == {}
+        return
+    assert seen == {
+        "open": None,
+        # A first figure stays open after a filing (decisions §905).
+        "open_in_a_filed_year": None,
+        "correction": None,
+        "correction_in_a_filed_year": "payment_usd_figure_year_filed",
+        "in_dollars": "payment_usd_figure_established",
+        "dollar_leg": "payment_usd_figure_established",
+        "not_completed": "payment_usd_figure_not_completed",
+    }, seen
+
+
+async def test_needs_usd_figure_lists_what_the_1099_leaves_out(realdb):
+    """The filter keeps the completed payment with no dollar figure and drops
+    the one in dollars, the one with a dollar leg, the one already recorded
+    and the one not completed; `/counts` tallies the same set."""
+    ids = {
+        name: await _usd_figure_payment(realdb, *args)
+        for name, (*args, _filed) in _USD_FIGURE_SCENARIOS.items()
+        if not name.endswith("_in_a_filed_year")
+    }
+    async with realdb.client(key=TENANT, role="admin") as c:
+        listing = await c.get(
+            "/api/payments", params={"page_size": 100, "needs_usd_figure": "true"}
+        )
+        counts = await c.get("/api/payments/counts", params={"needs_usd_figure": "true"})
+        loose = await c.get("/api/payments", params={"needs_usd_figure": "maybe"})
+    assert listing.status_code == 200, listing.text
+    listed = {item["id"] for item in listing.json()["items"]}
+    assert str(ids["open"]) in listed
+    for name in ("correction", "in_dollars", "dollar_leg", "not_completed"):
+        assert str(ids[name]) not in listed, name
+    assert all(item["status"] == "completed" for item in listing.json()["items"])
+    assert counts.status_code == 200, counts.text
+    assert counts.json() == {
+        "total": listing.json()["total"],
+        "by_status": {"completed": listing.json()["total"]},
+    }
+    assert loose.status_code == 422, loose.text
+
+
 # ── Runs list — `actions.sync_erp` ───────────────────────────────────────
 #
 # The Runs tab used to offer "Retry ERP sync" on every run that was not

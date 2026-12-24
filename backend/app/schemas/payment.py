@@ -406,7 +406,10 @@ class PaymentListItem(PaymentResponse):
     * ``release_refusal`` / ``dismiss_refusal`` — ``POST
       /api/payments/{id}/compliance/release`` / ``dismiss``;
     * ``accept_settlement_refusal`` — ``POST
-      /api/payments/{id}/settlement/accept``.
+      /api/payments/{id}/settlement/accept``;
+    * ``usd_figure_refusal`` — ``PUT /api/payments/{id}/usd-reported-amount``,
+      as far as a read can know (not a filing being submitted this moment, nor
+      anything about the figure itself; decisions §913).
 
     Required, not defaulted: a ``None`` nobody computed would read as
     "allowed".
@@ -416,6 +419,7 @@ class PaymentListItem(PaymentResponse):
     release_refusal: CodedRefusal | None
     dismiss_refusal: CodedRefusal | None
     accept_settlement_refusal: CodedRefusal | None
+    usd_figure_refusal: CodedRefusal | None
 
 
 class PaymentListResponse(BaseModel):

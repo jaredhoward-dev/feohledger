@@ -15,6 +15,8 @@ a figure far from it is refused until the person says it is right, and what the
 provider's rate gives is never recorded as the payment's figure (§35).
 
 ``usd_figure_refusal`` is the gate, pure so it can be read without a database;
+``usd_figure_write_refusal`` adds the filed-year rule and is what a History
+row's verdict and the writer both ask (decisions §913);
 ``dated_usd_rate`` asks the provider, and is called with no lock held and no
 transaction open; ``record_usd_figure`` applies a figure to a payment the
 caller has locked, judging it again on the locked row.
@@ -252,17 +254,57 @@ def tax_year_of(payment: Payment) -> int:
     return completed.year
 
 
-async def _year_has_filing(db: AsyncSession, organization_id: uuid.UUID, year: int) -> bool:
-    row = await db.execute(
-        select(Tax1099Filing.id)
+async def years_with_filing(
+    db: AsyncSession, organization_id: uuid.UUID, years: set[int]
+) -> set[int]:
+    """Which of ``years`` have a 1099 filing in force for the workspace (any
+    the partner did not reject whole). One query for any number of years: the
+    writer asks for one, the History list for every year on its page
+    (decisions §913)."""
+    if not years:
+        return set()
+    rows = await db.execute(
+        select(Tax1099Filing.tax_year)
         .where(
             Tax1099Filing.organization_id == organization_id,
-            Tax1099Filing.tax_year == year,
+            Tax1099Filing.tax_year.in_(years),
             Tax1099Filing.status != _FILING_STATUS_THAT_FILED_NOTHING,
         )
-        .limit(1)
+        .distinct()
     )
-    return row.first() is not None
+    return {int(year) for (year,) in rows}
+
+
+def usd_figure_write_refusal(
+    payment: Payment, invoice: Invoice | None, *, filed_years: set[int]
+) -> ActionRefusal | None:
+    """Why no figure at all may be written on ``payment`` now, whatever it
+    states, or ``None``: :func:`usd_figure_refusal`, then a correction in a
+    tax year whose 1099s are filed (``filed_years``, from
+    :func:`years_with_filing`).
+
+    The one rule behind both the writer (:func:`record_usd_figure`, on the
+    locked row) and the History row's verdict (``usd_figure_refusal`` on
+    ``GET /api/payments``), so the page and the route cannot disagree
+    (decisions §913). It reads no lock: a filing being submitted this moment
+    (:data:`USD_FIGURE_FILING_IN_PROGRESS`) and everything about the figure
+    itself (its rate's date, its plausibility) are the writer's alone to
+    answer. One difference follows from the writer's order: the SAME figure
+    sent again to a filed year is a no-op there, never this refusal.
+    """
+    refusal = usd_figure_refusal(payment, invoice)
+    if refusal is not None:
+        return refusal
+    if payment.usd_reported_amount is not None:
+        year = tax_year_of(payment)
+        if year in filed_years:
+            return _refusal(
+                USD_FIGURE_YEAR_FILED,
+                f"1099s for {year} have been filed, so this payment's recorded "
+                "US-dollar figure can no longer be changed.",
+                tax_year=year,
+            )
+    return None
 
 
 def _same(payment: Payment, figure: UsdFigure) -> bool:
@@ -362,15 +404,14 @@ async def record_usd_figure(
             f"1099s for {year} are being filed right now. Try again once the filing has finished.",
             tax_year=year,
         )
-    year_filed = await _year_has_filing(db, organization_id, year)
+    year_filed = year in await years_with_filing(db, organization_id, {year})
     correcting = payment.usd_reported_amount is not None
-    if correcting and year_filed:
-        return _refusal(
-            USD_FIGURE_YEAR_FILED,
-            f"1099s for {year} have been filed, so this payment's recorded "
-            "US-dollar figure can no longer be changed.",
-            tax_year=year,
-        )
+    # The rule the History row's verdict reads, here on the locked row.
+    refusal = usd_figure_write_refusal(
+        payment, invoice, filed_years={year} if year_filed else set()
+    )
+    if refusal is not None:
+        return refusal
 
     # Last: nothing is gained by confirming a figure another rule refuses.
     comparison = compare_usd_figure(payment, invoice, figure, rate)
