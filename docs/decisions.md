@@ -50309,8 +50309,8 @@ Docs: `backend/docs/workflow-design.md`, `backend/docs/api-reference.md`, `docs/
 3. **Every lock wait is bounded at 30 seconds** (`tenant_deletion.LOCK_TIMEOUT`), in this transaction and the last one, the deletes included. It is `SET LOCAL`, so it does not stay on the pooled connection. The limit is per lock, as Postgres counts it.
 4. **The message states where the run stands.** Before the drop: nothing was removed. On a re-run whose database had already gone: this run removed nothing. At the end: the database and the documents are gone, with the count, what became of the ERP access, and that the organisation, its accounts and its other records are still there. Each says to run it again.
 5. **The last step counts clients too.** No path can link one by then. `ON DELETE SET NULL` would hide it if that ever stopped being true.
-6. **Any failure after the drop says what is left.** Storage that refuses the sweep, or a database error in the last step, ends in the same `TenantDeletionError`: what is gone, that the documents may not be, and that a re-run finishes. The cause is named by its type only.
-6. **The refusal gives a number, not the clients' slugs,** in the first check as well, like the shared-account refusal of §877.
+6. **Any failure after the drop says what is left.** A commit that fails once the database is dropped, storage that refuses the sweep, or a database error in the last step, ends in the same `TenantDeletionError`: what is gone, that the documents may not be, and that a re-run finishes. The cause is named by its type only.
+7. **The refusal gives a number, not the clients' slugs,** in the first check as well, like the shared-account refusal of §877.
 
 A self-service closure is unchanged: it already holds the same locks from its checks to its commit.
 
