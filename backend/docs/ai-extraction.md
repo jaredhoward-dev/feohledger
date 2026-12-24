@@ -187,13 +187,12 @@ Transition: pending → ready_for_review
 
 ### Re-extraction options (`ExtractionOptions`)
 
-`dispatch_extraction` takes two keyword flags and carries them to
-`run_extraction` in **both** dispatch modes — on the local queue tuple's 4th
-slot and as flat keys in the SQS message body. Both default to `False`, i.e. to
-the unchanged ingest behaviour, so a message written by an older producer (or a
-3-tuple already sitting in the local queue across a dev auto-reload) decodes to
-exactly what it used to do; `ExtractionOptions.from_payload` reads an absent key
-as `False`.
+The dispatch flags reach `run_extraction` in **both** modes: in local mode
+`queue_extraction` writes them on the job's row, in lambda mode
+`dispatch_extraction` puts them as flat keys in the SQS message body. All default
+to `False`, i.e. to the unchanged ingest behaviour, so a row or message written
+by an older producer decodes to exactly what it used to do;
+`ExtractionOptions.from_payload` reads an absent key as `False`.
 
 | Flag | Effect |
 |------|--------|
@@ -209,8 +208,42 @@ payee the payment run reads bank details from — and a human already rejected
 this document, so its replacement must not be approved unattended. See
 `docs/supplier-portal.md` § *Resubmission re-extracts, under two constraints*.
 
-A new option belongs on `ExtractionOptions` rather than as another positional
-tuple slot, so the queue tuple's shape stops changing.
+A new option belongs on `ExtractionOptions`; the job row stores it as is.
+
+### The local queue is in the database
+
+In `local` mode a read waits as a row in the tenant table `extraction_jobs`
+(migration 0207, decisions §953), so a stopped container loses none.
+`services/extraction_jobs` owns every read and write of it.
+
+- **Writing.** A door that starts a read calls `queue_extraction(db, invoice,
+  actor_id, **flags)` before the commit that makes the invoice `pending`, and
+  `dispatch_extraction(...)` with the same flags after it. The row commits with
+  the invoice; the second call only tells this process's workers to try it now.
+  `tests/test_extraction_jobs.py` fails on a door that makes one call without the
+  other. The row holds ids, the flags, times and an attempt count, nothing from
+  the document.
+- **Claiming.** Three worker threads claim with `FOR UPDATE SKIP LOCKED`, stamp a
+  180 s lease and commit. The lease is renewed every 30 s while the read runs, on
+  the tenant engine's one connection: `run_extraction` commits before it calls a
+  provider, so no transaction or row lock is held while one answers. A worker
+  that cannot renew for 120 s stops its read, before anyone else may start it.
+- **A dead worker's job** is free when its lease runs out. The
+  `extraction-queue` sweep (`FEOH_EXTRACTION_QUEUE_INTERVAL_SECONDS`, 30 s) hands
+  every free job to the workers of whichever container is running. After three
+  attempts that ended with their worker, the invoice is failed with an
+  `extraction_failed` exception (`WorkerStopped`).
+- **A job names one read,** by the invoice's `pending_since`. When the invoice
+  has moved on (read already, reset, keyed by hand, sent for another read) the
+  job is deleted unrun. That is what makes a crash between the result's commit
+  and the job's delete harmless.
+- **The reaper** leaves a waiting job alone and times a running one from its
+  claim (`background-sweeps.md`).
+
+What a crash can repeat is the call to the provider, and only when the process
+died before the result committed. The provider bills that call again. We record
+one `ExtractionUsage` row, one result and one set of fields, because they commit
+together.
 
 ### Both dispatchers run the job under a `dispatch_engine_scope`
 
@@ -616,7 +649,9 @@ ExtractionResult:
 A failed read ends the invoice at `failed` with an `extraction_failed`
 exception and an `invoice.extraction_failed` audit row (or
 `invoice.extraction_failed_fallback` when the failure handler itself raised,
-`invoice.extraction_reaped` when the reaper stopped a stuck read). The audit
+`invoice.extraction_reaped` when the reaper stopped a stuck read). A read whose
+worker died on every attempt ends the same way, as `WorkerStopped` with the reason
+`unknown`. The audit
 row's `details` carries two things:
 
 - `error` — the raw text (the adapter's `error`, or `str(exc)`). Provider text
@@ -1240,7 +1275,9 @@ backend/app/services/extraction_adapters/
     aws_textract.py          # AWS Textract (BYOK)
 
 backend/app/services/extraction.py       # Orchestrates extraction + vendor matching + GL coding
-backend/app/services/extraction_dispatch.py  # Routes to local or Lambda
+backend/app/services/extraction_dispatch.py  # Routes to local or Lambda; the local workers
+backend/app/services/extraction_jobs.py      # The local queue: claims, leases, attempts
+backend/app/services/extraction_queue_sweep.py  # Finds jobs a stopped container left
 backend/app/models/usage.py              # ExtractionUsage model for billing
 ```
 
