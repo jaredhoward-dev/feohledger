@@ -45,7 +45,6 @@ from app.api.deps import (
 )
 from app.api.pagination import MAX_PAGE
 from app.api.refusals import statement_currency
-from app.config import settings
 from app.database import get_control_db
 from app.models.invoice import Invoice
 from app.models.invoice_status import SETTLED_STATUSES
@@ -86,13 +85,13 @@ from app.services import storage
 from app.services import vendor_statement_extraction as extraction
 from app.services import vendor_statement_recon as recon
 from app.services.audit_dispatch import dispatch_audit
-from app.services.currency_conversion import (
-    invoice_currency_key_sql,
-    resolve_reporting_currency,
-)
+from app.services.currency_conversion import invoice_currency_key_sql
 from app.services.fx_adapters import get_fx_adapter
 from app.services.provider_credentials import org_adapter_config
-from app.services.statement_close_materiality import materiality_in_run_currency
+from app.services.statement_close_materiality import (
+    materiality_in_run_currency,
+    resolve_materiality,
+)
 from app.tenant import (
     apply_entity_scope,
     get_entity_id,
@@ -755,21 +754,20 @@ async def close_readiness(
     # side of the period-close gate. FastAPI parses the raw query string
     # straight into `Decimal`, and the platform default already is one, so no
     # conversion hop remains (money is exact).
-    threshold = (
-        materiality if materiality is not None else settings.statement_recon_materiality_default
-    )
-    # The figure is an amount of the organisation's REPORTING currency, the
-    # setting and the `?materiality=` override alike, and each run is judged
-    # against it converted into the run's own currency (decisions §899). A
-    # malformed reporting currency resolves to "" (a currency nothing is
-    # denominated in), so no run can be judged against it and each one with an
-    # open balance blocks.
+    #
+    # Which figure applies, and in which currency (decisions §899, §919): the
+    # `?materiality=` override, else the workspace's own setting (an amount of
+    # the currency it was set in), else the platform default. Each run is
+    # judged against it converted into the run's own currency. A malformed
+    # currency resolves to "" (nothing is denominated in it), so no run can be
+    # judged and each one with an open balance blocks.
     org = (
         await ctrl_db.execute(select(Organization).where(Organization.id == org_id))
     ).scalar_one_or_none()
     if org is None:
         raise HTTPException(status_code=404, detail="Organization not found")
-    threshold_currency = resolve_reporting_currency(org.settings)
+    in_force = resolve_materiality(org.settings, materiality)
+    threshold, threshold_currency = in_force.amount, in_force.currency
 
     # Every OPEN run in scope, newest first — we keep only the most recent per
     # vendor (a vendor's prior runs are superseded by their latest statement).
@@ -821,7 +819,7 @@ async def close_readiness(
 
     # One rate per currency per request, fetched only for a currency that has
     # a balance to judge. The adapter is built on first need: a workspace whose
-    # statements are all in its reporting currency never touches the FX config.
+    # statements are all in the threshold's currency never touches the FX config.
     fx_adapter_loaded = False
     fx_adapter = None
     thresholds: dict[str, Decimal | None] = {}
@@ -839,7 +837,7 @@ async def close_readiness(
                     # unjudged, never the whole read (decisions §899).
                     logger.warning(
                         "close-readiness: FX provider unavailable (%s); runs "
-                        "outside the reporting currency are not judged",
+                        "outside the threshold's currency are not judged",
                         type(exc).__name__,
                     )
             thresholds[run_currency] = await materiality_in_run_currency(
@@ -894,6 +892,7 @@ async def close_readiness(
     return CloseReadinessResponse(
         materiality_threshold=threshold,
         materiality_currency=threshold_currency,
+        materiality_source=in_force.source,
         blocking_vendors=blocking,
         is_close_ready=not blocking,
         unconverted_count=sum(1 for v in blocking if v.threshold_unconverted),

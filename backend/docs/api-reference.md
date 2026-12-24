@@ -254,6 +254,8 @@ All three answer a bare `404` when `FEOH_SIGNUP_ENABLED` is off — before valid
 | `PUT` | `/api/organization/line-total-check` | admin | `{enabled: bool}` (strict). Audited `organization.fraud_rule_updated` (`old`/`new`) first; 503 and nothing saved if the row can't be written. Decisions §502. |
 | `GET` | `/api/organization/exception-agents/autonomy` | admin | `{autonomy_level}` in force; absent or unknown reads `conservative`. |
 | `PUT` | `/api/organization/exception-agents/autonomy` | admin | `{autonomy_level}`: `conservative` / `balanced` / `aggressive`. Audited `organization.exception_agent_autonomy_updated` (`old`/`new`) first; 503 and nothing saved if the row can't be written. Decisions §502. |
+| `GET` | `/api/organization/close-materiality` | admin | `{materiality, currency, reporting_currency, platform_default}`: the workspace's vendor close-readiness threshold, amounts as decimal strings; `materiality` / `currency` are `null` while the platform default applies. |
+| `PUT` | `/api/organization/close-materiality` | admin | `{materiality, currency}`: a decimal string ≥ 0 in the current reporting currency, or `materiality: null` to clear. `422 close_materiality_places`, `409 close_materiality_currency_changed`. Audited `organization.close_materiality_updated` (`old`/`new`) first; 503 and nothing saved if the row can't be written. Decisions §919. |
 
 ## Invoices
 
