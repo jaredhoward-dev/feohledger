@@ -83,6 +83,7 @@ from app.services import (
     admin_independence,
     email_budget,
     membership_invitations,
+    partner_rehoming,
     partner_staff,
     password_reset,
     workspace_owner,
@@ -170,6 +171,7 @@ def _user_to_response(
     owner_named_by: str | None = None,
     independent_ids: set | None = None,
     unrecorded_ids: set | None = None,
+    rehomable_ids: set | None = None,
 ) -> AdminUserResponse:
     membership = user.membership
     pending = membership.accepted_at is None
@@ -199,11 +201,15 @@ def _user_to_response(
         owner_named_by=owner_named_by if is_owner else None,
         independent=bool(independent_ids and membership.id in independent_ids),
         independence_unrecorded=bool(unrecorded_ids and membership.id in unrecorded_ids),
+        can_rehome=bool(rehomable_ids and user.id in rehomable_ids),
     )
 
 
-async def _member_response(db: AsyncSession, org_id: uuid.UUID, user: User) -> AdminUserResponse:
-    """One member's roster row, with its owner and independence flags."""
+async def _member_response(
+    db: AsyncSession, org_id: uuid.UUID, user: User, *, caller: User
+) -> AdminUserResponse:
+    """One member's roster row as ``caller`` sees it, with its owner and
+    independence flags."""
     independent_ids, unrecorded_ids = await _standing_ids(db, org_id)
     return _user_to_response(
         user,
@@ -211,6 +217,7 @@ async def _member_response(db: AsyncSession, org_id: uuid.UUID, user: User) -> A
         owner_named_by=await workspace_owner.owner_named_by(db, org_id),
         independent_ids=independent_ids,
         unrecorded_ids=unrecorded_ids,
+        rehomable_ids=await partner_rehoming.offered_to(db, org_id, caller),
     )
 
 
@@ -449,6 +456,7 @@ async def list_users(
     owner_mid = await workspace_owner.owner_membership_id(db, org_id)
     owner_named_by = await workspace_owner.owner_named_by(db, org_id)
     independent_ids, unrecorded_ids = await _standing_ids(db, org_id)
+    rehomable_ids = await partner_rehoming.offered_to(db, org_id, user)
     items: list[AdminUserResponse] = []
     for row in page:
         if row.kind == "member" and row.id in members:
@@ -460,6 +468,7 @@ async def list_users(
                     owner_named_by=owner_named_by,
                     independent_ids=independent_ids,
                     unrecorded_ids=unrecorded_ids,
+                    rehomable_ids=rehomable_ids,
                 )
             )
         elif row.kind == "invitation" and row.id in invitations:
@@ -1779,7 +1788,7 @@ async def update_user(
             },
         )
 
-    return await _member_response(db, org_id, target)
+    return await _member_response(db, org_id, target, caller=current_user)
 
 
 async def _update_invitation(
@@ -2221,7 +2230,7 @@ async def reset_user_password(
                 **restricted(account=ACCOUNT_NEW),
             },
         )
-        resp = await _member_response(db, org_id, target)
+        resp = await _member_response(db, org_id, target, caller=current_user)
         return ResetUserPasswordResponse(
             **resp.model_dump(), set_password_link_expires_at=expires_at, sessions_revoked=None
         )
@@ -2250,7 +2259,7 @@ async def reset_user_password(
         },
     )
 
-    resp = await _member_response(db, org_id, target)
+    resp = await _member_response(db, org_id, target, caller=current_user)
     return ResetUserPasswordResponse(
         **resp.model_dump(),
         set_password_link_expires_at=expires_at,
@@ -2439,7 +2448,7 @@ async def confirm_independent_admin(
         ) from None
     await db.commit()
     target = await load_listed_member(db, user_id, org_id, active_only=False)
-    return await _member_response(db, org_id, target)
+    return await _member_response(db, org_id, target, caller=current_user)
 
 
 async def _refuse_unconfirmable(db: AsyncSession, org_id: uuid.UUID, target: User) -> None:

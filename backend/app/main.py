@@ -93,6 +93,7 @@ from app.api import (
     workflow_experiments,
     workspace_lookup,
     workspace_owner,
+    workspace_rehome,
 )
 from app.api.openapi_refusals import install_refusal_responses
 from app.api.openapi_security import install_security_schemes
@@ -829,6 +830,8 @@ app.include_router(memberships.router, prefix="/api")
 app.include_router(account_privacy.router, prefix="/api")
 # The workspace owner's transfer and admin recovery (decisions §703, Owner model).
 app.include_router(workspace_owner.router, prefix="/api")
+# The owner making a partner's former staffer the workspace's own (decisions §949).
+app.include_router(workspace_rehome.router, prefix="/api")
 # Platform support's ownership-dispute screen (decisions §709).
 app.include_router(platform_support.router, prefix="/api")
 app.include_router(cards.router, prefix="/api")
