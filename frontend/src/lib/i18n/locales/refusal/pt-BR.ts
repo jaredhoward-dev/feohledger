@@ -657,4 +657,10 @@ export const messages = {
 	'refusal.punchoutCartLine': "O carrinho do fornecedor não foi aceito porque o preço ou a quantidade de um item não pode ser usado; por exemplo, por ser um valor negativo, grande demais, não ser um número simples ou ter casas decimais demais. Confira o carrinho no site do fornecedor e envie-o novamente, ou peça ao fornecedor que o corrija.",
 	'refusal.punchoutCartUnreadable': "O fornecedor enviou um carrinho que não pôde ser lido. Envie o carrinho novamente. Se acontecer de novo, peça ao fornecedor que verifique o formato dos carrinhos que envia.",
 	'refusal.punchoutCartNotReturned': "Este punch-out não tem um carrinho retornado para converter. Atualize-o ou inicie um novo punch-out.",
+	'refusal.emailChangeAddressInvalid': "Insira um endereço de e-mail válido.",
+	'refusal.emailChangeSameAddress': "Esse já é o endereço da sua conta.",
+	'refusal.emailChangeManaged': "Seu endereço não pode ser alterado aqui. Um espaço de trabalho ao qual você pertence ou pertenceu reconhece você por ele, por login único ou pelo diretório. Fale com o administrador.",
+	'refusal.emailChangeOwnershipOpen': "Seu endereço não pode ser alterado enquanto houver uma reivindicação, disputa ou convite de propriedade em aberto que envolva você.",
+	'refusal.emailChangeInvalid': "Este link não pode ser usado. Ele pode ter expirado, já ter sido usado ou substituído, ou ter sido solicitado por uma conta diferente da que você está usando. Solicite a alteração novamente na sua página de perfil.",
+	'refusal.emailChangeUnavailable': "Não foi possível alterar seu endereço agora, então nada mudou. Tente novamente.",
 } satisfies RefusalMessages;

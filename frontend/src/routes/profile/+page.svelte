@@ -858,6 +858,10 @@
 						{/if}
 					</form>
 				</section>
+				<!-- Changing the account's own address (decisions §952). -->
+				{#await import('#lib/components/profile/EmailAddressCard.svelte') then { default: EmailAddressCard }}
+					<EmailAddressCard />
+				{/await}
 				<!-- Every workspace the account belongs to, then leaving THIS one
 				     beneath it. Further account-level cards go after these two. -->
 				<WorkspacesCard />

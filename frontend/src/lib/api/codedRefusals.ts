@@ -1478,6 +1478,14 @@ const BUILDERS: Record<string, Builder> = {
 	// (`params.blockers`); this is the sentence for anywhere else.
 	account_erasure_blocked: fixed('refusal.accountErasureBlocked'),
 	account_export_unrecorded: fixed('refusal.accountExportUnrecorded'),
+	// `api/account_email.py` — the person changing their own account's address
+	// (decisions §952).
+	email_change_address_invalid: fixed('refusal.emailChangeAddressInvalid'),
+	email_change_same_address: fixed('refusal.emailChangeSameAddress'),
+	email_change_managed: fixed('refusal.emailChangeManaged'),
+	email_change_ownership_open: fixed('refusal.emailChangeOwnershipOpen'),
+	email_change_invalid: fixed('refusal.emailChangeInvalid'),
+	email_change_unavailable: fixed('refusal.emailChangeUnavailable'),
 	// `api/privacy.py::ERASURE_LAST_ADMIN` — an admin's erasure of the
 	// workspace's last active admin.
 	erasure_last_admin: fixed('refusal.erasureLastAdmin'),

@@ -657,4 +657,10 @@ export const messages = {
 	'refusal.punchoutCartLine': "Le panier du fournisseur n’a pas été accepté, car le prix ou la quantité d’un article est inutilisable, par exemple une valeur négative, trop grande, qui n’est pas un simple nombre ou qui a trop de décimales. Vérifiez le panier chez le fournisseur et renvoyez-le, ou demandez au fournisseur de le corriger.",
 	'refusal.punchoutCartUnreadable': "Le fournisseur a envoyé un panier illisible. Renvoyez le panier. Si cela se reproduit, demandez au fournisseur de vérifier le format des paniers qu’il envoie.",
 	'refusal.punchoutCartNotReturned': "Ce punch-out n’a aucun panier retourné à convertir. Actualisez-le ou démarrez un nouveau punch-out.",
+	'refusal.emailChangeAddressInvalid': "Saisissez une adresse e-mail valide.",
+	'refusal.emailChangeSameAddress': "C’est déjà l’adresse de votre compte.",
+	'refusal.emailChangeManaged': "Votre adresse ne peut pas être changée ici. Un espace de travail dont vous faites ou avez fait partie vous reconnaît par elle, via l’authentification unique ou son annuaire. Adressez-vous à son administrateur.",
+	'refusal.emailChangeOwnershipOpen': "Votre adresse ne peut pas être changée tant qu’une revendication, un litige ou une invitation de propriété vous concernant est en cours.",
+	'refusal.emailChangeInvalid': "Ce lien ne peut pas être utilisé. Il a peut-être expiré, déjà servi ou été remplacé, ou il a été demandé par un autre compte que celui auquel vous êtes connecté. Redemandez le changement sur votre page de profil.",
+	'refusal.emailChangeUnavailable': "Votre adresse n’a pas pu être changée pour le moment ; rien n’a été modifié. Réessayez.",
 } satisfies RefusalMessages;

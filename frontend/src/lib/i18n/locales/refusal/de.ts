@@ -657,4 +657,10 @@ export const messages = {
 	'refusal.punchoutCartLine': "Der Warenkorb des Lieferanten wurde nicht angenommen, weil der Preis oder die Menge eines Artikels nicht verwendbar ist, zum Beispiel negativ, zu groß, keine einfache Zahl oder mit zu vielen Nachkommastellen. Prüfen Sie den Warenkorb beim Lieferanten und senden Sie ihn erneut, oder bitten Sie den Lieferanten um Korrektur.",
 	'refusal.punchoutCartUnreadable': "Der Lieferant hat einen Warenkorb gesendet, der nicht gelesen werden konnte. Senden Sie den Warenkorb erneut. Falls das wieder passiert, bitten Sie den Lieferanten, das Format seiner Warenkörbe zu prüfen.",
 	'refusal.punchoutCartNotReturned': "Für diesen Punch-out liegt kein übermittelter Warenkorb zum Umwandeln vor. Aktualisieren Sie ihn, oder starten Sie einen neuen Punch-out.",
+	'refusal.emailChangeAddressInvalid': "Geben Sie eine gültige E-Mail-Adresse ein.",
+	'refusal.emailChangeSameAddress': "Das ist bereits die Adresse Ihres Kontos.",
+	'refusal.emailChangeManaged': "Ihre Adresse kann hier nicht geändert werden. Ein Workspace, dem Sie angehören oder angehörten, erkennt Sie daran über Single Sign-On oder sein Verzeichnis. Wenden Sie sich an dessen Administrator.",
+	'refusal.emailChangeOwnershipOpen': "Ihre Adresse kann nicht geändert werden, solange ein Eigentumsanspruch, ein Streitfall oder eine Einladung als Eigentümer offen ist, die Sie betrifft.",
+	'refusal.emailChangeInvalid': "Dieser Link kann nicht verwendet werden. Er ist möglicherweise abgelaufen, bereits verwendet oder ersetzt, oder er gehört zu einem anderen Konto als dem, mit dem Sie angemeldet sind. Fordern Sie die Änderung auf Ihrer Profilseite erneut an.",
+	'refusal.emailChangeUnavailable': "Ihre Adresse konnte gerade nicht geändert werden. Es wurde nichts geändert. Versuchen Sie es erneut.",
 } satisfies RefusalMessages;
