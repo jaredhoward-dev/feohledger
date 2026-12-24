@@ -2720,7 +2720,9 @@ the ones that tripped. See [decisions.md](decisions.md) §169 and §420.
 `approval_not_named_approver` (`check_level_approver`), `approval_level_reuse`
 (one approver's authority twice on a chain, on one level or on two), `approval_seat_needed_later` (a later chain
 level, `params.level`, could not clear without this approver, who may sign only
-one; decisions §885), `workflow_approval_invalid` (409: the invoice's stored
+one; decisions §885), `approval_wait_for_escalation` (the escalation of this very
+level, `params.level`, needs this approver, who may sign it only once; decisions
+§922), `workflow_approval_invalid` (409: the invoice's stored
 approval step holds a value no approval can be decided on, with
 `params.way_out: "reenter"` when it is in the invoice's own frozen steps, so the
 invoice has to be entered again; the recall answers it too; decisions §885), and

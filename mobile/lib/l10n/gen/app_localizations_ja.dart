@@ -697,6 +697,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalWaitForEscalation(String level) {
+    return '「$level」はまだ承認しないでください。このレベルの別の承認者の枠は、レベルがエスカレーションされるまで埋められず、エスカレーション後にあなたの承認が必要になります。1人が同じレベルを承認できるのは1回だけなので、今承認すると承認者が足りなくなります。レベルがエスカレーションされるまで待ってから承認してください。';
+  }
+
+  @override
   String codedRefusalWorkflowApprovalInvalid(int step, String field) {
     return 'ステップ $step: 「$field」の値が正しくありません。';
   }
@@ -4052,6 +4057,11 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
     return '$levels で承認チェーンを完了できません。そのレベルで指名された承認者の少なくとも1人がこの請求書の作成に関与しているため、職務分掌によりその承認は拒否され、署名できる承認者が足りず、エスカレーションでも代替できません。請求書を却下してそのレベルの承認者ではない人に再入力してもらい、今後の請求書のためにワークフロー定義のレベルを変更してください。';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainCfoShortfall(String levels) {
+    return '$levels で承認チェーンを完了できません。この請求書には CFO の承認が必要ですが、そのレベルで署名できる残りの承認者のうち、CFO である人、または CFO を不在時の代理人にしている人が足りません。エスカレーションでも必要な人数を加えられません。そのレベルで指名された承認者は、この請求書を承認できる CFO を不在時の代理人に設定できます。それ以外の場合は、請求書を却下し、ワークフロー定義のそのレベルに CFO を指名してから再入力してもらってください。';
   }
 
   @override

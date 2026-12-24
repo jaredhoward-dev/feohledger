@@ -738,6 +738,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalWaitForEscalation(String level) {
+    return 'Do not approve “$level” yet. Another approver\'s place on this level can only be filled once the level escalates, and the escalation will need your approval. One person can approve a level only once, so approving now would leave it with too few approvers. Wait until the level has escalated, then approve.';
+  }
+
+  @override
   String codedRefusalWorkflowApprovalInvalid(int step, String field) {
     return 'Step $step: the value of “$field” is not valid.';
   }
@@ -4223,6 +4228,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
     return 'Approval chain cannot clear at $levels: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainCfoShortfall(String levels) {
+    return 'Approval chain cannot clear at $levels: this invoice needs a CFO\'s approval, and too few of the approvers left to sign there are CFOs or have a CFO as their out-of-office delegate. No escalation can bring in enough. An approver named there can make a CFO who is free to approve this invoice their out-of-office delegate. Otherwise reject it, name a CFO at that level in the workflow definition, and have it entered again.';
   }
 
   @override

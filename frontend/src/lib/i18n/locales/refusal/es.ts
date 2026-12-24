@@ -29,6 +29,7 @@ export const messages = {
 	'refusal.approvalSegregationInspector': "Usted registró una inspección de calidad de la mercancía vinculada a esta factura, así que otra persona debe aprobarla.",
 	'refusal.approvalLevelReuse': "Ya aprobó un nivel de esta cadena; se requiere un aprobador distinto.",
 	'refusal.approvalSeatNeededLater': "Si aprueba aquí, el nivel posterior «{level}» se quedaría sin suficientes aprobadores, porque cada persona solo puede aprobar un nivel de esta cadena. Otra persona debe aprobar este nivel. Si nadie más puede, rechace la factura y haga que se vuelva a registrar después de cambiar los niveles en la definición del flujo de trabajo.",
+	'refusal.approvalWaitForEscalation': "No apruebe todavía «{level}». El puesto de otro aprobador en este nivel solo podrá cubrirse cuando el nivel se escale, y la escalada necesitará su aprobación. Cada persona solo puede aprobar un nivel una vez, así que, si aprueba ahora, quedarían muy pocos aprobadores. Espere a que el nivel se haya escalado y apruebe entonces.",
 	'refusal.approvalNotNamedApprover': "No es un aprobador autorizado para este paso.",
 	'refusal.invoiceNotInReview': "Esta factura no está pendiente de revisión, por lo que no se puede aprobar ni rechazar.",
 	'refusal.reviewAssigneeSegregated': "Esa persona creó o modificó esta factura, recibió o inspeccionó las mercancías que factura, o ya aprobó un nivel de su cadena de aprobación, así que no puede aprobarla. Asígnela a otra persona.",

@@ -16,6 +16,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from types import SimpleNamespace
 from typing import NoReturn
 
 from fastapi import HTTPException, status
@@ -40,6 +41,10 @@ APPROVAL_LEVEL_REUSE = "approval_level_reuse"
 #: The signature would use up a seat a later level cannot clear without
 #: (:func:`later_level_needing`, decisions §885). ``params.level`` names it.
 APPROVAL_SEAT_NEEDED_LATER = "approval_seat_needed_later"
+#: The signature would leave its own level impossible to clear, and the level's
+#: escalation needs the same person (:func:`refuse_before_escalation`,
+#: decisions §922). ``params.level`` names the level.
+APPROVAL_WAIT_FOR_ESCALATION = "approval_wait_for_escalation"
 APPROVAL_NOT_NAMED_APPROVER = "approval_not_named_approver"
 #: Not a refusal of its own: the ``params.chain_conflict`` an
 #: ``approval_segregation`` refusal carries when the refused actor holds a seat
@@ -1842,6 +1847,41 @@ async def cfo_seat_signers(
     }
 
 
+async def seat_signers_today(
+    level: Mapping, organization_id, approvers: ApproverLookup | None = None
+) -> dict[str, str]:
+    """:func:`cfo_seat_signers` for one ``level`` the CFO gate does not reach:
+    a holder who can still approve in the workspace signs their own seat, and
+    the seat of one who cannot is their active delegate's to sign. Left out,
+    a holder has nobody."""
+    lookup = approvers if approvers is not None else ApproverLookup()
+    holders = sorted(
+        {str(x) for x in _stored_ids(level.get("approver_ids"))} | set(_escalation_targets(level))
+    )
+    able = await lookup.approvers(holders, organization_id)
+    gone = [uid for uid in holders if uid not in able]
+    stand_ins = await lookup.delegates(gone, organization_id) if gone else {}
+    return {uid: uid for uid in able} | stand_ins
+
+
+async def targets_who_cannot_sign(
+    instance: WorkflowInstance, organization_id, approvers: ApproverLookup | None = None
+) -> set[str]:
+    """The escalation targets on ``instance``'s chain who can no longer approve
+    in the workspace and have nobody standing in for them (decisions §873). On
+    an ``all`` level the targets take the unsigned seats, each of them then
+    required: one who has left, beside one who is here, would leave the level
+    waiting for good, and the escalation, already made, would not run again."""
+    lookup = approvers if approvers is not None else ApproverLookup()
+    targets = {
+        uid
+        for level in started_chain(instance)[0]
+        for uid in _stored_ids(level.get("escalation_to_user_ids"))
+    }
+    gone = targets - await lookup.approvers(targets, organization_id)
+    return gone - set(await lookup.delegates(gone, organization_id))
+
+
 async def later_seat_signers(
     instance, invoice, *, cfo_required: bool, approvers: ApproverLookup | None = None
 ) -> dict[str, str] | None:
@@ -2272,8 +2312,7 @@ def segregation_conflicts(
 
     ``seat_signers`` (:func:`cfo_seat_signers`) takes out of those counts the
     seats the CFO gate leaves without a signer. A level short for that reason
-    alone, with nobody segregation refuses, is not a segregation conflict and
-    is not reported.
+    alone is not a segregation conflict: :func:`cfo_shortfalls` reports it.
 
     Each entry is ``{"level", "name", "blocked_user_ids"}``. The seat is never
     dropped from the requirement here or anywhere: that would weaken a
@@ -2293,26 +2332,7 @@ def segregation_conflicts(
         ]
         if not blocked:
             continue
-        cross_level = {
-            uid for j, other in enumerate(levels) if j != idx for uid in signed_seats(other)
-        }
-        # Nor can anyone a later level cannot do without (decisions §885).
-        needed_later = {
-            uid
-            for uid in {str(x) for x in _stored_ids(level.get("approver_ids"))}
-            | set(_escalation_targets(level))
-            if later_level_needing(
-                levels,
-                idx,
-                {uid},
-                refused,
-                seat_signers,
-                fills=_seat_it_would_fill(level, uid),
-            )
-            is not None
-        }
-        unavailable = refused | cross_level | needed_later
-        if _ways_to_clear(level, unavailable, _required_count(level), seat_signers):
+        if _can_clear(levels, idx, refused, seat_signers):
             continue
         conflicts.append(
             {
@@ -2322,6 +2342,74 @@ def segregation_conflicts(
             }
         )
     return conflicts
+
+
+def _can_clear(
+    levels: Sequence[dict],
+    idx: int,
+    refused: Collection[str],
+    seat_signers: Mapping[str, str] | None,
+) -> bool:
+    """Whether the people left could still clear level ``idx``, by themselves
+    or through its escalation (:func:`_ways_to_clear`): nobody in ``refused``,
+    nobody who signed another level, and nobody a later level cannot do without
+    (decisions §885)."""
+    level = levels[idx]
+    cross_level = {uid for j, other in enumerate(levels) if j != idx for uid in signed_seats(other)}
+    needed_later = {
+        uid
+        for uid in {str(x) for x in _stored_ids(level.get("approver_ids"))}
+        | set(_escalation_targets(level))
+        if later_level_needing(
+            levels, idx, {uid}, refused, seat_signers, fills=_seat_it_would_fill(level, uid)
+        )
+        is not None
+    }
+    unavailable = {*refused, *cross_level, *needed_later}
+    return bool(_ways_to_clear(level, unavailable, _required_count(level), seat_signers))
+
+
+def cfo_shortfalls(
+    levels: Sequence[dict],
+    ineligible: Collection[str],
+    seat_signers: Mapping[str, str] | None,
+    *,
+    start: int = 0,
+) -> list[dict]:
+    """The chain levels (from ``start`` on) the CFO gate leaves unclearable
+    (decisions §922): counted as :func:`segregation_conflicts` counts, the
+    level cannot clear with ``seat_signers`` (:func:`cfo_seat_signers`) and
+    could if any approver's signature counted. ``None``, no gate, reports
+    nothing. A level short of approvers even then is not short of a CFO, and
+    is not reported.
+
+    ``ineligible`` is who segregation refuses. With nobody in it the answer is
+    whether the level is short of a CFO whoever entered the invoice.
+
+    Each entry is ``{"level", "name", "blocked_user_ids"}``, the last being the
+    unsigned named approvers whose seat no CFO can sign."""
+    if seat_signers is None:
+        return []
+    refused = {str(x) for x in ineligible}
+    short: list[dict] = []
+    for idx in range(max(start, 0), len(levels)):
+        if _can_clear(levels, idx, refused, seat_signers) or not _can_clear(
+            levels, idx, refused, None
+        ):
+            continue
+        level = levels[idx]
+        filled = filled_seats(level)
+        named = dict.fromkeys(str(x) for x in _stored_ids(level.get("approver_ids")))
+        short.append(
+            {
+                "level": idx,
+                "name": level.get("name") or f"Level {idx + 1}",
+                "blocked_user_ids": [
+                    uid for uid in named if uid not in filled and uid not in seat_signers
+                ],
+            }
+        )
+    return short
 
 
 def filled_seats(level: dict) -> set[str]:
@@ -2654,6 +2742,104 @@ def advance_approval_chain(
 
     instance.state_data = state
     return False
+
+
+async def refuse_before_escalation(
+    db: AsyncSession,
+    instance,
+    invoice,
+    actor_id: uuid.UUID,
+    approval_config: dict,
+    *,
+    on_behalf_of: str | None,
+    seat_signers: Mapping[str, str] | None,
+    receipt_recorder_ids: Collection[str] | None = None,
+    inspection_recorder_ids: Collection[str] | None = None,
+    approvers: ApproverLookup | None = None,
+) -> None:
+    """403 ``approval_wait_for_escalation`` when signing the current level now
+    would leave it impossible to clear, and waiting for its escalation would
+    not (decisions §922).
+
+    It happens when a seat on the level has nobody left to sign it, and the
+    escalation that would replace the seat rests on this same person: as its
+    target, or as whoever signs for the target. A level counts each person once,
+    so a signature on another seat leaves the escalation nobody to bring in.
+
+    Refused only when both halves are certain. The level cannot clear after the
+    signature even counting every escalation target (:func:`_clears_after`); and
+    the sweep's own step (:func:`apply_escalation`), run on a copy, takes
+    somebody on, after which this level and every later one can clear with each
+    person signing once. Anything short of that leaves the signature to
+    :func:`advance_approval_chain`, whose own refusals also come first. The
+    caller answers for the sweep itself: that it runs, and that it will find
+    this chain (``review._escalation_will_come``). Writes nothing.
+    """
+    levels, current = started_chain(instance)
+    if current >= len(levels):
+        return
+    level = levels[current]
+    if not _stored_ids(level.get("approver_ids")) or not _escalation_targets(level):
+        return
+    signers = {str(actor_id), *([str(on_behalf_of)] if on_behalf_of else [])}
+    if any(signers & signed_seats(other) for other in levels):
+        return
+    organization_id = getattr(invoice, "organization_id", None)
+    lookup = approvers if approvers is not None else ApproverLookup()
+    here = seat_signers
+    if here is None:
+        here = await seat_signers_today(level, organization_id, lookup)
+    refused = await _refused_on(
+        db, invoice, approval_config, receipt_recorder_ids, inspection_recorder_ids
+    )
+    seat = str(on_behalf_of) if on_behalf_of else str(actor_id)
+    spent = refused | {uid for other in levels for uid in signed_seats(other)}
+    if _clears_after(level, seat, spent | signers, here):
+        return
+    if later_level_needing(levels, current, signers, refused, seat_signers, fills=seat) is not None:
+        return
+
+    waited = SimpleNamespace(state_data=instance.state_data)
+    gone = await targets_who_cannot_sign(instance, organization_id, lookup)
+    try:
+        if not apply_escalation(
+            waited,
+            now=datetime.max.replace(tzinfo=UTC),
+            ineligible=refused | gone,
+            seat_signers=seat_signers,
+        ):
+            return
+        after, _ = started_chain(waited)
+        needs = [
+            (
+                idx,
+                _ways_to_clear(
+                    after[idx],
+                    spent,
+                    _exact_count(after[idx]),
+                    here if idx == current else seat_signers,
+                ),
+            )
+            for idx in range(current, len(after))
+        ]
+        if _share_out(needs) is None:
+            return
+    except (TypeError, ValueError, OverflowError, _TooManyChoices):
+        # Hours or a start time the sweep cannot read either, or too many
+        # choices to try them all: not certain, so not refused.
+        return
+    name = str(level.get("name") or f"Level {current + 1}")
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=coded_refusal(
+            APPROVAL_WAIT_FOR_ESCALATION,
+            f"Do not approve \u201c{name}\u201d yet. Another approver's place on this level "
+            "can only be filled once the level escalates, and the escalation will need your "
+            "approval. One person can approve a level only once, so approving now would leave "
+            "it with too few approvers. Wait until the level has escalated, then approve.",
+            level=name,
+        ),
+    )
 
 
 # ------------------------------------------------------------------

@@ -522,6 +522,22 @@ transaction before the next instance whether or not it opened a row. The refused
 `approval_segregation` and adds `params.chain_conflict:
 "approval_chain_segregation_conflict"` and `params.level`.
 
+**A level short of a CFO is reported too** (decisions §922). When the CFO gate
+(`require_cfo_above`) applies, only a CFO's signature counts, on every level. A
+level whose open seats have too few CFOs to sign them (their own holder, or the
+holder's active delegate), and no escalation that brings in enough, never
+clears, and each manager is refused with `approval_cfo_required`.
+`approval_chain.cfo_shortfalls` finds such a level with the same counts as
+`segregation_conflicts`: it cannot clear under the gate and could without it. It
+opens the same exception type at the same moments, with a description of its own
+(`exception.approval_chain_cfo_shortfall`), because the way out differs: an
+approver on the level makes a CFO their out-of-office delegate, or the invoice is
+rejected, the level names a CFO, and it is entered again. A level both rules
+strand gets the CFO text when it would be short of a CFO whoever had entered the
+invoice, and the segregation text otherwise. The two kinds are separate rows,
+each deduplicated against its own kind. It is reported with
+`require_segregation: false` as well. Who may approve does not change.
+
 **A signature a later level needs is refused** (decisions §885). One person
 signs one level of a chain, and only a recall takes a signature back. So
 `advance_approval_chain` refuses an approver (403 `approval_seat_needed_later`,
@@ -562,6 +578,30 @@ a signature is spent, and names the way out. Reject the invoice (always open to
 a reviewer), change the levels in the workflow definition, and have it entered
 again. On a level that names nobody, another approver joining the workspace is
 enough. Who is still active is checked only under the CFO gate.
+
+**A signature this level's own escalation needs is refused** (decisions §922). A
+level counts each person once. When a seat on it has nobody left to sign it, and
+the escalation that would replace the seat rests on one person (its target, or
+whoever signs for the target), that person signing another seat of the level
+first, as somebody's delegate or on their own seat, leaves the escalation nobody
+to bring in. `approval_chain.refuse_before_escalation` answers 403
+`approval_wait_for_escalation` (`params.level`, nothing recorded): wait until the
+level has escalated, then approve. It refuses only when both halves are certain:
+
+- after the signature the level cannot clear, even counting every escalation
+  target. A holder or target who can no longer approve in the workspace, with
+  nobody standing in, counts as nobody;
+- the sweep's own step, run on a copy, takes somebody on, and this level and
+  every later one can then clear with each person signing once;
+- the sweep will reach the invoice (`review._escalation_will_come`): it is
+  switched on (`FEOH_APPROVAL_ESCALATION_ENABLED`), the invoice is stored with an
+  active workflow whose steps are a chain, and the approval carries no correction
+  to a figure or a routing input, which the refusal would take back.
+
+Otherwise the signature is accepted as before, and the conflict report says so
+when the level is then stuck. The refusals of `advance_approval_chain` win over
+this one. Single and bulk approval, the email link (which stays usable) and the
+review verdict all give it; a chat button approves nothing.
 
 **A stored step no approval can be decided on is refused, not an error**
 (decisions §885). Saving, importing and restoring check the step (above), but an

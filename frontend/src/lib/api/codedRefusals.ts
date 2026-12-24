@@ -661,6 +661,12 @@ const BUILDERS: Record<string, Builder> = {
 		typeof p.level === 'string' && p.level.trim()
 			? t('refusal.approvalSeatNeededLater', { level: p.level.trim() })
 			: null,
+	// `approval_chain.refuse_before_escalation` (decisions §922): this level's
+	// escalation needs the same person. `params.level` names the level.
+	approval_wait_for_escalation: (p, t) =>
+		typeof p.level === 'string' && p.level.trim()
+			? t('refusal.approvalWaitForEscalation', { level: p.level.trim() })
+			: null,
 	approval_not_named_approver: fixed('refusal.approvalNotNamedApprover'),
 	// `services/review.py::refuse_unless_in_review`
 	invoice_not_in_review: fixed('refusal.invoiceNotInReview'),
