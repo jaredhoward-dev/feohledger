@@ -361,18 +361,6 @@ nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
 
-### Surfaced by the provider keys panel and the after-filing marks (2026-12-23, PR #902)
-
-- [ ] **(c) A 1099 batch the partner rejected whole cannot be sent again from
-      `/tax`.** `POST /api/tax/1099/file` answers `already_filed` for any stored
-      filing under its key, and the default key is `org:year:form`, so a
-      `rejected` one uses the key up; the page sends no key of its own. The
-      report treats that filing as not in force, so the two disagree. Found by
-      reading, not reproduced. **Durable fix:** a filing with status `rejected`
-      does not answer for the default key (a new attempt is a new row, the old
-      one kept), with a test that a rejected batch can be re-sent and an
-      accepted one cannot. **Trigger:** before the first live filing partner.
-
 ### Punch-out: what a buyer is told when a cart is refused (2026-12-23)
 
 - [ ] **(c) Dropped punch-out returns are logged by reason but nothing counts or alarms on them.**
