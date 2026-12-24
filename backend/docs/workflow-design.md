@@ -322,6 +322,24 @@ step, level and field. Correct the file, import it again, switch the new
 workflow on. An invoice already on the old steps keeps its frozen copy and has
 to be entered again.
 
+**A step that shows an approval nobody would be asked for is refused at every
+door too** (decisions §944, `services/workflow_gates.py`). An invoice has one
+approval step, the first in its frozen steps. Several approvals are the levels
+of that step's chain, or its `require_cfo_above`.
+
+| Code | When | `params` |
+|---|---|---|
+| `workflow_second_approval_step` | an approval step after the first, whichever is switched off | `step`, `first` |
+| `workflow_parallel_approval_step` | a `parallel` step: nothing collects its branches' approvals | `step` |
+
+422 on create, edit and import (`errors` lists every one); FastAPI's list for an
+experiment's arms; 409 when stored steps are restored, switched on (an
+experiment running on the workflow included), started as an experiment or given
+the adaptive threshold. A definition already stored opens in the editor, which
+names each such step above the canvas and does not send a save until it is
+removed. If it was active it stays active, and an invoice on it keeps being
+approved by its first approval step alone.
+
 **Levels nobody could complete are refused at the same doors** (decisions §921,
 `services/workflow_signability.py`). Every value can be sound and the chain
 still impossible. Refused, with `params.step`, for a `chain` step:
@@ -1007,7 +1025,8 @@ still has the old one. Nothing compares a raw `type` with a pipeline name; it
 asks `workflow_step_types` (`step_config`, `step_enabled`, `steps_of`), and
 `tests/test_workflow_step_types.py` scans `app/` for code that does not.
 
-The first step of a kind decides. Two of one kind under *different* names are
+The first step of a kind decides; a second approval step is refused when it is
+saved (§944). Two of one kind under *different* names are
 refused at every door above (`workflow_approval_invalid`, field `type`), since
 either could be the one meant. Where such a pair is already stored, neither is
 picked: an approval refuses every invoice (409 `workflow_approval_invalid`,
@@ -1140,7 +1159,7 @@ import/create validation path.
 | Type | What it does |
 |------|--------------|
 | `condition` | Branch the path on invoice field rules — jump (`goto`) to another step or fall through. |
-| `parallel` | Fan an approval out to multiple branches; join on all / any / N approvals. |
+| `parallel` | Fan an approval out to multiple branches. **Not enforced, so refused at every save** (decisions §944) and not in the step library: use approval levels. Only a workflow stored before can hold one. |
 | `webhook` | Call an external URL. **Recorded-not-sent by default** (local-first). |
 | `email` | Send a notification through the existing email adapter (`console` default). |
 | `delay` | Wait for a duration / until an invoice date field. **Never sleeps** — records intent. |
@@ -1204,7 +1223,9 @@ approval count:
 - `min_approvals` (when set) overrides the join, clamped to `[1, len(branches)]`.
 
 The returned dict — `{branches, join, min_approvals, required}` — is what the
-simulation/runtime uses to decide whether the parallel gate is satisfied.
+simulation describes. Nothing at runtime collects a branch's approvals, which is
+why no save takes a `parallel` step (decisions §944); a dry run of a stored one
+says so in `warnings`.
 
 ### Local-first executor behavior
 

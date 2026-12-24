@@ -40,6 +40,7 @@ from app.services.segregation_holds import KIND_WORKFLOW_APPROVER
 from app.services.workflow_approvers import naming_approvers
 from app.services.workflow_builder import refuse_stored_step_problems
 from app.services.workflow_engine import DEFAULT_STEPS_CONFIG
+from app.services.workflow_gates import gate_problems, refuse_unenforced_gates
 from app.services.workflow_signability import (
     approval_warnings,
     refuse_unsignable_levels,
@@ -314,6 +315,7 @@ async def create_workflow(
     # json.dumps chokes on. json mode serializes them as exact strings,
     # matching what `_to_decimal` (workflow_engine.py) already coerces back.
     steps_config = {"steps": [s.model_dump(mode="json") for s in body.steps]}
+    refuse_unenforced_gates(steps_config)
     refuse_unsignable_levels(steps_config)
     # New workflows start inactive — user must explicitly activate
     # Stamp the caller's entity, like every other entity-scoped create. This
@@ -456,8 +458,9 @@ async def import_workflow(
     Validates the step config before persisting, so a malformed import is
     rejected with a clear 422: an approval step by the schema create and edit
     use (`workflow_approval_invalid`, naming the step, level and field;
-    decisions §883), and its levels by whether anyone could complete them
-    (§921). What passes is stored as it came, unknown keys included.
+    decisions §883), its levels by whether anyone could complete them (§921),
+    and the whole by whether every approval gate it shows is enforced (§944).
+    What passes is stored as it came, unknown keys included.
     Who it names is asked when it is switched on (decisions §873), not here: an
     import often comes from another workspace, for its approvers to be chosen
     in this one.
@@ -471,10 +474,8 @@ async def import_workflow(
 
     errors = validate_builder_steps(steps, complete=True)
     if errors:
-        unsignable = next(iter(signability_problems(steps)), None)
-        refusal = (
-            step_refusal(steps, complete=True) or unsignable or {"message": "Invalid workflow"}
-        )
+        doubtful = next(iter([*gate_problems(steps), *signability_problems(steps)]), None)
+        refusal = step_refusal(steps, complete=True) or doubtful or {"message": "Invalid workflow"}
         raise HTTPException(status_code=422, detail={**refusal, "errors": errors})
 
     defn = WorkflowDefinition(
@@ -557,6 +558,7 @@ async def update_workflow(
         if body.steps is not None
         else None
     )
+    refuse_unenforced_gates(new_steps_config)
     refuse_unsignable_levels(new_steps_config)
     # Switching it on puts its steps, and the arms of an experiment running on
     # it, in force. What they name is read before the row is locked, because
@@ -574,6 +576,7 @@ async def update_workflow(
             approvers.refuse_in_force(new_steps_config or defn.steps_config)
             for name, *arms in await _running_arms(db, workflow_id):
                 approvers.refuse_in_force(arms, experiment=name)
+                refuse_unenforced_gates(*arms, status_code=409)
                 refuse_unsignable_levels(*arms, status_code=409)
         elif new_steps_config is not None:
             approvers.refuse_added(new_steps_config, before=defn.steps_config)
@@ -787,8 +790,8 @@ async def restore_version(
     naming someone the current steps do not, who is no longer an active
     member, is refused (`workflow_approver_not_member`, decisions §868), and so
     is one whose approval step holds a value the schema refuses
-    (`workflow_approval_invalid`, §883) or whose levels nobody could complete
-    (§921).
+    (`workflow_approval_invalid`, §883), whose levels nobody could complete
+    (§921), or that shows an approval gate nothing enforces (§944).
     """
     await ensure_in_entity_scope(
         db,
