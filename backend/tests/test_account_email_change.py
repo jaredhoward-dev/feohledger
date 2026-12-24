@@ -806,12 +806,12 @@ async def test_a_change_then_a_removal_leaves_neither_address(
                     select(AuditOutbox.id, AuditOutbox.action).where(
                         AuditOutbox.entity_id == person["user_id"],
                         AuditOutbox.organization_id == person["a"].org_id,
-                        AuditOutbox.action.in_(report_leavers.ACTIONS),
+                        AuditOutbox.action.in_(report_leavers.JOBS),
                     )
                 )
             ).all()
         }
-    order = [owed[report_leavers.RENAMED], owed[report_leavers.ACTION]]
+    order = [owed[report_leavers.RENAMED], owed[report_leavers.LEFT]]
     for row_id in order if first == "move" else reversed(order):
         await audit_outbox.deliver_now([row_id])
     assert await _listed(realdb, "a", schedule_id) == [STAYS]

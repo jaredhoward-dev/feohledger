@@ -4,7 +4,7 @@ address changes (§952).
 
 Memberships are in the control plane, reports in the tenant database, so the
 two cannot share a commit. The change that ends the membership writes one
-``audit_outbox`` row (:data:`ACTION`) in its OWN transaction, holding the
+``audit_outbox`` row (:data:`LEFT`) in its OWN transaction, holding the
 address while it is still known: a deleted account has none afterwards. The
 row exists exactly when the membership ended. It is acted on straight after
 the commit, and by the ``audit-outbox`` sweep if that fails (a crash, a tenant
@@ -57,12 +57,13 @@ from app.models.user import User
 from app.services.post_commit import enqueue_post_commit
 from app.utils.emails import is_reserved_erasure_address, normalize_email
 
-#: The outbox row that is work to do, not an audit row to copy.
-ACTION = "scheduled_report.member_left"
+#: The outbox row that is work to do, not an audit row to copy. Not named
+#: `…ACTION`: the web's audit roster reads those as actions that need a label.
+LEFT = "scheduled_report.member_left"
 #: The same, for a member whose address changed.
 RENAMED = "scheduled_report.member_address_changed"
 #: Outbox rows that are work, not audit rows to copy.
-ACTIONS = frozenset({ACTION, RENAMED})
+JOBS = frozenset({LEFT, RENAMED})
 #: ``details.reason`` of the audit row each changed report gets.
 REASON = "membership_ended"
 REASON_RENAMED = "address_changed"
@@ -145,7 +146,7 @@ def owe(session: Session, organization_id: uuid.UUID, user_id: uuid.UUID) -> Non
     ).scalars()
     addresses = sorted({normalize_email(a) for a in known if not is_reserved_erasure_address(a)})
     if addresses:
-        _queue(session, ACTION, organization_id, user_id, {"addresses": addresses})
+        _queue(session, LEFT, organization_id, user_id, {"addresses": addresses})
 
 
 def _undelivered(organization_id: uuid.UUID, user_id: uuid.UUID) -> tuple:
@@ -197,7 +198,7 @@ async def settle_in_erasure(
     owed = (
         await control_db.execute(
             delete(AuditOutbox)
-            .where(*_undelivered(organization_id, user_id), AuditOutbox.action.in_(ACTIONS))
+            .where(*_undelivered(organization_id, user_id), AuditOutbox.action.in_(JOBS))
             .returning(AuditOutbox.details)
         )
     ).scalars()

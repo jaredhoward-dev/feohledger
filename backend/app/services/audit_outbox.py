@@ -40,7 +40,7 @@ twice — the ``subscription_audits`` pattern (``services/billing/dunning_sweep`
 ``lambda`` mode an SQS hand-off is not "the row exists", and the
 already-written check could not see a row still on its way.
 
-**Two kinds of row are work, not a copy** (``report_leavers.ACTIONS``): the
+**Two kinds of row are work, not a copy** (``report_leavers.JOBS``): the
 removal of a leaver's address from the workspace's scheduled reports, and the
 move of a member's changed one (decisions §947, §952). They write their own
 audit rows. They are queued, retried and stamped like the rest; delivered, they
@@ -296,7 +296,7 @@ async def _deliver(
         return
     row, db_name = found
     delivered: dict = {"delivered_at": now}
-    if row.action in report_leavers.ACTIONS:
+    if row.action in report_leavers.JOBS:
         await report_leavers.deliver(control_db, row, db_name=db_name)
         delivered["details"] = {}
         await _stamp_delivered(control_db, row_id, delivered)
