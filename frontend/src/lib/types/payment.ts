@@ -380,7 +380,7 @@ export interface Payment {
 	/** The same, for `PUT /{id}/usd-reported-amount` (`payment.record_external`
 	 *  + `payment_usd_figure.usd_figure_write_refusal`): as far as a read can
 	 *  know, so a filing being submitted this moment, and anything about the
-	 *  figure typed, is still the dialog's to hear (decisions §913). Read
+	 *  figure typed, is still the dialog's to hear (decisions §912). Read
 	 *  through `utils/paymentUsdFigure.ts::usdFigureOffer`. */
 	usd_figure_refusal?: ActionRefusal;
 	correlation_id: string | null;

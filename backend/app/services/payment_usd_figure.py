@@ -16,7 +16,7 @@ provider's rate gives is never recorded as the payment's figure (§35).
 
 ``usd_figure_refusal`` is the gate, pure so it can be read without a database;
 ``usd_figure_write_refusal`` adds the filed-year rule and is what a History
-row's verdict and the writer both ask (decisions §913);
+row's verdict and the writer both ask (decisions §912);
 ``dated_usd_rate`` asks the provider, and is called with no lock held and no
 transaction open; ``record_usd_figure`` applies a figure to a payment the
 caller has locked, judging it again on the locked row.
@@ -260,7 +260,7 @@ async def years_with_filing(
     """Which of ``years`` have a 1099 filing in force for the workspace (any
     the partner did not reject whole). One query for any number of years: the
     writer asks for one, the History list for every year on its page
-    (decisions §913)."""
+    (decisions §912)."""
     if not years:
         return set()
     rows = await db.execute(
@@ -286,7 +286,7 @@ def usd_figure_write_refusal(
     The one rule behind both the writer (:func:`record_usd_figure`, on the
     locked row) and the History row's verdict (``usd_figure_refusal`` on
     ``GET /api/payments``), so the page and the route cannot disagree
-    (decisions §913). It reads no lock: a filing being submitted this moment
+    (decisions §912). It reads no lock: a filing being submitted this moment
     (:data:`USD_FIGURE_FILING_IN_PROGRESS`) and everything about the figure
     itself (its rate's date, its plausibility) are the writer's alone to
     answer. One difference follows from the writer's order: the SAME figure

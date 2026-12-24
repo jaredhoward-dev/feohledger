@@ -917,13 +917,13 @@ async def create_item(
 #     trail, and the buyer reads why on the session (`cart_refusal`).
 #   - a delivery that is not verified, or names no pending session, writes
 #     nothing to the workspace: it is counted by reason in the log (`_dropped`),
-#     and the panel tells a buyer who has waited what to check (decisions §915).
+#     and the panel tells a buyer who has waited what to check (decisions §913).
 # ===========================================================================
 
 
 # Why a returned cart was dropped. A closed vocabulary of our own codes: the one
 # log line `_dropped` writes is what the operator counts by reason (decisions
-# §915). Nothing here reaches the sender or the session.
+# §913). Nothing here reaches the sender or the session.
 RETURN_DROP_REASONS = frozenset(
     {
         "oversized_body",
@@ -949,7 +949,7 @@ def _dropped(reason: str) -> Response:
 
     The reason is one of ``RETURN_DROP_REASONS`` and goes to the log only. A
     delivery that failed the signature, or named no session of ours, writes
-    nothing to any workspace (decisions §915): the buyer's panel says what to
+    nothing to any workspace (decisions §913): the buyer's panel says what to
     check from the session's own age, not from anything an unverified sender
     could set.
     """

@@ -3,7 +3,7 @@ import { expect, test } from '../fixtures/helpers';
 /**
  * /payments, History tab: the US-dollar figure action follows the server's
  * verdict on each row (`usd_figure_refusal`), and the "No USD figure" filter
- * asks the server for the payments the 1099 leaves out (decisions §913).
+ * asks the server for the payments the 1099 leaves out (decisions §912).
  *
  * The History payload is driven through `page.route()`, as
  * `usd-figure.spec.ts` does. That the verdict is the rule the `PUT` applies is

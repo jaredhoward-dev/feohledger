@@ -338,7 +338,7 @@ redirect, and nothing about it reaches the supplier.
 
 ### A cart that is not verified writes nothing; the panel says what to check
 
-Decisions §915. A return with a bad or missing signature is dropped before the
+Decisions §913. A return with a bad or missing signature is dropped before the
 tenant or the session is looked up, so it costs no query and cannot be tied to a
 session. That is deliberate: the BuyerCookie rides in the supplier's return URL
 and in the session read, so it is not a credential, and a note written for

@@ -852,7 +852,7 @@ async def test_the_settlement_verdict_matches_what_accept_answers(realdb, role):
 # dollars, and the endpoint refused a payment with a dollar leg, or a
 # correction in a filed year, after three fields were typed. The verdict runs
 # `payment_usd_figure.usd_figure_write_refusal`, the writer's own rule
-# (decisions §913).
+# (decisions §912).
 
 _USD_FIGURE = {
     "usd_amount": "73.00",

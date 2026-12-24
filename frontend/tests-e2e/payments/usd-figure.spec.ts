@@ -37,7 +37,7 @@ function payment(overrides: Record<string, unknown> = {}) {
 		usd_reported_as_of: null,
 		usd_reported_at: null,
 		// The server's verdict on recording a figure for this reader: `null`
-		// offers the action (decisions §913; `usd-figure-verdict.spec.ts`).
+		// offers the action (decisions §912; `usd-figure-verdict.spec.ts`).
 		usd_figure_refusal: null,
 		...overrides
 	};

@@ -573,7 +573,7 @@ def _payment_list_filters(
     if needs_usd_figure:
         # The payments the 1099 leaves out for want of a US-dollar figure, by
         # the 1099's own predicate (`tax_1099.payment_needs_usd_figure_sql`,
-        # decisions §913). The report reads a payment through its invoice, so
+        # decisions §912). The report reads a payment through its invoice, so
         # one whose invoice is gone is not among them.
         query = query.where(Invoice.id.is_not(None), payment_needs_usd_figure_sql())
     if search:
@@ -626,7 +626,7 @@ def payment_row_verdicts(
       applies on the locked row, over ``filed_years`` (the tax years with a
       1099 filing in force, fetched once for the page). It covers what a read
       can know: a filing being submitted this moment, and the figure's own
-      date and plausibility, are still the route's to answer (decisions §913).
+      date and plausibility, are still the route's to answer (decisions §912).
 
     Release also refuses on a record-only tenant (``payments_record_only``) —
     org configuration the page reads once from ``GET /execution-mode``, not a
@@ -663,7 +663,7 @@ async def list_payments(
     # The payments of one vendor (through the invoice each pays).
     vendor_id: uuid.UUID | None = None,
     # Only the completed payments the 1099 leaves out for want of a US-dollar
-    # figure (decisions §913).
+    # figure (decisions §912).
     needs_usd_figure: bool = False,
     sort: SortParams = Depends(sort_params),
     db: AsyncSession = Depends(get_tenant_db),

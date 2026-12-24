@@ -251,7 +251,7 @@ export const PUNCHOUT_CART_OVERDUE_MS = 3 * 60 * 1000;
  *
  * A returned cart that is not verified (a bad or missing signature, a cookie
  * that does not match) is dropped with nothing written to the session: an
- * unverified sender may not mark a buyer's session (decisions §915). So the
+ * unverified sender may not mark a buyer's session (decisions §913). So the
  * only honest signal is the session's own age. `nowMs` is passed in because the
  * panel measures at the moment the buyer checks, not on a timer.
  */

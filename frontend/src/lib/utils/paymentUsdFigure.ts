@@ -1,7 +1,7 @@
 /**
  * Recording a completed payment's US-dollar figure for the 1099
  * (`PUT /api/payments/{id}/usd-reported-amount`, decisions §901): how a
- * History row offers the action (from the server's verdict, §913), and the
+ * History row offers the action (from the server's verdict, §912), and the
  * request body built from the dialog's three fields. Pure, so both are unit-tested without a page.
  */
 import { ROLE_NOT_PERMITTED, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
@@ -40,7 +40,7 @@ export type UsdFigureOffer =
  * How a History row offers the US-dollar figure, from the server's verdict on
  * the row (`usd_figure_refusal`: the permission, then
  * `payment_usd_figure.usd_figure_write_refusal`, the rule the `PUT` applies;
- * decisions §913). Never the rule restated: a row without the verdict offers
+ * decisions §912). Never the rule restated: a row without the verdict offers
  * nothing (fail closed, like the row's other actions).
  */
 export function usdFigureOffer(

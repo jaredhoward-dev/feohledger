@@ -49701,3 +49701,173 @@ still offered by §907's rule (`docs/followups.md`).
 
 **Guards.** `tests/test_tax.py::test_the_usd_figure_list_*`, `::test_a_listed_figure_*`;
 `tests/test_entity_scope_by_id_sweep.py`; `tests-e2e/tax/usd-figures.spec.ts`.
+
+## 911. A 1099 batch the partner rejected whole does not hold its idempotency key (closes the §905-era follow-up)
+
+**Problem.** `POST /api/tax/1099/file` answered `already_filed` for any stored filing under its key, and `uq_tax_1099_filing_idempotency` made `(organization_id, idempotency_key)` unique over every status. A batch the partner rejected whole (status `rejected`: credentials, schema, or with the mock partner a batch with no form in it) therefore kept its key. The default key is `org:year:form` and `/tax` sends none of its own, so that workspace could not file the form for the year again: every send was answered with the stored rejection. The report (§905) and the dollar-figure correction rule (§901) already read a `rejected` filing as not in force, so the door disagreed with both.
+
+**Decision.** A filing holds its idempotency key while it is in force: any status but `rejected`, the one rule §901 and §905 use.
+
+- **The key is unique among filings in force.** Migration 0195 (tenant) replaces the constraint with the partial unique index `uq_tax_1099_filing_key_in_force` on `(organization_id, idempotency_key) WHERE status <> 'rejected'`, declared on `models.tax_filing.Tax1099Filing`. No row changes; any data the old constraint allowed satisfies the index. The index is built before the constraint is dropped, in one transaction.
+- **The rejected row is kept,** unchanged: it is the record of what was sent and refused. A new attempt is a new row. Nothing is updated in place and nothing deleted.
+- **The same request files again.** Nobody invents a key. The door reads the filing in force for the key (`_filing_in_force_for_key`); a rejected one is not read there.
+- **Pending, accepted and partial are idempotent exactly as before.** The claim is still the `pending` row flushed before the partner call, the database still refuses a second row beside it, and a repeat is answered from the store without reaching the partner. `partial` filed some forms, so it is in force; its turned-away vendors are the report's `forms_owed_after_filing`.
+- **The answer says which attempt it is.** `attempt` (rejected filings under the key, plus one) and `replaces_filing_id` (the latest rejected one, or null), on a fresh answer and on an `already_filed` one alike. Additive fields; `already_filed` keeps its meaning. They are counted from the kept rows, under the lock, not stored: the rows are the record, and a stored number could only disagree with them.
+- **The audit row.** Every send still writes one `tax_1099.filed` row; its details now carry `attempt` and `replaces_filing_id`, so a re-send is told from a first send and names the rejection it follows. A repeat answered from the store writes none, as before.
+- **The partner gets a reference of its own for each later attempt:** the key, then `<key>:attempt-2`, `<key>:attempt-3` (`tax_1099_filed_state.partner_submission_key`). A partner that dedupes on the submission reference would answer a re-send under the same reference with the rejection it already gave. Deterministic, so the reference of any attempt is told from its place among the key's rows.
+- **Concurrency.** The attempts are counted under the (workspace, tax year) advisory lock the door already takes (§901). After the lock the door re-reads the key: an identical send that was filed meanwhile answers `already_filed`; one that was rejected whole meanwhile gets this request a 409 and no partner call. A re-send is made by a request that could have seen the rejection, never by one already in flight (a double click must not turn one refused batch into two sends).
+
+**Rejected.**
+- An attempt-number column with the key unique on `(organization_id, idempotency_key, attempt)`: a NOT NULL column on a tenant table to store what the rows already say, and uniqueness that no longer states the rule (it would allow two filings in force under one key with different numbers).
+- Deleting or overwriting the rejected row on re-send: it destroys the only record that a batch was sent and refused.
+- Having the page send a fresh key after a rejection: every other caller of the API keeps the defect, and a person-invented key is what the default key exists to avoid.
+- Releasing the key only for the default key, as the follow-up worded it: a caller's own key is used up by a rejection in exactly the same way.
+- Treating `partial` as not in force: some forms were filed, and a whole re-send would file them twice.
+- Sending the unchanged key to the partner on a re-send: correct only for a partner that forgets rejected references, which is not ours to assume.
+- Letting the waiting request send automatically after a concurrent rejection: two partner calls from one user action, the second made without anyone having read the first verdict.
+
+**Left open** (`docs/followups.md`). Corrected and late-original returns, and a filing's form type and amounts as columns instead of `result` (the §905 entry), are unchanged. `/tax` does not show `attempt`; it has no need to, since the answer's `status` is what it reports.
+
+**Guards.** `tests/test_tax.py::test_a_batch_rejected_whole_is_sent_again_by_the_same_request`, `::test_a_resend_after_a_rejection_carries_its_own_partner_reference`, `::test_a_filing_in_force_holds_its_key_and_a_rejected_one_does_not`; `tests/test_tax_1099_filing_concurrency.py::test_a_send_in_flight_does_not_follow_a_concurrent_rejection_with_its_own`; `tests/test_tax_1099_filed_state.py` (the reference and the model's index, no database); `tests/test_migration_0195_tax_filing_key_in_force.py`.
+
+## 912. A History row says whether its US-dollar figure may be recorded, and History filters to the payments the 1099 leaves out
+
+**Context.** The payments History tab offered "USD figure" on every completed
+payment not in US dollars (`canRecordUsdFigure`, a rule restated in the page).
+The payload does not carry the dollar leg, so a payment that had one was
+offered the action and refused with `payment_usd_figure_established`, and a
+correction in a tax year already filed was refused with
+`payment_usd_figure_year_filed`, both after three fields were typed. Nothing
+filtered History to the payments the 1099 leaves out; `/tax` pointed at
+`?status=completed`, every completed payment (follow-up from §910).
+
+**Decision.**
+
+1. **One rule, two readers.** `payment_usd_figure.usd_figure_write_refusal(payment,
+   invoice, filed_years=)` is `usd_figure_refusal` (completed; no dollar leg;
+   not a dollar invoice) and then "no correction in a year with a filing in
+   force". `record_usd_figure` calls it on the locked row; `GET /api/payments`
+   calls it per row for `usd_figure_refusal`, after the route's permission
+   (`payment.record_external`), in the shape the row's other verdicts have
+   (`{code, message, params}` or `null`, required on `PaymentListItem`).
+2. **No per-row query, no lock.** "The year has a filing in force" is a fact of
+   (workspace, tax year). `years_with_filing` answers it for a set of years in
+   one query; the list asks once per page, and only for the years of rows that
+   carry a recorded figure, the only rows the rule can refuse. The writer asks
+   through the same function for its one year.
+3. **What the verdict does not say.** A filing being submitted this moment is
+   known only by trying the advisory lock (§901), which a list must not take,
+   so `payment_usd_figure_filing_in_progress` stays the route's answer, as do
+   the rate date's window and the plausibility question (§908), which depend
+   on what is typed. One ordering difference: the writer treats the same
+   figure sent again as a no-op before it reads the filing, so that repeat
+   succeeds in a filed year where the verdict refuses a correction. The page
+   never sends it: the action is disabled.
+4. **The page.** `usdFigureOffer` reads the verdict: absent means offer nothing
+   (fail closed, like the row's other actions); a role refusal, a payment not
+   completed and one that already states its dollars hide the action, since
+   there is nothing for the reader to do; any other refusal (today, a filed
+   year) keeps it on the row, disabled, with the localized sentence, because
+   the figure it would correct is shown on that row. With a figure recorded
+   the action reads "Correct USD figure". No new refusal code.
+5. **The filter.** `GET /api/payments?needs_usd_figure=true` (and `/counts`,
+   through the shared builder) keeps the completed payments for which the
+   1099's resolver states no dollars: `tax_1099.payment_needs_usd_figure_sql`,
+   the negation of the one `payment_1099_figure_sql()` call the aggregate's
+   `countable` reads, so the list and `unconverted_payment_count` cannot name
+   different payments. A payment whose invoice is gone is not listed, as the
+   report does not count it. `vendor_id` narrows the list by the invoice's
+   vendor. On the page it is a toggle chip kept in the URL
+   (`?needs_usd_figure=true`), and `/tax`'s pointer links to it.
+
+**Rejected.**
+
+- *Putting `source_amount` on the payload and keeping the rule in the page.* A
+  second copy of the gate, and it still could not know a filed year.
+- *A per-row `EXISTS` on the filings table.* One query per page serves.
+- *Scoping the filter to a tax year.* A missing figure blocks whichever year
+  the payment falls in; the row shows its date, and `/tax` narrows by vendor
+  and year (§910).
+- *Hiding a correction in a filed year.* The recorded figure is on the row;
+  an action that vanished would not say why it can no longer be changed.
+
+**Not covered.** The filter is workspace-wide like the report, while the list
+is entity-scoped: with an entity selected it lists that entity's payments. The
+phone shows neither the figure nor the verdict (`docs/followups.md`).
+
+**Tests.** `tests/test_payment_usd_figure.py` (the rule, that the verdict and
+the writer call it, that the filter is the 1099's predicate, the OpenAPI
+shape); `tests/test_payment_action_verdicts.py` (verdict against what the
+`PUT` answers, per role and scenario; the filter and `/counts`);
+`paymentUsdFigure.test.ts`, `paymentsUrl.test.ts`;
+`tests-e2e/payments/usd-figure-verdict.spec.ts`.
+
+## 913. A punch-out cart that is not verified writes nothing to the session; the buyer is told what to check from the session's own age (narrows the 2026-12-23 punch-out follow-up (c))
+
+**Context.** A signed return refused for its content is stated on the session
+(`cart_refusal`, read from a `punchout.cart_refused` audit row). A return that
+could not be verified still told the buyer nothing: the public route
+(`POST /api/catalogs/punchout/return/{slug}`) answers its silent 204 and the
+panel keeps saying "Awaiting cart". The cases, from the code: a body over the
+cap; a bad or missing signature; an unknown tenant slug; a body with no
+BuyerCookie and none in the query string; a query cookie that differs from the
+body's; a cookie that matches no session; a session that is not pending. The
+signature is checked first, with a platform-wide secret, before the tenant or
+the session is looked up.
+
+**Decision.** Nothing is recorded on the session for any of these. The panel
+tells the buyer what to check, from data it already has. When the buyer
+presses Refresh on a session that is still `pending`, has no `cart_refusal`
+and started at least three minutes earlier (`punchoutCartOverdue`,
+`frontend/src/lib/types/catalog.ts`), `PunchoutModal` shows a note in place of
+the "no cart yet" toast: no cart has reached the workspace; if one was sent it
+was not accepted as the supplier's; ask an administrator to check the return
+address and signing secret agreed with the supplier
+(`catalogs.punchout.cartNotArrived`, six locales, in the main catalogue: it is the panel's own sentence, not a code the server sends, so it is not in `codedRefusals.ts`, whose every code the backend must emit). It is a `role="status"` note,
+because it says what to check and does not claim a delivery happened. A stated
+refusal or an accepted cart replaces it. On the server, every exit of the route
+now goes through `_dropped(reason)` or `_silent_204()`, so the response is one
+object on every path, and `_dropped` writes one WARNING,
+`punchout_return_dropped reason=<code>`, with a code from the closed set
+`RETURN_DROP_REASONS`. That line carries no tenant, cookie or payload and is
+what the operator counts by reason. The response is unchanged for every path.
+
+**Why no write.** The only thing that ties an unsigned delivery to a session is
+the BuyerCookie. It is not a credential: it rides in the return URL handed to
+the supplier, it is in the start response and the session read (every employee
+role), and the buyer's browser carries it. A note written for whoever can name
+it would give that caller, with no secret, four things they do not have today:
+a line in a workspace's append-only audit trail, attributed to the buyer; a
+message on a buyer's live session saying their supplier is misconfigured when
+it is not; a row lock on that session, taken as often as they post, in front
+of the genuine cart; and a tenant lookup plus a tenant connection per request,
+where an unsigned request now costs no query at all. The last also makes the
+response time depend on whether the slug and the cookie exist, which the
+silent 204 exists to hide. Bounding the note (one per session, cleared by a
+verified cart) limits the audit rows but not the lock, the lookup, the timing
+or the false statement. The cases that pass the signature (unknown tenant,
+unknown cookie, mismatch, not pending) name no session waiting on that cart,
+so there is nowhere to state them.
+
+**Rejected.** A non-terminal, rate-bounded "unverified cart received" note on
+the session, for the reasons above; it would also need either a new column (a
+tenant migration) or another audit action written by an unauthenticated
+caller. A per-tenant return secret so a bad signature could be tied to a
+tenant: it changes what suppliers are given and still does not make the
+sender trusted. Showing the note on a timer without the buyer asking: the
+panel does not poll, and a note that appears while the buyer is still
+shopping is wrong more often than right. Three minutes is a floor under a
+deliberate check, not a deadline.
+
+**Left open.** Nothing counts the log line or alarms on it, and an
+administrator cannot test that a supplier's returns arrive signed
+(`docs/followups.md`, the entry narrowed, not closed).
+
+**Guards.** `tests/test_punchout.py::test_every_exit_of_the_return_route_is_the_one_silent_answer`,
+`::test_a_dropped_return_is_counted_by_reason_and_answers_like_an_accepted_one`,
+`::test_an_unsigned_return_reaches_no_database_whatever_cookie_it_names`,
+`::test_an_oversized_return_reaches_no_database`,
+`::test_every_rejection_answers_exactly_like_an_accepted_cart`,
+`::test_unsigned_returns_naming_a_live_session_leave_it_untouched`;
+`frontend/src/lib/types/catalog.test.ts` (`punchoutCartOverdue`);
+`tests-e2e/catalogs/punchout-currency.spec.ts`.

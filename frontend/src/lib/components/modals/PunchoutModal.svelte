@@ -38,7 +38,7 @@
 	let refreshing = $state(false);
 	let converting = $state(false);
 	// When the buyer last checked for the cart. A return that is not verified
-	// writes nothing to the session (decisions §915), so once the session has
+	// writes nothing to the session (decisions §913), so once the session has
 	// waited the panel says what to check, measured at that check.
 	let checkedAt = $state<number | null>(null);
 	const overdue = $derived(

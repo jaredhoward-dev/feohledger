@@ -264,7 +264,7 @@ def test_the_model_check_and_migration_0192_state_the_same_rule():
         assert name in Payment.__table__.c
 
 
-# --- the History row's verdict (decisions §913) --------------------------------
+# --- the History row's verdict (decisions §912) --------------------------------
 
 
 def _recorded(**overrides):

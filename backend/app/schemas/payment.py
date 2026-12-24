@@ -409,7 +409,7 @@ class PaymentListItem(PaymentResponse):
       /api/payments/{id}/settlement/accept``;
     * ``usd_figure_refusal`` — ``PUT /api/payments/{id}/usd-reported-amount``,
       as far as a read can know (not a filing being submitted this moment, nor
-      anything about the figure itself; decisions §913).
+      anything about the figure itself; decisions §912).
 
     Required, not defaulted: a ``None`` nobody computed would read as
     "allowed".

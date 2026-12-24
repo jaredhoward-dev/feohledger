@@ -168,7 +168,7 @@ test('a refused cart says why, until the supplier sends one that is accepted', a
 
 test('a session that has waited with no cart says what to check', async ({ page }) => {
 	// A return that is not verified writes nothing to the session (decisions
-	// §915), so the panel speaks from the session's own age, at the buyer's check.
+	// §913), so the panel speaks from the session's own age, at the buyer's check.
 	let current: PunchoutSession = { ...pending, created_at: new Date().toISOString() };
 	const modal = await startPunchout(page, () => current);
 	const refresh = modal.getByRole('button', { name: 'Refresh — has the cart returned?' });

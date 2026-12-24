@@ -232,7 +232,7 @@
 	);
 	// `?needs_usd_figure=true` (History): only the completed payments the 1099
 	// leaves out for want of a US-dollar figure, resolved by the server with
-	// the 1099's own rule (decisions §913). `/tax` links here with it.
+	// the 1099's own rule (decisions §912). `/tax` links here with it.
 	let needsUsdFigure = $state(needsUsdFigureFromUrl(page.url.searchParams));
 
 	// Only the history table's headers are read back (`sortFromUrl`).
@@ -1551,7 +1551,7 @@
 	// (`usd_figure_refusal`, from the permission and the rule the `PUT`
 	// applies), read through `usdFigureOffer`: hidden where the payment already
 	// states its figure or the reader may not record one, disabled with the
-	// reason for a correction in a filed tax year (decisions §913). What a read
+	// reason for a correction in a filed tax year (decisions §912). What a read
 	// cannot know (a filing being submitted, the figure typed) the dialog
 	// still hears from the route.
 	let usdFigureTarget = $state<Payment | null>(null);
@@ -2658,7 +2658,7 @@
 				ariaLabel={m('payments.search.aria')}
 			/>
 			<FilterChips chips={historyChips} bind:active={activeStatus} />
-			<!-- The payments the 1099 is leaving out (decisions §913). Offered
+			<!-- The payments the 1099 is leaving out (decisions §912). Offered
 			     to whoever may record a figure, and always while it is on, so a
 			     link that set it can be cleared. -->
 			{#if needsUsdFigure || canRecordOutside()}
@@ -3205,7 +3205,7 @@
 			{#snippet body()}
 				{#each paymentStore.all as p (p.id)}
 					<!-- How the row offers the US-dollar figure: the server's verdict
-					     (`usd_figure_refusal`, decisions §913). -->
+					     (`usd_figure_refusal`, decisions §912). -->
 					{@const usdOffer = usdFigureOffer(p)}
 					<tr>
 						<td class="mono">

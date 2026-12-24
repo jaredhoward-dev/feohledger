@@ -20,7 +20,7 @@ export function runIdFromUrl(params: Pick<URLSearchParams, 'get'>): string | nul
 /**
  * History's "no USD figure" filter (`?needs_usd_figure=true`): the completed
  * payments the 1099 leaves out for want of a US-dollar figure, resolved by
- * the server (`GET /api/payments?needs_usd_figure=true`, decisions §913).
+ * the server (`GET /api/payments?needs_usd_figure=true`, decisions §912).
  * Only the exact value `true` turns it on; `/tax` links here with it.
  */
 export const NEEDS_USD_FIGURE_PARAM = 'needs_usd_figure';

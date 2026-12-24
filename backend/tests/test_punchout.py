@@ -1394,7 +1394,7 @@ def test_a_cxml_quantity_of_zero_is_not_read_as_one():
 
 # ---------------------------------------------------------------------------
 # a cart that is not verified: one answer, counted for the operator, and
-# nothing an unverified sender can write (decisions §915)
+# nothing an unverified sender can write (decisions §913)
 # ---------------------------------------------------------------------------
 
 

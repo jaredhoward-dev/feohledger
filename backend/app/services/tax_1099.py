@@ -801,7 +801,7 @@ def payment_needs_usd_figure_sql() -> ColumnElement[bool]:
     """A completed payment the 1099 leaves out for want of a US-dollar figure:
     what ``unconverted_payment_count`` counts, as a predicate over ``Payment``
     joined to ``Invoice``. Read by the History list's ``needs_usd_figure``
-    filter (decisions §913). Any tax year, any vendor: the caller narrows."""
+    filter (decisions §912). Any tax year, any vendor: the caller narrows."""
     return and_(Payment.status == "completed", ~payment_1099_figure_sql().is_expressible)
 
 
