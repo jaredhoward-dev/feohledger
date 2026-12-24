@@ -4880,6 +4880,7 @@ export const messages = {
 	'invoices.modal.recall.confirm': "Retirar aprobación",
 	'invoices.modal.recall.recalling': "Retirando…",
 	'invoices.modal.replaceSteps.open': "Reemplazar pasos de aprobación",
+	'invoices.modal.replaceSteps.saveFirst': "Guarde primero sus cambios y después reemplace los pasos de aprobación.",
 	'invoices.modal.replaceSteps.title': "¿Reemplazar los pasos de aprobación de esta factura?",
 	'invoices.modal.replaceSteps.body': "Los pasos de aprobación propios de esta factura no se pueden leer, así que nadie puede aprobarla. Se reemplazan por los del flujo activo y la aprobación empieza en el primer nivel: las aprobaciones ya dadas dejan de contar. La segregación de funciones le contará como implicado en esta factura, igual que a quien la cargó. Los pasos anteriores se conservan en el registro de auditoría.",
 	'invoices.modal.replaceSteps.replacing': "Reemplazando…",

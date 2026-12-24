@@ -652,7 +652,7 @@ If you spot a candidate fix that fits one of those patterns: stop, surface the u
 - **Secrets** — never commit a secret-bearing `.env`, and never commit a `*.sops` file — encrypted or not, this repo is public. The only committed env files are `*.env.development` (safe local-dev defaults only).
 - **Two backend entry points** — `main.py` for local dev (auto-reload), `app/main.py:app` for production (uvicorn).
 - **Async everywhere** — all DB operations use SQLAlchemy 2 async. Don't mix sync/async.
-- **Workflow snapshots** — `WorkflowInstance.steps_config_snapshot` is frozen at invoice creation. Read the snapshot, not the live definition, for in-flight invoices. Two rewrites only: a departing approver's id becomes the owner's (`services/approval_handover`, decisions §868), and an admin replaces steps no approval can be decided on with the active workflow's (`services/approval_steps_repair`, §945).
+- **Workflow snapshots** — `WorkflowInstance.steps_config_snapshot` is frozen at invoice creation. Read the snapshot, not the live definition, for in-flight invoices. Two rewrites only: a departing approver's id becomes the owner's (`services/approval_handover`, decisions §868), and an admin replaces steps no approval can be decided on with the active workflow's, which the same module undoes once an edit makes the old ones apply again (`services/approval_steps_repair`, §945).
 - **Redis** — used for JWT token blocklist (logout), not general caching.
 
 ## What not to do

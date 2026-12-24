@@ -56,7 +56,11 @@ from app.schemas.workflow import (
 )
 from app.services import paid_invoice_freeze
 from app.services import review as review_svc
-from app.services.approval_steps_repair import replace_steps_verdicts
+from app.services.approval_steps_repair import (
+    replace_steps_verdicts,
+    restore_replaced_steps,
+    steps_were_replaced,
+)
 from app.services.erp_send import schedule_auto_send, start_erp_send
 from app.services.extraction_dispatch import dispatch_extraction, queue_extraction
 from app.services.invoice_warnings import (
@@ -75,6 +79,7 @@ from app.services.workflow_engine import (
     ensure_workflow_instance,
     get_invoice_for_update,
     get_step_config,
+    get_workflow_instance,
     is_step_enabled,
     open_review_step,
     transition_invoice,
@@ -1436,6 +1441,15 @@ async def complete_invoice(
     refused = complete_status_refusal(invoice)
     if refused is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refused)
+    # A re-read in draft can take the invoice back under the steps an admin
+    # replaced (decisions §945); an edit already has (`PATCH`).
+    await restore_replaced_steps(
+        db,
+        invoice,
+        await get_workflow_instance(db, invoice.id),
+        actor_id=user.id,
+        org_settings=org.settings,
+    )
     # Read before anything below stamps the row: the floor sets `approved_by`
     # ahead of its transition. A once-approved invoice goes to a person
     # whatever the workflow says (decisions §379).
@@ -1568,6 +1582,8 @@ async def complete_invoice(
             # write (decisions §891): what happened to it before then is
             # recorded nowhere this could read, so a person signs it.
             and not created_late(instance)
+            # Nor under steps an admin replaced its own with (decisions §945).
+            and not steps_were_replaced(instance)
             and not violates_segregation(invoice, user.id, approval_config)
             and not violates_receiving_segregation(
                 user.id, await receipt_recorders(db, invoice), approval_config

@@ -4887,6 +4887,7 @@ export const messages = {
 	'invoices.modal.recall.confirm': "Retirer l'approbation",
 	'invoices.modal.recall.recalling': "Retrait…",
 	'invoices.modal.replaceSteps.open': "Remplacer les étapes d'approbation",
+	'invoices.modal.replaceSteps.saveFirst': "Enregistrez d'abord vos modifications, puis remplacez les étapes d'approbation.",
 	'invoices.modal.replaceSteps.title': "Remplacer les étapes d'approbation de cette facture ?",
 	'invoices.modal.replaceSteps.body': "Les étapes d'approbation propres à cette facture sont illisibles ; personne ne peut donc l'approuver. Elles sont remplacées par celles du workflow actif, et l'approbation reprend au premier niveau : les approbations déjà données ne comptent plus. La séparation des tâches vous comptera parmi les personnes impliquées dans cette facture, comme celle qui l'a déposée. Les anciennes étapes restent dans la piste d'audit.",
 	'invoices.modal.replaceSteps.replacing': "Remplacement…",

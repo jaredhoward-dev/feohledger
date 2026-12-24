@@ -5057,6 +5057,7 @@ export const en = {
 	'invoices.modal.recall.confirm': "Recall Approval",
 	'invoices.modal.recall.recalling': "Recalling…",
 	'invoices.modal.replaceSteps.open': "Replace Approval Steps",
+	'invoices.modal.replaceSteps.saveFirst': "Save your changes first, then replace the approval steps.",
 	'invoices.modal.replaceSteps.title': "Replace this invoice's approval steps?",
 	'invoices.modal.replaceSteps.body': "This invoice's own approval steps can't be read, so nobody can approve it. They are replaced with the active workflow's, and approval starts from the first level: signatures already given no longer count. Segregation of duties will count you as involved in this invoice, as it does its uploader. The old steps stay in the audit trail.",
 	'invoices.modal.replaceSteps.replacing': "Replacing…",

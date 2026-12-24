@@ -15,18 +15,22 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select, text
+import pytest_asyncio
+from sqlalchemy import delete, func, select, text
 
-from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
+from app.models.membership import Membership
+from app.models.user import Role, UserRole
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.services.approval_chain import chain_state_of
 from app.services.approval_steps_repair import (
     INVOICE_STEPS_NO_REPLACEMENT,
     INVOICE_STEPS_NOT_REPLACEABLE,
     STEPS_REPLACED_ACTION,
+    STEPS_RESTORED_ACTION,
 )
 from app.services.review import review_round_of
 from tests.test_approval_seat_needed_later import _chain, _lvl, _started
@@ -325,18 +329,214 @@ async def test_no_signature_or_link_of_the_old_chain_carries_over(realdb):
     assert (await _approve(realdb, "ap_manager", invoice_id)).status_code == 200
 
 
-async def test_a_level_short_of_a_cfo_is_reported(realdb):
-    manager = str(realdb.info("a").users["ap_manager"])
-    await _active(realdb, _steps(_chain(_lvl(manager), require_cfo_above="1")))
+@pytest_asyncio.fixture
+async def set_roles(realdb):
+    """Give a harness member of ``a`` exactly these system roles, or one custom
+    role holding ``permissions``; put back afterwards, since the control plane
+    is shared by the session's tests."""
+    info = realdb.info("a")
+    factory = realdb.control_sessionmaker()
+    before: dict[uuid.UUID, list[uuid.UUID]] = {}
+    made: list[uuid.UUID] = []
+
+    async def give(s, membership_id, role_ids) -> None:
+        await s.execute(delete(UserRole).where(UserRole.membership_id == membership_id))
+        s.add_all(UserRole(membership_id=membership_id, role_id=r) for r in role_ids)
+
+    async def change(who: str, *names: str, permissions=None) -> None:
+        async with factory() as s:
+            membership_id = await s.scalar(
+                select(Membership.id).where(
+                    Membership.organization_id == info.org_id,
+                    Membership.user_id == info.users[who],
+                )
+            )
+            held = await s.scalars(
+                select(UserRole.role_id).where(UserRole.membership_id == membership_id)
+            )
+            before.setdefault(membership_id, list(held))
+            if permissions is None:
+                role_ids = list(
+                    await s.scalars(
+                        select(Role.id).where(Role.name.in_(names), Role.organization_id.is_(None))
+                    )
+                )
+            else:
+                role = Role(
+                    id=uuid.uuid4(),
+                    name=f"custom-{uuid.uuid4().hex[:6]}",
+                    organization_id=info.org_id,
+                    permissions=permissions,
+                )
+                s.add(role)
+                await s.flush()
+                made.append(role.id)
+                role_ids = [role.id]
+            await give(s, membership_id, role_ids)
+            await s.commit()
+
+    yield change
+    async with factory() as s:
+        for membership_id, role_ids in before.items():
+            await give(s, membership_id, role_ids)
+        await s.execute(delete(Role).where(Role.id.in_(made)))
+        await s.commit()
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"approver_strategy": "manual"},
+        {},
+        {"approver_strategy": "specific", "approver_ids": []},
+        _chain(_lvl()),
+        _chain(),
+    ],
+)
+async def test_steps_naming_nobody_need_someone_else_who_can_approve(realdb, set_roles, config):
+    """One admin and clerks: the admin would lock themselves out for good."""
+    await _active(realdb, _steps(config))
+    for who in ("ap_manager", "cfo"):
+        await set_roles(who, "ap_clerk")
     invoice_id = await _invoice(realdb, approval_config=UNREADABLE)
+    await _assert_refused(
+        realdb, invoice_id, INVOICE_STEPS_NO_REPLACEMENT, "no_approver", offered=True
+    )
+    # A custom role that may approve is enough.
+    await set_roles("ap_manager", permissions=["invoice.approve"])
+    assert (await _replace(realdb, invoice_id)).status_code == 200
+
+
+async def test_the_cfo_limit_needs_a_cfo_among_those_left(realdb, set_roles):
+    manager = str(realdb.info("a").users["ap_manager"])
+    definition_id = await _active(realdb, _steps({"require_cfo_above": "1"}))
+    await set_roles("cfo", "ap_manager")
+    for config in (
+        {"require_cfo_above": "1"},
+        _chain(_lvl(), require_cfo_above="1"),
+        _chain(_lvl(manager), require_cfo_above="1"),
+        {"approver_strategy": "specific", "approver_ids": [manager], "require_cfo_above": "1"},
+    ):
+        async with realdb.sessionmaker("a")() as s:
+            (await s.get(WorkflowDefinition, definition_id)).steps_config = _steps(config)
+            await s.commit()
+        invoice_id = await _invoice(realdb, approval_config=UNREADABLE)
+        await _assert_refused(
+            realdb, invoice_id, INVOICE_STEPS_NO_REPLACEMENT, "no_approver", offered=True
+        )
+    await set_roles("cfo", "cfo")
+    async with realdb.sessionmaker("a")() as s:
+        (await s.get(WorkflowDefinition, definition_id)).steps_config = _steps(
+            {"require_cfo_above": "1"}
+        )
+        await s.commit()
+    assert (await _replace(realdb, invoice_id)).status_code == 200
+
+
+async def test_open_levels_each_need_a_person_of_their_own(realdb):
+    """Two people are left, a manager and the CFO: two levels, never three."""
+    manager = str(realdb.info("a").users["ap_manager"])
+    definition_id = await _active(realdb, _steps({}))
+    for config, enough in (
+        (_chain(_lvl(), _lvl()), True),
+        (_chain(_lvl(), _lvl(manager)), True),
+        (_chain(_lvl(), _lvl(), _lvl()), False),
+        (_chain(_lvl(manager), _lvl(), _lvl()), False),
+    ):
+        async with realdb.sessionmaker("a")() as s:
+            (await s.get(WorkflowDefinition, definition_id)).steps_config = _steps(config)
+            await s.commit()
+        invoice_id = await _invoice(realdb, approval_config=UNREADABLE)
+        resp = await _replace(realdb, invoice_id)
+        assert (resp.status_code == 200) is enough, resp.text
+
+
+def _banded(realdb) -> dict:
+    """The CFO signs everything; above 10,000 a level nobody can read."""
+    cfo = str(realdb.info("a").users["cfo"])
+    return _chain(_lvl(cfo, name="CFO"), {"min_amount": 10000, "parallel_mode": "ALL"})
+
+
+async def _edit(realdb, invoice_id, role="admin", **fields):
+    async with realdb.client(key="a", role=role) as c:
+        resp = await c.patch(f"/api/invoices/{invoice_id}", json=fields)
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.parametrize("raises, lowers", [("admin", "admin"), ("ap_manager", "cfo")])
+async def test_the_old_steps_come_back_when_an_edit_makes_them_apply(realdb, raises, lowers):
+    """Raise the amount into the unreadable level, replace the steps, lower it
+    again: the CFO the old steps name is still needed, whoever did which."""
+    await _active(realdb, _steps(_chain(_lvl())))
+    invoice_id = await _invoice(realdb, amount="500.00", approval_config=_banded(realdb))
+    _, before = await _rows(realdb, invoice_id)
+    await _edit(realdb, invoice_id, raises, amount="10001.00")
     assert (await _replace(realdb, invoice_id)).status_code == 200
     async with realdb.sessionmaker("a")() as s:
-        assert await s.scalar(
-            select(APException.id).where(
-                APException.invoice_id == invoice_id,
-                APException.exception_type == "approval_chain_conflict",
+        replaced_round = await review_round_of(s, invoice_id)
+
+    # Still inside the unreadable level: the replacement stands.
+    await _edit(realdb, invoice_id, lowers, amount="10002.00")
+    assert (await _rows(realdb, invoice_id))[1].steps_config_snapshot != (
+        before.steps_config_snapshot
+    )
+
+    await _edit(realdb, invoice_id, lowers, amount="500.00")
+    _, instance = await _rows(realdb, invoice_id)
+    assert instance.steps_config_snapshot == before.steps_config_snapshot
+    assert instance.definition_id == before.definition_id
+    assert [lv["name"] for lv in chain_state_of(instance.state_data)["levels"]] == ["CFO"]
+    async with realdb.sessionmaker("a")() as s:
+        assert await review_round_of(s, invoice_id) == replaced_round + 1
+        rows = (
+            await s.scalars(
+                select(AuditLog).where(
+                    AuditLog.entity_id == invoice_id, AuditLog.action == STEPS_RESTORED_ACTION
+                )
             )
-        )
+        ).all()
+    assert [r.details["new_steps"] for r in rows] == [before.steps_config_snapshot]
+    refused = await _approve(realdb, "ap_manager", invoice_id)
+    assert refused.json()["detail"]["code"] == "approval_not_named_approver"
+    assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200
+
+
+async def test_an_edit_while_the_invoice_is_rejected_brings_them_back_too(realdb):
+    await _active(realdb, _steps(_chain(_lvl())))
+    invoice_id = await _invoice(realdb, amount="10001.00", approval_config=_banded(realdb))
+    _, before = await _rows(realdb, invoice_id)
+    assert (await _replace(realdb, invoice_id)).status_code == 200
+    async with realdb.client(key="a", role="ap_manager") as c:
+        assert (
+            await c.post(f"/api/invoices/{invoice_id}/reject", json={"reason": "wrong amount"})
+        ).status_code == 200
+    await _edit(realdb, invoice_id, amount="500.00")
+    _, instance = await _rows(realdb, invoice_id)
+    assert instance.steps_config_snapshot == before.steps_config_snapshot
+
+
+async def test_a_correction_given_with_an_approval_brings_them_back(realdb):
+    """The approver the replacement lets sign cannot lower the amount and sign
+    in one step."""
+    await _active(realdb, _steps(_chain(_lvl())))
+    invoice_id = await _invoice(realdb, amount="10001.00", approval_config=_banded(realdb))
+    assert (await _replace(realdb, invoice_id)).status_code == 200
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(f"/api/invoices/{invoice_id}/approve", json={"amount": "500.00"})
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["code"] == "approval_not_named_approver"
+
+
+async def test_a_figure_changed_by_no_edit_door_is_judged_at_the_approval(realdb):
+    await _active(realdb, _steps(_chain(_lvl())))
+    invoice_id = await _invoice(realdb, amount="10001.00", approval_config=_banded(realdb))
+    assert (await _replace(realdb, invoice_id)).status_code == 200
+    async with realdb.sessionmaker("a")() as s:
+        (await s.get(Invoice, invoice_id)).amount = Decimal(500)
+        await s.commit()
+    refused = await _approve(realdb, "ap_manager", invoice_id)
+    assert refused.json()["detail"]["code"] == "approval_not_named_approver"
+    assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200
 
 
 async def test_two_admins_at_once_replace_once(realdb):

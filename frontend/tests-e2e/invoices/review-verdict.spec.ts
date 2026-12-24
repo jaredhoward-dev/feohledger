@@ -590,6 +590,15 @@ test.describe('invoice modal — Submit and Retry ERP follow the server verdict'
 		await expect(modal.getByTestId('approve-refusal')).toContainText(
 			'an admin can choose Replace Approval Steps on this invoice'
 		);
+		// Unsaved edits first: the action closes the invoice dialog.
+		const description = modal.getByLabel('Description', { exact: true }).first();
+		const was = await description.inputValue();
+		await description.fill('Unsaved');
+		await expect(modal.getByTestId('replace-steps')).toBeDisabled();
+		await expect(modal.getByTestId('replace-steps-refusal')).toHaveText(
+			'Save your changes first, then replace the approval steps.'
+		);
+		await description.fill(was);
 		await modal.getByTestId('replace-steps').click();
 
 		// Cancel changes nothing; the invoice dialog stays.
