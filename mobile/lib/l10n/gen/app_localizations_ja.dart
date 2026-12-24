@@ -731,6 +731,14 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalReplaceSteps(String problem) {
+    return '$problemこの請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、管理者がウェブサイトでこの請求書を開き、「承認ステップを置き換える」を選択してください。';
+  }
+
+  @override
+  String get codedRefusalApprovalMaxUnusable => '承認ステップの請求書上限額が使用できない値です。';
+
+  @override
   String codedRefusalWorkflowApprovalEnterAgain(String problem) {
     return '$problemこの請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、請求書を削除して登録し直してください。';
   }

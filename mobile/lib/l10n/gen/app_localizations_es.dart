@@ -777,6 +777,15 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalReplaceSteps(String problem) {
+    return '$problem Esta factura conserva los pasos con los que se introdujo, así que corregir el flujo de trabajo no los cambia. Cuando el flujo de trabajo sea correcto, un administrador puede abrir esta factura en el sitio web y elegir «Reemplazar pasos de aprobación».';
+  }
+
+  @override
+  String get codedRefusalApprovalMaxUnusable =>
+      'El paso de aprobación tiene un importe máximo de factura no utilizable.';
+
+  @override
   String codedRefusalWorkflowApprovalEnterAgain(String problem) {
     return '$problem Esta factura conserva los pasos con los que se introdujo, así que corregir el flujo de trabajo no los cambia. Cuando el flujo de trabajo sea correcto, elimine la factura e introdúzcala de nuevo.';
   }

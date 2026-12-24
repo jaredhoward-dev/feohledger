@@ -319,8 +319,9 @@ Nothing already stored is rewritten, neither a definition nor an invoice's
 frozen snapshot: it keeps failing closed at runtime (above, and §878). To find
 what is wrong with one, export it and import the file: the refusal names the
 step, level and field. Correct the file, import it again, switch the new
-workflow on. An invoice already on the old steps keeps its frozen copy and has
-to be entered again.
+workflow on. An invoice already on the old steps keeps its frozen copy; when
+that stops its approval, an admin replaces the copy (`replace-approval-steps`,
+decisions §945).
 
 **A step that shows an approval nobody would be asked for is refused at every
 door too** (decisions §944, `services/workflow_gates.py`). An invoice has one
@@ -676,16 +677,43 @@ work. Reject stays open, and the lists and queues leave such an invoice out of
 "awaiting my decision" instead of failing. Nothing approves such a step by itself
 either (`decide_auto_approve`).
 
-The way out depends on where the value is, and `params.way_out` says so.
-`reenter`: it is in the invoice's own frozen steps, which neither correcting the
-workflow nor a rejection and a resubmit changes, so the refusal adds that the
-workflow is put right first, then the invoice deleted and entered again. Null:
+The way out depends on where the value is, and `params.way_out` says so, also on
+`approval_max_amount_misconfigured` (an unusable `max_invoice_amount`).
+`replace_steps`: it is in the invoice's own frozen steps, which neither
+correcting the workflow nor a rejection and a resubmit changes, so the workflow
+is put right first and an admin then replaces the steps (below). `reenter`: it is
+in those steps and that action is not open, as on an approved invoice whose
+recall is refused; the invoice is deleted and entered again. Null:
 the invoice has no steps of its own yet, so correcting the workflow is enough, or
 only the chain started from sound steps is unreadable, which a rejection clears.
 Because of the first case an approval is not recalled into it: `recall-approval`
 and its verdict answer the same 409 when an approval starting again from the
 steps would be refused for one of these values on the invoice as it stands
 (`approval_chain.refuse_unapprovable_step`).
+
+**An admin can replace steps that cannot be read** (decisions §945,
+`POST /api/invoices/{id}/replace-approval-steps`,
+`services/approval_steps_repair`). Only while the invoice is in review and its
+own steps are what refuses every approval of it, now and after a fresh start: an
+invoice that never meets the bad level, or whose started chain can still be
+signed, is refused (409 `invoice_steps_not_replaceable`), since replacing steps
+that work would be a way to an easier workflow. The active workflow is refused
+(409 `invoice_steps_no_replacement`, `params.reason`) when none is on
+(`missing`), its approval step is absent or off (`no_approval`), any of its
+levels is unreadable (`unreadable`), or the approvers it names could not complete
+the invoice without this admin (`no_approver`). Decided under the invoice, its
+instance and the definition's `FOR SHARE` lock. Then:
+
+- the snapshot and `definition_id` become the active workflow's, never an
+  experiment's variant;
+- the chain is cleared and starts at its first level. No signature carries over,
+  and the review round advances, so every Approve link already sent stops
+  working;
+- the admin joins `segregation_actor_ids`, as they would by entering the invoice
+  again: they cannot approve it, unless the step opted out of segregation;
+- `invoice.approval_steps_replaced` holds `previous_steps`, `new_steps`, both
+  definition ids and the `discarded_approvals`, and the approvers of the first
+  level are notified.
 
 **Level 0 escalates before anyone approves.** Chain state is still created
 lazily by the first approval, so a chain whose first approver never acts has no

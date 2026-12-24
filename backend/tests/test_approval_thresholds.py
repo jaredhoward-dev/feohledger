@@ -14,6 +14,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.models.invoice import InvoiceStatus
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -28,6 +30,7 @@ def _make_invoice(amount: float, currency: str | None = "USD"):
         organization_id=uuid.uuid4(),
         amount=Decimal(str(amount)),
         currency=currency,
+        status=InvoiceStatus.ready_for_review,
     )
 
 
@@ -47,6 +50,7 @@ def _make_instance(approval_config: dict | None):
     return SimpleNamespace(
         id=uuid.uuid4(),
         steps_config_snapshot=snapshot,
+        state_data={},
     )
 
 

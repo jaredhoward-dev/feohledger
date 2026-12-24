@@ -2724,8 +2724,9 @@ one; decisions §885), `approval_wait_for_escalation` (the escalation of this ve
 level, `params.level`, needs this approver, who may sign it only once; decisions
 §922), `workflow_approval_invalid` (409: the invoice's stored
 approval step holds a value no approval can be decided on, with
-`params.way_out: "reenter"` when it is in the invoice's own frozen steps, so the
-invoice has to be entered again; the recall answers it too; decisions §885), and
+`params.way_out` when it is in the invoice's own frozen steps: `replace_steps`
+while an admin can replace them, whoever does joining the segregation set
+(§945), else `reenter`; the recall answers it too; decisions §885), and
 the money gates in
 `services/review._enforce_approval_thresholds` — `approval_cfo_required`,
 `approval_max_amount_exceeded` and `approval_max_amount_misconfigured`, whose
@@ -4054,6 +4055,7 @@ It describes the **endpoints**, and in two places the nav is deliberately narrow
 | `/invoices/import-csv` | — | admin · ap_manager · ap_clerk (clerk: open AP rows only; historical `done` / `paid` rows are admin · ap_manager) |
 | `/invoices` delete / `bulk/delete` | — | admin · ap_manager · cfo |
 | `/invoices/{id}/approve`, `/reject`, `/recall-approval` | — | `invoice.approve` (admin · ap_manager · cfo by default) |
+| `/invoices/{id}/replace-approval-steps` | — | admin |
 | `/invoices/{id}/send-to-erp`, `/retry-erp` | — | admin · ap_manager · cfo |
 | `/payments/*` (incl. runs create + execute) | admin · ap_manager · cfo | admin · ap_manager · cfo |
 | `/cards` (list / dashboard / generate / cancel / details / rebates) | admin · ap_manager · cfo | admin · ap_manager · cfo |

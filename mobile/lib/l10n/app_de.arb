@@ -189,6 +189,8 @@
   "codedRefusalApprovalWaitForEscalation": "Geben Sie „{level}“ noch nicht frei. Der Platz eines anderen Freigebers auf dieser Stufe kann erst besetzt werden, wenn die Stufe eskaliert, und die Eskalation wird Ihre Freigabe brauchen. Jede Person kann eine Stufe nur einmal freigeben; mit Ihrer Freigabe jetzt blieben also zu wenige Freigeber übrig. Warten Sie, bis die Stufe eskaliert ist, und geben Sie sie dann frei.",
   "codedRefusalWorkflowApprovalInvalid": "Schritt {step}: Der Wert von „{field}“ ist ungültig.",
   "codedRefusalWorkflowApprovalLevelInvalid": "Schritt {step}, Genehmigungsstufe {level}: Der Wert von „{field}“ ist ungültig.",
+  "codedRefusalWorkflowApprovalReplaceSteps": "{problem} Diese Rechnung behält die Schritte, mit denen sie erfasst wurde. Eine Korrektur des Workflows ändert sie nicht. Sobald der Workflow stimmt, kann ein Admin diese Rechnung auf der Website öffnen und „Genehmigungsschritte ersetzen“ wählen.",
+  "codedRefusalApprovalMaxUnusable": "Der Freigabeschritt hat einen unbrauchbaren maximalen Rechnungsbetrag.",
   "codedRefusalWorkflowApprovalEnterAgain": "{problem} Diese Rechnung behält die Schritte, mit denen sie erfasst wurde. Eine Korrektur des Workflows ändert sie nicht. Sobald der Workflow stimmt, löschen Sie die Rechnung und erfassen Sie sie neu.",
   "codedRefusalApprovalNotNamedApprover": "Sie sind für diesen Schritt nicht als Freigebende(r) berechtigt.",
   "codedRefusalApprovalMaxExceeded": "Der Rechnungsbetrag {amount} übersteigt den zulässigen Höchstbetrag {limit}.",

@@ -772,6 +772,15 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalReplaceSteps(String problem) {
+    return '$problem This invoice keeps the steps it was entered with, so correcting the workflow doesn\'t change them. Once the workflow is right, an admin can open this invoice on the website and choose Replace Approval Steps.';
+  }
+
+  @override
+  String get codedRefusalApprovalMaxUnusable =>
+      'The approval step has an unusable maximum invoice amount.';
+
+  @override
   String codedRefusalWorkflowApprovalEnterAgain(String problem) {
     return '$problem This invoice keeps the steps it was entered with, so correcting the workflow doesn\'t change them. Once the workflow is right, delete the invoice and enter it again.';
   }

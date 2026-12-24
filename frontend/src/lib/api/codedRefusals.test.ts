@@ -749,9 +749,40 @@ describe('codedRefusalText', () => {
 				)
 			);
 			expect(codedRefusalText(code, { ...frozen, way_out: null }, t), loc).toBe(inStep);
+			// Unless an admin can replace its steps where it stands (§945).
+			const replaced = (catalogue as typeof en)['refusal.workflowApprovalReplaceSteps'];
+			const wayOut = { way_out: 'replace_steps' };
+			expect(codedRefusalText(code, { ...frozen, ...wayOut }, t), loc).toBe(
+				replaced.replace('{problem}', inStep as string)
+			);
+			const cap = 'approval_max_amount_misconfigured';
+			expect(codedRefusalText(cap, wayOut, t), loc).toBe(
+				replaced.replace('{problem}', (catalogue as typeof en)['refusal.approvalMaxUnusable'])
+			);
+			expect(codedRefusalText(cap, { way_out: null }, t), loc).toBe(
+				(catalogue as typeof en)['refusal.approvalMaxMisconfigured']
+			);
+			// The sentence names the button by the label it has in that language.
+			expect(replaced, loc).toContain(
+				(catalogue as typeof en)['invoices.modal.replaceSteps.open']
+			);
 		}
 		expect(codedRefusalText(code, { level: 1, field: 'approver_ids' }, enT)).toBeNull();
 		expect(codedRefusalText(code, { step: 1, level: 1 }, enT)).toBeNull();
+	});
+
+	it("says why an invoice's steps can't be replaced (decisions §945)", () => {
+		const code = 'invoice_steps_no_replacement';
+		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+			const t = translator(catalogue as typeof en, loc);
+			const said = ['missing', 'no_approval', 'unreadable', 'no_approver'].map((reason) =>
+				codedRefusalText(code, { reason }, t)
+			);
+			expect(new Set(said).size, loc).toBe(4);
+			expect(said, loc).not.toContain(null);
+			expect(codedRefusalText('invoice_steps_not_replaceable', {}, t), loc).toBeTruthy();
+		}
+		expect(codedRefusalText(code, { reason: 'other' }, enT)).toBeNull();
 	});
 
 	it('states what is wrong with approval levels nobody could complete (decisions §921)', () => {

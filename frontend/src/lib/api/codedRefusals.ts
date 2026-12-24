@@ -408,6 +408,15 @@ const fixed =
 	(_params, t) =>
 		t(key);
 
+/** `problem`, and what to do when an invoice's own copy of the steps holds it
+ *  (`params.way_out`, `services/review._way_out`): correcting the workflow is
+ *  not enough then (decisions §885, §945). Null for an import, a restore or a
+ *  switch-on. */
+function withWayOut(params: Params, t: Translate, problem: string): string {
+	if (params.way_out === 'replace_steps') return t('refusal.workflowApprovalReplaceSteps', { problem });
+	return params.way_out === 'reenter' ? t('refusal.workflowApprovalEnterAgain', { problem }) : problem;
+}
+
 const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
 	open_invoices: 'refusal.openRecords.openInvoices',
 	open_receiving: 'refusal.openRecords.openReceiving',
@@ -878,7 +887,12 @@ const BUILDERS: Record<string, Builder> = {
 	sanctions_adjudication_not_active: fixed('refusal.sanctionsAdjudicationNotActive'),
 	// `services/review.py::_enforce_approval_thresholds`
 	approval_max_amount_exceeded: (p, t) => approvalGate(p, t, 'refusal.approvalMaxExceeded', null),
-	approval_max_amount_misconfigured: fixed('refusal.approvalMaxMisconfigured'),
+	// `way_out` as on `workflow_approval_invalid`: only an invoice's own steps
+	// need more than correcting the workflow (decisions §945).
+	approval_max_amount_misconfigured: (p, t) =>
+		p.way_out === 'replace_steps' || p.way_out === 'reenter'
+			? withWayOut(p, t, t('refusal.approvalMaxUnusable'))
+			: t('refusal.approvalMaxMisconfigured'),
 	approval_cfo_required: (p, t) =>
 		approvalGate(p, t, 'refusal.approvalCfoRequired', 'refusal.approvalCfoRequiredUnknownLimit'),
 	// `services/expense_controls.py` — the report approval CFO gate, and the
@@ -1206,11 +1220,17 @@ const BUILDERS: Record<string, Builder> = {
 			typeof p.level === 'number'
 				? t('refusal.workflowApprovalLevelInvalid', { step: p.step, level: p.level, field })
 				: t('refusal.workflowApprovalStepInvalid', { step: p.step, field });
-		// Only an invoice's own copy of the steps says this (decisions §885): an
-		// import, a restore or a switch-on is put right in the workflow itself.
-		return p.way_out === 'reenter'
-			? t('refusal.workflowApprovalEnterAgain', { problem })
-			: problem;
+		return withWayOut(p, t, problem);
+	},
+	// `services/approval_steps_repair.py`: replacing the steps of an invoice
+	// whose own can't be read (decisions §945).
+	invoice_steps_not_replaceable: fixed('refusal.stepsNotReplaceable'),
+	invoice_steps_no_replacement: (p, t) => {
+		const reason = str(p, 'reason');
+		if (reason === 'missing') return t('refusal.stepsReplacementMissing');
+		if (reason === 'no_approval') return t('refusal.stepsReplacementNoApproval');
+		if (reason === 'unreadable') return t('refusal.stepsReplacementUnreadable');
+		return reason === 'no_approver' ? t('refusal.stepsReplacementNoApprover') : null;
 	},
 	// `services/workflow_signability.py` — steps saved, imported or put in force
 	// whose approval levels nobody could complete (decisions §921). The last is

@@ -357,6 +357,9 @@ _POST_CONSTRUCTION_WRITERS: frozenset[tuple[str, str]] = frozenset(
     {
         ("api/invoice_entry.py", "stamp_entry_editor"),
         ("services/review.py", "recall_approval"),
+        # Whoever replaces the steps chose, by the workflow they switched on,
+        # who signs (decisions §945).
+        ("services/approval_steps_repair.py", "replace_unreadable_steps"),
         # Keying a failed read while it is a draft makes every keyer, of any
         # role, its preparer (decisions §697).
         ("services/workflow_engine.py", "record_hand_keying"),
