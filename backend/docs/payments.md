@@ -2759,7 +2759,10 @@ Controls (all in `services/external_payment.py`):
 - The **amount** is what the invoice owes — net of applied credit memos and any
   accepted early-pay discount at `paid_on`. A stated `amount` must equal it
   (422 `external_payment_amount_mismatch`); partial payments aren't supported.
-- `paid_on` can't be more than a day past today's UTC date (the day of slack
+- `paid_on` is a calendar date written `YYYY-MM-DD` (a datetime or a
+  timestamp number is a 422, decisions §676), on the run-level and the
+  ERP-reported record bodies too. It can't be more than a day past today's
+  UTC date (the day of slack
   is for users east of UTC); `method` can't be `virtual_card`; `reference` is
   required (it's what reconciliation matches on).
 - An accepted early-payment discount applies only to a payment dated **on or

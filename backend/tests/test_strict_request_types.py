@@ -7,8 +7,8 @@ route to the same rule by walking the route table, so a new ``date`` parameter
 or body field cannot bring the guessing back.
 
 * Query, path, header and form dates: no exceptions.
-* JSON body dates and booleans: ``LOOSE_BODY_FIELDS`` names what is still
-  loose. It only shrinks: a field that has become strict must leave it.
+* JSON body dates and booleans: no exceptions either. ``LOOSE_BODY_FIELDS``
+  is empty and stays empty.
 * Query and form booleans are text on the wire, so they are not covered.
 * ``/api/v1`` is not covered: narrowing it breaks integrators (its own
   breaking-change check owns that contract).
@@ -26,10 +26,16 @@ import pytest
 from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel, StrictBool, TypeAdapter, ValidationError
 
+from app.api.tax import W9UpdateRequest
 from app.main import app
 from app.schemas.auth import LoginRequest, MFAVerifyRequest
 from app.schemas.contract import ContractCreate
 from app.schemas.dates import IsoDate
+from app.schemas.payment import (
+    RecordErpReportedPaymentRequest,
+    RecordPaymentOutsideRequest,
+    RecordRunOutsideRequest,
+)
 
 _ISO_MARKER = typing.get_args(IsoDate)[1]
 _STRICT_MARKER = typing.get_args(StrictBool)[1]
@@ -38,14 +44,9 @@ _STRICT_MARKER = typing.get_args(StrictBool)[1]
 #: Refusing that would stop provisioning, so they stay lax on purpose.
 SCIM_FIELDS = {"SCIMEmail.primary", "SCIMUserCreate.active"}
 
-#: Still loose. Shrink only.
-LOOSE_BODY_FIELDS = {
-    "RecordErpReportedPaymentRequest.paid_on",
-    "RecordPaymentOutsideRequest.paid_on",
-    "RecordRunOutsideRequest.paid_on",
-    "W9UpdateRequest.is_1099_eligible",
-    "W9UpdateRequest.w9_received_date",
-}
+#: Still loose: nothing. A new loose body field fails the walk below; fix the
+#: field, never name it here.
+LOOSE_BODY_FIELDS: set[str] = set()
 
 
 def _loose(annotation: Any, target: type, marker: Any, metadata: typing.Sequence = ()) -> bool:
@@ -203,3 +204,51 @@ def test_a_sign_in_reads_a_json_boolean_device_session(model, body):
     assert model.model_validate({**body, "device_session": True}).device_session is True
     assert model.model_validate({**body, "device_session": False}).device_session is False
     assert model.model_validate(body).device_session is False
+
+
+_INVOICE = "00000000-0000-0000-0000-000000000001"
+_PAID_ON_BODIES = [
+    (RecordErpReportedPaymentRequest, {"reference": "R"}),
+    (RecordPaymentOutsideRequest, {"reference": "R", "invoice_id": _INVOICE, "method": "ach"}),
+    (RecordRunOutsideRequest, {"reference": "R"}),
+]
+_LOOSE_DATES = [0, 1700000000, "0", "2026-1-5", "2026-01-05T00:00:00", "2026-01-05T00:00:00Z"]
+
+
+@pytest.mark.parametrize(("model", "body"), _PAID_ON_BODIES)
+@pytest.mark.parametrize("bad", _LOOSE_DATES)
+def test_a_recorded_payment_refuses_a_loose_paid_on(model, body, bad):
+    with pytest.raises(ValidationError) as caught:
+        model.model_validate({**body, "paid_on": bad})
+    assert [error["loc"] for error in caught.value.errors()] == [("paid_on",)]
+
+
+@pytest.mark.parametrize(("model", "body"), _PAID_ON_BODIES)
+def test_a_recorded_payment_reads_a_calendar_date(model, body):
+    assert model.model_validate({**body, "paid_on": "2026-01-05"}).paid_on == date(2026, 1, 5)
+    with pytest.raises(ValidationError):
+        model.model_validate({**body, "paid_on": "2026-02-30"})
+
+
+@pytest.mark.parametrize("bad", _LOOSE_DATES)
+def test_a_w9_update_refuses_a_loose_received_date(bad):
+    with pytest.raises(ValidationError) as caught:
+        W9UpdateRequest.model_validate({"w9_received_date": bad})
+    assert [error["loc"] for error in caught.value.errors()] == [("w9_received_date",)]
+
+
+@pytest.mark.parametrize("bad", [1, 0, "yes", "true", "false"])
+def test_a_w9_update_refuses_a_loose_eligibility_flag(bad):
+    with pytest.raises(ValidationError) as caught:
+        W9UpdateRequest.model_validate({"is_1099_eligible": bad})
+    assert [error["loc"] for error in caught.value.errors()] == [("is_1099_eligible",)]
+
+
+def test_a_w9_update_reads_a_calendar_date_a_json_boolean_and_null():
+    body = W9UpdateRequest.model_validate(
+        {"w9_received_date": "2026-02-01", "is_1099_eligible": False}
+    )
+    assert body.w9_received_date == date(2026, 2, 1)
+    assert body.is_1099_eligible is False
+    cleared = W9UpdateRequest.model_validate({"w9_received_date": None, "is_1099_eligible": None})
+    assert cleared.w9_received_date is None and cleared.is_1099_eligible is None

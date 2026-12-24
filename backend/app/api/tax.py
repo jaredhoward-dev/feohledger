@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import (
@@ -26,7 +26,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import Row, extract, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,6 +46,7 @@ from app.models.payment import Payment
 from app.models.tax_filing import Tax1099Filing
 from app.models.user import User
 from app.models.vendor import Vendor
+from app.schemas.dates import IsoDate
 from app.schemas.vendor import is_masked_tax_id
 from app.services.audit_dispatch import dispatch_audit
 from app.services.branding import get_brand_context
@@ -115,8 +116,8 @@ router = APIRouter(prefix="/tax", tags=["tax"])
 
 class W9UpdateRequest(BaseModel):
     tax_classification: str | None = Field(default=None, max_length=50)
-    is_1099_eligible: bool | None = None
-    w9_received_date: date | None = None
+    is_1099_eligible: StrictBool | None = None
+    w9_received_date: IsoDate | None = None
     tax_id: str | None = Field(default=None, max_length=50)
 
 
