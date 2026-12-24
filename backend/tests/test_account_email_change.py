@@ -932,13 +932,16 @@ async def test_other_sessions_end_before_any_workspace_is_written_to(
     monkeypatch.setattr(account_email, "_revoke_other_sessions_after", _noted)
 
     async def _slow(row_ids):
-        order.append("trails")
+        # The request's own rows, one per workspace. The address moves are
+        # carried out apart from the request, one row at a time.
+        if len(row_ids) == 2:
+            order.append("trails")
 
     monkeypatch.setattr(audit_outbox, "deliver_now", _slow)
     own = await _sign_in(realdb, "a", person)
     await _ask(realdb, person, own)
     assert (await _confirm(realdb, own, _token(outbox, person["new"]))).status_code == 200
-    assert order[0] == "sessions" and "trails" in order
+    assert order == ["sessions", "trails"]
 
 
 @pytest.mark.parametrize("broken", ["sessions", "links"])
