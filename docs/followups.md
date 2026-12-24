@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**154 open: 110 (c) · 14 (a) · 30 (b)** — re-derived from the file, never carried
+**159 open: 115 (c) · 14 (a) · 30 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -375,13 +375,72 @@ nobody re-reads outlives the thing it describes.
       administrator-facing test return for a punch-out catalog. **Trigger:**
       the first tenant with a live (`cxml`) punch-out supplier.
 
+### Surfaced by the round of 2026-12-24 (PR #907, decisions §939–§943)
+
+- [ ] **(c) Nothing closes a punch-out session a buyer walked away from.**
+      `PunchoutSessionStatus` has `expired` and `cancelled`, and no code writes
+      either: every Start leaves a `pending` row for good. Since §939 the panel
+      lists a buyer's own open sessions, cut at 20 with returned carts first, so
+      the abandoned ones are now visible noise, and a returned cart the buyer
+      does not want stays offered. **Durable fix:** a "discard" action on a
+      listed session (`pending` / `returned` → `cancelled`, audited, own
+      sessions only), and a sweep that moves a `pending` session past a set age
+      to `expired`; the return route already drops a cart for a session that is
+      not pending. **Trigger:** the first tenant with a live (`cxml`) punch-out
+      supplier, or a buyer reaching the cap.
+- [ ] **(c) The session read and convert do not check who started the
+      session.** Any buyer role in the entity can read (BuyerCookie included)
+      and convert a session by id; the new list is own-sessions only, so ids are
+      not handed out, but the by-id routes are as open as before. Found by
+      reading, not run. **Durable fix:** decide whether a manager may convert
+      another buyer's cart; if not, hold both routes to
+      `requested_by_user_id`, and in either case leave `buyer_cookie` out of the
+      read for anyone but the starter. **Trigger:** the next change to the
+      punch-out session routes, or the first tenant with a live supplier.
+- [ ] **(c) The help guide for raising a requisition does not mention resuming
+      a punch-out.** `frontend/src/lib/help/guides/sections/raise-requisition.ts`
+      describes starting one only. **Durable fix:** one sentence naming the
+      "Sessions you left open" list, in every locale the guide ships in.
+      **Trigger:** the next edit to that guide.
+- [ ] **(c) The exception for an open level in a workspace with no CFO offers a
+      way out that does not fit.** The row uses
+      `exception.approval_chain_cfo_shortfall` (decisions §922, §940), whose
+      sentence says an approver named on the level can make a CFO their
+      out-of-office delegate. A level that names nobody has no such approver,
+      and the workspace has no CFO to name. **Durable fix:** a sentence of its
+      own in `invoice_warning_catalog` for this case ("give someone the CFO
+      role; the invoice then moves"), regenerated into the web and phone
+      catalogues in six locales, chosen in
+      `approval_chain_conflict.conflict_finding`. **Trigger:** the first such
+      row a person asks about, or the next change to the catalogue's
+      approval-chain sentences.
+- [ ] **(c) An open level is not reported when the workspace's only CFOs cannot
+      sign this invoice.** `cfo_shortfalls` counts a level naming nobody as
+      short only when nobody active holds the CFO role (decisions §940). When
+      the one CFO entered the invoice, or has signed another level of the
+      chain, the level is as stuck and nothing is opened. **Durable fix:** hand
+      `cfo_shortfalls` the workspace's active CFOs and count the level against
+      those segregation does not refuse and who have not signed elsewhere, with
+      the level's required count. **Trigger:** an invoice stuck this way, or
+      the next change to `approval_chain`'s shortfall check.
+- [ ] **(c) An approval can still be given before an escalation it should wait for, on an invoice the sweep has not reached yet.** `review._escalation_will_come` answers "no" when the invoice has no workflow instance, so the §922 refusal (`approval_wait_for_escalation`) is not made. Since §941 the sweep does reach such an invoice, at its next tick, so the answer is wrong for at most one sweep interval (10 minutes by default) after §941 is deployed, and only for invoices stored before §891. Found by reading, not run. **Durable fix:** with no instance, answer from the active workflow's own steps, as `review.resolve_approval_config` reads them. **Trigger:** the next change to `refuse_before_escalation` or `_escalation_will_come`.
+- [ ] **(c) Level 0's waiting time starts again at the first approval when the sweep had not started the chain.** `review.approve_invoice` starts a chain through `init_chain_for_invoice` with no `entered_at`, so the level is dated to that approval, not to the open approval step the sweep reads (`approval_escalation._review_entered_at`). It matters only on a first level that needs more than one signature and has `escalation_hours`: the rest of the level is passed on that many hours after the first signature, not after the invoice entered review. Every invoice, not only those of §941. Found by reading, not run; it may be intended, and no decision says so. **Durable fix:** pass the step's time at the first approval too, or record that the first signature restarts the clock. **Trigger:** the next change to how a chain is started in `review.py`.
+- [ ] **(c) The phone's payment history reads one page of 20, so the "No USD
+      figure" filter shows at most the first 20 payments that need a figure.**
+      `PaymentStore.fetch` asks `GET /api/payments` for the default page and
+      has no "load more" (decisions §942); the web pages the same list. Each
+      figure recorded drops its row and the next read brings the next one in,
+      so the work can be finished, but the count on screen is not the count
+      outstanding. **Durable fix:** page the phone's History with
+      `PagedFetch` / `AsyncListBody.onLoadMore`, as the invoices list does,
+      and show the server's `total`. **Trigger:** a workspace with more than
+      20 payments missing a figure in one year, or the next change to the
+      phone's History.
+- [ ] **(c) An import still holds the workflow's share lock, and a running experiment's row, from its last step to its commit.** §943 made the work under them one read and one write of the experiment and one flush, whatever the file's length; the locks themselves have to reach the commit (§868, §891). Saving that workflow, and creating invoices under the experiment, wait that long. Not timed. **Durable fix:** none without a design change; if the wait is ever felt, measure the flush first (instances and audit rows for the whole file), then consider importing in the background with the freeze as its own final short transaction per file. **Trigger:** a measured wait of more than a second or two on a workflow save or an upload during an import.
+- [ ] **(c) In `lambda` audit mode an import sends one queue message per assigned row while it holds those locks.** `dispatch_audit` makes a round trip per row (and looks up the tenant's database name each time); the import's own `invoice.imported_csv` rows do the same before the locks. A failure part-way leaves "assigned" audit messages for a file whose rows were then not assigned (§943, consequences). Read, not run. **Durable fix:** a batch send in `audit_dispatch` (one lookup, messages in groups of ten), used by both loops. **Trigger:** the first deployment with `FEOH_AUDIT_MODE=lambda` that imports files, or the first experiment run there.
+
 ### Surfaced by the round of 2026-12-24 (PR #903, decisions §914–§923)
 
-- [ ] **(c) The phone cannot record a payment's US-dollar figure or list the
-      payments that need one.** It shows a recorded figure read-only (decisions
-      §915). **Durable fix:** the web's "needs a figure" filter and form on the
-      phone's payment history, through the same endpoint and permission.
-      **Trigger:** a workspace that keeps its 1099 figures from the phone.
 - [ ] **(c) A bank or email change staged before migration 0191, and moved by a
       vendor merge since, cannot be traced to the duplicate it was raised for.**
       Erasing that duplicate does not reach it; erasing the canonical does
@@ -389,13 +448,6 @@ nobody re-reads outlives the thing it describes.
       so nothing can be backfilled. **Durable fix:** when a merged duplicate is
       erased, list the canonical's changes with no recorded origin for a person
       to check. **Trigger:** the first erasure of a vendor merged before 0191.
-- [ ] **(c) A workspace with no CFO is not told that a level open to everyone
-      stops at the CFO limit.** The report of a level short of a CFO (decisions
-      §922) counts a level naming nobody as open to somebody. **Durable fix:**
-      when nobody active holds the CFO role, count such a level as short above
-      the CFO limit, and warn on the workflow when it is saved. **Trigger:** an
-      invoice stuck this way, or the next change to
-      `approval_chain`'s shortfall check.
 - [ ] **(c) After a vendor merge the reviewer of a sanctions hold may be shown
       the duplicate's screening.** A merge moves the duplicate's sanctions
       checks onto the canonical and `latest_stored_screen` takes the newest, so
@@ -439,16 +491,6 @@ nobody re-reads outlives the thing it describes.
       `membership_invitations.mail_sent_at`; the admin answer then needs a
       `sent` flag and the Users page a held message. **Trigger:** before the
       first partner firm onboards real clients.
-- [ ] **(c) A buyer who closes the punch-out panel cannot get back to the
-      session.** `PunchoutModal` only holds a session it started. Closing it, or
-      reloading `/catalogs`, leaves a `pending` or `returned` session that no
-      page lists or opens, so a cart the supplier has already returned cannot be
-      converted from the app (the API still can: `GET /api/catalogs/punchout/sessions/{id}`
-      and `/convert`). **Durable fix:** an endpoint listing the caller's own
-      open sessions for a catalog, and a "resume" choice in the panel that opens
-      one. The overdue note then shows on opening with no further work
-      (decisions §916). **Trigger:** the first tenant with a live (`cxml`)
-      punch-out supplier.
 
 ### Surfaced by the round of 2026-12-23 (PR #901, decisions §897–§900)
 
@@ -476,8 +518,6 @@ nobody re-reads outlives the thing it describes.
       choose an easier workflow. **Trigger:** the first invoice found in this
       state, or the next change to `services/approval_handover.py`, the only
       other writer of frozen steps.
-- [ ] **(c) The escalation sweep does not see an invoice in review with no workflow instance.** It selects instances, so a chain level's waiting time is not counted on such an invoice until its first approval creates one. Nothing is approved that should not be; an overdue approval is just not passed on. Only invoices stored before §891. Found by reading, not run. **Durable fix:** have the sweep call `ensure_workflow_instance` for invoices in `ready_for_review` without one. **Trigger:** the count above showing any at `ready_for_review`.
-- [ ] **(c) A large import holds the workflow, and a running experiment, until it commits.** Saving that workflow, and creating invoices under the experiment, wait for it; the experiment's `assignments` map is also rewritten once per row. Not timed. **Durable fix:** assign a file's rows in one write. **Trigger:** an import that takes more than a few seconds, or the first experiment run beside imports.
 - [ ] **(c) Ownership disputes are exported and never erased: a decision for
       the operator, with counsel or the CISO.** An erasure leaves the
       statement, the decision note and the uploaded documents. They may be

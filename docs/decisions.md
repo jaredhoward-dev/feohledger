@@ -50325,3 +50325,167 @@ A self-service closure is unchanged: it already holds the same locks from its ch
 **Where it is pinned.** `backend/tests/test_workspace_closure_locks.py`, on real Postgres with a second connection: an account or the workspace held elsewhere stops the removal with the database there and partner access on; an account held during the sweep stops it with the truthful message, and a re-run finishes; the bound is not left on the one pooled connection; an adoption holding the row first refuses the removal; an adoption and a provision that wait for the removal's row are refused; neither can start during the sweep, nor can access be granted again; a failed drop leaves the partner as it was; a link written behind the checks refuses at the end. `backend/tests/test_tenant_deletion.py` pins the order of the steps.
 
 Docs: `backend/docs/services-map.md`, `docs/founder-runbooks/workspace-closure.md`.
+
+## 939. A buyer gets back to a punch-out session they left: the panel lists their own open sessions on the catalog (closes the punch-out follow-up of the round of 2026-12-24; follows §650, §913, §916)
+
+**Problem.** `PunchoutModal` held a session only while it was open, and only one it had started. Closing it, or reloading `/catalogs`, left a `pending` or `returned` session that no page listed or opened. A cart the supplier had already returned could be converted through the API (`GET /api/catalogs/punchout/sessions/{id}`, then `/convert`) and not from the app, so the buyer shopped again.
+
+**Decision.**
+
+1. **`GET /api/catalogs/{catalog_id}/punchout/sessions` lists the caller's own open sessions on a catalog.** Open means `pending` or `returned`, the two a buyer can still act on. Own means `requested_by_user_id` is the signed-in user, whatever their role: an admin sees no more than a clerk. The roles are those of the session read (admin, ap_manager, ap_clerk, cfo), the catalog is resolved in the caller's entity scope first (the same 404 as every other catalog route), and the sessions are scoped the same way.
+2. **Each row is a summary** (`PunchoutSessionSummary`: id, catalog, status, line count, total, currency, started, returned). The BuyerCookie, the start URL that carries it and the cart lines stay on the session read. The list is a way to a session, not a second copy of one.
+3. **Opening a row is the session read the panel already makes.** `resume` calls `getPunchoutSession` and hands the answer to the same state a started session uses. So the cart, a `cart_refusal` and the overdue note of §916 show on opening with nothing written for them, and the one timed re-read covers a resumed session too.
+4. **Returned carts first, then the newest, cut at 20** (`OPEN_PUNCHOUT_SESSIONS_LIMIT`). Nothing closes a session a buyer walked away from, so `pending` rows pile up; the order keeps a cart waiting to be converted on the list.
+5. **In the panel the list sits under Start** ("Sessions you left open", `PunchoutResumeList`), shown only when it is not empty. Start stays the lead action. A list that cannot be loaded is stated in place with a Retry and does not block Start.
+
+**Rejected.**
+- *Listing every open session in the workspace or entity to the managing roles.* The session read does not check who started a session, so this would not have widened what a manager can reach by id. But it turns one buyer's abandoned tabs into everyone's list, and a cart converted by someone other than its buyer raises the requisition in the converter's name. Own sessions answer the follow-up; a shared queue is a different feature.
+- *Remembering the session id in the browser* (`localStorage`, or a `?session=` parameter). It would not survive another device or a cleared profile, and it stores the id of a row whose read carries the BuyerCookie.
+- *Returning whole sessions from the list.* It would need `last_cart_refusal` and the clock read per row, and a second place for the overdue rules of §916 to drift.
+- *Reopening the newest session automatically.* A buyer with a returned cart and a newer abandoned start would land on the wrong one; the choice is theirs.
+- *Paging the list.* Past twenty open sessions on one catalog the buyer needs the abandoned ones closed, not a second page of them (a follow-up).
+
+**Cost.** One more request each time the panel opens. A `cfo` may call the endpoint and always gets an empty list, since a `cfo` cannot start a session; the role list was kept equal to the session read's so the two cannot disagree. Sessions started before this change are listed like any other.
+
+**Where it is pinned.** `backend/tests/test_punchout.py`: own sessions only; `pending` and `returned` only, returned first; one catalog's only; the summary's exact keys with no BuyerCookie anywhere in the body; the cap; every role, 401 unauthenticated, 404 across tenants and for an unknown catalog. `backend/tests/test_procurement_entity_scope.py`: the route is a 404 from another entity. `frontend/src/lib/types/catalog.test.ts`: the panel offers only what it can act on and opens a session through the session read. `frontend/tests-e2e/catalogs/punchout-currency.spec.ts`: a returned cart is resumed and offered for conversion; a resumed session that has waited says so on opening.
+
+Docs: `backend/docs/procurement-catalogs.md` (§ Getting back to a session the buyer left), `backend/docs/api-surface.md`.
+
+## 940. A level open to everyone is short of a CFO when the workspace has none, and the workflow says so when it is saved (completes §922; closes its follow-up)
+
+**Problem.** A level that names nobody is open to everyone who may approve. Past `require_cfo_above` only a CFO's signature counts, so the level is open to the workspace's CFOs. §922 counted it as open to somebody in every case. In a workspace where nobody active holds the CFO role, an invoice above the limit waited at such a level: each manager was refused with `approval_cfo_required`, no exception was opened, and nothing on the workflow said it would happen.
+
+**Decision.**
+
+1. **Counted as short only when there is no CFO at all.** `approval_chain.cfo_shortfalls` takes `no_cfo`. With it, a level from the current one on that names nobody and still waits for a signature is reported, with no blocked seats. Without it the count is §922's, unchanged. A named level is counted as before in both cases.
+2. **One reading of "an active CFO".** `approval_chain.workspace_has_active_cfo` is `active_cfos` asked of every member: the membership and the account are active, the roles in that workspace grant `invoice.approve`, and one of them is `cfo`. Both go through `_active_signers`. A CFO whose membership or account is switched off counts as none.
+3. **Asked only when it could change the answer.** `find_conflicts` asks when the CFO gate applies to the invoice and its chain, from the current level on, has a level naming nobody. The gate is `cfo_signature_required`, as before, so an invoice at or below the limit reports nothing.
+4. **The same exception, the same code.** The row is an `approval_chain_conflict` with `exception.approval_chain_cfo_shortfall`, opened at §922's three moments and deduplicated as §922 does.
+5. **The workflow carries a warning.** `workflow_signability.open_levels_past_cfo_limit` finds each level of a `chain` step that names nobody and can apply above the step's `require_cfo_above`. `approval_warnings(steps, has_cfo=False)` adds them as `workflow_level_open_without_cfo` (`params.step`, `params.level`). The single-workflow response of create, edit, import, restore and read carries it, and the builder shows it above the canvas with §921's warnings, in six locales.
+6. **A warning, never a refusal.** Whether the workspace has a CFO is a fact about the day (§921 judged nothing of that kind). A CFO who joins mends it with no edit to the workflow, and the limit may be meant for one who is about to.
+7. **Worked out on every read.** The warning goes when a CFO is active and comes back when the last one leaves. The workspace is asked only when the steps have such a level, so most reads make no extra query.
+
+**Choices made.**
+- A level whose `max_amount` is at or below the limit is not warned about: the gate applies above the limit, and the level stops at it. Routing rules and exchange rates are not worked through, as for §921's warnings.
+- A level whose minimum is above its maximum is left to its own refusal.
+- An `all` level that names nobody still waits for one signature, so it is reported until it has one.
+- A level whose mode cannot be read is stuck for another reason and is not reported as short of a CFO.
+- The list of workflows still sends `null` for `approval_warnings`.
+
+**Left as is.**
+- A workspace with a CFO whom segregation refuses on the invoice, or who has signed another level, is not reported for an open level. Only "nobody at all" is counted.
+- The exception's sentence is §922's. Its first way out (an approver named on the level makes a CFO their delegate) does not fit a level that names nobody. The headline is true, and the workflow's warning names the real way out: give someone the CFO role, or change the limit.
+- The phone has no workflow builder and shows no such warning.
+- Nothing is sent when the last CFO leaves. The warning is seen when the workflow is next opened, and the exception when an invoice next stops.
+
+**Rejected.**
+- *Refuse the save.* It would stop an admin setting the limit before appointing the CFO, and would refuse every edit to a stored workflow the day the last CFO left.
+- *A second definition of "CFO" for the workspace-wide question* (the role alone, without the right to approve). The gate would still refuse that person.
+- *Ask on every read of a workflow.* One control-plane query per read for a question most workflows cannot raise.
+- *A new exception sentence in this change.* It needs the invoice-warning catalogue, six web locales and the phone's messages; tracked as a follow-up.
+
+**Where it is pinned.** `backend/tests/test_open_level_without_cfo.py`: the count with and without a CFO, named levels unchanged, levels at or below the limit, a deactivated CFO, the sweep's row and its dedupe on real Postgres, and the warning on save, read and after the CFO returns. `frontend/src/lib/api/codedRefusals.test.ts`: the sentence in six locales.
+
+Docs: `backend/docs/workflow-design.md`, `backend/docs/services-map.md`.
+
+**Not verified.** The translations have had no native reader.
+
+## 941. The escalation sweep gives an invoice in review its missing workflow, dated to when it entered review (closes the §891 follow-up (c); follows §891, §922)
+
+**Problem.** The escalation sweep selects workflow instances. An invoice stored before every path created one (§891) has none until a write needs it, and while it waits in review nothing writes. So a chain level's waiting time was not counted on such an invoice until its first approval created the instance, and an approval that was overdue was not passed on to the level's escalation targets. Nothing was approved that should not have been.
+
+**Decision.**
+
+1. **Each sweep first gives every invoice at `ready_for_review` with no instance its instance** (`approval_escalation._give_instances_to_reviews`), then sweeps as before, so the invoice is in the same tick's pages.
+2. **Through the existing owner.** It calls `workflow_engine.ensure_workflow_instance` and nothing else, so the instance is the one an approval would have created: the entity's active workflow, outside any experiment, marked `created_late`, with whoever the trail shows keying the bill added to the segregation set.
+3. **The approval step is dated to when the invoice entered review.** That step's `created_at` is level 0's clock. `ensure_workflow_instance` opened it at the time of the write, which was right for an approval (the step closes at once) and wrong for a sweep: every such invoice would have looked new on the first sweep, however long it had waited. It now opens the step as of:
+   - the audit trail's latest move to `ready_for_review`, which every transition writes;
+   - where the trail holds none, the invoice row's `updated_at`. The move into review wrote the row and a later write only moves it forward, so it is never earlier than the truth. A level can be passed on late on it, never early.
+   This is in the engine, not the sweep, so the step says the same whichever write created the instance.
+4. **So a first sweep passes on only what the record says is overdue.** An invoice that entered review two days ago under a 24-hour level is passed on at once. That is the escalation it was owed, not a side effect.
+5. **The instance is kept whether or not anything is overdue.** The next sweep's page no longer holds the invoice, and the level's clock is on a stored row.
+6. **One invoice per transaction, under its row lock, status read again.** Every door that creates the instance takes the invoice's row and looks again under it (§891). The sweep takes the same lock first, in id order. Whichever holds it creates the instance; the other waits and finds it. An invoice approved or rejected since the page was read is left alone. The lock order is the doors': invoice, then definition.
+7. **An entity with no active workflow is asked once per sweep, before any lock.** Its invoices are passed over with nothing written, as §891 leaves them.
+8. **An invoice outside review is not touched.** No level is waiting on it. It still gets its instance from the first write that needs it.
+9. **An invoice that raises is counted as a failed instance** and the rest of the tenant is swept, as for an instance that raises.
+
+**Rejected.**
+- *Selecting invoices as well as instances in the sweep's own query, and following the chain with no instance.* The chain's levels would have nowhere to be recorded (§891).
+- *Building the instance in the sweep.* A second way of making one, which would drift from the first.
+- *Creating it only when something is overdue, and rolling back otherwise,* as the sweep does for a chain nobody has approved. Each tick would lock the invoice and the workflow, insert and undo, for every such invoice.
+- *Starting the clock at the sweep.* Simple, and it adds the level's whole escalation time to an invoice that may already have waited longer.
+- *The invoice's `created_at`, or `pending_since`.* Both precede the review: a bill uploaded a month ago and submitted this morning would be passed on at once.
+- *Only instances whose steps are a chain.* It needs the frozen steps to tell, which is the instance.
+- *A data migration.* §891 rejected it, and it would freeze history too.
+
+**Cost.** One more query per tenant per sweep, an anti-join on `workflow_instances.invoice_id` (indexed), usually empty. A non-chain workflow is frozen onto such an invoice at the sweep and not at its first approval, so an edit to the workflow between the two no longer reaches it. That is what holds for every invoice created with its workflow.
+
+**What changes for such an invoice.** Its instance exists from the first sweep after it enters review, so it is `created_late` from then: nothing approves it unattended, as before. Its approval step's age is the review's.
+
+**Where it is pinned.** `backend/tests/test_approval_escalation_reviews_without_instance.py`, on real Postgres: an overdue review is given its instance and passed on, with the step and level 0 dated to the trail's latest entry; one not yet overdue gets the instance and no escalation, a second sweep changes nothing, and it is passed on once its hours have run; a second sweep after an escalation changes nothing; with no trail the clock is the row's last write; no active workflow writes nothing, twice; a draft and a paid invoice are left without an instance; a sweep that starts while a door holds the invoice's row waits for it and leaves one instance.
+
+Docs: `backend/docs/workflow-design.md`.
+
+**Not verified.** No production database was read, so how many invoices this reaches is not known. With `FEOH_AUDIT_MODE=lambda` the trail is written by a queue worker; these invoices entered review before §891, so their rows have long arrived. Until the first sweep after this is deployed reaches such an invoice, `review._escalation_will_come` still answers "no" for it (no instance), so the §922 refusal does not apply there; it is in the round's follow-ups.
+
+## 942. The phone records a payment's US-dollar figure from its History row, offered by the server's verdict, and filters History to the payments that need one (closes the §915 follow-up (c))
+
+**Context.** §907 and §912 gave the web a form for a completed payment's US-dollar figure, a row verdict (`usd_figure_refusal`) and a filter (`?needs_usd_figure=true`). §915 put the recorded figure on the phone's History row, read-only. A workspace that keeps its 1099 figures from the phone could see which payment had one and could neither record one nor list the payments without.
+
+**Decision.** The phone's History (Pay tab) gets the web's filter and form, through the same route and the same permission. Nothing on the server changed.
+
+1. **The filter is a chip, "No USD figure", answered by the server.** `PaymentStore.setNeedsUsdFigure` re-reads `GET /api/payments?needs_usd_figure=true`, the 1099's own predicate (§912); the phone restates no rule. It is shown to holders of `payment.record_external`, the web's condition, and stays while it is on so it can be turned off. It sits outside the list body, which draws nothing above a spinner, an error or an empty state. The filtered list has its own offline cache key: under one key the payments that need a figure would be served offline as the whole history. It is not kept between sessions (`reset()` turns it off).
+2. **The row action comes from the verdict alone.** `Payment.usdFigureVerdict` reads `usd_figure_refusal`. No verdict (an older server) offers nothing; the role refusal, a payment not completed and one that already states its dollars hide the action; any other refusal (today, a correction in a filed year) keeps it on the row, disabled, with the localized sentence, as on the web. With a figure recorded it reads "Correct USD figure". The client also asks for the permission, so a verdict cannot offer what the reader's session does not hold. **The verdict is not written to the offline cache**: it is about one caller at one moment, so a saved copy offers nothing.
+3. **The action is a button under the row, not inside it.** The row is one merged announcement that excludes its children; a button inside it would have no name and no action for a screen reader. The button is its own node, named with the payment's reference ("Record USD figure, REF-7"). It is a semantics container: without that, Flutter merged its name and its tap into the row's announcement, which a test caught.
+4. **One dialog records and corrects** (`widgets/record_usd_figure_dialog.dart`), like the web's. It states what the payment paid, in its own currency, and compares nothing. The amount field uses `MoneyInputFormatter` for US dollars; the body is built by `utils/usd_figure_input.dart` from the text typed (dollars and cents, at most 13 integer digits, more than zero) and sent as a JSON string. No `double` is involved. The rate date is a calendar day kept as `YYYY-MM-DD` text, picked from a calendar capped at the reader's today; its window around the payment is the server's to state.
+5. **The plausibility refusal is a question the same person answers (§908).** On 409 `payment_usd_figure_implausible` the sentence is shown with the server's expected figure, rate and date, and the button becomes "Save $X anyway", which re-sends the refused body with `acknowledge_implausible: true`. The confirmation stands only while the fields still state the refused figure. The fields are locked while a call runs, so the web's "changed while it was being checked" case cannot arise and has no string. If the three figures cannot be stated the question is still asked, without them: a missing sentence would leave "Save anyway" beside a generic failure.
+6. **Every `payment_usd_figure_*` code is localized** (`coded_refusal_messages.dart`, seven codes, in each catalogue, the translations taken from the web's where the sentence is the same). A refusal the build cannot state falls back to the form's own failure sentence, never the server's English. The rate is shown with its digits as sent and the reader's decimal separator, not through a number type.
+7. **`ApiClient` gains `put`**, built like `patch` on the shared send and response handling, so a 401 and a session renewal behave as on every other verb.
+8. **After a save the list is re-read** rather than patched with the response: the row needs a fresh verdict, and under the filter it leaves the list.
+
+**Rejected.**
+- *A role check for the action.* The route is behind a permission a custom role can hold; the verdict already includes it.
+- *Tapping the row to open the form.* A row that is sometimes a button, with nothing visible saying so, and no place for a disabled state with its reason.
+- *Caching the verdict with the row.* Offline it would offer a form that cannot be sent, on another day's answer.
+- *Patching the row from the `PUT` response.* `PaymentResponse` carries no verdict, so the row would lose its action until the next refresh.
+- *A separate screen for the payments that need a figure.* The web filters History; a second list would need its own states and its own entry point.
+
+**Not done.** The web's per-vendor list on `/tax` (§910) and History's vendor filter (§915) are not on the phone. History on the phone is still one page of 20, so with the filter off an older payment that needs a figure may not be on screen; with the filter on, only the first 20 that need one are (`docs/followups.md`).
+
+**Where it is pinned.** `mobile/test/utils/usd_figure_input_test.dart` (the body, the amount as text, the confirmation); `mobile/test/stores/payment_store_test.dart` (the query, the separate cache key, the `PUT` body, the coded refusal, `reset`); `mobile/test/screens/payments_screen_test.dart` (the chip and its gate, the action per verdict, its screen-reader name, no action from a saved copy, the form's field errors, the record, the question and its confirmation, another refusal never raw); `mobile/test/l10n/coded_refusal_messages_test.dart` (each code, against the backend's literals).
+
+Docs: `mobile/CLAUDE.md`, `mobile/docs/feature-status.md`, `mobile/docs/project-structure.md`, `mobile/docs/i18n.md`.
+
+**Not verified.** No device or emulator run. The translations written for the phone alone (six sentences in five languages) have had no native reader.
+
+## 943. An import assigns its whole file to a running experiment in one write, and does the least it can under the workflow's lock (closes the §891 follow-up (c) "a large import holds the workflow, and a running experiment, until it commits"; follows §868, §891)
+
+**Problem.** Since §891 every imported row gets its workflow instance, and a `new` or `rejected` row can join a running A/B experiment. The instances were created one row at a time. For each row the import queried the experiment under `FOR UPDATE`, copied its whole `assignments` map, added one entry and wrote the map back, then inserted the instance and flushed. A file of N rows cost N locked reads and N rewrites of a map that grew with each, all between taking the workflow's share lock and the commit. Saving an edit to that workflow, and creating any other invoice under the experiment, waited for all of it.
+
+**Decision.**
+
+1. **One call assigns many invoices.** `workflow_experiments_runtime.assign_experiment_variants(db, invoices, defn)` reads the candidate experiments under their lock once, picks each invoice's arm, and writes each matched experiment's `assignments` once (`_record_assignments`, the only writer at assignment time). `maybe_assign_experiment_variant` is that call for one invoice, so the two paths cannot drift.
+2. **The arm is unchanged.** It is `assign_variant(invoice id, experiment id, split)` per invoice, as before: a stable hash with no clock and no randomness, so an invoice gets the same arm alone or in a file. The matching rule is unchanged too (most recently started running experiment on the definition whose entity is the invoice's or none). A test assigns a file's invoices again one at a time and compares the maps.
+3. **A file's instances are created together.** `workflow_engine.create_workflow_instances(db, invoices, definition=…, settled=…)` builds every instance and flushes once. The import calls it in place of a loop over `create_workflow_instance`. History rows (`done`, `paid`) are passed as `settled`: no experiment, and `completed` from the insert, as in §891, where each was inserted `active` and then updated. A file with no row entering the workflow does not query the experiment at all.
+4. **Both locks are still held to the commit, from the same point.** The definition's `FOR SHARE` (§868) and the experiment's `FOR UPDATE` are taken after vendor resolution, the duplicate and warning checks and the import's own audit rows, which is where §891 put them, and nothing follows them but the commit. What runs under them is now one read of the experiment, one `UPDATE` of it, and one flush carrying the instances and the assignment audit rows, whatever the file's length.
+5. **One audit row per assigned invoice, as before,** on the invoice's own trail (`invoice.experiment_assigned`).
+6. **A failed assignment records nobody.** The engine has always swallowed a failure here and frozen the live steps. The runtime now puts each experiment's map back before it raises, so an invoice that fell back to the live steps is not counted in an arm it never ran. For a file that means no row of it is assigned, not the rows before the failure.
+7. **The locked read replaces what the session already held** (`populate_existing`). A session that had loaded the experiment before taking its lock would otherwise add to a stale map.
+8. **The guard of §891 accepts either door.** `tests/test_invoice_workflow_instance.py` passes an `Invoice(...)` site whose function awaits `create_workflow_instance` or `create_workflow_instances`.
+
+**Why the hold is not shorter.** It cannot start later: it is already the import's last step. It cannot end sooner without giving up something earlier decisions established:
+- *Releasing the definition before the commit* (a transaction of its own for the freeze) reopens §868: an edit, or a seat handover, could land after the steps were frozen and before the invoices exist, and the rows would commit with steps naming an account that is gone.
+- *Committing the file in pieces* lets an edit land between two rows of one file, and a failure half-way leaves half an import, where today a file commits whole.
+- *Reading the experiment with no lock and merging the entries in SQL* (`assignments || :new`) would let a file's rows be assigned without waiting for another invoice's commit, but the PATCH of an experiment's arms takes that row lock to decide on what is recorded (an experiment with assignments cannot have its measured fields rewritten). An assignment landing beside it unlocked could be recorded under arms rewritten after its snapshot was frozen.
+
+**Rejected.**
+- *A spy-only test of the writer.* A flush between two calls would pass it. The test counts the `UPDATE workflow_experiments` statements on the wire: one for a twelve-row file, with one `FOR UPDATE` read.
+- *Assigning before the warnings, to batch with the invoices' own flush.* It would take both locks earlier and hold them through the duplicate checks.
+- *A table of assignments, one row per invoice.* It removes the rewritten map altogether and is the better shape at volume, but it is a migration on every tenant and a change to the readout, for a cost this decision already makes constant per file.
+
+**Consequences.**
+- A workflow edit and other invoice creation under the experiment still wait for an import, from its last step to its commit. That stretch no longer grows by a query and a rewrite per row.
+- In `lambda` audit mode each assignment's audit row is a queue send, made under the locks, one per assigned row. Local mode adds them to the same flush.
+- When an assignment fails after some audit rows were written (only a queue failure can do that without ending the transaction), those rows say "assigned" for invoices that were not. The readout reads `assignments`, not the trail, so no figure is wrong.
+
+**Not verified.** Nothing was timed: no import was measured before or after, and no experiment has run beside an import outside the tests. `lambda` audit mode was read, not run.
