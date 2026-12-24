@@ -111,7 +111,9 @@
 
 	/** The server removed the block's key with the old provider or host. */
 	function onProvider(block: CredentialBlock, next: AdapterProviders, keyDropped: boolean) {
-		providers = next;
+		// This block's view alone: a new one resets its form, and another block's
+		// form may hold a change not saved yet.
+		if (providers) providers.blocks[block] = next.blocks[block];
 		if (!keyDropped) return;
 		forms[block] = blank();
 		if (status) accept({ ...status, [block]: [] });
