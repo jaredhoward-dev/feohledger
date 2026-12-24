@@ -236,8 +236,9 @@ test('the note appears by itself when the wait runs out, from one more read', as
 		await page.evaluate(() => (window as unknown as { regionChanges: number }).regionChanges)
 	).toBe(0);
 
-	// And no poll follows it.
-	await page.clock.fastForward(3_600_000);
+	// And no poll follows it: ten minutes is several waits, and short of the
+	// half hour that signs an idle person out.
+	await page.clock.fastForward(600_000);
 	expect(reads()).toBe(4);
 
 	// A cart that is accepted clears it.
@@ -255,7 +256,7 @@ test('the one read is not repeated, whatever it answers', async ({ page }) => {
 	const second = page.waitForResponse(`**/api/catalogs/punchout/sessions/${SESSION_ID}`);
 	await page.clock.fastForward(30_000);
 	await second;
-	await page.clock.fastForward(3_600_000);
+	await page.clock.fastForward(600_000);
 	expect(reads()).toBe(2);
 	await expect(modal.getByTestId('punchout-cart-overdue')).toHaveCount(0);
 });
@@ -267,6 +268,6 @@ test('closing the panel drops the read it was waiting to make', async ({ page })
 	await expect(modal.getByText('Awaiting cart')).toBeVisible();
 	await modal.getByRole('button', { name: 'Close' }).click();
 	await expect(modal).toHaveCount(0);
-	await page.clock.fastForward(3_600_000);
+	await page.clock.fastForward(600_000);
 	expect(reads()).toBe(1);
 });
