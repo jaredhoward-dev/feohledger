@@ -174,6 +174,18 @@ export interface ErasureResponse {
 	 *  nothing renders it. */
 	passkeys_deleted: number;
 	sessions_revoked: number;
+	/** A merged duplicate's erasure (decisions §954): change requests on the
+	 *  vendor it went into whose origin nothing records, left for a person to
+	 *  check. Ids and codes only. */
+	unattributed_change_requests?: UnattributedChangeRequest[];
+}
+
+/** A change request an erasure could not attribute (decisions §954). */
+export interface UnattributedChangeRequest {
+	request_id: string;
+	vendor_id: string;
+	change_type: 'bank_details' | 'tax_id' | 'email' | string;
+	status: string;
 }
 
 export type DataSubjectRequestType = 'dsar_export' | 'erasure';
