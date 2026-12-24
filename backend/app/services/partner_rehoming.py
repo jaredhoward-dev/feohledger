@@ -35,11 +35,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.membership import Membership
-from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
+from app.models.membership_invitation import (
+    INVITATION_VIA_PARTNER,
+    MembershipInvitation,
+    live_partner_tie,
+)
 from app.models.organization import Organization
 from app.models.user import User
 from app.services import admin_independence, owner_claims, workspace_owner
-from app.services.partner_staff import ENDED_BY_PARTNER
 from app.tenant import lock_organization
 
 #: Coded refusals (``frontend/src/lib/api/codedRefusals.ts`` maps them).
@@ -77,7 +80,7 @@ async def _tied_to_partner(
 ) -> set[uuid.UUID]:
     """Which of ``user_ids`` still work for the partner that manages ``org``:
     an active member of the partner's own workspace, or active in another of
-    its clients through its invitation, not ended since. The second is someone
+    its clients through its invitation (:func:`live_partner_tie`). The second is someone
     the partner no longer lists but who still does its work."""
     partner_id = org.parent_org_id
     if partner_id is None or not user_ids:
@@ -100,10 +103,8 @@ async def _tied_to_partner(
             Membership.is_active.is_(True),
             Organization.id != org.id,
             Organization.parent_org_id == partner_id,
-            MembershipInvitation.via == INVITATION_VIA_PARTNER,
             MembershipInvitation.partner_org_id == partner_id,
-            MembershipInvitation.accepted_at.is_not(None),
-            MembershipInvitation.membership_ended_at.is_(None),
+            live_partner_tie(),
         )
     )
     return set((await db.execute(staff.union(in_other_clients))).scalars())
@@ -188,19 +189,18 @@ async def hold(
 
 
 async def rehome(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> None:
-    """Mark every partner invitation that brought ``user_id`` in. One whose
-    membership was never stamped ended is stamped now, so the partner's
-    offboarding or a detach no longer reaches it. In the caller's transaction,
-    after :func:`hold` and :func:`check`."""
-    mine = (
-        MembershipInvitation.organization_id == org_id,
-        MembershipInvitation.via == INVITATION_VIA_PARTNER,
-        MembershipInvitation.accepted_at.is_not(None),
-        MembershipInvitation.accepted_user_id == user_id,
-    )
+    """Mark every partner invitation that brought ``user_id`` in. The mark
+    alone takes them out of the partner's reach
+    (``membership_invitation.live_partner_tie``); how a membership ended stays
+    what it was, because this ended none. In the caller's transaction, after
+    :func:`hold` and :func:`check`."""
     await db.execute(
         update(MembershipInvitation)
-        .where(*mine, MembershipInvitation.membership_ended_at.is_(None))
-        .values(membership_ended_at=func.now(), membership_ended_by=ENDED_BY_PARTNER)
+        .where(
+            MembershipInvitation.organization_id == org_id,
+            MembershipInvitation.via == INVITATION_VIA_PARTNER,
+            MembershipInvitation.accepted_at.is_not(None),
+            MembershipInvitation.accepted_user_id == user_id,
+        )
+        .values(rehomed_at=func.now())
     )
-    await db.execute(update(MembershipInvitation).where(*mine).values(rehomed_at=func.now()))

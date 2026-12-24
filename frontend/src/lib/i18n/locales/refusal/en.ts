@@ -607,6 +607,7 @@ export const enRefusal = {
 	'refusal.ownerConfirmPartnerHeld': "Your access to this workspace comes through a partner, so you cannot confirm it as yours. The client's own person confirms it once they own it.",
 	'refusal.ownerTransferTargetHeld': "This member's roles are on hold until the workspace confirms them. Confirm them on the Users page first, then make them the owner.",
 	'refusal.partnerMemberNotConfirmable': "This person's access comes through a partner, so they cannot count as one of the workspace's own people. Once they have left the partner, the workspace's owner can make them its own on the Users page.",
+	'refusal.memberNotFound': "This person is no longer an active member of this workspace. Refresh the page to see who is.",
 	'refusal.rehomeOwnerUnconfirmed': "Only an owner who has confirmed that this workspace is theirs can do this. If a partner named you as its owner, confirm your ownership first.",
 	'refusal.rehomeNotPartnerMember': "This person already counts as one of the workspace's own people.",
 	'refusal.rehomeOwnershipClaimed': "A backed claim to this workspace's ownership is open. This can be done once the claim has ended.",

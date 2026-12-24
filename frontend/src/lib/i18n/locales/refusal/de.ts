@@ -608,6 +608,7 @@ export const messages = {
 	'refusal.ownerConfirmPartnerHeld': "Ihr Zugang zu diesem Arbeitsbereich besteht über einen Partner, daher können Sie ihn nicht als Ihren bestätigen. Die eigene Person des Kunden bestätigt ihn, sobald sie Inhaber ist.",
 	'refusal.ownerTransferTargetHeld': "Die Rollen dieses Mitglieds sind zurückgehalten, bis der Arbeitsbereich es bestätigt. Bestätigen Sie es zuerst auf der Seite Benutzer und machen Sie es dann zum Inhaber.",
 	'refusal.partnerMemberNotConfirmable': "Der Zugang dieser Person besteht über einen Partner, daher zählt sie nicht zu den eigenen Personen des Arbeitsbereichs. Sobald sie den Partner verlassen hat, kann der Inhaber sie auf der Seite „Benutzer“ übernehmen.",
+	'refusal.memberNotFound': "Diese Person ist kein aktives Mitglied dieses Arbeitsbereichs mehr. Laden Sie die Seite neu, um den aktuellen Stand zu sehen.",
 	'refusal.rehomeOwnerUnconfirmed': "Das kann nur ein Inhaber, der bestätigt hat, dass dieser Arbeitsbereich ihm gehört. Wenn ein Partner Sie als Inhaber benannt hat, bestätigen Sie zuerst Ihre Inhaberschaft.",
 	'refusal.rehomeNotPartnerMember': "Diese Person zählt bereits zu den eigenen Personen des Arbeitsbereichs.",
 	'refusal.rehomeOwnershipClaimed': "Für die Inhaberschaft dieses Arbeitsbereichs läuft ein belegter Anspruch. Das ist erst möglich, wenn er beendet ist.",

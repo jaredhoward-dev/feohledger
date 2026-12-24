@@ -42,14 +42,8 @@ async def _check(db: AsyncSession, org: Organization, caller_mid, user_id: uuid.
     try:
         await partner_rehoming.check(db, org, caller_membership_id=caller_mid, user_id=user_id)
     except partner_rehoming.RehomeRefused as refused:
-        # Someone who is not a member is the plain 404 every member route gives.
         raise HTTPException(
-            status_code=refused.status_code,
-            detail=(
-                refused.message
-                if refused.status_code == 404
-                else coded_refusal(refused.code, refused.message)
-            ),
+            status_code=refused.status_code, detail=coded_refusal(refused.code, refused.message)
         ) from None
 
 
