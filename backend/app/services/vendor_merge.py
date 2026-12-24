@@ -69,7 +69,12 @@ Refusals (raised as ``VendorMergeError`` → mapped to 4xx by the API layer):
     moved onto the canonical they would be two competing proposals (two bank
     redirects) where one may be pending (migration 0160's index). Choosing
     one would decide a proposal without its reviewer, so the steward approves
-    or rejects one first.
+    or rejects one first,
+  * a duplicate whose own sanctions screen is an unresolved ``match`` or
+    ``review`` (``VENDOR_MERGE_UNRESOLVED_SCREEN``, decisions §946), whatever
+    the canonical's state: its invoices would move to a vendor that hit was
+    never about, and the hold would end with nobody having judged it.
+    Adjudicate it, or re-screen it clear, then merge.
 """
 
 from __future__ import annotations
@@ -106,6 +111,8 @@ from app.models.vendor_user import VendorUser
 from app.models.virtual_card import VirtualCard
 from app.services.applied_bank_changes import never_moved_clause, record_applied_vendors
 from app.services.erp_link_realm import names_company
+from app.services.sanctions_adjudication import ADJUDICABLE_SCREENING_STATUSES
+from app.services.screened_vendor import record_screened_vendors
 
 __all__ = [
     "VENDOR_FK_CHILDREN",
@@ -119,6 +126,7 @@ __all__ = [
     "VENDOR_MERGE_NO_DUPLICATES",
     "VENDOR_MERGE_PENDING_CHANGE_CONFLICT",
     "VENDOR_MERGE_SELF",
+    "VENDOR_MERGE_UNRESOLVED_SCREEN",
     "VendorMergeError",
     "VendorMergeResult",
     "merge_vendors",
@@ -177,6 +185,8 @@ VENDOR_MERGE_APPROVED_UNPAID = "vendor_merge_approved_unpaid"
 #: Two merged vendors each hold a pending change request of one type.
 #: ``params.change_types`` lists the types.
 VENDOR_MERGE_PENDING_CHANGE_CONFLICT = "vendor_merge_pending_change_conflict"
+#: A duplicate's own sanctions hit is still waiting for a person (decisions §946).
+VENDOR_MERGE_UNRESOLVED_SCREEN = "vendor_merge_unresolved_screen"
 #: Raised by the endpoint, not here: a request id that is not a UUID at all.
 VENDOR_MERGE_INVALID_ID = "vendor_merge_invalid_id"
 
@@ -594,6 +604,25 @@ async def merge_vendors(
                     status_code=422,
                 )
 
+    # A duplicate's own unresolved hit (decisions §946). `payments_blocked`
+    # above misses a `review`, which never sets it, and a `match` unblocked with
+    # no adjudication; both still hold the duplicate's payments, and the hold
+    # reads the invoice's vendor. Refused whatever the canonical's state: a hold
+    # of the canonical's own is cleared on its own screen, never on this one.
+    if any(
+        by_id[d].screening_status in ADJUDICABLE_SCREENING_STATUSES
+        and by_id[d].screening_adjudication_id is None
+        for d in duplicates
+    ):
+        raise VendorMergeError(
+            VENDOR_MERGE_UNRESOLVED_SCREEN,
+            "A duplicate vendor's sanctions screen is a match or needs review, and "
+            "nobody has decided it. Merging would release its invoices from that "
+            "hold. Resolve it in the screening review queue, or leave that "
+            "duplicate out of this merge.",
+            status_code=409,
+        )
+
     # Payee continuity (decisions §379): an approved invoice still to be paid
     # was signed for the duplicate's payee and bank details. Re-pointed, the run
     # and the ERP push would pay the canonical's, which no approver saw and no
@@ -676,6 +705,8 @@ async def merge_vendors(
     # arrivals afterwards.
     await _record_change_request_origins(db, all_ids)
     await record_applied_vendors(db, all_ids)
+    # The same for which vendor each sanctions check screened (decisions §946).
+    await record_screened_vendors(db, all_ids)
     result.pending_change_requests = await _pending_change_request_records(db, duplicates)
 
     # 1. Reassign every plain vendor_id FK child table duplicate → canonical.

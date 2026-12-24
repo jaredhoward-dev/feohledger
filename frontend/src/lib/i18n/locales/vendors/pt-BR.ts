@@ -329,6 +329,12 @@ export const messages = {
 		'Não foi possível carregar o histórico de triagens.',
 	'vendors.screening.queue.history.empty': 'Ainda não há histórico de triagens.',
 	'vendors.screening.queue.history.score': 'pontuação {score}',
+	'vendors.screening.history.merged':
+		'Triagem de {name}, mesclado a este fornecedor',
+	'vendors.screening.history.mergedDeleted':
+		'Triagem de um fornecedor mesclado que foi excluído depois',
+	'vendors.screening.history.unknown':
+		'Após uma mesclagem, não se sabe qual fornecedor foi triado aqui',
 	'vendors.screening.queue.close': 'Fechar',
 	'vendors.screening.queue.toast.loadFailed':
 		'Não foi possível carregar a fila de análise de triagem',

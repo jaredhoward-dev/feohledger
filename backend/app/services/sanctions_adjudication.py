@@ -42,6 +42,7 @@ from app.models.sanctions_check import SanctionsCheck
 from app.models.vendor import Vendor
 from app.services.applied_bank_changes import AppliedBankChange, bank_changes_behind_account
 from app.services.audit_dispatch import dispatch_audit
+from app.services.screened_vendor import latest_own_screens
 
 #: Results an adjudication can clear. `clear` needs none; anything else is a
 #: provider answer we do not understand and stays a hold (compliance.py).
@@ -215,18 +216,10 @@ async def covering_adjudication(
 async def latest_stored_screen(db: AsyncSession, vendor_id: uuid.UUID) -> SanctionsCheck | None:
     """The screen `vendors.screening_status` reflects: the newest trail row
     written by `screen_vendor_record` (every check type but `pre_payment`,
-    which the dispatch gate writes without updating the vendor)."""
-    return (
-        await db.execute(
-            select(SanctionsCheck)
-            .where(
-                SanctionsCheck.vendor_id == vendor_id,
-                SanctionsCheck.check_type != "pre_payment",
-            )
-            .order_by(SanctionsCheck.checked_at.desc(), SanctionsCheck.id.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+    which the dispatch gate writes without updating the vendor) that screened
+    THIS vendor. Never one a merge brought over, and None when the newest may
+    have been (`services/screened_vendor`, decisions §946)."""
+    return (await latest_own_screens(db, [vendor_id]))[vendor_id].check
 
 
 async def active_adjudication(db: AsyncSession, vendor: Vendor) -> SanctionsAdjudication | None:
@@ -332,27 +325,8 @@ async def load_contexts(
         ctx = out[v.id]
         ctx.active = _newest_first(ctx.active)
         ctx.pointer = next((a for a in ctx.active if a.id == v.screening_adjudication_id), None)
-    latest_rows = (
-        (
-            await db.execute(
-                select(SanctionsCheck)
-                .where(
-                    SanctionsCheck.vendor_id.in_(ids),
-                    SanctionsCheck.check_type != "pre_payment",
-                )
-                .distinct(SanctionsCheck.vendor_id)
-                .order_by(
-                    SanctionsCheck.vendor_id,
-                    SanctionsCheck.checked_at.desc(),
-                    SanctionsCheck.id.desc(),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for check in latest_rows:
-        out[check.vendor_id].latest = check
+    for vendor_id, latest in (await latest_own_screens(db, ids)).items():
+        out[vendor_id].latest = latest.check
     for vendor_id, changes in (await bank_changes_behind_account(db, ids)).items():
         out[vendor_id].bank_changes = changes
     return out
@@ -610,16 +584,19 @@ async def revoke(
             entity_id=vendor.id,
             details={"from": CLEARANCE_ADJUDICATED, "to": vendor.screening_status},
         )
-        stored = await latest_stored_screen(db, vendor.id)
-        if vendor.screening_status == "match" and stored is not None and stored.result == "match":
+        # The status is the vendor's own, and the row being revoked names the
+        # result it covered, so the block is owed even where the trail can no
+        # longer say which screen was this vendor's (decisions §946).
+        covered = next(adj for adj in rows if adj.id == pointer)
+        if vendor.screening_status == "match":
             await apply_sanctions_match(
                 db,
                 vendor=vendor,
                 organization_id=organization_id,
                 org_settings=org_settings,
                 actor_id=actor_id,
-                matched_list=stored.matched_list,
-                provider=stored.provider,
+                matched_list=covered.matched_list,
+                provider=covered.provider,
                 trigger="vendor.sanctions_adjudication_revoked",
             )
     await db.flush()
