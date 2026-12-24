@@ -224,7 +224,13 @@ async def seed_marked_tenant(realdb, key: str, marker: str, *, user_id: uuid.UUI
             except sa.exc.DBAPIError as exc:
                 seeded.unseeded[table.name] = str(exc.orig).splitlines()[0][:200]
                 continue
-            written[table.name] = seeded.ids[table.name]
+            # A key that is also a foreign key was filled from its parent, so the
+            # id to store is the row's own and not the one drawn above.
+            written[table.name] = (
+                values.get(pk[0].name, seeded.ids[table.name])
+                if len(pk) == 1
+                else seeded.ids[table.name]
+            )
             seeded.marked[table.name] = marked
         await s.commit()
     seeded.ids = written

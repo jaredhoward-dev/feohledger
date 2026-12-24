@@ -62,6 +62,7 @@ def upgrade() -> None:
             actor_id uuid,
             options jsonb NOT NULL,
             pending_since timestamptz,
+            content_version varchar(64),
             queued_at timestamptz NOT NULL DEFAULT now(),
             attempts integer NOT NULL DEFAULT 0,
             claimed_at timestamptz,

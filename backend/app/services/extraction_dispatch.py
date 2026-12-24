@@ -463,8 +463,11 @@ async def _read_invoice(
             invoice = result.scalar_one_or_none()
             # Asked again since the claim: `run_extraction` would read an
             # invoice the reaper failed in between as a new request.
-            if invoice is None or not extraction_jobs.read_is_owed(
-                invoice.status, invoice.pending_since, job.pending_since
+            if invoice is None or not await extraction_jobs.read_is_owed(
+                db,
+                job.invoice_id,
+                pending_since=job.pending_since,
+                content_version=job.content_version,
             ):
                 logger.info("[extraction] Invoice %s no longer awaits a read", job.invoice_id)
                 return
@@ -483,12 +486,11 @@ async def _read_invoice(
                 skip_vendor_match=opts.skip_vendor_match,
                 suppress_auto_approve=opts.suppress_auto_approve,
                 land_in_draft=opts.land_in_draft,
+                draft_version=job.content_version,
             )
-            logger.info(
-                "[extraction] Completed extraction for invoice %s, status=%s",
-                job.invoice_id,
-                invoice.status,
-            )
+            # Not the invoice's status: a read that was superseded rolled back,
+            # which expired the row, and reading it here would raise.
+            logger.info("[extraction] Finished with invoice %s", job.invoice_id)
         except Exception as exc:
             # Class name only — never the raw message. An extraction exception
             # (vision/OCR SDK, GL validation, dup-detect) can carry invoice PII
@@ -498,6 +500,10 @@ async def _read_invoice(
                 "[extraction] ERROR for invoice %s: %s", job.invoice_id, exc.__class__.__name__
             )
             await db.rollback()
+            if job.pending_since is None:
+                # A draft has no status to show it by. Its job stays, to be
+                # tried again, and is given up on in front of a person.
+                raise
             # run_extraction's own error handler transitions to 'failed', but if
             # *that* handler itself blew up we need a fallback, or the invoice
             # stays 'pending'.

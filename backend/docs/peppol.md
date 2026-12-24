@@ -369,6 +369,10 @@ log line or the body.
 7. **Outside** the tenant transaction, `dispatch_extraction` — `run_extraction`
    auto-routes the stored UBL/CII to the `einvoice` adapter (confidence 1.0,
    auto-approve); **no** config change, no second parse in the adapter path.
+   The invoice stays `new`, and open to edits, until that read lands. If someone
+   corrects it first, the read is not applied and nothing is auto-approved
+   (decisions §953). A read that fails leaves the draft and raises an
+   `extraction_failed` exception.
 
 **Dedupe — DB-enforced, the AS4 `MessageId` is the key.** Two layers, the DB
 authoritative:

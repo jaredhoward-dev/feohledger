@@ -69,7 +69,7 @@ async def test_0207_builds_what_the_model_builds_and_reruns(realdb):
     engine = create_async_engine(_make_tenant_url(realdb.info("a").db_name))
     try:
         from_the_model = await _shape(engine)
-        assert len(from_the_model[0]) == 10
+        assert len(from_the_model[0]) == 11
         await _run(engine, mig.downgrade)
         assert await _shape(engine) == (set(), set())
         await _run(engine, mig.upgrade)
