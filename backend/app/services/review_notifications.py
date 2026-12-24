@@ -240,6 +240,14 @@ async def awaiting_approver_ids(
         receivers = await receipt_recorders(db, invoice)
         inspectors = await inspection_recorders(db, invoice)
 
+    # With no instance yet, the trail's hand keyers the door would stamp,
+    # read once for every candidate (decisions §955).
+    keyers = None
+    if instance is None:
+        from app.services.workflow_engine import recorded_keyers_by_invoice
+
+        keyers = (await recorded_keyers_by_invoice(db, [invoice])).get(invoice.id, ())
+
     approvers = ApproverLookup()
     recipients: list[uuid.UUID] = []
     for user in sorted(candidates, key=lambda u: str(u.id)):
@@ -252,6 +260,7 @@ async def awaiting_approver_ids(
             receipt_recorders=receivers,
             inspection_recorders=inspectors,
             approvers=approvers,
+            recorded_keyers=keyers,
         )
         if verdict["approve"] is None:
             recipients.append(user.id)
