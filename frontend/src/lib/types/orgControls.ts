@@ -35,6 +35,14 @@ export interface CloseMaterialitySetting {
 }
 
 /**
+ * `GET/PUT /api/organization/privacy-contact` (decisions §950): the address
+ * told of sub-processor changes beside the administrators, or `null`.
+ */
+export interface PrivacyContactSetting {
+	email: string | null;
+}
+
+/**
  * The fraud-rules block as the generic `PATCH /api/organization` should carry
  * it: without the key the line-total panel owns. The Fraud Detection form is
  * filled from the defaults, so its copy of that key can be stale after the

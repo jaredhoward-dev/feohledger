@@ -103,6 +103,8 @@ records). Per subject type:
   meter for this workspace: input and output tokens and turns, decisions
   §629), `push_devices` (one entry per mobile platform registered for this
   membership with its registration time — the push token itself is withheld),
+  `is_privacy_contact` (whether their address is the workspace's
+  [privacy contact](#privacy-contact)),
   `privacy_requests` ([below](#privacy-requests-about-the-subject)) and
   `documents`.
 - **vendor_user** — `profile` + the parent `vendor_id`, `legal_acceptances`
@@ -1019,7 +1021,7 @@ transactional rows.** We redact PII *text* fields and keep the money trail.
 
 | Subject type | Redacted | Preserved |
 |---|---|---|
-| `user` (the account: a sole member, or the person's own request; for a shared member see the next section) | email → tombstone, full_name, sso_provider/id, hashed_password, mfa_secret, `mfa_enrolled_at`, locale; the membership's `delegate_to_id` / `delegate_until` cleared, and every out-of-office in the workspace that names the person (each audited `auth.delegation.cleared`); `device_tokens` and `notification_prefs` emptied (cleared even on a re-run against an already-tombstoned subject); deactivated; **every `WebAuthnCredential` row deleted**; **every `assistant_user_usage` row deleted** (the per-user assistant token meter; the org-level `assistant_usage` meter keeps the same tokens without the person, so the org's budget and billing are unchanged; counted as `record_counts.assistant_usage_rows_deleted`); **every live session revoked**; in the tenant, **every in-app `notifications` row addressed to them deleted** (a copy of events the audit trail holds, for a reader who no longer exists) and `author_name` cleared on the chat messages they wrote, **every assistant conversation of theirs deleted** with its messages, and their address taken off every scheduled report's recipient list ([below](#scheduled-report-recipients)); in the control plane, **this workspace's `membership_invitations` of them deleted** (pending or accepted: their address and the name the inviter typed, #614 Phase 3, decisions §703). When the account itself goes: the address and typed name on invitations they **accepted in other workspaces** (the row stays: who a partner brought in and which admins are independent are read from it by account id), and **their `email_verifications` rows deleted** (what they typed to sign up, with the IP). Neither is counted, so the answer says nothing about other workspaces | row id, organization_id, role assignments, **every `audit_log` row authored** (the `actor_id` link stays — non-repudiation); the bodies and `author_user_id` of the chat messages they wrote (the AP team's correspondence with a supplier, which the supplier is party to); ownership claims and co-signatures (ids only); **ownership disputes, with their statement, note and documents** (whether these may be erased is an open decision, `docs/followups.md`) |
+| `user` (the account: a sole member, or the person's own request; for a shared member see the next section) | email → tombstone, full_name, sso_provider/id, hashed_password, mfa_secret, `mfa_enrolled_at`, locale; the membership's `delegate_to_id` / `delegate_until` cleared, and every out-of-office in the workspace that names the person (each audited `auth.delegation.cleared`); `device_tokens` and `notification_prefs` emptied (cleared even on a re-run against an already-tombstoned subject); deactivated; **every `WebAuthnCredential` row deleted**; **every `assistant_user_usage` row deleted** (the per-user assistant token meter; the org-level `assistant_usage` meter keeps the same tokens without the person, so the org's budget and billing are unchanged; counted as `record_counts.assistant_usage_rows_deleted`); **every live session revoked**; in the tenant, **every in-app `notifications` row addressed to them deleted** (a copy of events the audit trail holds, for a reader who no longer exists) and `author_name` cleared on the chat messages they wrote, **every assistant conversation of theirs deleted** with its messages, their address taken off every scheduled report's recipient list ([below](#scheduled-report-recipients)), and the workspace's privacy contact cleared if it was theirs ([below](#privacy-contact)); in the control plane, **this workspace's `membership_invitations` of them deleted** (pending or accepted: their address and the name the inviter typed, #614 Phase 3, decisions §703). When the account itself goes: the address and typed name on invitations they **accepted in other workspaces** (the row stays: who a partner brought in and which admins are independent are read from it by account id), and **their `email_verifications` rows deleted** (what they typed to sign up, with the IP). Neither is counted, so the answer says nothing about other workspaces | row id, organization_id, role assignments, **every `audit_log` row authored** (the `actor_id` link stays — non-repudiation); the bodies and `author_user_id` of the chat messages they wrote (the AP team's correspondence with a supplier, which the supplier is party to); ownership claims and co-signatures (ids only); **ownership disputes, with their statement, note and documents** (whether these may be erased is an open decision, `docs/followups.md`) |
 | `vendor_user` | email → tombstone, full_name, hashed_password, mfa_secret, `mfa_enrolled_at`, `locale`, `last_login_at`; `notification_prefs` emptied; deactivated; **every live portal session revoked** (portal sessions share the employee session keyspace, so the same `revoke_user_sessions` call reaches them); the **body, `author_name` and `mentions` of every chat message they wrote**; their supplier-authored chat attachments; on every change request they staged, `proposed_value` → `{}`, `review_note` and `supplier_message` → tombstone (a still-`pending` one is closed as `rejected` with no reviewer: there is nothing left to approve. The rows are locked `FOR UPDATE` and re-read first, the lock an approval takes, so a bank change approved concurrently stays `approved`; each closure writes the `vendor.<change_type>_change_rejected` audit row an AP rejection writes, with `reason: privacy_erasure` and the erasure request's id) | row id, vendor link, **`provisioned_by_user_id`** (names the employee who held the credential, not the supplier; the bank-change dual-control check reads it), the parent vendor's own documents (the company is a separate subject), the `vendor_user_legal_acceptances` rows (ids, document, version, time, control only — the evidence the Privacy Policy was shown, decisions §499), each change request's `change_type`, `status`, requester / reviewer ids and dates (the dual-control record of a payee bank change), **every `audit_log` row authored** (`actor_id` stays) |
 | `vendor_contact` | vendor email, phone, address, tax_id, bank_details, beneficial_owner_data; the vendor's portal users (as above, sessions included); supplier-authored **chat message bodies, names and mentions** (free-text PII); every change request staged for the vendor (as above), those a merge moved to another vendor included (§ Change requests after a vendor merge); the **provider payload** of every sanctions screen (see § Screening data); the documents listed below | **`vendor.name`** (the legal payee, denormalised onto every Invoice's `vendor_name` money field), **every related Invoice / Payment amount + status + date**, the chat threads + AP-side messages, the screening verdicts, adjudications and risk state (§ Screening data), the `audit_log` |
 
@@ -1054,6 +1056,28 @@ own later erasure of that person cannot find it either: the account's address
 is a tombstone by then, and the account's erasure also redacted the invitation
 that workspace held, which was its only other copy. An admin there has to take
 the address off the report by hand (`docs/followups.md`).
+
+### Privacy contact
+
+`settings.privacy_contact` is one address an admin recorded to receive
+sub-processor change notices beside the administrators (decisions §950). It is
+often a role mailbox, and may belong to someone with no account here.
+
+- **Erasure** of a person whose address it is clears it in the workspace the
+  request ran in (`privacy_contact.forget_contact`), whatever its case, counted
+  as `record_counts.privacy_contact_removed` and audited as
+  `organization.privacy_contact_updated` with `reason: privacy_erasure`. A
+  former member's is matched on the address this workspace invited them at, as
+  their scheduled reports are. Another workspace's contact is that workspace's
+  to change.
+- **Export**: the workspace export of an employee says whether the contact is
+  their address (`is_privacy_contact`).
+- **Someone with no account** (an outside data protection officer) is no
+  subject the tools can look up: an admin changes or removes the address on
+  `/organization?section=privacy-contact`.
+- **Closing the workspace** deletes it with the organization row. The notice
+  ledger, which outlives the workspace, holds the word `privacy_contact`, never
+  the address, and the audit trail holds domains only.
 
 ### Signup verifications
 

@@ -648,7 +648,8 @@ to them, not appointing someone to process it on our behalf. These belong in the
   - The `subprocessor-notices` sweep (`services/subprocessor_notices.py`,
     `FEOH_SUBPROCESSOR_NOTICES_ENABLED` — off by default, **on in production**)
     emails it to every active administrator of every organisation that existed
-    on `published_on`, once per organisation: the (entry, organisation) pair
+    on `published_on`, and to that organisation's privacy contact if one is
+    recorded (`settings.privacy_contact`, decisions §950), once per organisation: the (entry, organisation) pair
     is claimed in the control-plane `subprocessor_notices` ledger before
     sending, `sent_at` is stamped after, and a
     `privacy.subprocessor_notice_sent` audit row is written in the tenant
@@ -661,6 +662,8 @@ to them, not appointing someone to process it on our behalf. These belong in the
   An entry's `id` never changes and an entry is never deleted — the ledger is
   keyed by it, so a rename re-notifies every customer. A row that needs no
   notice (a system the customer controls, an editorial fix) is the same append
-  with `notice=False`. What is still manual: copying the notice to a non-admin
-  privacy/DPO address a customer has asked for at `privacy@` — tracked in
-  `docs/followups.md` § (c).
+  with `notice=False`. A customer's own administrators record a
+  non-admin privacy/DPO address at `/organization?section=privacy-contact`. The
+  published pages still offer to copy the notice there by hand on a request to
+  `privacy@`; until counsel approves the new wording (`docs/followups.md`
+  § (c)), answer such a request by pointing to that setting, or by sending it.

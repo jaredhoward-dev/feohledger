@@ -131,6 +131,7 @@ from app.services.memberships import (
     membership_in,
     remove_membership,
 )
+from app.services.privacy_contact import forget_contact
 from app.services.privacy_documents import (
     DELETE,
     KIND_CHAT_ATTACHMENT,
@@ -190,6 +191,8 @@ class ErasureResult:
         self.conversations_deleted: int = 0
         # Scheduled reports whose recipient list named the subject.
         self.report_recipient_entries_removed: int = 0
+        # The workspace's privacy contact was the subject's address (§950).
+        self.privacy_contact_removed: bool = False
         # Pending vendor change requests the erasure closed, as
         # ``(request_id, vendor_id, change_type)``. The route writes one
         # ``vendor.<change_type>_change_rejected`` audit row per entry — the
@@ -1033,7 +1036,7 @@ async def _erase_user_tenant_content(
     nobody else can open one, and the figures in them are copies of records
     the workspace keeps. Their address on its scheduled reports is not here:
     that step can refuse, so each caller runs it before its first irreversible
-    one (:func:`_take_off_reports`).
+    one (:func:`_take_off_address_lists`).
     """
     # The messages go by the foreign key's ON DELETE CASCADE.
     result.conversations_deleted = int(
@@ -1078,7 +1081,8 @@ async def _erase_user_tenant_content(
     result.chat_names_cleared = len(msgs)
 
 
-async def _take_off_reports(
+async def _take_off_address_lists(
+    control_db: AsyncSession,
     tenant_db: AsyncSession | None,
     *,
     organization_id: uuid.UUID,
@@ -1087,14 +1091,23 @@ async def _take_off_reports(
     result: ErasureResult,
 ) -> None:
     """Take ``addresses`` (what this workspace knows the person by) off its
-    scheduled reports' recipient lists (decisions §888).
+    scheduled reports' recipient lists (decisions §888), and clear its privacy
+    contact when it is one of them (§950).
 
     Raises ``scheduled_reports.ReportBeingSent`` when one of them is being
     sent, so it runs before anything is deleted from storage, any session is
     ended or another workspace's hand-over is committed: the caller rolls both
     sessions back and the whole erasure is asked for again. It is never
-    reported done with the address still listed.
+    reported done with the address still listed. The privacy contact is on the
+    organization row, which is locked before any tenant row, so it goes first.
     """
+    result.privacy_contact_removed = await forget_contact(
+        control_db,
+        tenant_db,
+        organization_id=organization_id,
+        addresses=addresses,
+        actor_id=actor_id,
+    )
     if tenant_db is not None:
         result.report_recipient_entries_removed = await remove_recipients(
             tenant_db, organization_id=organization_id, addresses=addresses, actor_id=actor_id
@@ -1158,7 +1171,8 @@ async def _erase_former_member(
                 )
             ).scalars()
         )
-    await _take_off_reports(
+    await _take_off_address_lists(
+        control_db,
         tenant_db,
         organization_id=organization_id,
         addresses=addresses,
@@ -1212,6 +1226,7 @@ async def _erase_former_member(
         or result.chat_names_cleared
         or result.conversations_deleted
         or result.report_recipient_entries_removed
+        or result.privacy_contact_removed
         or result.assistant_usage_rows_deleted
         or invitations
     )
@@ -1516,7 +1531,8 @@ async def erase_user(
         # refuse.
         to_hand_over = await refuse_while_open_records_hold(control_db, organization_id, subject_id)
     if membership_only:
-        await _take_off_reports(
+        await _take_off_address_lists(
+            control_db,
             tenant_db,
             organization_id=organization_id,
             addresses=[user.email],
@@ -1576,7 +1592,8 @@ async def erase_user(
     # is an active member, so nothing should reach this line owning one.
     await refuse_if_owns_any(control_db, user.id)
     # Before the hand-over, which commits in other workspaces.
-    await _take_off_reports(
+    await _take_off_address_lists(
+        control_db,
         tenant_db,
         organization_id=organization_id,
         addresses=[] if tombstoned else [user.email],
@@ -1818,6 +1835,8 @@ def _user_record_counts(result: ErasureResult, *, users: int) -> dict[str, int]:
         counts["assistant_conversations_deleted"] = result.conversations_deleted
     if result.report_recipient_entries_removed:
         counts["report_recipient_entries_removed"] = result.report_recipient_entries_removed
+    if result.privacy_contact_removed:
+        counts["privacy_contact_removed"] = 1
     return _with_document_counts(counts, result)
 
 

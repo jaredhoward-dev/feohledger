@@ -256,6 +256,8 @@ All three answer a bare `404` when `FEOH_SIGNUP_ENABLED` is off — before valid
 | `PUT` | `/api/organization/exception-agents/autonomy` | admin | `{autonomy_level}`: `conservative` / `balanced` / `aggressive`. Audited `organization.exception_agent_autonomy_updated` (`old`/`new`) first; 503 and nothing saved if the row can't be written. Decisions §502. |
 | `GET` | `/api/organization/close-materiality` | admin | `{materiality, currency, reporting_currency, platform_default}`: the workspace's vendor close-readiness threshold, amounts as decimal strings; `materiality` / `currency` are `null` while the platform default applies. |
 | `PUT` | `/api/organization/close-materiality` | admin | `{materiality, currency}`: a decimal string ≥ 0 in the current reporting currency, or `materiality: null` to clear. `422 close_materiality_places`, `409 close_materiality_currency_changed`. Audited `organization.close_materiality_updated` (`old`/`new`) first; 503 and nothing saved if the row can't be written. Decisions §919. |
+| `GET` | `/api/organization/privacy-contact` | admin | `{email}`: the address told of sub-processor changes beside the administrators, or `null`. |
+| `PUT` | `/api/organization/privacy-contact` | admin | `{email}`: one address, or `null` to remove it. `422 privacy_contact_invalid`. Audited `organization.privacy_contact_updated` (`old_domain`/`new_domain`, never the address) first; 503 and nothing saved if the row can't be written. Decisions §950. |
 
 ## Invoices
 

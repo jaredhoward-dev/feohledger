@@ -21,6 +21,7 @@ from app.api.organization_billing_drift import guard_billing_drift_thresholds
 from app.api.organization_close_materiality import guard_close_materiality
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL, guard_owned_keys
 from app.api.organization_match_rules import guard_matching_block
+from app.api.organization_privacy_contact import guard_privacy_contact
 from app.api.refusals import coded_refusal, credential_block_unopenable_detail
 from app.config import settings
 from app.database import get_control_db, get_tenant_engine
@@ -624,6 +625,8 @@ async def update_organization(
         guard_billing_drift_thresholds(body.settings, org.settings)
         # And the vendor close-readiness threshold (decisions §919).
         guard_close_materiality(body.settings, org.settings)
+        # And the privacy contact (decisions §950).
+        guard_privacy_contact(body.settings, org.settings)
         # A nested credential block (`compliance.sanctions`) the body's parent
         # omits is carried, not reset: merge semantics below the top level.
         body.settings = _carry_omitted_nested_blocks(body.settings, org.settings)

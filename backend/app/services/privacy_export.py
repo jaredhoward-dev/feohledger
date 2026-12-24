@@ -116,10 +116,11 @@ from app.services.erasure_deferral_notices import answer_term, asked_by_the_pers
 from app.services.member_names import is_erased_account, is_erased_member, not_erased
 from app.services.memberships import load_member
 from app.services.owner_claims import REASON_OWNER_CANCELLED, REASON_TRANSFERRED
+from app.services.privacy_contact import stored_contact
 from app.services.privacy_documents import collect_subject_documents, documents_manifest
 from app.services.sanctions_categories import categories_from_raw_response
 from app.utils.bank_masking import mask_bank_details, mask_beneficial_owner_data
-from app.utils.emails import email_matches
+from app.utils.emails import email_matches, normalize_email
 
 
 class SubjectNotFound(Exception):
@@ -1114,6 +1115,12 @@ async def _plan_user(
         organization_id=organization_id,
     )
 
+    contact = stored_contact(
+        await control_db.scalar(
+            select(Organization.settings).where(Organization.id == organization_id)
+        )
+    )
+
     documents = await collect_subject_documents(
         subject_type=SUBJECT_USER,
         subject_id=subject_id,
@@ -1182,6 +1189,9 @@ async def _plan_user(
                 for i in invitations
             ],
         },
+        # Their address is also the workspace's privacy contact, which receives
+        # sub-processor notices (decisions §950).
+        "is_privacy_contact": user is not None and normalize_email(user.email) == contact,
         # Said in every export, whatever the account: what this bundle leaves
         # to the person's own export, and where that is.
         "account_level_data": ACCOUNT_LEVEL_DATA_NOTE,

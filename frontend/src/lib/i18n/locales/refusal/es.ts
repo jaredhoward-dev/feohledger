@@ -163,6 +163,8 @@ export const messages = {
 	'refusal.closeMaterialityPlaces': "Un importe en {currency} {places, plural, =0 {no puede tener decimales} one {puede tener como máximo # decimal} other {puede tener como máximo # decimales}}.",
 	'refusal.closeMaterialityCurrencyChanged': "La moneda de informe ha cambiado desde que se cargó esta página. Vuelve a cargarla e introduce la cifra de nuevo.",
 	'refusal.closeMaterialityOwned': "El umbral de preparación para el cierre se cambia en su propia sección de configuración, que registra el cambio. Déjalo fuera de este guardado.",
+	'refusal.privacyContactInvalid': "Introduce una dirección de correo válida.",
+	'refusal.privacyContactOwned': "El contacto de privacidad se cambia en su propia sección de configuración, que registra el cambio. Déjalo fuera de este guardado.",
 	'refusal.billingProviderUnavailable': "El proveedor de facturación no está disponible. Inténtelo de nuevo.",
 	'refusal.paymentMethodRequired': "Añada una tarjeta antes de pasar a un plan de pago.",
 	'refusal.billingPaymentDeclined': "Su tarjeta fue rechazada, así que su plan no ha cambiado. Actualice su tarjeta e inténtelo de nuevo.",

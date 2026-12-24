@@ -163,6 +163,8 @@ export const messages = {
 	'refusal.closeMaterialityPlaces': "Ein Betrag in {currency} darf {places, plural, =0 {keine Nachkommastellen} one {höchstens # Nachkommastelle} other {höchstens # Nachkommastellen}} haben.",
 	'refusal.closeMaterialityCurrencyChanged': "Die Berichtswährung hat sich geändert, seit diese Seite geladen wurde. Laden Sie die Seite neu und geben Sie den Wert erneut ein.",
 	'refusal.closeMaterialityOwned': "Der Schwellenwert für den Abschluss wird in seinem eigenen Einstellungsbereich geändert, wo die Änderung protokolliert wird. Lassen Sie ihn bei diesem Speichern weg.",
+	'refusal.privacyContactInvalid': "Geben Sie eine gültige E-Mail-Adresse ein.",
+	'refusal.privacyContactOwned': "Der Datenschutzkontakt wird in seinem eigenen Einstellungsbereich geändert, wo die Änderung protokolliert wird. Lassen Sie ihn bei diesem Speichern weg.",
 	'refusal.billingProviderUnavailable': "Der Abrechnungsanbieter ist nicht erreichbar. Bitte versuchen Sie es erneut.",
 	'refusal.paymentMethodRequired': "Fügen Sie eine Karte hinzu, bevor Sie in einen kostenpflichtigen Tarif wechseln.",
 	'refusal.billingPaymentDeclined': "Ihre Karte wurde abgelehnt, daher wurde Ihr Tarif nicht geändert. Aktualisieren Sie Ihre Karte und versuchen Sie es erneut.",

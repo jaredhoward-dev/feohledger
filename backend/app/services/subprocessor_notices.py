@@ -11,10 +11,15 @@ Who is told
 -----------
 Every **active holder of the system ``admin`` role** in each organisation that
 existed on the entry's publication date. An organisation created after that
-date signed up against a register that already listed the change. There is no
-separate privacy/DPO contact on an organisation yet (tracked in
-`docs/followups.md`), so the administrators are the contact the platform holds;
-the published DPA says exactly that.
+date signed up against a register that already listed the change.
+
+And the organisation's **privacy contact**, when an administrator has recorded
+one (``services/privacy_contact``, decisions §950): as well as the
+administrators, never instead. It is written to after them, and only once one
+of them was reached, so an address on its own never settles a notice, and a
+notice nobody was told of is retried without mailing it every tick. An address
+that is also an administrator's gets one email. The address is read when the
+notice is claimed: changing it later never re-sends a notice already given.
 
 The notice is **contractual, not a product notification**: it is sent straight
 through the email adapter, never through ``notification_dispatch`` — whose
@@ -37,7 +42,8 @@ round trip (the ``post_commit`` rule):
    is the defect this closes). Each claim is stamped with the clock read when
    it is taken, not the tick's start, so a tick that runs past the timeout does
    not write claims that are already stale.
-2. **Send** — to each active administrator. If nobody could be emailed the claim
+2. **Send** — to each active administrator, then the privacy contact. If no
+   administrator could be emailed the claim
    is deleted and the next tick retries; otherwise ``sent_at``, the counts, the
    recipient user ids and ``late`` are committed, and the emails are never
    re-sent from here on. Both writes match the run's own ``claimed_at``: a run
@@ -88,6 +94,7 @@ from app.models.workflow import AuditLog
 from app.services.audit import log_action
 from app.services.email_adapters import get_email_adapter
 from app.services.email_adapters.base import EmailMessage
+from app.services.privacy_contact import stored_contact
 from app.services.subprocessor_changelog import (
     CHANGELOG,
     NOTICE_PERIOD_DAYS,
@@ -97,6 +104,7 @@ from app.services.subprocessor_changelog import (
     notice_entries,
 )
 from app.services.sweep_health import SWEEP_SUBPROCESSOR_NOTICES, run_sweep_loop
+from app.utils.emails import normalize_email
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +112,12 @@ ADMIN_ROLE = "admin"
 AUDIT_ACTION = "privacy.subprocessor_notice_sent"
 #: An operator delivered a notice by hand the sweep could not (decisions §594).
 MANUAL_AUDIT_ACTION = "privacy.subprocessor_notice_delivered_by_hand"
+PRIVACY_CONTACT_CHANNEL = "privacy-contact"
 #: Who an operator's by-hand delivery went to. Categories, never an address.
-MANUAL_CHANNELS = ("missed-administrators", "contract-contact")
+MANUAL_CHANNELS = ("missed-administrators", "contract-contact", PRIVACY_CONTACT_CHANNEL)
+#: In a ledger row's ``recipient_user_ids``, beside the administrators' ids: the
+#: organisation's privacy contact was reached. A category, never its address.
+PRIVACY_CONTACT = "privacy_contact"
 #: A claim this old with nothing sent belongs to a run that died mid-send.
 CLAIM_TIMEOUT = timedelta(hours=1)
 
@@ -137,7 +149,7 @@ class NoticeResult:
     organizations_notified: int = 0
     emails_sent: int = 0
     late_notices: int = 0
-    #: Administrators the provider refused on a notice that otherwise went out.
+    #: Recipients the provider refused on a notice that otherwise went out.
     failed_recipients: int = 0
     #: Owed organisations with no active administrator to tell (still owed).
     organizations_without_admin: int = 0
@@ -151,20 +163,24 @@ class NoticeResult:
 
 @dataclass
 class _Recipient:
-    user_id: uuid.UUID
+    #: None for the privacy contact, which is an address and not an account.
+    user_id: uuid.UUID | None
     email: str
     full_name: str
 
 
 @dataclass
 class PartialDelivery:
-    """A sent notice that some of the organisation's administrators missed."""
+    """A sent notice that some of the organisation's recipients missed."""
 
     entry_id: str
     organization_id: uuid.UUID
     sent_at: datetime
     recipients: int
     failed_recipients: int
+    #: A privacy contact is on record and the ledger does not say it was reached
+    #: (refused, or recorded since the notice went out).
+    privacy_contact_not_reached: bool = False
 
 
 @dataclass
@@ -195,11 +211,18 @@ def dpa_url() -> str:
 
 
 def render_notice(
-    entry: ChangelogEntry, *, org_name: str, recipient_name: str, sent_on: date
+    entry: ChangelogEntry,
+    *,
+    org_name: str,
+    recipient_name: str,
+    sent_on: date,
+    privacy_contact: bool = False,
 ) -> tuple[str, str]:
     """(subject, plaintext body) for one recipient. English by design — see
     the module docstring. Carries the org name and the change only; nothing
-    about the recipient beyond the greeting name."""
+    about the recipient beyond the greeting name. ``privacy_contact``: the
+    reader is the recorded address, who may hold no account here, so it says
+    why they are written to and who can change that."""
     assert entry.effective_on is not None
     from app.services.email_text import as_email_name, name_for_email
 
@@ -210,11 +233,17 @@ def render_notice(
     recipient_name = name_for_email(recipient_name, fallback="there")
     effective = long_date(entry.effective_on)
     subject = f"Notice of a sub-processor change for {org_name}, effective {effective}"
+    why = (
+        f"You are receiving this because an administrator of the {org_name} workspace on "
+        "FeohLedger recorded this address as its privacy contact."
+        if privacy_contact
+        else f"You are receiving this as an administrator of the {org_name} workspace on "
+        "FeohLedger."
+    )
     lines = [
         f"Hi {recipient_name},",
         "",
-        f"You are receiving this as an administrator of the {org_name} workspace on "
-        "FeohLedger. Our Data Processing Addendum promises your organisation notice "
+        f"{why} Our Data Processing Addendum promises your organisation notice "
         "before we engage a new sub-processor, replace one, or change what one "
         "receives. This is that notice.",
         "",
@@ -243,9 +272,14 @@ def render_notice(
         f"Processing Addendum: {dpa_url()}",
         "",
         "This is a contractual notice, not a product notification: it goes to the active "
-        "administrators of your workspace and cannot be turned off in notification "
-        "settings.",
+        "administrators of your workspace, and to its privacy contact if one is recorded, "
+        "and cannot be turned off in notification settings.",
     ]
+    if privacy_contact:
+        lines.append(
+            "An administrator of the workspace can change or remove this address in its "
+            "organization settings."
+        )
     return subject, "\n".join(lines)
 
 
@@ -399,7 +433,8 @@ async def _write_audit(control_db: AsyncSession, notice_id: uuid.UUID, *, now: d
         "notice_days": (notice.effective_on - sent_on).days,
         "late": notice.late,
         # User ids, never addresses (PII-out-of-logs).
-        "recipient_user_ids": list(notice.recipient_user_ids or []),
+        "recipient_user_ids": [r for r in notice.recipient_user_ids or [] if r != PRIVACY_CONTACT],
+        "privacy_contact_notified": PRIVACY_CONTACT in (notice.recipient_user_ids or []),
         "failed_recipients": notice.failed_recipients,
     }
     if entry is not None:
@@ -443,7 +478,7 @@ async def _write_audit(control_db: AsyncSession, notice_id: uuid.UUID, *, now: d
 
 
 async def partial_deliveries(control_db: AsyncSession) -> list[PartialDelivery]:
-    """Sent notices some administrators did not receive: the operator's view
+    """Sent notices some recipients did not receive: the operator's view
     (``scripts/subprocessor_notices.py list``). Ids and counts only."""
     rows = (
         await control_db.execute(
@@ -501,6 +536,8 @@ async def unresolved_partial_deliveries(control_db: AsyncSession) -> list[Partia
                 SubprocessorNotice.sent_at,
                 SubprocessorNotice.recipients,
                 SubprocessorNotice.failed_recipients,
+                SubprocessorNotice.recipient_user_ids,
+                Organization.settings,
             )
             .join(Organization, Organization.id == SubprocessorNotice.organization_id)
             .where(
@@ -512,11 +549,14 @@ async def unresolved_partial_deliveries(control_db: AsyncSession) -> list[Partia
     ).all()
     await control_db.rollback()
     open_cases: list[PartialDelivery] = []
-    for notice_id, db_name, *partial in rows:
+    for notice_id, db_name, *partial, reached, org_settings in rows:
         factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
         async with factory() as tenant_db:
             if not await _manual_record_exists(tenant_db, notice_id):
-                open_cases.append(PartialDelivery(*partial))
+                missed = PRIVACY_CONTACT not in (reached or []) and bool(
+                    stored_contact(org_settings)
+                )
+                open_cases.append(PartialDelivery(*partial, privacy_contact_not_reached=missed))
     return open_cases
 
 
@@ -536,8 +576,8 @@ async def record_manual_delivery(
     Two cases, and nothing else:
 
     - **Partly delivered** — a sent notice with ``failed_recipients > 0``. The
-      operator resent it to the missed administrators (or the contract
-      contact); the tenant gets one ``MANUAL_AUDIT_ACTION`` row keyed by the
+      operator resent it to the missed administrators, the privacy contact or
+      the contract contact; the tenant gets one ``MANUAL_AUDIT_ACTION`` row keyed by the
       notice id, which is what takes it out of
       ``partial_deliveries_unresolved``.
     - **No active administrator** — the organisation is owed and has nobody
@@ -552,7 +592,9 @@ async def record_manual_delivery(
 
     Refused (:class:`ManualDeliveryRefused`) for anything else: an entry with
     no notice, an organisation not owed it, one that now has an administrator
-    (the sweep will tell them), or a notice that reached everyone. ``late`` is
+    (the sweep will tell them), a no-administrator organisation told only at its
+    ``privacy-contact`` (as well as an administrator, never instead, §950), or a
+    notice that reached everyone. ``late`` is
     measured from ``sent_on``, the day the operator actually sent it. Returns
     the notice id. The audit rows hold the channel and ``recorded_by`` — a
     category and the operator's own name, never the recipient's address.
@@ -585,6 +627,12 @@ async def record_manual_delivery(
     ).scalar_one_or_none()
     no_admin_case = notice is None
     if no_admin_case:
+        if channel == PRIVACY_CONTACT_CHANNEL:
+            await control_db.rollback()
+            raise ManualDeliveryRefused(
+                "the privacy contact alone does not settle a notice; send it to the "
+                "contract contact and record that"
+            )
         owed = await owed_notices(control_db, now=now, entries=(entry,))
         if not owed or org_id not in owed[0].organization_ids:
             await control_db.rollback()
@@ -639,7 +687,7 @@ async def record_manual_delivery(
     else:
         if notice.sent_at is None or notice.failed_recipients <= 0:
             await control_db.rollback()
-            raise ManualDeliveryRefused("this notice reached every administrator, or is in flight")
+            raise ManualDeliveryRefused("this notice reached every recipient, or is in flight")
         if sent_on < notice.sent_at.date():
             await control_db.rollback()
             raise ManualDeliveryRefused("sent_on is before the sweep's own send")
@@ -692,9 +740,9 @@ async def notify_organization(
 ) -> int | None:
     """Notify one organisation of one entry, once (module docstring, steps 1-2).
 
-    Returns the number of administrators emailed, or ``None`` when another run
+    Returns the number of recipients emailed, or ``None`` when another run
     holds or finished this (entry, organisation). Raises
-    :class:`NoNoticeDelivered` when nobody could be told — the claim is removed
+    :class:`NoNoticeDelivered` when no administrator could be told — the claim is removed
     so the next tick retries. Does not write the audit row; see
     :func:`_write_audit`.
     """
@@ -704,7 +752,13 @@ async def notify_organization(
         if claim_id is None:
             await control_db.rollback()
             return None
-        org = await control_db.get(Organization, org_id)
+        # Columns, not the entity: a session that notified this organisation of
+        # another entry would hand back the settings it read then.
+        org = (
+            await control_db.execute(
+                select(Organization.name, Organization.settings).where(Organization.id == org_id)
+            )
+        ).first()
         recipients = await _admins(control_db, org_id) if org is not None else []
         if not recipients:
             # Not yet committed (or a re-take, released again): nothing to undo.
@@ -713,6 +767,9 @@ async def notify_organization(
                 return None
             raise NoActiveAdministrator("organisation has no active administrator")
         org_name = org.name
+        contact = stored_contact(org.settings)
+        if contact is not None and contact not in {normalize_email(r.email) for r in recipients}:
+            recipients.append(_Recipient(user_id=None, email=contact, full_name=""))
         # The claim is durable before any email leaves; no lock is held while
         # the provider is called.
         await control_db.commit()
@@ -722,11 +779,19 @@ async def notify_organization(
 
     adapter = get_email_adapter()
     sent_on = now.date()
-    delivered: list[uuid.UUID] = []
+    delivered: list[str] = []
     failed = 0
+    # The privacy contact, if any, is last.
     for person in recipients:
+        is_contact = person.user_id is None
+        if is_contact and not delivered:
+            break  # as well as an administrator, never instead of one
         subject, body = render_notice(
-            entry, org_name=org_name, recipient_name=person.full_name, sent_on=sent_on
+            entry,
+            org_name=org_name,
+            recipient_name=person.full_name,
+            sent_on=sent_on,
+            privacy_contact=is_contact,
         )
         try:
             await adapter.send(
@@ -738,14 +803,14 @@ async def notify_organization(
                     preheader="Advance notice of a sub-processor change, and how to object.",
                 )
             )
-            delivered.append(person.user_id)
+            delivered.append(PRIVACY_CONTACT if is_contact else str(person.user_id))
         except Exception as exc:  # noqa: BLE001 — one address must not stop the rest
             failed += 1
             logger.warning(
                 "[subprocessor-notices] entry=%s org=%s user=%s send failed: %s",
                 entry.id,
                 org_id,
-                person.user_id,
+                PRIVACY_CONTACT if is_contact else person.user_id,
                 exc.__class__.__name__,
             )
 
@@ -768,7 +833,7 @@ async def notify_organization(
                 sent_at=now,
                 recipients=len(delivered),
                 failed_recipients=failed,
-                recipient_user_ids=[str(u) for u in delivered],
+                recipient_user_ids=delivered,
                 late=is_late(entry, sent_on),
             )
             .returning(SubprocessorNotice.id)

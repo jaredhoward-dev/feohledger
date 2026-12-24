@@ -61,6 +61,7 @@ from app.api import (
     organization_credentials,
     organization_match_rules,
     organization_partner_link,
+    organization_privacy_contact,
     organization_sso,
     organization_suspended_config,
     partner,
@@ -899,6 +900,9 @@ app.include_router(organization_billing_drift.router, prefix="/api")
 # Hangs off /api/organization/close-materiality — the audited writer of the
 # vendor close-readiness threshold, settings.close_readiness (decisions §919).
 app.include_router(organization_close_materiality.router, prefix="/api")
+# Hangs off /api/organization/privacy-contact — the audited writer of the
+# address told of sub-processor changes beside the admins (decisions §950).
+app.include_router(organization_privacy_contact.router, prefix="/api")
 # Hangs off /api/organization/close — an administrator closing an unused
 # workspace (services/workspace_closure, decisions §306).
 app.include_router(organization_close.router, prefix="/api")

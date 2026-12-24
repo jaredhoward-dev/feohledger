@@ -23,7 +23,9 @@ Control plane: an organisation is a control-plane row, and so are the admins
 the notice goes to. No foreign key, deliberately, like ``workspace_closures``:
 a closed workspace's organisation row is deleted, and the evidence that it was
 given notice should outlive it rather than cascade away. No email address or
-name — the recipients are user ids, which the audit retry needs.
+name — the recipients are user ids, which the audit retry needs, and the word
+``privacy_contact`` when the organisation's recorded address was reached too
+(decisions §950).
 """
 
 import uuid
@@ -54,10 +56,12 @@ class SubprocessorNotice(Base):
     #: The entry's effective date as it stood when this notice went out, so the
     #: ledger answers "how much notice did this organisation get" on its own.
     effective_on: Mapped[date] = mapped_column(Date, nullable=False)
-    #: Administrators the email reached / could not be handed to the provider.
+    #: Administrators, and the privacy contact, the email reached / could not be
+    #: handed to the provider.
     recipients: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     failed_recipients: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    #: User ids the email reached — what the tenant audit row records.
+    #: User ids the email reached — what the tenant audit row records — and
+    #: ``subprocessor_notices.PRIVACY_CONTACT`` when that address was.
     recipient_user_ids: Mapped[list | None] = mapped_column(JSONB)
     #: True when it went out with fewer than the promised days before
     #: ``effective_on`` — an urgent entry, or a sweep that was not running.
