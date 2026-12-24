@@ -37,6 +37,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import MAX_PAGE
 from app.models.exception import Exception as APException
 from app.models.organization import Organization
@@ -207,6 +208,7 @@ def _render_or_422(render):
 @router.post(
     "/payment-runs/{run_id}/check-issue",
     response_model=PositivePayFileResponse,
+    responses=refusal_responses({404: "No such payment run."}),
 )
 async def generate_check_issue(
     run_id: uuid.UUID,
@@ -603,7 +605,10 @@ async def get_file_detail(
     return _file_to_response(row)
 
 
-@router.get("/{file_id}/download")
+@router.get(
+    "/{file_id}/download",
+    responses=refusal_responses({404: "No such Positive Pay file, or its stored file is missing."}),
+)
 async def download_file(
     file_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
