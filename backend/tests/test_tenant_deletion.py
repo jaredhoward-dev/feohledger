@@ -1344,6 +1344,7 @@ async def test_delete_tenant_removes_every_trace_from_the_control_plane(
                 elif table in {
                     "webauthn_credential_workspaces",
                     "webauthn_credentials",
+                    "email_change_requests",
                     "user_roles",
                 }:
                     continue  # keyed through users, which are gone (asserted below)

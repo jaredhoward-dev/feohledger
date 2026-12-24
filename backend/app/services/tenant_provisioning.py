@@ -138,6 +138,9 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # Admins' claims on a workspace's ownership (see app/models/
         # owner_claim.py, #614 Phase 3). Keyed by org id. Control-plane only.
         "owner_claims",
+        # An account's waiting change of address (see app/models/
+        # email_change.py, decisions §952). Control-plane only.
+        "email_change_requests",
         # Co-signatures on those claims, and ownership disputes put to
         # platform support with their documents (decisions §709). Keyed by
         # org id. Control-plane only.

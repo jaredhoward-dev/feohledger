@@ -17,6 +17,8 @@ declare global {
 			 *  still has it (#614 Phase 3). */
 			invitationToken?: string;
 			signupToken?: string;
+			/** The token of `/profile/confirm-email`, for the same reason. */
+			emailChangeToken?: string;
 		}
 		// interface Platform {}
 	}

@@ -16,7 +16,7 @@ release that queued it, which is still draining it when this runs. Without a row
 the reaper treats it as before.
 
 Revision ID: 0207_extraction_jobs
-Revises: 0198_invitation_mail_sent_at
+Revises: 0206_email_change_requests
 Create Date: 2026-12-24
 
 TENANT DB ONLY: gated on ``invoices`` existing, so a no-op on the control plane;
@@ -31,7 +31,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0207_extraction_jobs"
-down_revision = "0198_invitation_mail_sent_at"
+down_revision = "0206_email_change_requests"
 branch_labels = None
 depends_on = None
 

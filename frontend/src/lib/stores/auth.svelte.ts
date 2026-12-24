@@ -45,6 +45,7 @@ export type StepUpOperation =
 	| 'membership_leave'
 	| 'account_export'
 	| 'account_erasure'
+	| 'account_email_change'
 	| 'workspace_owner_claim'
 	| 'workspace_owner_claim_cancel'
 	| 'workspace_owner_claim_back'

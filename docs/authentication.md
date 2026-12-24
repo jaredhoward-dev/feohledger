@@ -471,6 +471,55 @@ After a self-service grant the SPA re-reads `/me`, so the row appears at once.
 
 `PATCH /api/auth/me` — self-service endpoint for updating name, email language and password (the password requires the current password).
 
+### Changing the account's address
+
+`api/account_email.py` over `services/email_change.py` ([decisions.md](decisions.md) §952).
+The person asks on their profile page and confirms from the new mailbox.
+
+1. **Ask** (`POST /auth/account/email {new_email, step_up}`, 202). Takes the
+   account's own session (`403 account_proof_required` otherwise) and the
+   account step-up `account_email_change`. One request stands per account and
+   the next replaces it. The token is stored as a SHA-256, works once, and
+   lives 1 hour. The present address is told, with the new one masked.
+2. **Confirm** (`POST /auth/account/email/confirm {token}`) from
+   `/profile/confirm-email`, signed in as the same account. Opening the link
+   changes nothing (mail scanners open links); the person presses Confirm. The
+   token without the session, or the session without the token, does nothing.
+
+**The answer never says whether the new address has an account.** Nothing looks
+it up before the response. If it has one, its holder gets a mail with no link,
+and nobody can confirm. An address taken between the two steps is refused by
+`uq_users_email_lower` with the same `410 email_change_invalid` as an expired
+or used link.
+
+**Refused**, at both steps, and stated by `GET /auth/account/email` before the
+person types anything:
+
+| Code | When |
+|---|---|
+| `email_change_managed` | a workspace the person belongs to, or belonged to, has single sign-on or SCIM configured. Both match people by address, so its next sign-in would create a second account under the old one |
+| `email_change_ownership_open` | an ownership claim or dispute involving the person is open, or an invitation to own a workspace waits for them |
+
+**What ends with the change:** every other session in every workspace, password
+links, the emailed sign-in code, the links of invitations the person has not
+accepted (the inviting admin sends a new one), a pending signup under the old
+address, and approve / reject links mailed before it (`users.email_changed_at`
+against the link's `iat`). The session that confirmed stays. A store that
+cannot be reached to end the links answers `503 email_change_unavailable` with
+nothing changed.
+
+**The trail:** `auth.account.email_change_requested` and `_cancelled` in the
+workspace where it was asked, without the address; `auth.account.email_changed`
+in every workspace with the person, through the outbox. A workspace whose
+membership has ended is told that the address changed and not what to. No row
+names another workspace.
+
+**What keeps the old address:** scheduled-report recipients and a workspace's
+billing contact (the workspace's own lists), and the label an authenticator app
+or passkey was saved under. The phone has no screen for this.
+Tests: `backend/tests/test_account_email_change.py`,
+`frontend/tests-e2e/auth/account-email.spec.ts`.
+
 ### Account-level changes are made from the person's own session
 
 The name and the email language are fields of the **account**
@@ -539,10 +588,11 @@ the person:
 | Completing an enrolment | `POST /auth/mfa/enroll/verify`, `POST /auth/mfa/passkey/register/verify` | the candidate secret or challenge the gated start call minted |
 | Sign out of every workspace | `POST /auth/sessions/revoke-others {"scope": "account"}` | the account's own session |
 | The list of the person's workspaces, their own export and erasure | `GET /auth/memberships`, `/account/privacy/*` | the account's own session |
+| The account's address | `/auth/account/email` | the account's own session and the step-up to ask; the same account's own session and the link mailed to the new address to confirm, see [below](#changing-the-accounts-address) |
 | Leaving a workspace, transferring ownership, owner recovery | § The account step-up | the account step-up |
 | Terms and Privacy acceptance | `POST /auth/legal-acceptance` | any signed-in session |
 
-There is no route that renames a passkey or changes the account's address.
+There is no route that renames a passkey.
 Acceptance is deliberately open to every session: it is how a person who signs
 in only through an identity provider clears the re-prompt, the record is
 append-only, keeps its first `accepted_at`, and names the workspace it was made

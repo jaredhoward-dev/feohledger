@@ -113,6 +113,7 @@ from app.models.data_subject_request import (
     SUBJECT_VENDOR_CONTACT,
     SUBJECT_VENDOR_USER,
 )
+from app.models.email_change import EmailChangeRequest
 from app.models.membership import Membership
 from app.models.membership_invitation import MembershipInvitation
 from app.models.notification import Notification
@@ -1796,6 +1797,10 @@ async def erase_user(
     for invitation in accepted_elsewhere:
         invitation.email = _redacted_email(subject_id)
         invitation.full_name = REDACTED
+    # A change of address they asked for and never confirmed (§952). Not counted.
+    await control_db.execute(
+        sa_delete(EmailChangeRequest).where(EmailChangeRequest.user_id == subject_id)
+    )
     # What they typed to sign up: address, name, company and IP. Not counted.
     if not tombstoned:
         await forget_address(control_db, user.email)

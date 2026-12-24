@@ -216,6 +216,12 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
         "DELETE FROM webauthn_credentials WHERE user_id IN "
         "(SELECT id FROM users WHERE organization_id = :org)",
     ),
+    # A waiting change of address holds two addresses of the person's (§952).
+    (
+        "email_change_requests",
+        "DELETE FROM email_change_requests WHERE user_id IN "
+        "(SELECT id FROM users WHERE organization_id = :org)",
+    ),
     # The grants of every membership IN this workspace (#614 Phase 2: roles
     # are keyed by membership). Explicit, before the memberships, rather than
     # left to `user_roles.membership_id ON DELETE CASCADE`: the order is the

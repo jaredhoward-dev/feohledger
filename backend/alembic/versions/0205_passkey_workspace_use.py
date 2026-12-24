@@ -18,7 +18,7 @@ index names included). Idempotent (``IF NOT EXISTS``). The downgrade drops the
 table; the account's own ``last_used_at`` is untouched by either direction.
 
 Revision ID: 0205_passkey_workspace_use
-Revises: 0198_invitation_mail_sent_at
+Revises: 0204_invitation_rehomed_at
 Create Date: 2026-12-24
 
 26 characters (``alembic_version.version_num`` is ``VARCHAR(32)``); the filename
@@ -30,7 +30,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0205_passkey_workspace_use"
-down_revision = "0198_invitation_mail_sent_at"
+down_revision = "0204_invitation_rehomed_at"
 branch_labels = None
 depends_on = None
 
