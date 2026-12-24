@@ -277,6 +277,15 @@
 	}
 	let transferTarget = $state<AdminUser | null>(null);
 
+	// A partner's former team member the owner may make the workspace's own
+	// (decisions §949): the server says who (`can_rehome`).
+	let rehomeTarget = $state<AdminUser | null>(null);
+	function rehomed() {
+		rehomeTarget = null;
+		// What the row now offers (confirming an admin) is the server's to say.
+		adminStore.fetchUsers({ search }).catch(() => {});
+	}
+
 	// Ownership claim (decisions §703, §709): an admin who is not the owner
 	// claims ownership of a workspace whose owner has left; the owner is
 	// emailed and can cancel until the claim is backed. Who may is the
@@ -838,6 +847,9 @@
 					{#if user.via_partner}
 						<span class="sub-note" data-testid="user-via-partner">{m('admin.users.viaPartner', { partner: user.via_partner })}</span>
 					{/if}
+					{#if user.can_rehome}
+						<span class="sub-note" data-testid="user-can-rehome">{m('admin.users.rehome.note')}</span>
+					{/if}
 					{#if dependentAdmin(user) && user.independence_unrecorded}
 						<!-- Nothing records who made them admin (a grant from before
 						     that was recorded): never "added by a partner" (§703). -->
@@ -864,7 +876,19 @@
 					>{formatDate(user.created_at)}</td
 				>
 				<td class="actions">
-					{#if callerCanConfirm && needsConfirm(user)}
+					{#if user.can_rehome}
+						<!-- Before "Confirm": nobody a partner brought in can be
+						     confirmed until this is done. -->
+						<RowAction
+							onclick={(e) => {
+								e.stopPropagation();
+								rehomeTarget = user;
+							}}
+							ariaLabel={m('common.rowActionAria', { action: m('admin.users.rehome.action'), name: user.full_name || user.email })}
+						>
+							{m('admin.users.rehome.action')}
+						</RowAction>
+					{:else if callerCanConfirm && needsConfirm(user)}
 						<RowAction
 							busy={confirmingId === user.id}
 							disabled={confirmingId !== null && confirmingId !== user.id}
@@ -1246,6 +1270,12 @@
 		{m('admin.users.ownerEmail.body', { email: ownerEmailChange?.changes.email ?? '' })}
 	</p>
 </AccountStepUpDialog>
+
+{#if rehomeTarget}
+	{#await import('#lib/components/admin/RehomeMemberDialog.svelte') then { default: RehomeMemberDialog }}
+		<RehomeMemberDialog member={rehomeTarget} ondone={rehomed} oncancel={() => (rehomeTarget = null)} />
+	{/await}
+{/if}
 
 <!-- Transfer ownership: the owner confirms with their account step-up -->
 <AccountStepUpDialog

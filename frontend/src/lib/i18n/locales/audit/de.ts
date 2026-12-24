@@ -490,6 +490,7 @@ export const messages = {
 	'audit.action.workspace.admin_recovered': "Inhaber hat seinen Admin-Zugriff wiederhergestellt",
 	'audit.action.config.reconfirmed': "Ausgesetzte Einstellung erneut bestätigt",
 	'audit.action.user.independence_confirmed': "Admin als eigener Admin des Arbeitsbereichs bestätigt",
+	'audit.action.user.rehomed_from_partner': "Ehemalige Person eines Partners als eigene übernommen",
 	'audit.action.config.discarded': "Ausgesetzte Einstellung verworfen",
 	'audit.action.partner.owner_invitation_resent': "Neuer Link an den Inhaber des Kunden gesendet",
 	'audit.action.partner.owner_invitation_resend_held': "Erneutes Senden an Kundeninhaber zurückgehalten: Link noch neu",

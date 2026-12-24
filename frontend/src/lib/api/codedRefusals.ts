@@ -1601,6 +1601,12 @@ const BUILDERS: Record<string, Builder> = {
 	// roles are on hold waits for their confirmation (decisions §703).
 	owner_transfer_target_held: fixed('refusal.ownerTransferTargetHeld'),
 	partner_member_not_confirmable: fixed('refusal.partnerMemberNotConfirmable'),
+	// The owner making a partner's former staffer the workspace's own
+	// (`services/partner_rehoming.py`, decisions §949).
+	rehome_owner_unconfirmed: fixed('refusal.rehomeOwnerUnconfirmed'),
+	rehome_not_partner_member: fixed('refusal.rehomeNotPartnerMember'),
+	rehome_ownership_claimed: fixed('refusal.rehomeOwnershipClaimed'),
+	rehome_partner_not_ended: fixed('refusal.rehomePartnerNotEnded'),
 	credential_suspended: (p, t) =>
 		p.block === 'erp' ? t('erpRefusal.credentialSuspended') : t('refusal.credentialSuspended'),
 	partner_owner_already_joined: fixed('refusal.partnerOwnerAlreadyJoined'),

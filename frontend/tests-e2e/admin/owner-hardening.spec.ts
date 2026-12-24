@@ -12,7 +12,9 @@ import { controlPsql, currentTenantSlug, expect, test } from '../fixtures/helper
  *      them with the same action;
  *   3. an owner a partner named confirms the workspace is theirs from the
  *      notice, with the account step-up;
- *   4. someone whose roles are held is told so on every page.
+ *   4. someone whose roles are held is told so on every page;
+ *   5. the owner makes a partner's former team member the workspace's own,
+ *      with the account step-up, where the server offers it (decisions §949).
  *
  * The server half (the refusals, the holds, the confirmation and their audit
  * rows) is pinned by the backend's workspace-owner and admin-independence
@@ -123,6 +125,60 @@ test.describe('owner model hardening', () => {
 		await row.getByRole('button', { name: 'Confirm and release roles' }).click();
 		await expect(row.getByTestId('user-held-roles')).toHaveCount(0);
 		expect(confirmed).toEqual([heldId]);
+	});
+
+	test('the owner makes a partner’s former team member the workspace’s own', async ({ page }) => {
+		const email = ownerEmail();
+		const formerId = '00000000-0000-4000-8000-0000000000dd';
+		const rehomed: unknown[] = [];
+		await meAs(page, () => ({
+			has_password: true,
+			password_sign_in_closed: false,
+			mfa_enabled: false
+		}));
+		await page.route(
+			(url) => url.pathname === '/api/admin/users',
+			async (route) => {
+				const real = await route.fetch();
+				const body = await real.json();
+				const items = body.items as Record<string, unknown>[];
+				if (Array.isArray(items) && items.length > 0) {
+					items.push({
+						...items[0],
+						id: formerId,
+						email: 'e2e-former@example.test',
+						full_name: 'E2E Former',
+						is_owner: false,
+						independent: false,
+						pending: false,
+						is_active: true,
+						roles: [{ id: 'r', name: 'admin' }],
+						can_rehome: rehomed.length === 0
+					});
+				}
+				await route.fulfill({ response: real, json: body });
+			}
+		);
+		await page.route(
+			(url) => url.pathname === '/api/organization/owner/rehome',
+			async (route) => {
+				rehomed.push(route.request().postDataJSON());
+				await route.fulfill({ json: { user_id: formerId } });
+			}
+		);
+		await page.goto('/admin');
+		await searchRoster(page, email);
+		const row = page.locator('table tbody tr', { hasText: 'e2e-former@example.test' });
+		await expect(row.getByTestId('user-can-rehome')).toBeVisible();
+		await row.getByRole('button', { name: /^Make them our own/ }).click();
+		const dialog = page.getByTestId('rehome-member-dialog');
+		await dialog.getByLabel('Your password').fill('the-password');
+		await dialog.getByTestId('account-step-up-confirm').click();
+		await expect(dialog).toHaveCount(0);
+		// The row is reread: an admin is confirmed next, as anyone's would be.
+		await expect(row.getByTestId('user-can-rehome')).toHaveCount(0);
+		await expect(row.getByRole('button', { name: /^Make them our own/ })).toHaveCount(0);
+		expect(rehomed).toEqual([{ user_id: formerId, step_up: { password: 'the-password' } }]);
 	});
 
 	test('the roster says which partner named the owner until they confirm', async ({ page }) => {

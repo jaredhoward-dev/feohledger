@@ -490,6 +490,7 @@ export const messages = {
 	'audit.action.workspace.admin_recovered': "オーナーが管理者アクセスを復元",
 	'audit.action.config.reconfirmed': "停止中の設定を再確認",
 	'audit.action.user.independence_confirmed': "管理者をワークスペース自身の管理者として確認",
+	'audit.action.user.rehomed_from_partner': "元パートナーのメンバーをワークスペース自身のメンバーに変更",
 	'audit.action.config.discarded': "停止中の設定を破棄",
 	'audit.action.partner.owner_invitation_resent': "クライアントのオーナーに新しいリンクを送信",
 	'audit.action.partner.owner_invitation_resend_held': "クライアントのオーナーへの再送信を保留: リンクはまだ新しい",
