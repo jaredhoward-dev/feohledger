@@ -278,6 +278,21 @@ async function _isStoredTokenValid(token: string, tenantSlug: string): Promise<b
 	}
 }
 
+/**
+ * Whether a stored JWT has at least half of its 30 idle minutes left. The
+ * server takes one until its last second, but the app does not let a test be:
+ * a file left by a run 25 minutes ago opens the "session is about to end"
+ * dialog over whatever the test is clicking.
+ */
+function _hasTimeLeft(token: string): boolean {
+	try {
+		const { exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+		return exp * 1000 - Date.now() >= 15 * 60_000;
+	} catch {
+		return false;
+	}
+}
+
 /** Worker-scoped lazy creator for the per-tenant admin storage-state
  *  file. The first test in a worker signs the admin into a throwaway
  *  context, persists the localStorage to disk, and closes the
@@ -297,10 +312,10 @@ async function _ensureAdminStorageState(
 	const file = _authStateFile(tenantSlug);
 	if (fs.existsSync(file)) {
 		const token = _readStoredToken(file, tenantOrigin(tenantSlug));
-		if (token && (await _isStoredTokenValid(token, tenantSlug))) {
+		if (token && _hasTimeLeft(token) && (await _isStoredTokenValid(token, tenantSlug))) {
 			return file;
 		}
-		// Token missing, expired, or blocklisted — remove the stale file so
+		// Token missing, expired or about to, or blocklisted — remove the stale file so
 		// we fall through to re-login below.
 		fs.unlinkSync(file);
 	}
