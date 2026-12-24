@@ -700,8 +700,9 @@ signed, is refused (409 `invoice_steps_not_replaceable`), since replacing steps
 that work would be a way to an easier workflow. The active workflow is refused
 (409 `invoice_steps_no_replacement`, `params.reason`) when none is on
 (`missing`), its approval step is absent or off (`no_approval`), any of its
-levels is unreadable (`unreadable`), or the approvers it names could not complete
-the invoice without this admin (`no_approver`). Decided under the invoice, its
+levels is unreadable (`unreadable`), or the people left could not complete the
+invoice without this admin (`no_approver`; a step or level naming nobody needs
+someone else who holds `invoice.approve`, a CFO past the CFO limit). Decided under the invoice, its
 instance and the definition's `FOR SHARE` lock. Then:
 
 - the snapshot and `definition_id` become the active workflow's, never an
@@ -713,7 +714,11 @@ instance and the definition's `FOR SHARE` lock. Then:
   again: they cannot approve it, unless the step opted out of segregation;
 - `invoice.approval_steps_replaced` holds `previous_steps`, `new_steps`, both
   definition ids and the `discarded_approvals`, and the approvers of the first
-  level are notified.
+  level are notified;
+- the old steps stay on `state_data.replaced_steps`. When an edit makes them
+  apply again (the amount goes back below the bad level), they are put back and
+  the approval starts over (`invoice.approval_steps_restored`), whoever edited;
+- the `auto_approve_below` floor never approves the invoice.
 
 **Level 0 escalates before anyone approves.** Chain state is still created
 lazily by the first approval, so a chain whose first approver never acts has no

@@ -32,7 +32,8 @@ amounts, counts and segregation stand), and without it the invoice would wait
 for an account that can never act. And when the snapshot's own approval step
 holds a value no approval can be decided on, an admin can replace the whole
 snapshot with the active workflow's steps (`services/approval_steps_repair`,
-decisions §945); steps that can be read are never replaced, or it would be a way
+decisions §945), and the same module puts the old ones back once an edit makes
+them apply again; steps that can be read are never replaced, or it would be a way
 to choose an easier workflow. Nothing else may write it.
 A recall does not: it is refused instead when the snapshot's approvers could no
 longer approve the invoice (`invoice_recall_no_approver`, decisions §873).

@@ -1336,7 +1336,18 @@ async def reset_signed_chain_on_change(
     from app.services.audit_dispatch import dispatch_audit
 
     reset_on = sorted(CHAIN_RESET_FIELDS & set(changed_fields))
-    if not reset_on or not awaiting_review(invoice):
+    if not reset_on:
+        return False
+    from app.services.approval_steps_repair import restore_replaced_steps
+
+    # Steps an admin replaced come back when this edit makes them apply again;
+    # that starts the approval over by itself (decisions §945).
+    held = instance if instance is not None else await get_workflow_instance(db, invoice.id)
+    if await restore_replaced_steps(
+        db, invoice, held, actor_id=actor_id, org_settings=org_settings
+    ):
+        return True
+    if not awaiting_review(invoice):
         return False
     if instance is None:
         from app.models.workflow import WorkflowInstance
@@ -1433,6 +1444,12 @@ async def approve_invoice(
     had_instance = instance is not None
     if instance is None:
         instance = await ensure_workflow_instance(db, invoice)
+    from app.services.approval_steps_repair import restore_replaced_steps
+
+    # For a change that reached the figures by no edit door (a re-read).
+    await restore_replaced_steps(
+        db, invoice, instance, actor_id=actor_id, org_settings=org_settings
+    )
     approval_config: dict = await resolve_approval_config(db, invoice, instance)
 
     # Segregation of duties + the single-level named-approver gate, before any
@@ -1562,6 +1579,22 @@ async def approve_invoice(
             await refresh_warnings(db, invoice, org_settings=org_settings)
         except Exception as exc:  # noqa: BLE001
             _log.warning("refresh_warnings after corrections failed for %s: %s", invoice.id, exc)
+
+        # The correction can take the invoice back under the steps an admin
+        # replaced (decisions §945): their approvers decide it then.
+        if await restore_replaced_steps(
+            db, invoice, instance, actor_id=actor_id, org_settings=org_settings
+        ):
+            approval_config = await resolve_approval_config(db, invoice, instance)
+            await _identity_gates(
+                invoice,
+                actor_id,
+                approval_config,
+                db=db,
+                instance=instance,
+                org_settings=org_settings,
+                sole_user=sole_user,
+            )
 
     # Receiving / inspecting segregation + the money gates, against the
     # now-corrected invoice (`_figure_gates`, shared with `review_refusals`). A

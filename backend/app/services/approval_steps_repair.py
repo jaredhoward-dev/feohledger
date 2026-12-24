@@ -17,6 +17,13 @@ too. A bad value on a level this invoice never meets offers nothing.
 workflow they switched on, who signs. They join the invoice's segregation set,
 as they would by entering it again.
 
+**The old steps come back when they apply again.** Whether the invoice meets the
+bad level can depend on its amount or coding, which people can edit: raise it
+into that level, replace the steps, lower it again, and an approver the old
+steps named would be gone. So the replaced steps are kept on the instance, and
+:func:`restore_replaced_steps` puts them back as soon as an approval under them
+is no longer refused, whoever edited and in whatever order.
+
 **No signature carries over.** The chain is cleared and starts at the first
 level; the signatures it held are listed on the audit row, and every Approve
 link sent for it stops working.
@@ -40,6 +47,13 @@ from app.models.workflow import WorkflowDefinition, WorkflowInstance
 
 STEPS_REPLACED_ACTION = "invoice.approval_steps_replaced"
 
+#: The old steps applied again after an edit, and are back in force.
+STEPS_RESTORED_ACTION = "invoice.approval_steps_restored"
+#: On ``WorkflowInstance.state_data``: the steps a replacement took off the
+#: invoice, ``{"steps", "definition_id"}``. The audit row holds them too, but is
+#: written by a queue where ``audit_mode`` is ``lambda`` and may not be there yet.
+REPLACED_STEPS_KEY = "replaced_steps"
+
 #: The invoice is not in review, or its steps can be read.
 INVOICE_STEPS_NOT_REPLACEABLE = "invoice_steps_not_replaceable"
 #: The active workflow cannot take over. ``params.reason`` says why.
@@ -59,9 +73,9 @@ _NO_REPLACEMENT_MESSAGES = {
     ),
     "no_approver": (
         "Under the active workflow, nobody could complete this invoice's approval once you "
-        "replace its steps: you could no longer approve it yourself, and the other approvers "
-        "it names can't complete it. Change the workflow's approvers, or ask another admin "
-        "to do this."
+        "replace its steps: you could no longer approve it yourself, and the people left "
+        "can't complete it. Give someone else approval access, change the workflow's "
+        "approvers, or ask another admin to do this."
     ),
 }
 
@@ -124,6 +138,23 @@ def approval_is_stuck(invoice: Invoice, instance, *, org_settings: dict | None) 
     return False
 
 
+async def _open_seat_signers(organization_id: uuid.UUID, *, cfo_only: bool) -> set[str]:
+    """Everyone who could sign a step or level that names nobody: the active
+    members holding ``invoice.approve`` here, through a custom role too, or
+    those of them the CFO gate takes."""
+    from app.database import control_session_factory
+    from app.services.delegation import can_approve
+    from app.services.memberships import list_members
+
+    async with control_session_factory() as control:
+        members = await list_members(control, organization_id)
+    return {
+        str(member.id)
+        for member in members
+        if can_approve(member) and (not cfo_only or "cfo" in {r.name for r in member.roles})
+    }
+
+
 async def _nobody_could_approve(
     db: AsyncSession,
     invoice: Invoice,
@@ -133,20 +164,55 @@ async def _nobody_could_approve(
     approval_config: dict,
     org_settings: dict | None,
 ) -> bool:
-    """Whether the approvers the new steps name could not complete them, with
-    ``actor_id`` refused for having replaced them. Once replaced the steps can
-    be read, so there is no second try: the invoice would wait for good."""
+    """Whether the people left could not complete the new steps, with
+    ``actor_id`` refused for having replaced the old ones. Once replaced the
+    steps can be read, so there is no second try: the invoice would wait for
+    good. A step or level that names nobody takes any approver, so it needs
+    one, and one person signs one level only."""
     from app.services.approval_chain import (
+        _exact_count,
         _route_chain,
+        _share_out,
+        _TooManyChoices,
+        _ways_to_clear,
+        active_approvers,
+        active_cfos,
         active_delegates,
+        cfo_seat_signers,
         escalation_ineligible,
         inspection_recorders,
         receipt_recorders,
-        segregation_conflicts,
         specific_approver_ids,
         started_level,
     )
+    from app.services.review import cfo_signature_required
     from app.services.workflow_approvers import nobody_left_to_approve
+
+    organization_id = invoice.organization_id
+    refused: set[str] = set()
+    if approval_config.get("require_segregation", True) is not False:
+        refused = escalation_ineligible(
+            invoice,
+            approval_config,
+            await receipt_recorders(db, invoice),
+            await inspection_recorders(db, invoice),
+        ) | {str(actor_id)}
+    cfo_only = await cfo_signature_required(db, invoice, approval_config, org_settings=org_settings)
+    strategy = approval_config.get("approver_strategy")
+
+    named = set(specific_approver_ids(approval_config)) if strategy == "specific" else set()
+    if named:
+        # The door takes any named approver's delegate.
+        named |= set((await active_delegates(named, organization_id)).values())
+        able = await (active_cfos if cfo_only else active_approvers)(named, organization_id)
+        return not able - refused
+
+    levels: list[dict] = []
+    if strategy == "chain":
+        applicable, _ = _route_chain(invoice, approval_config, org_settings=org_settings)
+        levels = [started_level(level, i) for i, level in enumerate(applicable)]
+    if not levels:
+        return not await _open_seat_signers(organization_id, cfo_only=cfo_only) - refused
 
     if await nobody_left_to_approve(
         db,
@@ -157,26 +223,24 @@ async def _nobody_could_approve(
         org_settings=org_settings,
     ):
         return True
-    if approval_config.get("require_segregation", True) is False:
-        return False
-    refused = escalation_ineligible(
-        invoice,
-        approval_config,
-        await receipt_recorders(db, invoice),
-        await inspection_recorders(db, invoice),
-    ) | {str(actor_id)}
-    strategy = approval_config.get("approver_strategy")
-    if strategy == "specific":
-        named = set(specific_approver_ids(approval_config))
-        if not named or named - refused:
-            return False
-        delegates = await active_delegates(named, invoice.organization_id)
-        return not set(delegates.values()) - refused
-    if strategy == "chain":
-        applicable, _ = _route_chain(invoice, approval_config, org_settings=org_settings)
-        levels = [started_level(level, i) for i, level in enumerate(applicable)]
-        return bool(segregation_conflicts(levels, refused))
-    return False
+    signers = await cfo_seat_signers(levels, organization_id) if cfo_only else None
+    if any(not level["approver_ids"] for level in levels):
+        anyone = sorted(await _open_seat_signers(organization_id, cfo_only=cfo_only) - refused)
+        if signers is not None:
+            signers |= {uid: uid for uid in anyone}
+        for level in levels:
+            if not level["approver_ids"]:
+                # `all` of nobody is met by the first signature.
+                count = 1 if level["parallel_mode"] == "all" else level["required"]
+                level |= {"approver_ids": anyone, "parallel_mode": "any", "required": count}
+    try:
+        needs = [
+            (i, _ways_to_clear(level, refused, _exact_count(level), signers))
+            for i, level in enumerate(levels)
+        ]
+        return _share_out(needs) is None
+    except _TooManyChoices:
+        return True
 
 
 async def _held_active_definition(db: AsyncSession, invoice: Invoice) -> WorkflowDefinition | None:
@@ -294,7 +358,6 @@ async def replace_unreadable_steps(
         discard_signed_chain,
         init_chain_for_invoice,
     )
-    from app.services.approval_chain_conflict import surface_segregation_conflict
     from app.services.audit_dispatch import dispatch_audit
     from app.services.review_notifications import notify_awaiting_approvers
     from app.services.workflow_engine import advance_workflow
@@ -329,6 +392,10 @@ async def replace_unreadable_steps(
     # A new review round: every Approve link sent for the old steps binds the
     # old one (`email_action_token.round_from_state_data`).
     state["chain_reset_count"] = int(state.get("chain_reset_count") or 0) + 1
+    state[REPLACED_STEPS_KEY] = {
+        "steps": previous_steps,
+        "definition_id": str(previous_definition_id),
+    }
     instance.state_data = state
     instance.steps_config_snapshot = new_steps
     instance.definition_id = definition.id
@@ -361,10 +428,6 @@ async def replace_unreadable_steps(
             "discarded_approvals": discarded,
         },
     )
-    # A level the CFO limit strands is reported as on any chain (§922).
-    await surface_segregation_conflict(
-        db, invoice, instance, approval_config=approval_config, org_settings=org_settings
-    )
     await notify_awaiting_approvers(
         db,
         invoice,
@@ -373,3 +436,117 @@ async def replace_unreadable_steps(
         approval_config=approval_config,
         org_settings=org_settings,
     )
+
+
+def steps_were_replaced(instance) -> bool:
+    """Whether ``instance`` runs on steps an admin replaced its own with."""
+    state = getattr(instance, "state_data", None)
+    return isinstance(state, dict) and isinstance(state.get(REPLACED_STEPS_KEY), dict)
+
+
+async def restore_replaced_steps(
+    db: AsyncSession,
+    invoice: Invoice,
+    instance,
+    *,
+    actor_id: uuid.UUID | None,
+    org_settings: dict | None,
+) -> bool:
+    """Put back the steps :func:`replace_unreadable_steps` took off ``invoice``
+    when, as it now stands, an approval under them would no longer be refused.
+    True when they were.
+
+    Asked by every door that edits the invoice, by Submit for review, and by the
+    approve door for a change that came another way. The caller holds the
+    invoice's row lock, which a replacement takes too. Signatures given under
+    the replacement do not carry over, and its Approve links stop working. An
+    invoice approved under the replacement keeps it.
+    """
+    from app.models.invoice import InvoiceStatus
+    from app.services.approval_chain import (
+        UnreadableApprovalStep,
+        clear_chain_state,
+        discard_signed_chain,
+        init_chain_for_invoice,
+        refuse_unapprovable_step,
+    )
+    from app.services.approval_chain_conflict import surface_segregation_conflict
+    from app.services.audit_dispatch import dispatch_audit
+    from app.services.review import awaiting_review
+    from app.services.review_notifications import notify_awaiting_approvers
+    from app.services.workflow_engine import advance_workflow
+    from app.services.workflow_step_types import step_config
+
+    if not steps_were_replaced(instance) or invoice.status not in (
+        InvoiceStatus.new,
+        InvoiceStatus.pending,
+        InvoiceStatus.ready_for_review,
+        InvoiceStatus.rejected,
+    ):
+        return False
+    old = instance.state_data[REPLACED_STEPS_KEY]
+    approval_config = step_config(old["steps"], "approval")
+    try:
+        refuse_unapprovable_step(invoice, approval_config, org_settings=org_settings)
+    except UnreadableApprovalStep:
+        return False
+
+    await db.execute(
+        select(WorkflowInstance.id).where(WorkflowInstance.id == instance.id).with_for_update()
+    )
+    replaced, replaced_id = instance.steps_config_snapshot, instance.definition_id
+    discarded = discard_signed_chain(instance)
+    state = copy.deepcopy(instance.state_data)
+    clear_chain_state(state)
+    del state[REPLACED_STEPS_KEY]
+    state["chain_reset_count"] = int(state.get("chain_reset_count") or 0) + 1
+    instance.state_data = state
+    instance.steps_config_snapshot = old["steps"]
+    # The workflow they came from may have been deleted since: nothing held it.
+    kept = await db.scalar(
+        select(WorkflowDefinition.id)
+        .where(WorkflowDefinition.id == uuid.UUID(old["definition_id"]))
+        .with_for_update(read=True, key_share=True)
+    )
+    if kept is not None:
+        instance.definition_id = kept
+    in_review = awaiting_review(invoice)
+    if in_review:
+        await advance_workflow(
+            db,
+            instance,
+            "review",
+            action="approval_steps_restored",
+            assigned_to=invoice.assigned_to_id,
+        )
+        if approval_config.get("approver_strategy") == "chain":
+            init_chain_for_invoice(instance, invoice, approval_config, org_settings=org_settings)
+    await dispatch_audit(
+        db,
+        correlation_id=invoice.correlation_id,
+        organization_id=invoice.organization_id,
+        actor_id=actor_id,
+        action=STEPS_RESTORED_ACTION,
+        entity_type="invoice",
+        entity_id=invoice.id,
+        details={
+            "previous_steps": replaced,
+            "new_steps": old["steps"],
+            "previous_definition_id": str(replaced_id),
+            "definition_id": str(instance.definition_id),
+            "discarded_approvals": discarded,
+        },
+    )
+    if in_review:
+        await surface_segregation_conflict(
+            db, invoice, instance, approval_config=approval_config, org_settings=org_settings
+        )
+        await notify_awaiting_approvers(
+            db,
+            invoice,
+            actor_id=actor_id,
+            instance=instance,
+            approval_config=approval_config,
+            org_settings=org_settings,
+        )
+    return True
