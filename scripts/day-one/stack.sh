@@ -13,7 +13,8 @@
 #     `uvicorn app.main:app` — not main.py, which loads .env.development.
 #
 # Usage: scripts/day-one/stack.sh <command>
-#   up        start Postgres (empty), Redis, MinIO, Mailpit, LocalStack (+ KMS key)
+#   up        start Postgres (empty), Redis, MinIO, Mailpit, LocalStack (+ KMS key),
+#             fake-erp (QuickBooks; its image is built from tools/fake-erp)
 #   build     build the api image from backend/Dockerfile
 #   migrate   run the deploy's migration step (against an empty database first)
 #   no-op     run the migration step AGAIN and fail unless it changed nothing
@@ -22,7 +23,7 @@
 #             the suite needs (its admin's address, the origins) to
 #             $DAY_ONE_STATE_DIR/tenant.json
 #   all       up, build, migrate, serve, provision, no-op — in that order
-#   logs      the API container's log
+#   logs      the API container's log, then fake-erp's
 #   down      remove the API container and the stack, data included
 #
 # Needs docker (compose v2.24+, for the override file's !reset / !override),
@@ -39,10 +40,12 @@ S3_PORT=${DAY_ONE_S3_PORT:-59000}
 SMTP_PORT=${DAY_ONE_SMTP_PORT:-51025}
 MAILPIT_PORT=${DAY_ONE_MAILPIT_PORT:-58025}
 AWS_PORT=${DAY_ONE_AWS_PORT:-54566}
+FAKE_ERP_PORT=${DAY_ONE_FAKE_ERP_PORT:-52112}
 API_PORT=${DAY_ONE_API_PORT:-8000}
 WEB_PORT=${DAY_ONE_WEB_PORT:-7777}
 export DAY_ONE_PG_PORT=$PG_PORT DAY_ONE_REDIS_PORT=$REDIS_PORT DAY_ONE_S3_PORT=$S3_PORT \
-	DAY_ONE_SMTP_PORT=$SMTP_PORT DAY_ONE_MAILPIT_PORT=$MAILPIT_PORT DAY_ONE_AWS_PORT=$AWS_PORT
+	DAY_ONE_SMTP_PORT=$SMTP_PORT DAY_ONE_MAILPIT_PORT=$MAILPIT_PORT DAY_ONE_AWS_PORT=$AWS_PORT \
+	DAY_ONE_FAKE_ERP_PORT=$FAKE_ERP_PORT DAY_ONE_API_PORT=$API_PORT
 
 # The names the browser uses (docs/decisions.md §938): the app under one parent
 # domain and the API beside it, as in production (`acme.<domain>` and
@@ -53,6 +56,10 @@ export DAY_ONE_PG_PORT=$PG_PORT DAY_ONE_REDIS_PORT=$REDIS_PORT DAY_ONE_S3_PORT=$
 WEB_DOMAIN=feoh.localhost
 WEB_ORIGIN=http://${WEB_DOMAIN}:${WEB_PORT}
 API_ORIGIN=http://api.${WEB_DOMAIN}:${API_PORT}
+
+FAKE_ERP_URL=http://127.0.0.1:${FAKE_ERP_PORT}
+# What the fake Intuit app signs its webhooks with: a local value, not a secret.
+QBO_VERIFIER=day-one-qbo-webhook-verifier
 
 # The first tenant, as an operator would type it into add-tenant.sh.
 SLUG=${DAY_ONE_SLUG:-dayone}
@@ -65,11 +72,11 @@ API_CONTAINER=feoh-day-one-api
 KMS_ALIAS=alias/feohledger-app-local
 # The profiles are named on every call, not only on `up`: naming a service on
 # `up` starts it whatever its profile, but `down` only removes the services of
-# the active profiles, and would leave Mailpit (with the last run's inbox) and
-# LocalStack running into the next one.
+# the active profiles, and would leave Mailpit (with the last run's inbox),
+# LocalStack and fake-erp running into the next one.
 COMPOSE=(docker compose -p feoh-day-one -f backend/docker-compose.yml -f scripts/day-one/compose.yml
-	--profile mail --profile aws)
-SERVICES=(postgres redis minio mailpit localstack)
+	--profile mail --profile aws --profile erp)
+SERVICES=(postgres redis minio mailpit localstack fake-erp)
 
 die() {
 	echo "day-one: $*" >&2
@@ -105,6 +112,8 @@ wait_for() {
 # are hCaptcha's published test keys, not secrets, and the journey never
 # submits a captcha. And it must decide FEOH_TRUSTED_PROXY_CIDRS (§553): the
 # browser reaches this API directly, with no proxy in front, hence `none`.
+# QuickBooks is on as production has it, webhook and status sync included; only
+# the addresses (fake-erp's) and the app's keys (its stub values) differ.
 write_env() {
 	mkdir -p "$STATE_DIR"
 	chmod 700 "$STATE_DIR"
@@ -145,6 +154,14 @@ FEOH_SUBPROCESSOR_NOTICES_ENABLED=true
 FEOH_HCAPTCHA_SECRET=0x0000000000000000000000000000000000000000
 FEOH_HCAPTCHA_SITEKEY=10000000-ffff-ffff-ffff-000000000001
 FEOH_TRUSTED_PROXY_CIDRS=none
+FEOH_ERP_QBO_CLIENT_ID=fake-qbo-client
+FEOH_ERP_QBO_CLIENT_SECRET=fake-qbo-secret
+FEOH_ERP_QBO_API_BASE=${FAKE_ERP_URL}/qbo
+FEOH_ERP_QBO_AUTHORIZE_URL=${FAKE_ERP_URL}/qbo/oauth2/authorize
+FEOH_ERP_QBO_TOKEN_URL=${FAKE_ERP_URL}/qbo/oauth2/token
+FEOH_ERP_QBO_REVOKE_URL=${FAKE_ERP_URL}/qbo/oauth2/revoke
+FEOH_ERP_QBO_WEBHOOK_VERIFIER_TOKEN=${QBO_VERIFIER}
+FEOH_ERP_STATUS_SYNC_ENABLED=true
 EOF
 	)
 }
@@ -156,7 +173,8 @@ in_image() {
 }
 
 cmd_up() {
-	"${COMPOSE[@]}" up -d --wait "${SERVICES[@]}"
+	# --build: fake-erp is this checkout's, never an image an older one left.
+	"${COMPOSE[@]}" up -d --wait --build "${SERVICES[@]}"
 	wait_for "LocalStack KMS key ${KMS_ALIAS}" 60 \
 		"${COMPOSE[@]}" exec -T localstack awslocal kms describe-key --key-id "$KMS_ALIAS" || exit 1
 	wait_for "Mailpit" 30 curl -fsS "http://127.0.0.1:${MAILPIT_PORT}/api/v1/info" || exit 1
@@ -252,8 +270,10 @@ cmd_provision() {
 			--arg mailpit "http://127.0.0.1:${MAILPIT_PORT}" \
 			--arg web "$WEB_ORIGIN" --arg api "$API_ORIGIN" \
 			--arg api_loopback "http://127.0.0.1:${API_PORT}" \
+			--arg fake_erp "$FAKE_ERP_URL" --arg verifier "$QBO_VERIFIER" \
 			'{slug: $slug, name: $name, admin_email: $email, mailpit_url: $mailpit,
-			  web_origin: $web, api_origin: $api, api_loopback_url: $api_loopback}' \
+			  web_origin: $web, api_origin: $api, api_loopback_url: $api_loopback,
+			  fake_erp_url: $fake_erp, qbo_webhook_verifier: $verifier}' \
 			>"$STATE_DIR/tenant.json"
 	)
 	echo "==> tenant '${SLUG}' provisioned; admin login written to ${STATE_DIR}/tenant.json"
@@ -261,6 +281,7 @@ cmd_provision() {
 
 cmd_logs() {
 	docker logs "$API_CONTAINER"
+	"${COMPOSE[@]}" logs fake-erp
 }
 
 cmd_down() {

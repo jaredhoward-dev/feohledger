@@ -1,10 +1,15 @@
-import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { createHmac, randomUUID } from 'node:crypto';
+
+import { test, expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 import {
 	API_LOOPBACK,
+	API_ORIGIN,
+	QBO,
 	REAL,
 	STATE_FILE,
 	awaitEmail,
+	dateInDays,
 	expectNoPageOverflow,
 	inboxIds,
 	isTenantRoot,
@@ -40,10 +45,21 @@ import {
  *      re-raised by their own approval (decisions §420, §422);
  *   5. the AP Manager sets a password from the link, verifies the supplier,
  *      approves the invoice and records it paid outside FeohLedger;
- *   6. the admin resets the AP Manager's password: the old one stops working,
+ *   6. the admin connects QuickBooks and brings its chart of accounts and
+ *      vendors across, from the links the connection offers;
+ *   7. the admin keys a bill from one of those vendors, coded to one of those
+ *      accounts, is told someone else must approve it, and submits it to the
+ *      AP Manager, who does. The admin sends it to QuickBooks;
+ *   8. somebody pays the bill in QuickBooks, whose webhook brings it back paid
+ *      (decisions §938);
+ *   9. the admin resets the AP Manager's password: the old one stops working,
  *      a new set-password link arrives by email, and the password it sets
  *      works;
- *   7. the admin signs back in, through the TOTP challenge.
+ *  10. the admin signs back in, through the TOTP challenge.
+ *
+ * The person working in QuickBooks is the one part no browser plays: fake-erp's
+ * `/__qbo/pay-bill` stands in for them, and this file signs and posts the
+ * webhook Intuit would, since a container cannot reach the API's loopback port.
  *
  * Three browser contexts, one per person, for the whole journey — the way two
  * people on two laptops would do it, and it means the admin signs in with a
@@ -76,6 +92,8 @@ let invoiceId = '';
 let vendorId = '';
 let managerLink = '';
 let controllerLink = '';
+let qboInvoiceId = '';
+let qboBillId = '';
 
 const ADMIN_PASSWORD = 'Day-One-Owner-Passw0rd';
 const MANAGER_PASSWORD = 'Day-One-Manager-Passw0rd';
@@ -479,6 +497,202 @@ test('AP Manager records it paid outside FeohLedger', async () => {
 		headers: await headers(manager)
 	});
 	expect(((await invoice.json()) as { status: string }).status).toBe('paid');
+});
+
+/** One invoice as the API holds it: for waiting on work done after a response,
+ *  never in place of what the customer sees. */
+async function invoiceStatus(page: Page, id: string): Promise<string> {
+	const resp = await page.request.get(api(`/api/invoices/${id}`), { headers: await headers(page) });
+	expect(resp.status()).toBe(200);
+	return ((await resp.json()) as { status: string }).status;
+}
+
+/** Why the last push failed, from the invoice's own history. */
+async function pushFailure(page: Page, id: string): Promise<string> {
+	const resp = await page.request.get(api(`/api/invoices/${id}/audit-log`), {
+		headers: await headers(page)
+	});
+	const rows = (await resp.json()) as { action: string; details: unknown }[];
+	return JSON.stringify(rows.find((r) => r.action === 'invoice.erp_failed')?.details ?? null);
+}
+
+/** The bill's row on a freshly loaded invoice list. */
+async function qboInvoiceRow(page: Page): Promise<Locator> {
+	await page.goto('/invoices');
+	const row = page.locator('table tbody tr', { hasText: QBO.invoiceNumber });
+	await expect(row).toBeVisible();
+	return row;
+}
+
+/** Open the bill from that row, once the server has said what may be done to it. */
+async function openQboInvoice(page: Page): Promise<Locator> {
+	await qboInvoiceRow(page);
+	const verdicts = page.waitForResponse(
+		(r) => r.url().endsWith(`/api/invoices/${qboInvoiceId}/review-actions`) && r.status() === 200
+	);
+	await page.getByRole('button', { name: `Edit invoice ${QBO.invoiceNumber}` }).click();
+	await verdicts;
+	const modal = page.locator('div.modal[role="dialog"]');
+	await expect(modal).toBeVisible();
+	return modal;
+}
+
+test('admin connects QuickBooks and is told what comes next', async () => {
+	// The company picked on Intuit's consent screen: the fake shows no screen,
+	// and reads the choice from a cookie on its own origin.
+	await admin
+		.context()
+		.addCookies([{ name: 'fake_qbo_realm', value: QBO.realm, url: t().fake_erp_url }]);
+
+	await admin.goto('/organization?section=erp');
+	const card = admin.getByTestId('erp-panel');
+	await card.getByTestId('erp-provider-select').selectOption('quickbooks_online');
+	await expect(card.getByTestId('erp-oauth-state')).toHaveText(
+		'Not connected to QuickBooks Online yet.'
+	);
+
+	const returned = admin.waitForRequest(
+		(r) => r.isNavigationRequest() && r.url().startsWith(`${API_ORIGIN}/api/erp/oauth/callback?`)
+	);
+	await card.getByRole('button', { name: 'Connect to QuickBooks Online' }).click();
+	await returned;
+	await expect(card.getByTestId('erp-status')).toHaveText('QuickBooks Online is now connected.');
+	await expect(card.getByTestId('erp-oauth-state')).toHaveText(
+		`Connected to QuickBooks Online (company ${QBO.realm}).`
+	);
+	await expectNoPageOverflow(admin);
+});
+
+test('admin brings the QuickBooks chart and vendors across', async () => {
+	// Following the connection's own links, from the page it left them on.
+	const next = admin.getByTestId('erp-next-step');
+	await next.getByRole('link', { name: 'Open the chart of accounts' }).click();
+	await admin.waitForURL(/\/gl-accounts$/);
+	await admin.getByRole('button', { name: 'Sync from accounting system' }).click();
+	await expect(
+		admin.locator('.toast', {
+			hasText: `Synced ${QBO.activeAccounts} new and 0 updated accounts.`
+		})
+	).toBeVisible();
+	// The code column alone: its sub-accounts name it as their parent.
+	await expect(
+		admin.locator('table tbody td:first-child').getByText(QBO.account, { exact: true })
+	).toBeVisible();
+	await expectNoPageOverflow(admin);
+
+	await admin.goto('/organization?section=erp');
+	await next.getByRole('link', { name: 'Open vendors' }).click();
+	await admin.waitForURL(/\/vendors$/);
+	await admin.getByRole('button', { name: 'Sync from accounting system' }).click();
+	await expect(
+		admin.locator('.toast', {
+			hasText: `Synced ${QBO.activeVendors} new, 0 updated and 0 unchanged vendors.`
+		})
+	).toBeVisible();
+	await admin.getByRole('textbox', { name: 'Search vendors' }).fill(QBO.vendorName);
+	const row = admin.locator('table tbody tr', { hasText: QBO.vendorName });
+	await expect(row.getByRole('img', { name: `Linked to ERP: ${QBO.vendorId}` })).toBeVisible();
+	await expectNoPageOverflow(admin);
+});
+
+test('admin keys a bill, codes it, and submits it to the AP Manager', async () => {
+	await admin.goto('/invoices');
+	await admin.getByRole('button', { name: '+ Create Invoice' }).click();
+	const form = admin.getByRole('dialog', { name: 'Create Invoice' });
+	await form.getByTestId('create-invoice-vendor').fill(QBO.vendorName);
+	await form.getByLabel('Invoice #').fill(QBO.invoiceNumber);
+	await form.locator('label', { hasText: 'Amount' }).locator('input').fill(QBO.amount);
+	await form.getByLabel('Invoice date').fill(dateInDays(-1));
+	await form.getByLabel('Due Date').fill(dateInDays(29));
+	await form.getByLabel('GL Account').selectOption({ label: QBO.account });
+	const created = admin.waitForResponse(
+		(r) => r.url().endsWith('/api/invoices') && r.request().method() === 'POST'
+	);
+	await form.getByRole('button', { name: 'Create', exact: true }).click();
+	const resp = await created;
+	expect(resp.status()).toBe(201);
+	qboInvoiceId = ((await resp.json()) as { id: string }).id;
+	await expect(form).toBeHidden();
+
+	const modal = await openQboInvoice(admin);
+	await modal.getByLabel('Assign approver').selectOption({ label: REAL.managerName });
+	await modal.getByRole('button', { name: 'Submit for Review' }).click();
+	await expect(modal).toBeHidden();
+	await expect((await qboInvoiceRow(admin)).locator('.badge')).toHaveText('Ready for Review');
+
+	// The person who keyed it cannot sign it, and the page says who can.
+	const submitted = await openQboInvoice(admin);
+	await expect(submitted.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+	await expect(submitted.getByTestId('approve-refusal')).toHaveText(
+		'You created or changed this invoice, so someone else must approve it.'
+	);
+});
+
+test('AP Manager approves the bill', async () => {
+	const modal = await openQboInvoice(manager);
+	await modal.getByRole('button', { name: 'Approve', exact: true }).click();
+	await expect(modal).toBeHidden();
+	await expect((await qboInvoiceRow(manager)).locator('.badge')).toHaveText('Approved');
+});
+
+test('admin sends the bill to QuickBooks, which gives it a number', async () => {
+	const modal = await openQboInvoice(admin);
+	await modal.getByRole('button', { name: 'Send to accounting system' }).click();
+	await expect(modal).toBeHidden();
+
+	// The push runs after the response; its end is the signal, either way.
+	await expect
+		.poll(() => invoiceStatus(admin, qboInvoiceId))
+		.toMatch(/^(posted_in_erp|failed)$/);
+	const row = await qboInvoiceRow(admin);
+	await expect(row.locator('.badge'), await pushFailure(admin, qboInvoiceId)).toHaveText(
+		'Posted in accounting system'
+	);
+
+	const posted = await openQboInvoice(admin);
+	const reference = posted.getByTestId('erp-reference').locator('code');
+	await expect(reference).toHaveText(/^\d+$/);
+	qboBillId = (await reference.innerText()).trim();
+});
+
+test('the bill is paid in QuickBooks, and reads paid here', async () => {
+	const paid = await admin.request.post(`${t().fake_erp_url}/__qbo/pay-bill`, {
+		data: { id: qboBillId, pay_type: 'Check' }
+	});
+	expect(paid.status(), await paid.text()).toBe(200);
+
+	// Intuit tells the app within minutes; the sweep behind it runs every six
+	// hours, so the webhook is what a customer's first day hears through.
+	const body = JSON.stringify([
+		{
+			specversion: '1.0',
+			id: randomUUID(),
+			source: 'intuit.day-one',
+			type: 'qbo.bill.updated.v1',
+			time: new Date().toISOString(),
+			intuitentityid: qboBillId,
+			intuitaccountid: QBO.realm,
+			data: {}
+		}
+	]);
+	const delivered = await admin.request.post(api('/api/erp/webhook/quickbooks'), {
+		headers: {
+			'Content-Type': 'application/json',
+			'intuit-signature': createHmac('sha256', t().qbo_webhook_verifier)
+				.update(body)
+				.digest('base64')
+		},
+		data: body
+	});
+	expect(delivered.status()).toBe(204);
+	await expect.poll(() => invoiceStatus(admin, qboInvoiceId)).toBe('paid');
+
+	await expect((await qboInvoiceRow(admin)).locator('.badge')).toHaveText('Paid');
+	await admin.goto('/payments?tab=history');
+	const history = admin.locator('table tbody tr', { hasText: QBO.invoiceNumber });
+	await expect(history.getByTestId('payment-external')).toHaveText('Paid outside FeohLedger');
+	await expect(history).toContainText(`$${QBO.amount}`);
+	await expectNoPageOverflow(admin);
 });
 
 test("admin resets the AP Manager's password; a new link sets the next one", async () => {

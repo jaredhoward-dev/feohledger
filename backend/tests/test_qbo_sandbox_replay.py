@@ -560,6 +560,24 @@ async def test_a_confirmed_choice_settles_a_locked_out_account_for_good(realdb, 
     assert chart["Truck:Depreciation"].erp_account_id == "39"
 
 
+async def test_a_first_customers_syncs_bring_every_active_record_and_ask_nothing(realdb, sandbox):
+    """An empty workspace, as the day-one journey leaves it (decisions §938):
+    every active account and vendor is created, no inactive one, and no name
+    needs a person to choose."""
+    chart = (await _sync_chart(realdb)).summary(capped=False)
+    assert (chart["created"], chart["updated"]) == (90, 0)
+    assert chart["conflicts"] == [] and chart["unlinked"] == []
+
+    pulled = [dataclasses.asdict(v) for v in await _adapter().list_vendors()]
+    async with realdb.sessionmaker(TENANT)() as s:
+        vendors = await sync_vendors_from_erp(
+            s, realdb.info(TENANT).org_id, pulled, realm=LINK_REALM
+        )
+        await s.commit()
+    assert (vendors["created"], vendors["updated"], vendors["unchanged"]) == (28, 0, 0)
+    assert vendors["conflicts"] == []
+
+
 async def test_the_live_vendor_sync_replays_exactly(realdb, sandbox):
     org_id = realdb.info(TENANT).org_id
     async with realdb.sessionmaker(TENANT)() as s:

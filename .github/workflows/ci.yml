@@ -111,6 +111,8 @@ jobs:
               - 'frontend/**'
               - 'deploy/**'
               - 'scripts/day-one/**'
+              # The QuickBooks the journey connects to.
+              - 'tools/fake-erp/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - '.github/workflows/ci.yml'
@@ -1935,7 +1937,7 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
-      - name: Start an empty stack (Postgres, Redis, MinIO, Mailpit, LocalStack + KMS)
+      - name: Start an empty stack (Postgres, Redis, MinIO, Mailpit, LocalStack + KMS, fake QuickBooks)
         run: scripts/day-one/stack.sh up
 
       - name: Build the production API image
@@ -2006,7 +2008,7 @@ jobs:
         run: |
           scripts/day-one/stack.sh logs 2>&1 | tail -300 || true
           docker compose -p feoh-day-one -f backend/docker-compose.yml -f scripts/day-one/compose.yml \
-            --profile mail --profile aws logs --tail 200 || true
+            --profile mail --profile aws --profile erp logs --tail 200 || true
 
   # Migration safety (issue #800 Q1; backend/docs/database.md § Migration
   # safety checks). Every revision fans out to every tenant database, so a

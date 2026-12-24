@@ -31,6 +31,10 @@ export interface DayOneTenant {
 	api_origin: string;
 	/** The same API for requests made outside the browser. */
 	api_loopback_url: string;
+	/** fake-erp, which plays QuickBooks. */
+	fake_erp_url: string;
+	/** The token the stack's Intuit app signs its webhooks with. */
+	qbo_webhook_verifier: string;
 }
 
 export const STATE_FILE = resolve(
@@ -91,6 +95,39 @@ export const REAL = {
 	total: TAX.amount,
 	lines: TAX.lines
 } as const;
+
+/**
+ * The QuickBooks company the customer connects: fake-erp's copy of Intuit's
+ * sample company, as recorded (`tools/fake-erp/fixtures/qbo_sandbox_company.json`,
+ * read here so a name is never respelled). Its realm picks it on the fake's
+ * consent screen.
+ */
+const COMPANY = JSON.parse(
+	readFileSync(resolve(REPO_ROOT, 'tools/fake-erp/fixtures/qbo_sandbox_company.json'), 'utf8')
+) as {
+	realm: string;
+	accounts: { Id: string; FullyQualifiedName: string; Active: boolean }[];
+	vendors: { Id: string; DisplayName: string; Active: boolean }[];
+};
+const byId = <T extends { Id: string }>(rows: T[], id: string): T => rows.find((r) => r.Id === id)!;
+
+/** The bill the customer keys against that company. Every value is what a real
+ *  first bill has: not a round figure, dated yesterday, due in a month. */
+export const QBO = {
+	realm: COMPANY.realm,
+	activeAccounts: COMPANY.accounts.filter((a) => a.Active).length,
+	activeVendors: COMPANY.vendors.filter((v) => v.Active).length,
+	vendorId: '46',
+	vendorName: byId(COMPANY.vendors, '46').DisplayName,
+	account: byId(COMPANY.accounts, '63').FullyQualifiedName,
+	invoiceNumber: 'NLB-20417',
+	amount: '412.37'
+} as const;
+
+/** A `<input type="date">` value, `days` from today. */
+export function dateInDays(days: number): string {
+	return isoDate(new Date(Date.now() + days * 86_400_000));
+}
 
 /** Escape text for an XML element or attribute value. `&` first, or the
  *  entities the later replacements introduce would be escaped again. */
