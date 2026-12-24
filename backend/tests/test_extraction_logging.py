@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import uuid
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -206,18 +207,20 @@ async def test_dispatch_run_local_logs_class_name_not_raw_message(caplog):
 
     _run_local opens a control session (needs ``org.db_name``) then a tenant
     session (needs the invoice). We return a single "universal" row from every
-    mocked session — it carries both ``db_name`` and a non-``pending`` status so
-    the ``_fail_invoice_safely`` fallback finds nothing to transition — which
-    makes the mock independent of the exact session-open order.
+    mocked session — it is both the org and the invoice the claimed job names —
+    which makes the mock independent of the exact session-open order.
     """
     from app.models.invoice import InvoiceStatus
     from app.services import extraction_dispatch as ed
+    from app.services import extraction_jobs
 
+    since = datetime.now(UTC)
     universal = SimpleNamespace(
         id=uuid.uuid4(),
         db_name="feoh_test",
         settings={},
-        status=InvoiceStatus("failed"),  # not 'pending' → fallback no-ops
+        status=InvoiceStatus("pending"),
+        pending_since=since,
         file_key="invoices/test.pdf",
     )
 
@@ -264,9 +267,14 @@ async def test_dispatch_run_local_logs_class_name_not_raw_message(caplog):
         patch("app.services.extraction.run_extraction", AsyncMock(side_effect=_sentinel_exc()))
     )
 
+    job = extraction_jobs.ClaimedJob(universal.id, None, {}, since, uuid.uuid4(), 1)
+    stack.enter_context(patch.object(extraction_jobs, "claim", AsyncMock(return_value=job)))
+    stack.enter_context(patch.object(extraction_jobs, "finish", AsyncMock()))
+    stack.enter_context(patch.object(ed, "_fail_invoice_safely", AsyncMock()))
+
     with caplog.at_level(logging.DEBUG, logger="app.services.extraction_dispatch"):
         with stack:
-            await ed._run_local(universal.id, universal.id, uuid.uuid4())
+            await ed._run_local(universal.id, universal.id)
 
     dispatch_errors = [
         r

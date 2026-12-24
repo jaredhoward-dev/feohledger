@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import queue
 import threading
+import uuid
 from pathlib import Path
 
 import pytest
@@ -23,9 +24,11 @@ from app.services import background_drain, erp_dispatch, payment_erp_sync
 
 @pytest.fixture
 def fresh_queue(monkeypatch: pytest.MonkeyPatch) -> queue.Queue:
-    """Other tests leave jobs in the module's global queue; use our own."""
+    """Other tests leave jobs in the module's global queue; use our own. The
+    drain also closes the queue for good, so it gets its own flag."""
     q: queue.Queue = queue.Queue()
     monkeypatch.setattr(extraction, "_job_queue", q)
+    monkeypatch.setattr(extraction, "_draining", threading.Event())
     return q
 
 
@@ -70,9 +73,36 @@ async def test_a_job_still_running_at_the_deadline_is_counted(fresh_queue: queue
     _worker_holding(fresh_queue, release)
     fresh_queue.put(("queued, not started",))
     try:
-        assert await extraction.drain_local_jobs(timeout=0.05) == 2
+        # Only the running one: the other's row waits for the next container
+        # (decisions §953).
+        assert await extraction.drain_local_jobs(timeout=0.05) == 1
+        assert fresh_queue.empty()
     finally:
         release.set()
+
+
+async def test_a_draining_process_takes_no_new_job(
+    fresh_queue: queue.Queue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(extraction.settings, "extraction_mode", "local")
+    await extraction.drain_local_jobs(timeout=0)
+
+    await extraction.dispatch_extraction(uuid.uuid4(), uuid.uuid4(), None)
+    assert extraction.offer_job(uuid.uuid4(), uuid.uuid4()) is False
+    assert fresh_queue.empty()
+
+
+async def test_a_waiting_job_is_offered_once(
+    fresh_queue: queue.Queue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep sees the whole backlog on every tick."""
+    monkeypatch.setattr(extraction, "_ensure_workers", lambda: None)
+    monkeypatch.setattr(extraction, "_offered", set())
+    invoice_id, org_id = uuid.uuid4(), uuid.uuid4()
+
+    assert extraction.offer_job(invoice_id, org_id) is True
+    assert extraction.offer_job(invoice_id, org_id) is False
+    assert fresh_queue.qsize() == 1
 
 
 def test_the_worker_counts_a_job_done_even_when_it_crashes(

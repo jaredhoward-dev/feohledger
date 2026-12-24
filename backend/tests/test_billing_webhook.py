@@ -670,6 +670,7 @@ async def test_boot_refuses_unregistered_provider_with_webhook_enabled(monkeypat
     monkeypatch.setattr(settings, "billing_webhook_enabled", True)
     monkeypatch.setattr(settings, "billing_provider", "stripe")  # registered: stripe_billing
     monkeypatch.setattr(settings, "extraction_reaper_enabled", False)
+    monkeypatch.setattr(settings, "extraction_queue_enabled", False)
     monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
     monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
@@ -730,6 +731,7 @@ async def test_boot_allows_mock_provider_with_webhook_disabled(monkeypatch):
     monkeypatch.setattr(settings, "billing_webhook_enabled", False)
     monkeypatch.setattr(settings, "billing_provider", "mock")
     monkeypatch.setattr(settings, "extraction_reaper_enabled", False)
+    monkeypatch.setattr(settings, "extraction_queue_enabled", False)
     monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
     monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
@@ -749,6 +751,7 @@ async def test_boot_allows_live_provider_with_webhook_enabled(monkeypatch):
     monkeypatch.setattr(settings, "billing_webhook_enabled", True)
     monkeypatch.setattr(settings, "billing_provider", "stripe_billing")
     monkeypatch.setattr(settings, "extraction_reaper_enabled", False)
+    monkeypatch.setattr(settings, "extraction_queue_enabled", False)
     monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
     monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)

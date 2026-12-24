@@ -13,6 +13,12 @@ measured from `created_at`, the next tick failed it while the worker was still
 reading it, and the worker's own `pending → ready_for_review` was then refused. The reviewer can
 then re-trigger extraction or fall back to manual entry.
 
+In local mode an invoice whose read is in the queue is the queue's business
+(`extraction_jobs.queue_holds_invoice`, decisions §953): one still waiting is
+not timed out, and one being read is timed from when its worker claimed it. The
+reaper keeps the rest: a read that has run too long, an invoice with no job, and
+a job nothing has worked through in a day.
+
 Pure async — runs as a long-lived asyncio task started in `main.lifespan`.
 Cancelling the task (server shutdown) is handled cleanly.
 
@@ -33,6 +39,7 @@ from app.database import _make_tenant_url, control_session_factory
 from app.db_engine import create_async_engine
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
+from app.services import extraction_jobs
 from app.services.sweep_health import SWEEP_EXTRACTION_REAPER, run_sweep_loop
 
 logger = logging.getLogger(__name__)
@@ -167,6 +174,7 @@ async def _reap_tenant(
                         .where(
                             Invoice.status == InvoiceStatus.pending,
                             pending_started_at() < cutoff,
+                            ~extraction_jobs.queue_holds_invoice(cutoff),
                         )
                         # Same lock order on every replica, so two reapers queue
                         # instead of deadlocking on overlapping sets.
@@ -188,10 +196,12 @@ async def _reap_tenant(
                         inv is None
                         or inv.status is not InvoiceStatus.pending
                         or _pending_started_at(inv) >= cutoff
+                        or await extraction_jobs.queue_holds(db, invoice_id, cutoff)
                     ):
                         # Deleted, extraction completed between the id read and
-                        # the lock, or extraction was re-triggered in between
-                        # (`failed → pending` restarts the clock). End the
+                        # the lock, extraction was re-triggered in between
+                        # (`failed → pending` restarts the clock), or a worker
+                        # has just claimed its job. End the
                         # transaction so the lock is released now rather than
                         # at the end of the tick.
                         await db.rollback()
@@ -231,6 +241,8 @@ async def _reap_tenant(
                         }
                     )
                     inv.warnings = warnings
+                    # Its read is over, whoever holds the job.
+                    await extraction_jobs.drop_job(db, invoice_id)
                     await db.commit()
                 except Exception as exc:  # noqa: BLE001 — one row must not halt the tenant
                     # Class only, never the message — an asyncpg / workflow

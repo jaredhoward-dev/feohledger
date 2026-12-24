@@ -2,8 +2,8 @@
 
 DB-free: we mock the DB and extraction internals so we can assert on
 queue/worker orchestration and failure handling without a live Postgres.
-The _run_local end-to-end path is excluded — it requires real DB engines
-and is covered by the integration suite.
+The claim, the lease and the read itself run on real Postgres in
+`test_extraction_jobs.py`.
 """
 
 from __future__ import annotations
@@ -164,8 +164,8 @@ def test_ensure_workers_is_thread_safe():
 
 @pytest.mark.asyncio
 async def test_dispatch_extraction_local_puts_job_on_queue():
-    """In local mode, dispatch_extraction enqueues
-    `(invoice_id, org_id, actor_id, ExtractionOptions)`."""
+    """In local mode, dispatch_extraction names the job to try; the actor and
+    the options come from its row."""
     import app.services.extraction_dispatch as mod
 
     invoice_id = uuid.uuid4()
@@ -181,7 +181,7 @@ async def test_dispatch_extraction_local_puts_job_on_queue():
         assert mod._job_queue.qsize() == original_qsize + 1
 
         item = mod._job_queue.get_nowait()
-        assert item == (invoice_id, org_id, actor_id, mod.ExtractionOptions())
+        assert item == (invoice_id, org_id)
 
         mock_ensure.assert_called_once()
 
@@ -303,168 +303,3 @@ async def test_fail_invoice_safely_swallows_db_errors():
 
     # Must not raise
     await mod._fail_invoice_safely(db, uuid.uuid4(), None, "boom")
-
-
-# ---------------------------------------------------------------------------
-# _mark_failed
-# ---------------------------------------------------------------------------
-
-
-class _FakeDbSession:
-    """A real Python async context manager / DB session that returns a fixed
-    scalar from execute(). Using a concrete class avoids AsyncMock attribute
-    auto-creation subtleties that can produce coroutine objects in unexpected
-    places."""
-
-    def __init__(self, scalar_return_value):
-        self._scalar_rv = scalar_return_value
-        self.committed = False
-        self.added: list = []
-
-    async def execute(self, query):
-        result = MagicMock()
-        result.scalar_one_or_none = MagicMock(return_value=self._scalar_rv)
-        return result
-
-    def add(self, entry) -> None:
-        # `transition_invoice` calls `dispatch_audit`, which adds an AuditLog
-        # row through `db.add()`. We capture but otherwise ignore it.
-        self.added.append(entry)
-
-    async def commit(self):
-        self.committed = True
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        pass
-
-
-@pytest.mark.asyncio
-async def test_mark_failed_transitions_pending_invoice_to_failed():
-    """_mark_failed creates fresh engines, finds the invoice, and sets status=failed."""
-    import app.services.extraction_dispatch as mod
-    from app.models.invoice import InvoiceStatus
-
-    invoice_id = uuid.uuid4()
-    org_id = uuid.uuid4()
-
-    fake_org = SimpleNamespace(id=org_id, db_name="feoh_test")
-    fake_invoice = SimpleNamespace(
-        id=invoice_id,
-        correlation_id=uuid.uuid4(),
-        organization_id=org_id,
-        status=InvoiceStatus.pending,
-    )
-
-    ctrl_session = _FakeDbSession(fake_org)
-    tenant_session = _FakeDbSession(fake_invoice)
-
-    mock_ctrl_engine = AsyncMock()
-    mock_tenant_engine = AsyncMock()
-
-    # Identify engine by URL so extra create_async_engine calls (e.g. from
-    # app.database module-level code) don't shift the counter.
-    _TENANT_URL = "postgresql+asyncpg://localhost/feoh_test"
-
-    def make_engine(url, **kwargs):
-        if url == _TENANT_URL:
-            return mock_tenant_engine
-        return mock_ctrl_engine
-
-    def make_factory(engine, **kwargs):
-        if engine is mock_ctrl_engine:
-            return MagicMock(return_value=ctrl_session)
-        return MagicMock(return_value=tenant_session)
-
-    with (
-        patch("sqlalchemy.ext.asyncio.create_async_engine", side_effect=make_engine),
-        patch("sqlalchemy.ext.asyncio.async_sessionmaker", side_effect=make_factory),
-        patch(
-            "app.database._make_tenant_url",
-            return_value=_TENANT_URL,
-        ),
-    ):
-        await mod._mark_failed(invoice_id, org_id, "extraction crashed")
-
-    assert fake_invoice.status == InvoiceStatus.failed
-    assert tenant_session.committed is True
-    mock_ctrl_engine.dispose.assert_awaited()
-    mock_tenant_engine.dispose.assert_awaited()
-
-
-@pytest.mark.asyncio
-async def test_mark_failed_is_noop_when_org_not_found():
-    """If the org has been deleted, _mark_failed returns without touching a tenant DB."""
-    import app.services.extraction_dispatch as mod
-
-    ctrl_session = _FakeDbSession(None)  # scalar returns None → early return
-
-    mock_ctrl_engine = AsyncMock()
-    mock_tenant_engine = AsyncMock()
-
-    _TENANT_URL = "postgresql+asyncpg://localhost/feoh_test_noop"
-
-    def make_engine(url, **kwargs):
-        if url == _TENANT_URL:
-            return mock_tenant_engine
-        return mock_ctrl_engine
-
-    def make_factory(engine, **kwargs):
-        return MagicMock(return_value=ctrl_session)
-
-    with (
-        patch("sqlalchemy.ext.asyncio.create_async_engine", side_effect=make_engine),
-        patch("sqlalchemy.ext.asyncio.async_sessionmaker", side_effect=make_factory),
-    ):
-        # Must not raise
-        await mod._mark_failed(uuid.uuid4(), uuid.uuid4(), "reason")
-
-    # ctrl engine created and disposed; tenant engine never created
-    mock_ctrl_engine.dispose.assert_awaited()
-    mock_tenant_engine.dispose.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_mark_failed_does_not_transition_non_pending_invoice():
-    """An invoice already in failed/done state is left unchanged."""
-    import app.services.extraction_dispatch as mod
-    from app.models.invoice import InvoiceStatus
-
-    invoice_id = uuid.uuid4()
-    org_id = uuid.uuid4()
-
-    fake_org = SimpleNamespace(id=org_id, db_name="feoh_test")
-    fake_invoice = SimpleNamespace(id=invoice_id, status=InvoiceStatus.done)
-
-    ctrl_session = _FakeDbSession(fake_org)
-    tenant_session = _FakeDbSession(fake_invoice)
-
-    mock_ctrl_engine = AsyncMock()
-    mock_tenant_engine = AsyncMock()
-
-    _TENANT_URL = "postgresql+asyncpg://localhost/feoh_test"
-
-    def make_engine(url, **kwargs):
-        if url == _TENANT_URL:
-            return mock_tenant_engine
-        return mock_ctrl_engine
-
-    def make_factory(engine, **kwargs):
-        if engine is mock_ctrl_engine:
-            return MagicMock(return_value=ctrl_session)
-        return MagicMock(return_value=tenant_session)
-
-    with (
-        patch("sqlalchemy.ext.asyncio.create_async_engine", side_effect=make_engine),
-        patch("sqlalchemy.ext.asyncio.async_sessionmaker", side_effect=make_factory),
-        patch(
-            "app.database._make_tenant_url",
-            return_value=_TENANT_URL,
-        ),
-    ):
-        await mod._mark_failed(invoice_id, org_id, "reason")
-
-    assert fake_invoice.status == InvoiceStatus.done
-    assert tenant_session.committed is False

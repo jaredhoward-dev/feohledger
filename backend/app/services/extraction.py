@@ -1122,6 +1122,11 @@ async def run_extraction(
             retrieve_similar,
         )
 
+        # Hand the connection back before the providers are called (embeddings
+        # here, the model below): the reads above opened a transaction, and it
+        # would otherwise sit idle for as long as they take to answer. Local
+        # mode renews the job's lease on that connection (decisions §953).
+        await db.commit()
         invoice_text = await read_invoice_text(file_bytes)
         neighbors = await retrieve_similar(db, invoice_text, exclude_invoice_id=invoice_id)
         if neighbors:
@@ -1138,6 +1143,8 @@ async def run_extraction(
 
         # Build a fresh adapter now that config is fully populated.
         adapter = get_extraction_adapter(config)
+        # No transaction is held while the model answers.
+        await db.commit()
 
         result = await adapter.extract(
             file_bytes=file_bytes,
@@ -1720,76 +1727,97 @@ async def run_extraction(
                 "[extraction] Failed-usage row not recorded: %s", type(meter_exc).__name__
             )
 
-        # Create exception record (shared chokepoint → emits `exception.raised`)
-        from app.services.exception_service import create_exception
-        from app.services.invoice_warning_catalog import exception_finding
-
-        # The exception CLASS, never `str(exc)`: a provider or parser error's
-        # message can quote the document it choked on (a vendor's bank line, a
-        # tax id), and this row is what every AP user reads in the exception
-        # queue (decisions §358).
-        failed = exception_finding("extraction_failed", errorClass=type(exc).__name__)
-        # One open row per invoice: a Re-extract that fails again restates the
-        # row already in the queue (its latest error class) rather than adding
-        # another, which filled the queue with one duplicate per attempt
-        # (issue #804). A resolved or dismissed row is history; a new failure
-        # after it opens a new one.
-        from app.models.exception import Exception as APException
-
-        still_open = (
-            (
-                await db.execute(
-                    sa_select(APException)
-                    .where(
-                        APException.invoice_id == invoice.id,
-                        APException.exception_type == "extraction_failed",
-                        APException.status.in_(["open", "escalated"]),
-                    )
-                    .order_by(APException.created_at.desc())
-                    .limit(1)
-                )
-            )
-            .scalars()
-            .first()
-        )
-        if still_open is not None:
-            still_open.description = failed["message"]
-            still_open.description_code = failed["code"]
-            still_open.description_params = failed["params"]
-        else:
-            await create_exception(
-                db,
-                exception_type="extraction_failed",
-                severity="error",
-                description=failed["message"],
-                description_code=failed["code"],
-                description_params=failed["params"],
-                status="open",
-                organization_id=invoice_org_id,
-                invoice=invoice,  # exception follows its invoice (P2)
-                # The extraction worker raised this; a provider/parse failure
-                # is nobody's act.
-                raised_by_user_id=None,
-            )
-
-        # Transition pending → failed
-        await transition_invoice(
+        await fail_read(
             db,
             invoice,
-            InvoiceStatus.failed,
             actor_id=actor_id,
-            action_name="invoice.extraction_failed",
-            # `error` is the raw text, for an operator (decisions §358);
-            # `reason_code` is the closed, PII-free code a reader is shown.
-            details={"error": str(exc), "reason_code": extraction_failure_reason(exc)},
+            error_class=type(exc).__name__,
+            error=str(exc),
+            reason_code=extraction_failure_reason(exc),
+        )
+        await db.commit()
+
+
+async def fail_read(
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    actor_id: uuid.UUID | None,
+    error_class: str,
+    error: str,
+    reason_code: str,
+) -> None:
+    """Record that a ``pending`` invoice's read failed, for the caller to commit:
+    the exception row, the move to ``failed`` and the workflow's state. The
+    caller holds the invoice's row lock."""
+    # Create exception record (shared chokepoint → emits `exception.raised`)
+    from app.services.exception_service import create_exception
+    from app.services.invoice_warning_catalog import exception_finding
+
+    # The exception CLASS, never `str(exc)`: a provider or parser error's
+    # message can quote the document it choked on (a vendor's bank line, a
+    # tax id), and this row is what every AP user reads in the exception
+    # queue (decisions §358).
+    failed = exception_finding("extraction_failed", errorClass=error_class)
+    # One open row per invoice: a Re-extract that fails again restates the
+    # row already in the queue (its latest error class) rather than adding
+    # another, which filled the queue with one duplicate per attempt
+    # (issue #804). A resolved or dismissed row is history; a new failure
+    # after it opens a new one.
+    from app.models.exception import Exception as APException
+
+    still_open = (
+        (
+            await db.execute(
+                sa_select(APException)
+                .where(
+                    APException.invoice_id == invoice.id,
+                    APException.exception_type == "extraction_failed",
+                    APException.status.in_(["open", "escalated"]),
+                )
+                .order_by(APException.created_at.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if still_open is not None:
+        still_open.description = failed["message"]
+        still_open.description_code = failed["code"]
+        still_open.description_params = failed["params"]
+    else:
+        await create_exception(
+            db,
+            exception_type="extraction_failed",
+            severity="error",
+            description=failed["message"],
+            description_code=failed["code"],
+            description_params=failed["params"],
+            status="open",
+            organization_id=invoice.organization_id,
+            invoice=invoice,  # exception follows its invoice (P2)
+            # The extraction worker raised this; a provider/parse failure
+            # is nobody's act.
+            raised_by_user_id=None,
         )
 
-        instance = await get_workflow_instance(db, invoice_id)
-        if instance:
-            instance.state = "failed"
-            instance.state_data = {**(instance.state_data or {}), "error": str(exc)}
+    # Transition pending → failed
+    await transition_invoice(
+        db,
+        invoice,
+        InvoiceStatus.failed,
+        actor_id=actor_id,
+        action_name="invoice.extraction_failed",
+        # `error` is the raw text, for an operator (decisions §358);
+        # `reason_code` is the closed, PII-free code a reader is shown.
+        details={"error": error, "reason_code": reason_code},
+    )
 
-        await db.commit()
+    instance = await get_workflow_instance(db, invoice.id)
+    if instance:
+        instance.state = "failed"
+        instance.state_data = {**(instance.state_data or {}), "error": error}
 
 
 # Sentinel values to treat as "no extraction." Vision models routinely

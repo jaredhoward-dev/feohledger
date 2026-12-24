@@ -31,6 +31,7 @@ from app.models.expense import (
     PreapprovalStatus,
     ReconciliationStatus,
 )
+from app.models.extraction_job import ExtractionJob
 from app.models.gl_account import GLAccount, GLAccountErpLink
 from app.models.international_tax import IntlTaxRecord, TaxKind
 from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceLineItem
@@ -172,6 +173,7 @@ __all__ = [
     "ExpenseReport",
     "ExpenseReportStatus",
     "ExpenseStatus",
+    "ExtractionJob",
     "GLAccount",
     "GLAccountErpLink",
     "GoodsReceipt",

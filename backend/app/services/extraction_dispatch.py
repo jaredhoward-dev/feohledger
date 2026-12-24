@@ -1,8 +1,14 @@
 """Extraction dispatch — routes extraction to local background task or SQS/Lambda.
 
-Local mode uses a single worker thread with a job queue so that extractions
-run one at a time.  This prevents concurrent uploads from triggering parallel
-AI API calls that get rate-limited (429) and fail.
+Local mode keeps its queue in the tenant database (`services/extraction_jobs`,
+decisions §953) and runs it on a small pool of worker threads, which bounds the
+parallel AI calls a bulk upload makes. What is in memory here is only a list of
+which jobs to try next: losing it with the process loses nothing, because
+`services/extraction_queue_sweep` in whichever container is running finds the
+rows again.
+
+A door that starts a read makes two calls: `queue_extraction` before it commits
+the invoice, `dispatch_extraction` after.
 """
 
 import asyncio
@@ -12,10 +18,17 @@ import queue
 import threading
 import uuid
 from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING
 
 import boto3
 
 from app.config import settings
+from app.services import extraction_jobs
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models.invoice import Invoice
 
 logger = logging.getLogger(__name__)
 
@@ -25,10 +38,8 @@ class ExtractionOptions:
     """Per-job extraction modifiers, carried across BOTH dispatch modes.
 
     Every field defaults to ``False`` — the unchanged ingest behaviour — so an
-    older in-flight job (a local queue tuple that predates this field, an SQS
-    message written by an older deploy) decodes to exactly what it used to do.
-    New options belong here rather than as extra positional tuple slots, so the
-    queue tuple's shape stops changing.
+    older in-flight job (an ``extraction_jobs`` row or an SQS message written by
+    an older deploy) decodes to exactly what it used to do.
 
     ``skip_vendor_match`` / ``suppress_auto_approve`` / ``land_in_draft`` are
     documented on ``services.extraction.run_extraction``. The first two exist
@@ -43,7 +54,7 @@ class ExtractionOptions:
 
     @classmethod
     def from_payload(cls, payload: dict | None) -> "ExtractionOptions":
-        """Decode the SQS message body. An absent key is ``False``."""
+        """Decode a job row's options or an SQS body. An absent key is ``False``."""
         data = payload or {}
         return cls(
             skip_vendor_match=bool(data.get("skip_vendor_match", False)),
@@ -56,18 +67,21 @@ class ExtractionOptions:
 
 
 # ---------------------------------------------------------------------------
-# Local extraction queue — a small pool of worker threads processes jobs
-# concurrently (default 3).  Keeps throughput high for bulk uploads while
-# staying under typical AI-provider rate limits.
+# Local workers — a small pool of threads (default 3).  Keeps throughput high
+# for bulk uploads while staying under typical AI-provider rate limits.
 # ---------------------------------------------------------------------------
 
 _WORKER_COUNT = 3
-# `(invoice_id, org_id, actor_id, options)`. The 4th slot is optional on read —
-# see `_extraction_worker` — so a job already sitting in the queue when this
-# module is reloaded (dev auto-reload) still drains instead of raising.
+# `(invoice_id, org_id)`: a job to try. Its claim, options and actor are read
+# from its row; one that is gone or held elsewhere is simply skipped.
 _job_queue: queue.Queue[tuple] = queue.Queue()
 _worker_threads: list[threading.Thread] = []
 _worker_lock = threading.Lock()
+# Invoices on `_job_queue` or in a worker's hands, so the queue sweep does not
+# add the whole backlog again on every tick. Guarded by `_worker_lock`.
+_offered: set[uuid.UUID] = set()
+# Set while the process is stopping: nothing more is claimed.
+_draining = threading.Event()
 
 
 def _ensure_workers() -> None:
@@ -83,7 +97,7 @@ def _ensure_workers() -> None:
 
 
 def _extraction_worker() -> None:
-    """Drain the job queue, processing one extraction at a time.
+    """Work through the local queue, one extraction at a time.
 
     Exits after 120 s of idle time so we don't keep a thread alive when
     there's no upload activity.  The next ``dispatch_extraction`` call
@@ -98,28 +112,28 @@ def _extraction_worker() -> None:
             break  # idle timeout — exit
 
         try:
-            _process_job(job)
+            if not _draining.is_set():
+                _process_job(job)
         finally:
+            with _worker_lock:
+                _offered.discard(job[0])
             # Counted done only once the job has finished, crashed or not:
             # `drain_local_jobs` waits on this count at shutdown.
             _job_queue.task_done()
 
 
 def _process_job(job: tuple) -> None:
-    """Run one queued extraction on a fresh event loop; never raises."""
-    # Tolerant unpack: a job enqueued before the options slot existed is a
-    # 3-tuple, and must not crash the worker (which would strand the
-    # invoice in `pending` with no `failed` transition).
-    invoice_id, org_id, actor_id = job[0], job[1], job[2]
-    options = (
-        job[3] if len(job) > 3 and isinstance(job[3], ExtractionOptions) else (ExtractionOptions())
-    )
+    """Try one job on a fresh event loop; never raises.
 
-    logger.info("[extraction] Worker picked up job for invoice %s", invoice_id)
+    An error that gets this far (a database that cannot be reached, say) leaves
+    the job's row alone. Unclaimed, the sweep offers it again; claimed, it is
+    free once its lease runs out, and its attempts are bounded.
+    """
+    invoice_id, org_id = job
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        loop.run_until_complete(_run_local(invoice_id, org_id, actor_id, options))
+        loop.run_until_complete(_run_local(invoice_id, org_id))
     except Exception as exc:
         # Class name only — a pipeline exception can carry extracted PII.
         logger.error(
@@ -127,18 +141,40 @@ def _process_job(job: tuple) -> None:
             invoice_id,
             exc.__class__.__name__,
         )
-        try:
-            loop.run_until_complete(
-                _mark_failed(invoice_id, org_id, "Extraction crashed unexpectedly")
-            )
-        except Exception as mark_exc:
-            logger.error(
-                "[extraction] Failed to mark invoice %s failed after crash: %s",
-                invoice_id,
-                mark_exc.__class__.__name__,
-            )
     finally:
         loop.close()
+
+
+def offer_job(invoice_id: uuid.UUID, org_id: uuid.UUID) -> bool:
+    """Put a waiting job on this process's queue unless it is already there or
+    running here; True when added. The queue sweep's entry point."""
+    if _draining.is_set():
+        return False
+    with _worker_lock:
+        if invoice_id in _offered:
+            return False
+        _offered.add(invoice_id)
+    _job_queue.put((invoice_id, org_id))
+    _ensure_workers()
+    return True
+
+
+def resume_local_jobs() -> None:
+    """Let the workers claim again. The lifespan calls it at startup, for a
+    process that ran an earlier lifespan to its shutdown (tests do)."""
+    _draining.clear()
+
+
+def _discard_untried_jobs() -> None:
+    """Empty the in-memory list. The rows stay for the next container."""
+    while True:
+        try:
+            job = _job_queue.get_nowait()
+        except queue.Empty:
+            return
+        with _worker_lock:
+            _offered.discard(job[0])
+        _job_queue.task_done()
 
 
 def _wait_for_jobs(timeout: float) -> int:
@@ -148,41 +184,66 @@ def _wait_for_jobs(timeout: float) -> int:
 
 
 async def drain_local_jobs(*, timeout: float) -> int:
-    """Wait up to ``timeout`` seconds for every queued and running local
-    extraction to finish; return how many were still unfinished.
+    """Stop claiming, and wait up to ``timeout`` seconds for the extractions
+    already running here; return how many were still unfinished.
 
-    The lifespan shutdown's step (`services/background_drain`), so a deploy
-    that stops this container (deploy/lib.sh feoh_roll_api) lets the jobs it
-    holds finish instead of killing them with the process: the queue is in
-    memory and the workers are daemon threads. One still unfinished at the
-    deadline dies with the process, and its invoice stays `pending` until the
-    extraction reaper fails it (`extraction_timeout_seconds`) for a retry.
-    Lambda mode queues nothing here, so it returns 0 at once.
+    The lifespan shutdown's step (`services/background_drain`). A job not yet
+    started stays in the database for the container that replaces this one
+    (deploy/lib.sh feoh_roll_api starts it first). A read still running at the
+    deadline dies with the process, and is run again once its lease runs out.
+    Lambda mode runs nothing here, so it returns 0 at once.
     """
+    _draining.set()
+    _discard_untried_jobs()
     if _job_queue.unfinished_tasks == 0:
         return 0
     return await asyncio.to_thread(_wait_for_jobs, timeout)
 
 
 # ---------------------------------------------------------------------------
-# Public entry point
+# Public entry points
 # ---------------------------------------------------------------------------
 
 
-async def dispatch_extraction(
-    invoice_id: uuid.UUID,
-    org_id: uuid.UUID,
-    actor_id: uuid.UUID,
+async def queue_extraction(
+    db: AsyncSession,
+    invoice: Invoice,
+    actor_id: uuid.UUID | None,
     *,
     skip_vendor_match: bool = False,
     suppress_auto_approve: bool = False,
     land_in_draft: bool = False,
 ) -> None:
-    """Trigger extraction via the configured mode (local or lambda).
+    """Record the read this invoice is owed, in the caller's transaction.
 
-    The keyword flags are carried unchanged to ``run_extraction`` in BOTH
-    modes — through the local queue tuple and through the SQS message body —
-    and both default to today's behaviour. See ``ExtractionOptions``.
+    Call it after the status is set and before the commit, so an invoice is
+    never ``pending`` without its job, then `dispatch_extraction` with the same
+    flags after the commit. Lambda mode's queue is SQS, so it records nothing.
+    """
+    if settings.extraction_mode == "lambda":
+        return
+    options = ExtractionOptions(
+        skip_vendor_match=skip_vendor_match,
+        suppress_auto_approve=suppress_auto_approve,
+        land_in_draft=land_in_draft,
+    )
+    await extraction_jobs.record_job(db, invoice, actor_id=actor_id, options=options.as_payload())
+
+
+async def dispatch_extraction(
+    invoice_id: uuid.UUID,
+    org_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
+    *,
+    skip_vendor_match: bool = False,
+    suppress_auto_approve: bool = False,
+    land_in_draft: bool = False,
+) -> None:
+    """Start the read, once the invoice is committed.
+
+    Lambda mode sends the SQS message, flags included. Local mode tells this
+    process's workers about the job `queue_extraction` recorded; the actor and
+    the flags come from that row, so without one nothing runs.
     """
     options = ExtractionOptions(
         skip_vendor_match=skip_vendor_match,
@@ -199,7 +260,11 @@ async def dispatch_extraction(
         # `services/storage` and the audit-shipping adapters already use.
         await asyncio.to_thread(_send_to_sqs, invoice_id, org_id, actor_id, options)
     else:
-        _job_queue.put((invoice_id, org_id, actor_id, options))
+        if _draining.is_set():
+            return  # the row is there for the container taking over
+        with _worker_lock:
+            _offered.add(invoice_id)
+        _job_queue.put((invoice_id, org_id))
         _ensure_workers()
 
 
@@ -253,13 +318,8 @@ def _send_to_sqs(
 # ---------------------------------------------------------------------------
 
 
-async def _run_local(
-    invoice_id: uuid.UUID,
-    org_id: uuid.UUID,
-    actor_id: uuid.UUID,
-    options: ExtractionOptions | None = None,
-) -> None:
-    """Run extraction in-process with its own DB session and engine.
+async def _run_local(invoice_id: uuid.UUID, org_id: uuid.UUID) -> None:
+    """Claim the invoice's job and run its read, on this thread's own engines.
 
     This runs in a worker thread with its own event loop, so it must create
     fresh engines — the module-level ones in `app.database` belong to the app's
@@ -282,9 +342,7 @@ async def _run_local(
 
     from app.database import _make_tenant_url, dispatch_engine_scope
     from app.db_engine import create_async_engine
-    from app.models.invoice import Invoice
     from app.models.organization import Organization
-    from app.services.extraction import run_extraction
 
     # Create a fresh control-plane engine for this thread.
     # Minimal pool (1 conn) — each worker only runs one job at a time and
@@ -325,67 +383,131 @@ async def _run_local(
                 # the scope with the engine we already opened, so `dispatch_audit`
                 # writing this tenant's audit row reuses it rather than standing
                 # up a second pool for the same database.
-                async with (
-                    dispatch_engine_scope(
-                        control_sessionmaker=ctrl_factory,
-                        tenant_engines={org.db_name: tenant_engine},
-                    ),
-                    tenant_factory() as db,
+                async with dispatch_engine_scope(
+                    control_sessionmaker=ctrl_factory,
+                    tenant_engines={org.db_name: tenant_engine},
                 ):
-                    try:
-                        result = await db.execute(select(Invoice).where(Invoice.id == invoice_id))
-                        invoice = result.scalar_one_or_none()
-                        if not invoice:
-                            logger.warning("[extraction] Invoice %s not found", invoice_id)
-                            return
-
-                        logger.info(
-                            "[extraction] Starting extraction for invoice %s, file_key=%s",
-                            invoice_id,
-                            invoice.file_key,
-                        )
-                        opts = options or ExtractionOptions()
-                        await run_extraction(
-                            db,
-                            invoice,
-                            actor_id=actor_id,
-                            org_settings=org.settings,
-                            skip_vendor_match=opts.skip_vendor_match,
-                            suppress_auto_approve=opts.suppress_auto_approve,
-                            land_in_draft=opts.land_in_draft,
-                        )
-                        logger.info(
-                            "[extraction] Completed extraction for invoice %s, status=%s",
-                            invoice_id,
-                            invoice.status,
-                        )
-                    except Exception as exc:
-                        # Class name only — never the raw message. An extraction
-                        # exception (vision/OCR SDK, GL validation, dup-detect)
-                        # can carry invoice PII (vendor tax id / bank / address),
-                        # and no log-redaction filter is installed here.
-                        logger.error(
-                            "[extraction] ERROR for invoice %s: %s",
-                            invoice_id,
-                            exc.__class__.__name__,
-                        )
-                        await db.rollback()
-                        # Ensure the invoice doesn't stay stuck in 'pending' —
-                        # run_extraction's own error handler transitions to 'failed',
-                        # but if *that* handler itself blew up we need a fallback.
-                        from app.services.extraction import extraction_failure_reason
-
-                        await _fail_invoice_safely(
-                            db,
-                            invoice_id,
-                            actor_id,
-                            str(exc),
-                            reason_code=extraction_failure_reason(exc),
-                        )
+                    job = await extraction_jobs.claim(tenant_factory, invoice_id)
+                    if job is not None:
+                        await _run_claimed(tenant_factory, job, org.settings)
             finally:
                 await tenant_engine.dispose()
     finally:
         await ctrl_engine.dispose()
+
+
+class _Progress:
+    """How far a read has got, for the task keeping its lease."""
+
+    def __init__(self) -> None:
+        self.invoice = None
+
+    def reading(self) -> bool:
+        """The read has not decided the invoice's status yet. Read off the
+        instance dict: the attribute could lazy-load on a session in use."""
+        if self.invoice is None:
+            return True
+        from sqlalchemy import inspect
+
+        return inspect(self.invoice).dict.get("status") == self.started_as
+
+    def start(self, invoice) -> None:
+        self.started_as = invoice.status
+        self.invoice = invoice
+
+
+async def _run_claimed(sessions, job: extraction_jobs.ClaimedJob, org_settings) -> None:
+    """Run a claimed job's read with its lease kept alive beside it.
+
+    The two share the tenant engine's one connection. `run_extraction` holds no
+    transaction while the provider answers, so a renewal gets it then.
+    """
+    progress = _Progress()
+    read = asyncio.create_task(_read_invoice(sessions, job, org_settings, progress))
+    gave_way = False
+
+    def give_way() -> None:
+        nonlocal gave_way
+        gave_way = True
+        read.cancel()
+
+    keeper = asyncio.create_task(
+        extraction_jobs.keep_lease(sessions, job, reading=progress.reading, give_way=give_way)
+    )
+    try:
+        await read
+    except asyncio.CancelledError:
+        if not gave_way:
+            raise
+        logger.warning(
+            "[extraction] Stopped reading invoice %s: its lease was lost", job.invoice_id
+        )
+        return
+    finally:
+        keeper.cancel()
+        await asyncio.gather(keeper, return_exceptions=True)
+    await extraction_jobs.finish(sessions, job)
+
+
+async def _read_invoice(
+    sessions, job: extraction_jobs.ClaimedJob, org_settings, progress: _Progress
+) -> None:
+    from sqlalchemy import select
+
+    from app.models.invoice import Invoice
+    from app.services.extraction import extraction_failure_reason, run_extraction
+
+    async with sessions() as db:
+        try:
+            result = await db.execute(select(Invoice).where(Invoice.id == job.invoice_id))
+            invoice = result.scalar_one_or_none()
+            # Asked again since the claim: `run_extraction` would read an
+            # invoice the reaper failed in between as a new request.
+            if invoice is None or not extraction_jobs.read_is_owed(
+                invoice.status, invoice.pending_since, job.pending_since
+            ):
+                logger.info("[extraction] Invoice %s no longer awaits a read", job.invoice_id)
+                return
+            progress.start(invoice)
+            logger.info(
+                "[extraction] Starting extraction for invoice %s, attempt %d",
+                job.invoice_id,
+                job.attempt,
+            )
+            opts = ExtractionOptions.from_payload(job.options)
+            await run_extraction(
+                db,
+                invoice,
+                actor_id=job.actor_id,
+                org_settings=org_settings,
+                skip_vendor_match=opts.skip_vendor_match,
+                suppress_auto_approve=opts.suppress_auto_approve,
+                land_in_draft=opts.land_in_draft,
+            )
+            logger.info(
+                "[extraction] Completed extraction for invoice %s, status=%s",
+                job.invoice_id,
+                invoice.status,
+            )
+        except Exception as exc:
+            # Class name only — never the raw message. An extraction exception
+            # (vision/OCR SDK, GL validation, dup-detect) can carry invoice PII
+            # (vendor tax id / bank / address), and no log-redaction filter is
+            # installed here.
+            logger.error(
+                "[extraction] ERROR for invoice %s: %s", job.invoice_id, exc.__class__.__name__
+            )
+            await db.rollback()
+            # run_extraction's own error handler transitions to 'failed', but if
+            # *that* handler itself blew up we need a fallback, or the invoice
+            # stays 'pending'.
+            await _fail_invoice_safely(
+                db,
+                job.invoice_id,
+                job.actor_id,
+                str(exc),
+                reason_code=extraction_failure_reason(exc),
+            )
 
 
 async def _fail_invoice_safely(
@@ -428,66 +550,3 @@ async def _fail_invoice_safely(
             invoice_id,
             exc.__class__.__name__,
         )
-
-
-async def _mark_failed(invoice_id: uuid.UUID, org_id: uuid.UUID, reason: str) -> None:
-    """Transition an invoice to 'failed' using a fresh DB session.
-
-    Used by the worker when a job times out or crashes outside ``_run_local``.
-    Runs under its own `dispatch_engine_scope` for the same reason `_run_local`
-    does — this is still the worker's foreign loop, and `transition_invoice`
-    fires the same hooks that reach for the app-loop engines.
-    """
-    from sqlalchemy import select
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
-    from app.database import _make_tenant_url, dispatch_engine_scope
-    from app.db_engine import create_async_engine
-    from app.models.invoice import Invoice, InvoiceStatus
-    from app.models.organization import Organization
-
-    ctrl_engine = create_async_engine(settings.database_url, pool_size=1, max_overflow=0)
-    ctrl_factory = async_sessionmaker(ctrl_engine, expire_on_commit=False)
-    try:
-        async with ctrl_factory() as ctrl_db:
-            result = await ctrl_db.execute(select(Organization).where(Organization.id == org_id))
-            org = result.scalar_one_or_none()
-            if not org:
-                return
-
-        tenant_url = _make_tenant_url(org.db_name)
-        tenant_engine = create_async_engine(tenant_url, pool_size=1, max_overflow=0)
-        try:
-            tenant_factory = async_sessionmaker(tenant_engine, expire_on_commit=False)
-            async with (
-                dispatch_engine_scope(
-                    control_sessionmaker=ctrl_factory,
-                    tenant_engines={org.db_name: tenant_engine},
-                ),
-                tenant_factory() as db,
-            ):
-                from app.services.workflow_engine import transition_invoice
-
-                result = await db.execute(select(Invoice).where(Invoice.id == invoice_id))
-                invoice = result.scalar_one_or_none()
-                if invoice and invoice.status == InvoiceStatus.pending:
-                    await transition_invoice(
-                        db,
-                        invoice,
-                        InvoiceStatus.failed,
-                        actor_id=None,
-                        action_name="invoice.extraction_timed_out",
-                        details={"reason": reason},
-                    )
-                    await db.commit()
-                    logger.info("[extraction] Marked invoice %s as failed: %s", invoice_id, reason)
-        finally:
-            await tenant_engine.dispose()
-    except Exception as exc:
-        logger.error(
-            "[extraction] _mark_failed errored for invoice %s: %s",
-            invoice_id,
-            exc.__class__.__name__,
-        )
-    finally:
-        await ctrl_engine.dispose()

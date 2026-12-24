@@ -158,6 +158,9 @@ async def test_reap_tenant_audit_detail_records_real_threshold_not_epoch():
             "app.services.workflow_engine.transition_invoice",
             AsyncMock(side_effect=fake_transition),
         ),
+        patch.object(
+            extraction_reaper.extraction_jobs, "queue_holds", AsyncMock(return_value=False)
+        ),
     ):
         reaped, failed_rows = await extraction_reaper._reap_tenant(
             "feoh_x", cutoff, threshold_seconds=600
@@ -228,6 +231,9 @@ async def test_reap_tenant_isolates_one_bad_row_so_the_tail_still_reaps():
         patch(
             "app.services.workflow_engine.transition_invoice",
             AsyncMock(side_effect=fake_transition),
+        ),
+        patch.object(
+            extraction_reaper.extraction_jobs, "queue_holds", AsyncMock(return_value=False)
         ),
     ):
         reaped, failed_rows = await extraction_reaper._reap_tenant(

@@ -683,7 +683,7 @@ Step types: `extraction` → `approval` → `erp_export` → `done`
 
 ## Key background services
 
-Twenty-seven long-lived asyncio tasks start in `app/main.py`'s lifespan, each behind
+Twenty-nine long-lived asyncio tasks start in `app/main.py`'s lifespan, each behind
 its own `FEOH_*_ENABLED` gate. **What each one does, plus the shared loop runner,
 health registry and locking rules: `backend/docs/background-sweeps.md`.**
 
@@ -861,7 +861,10 @@ So there are exactly two correct shapes:
 `extraction_dispatch` keeps its 3-worker pool because extraction runs PyMuPDF
 rendering and Tesseract OSD — synchronous CPU work that would stall the request
 loop — and because the pool doubles as the concurrency limiter that keeps bulk
-uploads under the AI providers' rate limits. It declares its loop-local engines
+uploads under the AI providers' rate limits. Its queue is the tenant table
+`extraction_jobs` (decisions §953): a door that starts a read calls
+`queue_extraction` before its commit and `dispatch_extraction` after, or the read
+never runs in local mode. It declares its loop-local engines
 once via `dispatch_engine_scope`; every `control_session_factory()` /
 `get_tenant_engine()` underneath then resolves to those instead of the globals,
 with no per-call-site change. Engines the scope creates itself are disposed on

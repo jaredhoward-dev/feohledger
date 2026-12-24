@@ -146,6 +146,11 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("virtual_cards", "deleted_invoice_id"): (NOT_A_SET, "an invoice"),
     ("vendor_user_legal_acceptances", "vendor_user_id"): (NOT_A_SET, "a supplier-portal login"),
     ("extraction_usage", "invoice_id"): (NOT_A_SET, "an invoice"),
+    ("extraction_jobs", "actor_id"): (
+        NOT_A_SET,
+        "who asked for a read not finished yet; the rules read the invoice's own columns",
+    ),
+    ("extraction_jobs", "lease_token"): (NOT_A_SET, "a worker's claim"),
     ("intl_tax_records", "invoice_id"): (NOT_A_SET, "an invoice"),
     ("processed_webhook_events", "invoice_id"): (NOT_A_SET, "an invoice"),
     ("pending_object_deletions", "owner_id"): (NOT_A_SET, "the record a stored object belonged to"),

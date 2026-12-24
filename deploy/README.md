@@ -242,8 +242,10 @@ about 4,600 failed requests over 15 s per deploy. Instead `deploy.sh` does, in
      (90 s) to finish. uvicorn completes its in-flight requests (capped at
      30 s, `--timeout-graceful-shutdown` in `backend/Dockerfile`), and the
      lifespan shutdown waits up to 40 s for the in-process jobs it holds: the
-     local extraction queue, ERP pushes and payment sync-backs
-     (`backend/app/services/background_drain.py`). Then it is removed.
+     extractions already running, ERP pushes and payment sync-backs
+     (`backend/app/services/background_drain.py`). It claims no further
+     extraction; those are in the tenant databases and the new container runs
+     them (`docs/decisions.md` §953). Then it is removed.
    - `api-upstream.caddy` goes back to `to api:8000` and Caddy reloads once
      more. Between deploys Caddy names the service, which Docker's DNS resolves
      to the one api container, so no container name outlives a deploy.

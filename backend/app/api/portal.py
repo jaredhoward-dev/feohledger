@@ -95,7 +95,7 @@ from app.services import discount_offers as offers_svc
 from app.services.audit_dispatch import dispatch_audit
 from app.services.email_text import org_name_for_email
 from app.services.exception_lifecycle import record_decision
-from app.services.extraction_dispatch import dispatch_extraction
+from app.services.extraction_dispatch import dispatch_extraction, queue_extraction
 from app.services.invoice_warnings import refresh_document_duplicate, refresh_warnings
 from app.services.payment_schedules import LATEST_SCHEDULE_ORDER
 from app.services.storage import (
@@ -704,6 +704,7 @@ async def submit_invoice(
             details=source_details,
         )
         await create_workflow_step(db, instance, "upload")
+        await queue_extraction(db, invoice, None)
         await db.commit()
         await db.refresh(invoice)
 
@@ -898,6 +899,8 @@ async def resubmit_invoice(
         # `refresh_warnings` is deliberately NOT called here: `run_extraction`
         # runs it as its own last step, against the re-read fields, so calling
         # it now would only recompute warnings for the version being replaced.
+        read_options = {"skip_vendor_match": True, "suppress_auto_approve": True}
+        await queue_extraction(db, inv, None, **read_options)
         await db.commit()
         await db.refresh(inv)
 
@@ -907,8 +910,7 @@ async def resubmit_invoice(
             inv.id,
             vendor.organization_id,
             None,
-            skip_vendor_match=True,
-            suppress_auto_approve=True,
+            **read_options,
         )
         message = "Invoice resubmitted. Re-reading the corrected document."
     else:
@@ -1444,6 +1446,7 @@ async def flip_purchase_order(
             details=source_details,
         )
         await create_workflow_step(db, instance, "upload")
+        await queue_extraction(db, invoice, None)
         await db.commit()
         await db.refresh(invoice)
         await dispatch_extraction(invoice.id, vendor.organization_id, None)

@@ -1,6 +1,6 @@
 # Background sweeps — health, supervision, and the shared loop runner
 
-Twenty-seven long-lived asyncio tasks are started in `app/main.py`'s lifespan, each
+Twenty-nine long-lived asyncio tasks are started in `app/main.py`'s lifespan, each
 behind its own `FEOH_*_ENABLED` gate. They are enumerated with what they do in
 § The sweeps themselves at the foot of this document. The sections below cover
 the machinery they all share: how a tick's outcome is recorded, how a
@@ -298,6 +298,16 @@ cursor jumps to P+2, so the real P+1 tick raises nothing at all. An idempotency
 index constrains *what* you may write; only the re-check constrains *whether you
 should be writing at all*.
 
+**`extraction_jobs`: when the work is too long for a lock.** An AI read takes
+seconds to minutes, so it cannot run under a row lock. The claim takes the row
+`FOR UPDATE SKIP LOCKED`, stamps a token and a deadline, and commits; the
+deadline is then renewed while the work runs, and every later write names the
+token (decisions §953). Three rules carry it: the deadline is compared on the
+database's clock; a worker that cannot renew stops before the deadline, not
+after; and what the work writes is still decided under the invoice's own lock,
+so a lost lease can waste a call but never write twice. Whoever locks both rows
+takes the invoice first, then the job.
+
 Each sweep spells its re-check as a `_still_due(...)` helper carrying the same
 clauses as its own SELECT, so the two cannot drift.
 
@@ -516,7 +526,8 @@ for both the enumeration and the shared machinery above.
 
 | Service | What it does |
 |---------|-------------|
-| `services/extraction_reaper.py` | Sweeps every tenant DB on a timer; transitions invoices stuck in `pending` extraction to `failed`. "Stuck" is measured from the invoice's latest entry into `pending` (`invoices.pending_since`, migration 0155, stamped by the model on every move into `pending`), never from `created_at`: a re-extraction of an old `failed` invoice re-enters `pending` long after creation and was failed by the next tick while the worker was still reading it. The locked re-check repeats the age test, so a re-extraction triggered mid-tick is skipped too. |
+| `services/extraction_reaper.py` | Sweeps every tenant DB on a timer; transitions invoices stuck in `pending` extraction to `failed`. "Stuck" is measured from the invoice's latest entry into `pending` (`invoices.pending_since`, migration 0155, stamped by the model on every move into `pending`), never from `created_at`: a re-extraction of an old `failed` invoice re-enters `pending` long after creation and was failed by the next tick while the worker was still reading it. The locked re-check repeats the age test, so a re-extraction triggered mid-tick is skipped too. In local mode it leaves an invoice whose read is in the queue to the queue (`extraction_jobs.queue_holds_invoice`, decisions §953): a job still waiting is not timed out (for up to 24 hours, a queue nothing works through), and one being read is timed from its worker's claim, not from the wait before it. Reaping deletes the job. With `FEOH_EXTRACTION_QUEUE_ENABLED` off, or in lambda mode, a waiting job counts for nothing and the invoice's own clock applies. |
+| `services/extraction_queue_sweep.py` | The local extraction queue's pick-up (decisions §953), sweep name `extraction-queue`, **on by default** (`FEOH_EXTRACTION_QUEUE_ENABLED`, every `FEOH_EXTRACTION_QUEUE_INTERVAL_SECONDS`, default 30; our own databases only). Per tenant, reads up to 200 `extraction_jobs` rows nobody holds (never claimed, or whose lease ran out) and puts them on this process's worker queue, skipping those already there. It writes nothing and takes no lock: the worker's claim (`FOR UPDATE SKIP LOCKED` plus a lease, `services/extraction_jobs`) decides who runs each, so two replicas may offer the same job. A tick does nothing in lambda mode. |
 | `services/audit_log_shipper.py` | Centralized audit-log shipper (SOC 2). Sweeps every tenant DB, reads unshipped `audit_log` rows in batches, fans them out to every configured `audit_shipping` adapter (CloudWatch Logs + S3 Object Lock), then marks `shipped_at=now()`. All adapters must ACK before rows are marked; failures leave rows unshipped so the next tick retries. Disabled by default — flip `FEOH_AUDIT_SHIPPING_ENABLED` on in deployed envs. See `docs/audit-log-shipping.md`. |
 | `services/approval_escalation.py` | Sweeps every tenant's active workflow instances and appends `escalation_to_user_ids` onto any approval chain level waiting longer than its configured `escalation_hours` — including level 0 of a chain nobody has approved yet, and never a target the approval path would refuse (segregation / an earlier level's approver); see `workflow-design.md` § Escalation widens eligibility. Disabled by default (`FEOH_APPROVAL_ESCALATION_ENABLED`); flip on in deployed envs. |
 | `services/payment_reconciler.py` | Backstop polling for payments whose processor webhook went missing. Re-fetches status from the payment adapter when a `submitted`/`processing` payment sits longer than `FEOH_PAYMENT_RECONCILE_AFTER_MINUTES`. Disabled by default (`FEOH_PAYMENT_RECONCILE_ENABLED`); flip on in deployed envs alongside Modern Treasury. |
