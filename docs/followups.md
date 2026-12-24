@@ -2153,20 +2153,6 @@ the runbook, no acceptance record on signup).
       **Durable fix:** a product call on preferring the card (rebates), and a
       vendor `preferred_rail` field if the data model should hold one.
       **Trigger:** that decision.
-- [ ] **(c) Five request-body fields still accept a loose date or boolean.**
-      Every date parameter and every other JSON body date and boolean outside
-      `/api/v1` is strict (§676; the workflow step settings since §883; the
-      sign-in `device_session` flags too).
-      `tests/test_strict_request_types.py` § `LOOSE_BODY_FIELDS` names the
-      rest, all contained: `paid_on` on the three record-payment bodies
-      (`schemas/payment.py`) and `W9UpdateRequest`'s `w9_received_date` and
-      `is_1099_eligible` (`api/tax.py`). None is stored in a settings
-      document, so there is nothing to normalise first, and the web and
-      phone clients already send `YYYY-MM-DD` and a JSON boolean (the W-9
-      upload's text flag is a form field, which the rule does not cover).
-      **Durable fix:** `IsoDate` / `StrictBool` on each, with a case per
-      field in that test module. **Trigger:** the next change to those
-      schemas.
 - [ ] **(c) Undocumented 400 / 404 / 409 refusals aren't declared on their
       routes.** §676 documents every 422. **Durable fix:** a guard that each
       coded refusal a route raises is declared in its `responses=`.

@@ -1,11 +1,11 @@
 import uuid
-from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.action_verdict import CodedRefusal
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalExactMoneyInput, OptionalMoneyAmount
 from app.services.card_issuance import CardCancelDisposition
 from app.services.payment_failure_codes import payment_failure_code
@@ -130,7 +130,7 @@ class RecordErpReportedPaymentRequest(BaseModel):
     # reconciliation matches the statement line on, and the only evidence the
     # record carries.
     reference: str = Field(min_length=1, max_length=255)
-    paid_on: date
+    paid_on: IsoDate
     # Optional cross-check, exactly like `PaymentCreate.amount`: the server
     # binds the figure to what the invoice owes and 422s a disagreeing one.
     # Digits match `payments.amount` Numeric(18, 3). Up to three places here;
@@ -167,7 +167,7 @@ class RecordRunOutsideRequest(BaseModel):
     paid through its own bank (typically by uploading the run's NACHA file)."""
 
     reference: str = Field(min_length=1, max_length=255)
-    paid_on: date
+    paid_on: IsoDate
 
     @field_validator("reference")
     @classmethod

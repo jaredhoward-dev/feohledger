@@ -43,8 +43,9 @@ downgraded plan, is `backend/docs/billing.md` § Entitlement gating
   documents the JSON integer it accepts (decisions §676). A **required** date
   parameter is written `Annotated[IsoDate, Query()]`: FastAPI drops the
   validator from `IsoDate = Query(...)`. `tests/test_strict_request_types.py`
-  walks the route table and names the body fields still loose; SCIM booleans
-  stay lax on purpose, because identity providers send them as text.
+  walks the route table and no body field is loose any more (its
+  `LOOSE_BODY_FIELDS` is empty and stays so); SCIM booleans stay lax on
+  purpose, because identity providers send them as text.
 - **Response headers.** `main.SecurityHeadersMiddleware` sets
   `Content-Security-Policy` (`main.API_CSP`), `Permissions-Policy`,
   `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options`,
