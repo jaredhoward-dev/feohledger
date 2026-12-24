@@ -169,6 +169,7 @@ async def test_a_job_commits_or_rolls_back_with_its_invoice(realdb):
             invoice_number="",
             vendor_name="",
             amount=Decimal("0"),
+            currency=None,
             status=InvoiceStatus.pending,
             organization_id=realdb.info("a").org_id,
         )

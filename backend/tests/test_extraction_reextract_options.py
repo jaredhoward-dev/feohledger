@@ -85,6 +85,7 @@ async def test_local_mode_carries_the_flags_on_the_job_row(realdb, monkeypatch):
             invoice_number="",
             vendor_name="",
             amount=0,
+            currency=None,
             status=InvoiceStatus.pending,
             organization_id=org,
         )
