@@ -33,10 +33,12 @@ from app.services.currency_conversion import payment_reporting_amount_sql
 from app.services.payment_usd_figure import (
     USD_FIGURE_ESTABLISHED,
     USD_FIGURE_NOT_COMPLETED,
+    USD_FIGURE_YEAR_FILED,
     rate_date_window,
     tax_year_lock_sql,
     tax_year_of,
     usd_figure_refusal,
+    usd_figure_write_refusal,
 )
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -260,3 +262,115 @@ def test_the_model_check_and_migration_0192_state_the_same_rule():
     }
     for name, _ in migration.COLUMNS:
         assert name in Payment.__table__.c
+
+
+# --- the History row's verdict (decisions §913) --------------------------------
+
+
+def _recorded(**overrides):
+    return _payment(usd_reported_amount=Decimal("2190.00"), **overrides)
+
+
+def test_a_first_figure_is_open_whether_or_not_the_year_is_filed():
+    payment = _payment(usd_reported_amount=None)
+    assert usd_figure_write_refusal(payment, _invoice("CAD"), filed_years=set()) is None
+    assert usd_figure_write_refusal(payment, _invoice("CAD"), filed_years={2026}) is None
+
+
+def test_a_correction_is_refused_only_in_a_filed_year():
+    assert usd_figure_write_refusal(_recorded(), _invoice("CAD"), filed_years={2025}) is None
+    refusal = usd_figure_write_refusal(_recorded(), _invoice("CAD"), filed_years={2025, 2026})
+    assert refusal is not None and refusal.code == USD_FIGURE_YEAR_FILED
+    assert refusal.http_status == 409
+    assert refusal.verdict()["params"] == {"tax_year": 2026}
+
+
+@pytest.mark.parametrize(
+    ("payment", "currency", "code"),
+    [
+        (_payment(status="pending", usd_reported_amount=None), "CAD", USD_FIGURE_NOT_COMPLETED),
+        (_payment(usd_reported_amount=None), "USD", USD_FIGURE_ESTABLISHED),
+        (
+            _payment(
+                source_amount=Decimal("10.00"), source_currency="USD", usd_reported_amount=None
+            ),
+            "CAD",
+            USD_FIGURE_ESTABLISHED,
+        ),
+    ],
+)
+def test_the_verdict_answers_the_gate_before_the_filed_year(payment, currency, code):
+    """Whatever `usd_figure_refusal` says comes first, and unchanged."""
+    invoice = _invoice(currency)
+    verdict = usd_figure_write_refusal(payment, invoice, filed_years={2026})
+    assert verdict is not None and verdict.code == code
+    assert verdict.verdict() == usd_figure_refusal(payment, invoice).verdict()
+
+
+def _function_source(module: Path, name: str) -> str:
+    import ast
+
+    source = module.read_text()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == name:
+            return ast.get_source_segment(source, node)
+    raise AssertionError(f"{name} not found in {module}")
+
+
+def test_the_row_verdict_and_the_writer_ask_one_rule():
+    """The History row's verdict and `record_usd_figure` both go through
+    `usd_figure_write_refusal`, and the year-filed refusal is built nowhere
+    else: a second copy of the rule is how the page and the route disagree."""
+    service = APP / "services" / "payment_usd_figure.py"
+    writer = _function_source(service, "record_usd_figure")
+    verdicts = _function_source(APP / "api" / "payments.py", "payment_row_verdicts")
+    assert "usd_figure_write_refusal(" in writer
+    assert "usd_figure_write_refusal(" in verdicts
+    assert "USD_FIGURE_YEAR_FILED" not in writer
+    # Named twice in the service (the constant, the one refusal) and by no
+    # other module under app/.
+    assert _modules_matching(r"USD_FIGURE_YEAR_FILED") == ["services/payment_usd_figure.py"]
+    assert service.read_text().count("USD_FIGURE_YEAR_FILED") == 2
+    # One reader of the filings table for the rule, the list's and the writer's.
+    assert "services/payment_usd_figure.py" in _modules_matching(r"Tax1099Filing\.tax_year\.in_")
+    lister = _function_source(APP / "api" / "payments.py", "list_payments")
+    assert "years_with_filing(" in lister and "years_with_filing(" in writer
+
+
+def test_the_list_filter_is_the_1099s_own_predicate():
+    """`needs_usd_figure` reads `payment_needs_usd_figure_sql`, built on the
+    one resolver call the 1099 aggregate counts `unconverted_payment_count`
+    from, so the list and the report cannot name different payments."""
+    from app.services.tax_1099 import payment_1099_shares_sql, payment_needs_usd_figure_sql
+
+    builder = _function_source(APP / "api" / "payments.py", "_payment_list_filters")
+    assert "payment_needs_usd_figure_sql()" in builder
+    assert "payment_reporting_amount_sql" not in builder
+    tax = APP / "services" / "tax_1099.py"
+    assert tax.read_text().count("payment_usd_reported_amount=") == 1
+    assert "payment_1099_figure_sql()" in _function_source(tax, "payment_1099_shares_sql")
+
+    def sql(clause) -> str:
+        return str(
+            select(Payment.id)
+            .join(Invoice, Invoice.id == Payment.invoice_id)
+            .where(clause)
+            .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+        )
+
+    needs = sql(payment_needs_usd_figure_sql())
+    uncounted = sql(~payment_1099_shares_sql().countable)
+    assert "payments.status = 'completed'" in needs
+    assert uncounted.split("WHERE", 1)[1].strip() in needs
+    assert "usd_reported_amount" in needs
+
+
+def test_the_list_and_its_counts_take_the_filter_through_one_builder():
+    from app.main import app
+
+    spec = app.openapi()
+    for route in ("/api/payments", "/api/payments/counts"):
+        names = {p["name"] for p in spec["paths"][route]["get"]["parameters"]}
+        assert {"needs_usd_figure", "vendor_id"} <= names, route
+    item = spec["components"]["schemas"]["PaymentListItem"]
+    assert "usd_figure_refusal" in item["required"]

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+	NEEDS_USD_FIGURE_PARAM,
+	needsUsdFigureFromUrl,
 	QUEUE_CURRENCY_NONE,
 	queueCurrencyChips,
 	queueCurrencyFromUrl,
@@ -21,6 +23,25 @@ describe('runIdFromUrl', () => {
 		expect(runIdFromUrl(q('run='))).toBeNull();
 		expect(runIdFromUrl(q('run=../../admin'))).toBeNull();
 		expect(runIdFromUrl(q(`run=${RUN}x`))).toBeNull();
+	});
+});
+
+describe('needsUsdFigureFromUrl', () => {
+	it('is on only for the exact value the page writes', () => {
+		expect(needsUsdFigureFromUrl(q('tab=history&needs_usd_figure=true'))).toBe(true);
+		expect(needsUsdFigureFromUrl(q(`${NEEDS_USD_FIGURE_PARAM}=true`))).toBe(true);
+	});
+
+	it('reads anything else as off', () => {
+		for (const raw of ['', 'needs_usd_figure=', 'needs_usd_figure=1', 'needs_usd_figure=TRUE']) {
+			expect(needsUsdFigureFromUrl(q(raw))).toBe(false);
+		}
+	});
+
+	it('is the parameter the tax page links with', async () => {
+		const { readFileSync } = await import('node:fs');
+		const tax = readFileSync(new URL('../../routes/tax/+page.svelte', import.meta.url), 'utf8');
+		expect(tax).toContain(`href="/payments?tab=history&${NEEDS_USD_FIGURE_PARAM}=true"`);
 	});
 });
 

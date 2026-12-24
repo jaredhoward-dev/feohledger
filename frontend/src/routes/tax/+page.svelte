@@ -543,7 +543,7 @@
 				<!-- Where the understated total is put right: the figure is
 				     recorded per payment, on its History row (decisions §901). -->
 				<p class="box-note" data-testid="tax-unconverted-how">
-					<a href="/payments?tab=history&status=completed">{m('tax.unconvertedHow')}</a>
+					<a href="/payments?tab=history&needs_usd_figure=true">{m('tax.unconvertedHow')}</a>
 				</p>
 			{/if}
 			{#if report && changedSinceFiling > 0}

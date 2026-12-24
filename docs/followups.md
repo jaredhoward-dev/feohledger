@@ -2046,20 +2046,19 @@ the runbook, no acceptance record on signup).
       entity-scoped reads, before the report is offered. **Trigger:** the
       first tenant using international tax reporting, or the next change to
       `/international-tax`.
-- [ ] **(c) Payments History cannot be filtered to those that need a US-dollar
-      figure, and the phone does not show one.** `/tax` lists one vendor's
-      such payments from its row (decisions §910), so the filing worklist is
-      covered vendor by vendor. On `/payments` nothing filters the History
-      list to them, and the payment payload does not say whether a payment has
-      a dollar leg (`source_amount`), so one that has is offered the action and
-      refused with `payment_usd_figure_established`. The mobile model parses
-      the four `usd_reported_*` fields; no screen shows them.
-      **Durable fix:** a server verdict per History row (the
-      `usd_figure_refusal` gate, as the other row actions carry theirs) and a
-      `needs_usd_figure` filter on `GET /api/payments`; show the figure on the
-      phone's payment detail. **Trigger:** a user offered the action on a
-      payment that has a dollar leg, or a tenant working these payments across
-      vendors rather than one vendor at a time.
+- [ ] **(c) The phone does not show a payment's recorded US-dollar figure.**
+      On the web, History rows carry the server's verdict on recording one
+      (`usd_figure_refusal`) and the list filters to the payments that need
+      one (`needs_usd_figure`, decisions §913). The mobile model parses the
+      four `usd_reported_*` fields; no screen shows them, and it reads neither
+      the verdict nor the filter. `GET /api/payments?vendor_id=` exists and no
+      page uses it: the web filter is workspace-wide, and one vendor's
+      payments are still reached from `/tax` (§910).
+      **Durable fix:** show the figure on the phone's payment detail; if a
+      vendor-narrowed History link is wanted, a `?vendor_id=` chip on
+      `/payments` that names the vendor. **Trigger:** a user who records or
+      checks these figures from the phone, or a request to open one vendor's
+      payments in History.
 - [ ] **(c) A change to a filed 1099 year is shown on `/tax` but cannot be
       filed.** A first recorded dollar figure (decisions §901), or a payment
       recorded afterwards with a date inside the filed year, can take a vendor

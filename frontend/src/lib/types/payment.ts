@@ -377,6 +377,12 @@ export interface Payment {
 	 *  settlement does NOT cover the invoice, and the invoice is still held at
 	 *  `payment_scheduled`). */
 	accept_settlement_refusal?: ActionRefusal;
+	/** The same, for `PUT /{id}/usd-reported-amount` (`payment.record_external`
+	 *  + `payment_usd_figure.usd_figure_write_refusal`): as far as a read can
+	 *  know, so a filing being submitted this moment, and anything about the
+	 *  figure typed, is still the dialog's to hear (decisions §913). Read
+	 *  through `utils/paymentUsdFigure.ts::usdFigureOffer`. */
+	usd_figure_refusal?: ActionRefusal;
 	correlation_id: string | null;
 	invoice_id: string;
 	payment_run_id: string | null;

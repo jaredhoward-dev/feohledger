@@ -781,20 +781,35 @@ class Payment1099Shares:
     lateral: object
 
 
-def payment_1099_shares_sql() -> Payment1099Shares:
-    """The one rail rule of the 1099, read by the report's aggregate and by a
-    vendor's list of recorded figures (decisions §910)."""
-    is_card = card_payment_method_clause(Payment.method)
-    reported = payment_reporting_amount_sql(
+def payment_1099_figure_sql():
+    """One ``Payment``'s US-dollar figure as the 1099 reads it (joined to its
+    ``Invoice``): the dollar leg, the amount of a dollar invoice, or the figure
+    a person recorded (decisions §901; this is that rung's one reader). Where
+    ``is_expressible`` is false the payment is left out of the box amount and
+    counted on ``unconverted_payment_count``."""
+    return payment_reporting_amount_sql(
         reporting_currency=FORM_1099_CURRENCY,
         payment_amount=Payment.amount,
         payment_source_amount=Payment.source_amount,
         payment_source_currency=Payment.source_currency,
         invoice_currency=Invoice.currency,
-        # The dollar figure a person recorded for a payment with none
-        # (decisions §901): the resolver's last rung, and this is its one reader.
         payment_usd_reported_amount=Payment.usd_reported_amount,
     )
+
+
+def payment_needs_usd_figure_sql() -> ColumnElement[bool]:
+    """A completed payment the 1099 leaves out for want of a US-dollar figure:
+    what ``unconverted_payment_count`` counts, as a predicate over ``Payment``
+    joined to ``Invoice``. Read by the History list's ``needs_usd_figure``
+    filter (decisions §913). Any tax year, any vendor: the caller narrows."""
+    return and_(Payment.status == "completed", ~payment_1099_figure_sql().is_expressible)
+
+
+def payment_1099_shares_sql() -> Payment1099Shares:
+    """The one rail rule of the 1099, read by the report's aggregate and by a
+    vendor's list of recorded figures (decisions §910)."""
+    is_card = card_payment_method_clause(Payment.method)
+    reported = payment_1099_figure_sql()
     countable = reported.is_expressible
     # One payment made on several rails (an ERP bill paid by cheque and card)
     # carries its breakdown (decisions §396), and is split by it: the card

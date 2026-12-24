@@ -99,8 +99,8 @@
 				return null;
 			}
 		);
-	import { canRecordUsdFigure } from '#lib/utils/paymentUsdFigure.ts';
-	import { isAllowed, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
+	import { usdFigureOffer } from '#lib/utils/paymentUsdFigure.ts';
+	import { isAllowed, refusalText, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
 	import {
 		acceptPaymentSettlement,
 		getExecutionMode,
@@ -151,6 +151,8 @@
 	import { page } from '$app/state';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import {
+		NEEDS_USD_FIGURE_PARAM,
+		needsUsdFigureFromUrl,
 		queueCurrencyChips,
 		queueCurrencyFromUrl,
 		runIdFromUrl,
@@ -228,6 +230,10 @@
 			? (page.url.searchParams.get('status') as PaymentStatus)
 			: 'all'
 	);
+	// `?needs_usd_figure=true` (History): only the completed payments the 1099
+	// leaves out for want of a US-dollar figure, resolved by the server with
+	// the 1099's own rule (decisions §913). `/tax` links here with it.
+	let needsUsdFigure = $state(needsUsdFigureFromUrl(page.url.searchParams));
 
 	// Only the history table's headers are read back (`sortFromUrl`).
 	// `date` is the History tab's one date column: the day a settled payment
@@ -259,6 +265,9 @@
 			if (activeStatus !== 'all' && activeTab === 'history')
 				url.searchParams.set('status', activeStatus);
 			else url.searchParams.delete('status');
+			if (needsUsdFigure && activeTab === 'history')
+				url.searchParams.set(NEEDS_USD_FIGURE_PARAM, 'true');
+			else url.searchParams.delete(NEEDS_USD_FIGURE_PARAM);
 			if (sortField && activeTab === 'history') {
 				url.searchParams.set('sort', sortField);
 				url.searchParams.set('order', sortOrder);
@@ -1538,14 +1547,14 @@
 	// --- Record a completed payment's US-dollar figure (decisions §901) -----
 	// Per History row, for `payment.record_external`: a completed payment made
 	// in another currency has no dollar figure for the 1099 until a person
-	// states one. The row predicate is `canRecordUsdFigure`; a payment the
-	// server still refuses (a dollar leg locked at prepare is not on the
-	// payload) gets its coded refusal in the dialog.
+	// states one. Whether a row offers it is the server's verdict on the row
+	// (`usd_figure_refusal`, from the permission and the rule the `PUT`
+	// applies), read through `usdFigureOffer`: hidden where the payment already
+	// states its figure or the reader may not record one, disabled with the
+	// reason for a correction in a filed tax year (decisions §913). What a read
+	// cannot know (a filing being submitted, the figure typed) the dialog
+	// still hears from the route.
 	let usdFigureTarget = $state<Payment | null>(null);
-
-	function canRecordUsd(p: Payment): boolean {
-		return canRecordOutside() && canRecordUsdFigure(p);
-	}
 
 	async function onUsdFigureSaved() {
 		usdFigureTarget = null;
@@ -1677,6 +1686,7 @@
 		// the filter params belong here.
 		const params: Record<string, string> = {};
 		if (activeStatus !== 'all') params.status = activeStatus;
+		if (needsUsdFigure) params[NEEDS_USD_FIGURE_PARAM] = 'true';
 		// `untrack`: `buildParams()` is also called from the tab-change `$effect`
 		// below. A plain read of `search` here would make THAT effect depend on
 		// `search` too (Svelte tracks reads transitively through called
@@ -1703,7 +1713,9 @@
 	// payments at all. "No payments match your filters." over an unfiltered
 	// first visit blamed filters nobody had set. A failed load renders
 	// `<LoadError>` instead of the table (see the template).
-	let historyFiltered = $derived(search.trim() !== '' || activeStatus !== 'all');
+	let historyFiltered = $derived(
+		search.trim() !== '' || activeStatus !== 'all' || needsUsdFigure
+	);
 
 	function retryHistory() {
 		paymentStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method; routes through api.get
@@ -1746,6 +1758,7 @@
 		syncUrl();
 		if (activeTab === 'history') {
 			activeStatus;
+			needsUsdFigure;
 			// `.catch`: fire-and-forget from an $effect — `paymentStore.errored`
 			// renders the failure, so the re-thrown rejection has no other home.
 			paymentStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method; routes through api.get
@@ -2645,6 +2658,21 @@
 				ariaLabel={m('payments.search.aria')}
 			/>
 			<FilterChips chips={historyChips} bind:active={activeStatus} />
+			<!-- The payments the 1099 is leaving out (decisions §913). Offered
+			     to whoever may record a figure, and always while it is on, so a
+			     link that set it can be cleared. -->
+			{#if needsUsdFigure || canRecordOutside()}
+				<button
+					type="button"
+					class="filter-chip"
+					class:active={needsUsdFigure}
+					aria-pressed={needsUsdFigure}
+					data-testid="needs-usd-figure-filter"
+					onclick={() => (needsUsdFigure = !needsUsdFigure)}
+				>
+					{m('payments.history.filter.needsUsdFigure')}
+				</button>
+			{/if}
 		</div>
 	{/if}
 
@@ -3176,6 +3204,9 @@
 			{/snippet}
 			{#snippet body()}
 				{#each paymentStore.all as p (p.id)}
+					<!-- How the row offers the US-dollar figure: the server's verdict
+					     (`usd_figure_refusal`, decisions §913). -->
+					{@const usdOffer = usdFigureOffer(p)}
 					<tr>
 						<td class="mono">
 							{#if p.invoice_number}
@@ -3301,12 +3332,24 @@
 									{m('payments.history.settlementAccept')}
 								</RowAction>
 							{/if}
-							{#if canRecordUsd(p)}
+							{#if usdOffer.show}
 								<RowAction
+									disabled={usdOffer.refusal !== null}
+									reason={refusalText(usdOffer.refusal, m)}
+									reasonId={`usd-figure-reason-${p.id}`}
 									onclick={() => (usdFigureTarget = p)}
-									ariaLabel={m('payments.history.usdFigureAria', { invoice: rowInvoice(p) })}
+									ariaLabel={m(
+										usdOffer.correcting
+											? 'payments.history.usdFigureCorrectAria'
+											: 'payments.history.usdFigureAria',
+										{ invoice: rowInvoice(p) }
+									)}
 								>
-									{m('payments.history.usdFigure')}
+									{m(
+										usdOffer.correcting
+											? 'payments.history.usdFigureCorrect'
+											: 'payments.history.usdFigure'
+									)}
 								</RowAction>
 							{/if}
 							{#if canVoid(p)}
