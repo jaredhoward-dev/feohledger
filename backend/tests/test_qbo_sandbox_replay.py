@@ -23,9 +23,7 @@ syncs answer exactly what they answered live (``live_sync``).
 from __future__ import annotations
 
 import dataclasses
-import importlib.util
 from collections import Counter
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -41,19 +39,10 @@ from app.services.erp_adapters.quickbooks_online import QuickBooksOnlineAdapter
 from app.services.erp_link_realm import connection_realm
 from app.services.gl_account_sync import AMBIGUOUS_LEGACY, sync_chart_from_erp
 from app.services.vendor_sync import sync_vendors_from_erp
+from tests.fake_erp_module import load_fake_erp
 
 TENANT = "a"
-_FAKE_ERP = Path(__file__).resolve().parents[2] / "tools" / "fake-erp"
-
-
-def _load_fake():
-    spec = importlib.util.spec_from_file_location("qbo_sandbox", _FAKE_ERP / "qbo_sandbox.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-FAKE = _load_fake()
+FAKE = load_fake_erp().qbo_sandbox
 COMPANY = FAKE.COMPANY
 REALM = FAKE.REALM
 TOKEN = "sandbox-replay-token"
