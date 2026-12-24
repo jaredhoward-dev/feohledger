@@ -115,7 +115,14 @@ approves it unattended: `/complete`'s amount floor and the extraction worker's
 auto-approve both leave it to a person, whichever write created the instance.
 Creating it also reads the audit trail once for who keyed the bill by hand while
 it was a draft, and adds them to `segregation_actor_ids`; `keyed_by_hand()` reads
-the same trail wherever the instance carries no marker.
+the same trail wherever the instance carries no marker. The readers judge an
+invoice still without an instance on that same set: `review.review_refusals`
+(the page's verdict, the "awaiting my decision" queue, the notifications) adds
+the trail's keyers with the door's own `add_implicated_actor`, on a view of the
+invoice that is never written, so the page refuses the keyer Approve exactly as
+the door does. One function reads the trail for both,
+`workflow_engine.recorded_keyers_by_invoice`, in one query for a page of
+invoices (decisions §955).
 
 ## Stage 1: Upload & Extraction
 
