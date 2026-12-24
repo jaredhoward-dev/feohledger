@@ -678,5 +678,6 @@ export const messages = {
 	'refusal.emailChangeManaged': "Seu endereço não pode ser alterado aqui. Um espaço de trabalho ao qual você pertence ou pertenceu reconhece você por ele, por login único ou pelo diretório. Fale com o administrador.",
 	'refusal.emailChangeOwnershipOpen': "Seu endereço não pode ser alterado enquanto houver uma reivindicação, disputa ou convite de propriedade em aberto que envolva você.",
 	'refusal.emailChangeInvalid': "Este link não pode ser usado. Ele pode ter expirado, já ter sido usado ou substituído, ou ter sido solicitado por uma conta diferente da que você está usando. Solicite a alteração novamente na sua página de perfil.",
+	'refusal.emailChangedNotSignedOut': "Seu endereço foi alterado, mas suas outras sessões ainda podem estar conectadas. Na sua página de perfil, saia de todos os lugares.",
 	'refusal.emailChangeUnavailable': "Não foi possível alterar seu endereço agora, então nada mudou. Tente novamente.",
 } satisfies RefusalMessages;

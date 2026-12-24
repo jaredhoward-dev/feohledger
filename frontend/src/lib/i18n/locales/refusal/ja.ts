@@ -678,5 +678,6 @@ export const messages = {
 	'refusal.emailChangeManaged': "ここではアドレスを変更できません。所属している、または所属していたワークスペースが、シングルサインオンまたはディレクトリでこのアドレスを使ってあなたを識別しています。そのワークスペースの管理者にお問い合わせください。",
 	'refusal.emailChangeOwnershipOpen': "あなたに関係する所有権の申し立て、紛争、または招待が未解決の間は、アドレスを変更できません。",
 	'refusal.emailChangeInvalid': "このリンクは使用できません。期限切れ、使用済み、または新しいリンクに置き換えられたか、現在サインインしているアカウントとは別のアカウントが要求したものです。プロフィールページからもう一度変更を申請してください。",
+	'refusal.emailChangedNotSignedOut': "アドレスは変更されましたが、他のセッションがサインインしたままの可能性があります。プロフィールページから、すべての場所でサインアウトしてください。",
 	'refusal.emailChangeUnavailable': "現在アドレスを変更できず、何も変更されていません。もう一度お試しください。",
 } satisfies RefusalMessages;
