@@ -41,6 +41,10 @@ WORKFLOW_LEVELS_MAY_SHARE_APPROVERS = "workflow_levels_may_share_approvers"
 _MAX_LEVELS = 50
 _MAX_SEATS = 100
 _MAX_CASES = 500
+# The whole of one chain's judging, in ways tried plus two for every level each
+# question is about. It runs on the event loop. Past it, what was found so far
+# is a warning, and nothing is refused.
+_MAX_WORK = 6000
 
 _Needs = dict[int, list[list[frozenset[str]]]]
 
@@ -53,23 +57,45 @@ def _ways(level: dict, index: int) -> list[list[frozenset[str]]]:
     return approval_chain._ways_to_clear(started, (), approval_chain._exact_count(started))
 
 
-def _can_all_clear(needs: _Needs, levels: Sequence[int]) -> bool:
-    """Whether ``levels`` can all clear with nobody signing two of them. True
-    when there are too many ways to try: only a certain no counts."""
-    try:
-        return approval_chain._share_out([(i, needs[i]) for i in levels]) is not None
-    except approval_chain._TooManyChoices:
-        return True
+class _OutOfWork(Exception):
+    """One chain has used up :data:`_MAX_WORK`."""
 
 
-def _smallest_clash(needs: _Needs, levels: Sequence[int]) -> tuple[int, ...]:
-    """Those of ``levels`` that clash, with none that could be left out."""
-    kept = list(levels)
-    for index in levels:
-        without = [i for i in kept if i != index]
-        if not _can_all_clear(needs, without):
-            kept = without
-    return tuple(kept)
+class _Judge:
+    """Asks which levels of one chain can be signed together, within a bound on
+    the work all its questions take."""
+
+    def __init__(self, needs: _Needs) -> None:
+        self.needs = needs
+        self.work = 0
+
+    def can_all_clear(self, levels: Sequence[int]) -> bool:
+        """Whether ``levels`` can all clear with nobody signing two of them. True
+        when there are too many ways to try: only a certain no counts."""
+        if self.work > _MAX_WORK:
+            raise _OutOfWork
+        tried = [0]
+        try:
+            return (
+                approval_chain._share_out([(i, self.needs[i]) for i in levels], tried) is not None
+            )
+        except approval_chain._TooManyChoices:
+            return True
+        finally:
+            self.work += 2 * len(levels) + tried[0]
+
+    def smallest_clash(self, levels: Sequence[int]) -> tuple[int, ...]:
+        """Those of ``levels`` that clash, with none that could be left out;
+        fewer are left out once the work is used up."""
+        kept = list(levels)
+        for index in levels:
+            without = [i for i in kept if i != index]
+            try:
+                if not self.can_all_clear(without):
+                    kept = without
+            except _OutOfWork:
+                break
+        return tuple(kept)
 
 
 def _people(level: dict) -> int:
@@ -135,7 +161,8 @@ def _clashes(chain: Sequence[dict]) -> tuple[list[tuple[int, ...]], bool]:
     needs = {i: _ways(level, i) for i, level in enumerate(chain)}
     seats = sum(max((len(way) for way in ways), default=0) for ways in needs.values())
     everyone = tuple(needs)
-    if len(chain) > _MAX_LEVELS or seats > _MAX_SEATS or _can_all_clear(needs, everyone):
+    judge = _Judge(needs)
+    if len(chain) > _MAX_LEVELS or seats > _MAX_SEATS or judge.can_all_clear(everyone):
         return [], False
     cases = _applying_together(chain)
     if cases is None:
@@ -146,12 +173,23 @@ def _clashes(chain: Sequence[dict]) -> tuple[list[tuple[int, ...]], bool]:
             and lv.get("max_amount") is None
             and not lv.get("routing_rules")
         ]
-        if not _can_all_clear(needs, always):
-            return [_smallest_clash(needs, always)], True
-        return [_smallest_clash(needs, everyone)], False
-    sets = set(cases)
-    stuck = sorted(s for s in sets if not _can_all_clear(needs, s))
-    return sorted({_smallest_clash(needs, s) for s in stuck}), len(stuck) == len(sets)
+        if not judge.can_all_clear(always):
+            return [judge.smallest_clash(always)], True
+        return [judge.smallest_clash(everyone)], False
+    sets = sorted(set(cases))
+    stuck: list[tuple[int, ...]] = []
+    try:
+        for together in sets:
+            if not judge.can_all_clear(together):
+                stuck.append(together)
+    except _OutOfWork:
+        return [judge.smallest_clash(stuck[0] if stuck else everyone)], False
+    clashes: set[tuple[int, ...]] = set()
+    for together in stuck:
+        clashes.add(judge.smallest_clash(together))
+        if judge.work > _MAX_WORK:
+            break
+    return sorted(clashes), len(stuck) == len(sets)
 
 
 def _chains(steps: object) -> Iterator[tuple[int, list[dict]]]:

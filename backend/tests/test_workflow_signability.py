@@ -186,6 +186,43 @@ def test_too_many_conditions_to_work_through_are_warned_about_never_refused(monk
     assert _found(signability_problems(always)) == [(SHARE, [3, 4])]
 
 
+def test_work_past_the_bound_is_a_warning_never_a_refusal(monkeypatch):
+    """The check runs on the event loop, so one chain's judging is bounded."""
+    chain = _steps(_level(ANN), _level(ANN), _level(BEN, min_amount="5"))
+    assert _found(signability_problems(chain)) == [(SHARE, [1, 2])]
+    monkeypatch.setattr(workflow_signability, "_MAX_WORK", 0)
+    assert signability_problems(chain) == []
+    assert _found(approval_warnings(chain)) == [(MAY, [1, 2, 3])]
+
+
+def test_a_hard_chain_is_judged_within_the_bound(monkeypatch):
+    """25 levels where all must sign, each with its escalation targets and a
+    band of its own: unbounded, this took two seconds."""
+    people = [str(uuid.UUID(int=i + 1)) for i in range(20)]
+    chain = [
+        _level(
+            *people[i * 2 % 20 :][:4],
+            parallel_mode="all",
+            escalation_hours=24,
+            escalation_to_user_ids=[people[(i + k) % 20] for k in range(8)],
+            min_amount=str(i * 10 + 1),
+            max_amount=str(i * 10 + 500),
+        )
+        for i in range(25)
+    ]
+    tried: list[list[int]] = []
+    share_out = workflow_signability.approval_chain._share_out
+
+    def _counted(needs, count):
+        tried.append(count)
+        return share_out(needs, count)
+
+    monkeypatch.setattr(workflow_signability.approval_chain, "_share_out", _counted)
+    assert approval_warnings(_steps(*chain))
+    limit = workflow_signability._MAX_WORK + workflow_signability.approval_chain._MAX_CHOICES
+    assert sum(c[0] for c in tried) <= limit + 1
+
+
 def test_a_refused_chain_is_one_no_order_of_signatures_completes():
     """Random chains of named, unconditional levels, against trying every
     choice of signers: refused exactly when there is none."""
@@ -333,6 +370,27 @@ async def test_an_active_workflow_with_such_levels_can_be_switched_off(realdb):
     async with realdb.client(key="a", role="admin") as c:
         resp = await c.patch(f"/api/workflows/{definition}", json={"is_active": False})
     assert resp.status_code == 200, resp.text
+
+
+async def test_switching_on_refuses_the_stuck_arm_of_a_running_experiment(realdb):
+    definition = await _stored(realdb, {"steps": _steps({})})
+    async with realdb.sessionmaker("a")() as s:
+        s.add(
+            WorkflowExperiment(
+                organization_id=realdb.info("a").org_id,
+                name="old",
+                workflow_definition_id=definition,
+                config_a={"steps": _steps({})},
+                config_b={"steps": _steps(_level(min_amount="9", max_amount="1"))},
+                status="running",
+                assignments={},
+            )
+        )
+        await s.commit()
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.patch(f"/api/workflows/{definition}", json={"is_active": True})
+        _refused(resp, 409, BAND, level=1)
+        assert (await c.get(f"/api/workflows/{definition}")).json()["is_active"] is False
 
 
 async def test_an_experiments_arm_is_refused_when_saved(realdb):

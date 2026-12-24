@@ -574,6 +574,7 @@ async def update_workflow(
             approvers.refuse_in_force(new_steps_config or defn.steps_config)
             for name, *arms in await _running_arms(db, workflow_id):
                 approvers.refuse_in_force(arms, experiment=name)
+                refuse_unsignable_levels(*arms, status_code=409)
         elif new_steps_config is not None:
             approvers.refuse_added(new_steps_config, before=defn.steps_config)
         await _apply_update(db, defn, body, new_steps_config, user=user, org_id=org_id)
