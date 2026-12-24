@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -899,10 +899,17 @@ async def ensure_workflow_instance(db: AsyncSession, invoice: Invoice) -> Workfl
         return instance
     # One per invoice: a second writer waits here, then finds the first's. The
     # invoice's row before the definition's, as every door takes them.
-    await db.execute(select(Invoice.id).where(Invoice.id == invoice.id).with_for_update())
+    last_written = (
+        await db.execute(
+            select(Invoice.updated_at).where(Invoice.id == invoice.id).with_for_update()
+        )
+    ).scalar_one_or_none()
     instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
         return instance
+    in_review = invoice.status is InvoiceStatus.ready_for_review
+    # Read before anything below writes the row and moves `updated_at`.
+    entered_review = await _entered_review_at(db, invoice, last_written) if in_review else None
     await _stamp_recorded_keyers(db, invoice)
     if (
         await resolve_active_workflow_definition(db, invoice.organization_id, invoice.entity_id)
@@ -910,11 +917,39 @@ async def ensure_workflow_instance(db: AsyncSession, invoice: Invoice) -> Workfl
     ):
         return None
     instance = await create_workflow_instance(db, invoice, late=True)
-    if invoice.status is InvoiceStatus.ready_for_review:
-        # Already in review: the step whose age the escalation sweep reads.
-        await create_workflow_step(db, instance, "approval")
+    if in_review:
+        # Already in review: the step whose age the escalation sweep reads,
+        # opened as of when the invoice entered review, not as of this write
+        # (decisions §941).
+        await create_workflow_step(db, instance, "approval", opened_at=entered_review)
         instance.current_step = 1
     return instance
+
+
+async def _entered_review_at(
+    db: AsyncSession, invoice: Invoice, last_written: datetime | None
+) -> datetime | None:
+    """When ``invoice`` entered the review it is waiting in, for an invoice that
+    has no approval step to say so (decisions §941).
+
+    The audit trail's latest move into ``ready_for_review`` is the recorded
+    fact: every transition writes one (:func:`transition_invoice`). Where the
+    trail holds none, ``last_written`` (the row's ``updated_at``) stands in. The
+    move into review wrote the row, and every later write only moves it
+    forward, so it is never earlier than the truth: a level can be passed on
+    late on it, never early. ``None`` when neither is known; the step then
+    opens now."""
+    recorded = (
+        await db.execute(
+            select(func.max(AuditLog.created_at)).where(
+                AuditLog.correlation_id == invoice.correlation_id,
+                AuditLog.entity_id == invoice.id,
+                AuditLog.entity_type == "invoice",
+                AuditLog.details["new_status"].astext == InvoiceStatus.ready_for_review.value,
+            )
+        )
+    ).scalar_one_or_none()
+    return recorded or last_written
 
 
 async def create_workflow_step(
@@ -923,6 +958,7 @@ async def create_workflow_step(
     step_type: str,
     *,
     assigned_to: uuid.UUID | None = None,
+    opened_at: datetime | None = None,
 ) -> WorkflowStep:
     # Normalise to the canonical step type BEFORE persisting. Callers pass a mix
     # of canonical names and legacy aliases ("upload"/"review"/"erp_push"); if we
@@ -947,6 +983,10 @@ async def create_workflow_step(
         step_type=resolved,
         assigned_to=assigned_to,
     )
+    if opened_at is not None:
+        # Only :func:`ensure_workflow_instance` passes one: a step for a review
+        # that began before the step could be written.
+        step.created_at = opened_at
     db.add(step)
     await db.flush()
     return step
