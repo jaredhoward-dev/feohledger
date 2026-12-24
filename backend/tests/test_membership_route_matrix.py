@@ -674,6 +674,7 @@ _UNSHOWN = "the marked text of the seeded row is in no employee GET answer"
 _NOT_RENDERED: dict[str, str] = {
     "card_reveal_tokens": _INTERNAL,
     "card_transaction_events": _INTERNAL,
+    "extraction_jobs": _INTERNAL,
     "extraction_usage": _INTERNAL,
     "invoice_embeddings": _INTERNAL,
     "pending_object_deletions": _INTERNAL,
