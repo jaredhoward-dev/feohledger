@@ -56,7 +56,7 @@ from app.services.workflow_engine import (
     ensure_workflow_instance,
     resolve_active_workflow_definition,
 )
-from app.services.workflow_step_types import spellings_of
+from app.services.workflow_step_types import steps_of
 
 logger = logging.getLogger(__name__)
 
@@ -324,17 +324,11 @@ def _has_chain_step(definition: WorkflowDefinition | None) -> bool:
     """Whether ``definition`` has an approval step run as a chain: the Python
     reading of ``approval_chain.CHAIN_SNAPSHOT_MARKERS``, which is what the
     sweep's own candidate query asks of a frozen snapshot."""
-    if definition is None or not isinstance(definition.steps_config, dict):
-        return False
-    steps = definition.steps_config.get("steps")
-    if not isinstance(steps, list):
+    if definition is None:
         return False
     return any(
-        isinstance(step, dict)
-        and step.get("type") in spellings_of("approval")
-        and isinstance(step.get("config"), dict)
-        and step["config"].get("approver_strategy") == "chain"
-        for step in steps
+        isinstance(step.get("config"), dict) and step["config"].get("approver_strategy") == "chain"
+        for step in steps_of(definition.steps_config, "approval")
     )
 
 
