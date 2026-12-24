@@ -340,7 +340,14 @@ changes one amount on steps already in force.
 Levels that clash on some invoices only are saved. A single workflow's response
 then carries `approval_warnings`, each `{code, message, params}` with the code
 `workflow_levels_may_share_approvers`; the list sends `null`, because it does not
-work them out. Which levels can meet is found by asking
+work them out. The same list carries `workflow_level_open_without_cfo`
+(`params.step`, `params.level`; decisions §940) for a level that names nobody
+and can apply above its step's `require_cfo_above`, while nobody active in the
+workspace holds the CFO role: invoices above the limit would wait there. A level
+whose `max_amount` is at or below the limit is not warned about. It is the one
+warning that depends on the day, so it is worked out on every read of the
+workflow and goes once a CFO is active; the workspace is asked only when the
+steps have such a level (`open_levels_past_cfo_limit`). Which levels can meet is found by asking
 `resolve_applicable_levels` about an amount from every range the bands make, from
 zero up, with each value the routing rules mention. So bands that do not overlap
 and rules that cannot both hold (`department` is IT, `department` is HR) are not
@@ -348,8 +355,9 @@ warned about. Who can sign what is `approval_chain`'s own answer
 (`_ways_to_clear`, `_share_out`). Past 500 such cases the conditions are not
 worked through and levels that could clash are warned about; levels are not
 judged together past 50 levels or 100 signatures. Not judged at all: whether the
-people named are still members (§873), segregation of duties, the CFO gate, and
-an invoice with no exchange rate, to which every band applies.
+people named are still members (§873), segregation of duties, the CFO gate
+(but for the level open to everyone above), and an invoice with no exchange
+rate, to which every band applies.
 
 Reading a workflow and approving an invoice never ask any of this: one stored
 before the rule loads, exports, can be renamed or switched off through the API,
@@ -570,6 +578,19 @@ strand gets the CFO text when it would be short of a CFO whoever had entered the
 invoice, and the segregation text otherwise. The two kinds are separate rows,
 each deduplicated against its own kind. It is reported with
 `require_segregation: false` as well. Who may approve does not change.
+
+**A level that names nobody is short of a CFO when the workspace has none**
+(decisions §940). Such a level is open to everyone who may approve, so past the
+limit it is open to the workspace's CFOs. `cfo_shortfalls` counts it as open to
+one, unless nobody active in the workspace holds the `cfo` role and may approve
+(`approval_chain.workspace_has_active_cfo`, the reading `active_cfos` makes of a
+named person, asked of every member: a CFO whose membership or account is
+switched off counts as none). The level is then reported at the same moments,
+under the same description code, while it still waits for a signature; a level
+at or below the limit, or already signed, is not. `find_conflicts` asks only
+when the gate applies and the chain has such a level. The report closes by a
+person, as every row of this type: once somebody active holds the role, the
+level is open to them and the invoice moves with no further step.
 
 **A signature a later level needs is refused** (decisions §885). One person
 signs one level of a chain, and only a recall takes a signature back. So

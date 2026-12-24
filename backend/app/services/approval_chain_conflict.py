@@ -27,7 +27,8 @@ manager is refused with ``approval_cfo_required``, which is true and says
 nothing of the chain. Such a level opens the same exception type with a
 sentence of its own (``approval_chain_cfo_shortfall``, decisions §922),
 because the way out is another one: entering the invoice again does not help
-unless the level names a CFO.
+unless the level names a CFO. A level that names nobody is short of a CFO only
+when nobody active in the workspace holds the role (decisions §940).
 
 Called wherever the chain's requirement or the implicated set can change while
 the invoice is in review: an approval that leaves the chain incomplete
@@ -132,8 +133,10 @@ async def find_conflicts(
         chain_levels_for,
         escalation_ineligible,
         inspection_recorders,
+        names_nobody,
         receipt_recorders,
         segregation_conflicts,
+        workspace_has_active_cfo,
     )
     from app.services.review import cfo_signature_required
 
@@ -150,11 +153,17 @@ async def find_conflicts(
         )
     # Past the CFO limit every signature is a CFO's (decisions §885).
     seat_signers = None
+    no_cfo = False
     if await cfo_signature_required(db, invoice, approval_config, org_settings=org_settings):
         seat_signers = await cfo_seat_signers(levels[start:], invoice.organization_id)
+        # A level that names nobody is open to every approver, which past the
+        # limit means to every CFO: asked only when the chain has one
+        # (decisions §940).
+        if any(names_nobody(level) for level in levels[start:]):
+            no_cfo = not await workspace_has_active_cfo(invoice.organization_id)
 
     def short_of_a_cfo(refused: Collection[str]) -> list[dict]:
-        found = cfo_shortfalls(levels, refused, seat_signers, start=start)
+        found = cfo_shortfalls(levels, refused, seat_signers, start=start, no_cfo=no_cfo)
         return [{**conflict, CFO_SHORTFALL: True} for conflict in found]
 
     # Later entries give way to earlier ones on the same level.

@@ -9,6 +9,10 @@ and an invoice already on it runs, as before (``docs/decisions.md`` §921).
 
 Certain is refused, possible is a warning (:func:`approval_warnings`). Who can
 sign what is ``approval_chain``'s answer, the one the approval itself uses.
+
+One warning depends on the day and not on the steps alone: a level that names
+nobody and reaches past the step's CFO limit, in a workspace where nobody active
+holds the CFO role (:func:`open_levels_past_cfo_limit`, §940).
 """
 
 from __future__ import annotations
@@ -34,6 +38,9 @@ WORKFLOW_LEVEL_APPROVERS_SHORT = "workflow_level_approvers_short"
 WORKFLOW_LEVELS_SHARE_APPROVERS = "workflow_levels_share_approvers"
 #: The same on some invoices: a warning, never a refusal.
 WORKFLOW_LEVELS_MAY_SHARE_APPROVERS = "workflow_levels_may_share_approvers"
+#: A level that names nobody and applies above the step's CFO limit, while the
+#: workspace has no CFO: a warning, never a refusal (decisions §940).
+WORKFLOW_LEVEL_OPEN_WITHOUT_CFO = "workflow_level_open_without_cfo"
 
 # Bounds on the work one save can ask for. Past the first two nothing is said
 # about levels together; past the third the conditions are not worked through,
@@ -195,6 +202,12 @@ def _clashes(chain: Sequence[dict]) -> tuple[list[tuple[int, ...]], bool]:
 def _chains(steps: object) -> Iterator[tuple[int, list[dict]]]:
     """``(step number, chain)`` of each approval step that uses its chain. A step
     with a value the schema refuses is left to that refusal."""
+    for number, config in _chain_steps(steps):
+        yield number, config.get("approval_chain", [])
+
+
+def _chain_steps(steps: object) -> Iterator[tuple[int, dict]]:
+    """``(step number, config)`` of the same steps."""
     for position, step in enumerate(steps if isinstance(steps, list) else [], start=1):
         if not isinstance(step, dict) or resolve_step_type(step.get("type")) != "approval":
             continue
@@ -207,7 +220,7 @@ def _chains(steps: object) -> Iterator[tuple[int, list[dict]]]:
             continue
         number = step.get("number")
         shown = number if type(number) is int else position
-        yield shown, config.get("approval_chain", [])
+        yield shown, config
 
 
 def _level_findings(number: int, chain: Sequence[dict]) -> Iterator[dict]:
@@ -269,11 +282,51 @@ def signability_problems(steps: object) -> list[dict]:
     return problems
 
 
-def approval_warnings(steps: object) -> list[dict]:
+def open_levels_past_cfo_limit(steps: object) -> list[dict]:
+    """A warning for each level that names nobody and can apply to an invoice
+    above its step's CFO limit (``require_cfo_above``). Past the limit only a
+    CFO's signature counts, so the level is open to the workspace's CFOs alone;
+    true of the workflow only while there are none, which the caller asks
+    (``approval_chain.workspace_has_active_cfo``). Read as the approval reads
+    them: the limit by ``finite_money_threshold``, the level by
+    ``names_nobody``. A level whose maximum is at or below the limit never
+    meets the gate through its amount; routing rules and exchange rates are not
+    worked through, as for every warning here."""
+    found: list[dict] = []
+    for number, config in _chain_steps(steps):
+        limit = approval_chain.finite_money_threshold(config.get("require_cfo_above"))
+        if limit is None:
+            continue
+        for level, stored in enumerate(config.get("approval_chain") or [], start=1):
+            if not approval_chain.names_nobody(stored) or _band_is_empty(stored):
+                continue
+            high = approval_chain._to_decimal(stored.get("max_amount"))
+            if high is not None and high <= limit:
+                continue
+            found.append(
+                coded_refusal(
+                    WORKFLOW_LEVEL_OPEN_WITHOUT_CFO,
+                    f"Step {number}, approval level {level} names no approver, so anyone who "
+                    "can approve may sign it. Above this step's CFO limit only a CFO's "
+                    "approval counts, and nobody active in this workspace is a CFO, so "
+                    "invoices above the limit would wait at this level. Give someone the CFO "
+                    "role, or change the limit.",
+                    step=number,
+                    level=level,
+                )
+            )
+    return found
+
+
+def approval_warnings(steps: object, *, has_cfo: bool = True) -> list[dict]:
     """The levels that some invoices would meet together and that no set of
     people could then all sign, in a refusal's shape. Says nothing about a chain
-    :func:`signability_problems` refuses, stored ones included."""
-    warnings: list[dict] = []
+    :func:`signability_problems` refuses, stored ones included.
+
+    ``has_cfo=False``, for a workspace where nobody active holds the CFO role,
+    adds the levels open to everyone that reach past the CFO limit
+    (:func:`open_levels_past_cfo_limit`, decisions §940)."""
+    warnings: list[dict] = [] if has_cfo else open_levels_past_cfo_limit(steps)
     for number, chain in _chains(steps):
         if any(_level_findings(number, chain)):
             continue
