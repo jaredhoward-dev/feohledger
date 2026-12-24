@@ -73,6 +73,7 @@ class NotificationPrefs(BaseModel):
     partner_linked: ChannelPrefs = Field(default_factory=ChannelPrefs)
     erasure_deferred: ChannelPrefs = Field(default_factory=ChannelPrefs)
     erasure_extension_undelivered: ChannelPrefs = Field(default_factory=ChannelPrefs)
+    approvals_handed_over: ChannelPrefs = Field(default_factory=ChannelPrefs)
 
 
 class NotificationPrefsUpdate(BaseModel):
@@ -98,6 +99,7 @@ class NotificationPrefsUpdate(BaseModel):
     partner_linked: ChannelPrefs | None = None
     erasure_deferred: ChannelPrefs | None = None
     erasure_extension_undelivered: ChannelPrefs | None = None
+    approvals_handed_over: ChannelPrefs | None = None
 
 
 #: The platforms a push device registers under (the `device_tokens` keys).

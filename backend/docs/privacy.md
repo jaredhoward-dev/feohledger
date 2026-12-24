@@ -642,6 +642,10 @@ workspace's owner and proceed:
   workflow, since one person would then hold two of its seats; and, for a
   seat, allowed to approve the amount (a CFO's seat under a CFO limit goes
   only to a CFO). A workspace with no owner refuses.
+- **The admins are told which workflows moved** (decisions §957), and each
+  level that now names the owner alone: an invoice the owner enters there is
+  refused to its one approver by segregation of duties and waits until an
+  admin adds another (`approvals_handed_over`, [notifications.md](notifications.md)).
 - **An owner cannot erase someone into their own seat.** When the owner is who
   asks for the workspace's erasure, a seat or a workflow refuses as above; an
   assignment still moves. Another admin may ask, or an admin reassigns it.

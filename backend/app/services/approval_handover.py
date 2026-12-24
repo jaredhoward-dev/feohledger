@@ -99,6 +99,9 @@ class Handover:
     invoices: dict[uuid.UUID, _Moved] = field(default_factory=dict)
     workflows: list[uuid.UUID] = field(default_factory=list)
     experiments: list[uuid.UUID] = field(default_factory=list)
+    #: ``(workflow name, is an experiment, levels the owner alone now names)``
+    #: per workflow or experiment moved, for the admins' notice (§957).
+    workflow_notes: list[tuple[str, bool, tuple[int | None, ...]]] = field(default_factory=list)
 
     async def record(self, *, actor_id: uuid.UUID | None, reason: str) -> None:
         """One audit row per record handed over, and the owner's notifications.
@@ -146,6 +149,53 @@ class Handover:
                 details={**who, "assignment": moved.assignment, "approver_seat": moved.seat},
             )
             await self._tell_owner(invoice, moved, actor_id)
+        await self._tell_admins(actor_id)
+
+    async def _tell_admins(self, actor_id: uuid.UUID | None) -> None:
+        """Tell the workspace's admins which workflows now name the owner, and
+        each level that names the owner alone (decisions §957): an invoice the
+        owner enters there is refused to its one approver by segregation of
+        duties and waits until an admin adds another. In the caller's
+        transaction, in a savepoint; the in-app rows land with its commit and
+        the emails and pushes go out after it (``notify_event``). Never
+        raises: a notification does not undo a leave."""
+        from app.api.deps import ROLE_ADMIN
+        from app.models.notification import EVENT_APPROVALS_HANDED_OVER
+        from app.services.notification_dispatch import notify_event, resolve_role_user_ids
+        from app.services.notification_templates import render_approvals_handed_over
+
+        if not self.workflow_notes:
+            return
+        notes = list(self.workflow_notes)
+
+        def _render(locale: str | None = None):
+            return render_approvals_handed_over(workflows=notes, locale=locale)
+
+        try:
+            async with self.session.begin_nested():
+                recipients = [
+                    uid
+                    for uid in await resolve_role_user_ids(self.organization_id, ROLE_ADMIN)
+                    if uid != self.person_id
+                ]
+                await notify_event(
+                    self.session,
+                    correlation_id=uuid.uuid4(),
+                    organization_id=self.organization_id,
+                    event_type=EVENT_APPROVALS_HANDED_OVER,
+                    entity_id=(self.workflows or [None])[0],
+                    entity_type="workflow_definition",
+                    recipient_user_ids=recipients,
+                    rendered=_render(),
+                    localized=_render,
+                    actor_id=actor_id,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "handover notice to admins failed for org=%s (%s)",
+                self.organization_id,
+                type(exc).__name__,
+            )
 
     async def _tell_owner(self, invoice, moved: _Moved, actor_id: uuid.UUID | None) -> None:
         """The assignment notification, when the invoice awaits the owner now.
@@ -193,6 +243,33 @@ class Handover:
             logger.warning(
                 "handover notification failed for invoice=%s (%s)", invoice.id, type(exc).__name__
             )
+
+
+def owner_alone_levels(steps_config: object, owner_id: uuid.UUID) -> tuple[int | None, ...]:
+    """Where ``steps_config``'s approval step names ``owner_id`` and nobody
+    else: each chain level by its number from 1, ``None`` for a ``specific``
+    step. A level that names nobody is open to anyone who may approve, so it
+    is not one of them (decisions §957)."""
+    from app.services.approval_chain import UnreadableApprovalStep, specific_approver_ids
+    from app.services.workflow_step_types import step_config
+
+    config = step_config(steps_config, "approval")
+    owner = {str(owner_id)}
+    if config.get("approver_strategy") == "chain":
+        levels = config.get("approval_chain")
+        return tuple(
+            number
+            for number, level in enumerate(levels if isinstance(levels, list) else [], 1)
+            if isinstance(level, Mapping)
+            and isinstance(level.get("approver_ids"), list)
+            and {str(x) for x in level["approver_ids"]} == owner
+        )
+    if config.get("approver_strategy") == "specific":
+        try:
+            return (None,) if set(specific_approver_ids(config)) == owner else ()
+        except UnreadableApprovalStep:
+            return ()
+    return ()
 
 
 def _replaced(node: object, old: str, new: str, *, skip: Collection[str] = ()) -> object:
@@ -460,7 +537,11 @@ async def _move_workflows(
         )
         definition.steps_config = steps_config
         handover.workflows.append(definition.id)
+        handover.workflow_notes.append(
+            (definition.name, False, owner_alone_levels(steps_config, owner.id))
+        )
 
+    names = {definition.id: definition.name for definition in definitions}
     experiments = (
         (
             await work.execute(
@@ -484,6 +565,16 @@ async def _move_workflows(
         experiment.config_a = arms[0] or experiment.config_a
         experiment.config_b = arms[1] or experiment.config_b
         handover.experiments.append(experiment.id)
+        alone = owner_alone_levels(experiment.config_a, owner.id) + owner_alone_levels(
+            experiment.config_b, owner.id
+        )
+        handover.workflow_notes.append(
+            (
+                names.get(experiment.workflow_definition_id, ""),
+                True,
+                tuple(dict.fromkeys(alone)),
+            )
+        )
 
 
 async def could_hand_over(
