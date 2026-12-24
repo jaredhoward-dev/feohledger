@@ -5157,6 +5157,8 @@ QBO_REALM = "fake-realm-1"
 #: journey) uses one, so a run that died before disconnecting leaves only ITS
 #: realm linked, not the one every other run connects — FeohLedger refuses a
 #: company already connected to another workspace (`already_linked`), and must.
+#: The recorded sandbox company's realm (``qbo_sandbox.REALM``) picks that
+#: company instead (decisions §938).
 #: The company's records are shared; its grants are not: a token works on the
 #: realm it was issued for only, and each realm's refresh token rotates alone.
 QBO_REALM_COOKIE = "fake_qbo_realm"
@@ -5299,6 +5301,8 @@ async def qbo_authorize(
     if fake_company:
         raise ProviderError(400, {"error": "invalid_request", "error_description": "fake_company"})
     realm = request.cookies.get(QBO_REALM_COOKIE) or QBO_REALM
+    if realm == qbo_sandbox.REALM:
+        return qbo_sandbox.authorize(registered, state)
     if not _QBO_REALM_ALIAS.match(realm):
         raise ProviderError(400, {"error": "invalid_request", "error_description": "realm"})
     st = _qbo()
@@ -5785,16 +5789,26 @@ async def qbo_pay_bill(body: dict) -> dict:
 
     Body: {"id": "<bill Id>", "amount"?: number (default: the whole balance),
     "pay_type"?: "Check" | "CreditCard", "txn_date"?: "YYYY-MM-DD"}.
+    A bill the default company does not hold is looked up in the sandbox one;
+    the two number their bills from ranges that never meet.
     """
-    bill = _qbo()["bills"].get(str(body.get("id", "")))
+    bill_id = str(body.get("id", ""))
+    pay_type = body.get("pay_type") or "Check"
+    txn_date = body.get("txn_date") or _qbo_now()[:10]
+    bill = _qbo()["bills"].get(bill_id)
     if bill is None:
-        raise ProviderError(404, {"detail": "unknown bill"})
+        record = qbo_sandbox.pay_bill(
+            bill_id, amount=body.get("amount"), pay_type=pay_type, txn_date=txn_date
+        )
+        if record is None:
+            raise ProviderError(404, {"detail": "unknown bill"})
+        return {"payment_id": record["Id"]}
     record = _qbo_apply_payment(
         bill,
         body.get("amount", bill["Balance"]),
         note="",
-        pay_type=body.get("pay_type") or "Check",
-        txn_date=body.get("txn_date") or _qbo_now()[:10],
+        pay_type=pay_type,
+        txn_date=txn_date,
     )
     return {"payment_id": record["Id"]}
 

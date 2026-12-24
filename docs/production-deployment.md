@@ -296,7 +296,13 @@ logs a warning at boot if it names a loopback origin.
 
 Two workflows fire on `release: published`, and **nothing else** — production
 deploys happen only through a published release, never an ad-hoc manual run.
-Every job in both is gated by the `production` GitHub Environment:
+Every job in both is gated by the `production` GitHub Environment.
+
+Before publishing one: CI's day-one job is the first-customer rehearsal, from an
+empty database to a bill paid in QuickBooks (`deploy/README.md` § Rehearsed on
+every PR), and it runs against a fake QuickBooks. So once per release run
+`pnpm test:erp:qbo-live` alongside, against a connected sandbox company
+(`backend/docs/erp-integration.md` § Live QuickBooks contract check).
 
 The SPA is **not** in this pipeline. It already runs on S3 + CloudFront
 (`infra/frontend.tf`) and ships from `vm-deploy.yml`, after the VM deploy, through

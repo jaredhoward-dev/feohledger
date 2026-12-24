@@ -654,16 +654,31 @@ creates, and the journey makes the rest through the UI.
 | first invoice | a tax-exclusive UBL e-invoice (net lines, tax on the header) from an unknown, long, non-ASCII supplier is picked from the empty state's file dialog and reaches review **without a reload**; its only findings are the unverified vendor and the PO that does not exist |
 | controller | sets a password from the emailed link, clears the PO flag. A third person, because the admin uploaded the invoice and the AP Manager approves it: an approver's own clearance is re-raised by their approval (decisions §420, §422) |
 | AP Manager | sets a password from the emailed link, verifies the supplier, approves (the controller's clearance survives it), records it paid outside FeohLedger |
+| connect QuickBooks | the admin picks QuickBooks Online and clicks Connect; the browser goes to the consent page and back through a deployed API's callback, and the panel names the company |
+| sync | from the panel's own links: every active account and vendor of the company arrives, and the pages say how many |
+| the bill | keyed by the admin from a synced vendor to a synced account and submitted to the AP Manager; the admin is told someone else must approve it, and the AP Manager does |
+| push | "Send to accounting system" ends at "Posted in accounting system", with QuickBooks' own bill number on the invoice |
+| paid in QuickBooks | a person pays the bill there (fake-erp's `/__qbo/pay-bill`), Intuit's signed webhook arrives, and the invoice reads "Paid" with a "Paid outside FeohLedger" payment in the history |
 | reset | the admin's reset shows no credential, the old password stops working at once, a fresh set-password link reaches Mailpit, and the password it sets works |
 | MFA | the admin signs back in through the TOTP challenge |
 
 The long strings (`fixtures.ts::REAL`) are the production-shaped values; every
 list page the journey visits is checked for horizontal page overflow at 1280 px.
 
+QuickBooks is fake-erp, serving the company recorded from Intuit's own sample
+data (`tools/fake-erp/README.md` § QuickBooks Online sandbox company). The
+status comes back by **webhook**, not by the change-data-capture sweep: both
+are on, as in production, but the sweep runs every six hours, so the webhook is
+what a customer's first day hears through. The suite signs and posts it, as
+Intuit would (decisions §938). What a fake cannot show is a change on Intuit's
+side: once per release, run `pnpm test:erp:qbo-live` alongside, against a
+connected sandbox company (`backend/docs/erp-integration.md` § Live QuickBooks
+contract check).
+
 It has **its own config**, `day-one/playwright.config.ts` — the main one's
 `globalSetup` checks seeded tenants, and `playwright.config.ts` ignores this
 directory, so the 14 shards never run it. One worker, no retries: the tests are
-one ordered journey sharing two browser contexts (admin and AP Manager), and a
+one ordered journey sharing three browser contexts, one per person, and a
 retried step would start from a state the journey already moved past.
 
 Run it against the stack `scripts/day-one/stack.sh` builds (the CI job runs the
@@ -672,18 +687,28 @@ same commands, step by step):
 ```bash
 pnpm day-one:up          # empty stack → deploy's migrations → API → tenant → re-run must be a no-op
 pnpm test:day-one        # the journey
+pnpm day-one:logs        # fake-erp's latest lines, then the API's log
 pnpm day-one:down        # removes everything, data included
 ```
 
 The stack is its own compose project on alternate ports, so it runs beside the
 dev stack; only the API (`:8000`) and the web origin (`:7777`) default to the
-usual ones. In a worktree, or with a dev server already up, move both and pass
-the same origins to Playwright:
+usual ones. In a worktree, or with a dev server already up, move both. The suite
+reads where the stack is from `tenant.json`, so it needs nothing more, and it
+never reuses a server already on the web port:
 
 ```bash
 DAY_ONE_API_PORT=8011 DAY_ONE_WEB_PORT=7811 pnpm day-one:up
-E2E_WEB_ORIGIN=http://localhost:7811 PUBLIC_API_URL=http://localhost:8011 pnpm test:day-one
+pnpm test:day-one
 ```
+
+The browser opens the app at `dayone.feoh.localhost` and calls the API at
+`api.feoh.localhost`, one parent domain as in production (decisions §938). A
+deployed API ties a QuickBooks connect to the browser that began it with a
+`SameSite=Lax` cookie, and the everyday pair, `dayone.localhost` and
+`localhost`, are two sites: the cookie would never come back. Only Chromium
+resolves those names by itself, so requests made from the test process go to
+`127.0.0.1` (`fixtures.ts::API_LOOPBACK`).
 
 The suite skips when no stack is up (it reads `.day-one-state/tenant.json`,
 written by `stack.sh provision`); CI sets `FEOH_REQUIRE_INTEGRATION` so a
