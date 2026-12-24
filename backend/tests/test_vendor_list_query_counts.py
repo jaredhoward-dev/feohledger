@@ -238,7 +238,8 @@ async def test_change_request_list_query_count_is_constant_as_the_page_grows(rea
     async with realdb.client(key=TENANT, role="ap_manager") as client:
         # The signed-in person's first request stamps their membership as joined
         # (one extra statement, once), so make it before anything is counted.
-        assert (await client.get("/api/vendors/change-requests?page=1&page_size=1")).status_code == 200
+        first = await client.get("/api/vendors/change-requests?page=1&page_size=1")
+        assert first.status_code == 200
         with QueryCounter() as small:
             r_small = await client.get("/api/vendors/change-requests?page=1&page_size=2")
         with QueryCounter() as big:
@@ -283,7 +284,8 @@ async def test_screening_queue_query_count_is_constant_as_the_page_grows(realdb)
     async with realdb.client(key=TENANT, role="ap_manager") as client:
         # The signed-in person's first request stamps their membership as joined
         # (one extra statement, once), so make it before anything is counted.
-        assert (await client.get("/api/vendors/screening/review-queue?page=1&page_size=1")).status_code == 200
+        first = await client.get("/api/vendors/screening/review-queue?page=1&page_size=1")
+        assert first.status_code == 200
         with QueryCounter() as small:
             r_small = await client.get("/api/vendors/screening/review-queue?page=1&page_size=2")
         with QueryCounter() as big:
