@@ -326,27 +326,36 @@ def test_an_unknown_provider_is_refused_as_before():
 
 #: Locks, stores or acts on the rate, so it asks the provider every time.
 LIVE_CALLERS = {
-    "api/payments.py",  # locks the rate a payment goes out at
-    "api/expenses.py",  # locks an expense line, and the report total the CFO gate reads
-    "services/invoice_warnings.py",  # stores Invoice.reporting_amount
-    "services/payment_usd_figure.py",  # decides whether a figure needs a confirmation; audited
+    "api/payments.py::_execute_single_payment",  # locks the rate a payment goes out at
+    "api/expenses.py::_fx_adapter_for",  # locks an expense line, and the report total the CFO gate reads
+    "services/invoice_warnings.py::_refresh_reporting_amount",  # stores Invoice.reporting_amount
+    "services/payment_usd_figure.py::dated_usd_rate",  # decides whether a figure needs a confirmation; audited
 }
 #: Shows a figure and stores nothing.
-DISPLAY_CALLERS = {"api/analytics.py", "api/vendor_statement_recon.py"}
+DISPLAY_CALLERS = {
+    "api/analytics.py::get_cfo_analytics",
+    "api/vendor_statement_recon.py::close_readiness::threshold_for",
+}
 
 
 def test_every_caller_of_an_fx_adapter_is_classified():
     app = Path(__file__).resolve().parents[1] / "app"
     found: dict[str, set[str]] = {"get_fx_adapter": set(), "get_display_fx_adapter": set()}
+
+    def visit(node: ast.AST, where: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                visit(child, f"{where}::{child.name}")
+                continue
+            name = getattr(child, "id", None) or getattr(child, "attr", None)
+            if name in found:
+                found[name].add(where)
+            visit(child, where)
+
     for source_file in app.rglob("*.py"):
         relative = source_file.relative_to(app).as_posix()
-        if relative.startswith("services/fx_adapters/"):
-            continue
-        for node in ast.walk(ast.parse(source_file.read_text())):
-            if isinstance(node, ast.Name) and node.id in found:
-                found[node.id].add(relative)
-            elif isinstance(node, ast.Attribute) and node.attr in found:
-                found[node.attr].add(relative)
+        if not relative.startswith("services/fx_adapters/"):
+            visit(ast.parse(source_file.read_text()), relative)
     assert found == {"get_fx_adapter": LIVE_CALLERS, "get_display_fx_adapter": DISPLAY_CALLERS}, (
         "A rate that is locked, stored or acted on uses get_fx_adapter; one that is only "
         "shown may use get_display_fx_adapter (decisions §920). Classify the caller here."
