@@ -660,6 +660,16 @@ async def merge_vendors(
         erp_links=erp_plan.records,
     )
 
+    # Every change request on these vendors, locked in id order before any is
+    # written: an erasure of an earlier duplicate locks the same rows in that
+    # order without holding this canonical (decisions §917).
+    await db.execute(
+        select(VendorChangeRequest.id)
+        .where(VendorChangeRequest.vendor_id.in_(all_ids))
+        .order_by(VendorChangeRequest.id)
+        .with_for_update()
+    )
+
     # Change requests: which vendor each was raised for, and which an approved
     # one was applied to, is settled before the reassign below rewrites
     # `vendor_id`. The canonical's too: its own rows cannot be told from the

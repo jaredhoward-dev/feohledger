@@ -418,6 +418,36 @@ async def test_an_approval_waits_for_a_merge_instead_of_deadlocking(realdb, mk, 
 
 
 @pytest.mark.asyncio
+async def test_a_merge_takes_the_requests_in_the_order_an_erasure_does(realdb, mk):
+    """An erasure of a duplicate merged earlier locks its requests, by id, on a
+    vendor it does not hold. The merge must queue behind the lowest one before
+    it holds any other, or each could hold what the other waits for."""
+    dup = await _vendor(realdb, mk, "Order Corp")
+    canonical = await _vendor(realdb, mk, "Order Ltd")
+    ids = [(await _approved(realdb, mk, dup, days_ago=9 - n))[0] for n in range(3)]
+    # The merge writes these rows in the order they are stored; only the lock
+    # taken first follows the ids.
+    first, *rest = sorted(ids)
+    async with mk() as erasing:
+        await erasing.execute(
+            select(VendorChangeRequest.id).where(VendorChangeRequest.id == first).with_for_update()
+        )
+        merging = asyncio.create_task(_merge(mk, canonical, dup))
+        await _until_blocked_by(mk, erasing, merging)
+        async with asyncio.timeout(10):
+            await erasing.execute(
+                select(VendorChangeRequest.id)
+                .where(VendorChangeRequest.id.in_(rest))
+                .order_by(VendorChangeRequest.id)
+                .with_for_update()
+            )
+        await erasing.commit()
+        await merging
+    for req_id in ids:
+        assert (await _get(mk, req_id)).vendor_id == canonical
+
+
+@pytest.mark.asyncio
 async def test_a_rejection_holding_the_request_lets_a_merge_wait_and_finish(realdb, mk):
     """Reject never locks a vendor, so it cannot close the circle."""
     dup = await _vendor(realdb, mk, "Decline Corp")
