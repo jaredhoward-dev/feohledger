@@ -438,6 +438,10 @@ before either is called.
 Per-org overrides live on `Organization.settings.peppol` and win over the
 process-level defaults.
 
+**A workspace that names its own `gateway_url` supplies its own key.**
+`FEOH_PEPPOL_GATEWAY_API_KEY` is used only with `FEOH_PEPPOL_GATEWAY_URL`; with
+neither key the adapter answers `peppol_not_configured` (decisions §936).
+
 **A per-org `gateway_url` is SSRF-guarded; the operator's is not.** Any tenant
 admin can write `settings.peppol.gateway_url`, and every gateway call carries the
 API key, so `as4_gateway._client` sends it through `url_safety.org_host_client`:

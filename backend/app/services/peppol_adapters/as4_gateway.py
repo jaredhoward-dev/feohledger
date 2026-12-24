@@ -64,7 +64,10 @@ class AS4GatewayAdapter(PeppolAdapter):
         # admin's URL is untrusted, the operator's FEOH_PEPPOL_GATEWAY_URL is not.
         self.gateway_url_from_org: bool = bool(org_url)
         self.gateway_url: str = (org_url or settings.peppol_gateway_url).rstrip("/")
-        self.api_key: str = config.get("api_key") or settings.peppol_gateway_api_key
+        # The deployment's key goes to the deployment's gateway only.
+        self.api_key: str = config.get("api_key") or (
+            "" if self.gateway_url_from_org else settings.peppol_gateway_api_key
+        )
 
     async def _client(self) -> httpx.AsyncClient:
         """The HTTP client for every gateway call.
