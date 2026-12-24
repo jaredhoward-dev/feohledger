@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.invoice import Invoice, InvoiceLineItem
 
 #: Everything a person can change on a draft that a read could overwrite, or
-#: that decides who may approve it. `tests/test_draft_version.py` holds it to
+#: that decides who may approve it. `tests/test_extraction_jobs.py` holds it to
 #: the edit form's fields.
 HEADER_FIELDS: tuple[str, ...] = (
     "vendor_name",

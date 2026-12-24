@@ -505,6 +505,7 @@ row itself, so it holds in both dispatch modes whoever dispatched the read:
 | `uploaded_by_another_user` | `uploaded_by_id` is set and is not the actor asking for the read. A clerk replacing the file on their **own** upload is never stamped (they are already the uploader), so this is what stops a manager's re-extract approving that swap. |
 | `document_replaced_during_read` | `file_key` changed between the download and the decision — the approval would attach a file the figures were not read from. |
 | `workflow_created_late` | The invoice was stored without a workflow instance and given one later (`state_data.created_late`, decisions §891). Read from its instance, not from the row. |
+| `approval_steps_replaced` | An admin replaced the invoice's own approval steps because they could not be read, and those steps do not apply again after this read (decisions §945). A person signs it. |
 
 The first look is unlocked and the provider call sits between it and the
 decision, while a `pending` invoice is still inside a clerk's entry window. So

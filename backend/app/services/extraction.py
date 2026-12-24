@@ -464,6 +464,9 @@ AUTO_APPROVE_SUPPRESSED_ITEMISED_SHIPPING = "itemised_shipping_dropped"
 #: The invoice's workflow was created after it was
 #: (``workflow_engine.CREATED_LATE_KEY``, decisions §891).
 AUTO_APPROVE_SUPPRESSED_WORKFLOW_CREATED_LATE = "workflow_created_late"
+#: An admin replaced the invoice's own steps and they do not apply again
+#: (``approval_steps_repair.steps_were_replaced``, decisions §945).
+AUTO_APPROVE_SUPPRESSED_STEPS_REPLACED = "approval_steps_replaced"
 
 
 async def _locked_auto_approve_suppression(
@@ -1575,6 +1578,13 @@ async def run_extraction(
         recorded_suppression = None
         if auto_approved and suppression_reason is None and created_late(instance):
             suppression_reason = AUTO_APPROVE_SUPPRESSED_WORKFLOW_CREATED_LATE
+        if auto_approved and suppression_reason is None:
+            from app.services.approval_steps_repair import steps_were_replaced
+
+            # The segregation set does not cover it: an admin who uploaded the
+            # invoice is not added to it, and may be who asked for this read.
+            if steps_were_replaced(instance):
+                suppression_reason = AUTO_APPROVE_SUPPRESSED_STEPS_REPLACED
         if auto_approved and suppression_reason is None:
             # The reason above was read when the worker started, unlocked, and
             # the file download and the provider call sit between it and here.

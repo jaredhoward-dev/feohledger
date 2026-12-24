@@ -541,21 +541,11 @@ async def test_a_figure_changed_by_no_edit_door_is_judged_at_the_approval(realdb
     assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200
 
 
-async def test_a_new_read_puts_the_old_steps_back_before_review(realdb, monkeypatch):
-    """The page and the notices are taken from the steps, so they must be the
-    ones the approval will be judged on: the CFO is offered Approve, and the
-    manager only the replacement named is not."""
+async def _read_again(realdb, monkeypatch, invoice_id, amount, *, actor_id=None) -> None:
+    """A certain AI read of a new document, asked for by ``actor_id``."""
     from app.config import settings
     from app.services import extraction, storage
     from app.services.extraction_adapters.base import ExtractedField, ExtractionResult
-
-    manager = str(realdb.info("a").users["ap_manager"])
-    await _active(realdb, _steps(_chain(_lvl(manager))))
-    invoice_id = await _invoice(realdb, amount="10001.00", approval_config=_banded(realdb))
-    assert (await _replace(realdb, invoice_id)).status_code == 200
-    async with realdb.client(key="a", role="ap_manager") as c:
-        resp = await c.post(f"/api/invoices/{invoice_id}/reject", json={"reason": "Wrong total"})
-    assert resp.status_code == 200, resp.text
 
     class Model:
         provider_name = "claude_vision"
@@ -563,10 +553,10 @@ async def test_a_new_read_puts_the_old_steps_back_before_review(realdb, monkeypa
         async def extract(self, **_kwargs):
             return ExtractionResult(
                 success=True,
-                overall_confidence=0.99,
+                overall_confidence=1.0,
                 vendor_name=ExtractedField("Read Again Ltd", 0.99),
                 invoice_number=ExtractedField(f"R-{uuid.uuid4().hex[:8]}", 0.99),
-                amount=ExtractedField("500.00", 0.99),
+                amount=ExtractedField(amount, 0.99),
                 line_items=[],
                 provider="claude_vision",
             )
@@ -586,7 +576,22 @@ async def test_a_new_read_puts_the_old_steps_back_before_review(realdb, monkeypa
         invoice.pending_since = datetime.now(UTC)
         invoice.file_key = f"invoices/{invoice_id}.pdf"
         await s.commit()
-        await extraction.run_extraction(s, invoice, actor_id=None, org_settings={})
+        await extraction.run_extraction(s, invoice, actor_id=actor_id, org_settings={})
+
+
+async def test_a_new_read_puts_the_old_steps_back_before_review(realdb, monkeypatch):
+    """The page and the notices are taken from the steps, so they must be the
+    ones the approval will be judged on: the CFO is offered Approve, and the
+    manager only the replacement named is not."""
+    manager = str(realdb.info("a").users["ap_manager"])
+    await _active(realdb, _steps(_chain(_lvl(manager))))
+    invoice_id = await _invoice(realdb, amount="10001.00", approval_config=_banded(realdb))
+    assert (await _replace(realdb, invoice_id)).status_code == 200
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(f"/api/invoices/{invoice_id}/reject", json={"reason": "Wrong total"})
+    assert resp.status_code == 200, resp.text
+
+    await _read_again(realdb, monkeypatch, invoice_id, "500.00")
 
     invoice, instance = await _rows(realdb, invoice_id)
     assert (invoice.status, invoice.amount) == (InvoiceStatus.ready_for_review, Decimal(500))
@@ -596,6 +601,54 @@ async def test_a_new_read_puts_the_old_steps_back_before_review(realdb, monkeypa
     refused = (await _verdict(realdb, "ap_manager", invoice_id))["approve"]
     assert refused["code"] == "approval_not_named_approver"
     assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200
+
+
+@pytest.mark.parametrize("rule", ["confidence", "floor"])
+@pytest.mark.parametrize(
+    "amount, reason", [("120.00", None), ("10500.00", "approval_steps_replaced")]
+)
+async def test_a_new_read_never_approves_under_replaced_steps(
+    realdb, monkeypatch, rule, amount, reason
+):
+    """The admin uploaded the invoice, so the segregation set stays empty, and
+    asked for the read themselves. At 120 the CFO's steps are back; at 10,500
+    the replacement stays, and its rule may not approve either."""
+    admin = realdb.info("a").users["admin"]
+    sure = {"auto_approve_enabled": True, "auto_approve_threshold": 0.9}
+    floor = {**_chain(_lvl()), "auto_approve_below": 20000}
+    await _active(
+        realdb,
+        {
+            "steps": [
+                {"type": "extraction", "enabled": True, "config": sure if rule != "floor" else {}},
+                {
+                    "type": "approval",
+                    "enabled": True,
+                    "config": floor if rule == "floor" else _chain(_lvl()),
+                },
+            ]
+        },
+    )
+    invoice_id = await _invoice(
+        realdb, amount="10001.00", approval_config=_banded(realdb), uploaded_by=admin
+    )
+    assert (await _replace(realdb, invoice_id)).status_code == 200
+    assert not (await _rows(realdb, invoice_id))[0].segregation_actor_ids
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(f"/api/invoices/{invoice_id}/reject", json={"reason": "Wrong total"})
+    assert resp.status_code == 200, resp.text
+    await _read_again(realdb, monkeypatch, invoice_id, amount, actor_id=admin)
+
+    invoice, _ = await _rows(realdb, invoice_id)
+    assert (invoice.status, invoice.amount) == (InvoiceStatus.ready_for_review, Decimal(amount))
+    async with realdb.sessionmaker("a")() as s:
+        details = await s.scalar(
+            select(AuditLog.details).where(
+                AuditLog.entity_id == invoice_id,
+                AuditLog.action == "invoice.extraction_completed",
+            )
+        )
+    assert details["auto_approve_suppressed"] == reason
 
 
 async def test_a_recall_is_judged_on_the_steps_the_next_approval_puts_back(realdb):
