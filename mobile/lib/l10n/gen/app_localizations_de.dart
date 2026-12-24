@@ -430,6 +430,21 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String paymentsUsdReported(String amount) {
+    return 'US-Dollar-Betrag für das 1099: $amount';
+  }
+
+  @override
+  String paymentsUsdRateSource(String source) {
+    return 'Kursquelle: $source';
+  }
+
+  @override
+  String paymentsUsdRateDate(String date) {
+    return 'Kursdatum: $date';
+  }
+
+  @override
   String get paymentStatusPending => 'Ausstehend';
 
   @override

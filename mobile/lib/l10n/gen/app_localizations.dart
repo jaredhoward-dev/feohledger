@@ -780,6 +780,24 @@ abstract class AppLocalizations {
   /// **'Couldn\'t load payments: {error}'**
   String paymentsLoadErrorPrefix(String error);
 
+  /// Payments history row: the US-dollar figure a person recorded for the US 1099 tax form on a payment made in another currency. The amount arrives already formatted in dollars. Keep the words US dollars: the row's own amount can carry a bare $ in another dollar currency.
+  ///
+  /// In en, this message translates to:
+  /// **'US-dollar figure for the 1099: {amount}'**
+  String paymentsUsdReported(String amount);
+
+  /// Under paymentsUsdReported: where the exchange rate came from, as the person who recorded it typed it.
+  ///
+  /// In en, this message translates to:
+  /// **'Rate source: {source}'**
+  String paymentsUsdRateSource(String source);
+
+  /// Under paymentsUsdReported: the calendar date the exchange rate is of, already localized.
+  ///
+  /// In en, this message translates to:
+  /// **'Rate date: {date}'**
+  String paymentsUsdRateDate(String date);
+
   /// No description provided for @paymentStatusPending.
   ///
   /// In en, this message translates to:
@@ -1237,7 +1255,7 @@ abstract class AppLocalizations {
   /// Coded refusal `workflow_approval_invalid` with way_out `reenter` (backend decisions §885): the value is in the invoice's own copy of the steps. {problem} is codedRefusalWorkflowApprovalInvalid or its Level variant, a full sentence.
   ///
   /// In en, this message translates to:
-  /// **'{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn't change them. Once the workflow is right, delete the invoice and enter it again.'**
+  /// **'{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn\'t change them. Once the workflow is right, delete the invoice and enter it again.'**
   String codedRefusalWorkflowApprovalEnterAgain(String problem);
 
   /// Coded refusal `approval_not_named_approver`.

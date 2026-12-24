@@ -6,7 +6,9 @@ import {
 	queueCurrencyChips,
 	queueCurrencyFromUrl,
 	runIdFromUrl,
-	showQueueCurrencyChips
+	showQueueCurrencyChips,
+	VENDOR_ID_PARAM,
+	vendorIdFromUrl
 } from './paymentsUrl.ts';
 
 const RUN = '3f2b8c1e-9a4d-4e5f-8a7b-1c2d3e4f5a6b';
@@ -42,6 +44,20 @@ describe('needsUsdFigureFromUrl', () => {
 		const { readFileSync } = await import('node:fs');
 		const tax = readFileSync(new URL('../../routes/tax/+page.svelte', import.meta.url), 'utf8');
 		expect(tax).toContain(`href="/payments?tab=history&${NEEDS_USD_FIGURE_PARAM}=true"`);
+	});
+});
+
+describe('vendorIdFromUrl', () => {
+	it('reads a vendor id, lower-cased', () => {
+		expect(VENDOR_ID_PARAM).toBe('vendor_id');
+		expect(vendorIdFromUrl(q(`tab=history&vendor_id=${RUN}`))).toBe(RUN);
+		expect(vendorIdFromUrl(q(`vendor_id=${RUN.toUpperCase()}`))).toBe(RUN);
+	});
+
+	it('reads anything else as no filter (the server would 422 it)', () => {
+		for (const raw of ['', 'vendor_id=', 'vendor_id=Acme', `vendor_id=${RUN}x`]) {
+			expect(vendorIdFromUrl(q(raw))).toBe('');
+		}
 	});
 });
 
