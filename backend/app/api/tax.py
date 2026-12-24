@@ -87,7 +87,7 @@ from app.services.tax_filing_adapters import (
 from app.services.tax_filing_adapters import (
     list_available_providers as list_filing_providers,
 )
-from app.services.tax_filing_adapters.base import BATCH_REJECTED
+from app.services.tax_filing_adapters.base import BATCH_REJECTED, status_to_store
 from app.services.tin_validation_adapters import (
     TINValidationAdapter,
     UnknownTinValidationProviderError,
@@ -152,6 +152,10 @@ TAX_1099_BATCH_UNCONVERTED = "tax_1099_batch_unconverted"
 
 
 TAX_1099_VENDOR_MISSING_TIN = "tax_1099_vendor_missing_tin"
+# A batch with no form in it is not sent (decisions §911).
+TAX_1099_NOTHING_TO_FILE = "tax_1099_nothing_to_file"
+# An idempotency key names one tax year's batch (decisions §911).
+TAX_1099_KEY_USED_FOR_ANOTHER_YEAR = "tax_1099_key_used_for_another_year"
 
 
 def _has_usable_tin(tax_id: str | None) -> bool:
@@ -159,6 +163,41 @@ def _has_usable_tin(tax_id: str | None) -> bool:
     stored before every writer refused one (or by a source the writer guard
     exempts) names no TIN either, so it is refused at filing like a blank."""
     return bool((tax_id or "").strip()) and not is_masked_tax_id(tax_id)
+
+
+def _nothing_to_file_refusal(year: int, form_type: str) -> HTTPException:
+    """409 for a batch with no form in it: no vendor reaches a threshold on
+    this form for the year. Refused before anything is claimed, so no filing
+    row, no audit row and no partner call; an empty batch sent anyway would be
+    answered with something that is not a rejection of any form, and each
+    click would add an attempt (decisions §911)."""
+    return HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            TAX_1099_NOTHING_TO_FILE,
+            f"No vendor has a {form_type} to file for {year}, so nothing was sent.",
+            tax_year=year,
+            form_type=form_type,
+        ),
+    )
+
+
+def _key_year_refusal(year: int, filed_year: int) -> HTTPException:
+    """409 for an idempotency key already used for another tax year's batch.
+    The key answers for one batch; the filing lock is per tax year, so a key
+    shared across years could be answered with the other year's filing."""
+    return HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            TAX_1099_KEY_USED_FOR_ANOTHER_YEAR,
+            (
+                f"This idempotency key was already used for a {filed_year} 1099 batch, "
+                f"so it cannot file {year}. Use a different key."
+            ),
+            tax_year=year,
+            filed_tax_year=filed_year,
+        ),
+    )
 
 
 def _missing_tin_refusal(vendor_count: int) -> HTTPException:
@@ -712,10 +751,13 @@ async def file_1099_batch(
     # authoritative guarantee for the concurrent race this check can miss. A
     # batch the partner rejected whole filed nothing and holds no key
     # (decisions §911), so it is not read here.
-    prior = await _filing_in_force_for_key(db, org_id, idempotency_key)
+    other_year = await _other_year_for_key(db, org_id, idempotency_key, body.year)
+    if other_year is not None:
+        raise _key_year_refusal(body.year, other_year)
+    prior = await _filing_in_force_for_key(db, org_id, idempotency_key, body.year)
     if prior is not None:
         return await _stored_filing_response(db, prior)
-    rejected_at_arrival = len(await _rejected_attempts(db, org_id, idempotency_key))
+    rejected_at_arrival = len(await _rejected_attempts(db, org_id, idempotency_key, body.year))
 
     # One filing per (workspace, tax year) at a time, and no recorded dollar
     # figure may change under it: taken BEFORE the report is built and held
@@ -730,10 +772,10 @@ async def file_1099_batch(
     # followed by an automatic second send from a request made before that
     # verdict existed: the sender is told, and sends again knowing it
     # (decisions §911).
-    prior = await _filing_in_force_for_key(db, org_id, idempotency_key)
+    prior = await _filing_in_force_for_key(db, org_id, idempotency_key, body.year)
     if prior is not None:
         return await _stored_filing_response(db, prior)
-    rejected_before = await _rejected_attempts(db, org_id, idempotency_key)
+    rejected_before = await _rejected_attempts(db, org_id, idempotency_key, body.year)
     if len(rejected_before) > rejected_at_arrival:
         raise HTTPException(
             status_code=409,
@@ -787,6 +829,12 @@ async def file_1099_batch(
     # the `(org, idempotency_key)` reservation the honest retry needs.
     adapter = _require_filing_adapter(org)
 
+    # Nothing to send is not sent. After every refusal that explains WHY a
+    # vendor is missing from the batch (no dollar figure, no TIN, no partner),
+    # and before the slot is claimed (decisions §911).
+    if not filable_forms:
+        raise _nothing_to_file_refusal(body.year, body.form_type)
+
     # `rejected_before` is the attempts under this key the partner rejected
     # whole, read above under the tax-year lock. They stay as rows (evidence
     # of what was sent and refused) and hold no key:
@@ -815,7 +863,10 @@ async def file_1099_batch(
         # claimed (or has since completed) this idempotency key. Roll back our
         # half-inserted row; never reach the partner a second time.
         await db.rollback()
-        winner = await _filing_in_force_for_key(db, org_id, idempotency_key)
+        other_year = await _other_year_for_key(db, org_id, idempotency_key, body.year)
+        if other_year is not None:
+            raise _key_year_refusal(body.year, other_year) from None
+        winner = await _filing_in_force_for_key(db, org_id, idempotency_key, body.year)
         if winner is not None:
             return await _stored_filing_response(db, winner)
         # The racer's claim is gone between our IntegrityError and this
@@ -863,14 +914,16 @@ async def file_1099_batch(
             _box_totals[_alloc.box] = _box_totals.get(_alloc.box, Decimal("0")) + _alloc.amount
     box_totals = {code: str(total) for code, total in _box_totals.items()}
 
+    # A partner that dedupes on the reference would answer a re-send with the
+    # rejection it already gave; each attempt after the first carries its own
+    # (`partner_submission_key`, decisions §911). Kept on the row and in the
+    # audit details, so a rejected attempt records what was sent.
+    partner_reference = partner_submission_key(idempotency_key, attempt)
     try:
         result = await adapter.submit_batch(
             tax_year=body.year,
             forms=forms,
-            # A partner that dedupes on the reference would answer a re-send
-            # with the rejection it already gave; each attempt after the first
-            # carries its own (`partner_submission_key`, decisions §911).
-            idempotency_key=partner_submission_key(idempotency_key, attempt),
+            idempotency_key=partner_reference,
         )
     except Exception:
         # The partner call failed after we claimed the slot. Release the
@@ -880,12 +933,32 @@ async def file_1099_batch(
         await db.commit()
         raise
 
-    filing.status = result.status
+    # The adapter's verdict, checked: `rejected` frees the key for another
+    # send, so it is stored only when the result carries no confirmation
+    # number and no accepted or still-open form. Anything else is in force
+    # (`status_to_store`, decisions §911). The confirmation number is kept
+    # whatever the status.
+    filing.status = status_to_store(result)
+    if filing.status != result.status:
+        logger.warning(
+            "[tax] 1099 filing %s: provider %s answered status %r, stored %r",
+            filing.id,
+            filing.provider,
+            result.status,
+            filing.status,
+        )
     filing.confirmation_number = result.confirmation_number
     filing.submitted_count = result.submitted_count
     filing.accepted_count = result.accepted_count
     filing.rejected_count = result.rejected_count
-    filing.result = {"forms": result.to_dict()["forms"], "box_breakdown": box_breakdown}
+    filing.result = {
+        "forms": result.to_dict()["forms"],
+        "box_breakdown": box_breakdown,
+        # Why the partner refused (or could not yet answer) the batch, and
+        # the reference this attempt carried. Codes, never a name or a TIN.
+        "reason_code": result.reason_code,
+        "partner_reference": partner_reference,
+    }
     # Filing with the IRS is a regulated, externally-visible act — the trail
     # records who submitted what and the partner's verdict. PII-free: counts
     # and the confirmation number, never a recipient name, TIN or box amount.
@@ -910,6 +983,8 @@ async def file_1099_batch(
             # rejected filing it follows (decisions §911).
             "attempt": attempt,
             "replaces_filing_id": str(replaces_filing_id) if replaces_filing_id else None,
+            "reason_code": result.reason_code,
+            "partner_reference": partner_reference,
             # Box CODES + totals, never a recipient name or TIN — the shape of
             # the filing, so an auditor can see which boxes were transmitted.
             "box_totals": box_totals,
@@ -1012,17 +1087,38 @@ def _tin_type_hint(tax_classification: str | None) -> str | None:
     return "ssn" if tax_classification.lower() in indiv else "ein"
 
 
+async def _other_year_for_key(
+    db: AsyncSession, org_id: uuid.UUID, idempotency_key: str, year: int
+) -> int | None:
+    """A tax year other than ``year`` that ``idempotency_key`` already has a
+    filing for, in any status, else None. The key is one batch's, and the
+    filing lock is per tax year (decisions §911)."""
+    return (
+        await db.execute(
+            select(Tax1099Filing.tax_year)
+            .where(
+                Tax1099Filing.organization_id == org_id,
+                Tax1099Filing.idempotency_key == idempotency_key,
+                Tax1099Filing.tax_year != year,
+            )
+            .order_by(Tax1099Filing.tax_year)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
 async def _filing_in_force_for_key(
-    db: AsyncSession, org_id: uuid.UUID, idempotency_key: str
+    db: AsyncSession, org_id: uuid.UUID, idempotency_key: str, year: int
 ) -> Tax1099Filing | None:
-    """The one filing that holds ``idempotency_key``: pending, accepted or
-    partial. ``uq_tax_1099_filing_key_in_force`` allows at most one; a batch
-    the partner rejected whole is never it (decisions §911)."""
+    """The one filing of ``year`` that holds ``idempotency_key``: pending,
+    accepted or partial. ``uq_tax_1099_filing_key_in_force`` allows at most
+    one; a batch the partner rejected whole is never it (decisions §911)."""
     return (
         await db.execute(
             select(Tax1099Filing).where(
                 Tax1099Filing.organization_id == org_id,
                 Tax1099Filing.idempotency_key == idempotency_key,
+                Tax1099Filing.tax_year == year,
                 Tax1099Filing.status != BATCH_REJECTED,
             )
         )
@@ -1030,15 +1126,17 @@ async def _filing_in_force_for_key(
 
 
 async def _rejected_attempts(
-    db: AsyncSession, org_id: uuid.UUID, idempotency_key: str
+    db: AsyncSession, org_id: uuid.UUID, idempotency_key: str, year: int
 ) -> list[Tax1099Filing]:
-    """Earlier attempts under ``idempotency_key`` the partner rejected whole,
-    oldest first. Kept as history; they never answer for the key."""
+    """Earlier attempts of ``year`` under ``idempotency_key`` the partner
+    rejected whole, oldest first. Kept as history; they never answer for the
+    key."""
     rows = await db.execute(
         select(Tax1099Filing)
         .where(
             Tax1099Filing.organization_id == org_id,
             Tax1099Filing.idempotency_key == idempotency_key,
+            Tax1099Filing.tax_year == year,
             Tax1099Filing.status == BATCH_REJECTED,
         )
         .order_by(Tax1099Filing.submitted_at, Tax1099Filing.created_at, Tax1099Filing.id)
@@ -1050,7 +1148,9 @@ async def _stored_filing_response(db: AsyncSession, filing: Tax1099Filing) -> di
     """The ``already_filed`` answer for a filing in force, with the attempt it
     was: nothing is sent under a key once a filing holds it, so every rejected
     row under the key came before it."""
-    rejected_before = await _rejected_attempts(db, filing.organization_id, filing.idempotency_key)
+    rejected_before = await _rejected_attempts(
+        db, filing.organization_id, filing.idempotency_key, filing.tax_year
+    )
     return _filing_response(
         filing,
         already_filed=True,

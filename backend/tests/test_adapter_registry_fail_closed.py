@@ -442,8 +442,11 @@ async def test_filing_route_still_files_with_no_provider_configured(realdb):
         resp = await c.post(
             "/api/tax/1099/file", json={"year": 2026, "idempotency_key": "default-provider"}
         )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["provider"] == "mock"
+    # The default partner resolved: the request got past the provider refusal
+    # to the next one, which is that this tenant has no vendor to file
+    # (decisions §911). It is raised only after the adapter is resolved.
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "tax_1099_nothing_to_file"
 
 
 async def test_tin_route_409s_and_leaves_the_verification_stamp_alone(realdb):

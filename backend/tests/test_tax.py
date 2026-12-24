@@ -778,24 +778,29 @@ async def _filed_audit_rows(realdb, key: str) -> list:
 
 
 async def test_a_batch_rejected_whole_is_sent_again_by_the_same_request(realdb):
-    """Decisions §911. The mock partner rejects a batch with no forms whole.
-    That filing is kept and holds no key, so the SAME request (no key of its
-    own, as `/tax` sends it) files again as a new row once there is a vendor
-    to file; the filing then in force answers every repeat and is never sent
-    twice."""
+    """Decisions §911. The partner explicitly rejects the batch whole. That
+    filing is kept and holds no key, so the SAME request (no key of its own,
+    as `/tax` sends it) files again as a new row; the filing then in force
+    answers every repeat and is never sent twice."""
+    from unittest.mock import patch
+
+    from app.services.tax_filing_adapters.mock_adapter import MockTaxFilingAdapter
+
     org_id = realdb.info("a").org_id
     default_key = f"{org_id}:2026:1099-NEC"
     request = {"year": 2026}
+    vendor_id = await _make_paid_vendor(realdb, "a", name="Filed", amount="3000.00", year=2026)
 
-    async with realdb.client(key="a", role="ap_manager") as c:
-        rejected = await c.post("/api/tax/1099/file", json=request)
+    refusing = MockTaxFilingAdapter({"simulate": "reject_batch"})
+    with patch("app.api.tax.get_tax_filing_adapter", return_value=refusing):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            rejected = await c.post("/api/tax/1099/file", json=request)
     assert rejected.status_code == 200, rejected.text
     assert rejected.json()["status"] == "rejected"
+    assert rejected.json()["confirmation_number"] is None
     assert rejected.json()["already_filed"] is False
     assert rejected.json()["attempt"] == 1
     assert rejected.json()["replaces_filing_id"] is None
-
-    vendor_id = await _make_paid_vendor(realdb, "a", name="Filed", amount="3000.00", year=2026)
 
     async with realdb.client(key="a", role="ap_manager") as c:
         resent = await c.post("/api/tax/1099/file", json=request)
@@ -823,6 +828,11 @@ async def test_a_batch_rejected_whole_is_sent_again_by_the_same_request(realdb):
     rows = await _filings_for_key(realdb, "a", default_key)
     assert [r.status for r in rows] == ["rejected", "accepted"]
     assert str(rows[0].id) == rejected.json()["filing_id"]
+    # Each row records why it was refused and the reference it carried.
+    assert rows[0].result["reason_code"] == "batch_rejected"
+    assert rows[0].result["partner_reference"] == default_key
+    assert rows[1].result["reason_code"] is None
+    assert rows[1].result["partner_reference"] == f"{default_key}:attempt-2"
 
     # One audit row per send, none for the repeat; the re-send names what it follows.
     audit = await _filed_audit_rows(realdb, "a")
@@ -832,6 +842,10 @@ async def test_a_batch_rejected_whole_is_sent_again_by_the_same_request(realdb):
     ]
     assert audit[0].details["replaces_filing_id"] is None
     assert audit[1].details["replaces_filing_id"] == rejected.json()["filing_id"]
+    assert [(a.details["reason_code"], a.details["partner_reference"]) for a in audit] == [
+        ("batch_rejected", default_key),
+        (None, f"{default_key}:attempt-2"),
+    ]
 
 
 async def test_a_resend_after_a_rejection_carries_its_own_partner_reference(realdb):
@@ -873,6 +887,159 @@ async def test_a_resend_after_a_rejection_carries_its_own_partner_reference(real
     assert sent == ["refused-twice", "refused-twice:attempt-2", "refused-twice:attempt-3"]
     rows = await _filings_for_key(realdb, "a", "refused-twice")
     assert [r.status for r in rows] == ["rejected", "rejected", "rejected"]
+
+
+async def test_a_batch_the_partner_took_without_a_verdict_holds_its_key(realdb):
+    """Decisions §911. A partner that answers with a confirmation number and
+    no per-form results yet has the batch. It is stored `pending` with the
+    confirmation number, in force; a second send is answered from the store
+    and makes no partner call. Read as `rejected`, the next click would have
+    sent the same forms again under a new reference."""
+    from unittest.mock import patch
+
+    from app.services.tax_filing_adapters.mock_adapter import MockTaxFilingAdapter
+
+    await _make_paid_vendor(realdb, "a", name="Filed", amount="3000.00", year=2026)
+    calls = 0
+    acking = MockTaxFilingAdapter({"simulate": "async_ack"})
+    real_submit = acking.submit_batch
+
+    async def _counted(**kwargs):
+        nonlocal calls
+        calls += 1
+        return await real_submit(**kwargs)
+
+    acking.submit_batch = _counted
+    request = {"year": 2026}
+    with patch("app.api.tax.get_tax_filing_adapter", return_value=acking):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            first = await c.post("/api/tax/1099/file", json=request)
+            second = await c.post("/api/tax/1099/file", json=request)
+            report = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+
+    assert first.status_code == 200, first.text
+    assert first.json()["status"] == "pending"
+    assert first.json()["confirmation_number"]
+    assert first.json()["already_filed"] is False
+    assert second.status_code == 200, second.text
+    assert second.json()["already_filed"] is True
+    assert second.json()["filing_id"] == first.json()["filing_id"]
+    assert second.json()["confirmation_number"] == first.json()["confirmation_number"]
+    assert second.json()["attempt"] == 1
+    assert calls == 1
+    assert report["filing_in_force"] is True
+    rows = await _filings_for_key(realdb, "a", f"{realdb.info('a').org_id}:2026:1099-NEC")
+    assert [r.status for r in rows] == ["pending"]
+
+
+async def test_a_rejection_that_carries_a_confirmation_number_is_stored_in_force(realdb):
+    """The API's own check on an adapter's verdict (`status_to_store`): a
+    result called `rejected` that carries a confirmation number is never
+    re-sendable, whatever the adapter said."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from app.services.tax_filing_adapters.base import FilingBatchResult
+
+    calls = 0
+
+    async def _contradictory(*, tax_year, forms, idempotency_key):
+        nonlocal calls
+        calls += 1
+        return FilingBatchResult(
+            status="rejected",
+            provider="mock",
+            confirmation_number="PARTNER-123",
+            tax_year=tax_year,
+            submitted_count=len(forms),
+            accepted_count=0,
+            rejected_count=0,
+            forms=[],
+        )
+
+    adapter = SimpleNamespace(provider_name="mock", submit_batch=_contradictory)
+    await _make_paid_vendor(realdb, "a", name="Filed", amount="3000.00", year=2026)
+    request = {"year": 2026, "idempotency_key": "contradiction"}
+    with patch("app.api.tax.get_tax_filing_adapter", return_value=adapter):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            first = await c.post("/api/tax/1099/file", json=request)
+            second = await c.post("/api/tax/1099/file", json=request)
+
+    assert first.json()["status"] == "pending"
+    assert first.json()["confirmation_number"] == "PARTNER-123"
+    assert second.json()["already_filed"] is True
+    assert calls == 1
+
+
+async def test_a_batch_with_no_form_in_it_is_refused_and_leaves_nothing(realdb):
+    """Decisions §911. No vendor reaches a threshold: nothing is sent. 409
+    `tax_1099_nothing_to_file`, no filing row, no audit row, no partner call,
+    however many times it is asked."""
+    from unittest.mock import patch
+
+    from sqlalchemy import select
+
+    from app.models.tax_filing import Tax1099Filing
+
+    await _make_paid_vendor(realdb, "a", name="Small", amount="100.00", year=2026)
+
+    def _no_partner_call(_config):
+        return _NeverCalled()
+
+    class _NeverCalled:
+        provider_name = "mock"
+
+        async def submit_batch(self, **_kwargs):
+            raise AssertionError("an empty batch must not reach the partner")
+
+    with patch("app.api.tax.get_tax_filing_adapter", _no_partner_call):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            answers = [await c.post("/api/tax/1099/file", json={"year": 2026}) for _ in range(2)]
+
+    for answer in answers:
+        assert answer.status_code == 409, answer.text
+        assert answer.json()["detail"]["code"] == "tax_1099_nothing_to_file"
+        assert answer.json()["detail"]["params"] == {"tax_year": 2026, "form_type": "1099-NEC"}
+    async with realdb.sessionmaker("a")() as s:
+        assert (await s.execute(select(Tax1099Filing))).scalars().all() == []
+    assert await _filed_audit_rows(realdb, "a") == []
+
+
+async def test_an_idempotency_key_used_for_one_tax_year_cannot_file_another(realdb):
+    """Decisions §911. A key is one batch's, and the filing lock is per tax
+    year: a caller's key already used for 2025 (in any status, a rejected
+    attempt included) is refused for 2026 rather than answered with the 2025
+    filing or filed beside it."""
+    from app.models.tax_filing import Tax1099Filing
+
+    org_id = realdb.info("a").org_id
+    await _make_paid_vendor(realdb, "a", name="Filed", amount="3000.00", year=2026)
+    async with realdb.sessionmaker("a")() as s:
+        for key, status in (("shared", "accepted"), ("shared-rejected", "rejected")):
+            s.add(
+                Tax1099Filing(
+                    organization_id=org_id,
+                    tax_year=2025,
+                    provider="mock",
+                    idempotency_key=key,
+                    status=status,
+                )
+            )
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for key in ("shared", "shared-rejected"):
+            answer = await c.post("/api/tax/1099/file", json={"year": 2026, "idempotency_key": key})
+            assert answer.status_code == 409, answer.text
+            assert answer.json()["detail"]["code"] == "tax_1099_key_used_for_another_year"
+            assert answer.json()["detail"]["params"] == {"tax_year": 2026, "filed_tax_year": 2025}
+            assert [r.tax_year for r in await _filings_for_key(realdb, "a", key)] == [2025]
+        # The 2025 batch itself still answers under its key.
+        same_year = await c.post(
+            "/api/tax/1099/file", json={"year": 2025, "idempotency_key": "shared"}
+        )
+    assert same_year.status_code == 200, same_year.text
+    assert same_year.json()["already_filed"] is True
 
 
 @pytest.mark.parametrize("status", ["pending", "accepted", "partial"])

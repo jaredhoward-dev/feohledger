@@ -12,10 +12,12 @@ it needs the same idempotency discipline as the payment path.
 The row is inserted (status=``pending``) and flushed to CLAIM the idempotency
 slot *before* the partner call — a concurrent duplicate submit hits the
 unique index immediately instead of both requests reaching the partner.
-``pending`` is only ever transient: the endpoint either overwrites it with the
-real outcome (``accepted``/``rejected``/``partial``) once the partner
-responds, or deletes the row if the partner call itself fails (so a
-legitimate retry isn't permanently blocked).
+The endpoint overwrites the placeholder with the outcome once the partner
+responds (``accepted``/``rejected``/``partial``), or deletes the row if the
+partner call itself fails (so a legitimate retry isn't permanently blocked).
+A committed ``pending`` is a batch the partner took whose outcome is not final
+or could not be told from its reply: in force, and nothing yet moves it on
+(``docs/followups.md``).
 
 A batch the partner rejected whole filed nothing. Its row is kept as the
 record of what was sent and refused, and leaves the index, so the same key

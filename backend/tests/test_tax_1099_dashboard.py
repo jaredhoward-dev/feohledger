@@ -237,8 +237,9 @@ async def test_card_only_vendor_has_nothing_to_report(realdb):
         filed = await c.post(
             "/api/tax/1099/file", json={"year": YEAR, "idempotency_key": "card-only"}
         )
-    assert filed.status_code == 200, filed.text
-    assert filed.json()["submitted_count"] == 0
+    # ...and with no other vendor to file, nothing is sent at all (decisions §911).
+    assert filed.status_code == 409, filed.text
+    assert filed.json()["detail"]["code"] == "tax_1099_nothing_to_file"
 
 
 async def test_efile_box_amount_excludes_card_payments(realdb, monkeypatch):
