@@ -210,10 +210,10 @@ async def _bank_details(db: AsyncSession, vendor_id: uuid.UUID | None) -> dict |
 
 #: A merge chain longer than this is not followed further (each hop is one
 #: retired duplicate; a real chain is one or two).
-_MAX_MERGE_HOPS = 16
+MAX_MERGE_HOPS = 16
 
 
-async def _merge_hop(
+async def merge_hop(
     db: AsyncSession, vendor_id: uuid.UUID
 ) -> tuple[uuid.UUID, uuid.UUID | None] | None:
     """Where ``vendor_id`` was merged, and by whom, or ``None`` if it never was.
@@ -262,9 +262,9 @@ async def _merge_actors_between(
     actors: list[uuid.UUID | None] = []
     seen: set[uuid.UUID] = set()
     at = paid
-    while at is not None and at != current and at not in seen and len(seen) < _MAX_MERGE_HOPS:
+    while at is not None and at != current and at not in seen and len(seen) < MAX_MERGE_HOPS:
         seen.add(at)
-        hop = await _merge_hop(db, at)
+        hop = await merge_hop(db, at)
         if hop is None:
             break
         at, actor = hop

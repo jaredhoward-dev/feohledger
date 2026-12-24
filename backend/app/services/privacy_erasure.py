@@ -144,6 +144,10 @@ from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 from app.services.scheduled_reports import remove_recipients
 from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
 from app.services.signup_verifications import forget_address
+from app.services.unattributed_change_requests import (
+    UnattributedChangeRequest,
+    unattributed_change_requests,
+)
 from app.services.workspace_locks import hold_workspaces
 from app.utils.emails import email_matches, is_reserved_erasure_address, normalize_email
 
@@ -196,6 +200,11 @@ class ErasureResult:
         # same action an AP rejection writes — so each closure is on the
         # request's own trail, not only a count on the erasure's row.
         self.closed_change_requests: list[tuple[uuid.UUID, uuid.UUID, str]] = []
+        # A merged duplicate's erasure (decisions §954): the requests on the
+        # vendor it went into that nothing records the origin of, so the
+        # erasure could not tell whether they were the duplicate's. Listed,
+        # not cleared, for a person to check. Ids and codes only.
+        self.unattributed_change_requests: list[UnattributedChangeRequest] = []
         # A partner workspace's erasure of its own staffer also ended the
         # memberships that staffer held in its clients through it
         # (`partner_staff.offboard_partner_staff`). The route revokes those
@@ -2015,6 +2024,12 @@ async def erase_vendor_contact(
         result=result,
     )
     screens_redacted = await _redact_sanctions_payloads(tenant_db, subject_id, organization_id, now)
+    # A request staged before migration 0191 and moved here by a merge has no
+    # trace of this vendor; list those on the vendor it went into (§954).
+    result.unattributed_change_requests = await unattributed_change_requests(
+        tenant_db, vendor_id=subject_id, organization_id=organization_id
+    )
+    unattributed = len(result.unattributed_change_requests)
 
     if (
         contact_fields_cleared
@@ -2026,6 +2041,8 @@ async def erase_vendor_contact(
         and result.sessions_revoked == 0
     ):
         result.already_erased = True
+        if unattributed:
+            result.record_counts = {"change_requests_origin_unknown": unattributed}
         return result
 
     result.fields_redacted = fields_redacted
@@ -2043,6 +2060,8 @@ async def erase_vendor_contact(
     )
     if result.sessions_revoked:
         result.record_counts["sessions_revoked"] = result.sessions_revoked
+    if unattributed:
+        result.record_counts["change_requests_origin_unknown"] = unattributed
     return result
 
 
