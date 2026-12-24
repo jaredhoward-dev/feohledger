@@ -9,6 +9,7 @@ sender rules; and the provider in force with and without a process default.
 from __future__ import annotations
 
 import json
+from urllib.parse import urlsplit
 
 import pytest
 from sqlalchemy import select
@@ -36,7 +37,7 @@ def _hermetic_dns(monkeypatch):
     """`internal.example.com` resolves inside, everything else outside."""
 
     async def check(url: str) -> None:
-        if "internal.example.com" in url or "127.0.0.1" in url or "localhost" in url:
+        if urlsplit(url).hostname in {"internal.example.com", "127.0.0.1", "localhost"}:
             raise url_safety.UnsafeUrlError("URL resolves to a non-public address")
 
     monkeypatch.setattr("app.api.organization_adapter_providers.assert_public_url_async", check)
