@@ -242,6 +242,29 @@ export interface PunchoutSession {
 	updated_at: string;
 }
 
+/** How long a session waits before the panel says what to check. */
+export const PUNCHOUT_CART_OVERDUE_MS = 3 * 60 * 1000;
+
+/**
+ * Whether a session has waited long enough, with nothing accepted or refused,
+ * that the panel should say what to check.
+ *
+ * A returned cart that is not verified (a bad or missing signature, a cookie
+ * that does not match) is dropped with nothing written to the session: an
+ * unverified sender may not mark a buyer's session (decisions §915). So the
+ * only honest signal is the session's own age. `nowMs` is passed in because the
+ * panel measures at the moment the buyer checks, not on a timer.
+ */
+export function punchoutCartOverdue(
+	session: Pick<PunchoutSession, 'status' | 'cart_refusal' | 'created_at'>,
+	nowMs: number
+): boolean {
+	if (session.status !== 'pending' || session.cart_refusal) return false;
+	const started = Date.parse(session.created_at);
+	if (Number.isNaN(started)) return false;
+	return nowMs - started >= PUNCHOUT_CART_OVERDUE_MS;
+}
+
 export interface PunchoutConvertResponse {
 	session_id: string;
 	requisition_id: string;

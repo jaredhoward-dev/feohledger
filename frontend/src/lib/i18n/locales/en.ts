@@ -2953,6 +2953,10 @@ export const en = {
 	'catalogs.punchout.toast.startFailed': 'Could not start punch-out',
 	'catalogs.punchout.toast.noCartYet':
 		'No cart returned yet — finish shopping at the supplier, then refresh.',
+	// A session that has waited with no cart: an unverified return writes nothing
+	// to it, so the panel says what to check (decisions §915).
+	'catalogs.punchout.cartNotArrived':
+		"No cart has reached this workspace. If you already sent the cart from the supplier's site, it was not accepted as coming from the supplier. Ask an administrator to check the return address and signing secret agreed with the supplier, then send the cart again.",
 	'catalogs.punchout.toast.refreshFailed': 'Could not refresh session',
 	'catalogs.punchout.toast.converted': 'Created requisition {number}',
 	'catalogs.punchout.toast.alreadyConverted': 'Requisition {number} already created',

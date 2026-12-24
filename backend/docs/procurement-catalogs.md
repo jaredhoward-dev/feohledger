@@ -334,8 +334,40 @@ redirect, and nothing about it reaches the supplier.
   or `invalid_cart_currency` for a session with no currency.
 - **Not recorded:** an oversized body, a bad signature, an unknown tenant or
   cookie, a cookie mismatch, and a return onto a session that is not pending.
-  None is a verified delivery for a session waiting on a cart, so the panel still
-  says no cart has returned.
+  None is a verified delivery for a session waiting on a cart (next section).
+
+### A cart that is not verified writes nothing; the panel says what to check
+
+Decisions §915. A return with a bad or missing signature is dropped before the
+tenant or the session is looked up, so it costs no query and cannot be tied to a
+session. That is deliberate: the BuyerCookie rides in the supplier's return URL
+and in the session read, so it is not a credential, and a note written for
+anyone who can name it would let that caller mark, spam or lock a buyer's
+session and write to the workspace's audit trail. The other unverified cases
+(unknown tenant, no cookie, a cookie that does not match, an unknown session, a
+session that is not pending) name no session waiting on that cart.
+
+- **One answer.** Every exit of the route is `_dropped(reason)` or
+  `_silent_204()` (`api/catalogs.py`); a source guard in `tests/test_punchout.py`
+  fails a `return` that is neither, so no path can grow another status, body or
+  header.
+- **Counted for the operator.** `_dropped` writes one WARNING,
+  `punchout_return_dropped reason=<code>`, with a code from the closed set
+  `RETURN_DROP_REASONS`: `oversized_body`, `bad_signature`, `unknown_tenant`,
+  `no_buyer_cookie`, `buyer_cookie_mismatch`, `unknown_session`,
+  `session_not_pending`, `cart_refused`. The line carries no tenant, cookie or
+  payload. It is the line a log metric filter counts by reason.
+- **Stated to the buyer from the session's own age.** When the buyer presses
+  Refresh on a session that is still `pending`, has no `cart_refusal`, and
+  started at least three minutes earlier (`punchoutCartOverdue`,
+  `PUNCHOUT_CART_OVERDUE_MS` in `frontend/src/lib/types/catalog.ts`),
+  `PunchoutModal` shows a note in place of the "no cart yet" toast: no cart has
+  reached the workspace, and if one was sent it was not accepted as the
+  supplier's, so an administrator should check the return address and signing
+  secret agreed with the supplier (`catalogs.punchout.cartNotArrived`, six
+  locales, in the main catalogue: it is the panel's own sentence, not a code
+  the server sends, so it is not in `codedRefusals.ts`). It is a `role="status"` note, not an alert: it says what to check,
+  not what happened. A stated refusal or an accepted cart replaces it.
 
 ### The cart's own currency is a rejection path
 

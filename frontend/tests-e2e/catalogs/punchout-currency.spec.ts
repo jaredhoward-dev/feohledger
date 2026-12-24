@@ -6,6 +6,7 @@ import type {
 } from '#lib/types/catalog.ts';
 
 import type { Locator, Page } from '@playwright/test';
+import { en } from '#lib/i18n/locales/en.ts';
 import { enRefusal } from '#lib/i18n/locales/refusal/en.ts';
 
 import { expect, test } from '../fixtures/helpers';
@@ -163,4 +164,31 @@ test('a refused cart says why, until the supplier sends one that is accepted', a
 	await refresh.click();
 	await expect(modal.getByText('Cart total')).toBeVisible();
 	await expect(modal.getByTestId('punchout-cart-refusal')).toHaveCount(0);
+});
+
+test('a session that has waited with no cart says what to check', async ({ page }) => {
+	// A return that is not verified writes nothing to the session (decisions
+	// §915), so the panel speaks from the session's own age, at the buyer's check.
+	let current: PunchoutSession = { ...pending, created_at: new Date().toISOString() };
+	const modal = await startPunchout(page, () => current);
+	const refresh = modal.getByRole('button', { name: 'Refresh — has the cart returned?' });
+	const note = modal.getByTestId('punchout-cart-overdue');
+	await expect(note).toHaveCount(0);
+
+	// Just started: the usual "no cart yet", and no note.
+	await refresh.click();
+	await expect(page.getByText('No cart returned yet')).toBeVisible();
+	await expect(note).toHaveCount(0);
+
+	// Still pending well after it started: the note, in place of the toast.
+	current = { ...pending, created_at: '2026-01-01T00:00:00Z' };
+	await refresh.click();
+	await expect(note).toHaveText(en['catalogs.punchout.cartNotArrived']);
+	await expect(modal.getByRole('alert')).toHaveCount(0);
+
+	// A cart that is accepted clears it.
+	current = returned;
+	await refresh.click();
+	await expect(modal.getByText('Cart total')).toBeVisible();
+	await expect(note).toHaveCount(0);
 });

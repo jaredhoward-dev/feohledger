@@ -375,16 +375,17 @@ nobody re-reads outlives the thing it describes.
 
 ### Punch-out: what a buyer is told when a cart is refused (2026-12-23)
 
-- [ ] **(c) A punch-out cart that is not verified gives the buyer no reason.**
-      A signed return refused for a waiting session is stated in the punch-out
-      panel (`cart_refusal`). A return with a bad or missing signature, an
-      oversized body, or a cookie that does not match is still dropped with
-      the silent 204, so the panel keeps saying no cart has returned. It
-      cannot be recorded on the session: the delivery is not verified.
-      **Durable fix:** a count of dropped returns by reason for the operator
-      (log metric), and an administrator-facing check that the supplier signs
-      its returns. **Trigger:** the first tenant with a live (`cxml`)
-      punch-out supplier.
+- [ ] **(c) Dropped punch-out returns are logged by reason but nothing counts or alarms on them.**
+      A return that is not verified (bad or missing signature, oversized body,
+      a cookie that does not match, an unknown session) writes nothing to the
+      session, by design (decisions §915). The buyer is told what to check once
+      the session has waited, and each drop logs `punchout_return_dropped
+      reason=<code>`. Still missing: nothing turns that line into a metric, and
+      an administrator has no way to confirm a supplier's returns arrive
+      signed before a buyer finds out by waiting. **Durable fix:** a log metric
+      filter per reason with an alarm on `bad_signature` (`infra/`), and an
+      administrator-facing test return for a punch-out catalog. **Trigger:**
+      the first tenant with a live (`cxml`) punch-out supplier.
 
 ### Surfaced by the round of 2026-12-23 (PR #901, decisions §897–§900)
 

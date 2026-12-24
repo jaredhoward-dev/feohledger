@@ -915,7 +915,48 @@ async def create_item(
 #     cookies / the signing secret). No supplier secret / cart value is logged.
 #   - a verified cart refused for a pending session is recorded on the audit
 #     trail, and the buyer reads why on the session (`cart_refusal`).
+#   - a delivery that is not verified, or names no pending session, writes
+#     nothing to the workspace: it is counted by reason in the log (`_dropped`),
+#     and the panel tells a buyer who has waited what to check (decisions §915).
 # ===========================================================================
+
+
+# Why a returned cart was dropped. A closed vocabulary of our own codes: the one
+# log line `_dropped` writes is what the operator counts by reason (decisions
+# §915). Nothing here reaches the sender or the session.
+RETURN_DROP_REASONS = frozenset(
+    {
+        "oversized_body",
+        "bad_signature",
+        "unknown_tenant",
+        "no_buyer_cookie",
+        "buyer_cookie_mismatch",
+        "unknown_session",
+        "session_not_pending",
+        "cart_refused",
+    }
+)
+RETURN_DROPPED_LOG = "punchout_return_dropped reason=%s"
+
+
+def _silent_204() -> Response:
+    """The one answer this public route gives: accepted or dropped, to anyone."""
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _dropped(reason: str) -> Response:
+    """Drop a returned cart: count it for the operator, answer the silent 204.
+
+    The reason is one of ``RETURN_DROP_REASONS`` and goes to the log only. A
+    delivery that failed the signature, or named no session of ours, writes
+    nothing to any workspace (decisions §915): the buyer's panel says what to
+    check from the session's own age, not from anything an unverified sender
+    could set.
+    """
+    if reason not in RETURN_DROP_REASONS:
+        raise ValueError(f"unknown punch-out return drop reason: {reason}")
+    logger.warning(RETURN_DROPPED_LOG, reason)
+    return _silent_204()
 
 
 def _verify_return_signature(body: bytes, signature: str | None) -> bool:
@@ -950,7 +991,7 @@ async def punchout_cart_return(
     max_bytes = settings.punchout_return_max_bytes
     body = await read_body_capped(request, max_bytes, label="Punch-out return")
     if body is None:
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return _dropped("oversized_body")
     headers = dict(request.headers)
 
     # 2. Verify the shared-secret HMAC over the raw bytes (the gate).
@@ -958,16 +999,14 @@ async def punchout_cart_return(
         headers, "X-Punchout-Signature", "X-Signature", "X-Webhook-Signature"
     )
     if not _verify_return_signature(body, signature):
-        logger.warning("Punch-out return signature rejected")
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return _dropped("bad_signature")
 
     # 3. Resolve the tenant from the URL path. Never reveal which slugs exist.
     org = (
         await ctrl_db.execute(select(Organization).where(Organization.slug == tenant_slug))
     ).scalar_one_or_none()
     if org is None:
-        logger.warning("Punch-out return: unknown tenant")
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return _dropped("unknown_tenant")
 
     # 4. Parse the cart via the tenant's configured adapter. None = unparseable
     #    or missing BuyerCookie. The return URL's own cookie then says which
@@ -993,13 +1032,12 @@ async def punchout_cart_return(
     session_cookie = cart.buyer_cookie if cart is not None else buyer_cookie
     if not session_cookie:
         logger.warning("Punch-out return rejected: %s, no buyer cookie", unusable)
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return _dropped("no_buyer_cookie")
 
     # The cookie may also ride in the query string (cXML BrowserFormPost echoes
     # the return URL); a mismatch between the two is a rejection.
     if buyer_cookie and buyer_cookie != session_cookie:
-        logger.warning("Punch-out return: buyer cookie mismatch")
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return _dropped("buyer_cookie_mismatch")
 
     # 5. Short-lived tenant session (same shape as peppol_receive) — match the
     #    session by BuyerCookie, store the cart, audit. All on the tenant DB.
@@ -1021,13 +1059,11 @@ async def punchout_cart_return(
                 )
             ).scalar_one_or_none()
             if session is None:
-                logger.warning("Punch-out return: no matching session")
-                return Response(status_code=status.HTTP_204_NO_CONTENT)
+                return _dropped("unknown_session")
             # Only a pending session accepts a cart — a returned/converted one is
             # a redelivery; drop it silently (the cart is already stored).
             if session.status != PunchoutSessionStatus.pending:
-                logger.warning("Punch-out return: session not pending (redelivery)")
-                return Response(status_code=status.HTTP_204_NO_CONTENT)
+                return _dropped("session_not_pending")
 
             try:
                 if cart is None:
@@ -1060,7 +1096,7 @@ async def punchout_cart_return(
                         "Punch-out return: could not record the refusal (%s)",
                         audit_exc.__class__.__name__,
                     )
-                return Response(status_code=status.HTTP_204_NO_CONTENT)
+                return _dropped("cart_refused")
             await dispatch_audit(
                 tenant_db,
                 correlation_id=uuid.uuid4(),
@@ -1080,4 +1116,4 @@ async def punchout_cart_return(
     finally:
         await tenant_engine.dispose()
 
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return _silent_204()
