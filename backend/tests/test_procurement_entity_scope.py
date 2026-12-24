@@ -246,6 +246,7 @@ async def test_catalog_item_and_punchout_by_id_routes_are_entity_scoped(realdb):
             ("GET", "/api/catalogs/{id}/items", cid, None),
             ("POST", "/api/catalogs/{id}/items", cid, {"name": "Planted"}),
             ("POST", "/api/catalogs/{id}/punchout/start", cid, None),
+            ("GET", "/api/catalogs/{id}/punchout/sessions", cid, None),
             ("PATCH", "/api/catalogs/items/{id}", itid, {"unit_price": "0.01"}),
             ("DELETE", "/api/catalogs/items/{id}", itid, None),
             ("GET", "/api/catalogs/punchout/sessions/{id}", sid, None),
