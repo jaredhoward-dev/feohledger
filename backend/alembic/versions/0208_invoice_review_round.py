@@ -29,7 +29,10 @@ instance, which closes that window (§956).
 TENANT DB ONLY: gated on ``invoices`` existing, so a no-op on the control
 plane; fanned out by ``scripts/migrate_all_tenants.py``. A fresh tenant gets
 the column from ``create_all``. Idempotent. A constant default is a
-catalogue-only change on Postgres 11+, no table rewrite.
+catalogue-only change on Postgres 11+, no table rewrite. The column's
+ACCESS EXCLUSIVE lock is held through the backfill until the run commits,
+as with 0129 and 0155; a lock not granted within ``lock_timeout`` fails the
+revision cleanly and the fan-out resumes it.
 
 Revision ID: 0208_invoice_review_round
 Revises: 0198_invitation_mail_sent_at
