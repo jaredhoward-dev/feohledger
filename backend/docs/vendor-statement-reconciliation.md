@@ -491,7 +491,7 @@ measured against the threshold **converted into the run's currency**:
 | Run | Threshold it is measured against |
 |-----|----------------------------------|
 | In the reporting currency | The figure as given. No rate is fetched |
-| In another currency | `convert_amount` (the reporting-currency path) at the org's FX adapter's current rate, rounded half-up to the run currency's minor unit: whole yen, three places for a dinar. One fetch per currency per request (`services/statement_close_materiality.py`) |
+| In another currency | `convert_amount` (the reporting-currency path) at the org's FX provider's current rate, read through the display cache (below), rounded half-up to the run currency's minor unit: whole yen, three places for a dinar. (`services/statement_close_materiality.py`) |
 | In another currency, no rate | **Not judged, so it blocks.** The vendor row carries `threshold_unconverted: true` and `materiality_threshold: null`, and the response counts such vendors in `unconverted_count` (the name the reporting rollups use). No rate means: a currency the provider does not quote, a provider error, a non-positive rate, an FX provider we have no adapter for, or a misconfigured reporting currency (`materiality_currency: ""`) |
 
 A run with nothing unresolved to measure (a zero balance and no line of unknown
@@ -504,6 +504,15 @@ today's, not one locked on the run: readiness is a question about the present
 balance, recomputed on every read, and nothing is stored. The web card shows
 the threshold with its currency ("Threshold $1,000.00") and how many vendors
 have no exchange rate.
+
+The rate comes through `get_display_fx_adapter`
+(`adapter-patterns.md` § FX rate adapters): re-reading the card after each line
+resolve reuses the rate for five minutes, and a provider outage serves the last
+good one for up to an hour after it was fetched, then blocks as "no rate" does.
+`fx_rates[]` on the response lists each rate used (`source_currency`,
+`target_currency`, `rate`, `as_of`, `stale`), whether or not the vendor it
+judged is still blocking. The web card does not show it yet
+(`../../docs/followups.md`).
 
 ## Intake paths
 

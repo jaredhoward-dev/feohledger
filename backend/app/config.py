@@ -1240,6 +1240,16 @@ class Settings(BaseSettings):
     # when none of those are set. ISO 4217. See backend/docs/multi-currency.md.
     reporting_currency_default: str = "USD"
 
+    # FX rates behind figures that are only SHOWN (the CFO dashboard's
+    # unrealized gain/loss, close readiness); a rate that is locked, stored or
+    # acted on always asks the provider (services/fx_adapters/display_cache.py,
+    # decisions §920). Per process. The TTL is how long a fetched rate is
+    # reused; 0 turns the cache off. The max-stale window is counted from the
+    # same fetch and applies only while the provider is unreachable: past it
+    # the read has no rate. At or below the TTL, no stale rate is ever served.
+    fx_display_cache_ttl_seconds: int = Field(default=300, ge=0)
+    fx_display_cache_max_stale_seconds: int = Field(default=3600, ge=0)
+
     # US 1099 tax compliance (TIN validation + e-filing). Both default to the
     # offline `mock` adapter so a fresh clone runs with no cloud account
     # (local-first). Per-org overrides live on

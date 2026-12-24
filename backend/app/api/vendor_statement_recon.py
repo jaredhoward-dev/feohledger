@@ -70,6 +70,7 @@ from app.models.vendor_statement_recon import (
 )
 from app.schemas.dates import IsoDate
 from app.schemas.vendor_statement_recon import (
+    CloseReadinessFxRate,
     CloseReadinessResponse,
     CloseReadinessVendor,
     LineResolveRequest,
@@ -90,7 +91,7 @@ from app.services.currency_conversion import (
     invoice_currency_key_sql,
     resolve_reporting_currency,
 )
-from app.services.fx_adapters import get_fx_adapter
+from app.services.fx_adapters import DisplayFXAdapter, get_display_fx_adapter
 from app.services.provider_credentials import org_adapter_config
 from app.services.statement_close_materiality import materiality_in_run_currency
 from app.tenant import (
@@ -823,7 +824,7 @@ async def close_readiness(
     # a balance to judge. The adapter is built on first need: a workspace whose
     # statements are all in its reporting currency never touches the FX config.
     fx_adapter_loaded = False
-    fx_adapter = None
+    fx_adapter: DisplayFXAdapter | None = None
     thresholds: dict[str, Decimal | None] = {}
 
     async def threshold_for(run_currency: str) -> Decimal | None:
@@ -832,7 +833,7 @@ async def close_readiness(
             if run_currency != threshold_currency and not fx_adapter_loaded:
                 fx_adapter_loaded = True
                 try:
-                    fx_adapter = get_fx_adapter(await org_adapter_config(org, "fx"))
+                    fx_adapter = get_display_fx_adapter(org.id, await org_adapter_config(org, "fx"))
                 except Exception as exc:  # noqa: BLE001 - no usable provider means "no rate"
                     # An unsupported provider, or a stored credential that
                     # cannot be opened: only the runs that need a rate go
@@ -897,6 +898,16 @@ async def close_readiness(
         blocking_vendors=blocking,
         is_close_ready=not blocking,
         unconverted_count=sum(1 for v in blocking if v.threshold_unconverted),
+        fx_rates=[
+            CloseReadinessFxRate(
+                source_currency=used.rate.source,
+                target_currency=used.rate.target,
+                rate=used.rate.rate,
+                as_of=used.rate.as_of,
+                stale=used.stale,
+            )
+            for used in (fx_adapter.rates_used if fx_adapter is not None else [])
+        ],
     )
 
 

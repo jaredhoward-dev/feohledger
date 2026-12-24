@@ -77,7 +77,7 @@ from app.services.currency_conversion import (
     vendor_rollup_from_grouped_rows,
     vendor_spend_grouped_select,
 )
-from app.services.fx_adapters import get_fx_adapter
+from app.services.fx_adapters import get_display_fx_adapter
 from app.tenant import (
     apply_entity_scope,
     get_entity_id,
@@ -1010,6 +1010,10 @@ async def get_cfo_analytics(
         # rather than booked at face value (`docs/decisions.md` §35). A count,
         # not money.
         "unconverted_count": 0,
+        # The rates the figures were marked at, each with the moment it is of.
+        # `stale`: the provider is unreachable and this is its last good rate
+        # (decisions §920).
+        "fx_rates": [],
         "available": True,
     }
     try:
@@ -1035,7 +1039,7 @@ async def get_cfo_analytics(
         # rest of the CFO dashboard still renders.
         from app.services.provider_credentials import org_adapter_config
 
-        fx_adapter = get_fx_adapter(await org_adapter_config(org, "fx"))
+        fx_adapter = get_display_fx_adapter(org.id, await org_adapter_config(org, "fx"))
         unrealized = await compute_unrealized_fx_gain_loss(
             open_invoices,
             reporting_currency=reporting_currency,
@@ -1056,6 +1060,16 @@ async def get_cfo_analytics(
                 for e in unrealized.by_currency
             ],
             "unconverted_count": unrealized.unconverted_count,
+            "fx_rates": [
+                {
+                    "source_currency": used.rate.source,
+                    "target_currency": used.rate.target,
+                    "rate": format(used.rate.rate, "f"),
+                    "as_of": used.rate.as_of.isoformat(),
+                    "stale": used.stale,
+                }
+                for used in fx_adapter.rates_used
+            ],
             "available": True,
         }
     except Exception:  # noqa: BLE001 — FX outage shouldn't break the dashboard

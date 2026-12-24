@@ -328,8 +328,10 @@ Open statuses considered: `approved`, `sending_to_erp`, `sent_to_erp`,
 Surfaced on `GET /api/analytics/cfo` → `unrealized_fx`:
 `reporting_currency`, `total_unrealized_gain_loss`, `by_currency[]`
 (`open_original_amount`, `booked_reporting_amount`, `current_reporting_amount`,
-`unrealized_gain_loss`, `unconverted_count`), `unconverted_count`, and
-`available` (false when the FX lookup failed — the CFO dashboard degrades rather
+`unrealized_gain_loss`, `unconverted_count`), `unconverted_count`,
+`fx_rates[]` (each rate the exposure was marked at: `source_currency`,
+`target_currency`, `rate`, `as_of`, and `stale` when the provider is
+unreachable and this is its last good rate), and `available` (false when the FX lookup failed — the CFO dashboard degrades rather
 than 500-ing).
 
 ## FX provider
@@ -339,10 +341,16 @@ Reuses the existing `services/fx_adapters/` registry (`mock` default,
 Local dev / tests use the deterministic `mock` adapter, so multi-currency
 rollups work with no cloud account (local-first).
 
+The unrealized gain/loss is only shown, so it reads through
+`get_display_fx_adapter`, which reuses a rate for a few minutes
+(`adapter-patterns.md` § FX rate adapters). Materializing `reporting_amount`
+stores a rate, so it always asks the provider.
+
 ## Config
 
 | Env var | Default | Purpose |
 |---|---|---|
+| `FEOH_FX_DISPLAY_CACHE_TTL_SECONDS` / `FEOH_FX_DISPLAY_CACHE_MAX_STALE_SECONDS` | `300` / `3600` | The display cache's reuse and outage windows (`docs/environment.md`). |
 | `FEOH_REPORTING_CURRENCY_DEFAULT` | `USD` | Platform last-resort reporting currency when an org sets none. |
 
 ## Tests
