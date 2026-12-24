@@ -94,8 +94,10 @@ Every engine 409 is a coded refusal (`api/refusals.coded_refusal`), so a client 
 Every path that creates an `Invoice` calls
 `workflow_engine.create_workflow_instance` in the same transaction (decisions
 §891); `tests/test_invoice_workflow_instance.py` fails on one that does not.
-The instance is where a chain's levels, the review round that approval links
-bind and an ERP push's claim are recorded.
+The instance is where a chain's levels and an ERP push's claim are recorded.
+The review round that approval links bind is kept on the invoice's own row
+(`invoices.review_round`, decisions §956), so it is counted for an invoice
+with no instance too.
 
 An invoice stored without one, before that held for every path, gets it from the
 first write that needs it, through `ensure_workflow_instance`: `/complete`, an
@@ -858,7 +860,9 @@ and `new → done`; from `rejected` the way back is resubmit, to
 own: a row already at `new` with a stamp is submitted for review whatever the
 workflow says (`api/workflow.approval_applies`), and the floor never fires for
 it. Recalling or rejecting also starts a new **review round**
-(`rejection_count` + `recall_count`; a reset of a signed approval chain adds
+(`invoices.review_round`, kept on the row so it is counted with or without a
+workflow instance, decisions §956; an instance also keeps `rejection_count` +
+`recall_count`, and a reset of a signed approval chain adds
 `chain_reset_count`), and an Approve link in an email, Slack or
 Teams message from an earlier round stops working
 ([email-approval.md](email-approval.md)). The exception agents that would fill

@@ -686,16 +686,38 @@ def awaiting_review(invoice: Invoice) -> bool:
     return invoice.status == InvoiceStatus.ready_for_review
 
 
-async def review_round_of(db: AsyncSession, invoice_id: uuid.UUID) -> int:
-    """The invoice's review round (``email_action_token.round_from_state_data``:
-    rounds ended by a rejection or a recall), read from its workflow instance.
-    No instance is round 0. The one reading both sides of an out-of-app
-    approval use: :func:`approval_message_facts` when a message is minted, and
-    the email, Slack and Teams doors against the locked row (decisions §379)."""
+def start_review_round(invoice: Invoice) -> None:
+    """Count a new review round on ``invoice``'s own row: a rejection, a recall,
+    or a discarded signed chain ended the last one. Called at each of those
+    moments whether or not the invoice has a workflow instance, so a workspace
+    with no active workflow still retires the earlier round's links (decisions
+    §956). The instance's ``email_action_token.ROUND_COUNTERS`` are still
+    written beside it where an instance exists."""
+    invoice.review_round = (invoice.review_round or 0) + 1
+
+
+async def review_round_of(db: AsyncSession, invoice: Invoice) -> int:
+    """The invoice's review round: rounds ended by a rejection, a recall or a
+    discarded signed chain. Read from the row (``invoices.review_round``,
+    :func:`start_review_round`), and from the workflow instance's counters
+    (``email_action_token.round_from_state_data``), taking the larger.
+
+    The row is the record; the instance is read too because a deploy migrates
+    while the previous release serves (``docs/database.md`` § Migration safety
+    checks), and that release counts a round on the instance only. Without the
+    larger of the two, a rejection in that window would leave the row one
+    round behind, and a link from the round it ended would verify again. The
+    migration copied every instance's count onto its row, so the two agree for
+    every invoice the old release did not touch (decisions §956).
+
+    The one reading both sides of an out-of-app approval use:
+    :func:`approval_message_facts` when a message is minted, and the email,
+    Slack and Teams doors against the locked row (decisions §379)."""
     from app.services.email_action_token import round_from_state_data
 
-    instance = await get_workflow_instance(db, invoice_id)
-    return round_from_state_data(instance.state_data if instance is not None else None)
+    instance = await get_workflow_instance(db, invoice.id)
+    held = round_from_state_data(instance.state_data if instance is not None else None)
+    return max(invoice.review_round or 0, held)
 
 
 async def approval_message_facts(db: AsyncSession, invoice: Invoice) -> str:
@@ -706,7 +728,7 @@ async def approval_message_facts(db: AsyncSession, invoice: Invoice) -> str:
     messages without anyone having to click them."""
     from app.services.email_action_token import digest_of_invoice
 
-    return digest_of_invoice(invoice, review_round=await review_round_of(db, invoice.id))
+    return digest_of_invoice(invoice, review_round=await review_round_of(db, invoice))
 
 
 def refuse_unless_in_review(invoice: Invoice) -> None:
@@ -1317,6 +1339,7 @@ async def reset_signed_chain_on_change(
     state = dict(instance.state_data or {})
     state["chain_reset_count"] = int(state.get("chain_reset_count") or 0) + 1
     instance.state_data = state
+    start_review_round(invoice)
     if approval_config is None:
         approval_config = await resolve_approval_config(db, invoice, instance)
     rerouted = False
@@ -1789,6 +1812,9 @@ async def reject_invoice(
         raised_by_user_id=None,
     )
 
+    # A new review round, counted on the row with or without an instance: a
+    # link minted before the rejection binds the round it ends (decisions §956).
+    start_review_round(invoice)
     instance = await get_workflow_instance(db, invoice.id)
     if instance:
         await complete_current_step(db, instance, "rejected")
@@ -2090,11 +2116,13 @@ async def recall_approval(
         "approval_date": invoice.approval_date.isoformat() if invoice.approval_date else None,
     }
     add_implicated_actor(invoice, actor_id)
+    # The new review round is counted BEFORE the transition, on the row with
+    # or without an instance (decisions §956): entering review tells the
+    # approvers (decisions §667), and their Approve links bind the round they
+    # are minted in.
+    start_review_round(invoice)
     instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
-        # The new review round is counted BEFORE the transition: entering
-        # review tells the approvers (decisions §667), and their Approve links
-        # bind the round they are minted in.
         state_data = dict(instance.state_data or {})
         state_data["recall_count"] = state_data.get("recall_count", 0) + 1
         clear_chain_state(state_data)

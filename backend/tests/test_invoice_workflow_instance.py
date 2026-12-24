@@ -308,7 +308,43 @@ async def test_a_rejection_and_a_recall_each_start_a_new_review_round(realdb):
             resp = await c.post(f"/api/invoices/{url}", json={"reason": "Wrong amount"})
             assert resp.status_code == 200, resp.text
     async with realdb.sessionmaker("a")() as s:
-        assert [await review_round_of(s, i) for i in (rejected, approved)] == [1, 1]
+        rows = [await s.get(Invoice, i) for i in (rejected, approved)]
+        assert [await review_round_of(s, row) for row in rows] == [1, 1]
+        # Counted on the row as well as on the instance (decisions §956).
+        assert [row.review_round for row in rows] == [1, 1]
+
+
+async def test_a_round_is_counted_where_the_workspace_has_no_workflow(realdb):
+    """No active workflow, so no instance to count on: a rejection and a recall
+    still start a new round, on the invoice's own row, and a link minted in
+    the earlier round stops verifying (decisions §956)."""
+    from app.services.review import approval_message_facts, review_round_of
+
+    async with realdb.sessionmaker("a")() as s:
+        for definition in (await s.execute(select(WorkflowDefinition))).scalars():
+            definition.is_active = False
+        await s.commit()
+    rejected = await _stored(realdb)
+    approved = await _stored(
+        realdb, InvoiceStatus.approved, approved_by="Someone", approved_by_user_id=uuid.uuid4()
+    )
+    async with realdb.sessionmaker("a")() as s:
+        before = {
+            i: await approval_message_facts(s, await s.get(Invoice, i))
+            for i in (rejected, approved)
+        }
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for url in (f"{rejected}/reject", f"{approved}/recall-approval"):
+            resp = await c.post(f"/api/invoices/{url}", json={"reason": "Wrong amount"})
+            assert resp.status_code == 200, resp.text
+    assert await _instances(realdb, rejected) == []
+    assert await _instances(realdb, approved) == []
+    async with realdb.sessionmaker("a")() as s:
+        for invoice_id in (rejected, approved):
+            row = await s.get(Invoice, invoice_id)
+            assert row.review_round == 1
+            assert await review_round_of(s, row) == 1
+            assert await approval_message_facts(s, row) != before[invoice_id]
 
 
 async def test_a_draft_is_submitted_by_its_own_entitys_workflow(realdb):
@@ -686,3 +722,28 @@ async def test_a_slow_document_never_puts_back_figures_an_approval_corrected(rea
     async with realdb.sessionmaker("a")() as s:
         row = (await s.execute(select(InvoiceEmbedding))).scalar_one()
     assert Decimal(row.corrected_fields["amount"]) == Decimal("120.00")
+
+
+async def test_the_round_read_takes_the_larger_of_the_row_and_the_instance(monkeypatch):
+    """The previous release counts a round on the instance alone while a deploy
+    rolls, so the read takes the larger of the two: a row left one round behind
+    must not revive a link from the round that rejection ended (decisions §956).
+    No database: the instance lookup is stubbed."""
+    from types import SimpleNamespace
+
+    from app.services import review
+
+    held: dict = {}
+
+    async def _instance(_db, _invoice_id):
+        return SimpleNamespace(state_data=held)
+
+    monkeypatch.setattr(review, "get_workflow_instance", _instance)
+    row = SimpleNamespace(id=uuid.uuid4(), review_round=1)
+    held.update({"rejection_count": 2, "recall_count": 1})
+    assert await review.review_round_of(None, row) == 3
+    held.clear()
+    assert await review.review_round_of(None, row) == 1
+    review.start_review_round(row)
+    assert row.review_round == 2
+    assert await review.review_round_of(None, row) == 2

@@ -37,9 +37,10 @@ rejection or by a recall of its approval (decisions §379). A message belongs to
 the round it was sent in. Without the round, an Approve link from the first
 review still worked after a recall, or after an in-app reject and resubmit, as
 long as the eight displayed facts were unchanged — and line items, tax and the
-reason the approval was taken back are not among them. The round is read from
-the invoice's workflow instance by both sides (``services/review.
-approval_message_facts`` and ``review.review_round_of``), and a round of 0
+reason the approval was taken back are not among them. The round is read by
+both sides (``services/review.approval_message_facts`` and
+``review.review_round_of``) from the invoice's row, and from its workflow
+instance where it has one, the larger of the two (decisions §956); a round of 0
 leaves the digest exactly as it was before the round existed, so links minted
 for an invoice never rejected or recalled keep working across the deploy.
 
@@ -134,7 +135,9 @@ class ActionToken:
         return f"pair:{self.pair_id}" if self.pair_id else self.jti
 
 
-#: The ``WorkflowInstance.state_data`` counters whose sum is the review round:
+#: The ``WorkflowInstance.state_data`` counters whose sum is the review round
+#: an instance holds (the invoice's own ``review_round`` column is the record,
+#: decisions §956; ``review.review_round_of`` reads the larger of the two):
 #: rounds ended by a rejection (``review.reject_invoice``), by a recall
 #: (``review.recall_approval``), and by a change that discarded a signed
 #: approval chain (``review.reset_signed_chain_on_change``). A reset can follow
@@ -209,8 +212,8 @@ FACTS_CHANGED_MESSAGE = (
 
 def approval_facts_changed(decoded: ActionToken, invoice, *, review_round: int) -> bool:
     """True when an APPROVE token no longer describes ``invoice`` in its
-    current review round (``review_round``, read from the locked row's workflow
-    instance by the door — ``services/review.review_round_of``).
+    current review round (``review_round``, read from the locked row by the
+    door — ``services/review.review_round_of``).
 
     Reject is deliberately not bound: sending an invoice back for correction
     is safe whatever it now says, and a reviewer who saw something wrong in the
