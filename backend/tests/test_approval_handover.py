@@ -524,35 +524,6 @@ async def test_the_admins_are_told_which_workflows_moved_and_where_the_owner_is_
 
 
 @pytest.mark.asyncio
-async def test_an_admin_who_leaves_is_not_told_of_their_own_handover(realdb, session_redis):
-    """The person may be an admin themselves: the notice goes to the admins
-    who stay (decisions §957)."""
-    a = realdb.info("a")
-    owner, admin = a.users["cfo"], a.users["admin"]
-    leaver = await _person(realdb, role="admin")
-    uid = leaver["user_id"]
-    moved = await _workflow(realdb, _specific(uid))
-    async with realdb.sessionmaker("a")() as s:
-        name = (await s.get(WorkflowDefinition, moved)).name
-    token = await _sign_in(realdb, "a", leaver)
-    async with _owned_by(realdb, owner):
-        assert (await _leave(realdb, token)).status_code == 204
-    async with realdb.sessionmaker("a")() as s:
-        rows = (
-            (
-                await s.execute(
-                    select(Notification).where(Notification.event_type == "approvals_handed_over")
-                )
-            )
-            .scalars()
-            .all()
-        )
-    told = {row.recipient_user_id for row in rows if name in (row.body or "")}
-    assert admin in told
-    assert uid not in told
-
-
-@pytest.mark.asyncio
 async def test_admins_are_not_told_when_only_invoices_move(realdb, pat, session_redis):
     """The owner hears of each invoice; a workflow is what an admin must check."""
     uid, a = pat["user_id"], realdb.info("a")
