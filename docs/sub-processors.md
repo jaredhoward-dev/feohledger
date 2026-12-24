@@ -226,7 +226,7 @@ key and adds no sub-processor the extraction row has not already named.
 | Adapter | Processor | Service | Data categories | Processing location | Active when configured | DPA / sub-processing status |
 |---------|-----------|---------|-----------------|---------------------|------------------------|------------------------------|
 | `mock` | — (in-process) | Test FX rates | none leaves process | Local | **Default — always** | n/a |
-| `openexchangerates` | **Open Exchange Rates** | Currency rate lookup | none (currency pair only — no personal data) | US | Configured only | Low risk — no personal data shared; DPA n/a |
+| `openexchangerates` | **Open Exchange Rates** | Currency rate lookup | none (a currency pair, or a rate date — no personal data) | US | Configured only | Low risk — no personal data shared; DPA n/a |
 
 ## 6. Sanctions / KYC screening (`services/sanctions_adapters/`)
 
