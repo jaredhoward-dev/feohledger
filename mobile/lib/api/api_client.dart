@@ -867,6 +867,24 @@ class ApiClient {
     return _handleResponse(response, sent);
   }
 
+  /// `PUT` [body] as JSON: the same session handling as every other verb
+  /// ([_send], then [_handleResponse]).
+  Future<Map<String, dynamic>> put(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    final (response, sent) = await _send(
+      () => _http
+          .put(
+            _uri(path),
+            headers: _headers,
+            body: body != null ? jsonEncode(body) : null,
+          )
+          .timeout(_timeout),
+    );
+    return _handleResponse(response, sent);
+  }
+
   /// Fetch a file's raw bytes (auth + tenant headers attached) via the
   /// swappable HTTP client. [path] is API-relative (e.g.
   /// `/api/invoices/file/{key}`). Used by the invoice file viewer to load a PDF
