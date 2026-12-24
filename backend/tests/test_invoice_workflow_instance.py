@@ -572,11 +572,13 @@ async def _verdict_and_door(realdb, role: str, invoice_id) -> tuple[dict | None,
     return refused, (door.json()["detail"] if door.status_code != 200 else None)
 
 
-@pytest.mark.parametrize("workflow", ["manual", "chain", "none"])
+@pytest.mark.parametrize("workflow", ["manual", "auto", "chain", "none"])
 async def test_the_page_refuses_the_keyer_the_trail_names_as_the_door_does(realdb, workflow):
     """An invoice in review with no instance yet: the door stamps the trail's
     keyer before judging, so the page, the queue and the door all refuse them,
-    and looking writes nothing (decisions §955)."""
+    and looking writes nothing (decisions §955). Under ``auto`` the queue
+    offers the invoice to every approver the door accepts, so its absence is
+    the verdict's; ``manual`` routes to the assignee alone."""
     if workflow == "none":
         async with realdb.sessionmaker("a")() as s:
             for definition in (await s.execute(select(WorkflowDefinition))).scalars():
@@ -585,7 +587,7 @@ async def test_the_page_refuses_the_keyer_the_trail_names_as_the_door_does(reald
     else:
         await _active(
             realdb,
-            _steps(realdb, approver_strategy=workflow) if workflow == "manual" else _steps(realdb),
+            _steps(realdb, approver_strategy=workflow) if workflow != "chain" else _steps(realdb),
         )
     invoice_id = await _stored(realdb)
     await _trail(realdb, invoice_id, *_TRAILS["edit"])
@@ -607,8 +609,10 @@ async def test_the_page_refuses_the_keyer_the_trail_names_as_the_door_does(reald
 
 
 async def test_the_page_and_the_door_agree_for_everyone_else_on_a_keyed_bill(realdb):
-    """The control: the trail's keyer is the only one it refuses."""
-    await _active(realdb, _steps(realdb, approver_strategy="manual"))
+    """The control: the trail's keyer is the only one it refuses. ``auto``,
+    whose queue holds the invoice for every approver the door accepts
+    (``manual`` routes to the assignee alone, so no queue would hold it)."""
+    await _active(realdb, _steps(realdb, approver_strategy="auto"))
     invoice_id = await _stored(realdb)
     await _trail(realdb, invoice_id, *_TRAILS["bulk"])
     assert await _shown(realdb, "cfo", invoice_id) == (None, True)
@@ -644,10 +648,12 @@ async def test_the_keyer_the_trail_names_cannot_be_assigned_to_review_it(realdb)
 
 async def test_the_queue_reads_the_trail_once_for_a_page(realdb, monkeypatch):
     """No query per row: the keyers of every instance-less invoice on the page
-    are read together (decisions §955)."""
+    are read together (decisions §955). ``auto``, so every row is the
+    caller's turn and reaches the verdict (``manual`` routes to the assignee
+    alone, and the queue would judge none)."""
     from app.services import workflow_engine
 
-    await _active(realdb, _steps(realdb, approver_strategy="manual"))
+    await _active(realdb, _steps(realdb, approver_strategy="auto"))
     keyed = [await _stored(realdb) for _ in range(3)]
     for invoice_id in keyed:
         await _trail(realdb, invoice_id, *_TRAILS["edit"])
@@ -666,7 +672,7 @@ async def test_the_queue_reads_the_trail_once_for_a_page(realdb, monkeypatch):
     # One read for the queue's rows (and at most one more for the page's own),
     # never one per row.
     read = [n for n in calls if n]
-    assert len(read) <= 2 and max(read) >= 3, calls
+    assert read and len(read) <= 2 and max(read) >= 3, calls
 
 
 @pytest.mark.parametrize("strategy", ["manual", "chain"])
