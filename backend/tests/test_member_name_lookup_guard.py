@@ -215,6 +215,18 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "erase_user": (3, PRIVACY, "the subject, as a member of the asking workspace, locked"),
     },
     "app/services/report_leavers.py": {
+        "_address_in_force": (
+            1,
+            MEMBERS,
+            "the present address of a member in force here, to list in place of the old one; "
+            "nothing for someone who has left",
+        ),
+        "_owe_move": (
+            1,
+            MEMBERS,
+            "the address an account is about to stop having, to move it in the workspaces "
+            "that have the person; kept in the outbox until that is done, never shown",
+        ),
         "owe": (
             1,
             MEMBERS,

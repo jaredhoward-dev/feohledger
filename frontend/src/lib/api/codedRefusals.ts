@@ -1520,6 +1520,8 @@ const BUILDERS: Record<string, Builder> = {
 	email_change_ownership_open: fixed('refusal.emailChangeOwnershipOpen'),
 	email_change_invalid: fixed('refusal.emailChangeInvalid'),
 	email_change_unavailable: fixed('refusal.emailChangeUnavailable'),
+	// The one that says the change WAS made (`utils/emailChange.ts`).
+	email_changed_not_signed_out: fixed('refusal.emailChangedNotSignedOut'),
 	// `api/privacy.py::ERASURE_LAST_ADMIN` — an admin's erasure of the
 	// workspace's last active admin.
 	erasure_last_admin: fixed('refusal.erasureLastAdmin'),

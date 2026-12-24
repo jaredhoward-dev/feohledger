@@ -13,7 +13,7 @@
 	 * address already has an account, and neither may this card.
 	 */
 	import { onMount, tick } from 'svelte';
-	import { api } from '#lib/api.ts';
+	import { api, ApiError } from '#lib/api.ts';
 	import AccountStepUpDialog from '#lib/components/ui/AccountStepUpDialog.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
@@ -22,12 +22,15 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { apiErrorMessage } from '#lib/utils/apiError.ts';
-	import { lockedAddressKey, type EmailChangeStatus } from '#lib/utils/emailChange.ts';
+	import { isAddressRefusal, lockedAddressKey, type EmailChangeStatus } from '#lib/utils/emailChange.ts';
 
 	let current = $state<EmailChangeStatus | null>(null);
 	let loadError = $state<string | null>(null);
 	let open = $state(false);
 	let newEmail = $state('');
+	/** What is wrong with the typed address, shown on its own field. */
+	let addressError = $state<string | null>(null);
+	let addressEl = $state<HTMLInputElement | null>(null);
 	let cancelling = $state(false);
 	let statusEl = $state<HTMLElement | null>(null);
 
@@ -43,14 +46,27 @@
 
 	function start() {
 		newEmail = '';
+		addressError = null;
 		open = true;
 	}
 
 	async function ask(proof: StepUpProof) {
-		const pending = await api.post<NonNullable<EmailChangeStatus['pending']>>(
-			'/api/auth/account/email',
-			{ new_email: newEmail.trim(), step_up: proof }
-		);
+		addressError = null;
+		let pending: NonNullable<EmailChangeStatus['pending']>;
+		try {
+			pending = await api.post('/api/auth/account/email', {
+				new_email: newEmail.trim(),
+				step_up: proof
+			});
+		} catch (err) {
+			// Refused before the proof is read, so what was typed there stands.
+			// Every other refusal is the dialog's to show.
+			if (!(err instanceof ApiError) || !isAddressRefusal(err.code)) throw err;
+			addressError = err.message;
+			await tick();
+			addressEl?.focus();
+			return;
+		}
 		current = { can_change: true, reason: null, pending };
 		open = false;
 	}
@@ -133,7 +149,22 @@
 			maxlength="320"
 			autocomplete="email"
 			bind:value={newEmail}
+			bind:this={addressEl}
+			oninput={() => (addressError = null)}
+			aria-invalid={addressError ? 'true' : undefined}
+			aria-describedby={addressError ? 'email-address-new-error' : undefined}
 			data-testid="email-address-new"
 		/>
 	</label>
+	{#if addressError}
+		<p class="field-error" id="email-address-new-error">{addressError}</p>
+	{/if}
 </AccountStepUpDialog>
+
+<style>
+	.field-error {
+		margin: 0;
+		color: var(--danger);
+		font-size: 0.85rem;
+	}
+</style>

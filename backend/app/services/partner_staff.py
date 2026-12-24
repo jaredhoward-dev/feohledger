@@ -451,9 +451,12 @@ async def withdraw_pending_partner_invitations(
     partner_id: uuid.UUID,
     child_id: uuid.UUID | None = None,
     emails: Iterable[str] | None = None,
+    user_ids: Iterable[uuid.UUID] = (),
 ) -> int:
     """Withdraw the partner's pending invitations (into one child, or of some
-    people), returning how many."""
+    people), returning how many. People are matched by their account as well as
+    their address: one invited before they changed it (§952) is still named by
+    the old one."""
     from app.utils.emails import normalize_email
 
     stmt = (
@@ -470,9 +473,15 @@ async def withdraw_pending_partner_invitations(
         stmt = stmt.where(MembershipInvitation.organization_id == child_id)
     if emails is not None:
         lowered = [normalize_email(e) for e in emails]
-        if not lowered:
+        invited = list(user_ids)
+        if not lowered and not invited:
             return 0
-        stmt = stmt.where(func.lower(MembershipInvitation.email).in_(lowered))
+        stmt = stmt.where(
+            or_(
+                func.lower(MembershipInvitation.email).in_(lowered),
+                MembershipInvitation.invited_user_id.in_(invited),
+            )
+        )
     return (await db.execute(stmt)).rowcount or 0
 
 
@@ -897,7 +906,9 @@ async def offboard_partner_staff(
     emails = list(
         (await db.execute(select(User.email).where(User.id.in_(user_ids)))).scalars().all()
     )
-    await withdraw_pending_partner_invitations(db, partner_id=partner_id, emails=emails)
+    await withdraw_pending_partner_invitations(
+        db, partner_id=partner_id, emails=emails, user_ids=user_ids
+    )
     ending = await partner_path_memberships(db, partner_id=partner_id, user_ids=user_ids)
     if not ending:
         return []

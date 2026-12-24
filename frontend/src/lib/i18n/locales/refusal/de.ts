@@ -679,5 +679,6 @@ export const messages = {
 	'refusal.emailChangeManaged': "Ihre Adresse kann hier nicht geändert werden. Ein Workspace, dem Sie angehören oder angehörten, erkennt Sie daran über Single Sign-On oder sein Verzeichnis. Wenden Sie sich an dessen Administrator.",
 	'refusal.emailChangeOwnershipOpen': "Ihre Adresse kann nicht geändert werden, solange ein Eigentumsanspruch, ein Streitfall oder eine Einladung als Eigentümer offen ist, die Sie betrifft.",
 	'refusal.emailChangeInvalid': "Dieser Link kann nicht verwendet werden. Er ist möglicherweise abgelaufen, bereits verwendet oder ersetzt, oder er gehört zu einem anderen Konto als dem, mit dem Sie angemeldet sind. Fordern Sie die Änderung auf Ihrer Profilseite erneut an.",
+	'refusal.emailChangedNotSignedOut': "Ihre Adresse wurde geändert, aber Ihre anderen Sitzungen sind möglicherweise noch angemeldet. Melden Sie sich auf Ihrer Profilseite überall ab.",
 	'refusal.emailChangeUnavailable': "Ihre Adresse konnte gerade nicht geändert werden. Es wurde nichts geändert. Versuchen Sie es erneut.",
 } satisfies RefusalMessages;

@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import delete, func, select, update
 
+from app.models.audit_outbox import AuditOutbox
 from app.models.email_change import EmailChangeRequest
 from app.models.membership import Membership
 from app.models.membership_invitation import MembershipInvitation
@@ -23,7 +24,8 @@ from app.models.owner_claim import OwnerClaim
 from app.models.signup import EmailVerification
 from app.models.user import Role, User
 from app.models.workflow import AuditLog
-from app.services import email_change
+from app.services import audit_outbox, email_change, report_leavers
+from app.services.post_commit import drain_post_commit
 from app.utils.detached_tasks import drain_detached
 from app.utils.passwords import pwd_context
 from tests.members import add_member
@@ -34,6 +36,7 @@ from tests.test_membership_sessions import (  # noqa: F401
     _sign_in,
     session_redis,
 )
+from tests.test_privacy_remaining_data import _recipient_audits, _schedule, _schedule_row
 
 pytestmark = pytest.mark.asyncio
 
@@ -93,7 +96,9 @@ async def person(realdb, session_redis, outbox):
         }
     yield f
     await drain_detached()
+    await drain_post_commit()
     async with realdb.control_sessionmaker()() as s:
+        await s.execute(delete(AuditOutbox).where(AuditOutbox.entity_id == uid))
         await s.execute(delete(OwnerClaim).where(OwnerClaim.claimant_user_id == uid))
         await s.execute(
             delete(MembershipInvitation).where(MembershipInvitation.email.in_([email, f["new"]]))
@@ -669,3 +674,339 @@ async def test_expired_requests_are_purged_and_live_ones_kept(realdb, person):
                 select(EmailChangeRequest.id).where(EmailChangeRequest.user_id == person["user_id"])
             )
         ) is None
+
+
+# --- the address lists of each workspace --------------------------------------
+
+STAYS = "outside@accountant.test"
+
+
+async def _changed(realdb, f, outbox) -> str:
+    """The change made and carried out everywhere; the session that made it."""
+    own = await _sign_in(realdb, "a", f)
+    await _ask(realdb, f, own)
+    r = await _confirm(realdb, own, _token(outbox, f["new"]))
+    assert r.status_code == 200, r.text
+    await drain_post_commit()
+    return own
+
+
+async def _listed(realdb, key, schedule_id) -> list[str]:
+    return (await _schedule_row(realdb, key, schedule_id)).recipients
+
+
+async def _contact(realdb, org_id) -> str | None:
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, org_id)
+        return ((org.settings or {}).get("privacy_contact") or {}).get("email")
+
+
+@pytest.fixture
+async def contact_in_a(realdb, person):
+    org_id = person["a"].org_id
+    async with realdb.control_sessionmaker()() as s:
+        before = (await s.get(Organization, org_id)).settings
+    await _set_org(
+        realdb,
+        org_id,
+        settings={**(before or {}), "privacy_contact": {"email": person["email"]}},
+    )
+    yield org_id
+    await _set_org(realdb, org_id, settings=before)
+
+
+async def _set_membership(realdb, membership_id, *, active: bool) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        (await s.get(Membership, membership_id)).is_active = active
+        await s.commit()
+
+
+async def _moves(realdb, uid) -> list[AuditOutbox]:
+    async with realdb.control_sessionmaker()() as s:
+        return list(
+            (
+                await s.execute(
+                    select(AuditOutbox)
+                    .where(
+                        AuditOutbox.entity_id == uid, AuditOutbox.action == report_leavers.RENAMED
+                    )
+                    .order_by(AuditOutbox.created_at)
+                )
+            ).scalars()
+        )
+
+
+async def test_the_address_follows_in_reports_and_the_privacy_contact(
+    realdb, person, outbox, contact_in_a
+):
+    old, new = person["email"], person["new"]
+    listed = await _schedule(realdb, "a", [STAYS, f" {old.upper()}"])
+    both = await _schedule(realdb, "a", [new, old])
+    in_b = await _schedule(realdb, "b", [old])
+    await _changed(realdb, person, outbox)
+
+    assert await _listed(realdb, "a", listed) == [STAYS, new]
+    assert await _listed(realdb, "a", both) == [new]
+    assert await _listed(realdb, "b", in_b) == [new]
+    assert await _contact(realdb, contact_in_a) == new
+    (row,) = await _recipient_audits(realdb, "a", listed)
+    assert row.details["reason"] == report_leavers.REASON_RENAMED
+    async with realdb.sessionmaker("a")() as s:
+        (moved,) = (
+            await s.execute(
+                select(AuditLog.details).where(
+                    AuditLog.action == "organization.privacy_contact_updated",
+                    AuditLog.correlation_id == row.correlation_id,
+                )
+            )
+        ).scalars()
+    for said in (str(row.details), str(moved)):
+        assert old not in said and new not in said
+    # Carried out, and the queue keeps no address.
+    owed = await _moves(realdb, person["user_id"])
+    assert len(owed) == 2 and all(o.delivered_at and o.details == {} for o in owed)
+
+
+async def test_a_workspace_the_person_has_left_is_not_given_the_new_address(realdb, person, outbox):
+    await _set_membership(realdb, person["membership_b"], active=False)
+    await drain_post_commit()
+    # Put back by an admin since: that workspace's own choice.
+    in_b = await _schedule(realdb, "b", [person["email"]])
+    await _changed(realdb, person, outbox)
+    assert await _listed(realdb, "b", in_b) == [person["email"]]
+
+
+@pytest.mark.parametrize("first", ["move", "removal"])
+async def test_a_change_then_a_removal_leaves_neither_address(
+    realdb, person, outbox, monkeypatch, first
+):
+    """Neither has been carried out when the membership ends: whichever is
+    first, both addresses go."""
+    old, new = person["email"], person["new"]
+    schedule_id = await _schedule(realdb, "a", [old, STAYS])
+    already = await _schedule(realdb, "a", [new, STAYS])
+
+    real = audit_outbox.deliver_now
+
+    async def _down(row_ids):
+        return None
+
+    monkeypatch.setattr(audit_outbox, "deliver_now", _down)
+    await _changed(realdb, person, outbox)
+    await _set_membership(realdb, person["membership_a"], active=False)
+    await drain_post_commit()
+    monkeypatch.setattr(audit_outbox, "deliver_now", real)
+    assert await _listed(realdb, "a", schedule_id) == [old, STAYS]
+
+    async with realdb.control_sessionmaker()() as s:
+        owed = {
+            action: row_id
+            for row_id, action in (
+                await s.execute(
+                    select(AuditOutbox.id, AuditOutbox.action).where(
+                        AuditOutbox.entity_id == person["user_id"],
+                        AuditOutbox.organization_id == person["a"].org_id,
+                        AuditOutbox.action.in_(report_leavers.JOBS),
+                    )
+                )
+            ).all()
+        }
+    order = [owed[report_leavers.RENAMED], owed[report_leavers.LEFT]]
+    for row_id in order if first == "move" else reversed(order):
+        await audit_outbox.deliver_now([row_id])
+    assert await _listed(realdb, "a", schedule_id) == [STAYS]
+    assert await _listed(realdb, "a", already) == [STAYS]
+
+
+async def test_a_removal_waits_for_a_move_that_found_them_in_force(
+    realdb, person, outbox, monkeypatch
+):
+    """The move has read "in force" and not yet written when the membership
+    ends and its removal is carried out."""
+    schedule_id = await _schedule(realdb, "a", [person["email"], STAYS])
+    reading, go_on = asyncio.Event(), asyncio.Event()
+    real = report_leavers._address_in_force
+
+    async def _held(control_db, organization_id, user_id):
+        found = await real(control_db, organization_id, user_id)
+        if organization_id == person["a"].org_id:
+            reading.set()
+            await go_on.wait()
+        return found
+
+    monkeypatch.setattr(report_leavers, "_address_in_force", _held)
+    own = await _sign_in(realdb, "a", person)
+    await _ask(realdb, person, own)
+    confirming = asyncio.create_task(_confirm(realdb, own, _token(outbox, person["new"])))
+    await asyncio.wait_for(reading.wait(), 20)
+    await _set_membership(realdb, person["membership_a"], active=False)
+    go_on.set()
+    assert (await confirming).status_code in (200, 401)
+    await drain_post_commit()
+    await audit_outbox.drain_once(now=datetime.now(UTC) + timedelta(hours=2))
+    assert await _listed(realdb, "a", schedule_id) == [STAYS]
+
+
+async def test_two_changes_carried_out_in_the_wrong_order(realdb, person, contact_in_a):
+    old, mid, new = person["email"], f"mid-{person['email']}", person["new"]
+    schedule_id = await _schedule(realdb, "a", [old])
+    ids = []
+    for address in (mid, new):
+        async with realdb.control_sessionmaker()() as s:
+            user = await s.get(User, person["user_id"])
+            user.email = address
+            await s.flush()
+            s.info.clear()  # not carried out: the process died here
+            await s.commit()
+        ids = [
+            o.id
+            for o in await _moves(realdb, person["user_id"])
+            if o.organization_id == contact_in_a
+        ]
+    for row_id in reversed(ids):
+        await audit_outbox.deliver_now([row_id])
+    assert await _listed(realdb, "a", schedule_id) == [new]
+    assert await _contact(realdb, contact_in_a) == new
+
+
+async def test_a_repeated_move_changes_nothing_an_admin_did_since(
+    realdb, person, outbox, contact_in_a
+):
+    old = person["email"]
+    schedule_id = await _schedule(realdb, "a", [old])
+    await _changed(realdb, person, outbox)
+    (row,) = [
+        o for o in await _moves(realdb, person["user_id"]) if o.organization_id == contact_in_a
+    ]
+    async with realdb.sessionmaker("a")() as s:
+        schedule = await s.get(type(await _schedule_row(realdb, "a", schedule_id)), schedule_id)
+        schedule.recipients = [old]
+        await s.commit()
+    # The crash between the tenant's commit and the stamp.
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(AuditOutbox)
+            .where(AuditOutbox.id == row.id)
+            .values(delivered_at=None, details={"previous": old, "contact": None})
+        )
+        await s.commit()
+    await audit_outbox.deliver_now([row.id])
+    assert await _listed(realdb, "a", schedule_id) == [old]
+    assert (await _moves(realdb, person["user_id"]))[0].details == {}
+
+
+async def test_an_erasure_takes_an_old_address_still_owed_a_move(
+    realdb, person, outbox, monkeypatch, contact_in_a
+):
+    from tests.test_privacy_two_workspaces import _erase_in
+
+    schedule_id = await _schedule(realdb, "a", [person["email"], STAYS])
+
+    async def _down(row_ids):
+        return None
+
+    with monkeypatch.context() as m:
+        m.setattr(audit_outbox, "deliver_now", _down)
+        await _changed(realdb, person, outbox)
+    resp = await _erase_in(realdb, "a", person["new"])
+    assert resp.status_code == 200, resp.text
+    assert await _listed(realdb, "a", schedule_id) == [STAYS]
+    assert await _contact(realdb, contact_in_a) is None
+
+
+# --- finishing the change -----------------------------------------------------
+
+
+async def test_other_sessions_end_before_any_workspace_is_written_to(
+    realdb, person, outbox, monkeypatch
+):
+    from app.api import account_email
+
+    order = []
+    real = account_email._revoke_other_sessions_after
+
+    async def _noted(*args, **kwargs):
+        order.append("sessions")
+        await real(*args, **kwargs)
+
+    monkeypatch.setattr(account_email, "_revoke_other_sessions_after", _noted)
+
+    async def _slow(row_ids):
+        # The request's own rows, one per workspace. The address moves are
+        # carried out apart from the request, one row at a time.
+        if len(row_ids) == 2:
+            order.append("trails")
+
+    monkeypatch.setattr(audit_outbox, "deliver_now", _slow)
+    own = await _sign_in(realdb, "a", person)
+    await _ask(realdb, person, own)
+    assert (await _confirm(realdb, own, _token(outbox, person["new"]))).status_code == 200
+    assert order == ["sessions", "trails"]
+
+
+@pytest.mark.parametrize("broken", ["sessions", "links"])
+async def test_a_change_that_could_not_finish_says_it_was_made(
+    realdb, person, outbox, monkeypatch, broken
+):
+    from app.api import account_email
+
+    async def _down(*args, **kwargs):
+        raise ConnectionError("store down")
+
+    own = await _sign_in(realdb, "a", person)
+    elsewhere = await _sign_in(realdb, "b", person)
+    await _ask(realdb, person, own)
+    if broken == "sessions":
+        monkeypatch.setattr(account_email, "_revoke_other_sessions_after", _down)
+    else:
+        real, calls = email_change.end_mailed_links, []
+
+        async def _second_fails(user_id):
+            calls.append(1)
+            await (real if len(calls) == 1 else _down)(user_id)
+
+        monkeypatch.setattr(email_change, "end_mailed_links", _second_fails)
+    r = await _confirm(realdb, own, _token(outbox, person["new"]))
+    assert (r.status_code, _code(r)) == (503, "email_changed_not_signed_out")
+    assert (await _account(realdb, person["user_id"])).email == person["new"]
+    # The rest was still done: the notice went and each trail has its row.
+    assert outbox[-1].to == person["email"] and "was changed" in outbox[-1].subject
+    for key in ("a", "b"):
+        assert len(await _trail(realdb, key, email_change.CHANGED_ACTION, person["user_id"])) == 1
+    async with _client_with(realdb, "b", elsewhere) as c:
+        left = (await c.get("/api/auth/me")).status_code
+    assert left == (200 if broken == "sessions" else 401)
+
+
+async def test_a_partners_leaver_invited_under_the_old_address_is_not_left_waiting(
+    realdb, person, outbox
+):
+    """The invitation names them by the address they had: leaving the partner
+    withdraws it all the same, and re-sending cannot bring it back."""
+    from tests.test_membership_invitations import _b_child_of_a
+
+    a, b = person["a"], person["b"]
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(delete(Membership).where(Membership.id == person["membership_b"]))
+        invitation = MembershipInvitation(
+            organization_id=b.org_id,
+            email=person["email"],
+            invited_user_id=person["user_id"],
+            full_name="Ada",
+            token_hash=uuid.uuid4().hex,
+            via="partner",
+            partner_org_id=a.org_id,
+            expires_at=datetime.now(UTC) + timedelta(days=1),
+        )
+        s.add(invitation)
+        await s.commit()
+        invitation_id = invitation.id
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _changed(realdb, person, outbox)
+        async with realdb.client(key="a", role="admin") as c:
+            r = await c.patch(f"/api/admin/users/{person['user_id']}", json={"is_active": False})
+            assert r.status_code == 200, r.text
+            again = await c.post(f"/api/partner/invitations/{invitation_id}/resend")
+        assert again.status_code == 404, again.text
+    async with realdb.control_sessionmaker()() as s:
+        assert (await s.get(MembershipInvitation, invitation_id)).revoked_at is not None

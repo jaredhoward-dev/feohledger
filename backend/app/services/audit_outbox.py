@@ -40,10 +40,11 @@ twice — the ``subscription_audits`` pattern (``services/billing/dunning_sweep`
 ``lambda`` mode an SQS hand-off is not "the row exists", and the
 already-written check could not see a row still on its way.
 
-**One kind of row is work, not a copy.** ``report_leavers.ACTION`` owes the
-workspace the removal of a leaver's address from its scheduled reports, which
-writes its own audit rows (decisions §947). It is queued, retried and stamped
-like the rest; delivered, it keeps no address.
+**Two kinds of row are work, not a copy** (``report_leavers.JOBS``): the
+removal of a leaver's address from the workspace's scheduled reports, and the
+move of a member's changed one (decisions §947, §952). They write their own
+audit rows. They are queued, retried and stamped like the rest; delivered, they
+keep no address.
 
 **PII.** ``details`` holds what the audit row holds (addresses of the people
 it is about, as ``user.deleted`` does; an erased account's row holds its id
@@ -295,18 +296,8 @@ async def _deliver(
         return
     row, db_name = found
     delivered: dict = {"delivered_at": now}
-    if row.action == report_leavers.ACTION:
-        leaver = dict(
-            row_id=row.id,
-            db_name=db_name,
-            organization_id=row.organization_id,
-            user_id=row.entity_id,
-            addresses=await report_leavers.without_members(
-                control_db, row.organization_id, row.details.get("addresses", ())
-            ),
-        )
-        await control_db.rollback()
-        await report_leavers.deliver(**leaver)
+    if row.action in report_leavers.JOBS:
+        await report_leavers.deliver(control_db, row, db_name=db_name)
         delivered["details"] = {}
         await _stamp_delivered(control_db, row_id, delivered)
         return

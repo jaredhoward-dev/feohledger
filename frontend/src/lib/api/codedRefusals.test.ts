@@ -2500,7 +2500,8 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			'email_change_managed',
 			'email_change_ownership_open',
 			'email_change_invalid',
-			'email_change_unavailable'
+			'email_change_unavailable',
+			'email_changed_not_signed_out'
 		];
 		for (const code of emailChange) {
 			expect(backendSource('api/account_email.py')).toContain(

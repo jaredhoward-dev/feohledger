@@ -213,6 +213,25 @@ test.describe('accessibility — authenticated app (WCAG 2.2 AA)', () => {
 		});
 	}
 
+	// The page a mailed address-change link opens (decisions §952), with the
+	// change waiting: its read is stubbed, and nothing is confirmed.
+	test('confirm a new address (/profile/confirm-email) has no axe violations', async ({ page }) => {
+		await page.route(
+			(url) => url.pathname === '/api/auth/account/email',
+			(route) =>
+				route.fulfill({
+					json: {
+						can_change: true,
+						reason: null,
+						pending: { new_email: 'ada@new.example', expires_at: '2099-01-01T00:00:00+00:00' }
+					}
+				})
+		);
+		await page.goto('/profile/confirm-email?token=mailed-token');
+		await expect(page.getByTestId('confirm-email-btn')).toBeVisible();
+		await expectNoA11yViolations(page);
+	});
+
 	// Profile → Out of office, loaded and with a refused submit's field errors
 	// showing — at desktop width and at the 390px phone width. The worker admin
 	// holds `invoice.approve`, so the section is offered; its two reads are

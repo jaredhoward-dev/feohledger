@@ -53,7 +53,7 @@ async def outbox_clean(realdb):
     yield
     await drain_post_commit()
     async with realdb.control_sessionmaker()() as s:
-        await s.execute(delete(AuditOutbox).where(AuditOutbox.action == report_leavers.ACTION))
+        await s.execute(delete(AuditOutbox).where(AuditOutbox.action == report_leavers.LEFT))
         await s.commit()
 
 
@@ -63,7 +63,7 @@ async def _owed(realdb, user_id) -> list[AuditOutbox]:
             (
                 await s.execute(
                     select(AuditOutbox).where(
-                        AuditOutbox.action == report_leavers.ACTION,
+                        AuditOutbox.action == report_leavers.LEFT,
                         AuditOutbox.entity_id == user_id,
                     )
                 )
@@ -79,7 +79,7 @@ async def _owe(realdb, user_id, addresses: list[str]) -> uuid.UUID:
             AuditOutbox(
                 id=row_id,
                 organization_id=realdb.info("a").org_id,
-                action=report_leavers.ACTION,
+                action=report_leavers.LEFT,
                 entity_type="user",
                 entity_id=user_id,
                 details={"addresses": addresses},

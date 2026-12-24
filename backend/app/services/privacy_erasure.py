@@ -1097,7 +1097,8 @@ async def _take_off_address_lists(
 ) -> None:
     """Take ``addresses`` (what this workspace knows the person by) off its
     scheduled reports' recipient lists (decisions §888), with any address an
-    ended membership still owes them (§947), and clear its privacy contact
+    ended membership or a changed address still owes them (§947, §952), and
+    clear its privacy contact
     when it is one of them (§950). Nothing is queued for later.
 
     Raises ``scheduled_reports.ReportBeingSent`` when one of them is being
@@ -1107,13 +1108,7 @@ async def _take_off_address_lists(
     reported done with the address still listed. The privacy contact is on the
     organization row, which is locked before any tenant row, so it goes first.
     """
-    result.privacy_contact_removed = await forget_contact(
-        control_db,
-        tenant_db,
-        organization_id=organization_id,
-        addresses=addresses,
-        actor_id=actor_id,
-    )
+    owed: set[str] = set()
     if tenant_db is not None:
         owed = await without_members(
             control_db,
@@ -1122,10 +1117,19 @@ async def _take_off_address_lists(
                 control_db, organization_id=organization_id, user_id=subject_id
             ),
         )
+    gone = {*addresses, *owed}
+    result.privacy_contact_removed = await forget_contact(
+        control_db,
+        tenant_db,
+        organization_id=organization_id,
+        addresses=gone,
+        actor_id=actor_id,
+    )
+    if tenant_db is not None:
         result.report_recipient_entries_removed = await remove_recipients(
             tenant_db,
             organization_id=organization_id,
-            addresses={*addresses, *owed},
+            addresses=gone,
             actor_id=actor_id,
         )
 
