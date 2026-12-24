@@ -1031,7 +1031,6 @@ async def punchout_cart_return(
         cart = None
     session_cookie = cart.buyer_cookie if cart is not None else buyer_cookie
     if not session_cookie:
-        logger.warning("Punch-out return rejected: %s, no buyer cookie", unusable)
         return _dropped("no_buyer_cookie")
 
     # The cookie may also ride in the query string (cXML BrowserFormPost echoes

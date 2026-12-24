@@ -221,6 +221,11 @@ export interface Filing1099Response {
 	/** Per-box split behind each filed form. Empty for a filing made before
 	 *  per-box allocation shipped — stored records are never back-filled. */
 	box_breakdown: Filing1099BoxBreakdown[];
+	/** 1 for a first send; N for the send that follows N−1 batches the partner
+	 *  rejected whole under the same key (decisions §911). */
+	attempt: number;
+	/** The rejected filing this one follows, or `null` on a first send. */
+	replaces_filing_id: string | null;
 }
 
 /** The per-box detail behind one filed form. PII-free: vendor id, box codes
