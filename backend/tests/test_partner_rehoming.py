@@ -81,6 +81,12 @@ async def _set_active(realdb, user_id, org_id, value: bool) -> None:
         await s.commit()
 
 
+def _leave_partner(user_id, partner_id):
+    return delete(Membership).where(
+        Membership.user_id == user_id, Membership.organization_id == partner_id
+    )
+
+
 async def _set_parent(realdb, org_id, parent_id) -> None:
     async with realdb.control_sessionmaker()() as s:
         (await s.get(Organization, org_id)).parent_org_id = parent_id
@@ -383,11 +389,7 @@ async def test_rejoining_the_partner_ends_it_for_good(realdb):
 async def test_a_new_membership_at_the_partner_ends_it(realdb):
     async with _client_with_staffer(realdb) as (a, b, staffer, _mid):
         async with realdb.control_sessionmaker()() as s:
-            await s.execute(
-                delete(Membership).where(
-                    Membership.user_id == staffer, Membership.organization_id == a.org_id
-                )
-            )
+            await s.execute(_leave_partner(staffer, a.org_id))
             await s.commit()
         assert (await _rehome(realdb, staffer)).status_code == 200
         async with realdb.control_sessionmaker()() as s:
@@ -395,6 +397,10 @@ async def test_a_new_membership_at_the_partner_ends_it(realdb):
             await s.commit()
         await _set_active(realdb, staffer, a.org_id, False)
         assert staffer in await _partner_path(realdb, b.org_id)
+        # Gone again, so `cleanup` puts the harness member back with its role.
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(_leave_partner(staffer, a.org_id))
+            await s.commit()
 
 
 async def test_adoption_by_a_partner_they_work_for_ends_it_for_good(realdb):

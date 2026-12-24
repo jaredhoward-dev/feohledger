@@ -167,6 +167,10 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             "the partner's staffer who acted, named to that partner's other admins",
         ),
     },
+    "app/services/partner_rehoming.py": {
+        "check": (1, MEMBERS, "whether an active member's account is in force; no name is read"),
+        "hold": (1, LOCK, "the caller's and the member's account rows before a re-homing"),
+    },
     "app/services/partner_staff.py": {
         "_active_admins": (1, MEMBERS, "a client workspace's admins"),
         "_admin_membership_ids": (1, MEMBERS, "which of the given memberships hold admin"),
