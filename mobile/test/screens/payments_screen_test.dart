@@ -12,6 +12,7 @@ import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/payments_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
+import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/payment_store.dart';
 import 'package:feohledger_mobile/utils/format_locale.dart';
 
@@ -554,5 +555,373 @@ void main() {
     expect(find.text('€1,250.50'), findsOneWidget);
     expect(find.byIcon(Icons.cloud_off), findsOneWidget);
     expect(PaymentStore.instance.fromCache, isTrue);
+  });
+
+  // ── Recording the US-dollar figure for the 1099 (decisions §942) ────────
+  // The web's "No USD figure" filter and its form, on the phone: the chip for
+  // whoever holds `payment.record_external`, the row action from the row's own
+  // server verdict (`usd_figure_refusal`), and the plausibility question
+  // answered by the same person.
+  group('US-dollar figure', () {
+    const recorder = ['payment.record_external'];
+    const cad = {'currency': 'CAD'};
+    Map<String, dynamic> offered(String id, {Map<String, dynamic>? figure}) =>
+        _paymentJson(
+          id,
+          amount: '3000.00',
+          currency: 'CAD',
+          reference: 'REF-$id',
+          extra: {'usd_figure_refusal': null, ...?figure},
+        );
+
+    http.Response json(Object body, [int status = 200]) => http.Response(
+          jsonEncode(body),
+          status,
+          headers: {'content-type': 'application/json'},
+        );
+
+    Future<void> signIn(
+      List<String> permissions,
+      MockClient screenClient,
+    ) async {
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.url.path == '/api/auth/login') {
+            return json({'access_token': 'tok'});
+          }
+          return json({
+            'id': 'u1',
+            'email': 'demo@acme.com',
+            'full_name': 'Demo User',
+            'organization_id': 'org1',
+            'roles': ['ap_manager'],
+            'permissions': permissions,
+          });
+        }),
+      );
+      await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
+      ApiClient().debugConfigure(client: screenClient);
+    }
+
+    Future<void> tall(WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+    }
+
+    tearDown(() => AuthStore.instance.reset());
+
+    final chip = find.byKey(const ValueKey('needs-usd-figure-filter'));
+    final submit = find.byKey(const ValueKey('usd-figure-submit'));
+    Finder action(String id) => find.byKey(ValueKey('usd-figure-action-$id'));
+
+    testWidgets('the filter chip lists the payments that need a figure',
+        (tester) async {
+      final queries = <Map<String, String>>[];
+      await signIn(
+        recorder,
+        MockClient((req) async {
+          queries.add(req.url.queryParameters);
+          return req.url.queryParameters['needs_usd_figure'] == 'true'
+              ? _list([])
+              : _list([_paymentJson('1')]);
+        }),
+      );
+
+      await tester.pumpWidget(_localized(const PaymentsScreen()));
+      await _pumpUntil(tester, find.byType(ListTile));
+      expect(chip, findsOneWidget);
+      expect(tester.widget<FilterChip>(chip).selected, isFalse);
+
+      await tester.tap(chip);
+      await _pumpUntil(
+        tester,
+        find.text('No payments need a US-dollar figure'),
+      );
+
+      expect(queries.last['needs_usd_figure'], 'true');
+      expect(tester.widget<FilterChip>(chip).selected, isTrue);
+      // The chip stays over the empty list, or the filter could not be left.
+      expect(find.text('No payments need a US-dollar figure'), findsOneWidget);
+      expect(find.text('No payments'), findsNothing);
+    });
+
+    testWidgets('without payment.record_external there is no chip and no '
+        'action, whatever the row says', (tester) async {
+      await signIn(
+        const ['payment.execute'],
+        MockClient((req) async => _list([
+              _paymentJson('1', extra: {
+                ...cad,
+                'usd_figure_refusal': {
+                  'code': 'role_not_permitted',
+                  'message': 'server english',
+                  'params': null,
+                },
+              }),
+            ])),
+      );
+
+      await tester.pumpWidget(_localized(const PaymentsScreen()));
+      await _pumpUntil(tester, find.byType(ListTile));
+
+      expect(chip, findsNothing);
+      expect(action('1'), findsNothing);
+    });
+
+    testWidgets('a row offers the action from the server verdict alone',
+        (tester) async {
+      await tall(tester);
+      await signIn(
+        recorder,
+        MockClient((req) async => _list([
+              // Allowed, nothing recorded yet.
+              offered('new'),
+              // Allowed, a figure to correct.
+              offered('fix', figure: _usdFigure),
+              // No verdict (an older server): nothing is offered.
+              _paymentJson('old', extra: cad),
+              // Already states its dollars: nothing to do.
+              _paymentJson('est', extra: {
+                ...cad,
+                'usd_figure_refusal': {
+                  'code': 'payment_usd_figure_established',
+                  'message': 'server english',
+                  'params': {'basis': 'source_amount'},
+                },
+              }),
+              // A correction in a filed year: shown, disabled, with why.
+              _paymentJson('filed', extra: {
+                ...cad,
+                ..._usdFigure,
+                'usd_figure_refusal': {
+                  'code': 'payment_usd_figure_year_filed',
+                  'message': 'server english',
+                  'params': {'tax_year': 2026},
+                },
+              }),
+            ])),
+      );
+
+      await tester.pumpWidget(_localized(const PaymentsScreen()));
+      await _pumpUntil(tester, find.byType(ListTile));
+
+      expect(
+        find.descendant(
+          of: action('new'),
+          matching: find.text('Record USD figure'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: action('fix'),
+          matching: find.text('Correct USD figure'),
+        ),
+        findsOneWidget,
+      );
+      expect(action('old'), findsNothing);
+      expect(action('est'), findsNothing);
+      expect(tester.widget<TextButton>(action('filed')).onPressed, isNull);
+      expect(find.textContaining('1099s for 2026 have been filed'),
+          findsOneWidget);
+      expect(find.textContaining('server english'), findsNothing);
+    });
+
+    testWidgets('the action is named for its payment to a screen reader',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await signIn(recorder, MockClient((req) async => _list([offered('7')])));
+
+      await tester.pumpWidget(_localized(const PaymentsScreen()));
+      await _pumpUntil(tester, find.byType(ListTile));
+
+      expect(
+        find.bySemanticsLabel('Record USD figure, REF-7'),
+        findsOneWidget,
+      );
+      handle.dispose();
+    });
+
+    testWidgets('a saved copy offers no action: the verdict is not cached',
+        (tester) async {
+      var offline = false;
+      await signIn(
+        recorder,
+        MockClient((req) async {
+          if (offline) throw Exception('offline');
+          return _list([offered('1')]);
+        }),
+      );
+      await tester.runAsync(PaymentStore.instance.fetch);
+      offline = true;
+
+      await tester.pumpWidget(_localized(const PaymentsScreen()));
+      await _pumpUntil(tester, find.byIcon(Icons.cloud_off));
+
+      expect(find.byType(ListTile), findsOneWidget);
+      expect(action('1'), findsNothing);
+    });
+
+    testWidgets('recording a figure sends what was typed and says so',
+        (tester) async {
+      await tall(tester);
+      Object? sent;
+      await signIn(
+        recorder,
+        MockClient((req) async {
+          if (req.method == 'PUT') {
+            expect(req.url.path, '/api/payments/1/usd-reported-amount');
+            sent = jsonDecode(req.body);
+            return json(offered('1', figure: _usdFigure));
+          }
+          return _list([offered('1')]);
+        }),
+      );
+
+      await tester.pumpWidget(_localized(const PaymentsScreen()));
+      await _pumpUntil(tester, find.byType(ListTile));
+      await tester.tap(action('1'));
+      await tester.pumpAndSettle();
+
+      // What was paid, in its own currency, beside the form.
+      expect(find.textContaining('3,000.00'), findsWidgets);
+      // Nothing typed yet: the errors name each field, and nothing is sent.
+      await tester.tap(submit);
+      await tester.pump();
+      expect(find.text('Enter dollars and cents, more than zero.'),
+          findsOneWidget);
+      expect(find.text('Say where the rate came from.'), findsOneWidget);
+      expect(find.text('Choose the rate’s date, today or earlier.'),
+          findsOneWidget);
+      expect(sent, isNull);
+
+      await tester.enterText(
+          find.byKey(const ValueKey('usd-figure-amount')), '2190.00');
+      await tester.enterText(
+          find.byKey(const ValueKey('usd-figure-source')), 'Bank daily rate');
+      await tester.tap(find.byKey(const ValueKey('usd-figure-as-of')));
+      await tester.pumpAndSettle();
+      // The picker opens on today and offers nothing later.
+      final picker =
+          tester.widget<DatePickerDialog>(find.byType(DatePickerDialog));
+      final now = DateTime.now();
+      expect(picker.lastDate, DateTime(now.year, now.month, now.day));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      final body = sent as Map;
+      expect(body['usd_amount'], '2190.00');
+      expect(body['rate_source'], 'Bank daily rate');
+      expect(body['rate_as_of'], matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')));
+      expect(body.containsKey('acknowledge_implausible'), isFalse);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('US-dollar figure recorded'), findsOneWidget);
+    });
+
+    testWidgets('a figure far from the rate is asked about, and the same '
+        'person may confirm it', (tester) async {
+      await tall(tester);
+      final bodies = <Map>[];
+      await signIn(
+        recorder,
+        MockClient((req) async {
+          if (req.method == 'PUT') {
+            final body = jsonDecode(req.body) as Map;
+            bodies.add(body);
+            if (body['acknowledge_implausible'] == true) {
+              return json(offered('1', figure: _usdFigure));
+            }
+            return json({
+              'detail': {
+                'code': 'payment_usd_figure_implausible',
+                'message': 'server english',
+                'params': {
+                  'expected_amount': '2190.00',
+                  'rate': '0.73',
+                  'rate_as_of': '2026-07-01',
+                },
+              },
+            }, 409);
+          }
+          return _list([offered('1', figure: _usdFigure)]);
+        }),
+      );
+
+      await tester.pumpWidget(_localized(const PaymentsScreen()));
+      await _pumpUntil(tester, find.byType(ListTile));
+      await tester.tap(action('1'));
+      await tester.pumpAndSettle();
+
+      // A correction opens on the recorded figure.
+      expect(find.text('Save correction'), findsOneWidget);
+      expect(find.text('Bank of Canada daily rate'), findsWidgets);
+      await tester.enterText(
+          find.byKey(const ValueKey('usd-figure-amount')), '21.90');
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      // The question, in the reader's language, with the server's figures.
+      expect(find.textContaining(r'comes to about $2,190.00'), findsOneWidget);
+      expect(find.textContaining('server english'), findsNothing);
+      expect(find.text(r'Save $21.90 anyway'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      // Changing the figure withdraws the confirmation: it is checked again.
+      await tester.enterText(
+          find.byKey(const ValueKey('usd-figure-amount')), '21.91');
+      await tester.pump();
+      expect(find.text('Save correction'), findsOneWidget);
+      await tester.enterText(
+          find.byKey(const ValueKey('usd-figure-amount')), '21.90');
+      await tester.pump();
+
+      await tester.tap(find.text(r'Save $21.90 anyway'));
+      await tester.pumpAndSettle();
+
+      expect(bodies, hasLength(2));
+      expect(bodies[0].containsKey('acknowledge_implausible'), isFalse);
+      expect(bodies[1], {
+        'usd_amount': '21.90',
+        'rate_source': 'Bank of Canada daily rate',
+        'rate_as_of': '2026-07-01',
+        'acknowledge_implausible': true,
+      });
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('any other refusal is stated beside the form, never raw, and '
+        'offers no confirmation', (tester) async {
+      await tall(tester);
+      await signIn(
+        recorder,
+        MockClient((req) async {
+          if (req.method == 'PUT') {
+            return json({
+              'detail': {
+                'code': 'payment_usd_figure_as_of_out_of_range',
+                'message': 'server english',
+                'params': {'earliest': '2026-01-01', 'latest': '2027-12-31'},
+              },
+            }, 422);
+          }
+          return _list([offered('1', figure: _usdFigure)]);
+        }),
+      );
+
+      await tester.pumpWidget(_localized(const PaymentsScreen()));
+      await _pumpUntil(tester, find.byType(ListTile));
+      await tester.tap(action('1'));
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Enter a rate date from'), findsOneWidget);
+      expect(find.textContaining('server english'), findsNothing);
+      expect(find.textContaining('anyway'), findsNothing);
+      expect(find.byType(AlertDialog), findsOneWidget);
+    });
   });
 }
