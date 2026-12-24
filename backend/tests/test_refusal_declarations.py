@@ -57,7 +57,6 @@ BASELINE: dict[str, str] = {
     "DELETE /api/admin/roles/{role_id}": "404 409",
     "DELETE /api/auth/mfa/passkey/{credential_id}": "400 404",
     "DELETE /api/auth/sessions/{jti}": "404",
-    "DELETE /api/budgets/{budget_id}": "409",
     "DELETE /api/commerce/sku-mappings/{mapping_id}": "404",
     "DELETE /api/expenses/{expense_id}": "409",
     "DELETE /api/invoices/{invoice_id}": "404 409",
