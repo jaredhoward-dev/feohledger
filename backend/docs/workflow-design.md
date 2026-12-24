@@ -100,7 +100,8 @@ bind and an ERP push's claim are recorded.
 An invoice stored without one, before that held for every path, gets it from the
 first write that needs it, through `ensure_workflow_instance`: `/complete`, an
 approval, a rejection, a resubmit, a recall, an ERP push, a failed read taken
-over by hand. It freezes the active
+over by hand, and, for an invoice waiting in review, the next escalation sweep
+(decisions §941, below). It freezes the active
 workflow of the invoice's entity, outside any A/B experiment, under the
 invoice's row lock. Until then every reader is answered from that same active
 workflow (`review.resolve_approval_config`) and writes nothing, so the page's
@@ -116,6 +117,28 @@ auto-approve both leave it to a person, whichever write created the instance.
 Creating it also reads the audit trail once for who keyed the bill by hand while
 it was a draft, and adds them to `segregation_actor_ids`; `keyed_by_hand()` reads
 the same trail wherever the instance carries no marker.
+
+**The escalation sweep creates it for an invoice in review** (decisions §941).
+The sweep selects instances, so a chain level's waiting time was not counted on
+such an invoice until its first approval, and an overdue approval was not passed
+on. Each sweep now starts by reading the invoices at `ready_for_review` with no
+instance (`approval_escalation._give_instances_to_reviews`) and giving each to
+`ensure_workflow_instance`, one invoice per transaction under its row lock, the
+status read again under it; they are then swept like any other, in the same
+tick. Beside a first approval, whichever holds the row creates the instance and
+the other finds it. The instance is kept whether or not anything is overdue, so
+a later sweep does not read the invoice again. An entity with no active workflow
+is asked once per sweep and its invoices are passed over, with nothing locked or
+written. An invoice outside review is not touched: no level is waiting on it.
+
+**The approval step such an instance opens is dated to when the invoice entered
+review**, not to the write that created it, since that step's `created_at` is
+level 0's clock. `workflow_engine._entered_review_at` takes the audit trail's
+latest move to `ready_for_review`; where the trail holds none, the invoice row's
+`updated_at`, which is never earlier than the move (the move wrote the row, and a
+later write only moves it forward), so a level can be passed on late on it and
+never early. A first sweep therefore passes on only what the record says is
+overdue. Pinned by `tests/test_approval_escalation_reviews_without_instance.py`.
 
 ## Stage 1: Upload & Extraction
 
@@ -679,7 +702,8 @@ snapshot's approval strategy is `chain` and whose invoice is
 routing), clocking level 0 from when the invoice entered review — the open
 `approval` step's `created_at`, else the instance's. The chain is only persisted
 if an escalation actually fires; otherwise the transaction rolls back and the
-lazy path is untouched.
+lazy path is untouched. An invoice in review with no instance at all is given
+one first (§ Every invoice carries its workflow, decisions §941).
 
 Routing is still decided at the **first approval**, on the post-correction
 invoice. A sweep-initialised chain carries `routing` (the indices of the
