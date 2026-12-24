@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { expect, type Page } from '@playwright/test';
 
+import { API_BASE, WEB_ORIGIN as DEFAULT_WEB_ORIGIN } from '../fixtures/env';
 import { SHARED } from '../fixtures/realisticValues';
 
 /**
@@ -49,8 +50,8 @@ export function readTenant(): DayOneTenant | null {
 }
 
 /**
- * Where the suite points, from the stack that is up; the defaults are
- * `stack.sh`'s own, for a listing or typecheck with no stack.
+ * Where the suite points, from the stack that is up. With none, the harness's
+ * own origins stand in, so the suite can still be listed.
  *
  * The browser opens the app at `<slug>.feoh.localhost` and calls the API at
  * `api.feoh.localhost`: one site, as in production, which the QuickBooks
@@ -59,13 +60,13 @@ export function readTenant(): DayOneTenant | null {
  * made from the test process use `API_LOOPBACK`.
  */
 const stack = readTenant();
-const WEB_ORIGIN = stack?.web_origin ?? 'http://feoh.localhost:7777';
+const WEB_ORIGIN = stack?.web_origin ?? DEFAULT_WEB_ORIGIN;
 const web = new URL(WEB_ORIGIN);
 export const WEB_PORT = web.port;
 export const PLATFORM_DOMAIN = web.hostname;
 export const TENANT_ORIGIN = `${web.protocol}//${stack?.slug ?? 'dayone'}.${web.host}`;
-export const API_ORIGIN = stack?.api_origin ?? 'http://api.feoh.localhost:8000';
-export const API_LOOPBACK = stack?.api_loopback_url ?? 'http://127.0.0.1:8000';
+export const API_ORIGIN = stack?.api_origin ?? API_BASE;
+export const API_LOOPBACK = stack?.api_loopback_url ?? API_BASE;
 
 /** The tenant's root, where a sign-in lands, and none of its other pages. */
 export function isTenantRoot(url: URL): boolean {
