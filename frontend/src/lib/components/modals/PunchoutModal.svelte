@@ -201,7 +201,7 @@
 					testId="punchout-resume-error"
 				/>
 			{:else if openSessions.length > 0}
-				<PunchoutResumeList sessions={openSessions} {openingId} onresume={resume} />
+				<PunchoutResumeList sessions={openSessions} {openingId} busy={starting} onresume={resume} />
 			{/if}
 		{:else}
 			<!-- The live region is here before the note is, so the note is

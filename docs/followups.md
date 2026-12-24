@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**159 open: 115 (c) · 14 (a) · 30 (b)** — re-derived from the file, never carried
+**160 open: 116 (c) · 14 (a) · 30 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -377,6 +377,7 @@ nobody re-reads outlives the thing it describes.
 
 ### Surfaced by the round of 2026-12-24 (PR #907, decisions §939–§943)
 
+- [ ] **(c) A review step opened late can be dated to an earlier round of review when the latest round's audit row is missing.** `workflow_engine._entered_review_at` (decisions §941) takes the trail's latest move to `ready_for_review` before the row's `updated_at`. Where audit rows are written by a queue worker (`FEOH_AUDIT_MODE=lambda`) and the newest one has not landed or was dead-lettered, an older round's row is read, the step is dated too early, and the first sweep can pass the approval on early. Found by reading, not run. **Durable fix:** take the later of the trail's entry and a time the invoice row itself records for entering review (a column stamped by the transition). **Trigger:** the first deployment with `FEOH_AUDIT_MODE=lambda`, or the next change to `_entered_review_at`.
 - [ ] **(c) Nothing closes a punch-out session a buyer walked away from.**
       `PunchoutSessionStatus` has `expired` and `cancelled`, and no code writes
       either: every Start leaves a `pending` row for good. Since §939 the panel

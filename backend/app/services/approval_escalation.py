@@ -35,7 +35,7 @@ from app.database import _make_tenant_url, control_session_factory
 from app.db_engine import create_async_engine
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
-from app.models.workflow import WorkflowInstance, WorkflowStep
+from app.models.workflow import WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.services.approval_chain import (
     CHAIN_SNAPSHOT_MARKERS,
     CHAIN_STATE_KEY,
@@ -56,6 +56,7 @@ from app.services.workflow_engine import (
     ensure_workflow_instance,
     resolve_active_workflow_definition,
 )
+from app.services.workflow_step_types import spellings_of
 
 logger = logging.getLogger(__name__)
 
@@ -319,6 +320,24 @@ async def escalate_once(*, now: datetime | None = None) -> EscalateResult:
     return result
 
 
+def _has_chain_step(definition: WorkflowDefinition | None) -> bool:
+    """Whether ``definition`` has an approval step run as a chain: the Python
+    reading of ``approval_chain.CHAIN_SNAPSHOT_MARKERS``, which is what the
+    sweep's own candidate query asks of a frozen snapshot."""
+    if definition is None or not isinstance(definition.steps_config, dict):
+        return False
+    steps = definition.steps_config.get("steps")
+    if not isinstance(steps, list):
+        return False
+    return any(
+        isinstance(step, dict)
+        and step.get("type") in spellings_of("approval")
+        and isinstance(step.get("config"), dict)
+        and step["config"].get("approver_strategy") == "chain"
+        for step in steps
+    )
+
+
 async def _give_instances_to_reviews(db: AsyncSession, db_name: str, *, page_size: int) -> int:
     """Give every invoice in review that has no workflow instance its instance,
     so the sweep below sees it. Returns how many raised.
@@ -339,11 +358,15 @@ async def _give_instances_to_reviews(db: AsyncSession, db_name: str, *, page_siz
     and the other finds it. The status is read again under the lock too: an
     invoice approved or rejected since the page was read is left alone.
 
-    **No active workflow** means nothing to freeze, and nothing is written: the
-    answer is read once per entity per sweep, before any lock is taken.
+    **No active workflow, or one with no approval chain,** and nothing is
+    written: with no workflow there is nothing to freeze, and without a chain
+    the pages below never read the instance, so freezing it here would only stop
+    a later edit of the workflow reaching the invoice. Such an invoice gets its
+    instance from its first approval, as before. The answer is read once per
+    entity per sweep, before any lock is taken.
 
-    The instance is committed whether or not anything is overdue, so the next
-    sweep's page no longer holds the invoice.
+    Under a chain the instance is committed whether or not anything is overdue,
+    so the next sweep's page no longer holds the invoice.
     """
     failed = 0
     has_workflow: dict[uuid.UUID | None, bool] = {}
@@ -370,9 +393,8 @@ async def _give_instances_to_reviews(db: AsyncSession, db_name: str, *, page_siz
         for invoice_id, organization_id, entity_id in rows:
             try:
                 if entity_id not in has_workflow:
-                    has_workflow[entity_id] = (
+                    has_workflow[entity_id] = _has_chain_step(
                         await resolve_active_workflow_definition(db, organization_id, entity_id)
-                        is not None
                     )
                     # The read opened a transaction; nothing in it is worth keeping.
                     await db.rollback()

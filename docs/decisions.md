@@ -50396,7 +50396,7 @@ Docs: `backend/docs/workflow-design.md`, `backend/docs/services-map.md`.
 
 **Decision.**
 
-1. **Each sweep first gives every invoice at `ready_for_review` with no instance its instance** (`approval_escalation._give_instances_to_reviews`), then sweeps as before, so the invoice is in the same tick's pages.
+1. **Each sweep first gives every invoice at `ready_for_review` with no instance, under a workflow whose approval step is a chain, its instance** (`approval_escalation._give_instances_to_reviews`), then sweeps as before, so the invoice is in the same tick's pages.
 2. **Through the existing owner.** It calls `workflow_engine.ensure_workflow_instance` and nothing else, so the instance is the one an approval would have created: the entity's active workflow, outside any experiment, marked `created_late`, with whoever the trail shows keying the bill added to the segregation set.
 3. **The approval step is dated to when the invoice entered review.** That step's `created_at` is level 0's clock. `ensure_workflow_instance` opened it at the time of the write, which was right for an approval (the step closes at once) and wrong for a sweep: every such invoice would have looked new on the first sweep, however long it had waited. It now opens the step as of:
    - the audit trail's latest move to `ready_for_review`, which every transition writes;
@@ -50405,7 +50405,7 @@ Docs: `backend/docs/workflow-design.md`, `backend/docs/services-map.md`.
 4. **So a first sweep passes on only what the record says is overdue.** An invoice that entered review two days ago under a 24-hour level is passed on at once. That is the escalation it was owed, not a side effect.
 5. **The instance is kept whether or not anything is overdue.** The next sweep's page no longer holds the invoice, and the level's clock is on a stored row.
 6. **One invoice per transaction, under its row lock, status read again.** Every door that creates the instance takes the invoice's row and looks again under it (§891). The sweep takes the same lock first, in id order. Whichever holds it creates the instance; the other waits and finds it. An invoice approved or rejected since the page was read is left alone. The lock order is the doors': invoice, then definition.
-7. **An entity with no active workflow is asked once per sweep, before any lock.** Its invoices are passed over with nothing written, as §891 leaves them.
+7. **An entity with no active workflow, or one whose approval step is not a chain, is asked once per sweep, before any lock.** Its invoices are passed over with nothing written, as §891 leaves them: without a chain nothing can be passed on and the sweep's pages never read the instance (`approval_chain.CHAIN_SNAPSHOT_MARKERS`), so freezing one would only stop a later edit of the workflow reaching the invoice. It gets its instance from its first approval, as before.
 8. **An invoice outside review is not touched.** No level is waiting on it. It still gets its instance from the first write that needs it.
 9. **An invoice that raises is counted as a failed instance** and the rest of the tenant is swept, as for an instance that raises.
 
@@ -50418,7 +50418,7 @@ Docs: `backend/docs/workflow-design.md`, `backend/docs/services-map.md`.
 - *Only instances whose steps are a chain.* It needs the frozen steps to tell, which is the instance.
 - *A data migration.* §891 rejected it, and it would freeze history too.
 
-**Cost.** One more query per tenant per sweep, an anti-join on `workflow_instances.invoice_id` (indexed), usually empty. A non-chain workflow is frozen onto such an invoice at the sweep and not at its first approval, so an edit to the workflow between the two no longer reaches it. That is what holds for every invoice created with its workflow.
+**Cost.** One more query per tenant per sweep, an anti-join on `workflow_instances.invoice_id` (indexed), usually empty. A chain workflow is frozen onto such an invoice at the sweep and not at its first approval, so an edit to the workflow between the two no longer reaches it. That is what holds for every invoice created with its workflow.
 
 **What changes for such an invoice.** Its instance exists from the first sweep after it enters review, so it is `created_late` from then: nothing approves it unattended, as before. Its approval step's age is the review's.
 
@@ -50486,6 +50486,6 @@ Docs: `mobile/CLAUDE.md`, `mobile/docs/feature-status.md`, `mobile/docs/project-
 **Consequences.**
 - A workflow edit and other invoice creation under the experiment still wait for an import, from its last step to its commit. That stretch no longer grows by a query and a rewrite per row.
 - In `lambda` audit mode each assignment's audit row is a queue send, made under the locks, one per assigned row. Local mode adds them to the same flush.
-- When an assignment fails after some audit rows were written (only a queue failure can do that without ending the transaction), those rows say "assigned" for invoices that were not. The readout reads `assignments`, not the trail, so no figure is wrong.
+- The map and the audit rows are written in one savepoint, so when an audit row cannot be written the rows already added for earlier invoices are taken back with the map. In `lambda` audit mode a message already queued cannot be recalled: those say "assigned" for invoices that were not. The readout reads `assignments`, not the trail, so no figure is wrong.
 
 **Not verified.** Nothing was timed: no import was measured before or after, and no experiment has run beside an import outside the tests. `lambda` audit mode was read, not run.

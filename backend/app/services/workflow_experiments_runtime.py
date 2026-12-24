@@ -75,9 +75,11 @@ async def assign_experiment_variants(
     mistake, not a supported split, so we deterministically pick one rather than
     compound the snapshots.
 
-    Raises with nothing recorded: if an audit row cannot be written, every
-    experiment's map is put back first, so an invoice whose caller falls back
-    to the live steps is not counted in an arm it never ran.
+    Raises with nothing recorded: the map and the audit rows are written in one
+    savepoint, so if an audit row cannot be written both are taken back, and an
+    invoice whose caller falls back to the live steps is neither counted in nor
+    audited as an arm it never ran. (In ``lambda`` audit mode a message already
+    queued cannot be recalled; see docs/followups.md.)
     """
     if not invoices:
         return {}
@@ -124,12 +126,16 @@ async def assign_experiment_variants(
 
     # One write per experiment. A file lands under one entity, so one
     # experiment; the grouping is for a caller whose invoices span entities.
-    before = {match.id: (match, match.assignments) for _, match, _ in chosen}
-    for match, _ in before.values():
-        _record_assignments(
-            match, {str(inv.id): variant for inv, exp, variant in chosen if exp is match}
-        )
-    try:
+    # The savepoint is what "nothing recorded" rests on: an audit row that
+    # cannot be written takes back the map AND the audit rows already added
+    # for earlier invoices, so the trail never names an arm the caller, who
+    # falls back to the live steps, did not run.
+    matched = {match.id: match for _, match, _ in chosen}
+    async with db.begin_nested():
+        for match in matched.values():
+            _record_assignments(
+                match, {str(inv.id): variant for inv, exp, variant in chosen if exp is match}
+            )
         for invoice, match, variant in chosen:
             await dispatch_audit(
                 db,
@@ -146,10 +152,6 @@ async def assign_experiment_variants(
                     "workflow_definition_id": str(defn.id),
                 },
             )
-    except Exception:
-        for match, earlier in before.values():
-            match.assignments = earlier
-        raise
     return {
         invoice.id: match.config_a if variant == VARIANT_A else match.config_b
         for invoice, match, variant in chosen

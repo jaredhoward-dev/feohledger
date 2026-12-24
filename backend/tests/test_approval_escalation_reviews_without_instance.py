@@ -226,6 +226,31 @@ async def test_a_workspace_with_no_active_workflow_is_skipped(realdb):
         assert (await s.get(Invoice, invoice_id)).status is InvoiceStatus.ready_for_review
 
 
+async def test_a_workflow_with_no_chain_is_left_to_the_first_approval(realdb):
+    """Without a chain nothing can be passed on, and the sweep's own pages never
+    read the instance: freezing it here would only stop a later edit of the
+    workflow reaching the invoice."""
+    info = realdb.info("a")
+    async with realdb.sessionmaker("a")() as s:
+        for definition in (await s.execute(select(WorkflowDefinition))).scalars():
+            definition.is_active = False
+        s.add(
+            WorkflowDefinition(
+                organization_id=info.org_id,
+                name="One approver",
+                steps_config={"steps": [{"type": "approval", "config": {}}]},
+                is_active=True,
+                is_default=True,
+            )
+        )
+        await s.commit()
+    invoice_id, _ = await _stored_without_instance(realdb, entered_review_hours_ago=48)
+
+    assert await _sweep(realdb) == (0, 0)
+
+    assert await _instances(realdb, invoice_id) == []
+
+
 async def test_an_invoice_outside_review_is_left_without_an_instance(realdb):
     """Only a review has a level waiting. A draft, or history, still gets its
     instance from the first write that needs it (decisions §891)."""

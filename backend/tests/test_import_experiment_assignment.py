@@ -306,6 +306,13 @@ async def test_a_failed_assignment_records_nobody_and_the_file_still_imports(rea
     assert result["imported"] == 6, result
 
     assert await _assignments(realdb, experiment) == {earlier: VARIANT_A}
+    # The two rows audited before the failure are taken back with the map: the
+    # trail must not name an arm those invoices never ran.
+    async with realdb.sessionmaker("a")() as s:
+        audited = await s.execute(
+            select(AuditLog.id).where(AuditLog.action == "invoice.experiment_assigned")
+        )
+        assert audited.first() is None
     rows = await _stored(realdb)
     assert len(rows) == 6
     for _, instance in rows.values():

@@ -121,6 +121,8 @@ it was a draft, and adds them to `segregation_actor_ids`; `keyed_by_hand()` read
 the same trail wherever the instance carries no marker.
 
 **The escalation sweep creates it for an invoice in review** (decisions §941).
+Only under a workflow whose approval step is a chain: without one nothing can
+be passed on, and the invoice gets its instance from its first approval.
 The sweep selects instances, so a chain level's waiting time was not counted on
 such an invoice until its first approval, and an overdue approval was not passed
 on. Each sweep now starts by reading the invoices at `ready_for_review` with no

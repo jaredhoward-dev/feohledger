@@ -11,11 +11,14 @@
 	let {
 		sessions,
 		openingId = null,
+		busy = false,
 		onresume
 	}: {
 		sessions: PunchoutSessionSummary[];
 		/** The session being opened, if any: its button says so, the rest wait. */
 		openingId?: string | null;
+		/** The panel is starting a new session: resuming one now would race it. */
+		busy?: boolean;
 		onresume: (sessionId: string) => void;
 	} = $props();
 
@@ -59,7 +62,7 @@
 					type="button"
 					class="btn-secondary"
 					aria-label={m('catalogs.punchout.resume.openAria', { date: started })}
-					disabled={openingId !== null}
+					disabled={busy || openingId !== null}
 					onclick={() => onresume(s.id)}
 				>
 					{openingId === s.id
