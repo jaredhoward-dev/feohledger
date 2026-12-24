@@ -46,6 +46,20 @@ downgraded plan, is `backend/docs/billing.md` § Entitlement gating
   walks the route table and no body field is loose any more (its
   `LOOSE_BODY_FIELDS` is empty and stays so); SCIM booleans stay lax on
   purpose, because identity providers send them as text.
+- **A route declares the 400 / 404 / 409 its handler raises.** FastAPI does
+  not document a status a handler raises itself, so the route lists it:
+  `responses=refusal_responses({404: "No such contract."})`
+  (`app/api/openapi_refusals.py`; the body is `HTTPRefusal`).
+  `tests/test_refusal_declarations.py` (no database) parses each handler's own
+  body for `raise HTTPException(<literal status>, ...)` and fails when that
+  status is missing from the operation's `responses`. It cannot see a refusal
+  raised in a dependency, a service or a helper the handler calls (a
+  `_get_or_404`, `get_tenant`, `require_permission`), nor a status held in a
+  variable, so declare those by reading the code. The routes that owed a
+  declaration when it landed are in its `BASELINE`, which only shrinks: a new
+  undeclared refusal fails, and so does a baselined entry that is now declared
+  and still listed (decisions §960). `/api/v1` has no baseline entry: every
+  refusal it raises is declared (`app/api/v1/responses.py`).
 - **Response headers.** `main.SecurityHeadersMiddleware` sets
   `Content-Security-Policy` (`main.API_CSP`), `Permissions-Policy`,
   `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options`,
