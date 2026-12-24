@@ -120,7 +120,9 @@ invoice still without an instance on that same set: `review.review_refusals`
 (the page's verdict, the "awaiting my decision" queue, the notifications) adds
 the trail's keyers with the door's own `add_implicated_actor`, on a view of the
 invoice that is never written, so the page refuses the keyer Approve exactly as
-the door does. One function reads the trail for both,
+the door does; the reviewer picker and `POST /invoices/{id}/assign`
+(`review.segregated_from_approving`) leave the keyer out too. One function
+reads the trail for all of them,
 `workflow_engine.recorded_keyers_by_invoice`, in one query for a page of
 invoices (decisions §955).
 
