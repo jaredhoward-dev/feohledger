@@ -68,7 +68,10 @@ from app.services.tax_1099 import (
     row_requires_form,
 )
 from app.services.tax_1099_filed_state import (
-    load_filed_state,
+    filed_state_from_filings,
+    filing_summaries,
+    forms_sent,
+    load_year_filings,
     mark_report,
     partner_submission_key,
 )
@@ -80,6 +83,7 @@ from app.services.tax_1099_forms import (
 )
 from app.services.tax_filing_adapters import (
     FilingFormPayload,
+    FilingStatusUnsupportedError,
     TaxFilingAdapter,
     UnknownTaxFilingProviderError,
     get_tax_filing_adapter,
@@ -87,7 +91,12 @@ from app.services.tax_filing_adapters import (
 from app.services.tax_filing_adapters import (
     list_available_providers as list_filing_providers,
 )
-from app.services.tax_filing_adapters.base import BATCH_REJECTED, status_to_store
+from app.services.tax_filing_adapters.base import (
+    BATCH_PENDING,
+    BATCH_REJECTED,
+    final_answer,
+    status_to_store,
+)
 from app.services.tin_validation_adapters import (
     TINValidationAdapter,
     UnknownTinValidationProviderError,
@@ -156,6 +165,12 @@ TAX_1099_VENDOR_MISSING_TIN = "tax_1099_vendor_missing_tin"
 TAX_1099_NOTHING_TO_FILE = "tax_1099_nothing_to_file"
 # An idempotency key names one tax year's batch (decisions §911).
 TAX_1099_KEY_USED_FOR_ANOTHER_YEAR = "tax_1099_key_used_for_another_year"
+
+
+# Reading a pending filing's status from the partner (decisions §914).
+TAX_1099_FILING_PROVIDER_CHANGED = "tax_1099_filing_provider_changed"
+TAX_1099_STATUS_UNSUPPORTED = "tax_1099_status_unsupported"
+TAX_1099_STATUS_UNAVAILABLE = "tax_1099_status_unavailable"
 
 
 def _has_usable_tin(tax_id: str | None) -> bool:
@@ -282,8 +297,11 @@ async def get_1099_report(
     # stand, so a vendor taken over a threshold after the batch went out (a
     # back-dated payment, a first dollar figure) is marked however it got
     # there (decisions §905).
-    mark_report(report, await load_filed_state(db, org_id, year))
-    return report.to_dict()
+    filings = await load_year_filings(db, org_id, year)
+    mark_report(report, filed_state_from_filings(filings))
+    # Each batch with its status, a rejected one included: what `/tax` lists
+    # and checks a pending one from (decisions §914).
+    return {**report.to_dict(), "filings": filing_summaries(filings)}
 
 
 @router.get("/1099-dashboard", status_code=status.HTTP_200_OK)
@@ -958,6 +976,9 @@ async def file_1099_batch(
         # the reference this attempt carried. Codes, never a name or a TIN.
         "reason_code": result.reason_code,
         "partner_reference": partner_reference,
+        # The one form this batch was for. A batch with no per-form answer yet
+        # names it nowhere else for certain (decisions §914).
+        "form_type": body.form_type,
     }
     # Filing with the IRS is a regulated, externally-visible act — the trail
     # records who submitted what and the partner's verdict. PII-free: counts
@@ -997,9 +1018,182 @@ async def file_1099_batch(
     )
 
 
+@router.post("/1099/filings/{filing_id}/check-status", status_code=status.HTTP_200_OK)
+async def check_1099_filing_status(
+    filing_id: uuid.UUID,
+    db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
+    user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
+    org_id: uuid.UUID = Depends(get_org_id),
+):
+    """Ask the filing partner what became of a ``pending`` 1099 batch and
+    record a final answer (decisions §914).
+
+    Reads the partner; never files. ``changed`` is true only for the call that
+    moved the filing. A filing already final is answered from the store with
+    no partner call, and one the partner has not settled
+    (``base.final_answer``) stays ``pending`` with nothing written.
+
+    ``rejected`` lets the same request file the batch again (§911), so it is
+    taken only from the partner that holds the batch: a filing made through
+    another provider than the one configured now is refused, never asked of
+    the wrong one.
+    """
+    filing = await _get_filing_or_404(db, org_id, filing_id)
+    if filing.status != BATCH_PENDING:
+        return await _filing_status_response(db, filing, changed=False)
+
+    adapter = _require_filing_adapter(org)
+    provider = filing.provider
+    if adapter.provider_name != provider:
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(
+                TAX_1099_FILING_PROVIDER_CHANGED,
+                (
+                    f"This batch was filed through '{provider}', which is not the filing "
+                    "provider configured now, so its status can't be read."
+                ),
+                provider=provider,
+            ),
+        )
+    tax_year = filing.tax_year
+    sent = forms_sent(filing)
+    reference = (filing.result or {}).get("partner_reference") or filing.idempotency_key
+    confirmation = filing.confirmation_number
+
+    # Nothing is held while the partner answers: no row, no advisory lock, no
+    # open transaction. The rollback also expires what was read, so the locked
+    # read below judges the row as it is then.
+    await db.rollback()
+    try:
+        answer = await adapter.read_status(
+            tax_year=tax_year,
+            confirmation_number=confirmation,
+            submission_reference=reference,
+            forms=sent,
+        )
+    except FilingStatusUnsupportedError:
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(
+                TAX_1099_STATUS_UNSUPPORTED,
+                (
+                    f"The status of a batch filed through '{provider}' can't be read from here. "
+                    "Check it in your account with the filing partner."
+                ),
+                provider=provider,
+            ),
+        ) from None
+    except Exception as exc:  # noqa: BLE001 — any partner failure is a logged 502; nothing changed
+        # The class only: an HTTP error's text carries the request URL.
+        logger.warning(
+            "[tax] reading 1099 filing %s status from %s failed: %s",
+            filing_id,
+            provider,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=502,
+            detail=coded_refusal(
+                TAX_1099_STATUS_UNAVAILABLE,
+                "The filing partner could not be reached. Nothing was changed; try again later.",
+            ),
+        ) from None
+
+    # The row lock orders two checks of one filing: the second finds it final
+    # and records nothing. The tax-year lock is not needed. Every writer that
+    # takes it only asks whether a filing is in force, and this can only end
+    # one that was: a filing or a dollar figure judged a moment earlier was
+    # refused, never wrongly allowed.
+    filing = await _get_filing_or_404(db, org_id, filing_id, for_update=True)
+    outcome = final_answer(
+        answer,
+        confirmation_number=filing.confirmation_number,
+        sent=sent,
+        accepted_before=filing.accepted_count,
+    )
+    if filing.status != BATCH_PENDING or outcome is None:
+        if filing.status == BATCH_PENDING and answer.status != BATCH_PENDING:
+            logger.warning(
+                "[tax] 1099 filing %s: provider %s answered status %r, not a final answer for "
+                "every form sent; left pending",
+                filing_id,
+                provider,
+                answer.status,
+            )
+        # Releases the row lock; nothing was written.
+        await db.rollback()
+        filing = await _get_filing_or_404(db, org_id, filing_id)
+        return await _filing_status_response(db, filing, changed=False)
+
+    previous = filing.status
+    filing.status = outcome.status
+    filing.confirmation_number = outcome.confirmation_number
+    filing.submitted_count = outcome.submitted_count
+    filing.accepted_count = outcome.accepted_count
+    filing.rejected_count = outcome.rejected_count
+    # A new dict: an in-place change to a JSONB value is not seen as one. The
+    # record of what was sent (box_breakdown, partner_reference) stays.
+    filing.result = {
+        **(filing.result or {}),
+        "forms": outcome.to_dict()["forms"],
+        "reason_code": outcome.reason_code,
+    }
+    # PII-free, as on `tax_1099.filed`: codes, counts, the confirmation number.
+    await dispatch_audit(
+        db,
+        correlation_id=uuid.uuid4(),
+        organization_id=org_id,
+        actor_id=user.id,
+        action="tax_1099.status_changed",
+        entity_type="tax_1099_filing",
+        entity_id=filing.id,
+        details={
+            "tax_year": filing.tax_year,
+            "form_type": sent[0].form_type,
+            "provider": filing.provider,
+            "previous_status": previous,
+            "status": filing.status,
+            "confirmation_number": filing.confirmation_number,
+            "submitted_count": filing.submitted_count,
+            "accepted_count": filing.accepted_count,
+            "rejected_count": filing.rejected_count,
+            "reason_code": outcome.reason_code,
+            "partner_reference": reference,
+        },
+    )
+    await db.commit()
+    await db.refresh(filing)
+    return await _filing_status_response(db, filing, changed=True)
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+async def _get_filing_or_404(
+    db: AsyncSession, org_id: uuid.UUID, filing_id: uuid.UUID, *, for_update: bool = False
+) -> Tax1099Filing:
+    query = select(Tax1099Filing).where(
+        Tax1099Filing.id == filing_id, Tax1099Filing.organization_id == org_id
+    )
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    filing = (await db.execute(query)).scalar_one_or_none()
+    if filing is None:
+        raise HTTPException(status_code=404, detail="1099 filing not found")
+    return filing
+
+
+async def _filing_status_response(
+    db: AsyncSession, filing: Tax1099Filing, *, changed: bool
+) -> dict:
+    """The filing as the report lists it, plus whether this call moved it."""
+    filings = await load_year_filings(db, filing.organization_id, filing.tax_year)
+    (summary,) = [s for s in filing_summaries(filings) if s["filing_id"] == str(filing.id)]
+    return {**summary, "changed": changed}
 
 
 def _tin_validation_config(org: Organization) -> dict:

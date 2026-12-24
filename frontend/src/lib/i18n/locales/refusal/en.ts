@@ -207,6 +207,9 @@ export const enRefusal = {
 	'refusal.tax1099BatchUnconverted': "Nothing was filed: {vendorCount, plural, one {# 1099-eligible vendor holds} other {# 1099-eligible vendors hold}} {paymentCount, plural, one {# completed payment} other {# completed payments}} with no US-dollar figure on record, so their 1099s would be understated. They can't be filed until each has one.",
 	'refusal.tax1099NothingToFile': "Nothing was filed: no vendor has a 1099 to file for this year and form.",
 	'refusal.tax1099KeyUsedForAnotherYear': "This filing key was already used for another tax year. Use a new key for this year.",
+	'refusal.tax1099FilingProviderChanged': "This batch was filed through a different filing provider than the one configured now, so its status can't be read.",
+	'refusal.tax1099StatusUnsupported': "This filing partner's status can't be read from here. Check the batch in your account with the partner.",
+	'refusal.tax1099StatusUnavailable': "The filing partner could not be reached. Nothing was changed; try again later.",
 	// Recording a completed payment's US-dollar figure (`services/payment_usd_figure`, decisions §901).
 	'refusal.usdFigureNotCompleted': "A US-dollar figure can be recorded only once the payment has completed.",
 	'refusal.usdFigureEstablished': "This payment already has a US-dollar figure. Nothing needs recording.",

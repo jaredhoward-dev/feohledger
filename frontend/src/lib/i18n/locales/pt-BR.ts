@@ -4154,7 +4154,7 @@ export const messages = {
 	'tax.filter.unconverted': 'Sem valor em USD',
 	'tax.kpi.cardExcludedSub': 'Exclui {amount} pago com cartão — o processador declara isso no 1099-K',
 	'tax.kpi.unconvertedSub': 'Subdeclarado: {n, plural, one {# pagamento não tem} other {# pagamentos não têm}} valor em dólares americanos registrado',
-	'tax.unconvertedHow': "Registre o valor em dólares de cada pagamento em Pagamentos, no Histórico",
+	'tax.unconvertedHow': "Registre o valor em dólares de cada pagamento em Pagamentos, no Histórico. Essa lista abrange todos os anos fiscais, não só {year}",
 	'tax.kpi.reportableOver': "Declarável (1099, {threshold} ou mais)",
 	'tax.kpi.reportableWithoutW9': 'Declarável sem W-9',
 	'tax.kpi.needsReviewSub': "{n, plural, one {Mais # fornecedor precisa} other {Mais # fornecedores precisam}} de revisão: sem W-9 nem classificação cadastrados",

@@ -1083,6 +1083,10 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/tax.py` — the filing door (decisions §911).
 	tax_1099_nothing_to_file: fixed('refusal.tax1099NothingToFile'),
 	tax_1099_key_used_for_another_year: fixed('refusal.tax1099KeyUsedForAnotherYear'),
+	// Reading a pending filing's status from the partner (decisions §914).
+	tax_1099_filing_provider_changed: fixed('refusal.tax1099FilingProviderChanged'),
+	tax_1099_status_unsupported: fixed('refusal.tax1099StatusUnsupported'),
+	tax_1099_status_unavailable: fixed('refusal.tax1099StatusUnavailable'),
 	payment_usd_figure_not_completed: fixed('refusal.usdFigureNotCompleted'),
 	payment_usd_figure_established: (p, t) =>
 		t(USD_FIGURE_BASIS_KEYS[str(p, 'basis') ?? ''] ?? 'refusal.usdFigureEstablished'),

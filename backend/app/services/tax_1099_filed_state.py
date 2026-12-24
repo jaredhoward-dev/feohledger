@@ -43,7 +43,7 @@ from app.services.tax_1099 import (
     box_total_for_form,
     row_requires_form,
 )
-from app.services.tax_filing_adapters.base import BATCH_REJECTED
+from app.services.tax_filing_adapters.base import BATCH_REJECTED, SentForm
 
 _FORMS = (FORM_NEC, FORM_MISC)
 
@@ -180,14 +180,77 @@ def mark_report(report: Report1099, state: FiledState) -> Report1099:
     return report
 
 
-async def load_filed_state(db: AsyncSession, organization_id: uuid.UUID, year: int) -> FiledState:
+def forms_sent(filing: _StoredFiling) -> list[SentForm]:
+    """The forms a stored filing sent, from its own record: one per vendor of
+    ``box_breakdown``, on the batch's one form type. Empty when the record
+    does not name them, and then no partner answer can be matched to it."""
+    form_type = filing_form_type(filing)
+    if form_type is None:
+        return []
+    result = filing.result if isinstance(filing.result, dict) else {}
+    vendors: dict[str, str] = {}
+    for entry in result.get("box_breakdown") or []:
+        if isinstance(entry, dict) and entry.get("vendor_id") is not None:
+            vendors.setdefault(_vendor_key(entry["vendor_id"]), str(entry["vendor_id"]))
+    return [SentForm(vendor_id=vendor, form_type=form_type) for vendor in vendors.values()]
+
+
+def filing_form_type(filing: _StoredFiling) -> str | None:
+    """Which form the batch was for: ``result.form_type`` (stored since
+    decisions §914), else the one form its per-form results or boxes name.
+    None when nothing on the row says, or it says two things."""
+    result = filing.result if isinstance(filing.result, dict) else {}
+    if result.get("form_type") in _FORMS:
+        return result["form_type"]
+    named = {f.get("form_type") for f in result.get("forms") or [] if isinstance(f, dict)}
+    for entry in result.get("box_breakdown") or []:
+        if isinstance(entry, dict):
+            named |= {b.get("form_type") for b in entry.get("boxes") or [] if isinstance(b, dict)}
+    known = named & set(_FORMS)
+    return known.pop() if len(known) == 1 else None
+
+
+def filing_summaries(filings: Iterable[Tax1099Filing]) -> list[dict]:
+    """A year's filings as ``/tax`` lists them, oldest first in and out: status,
+    counts, and for a re-send after a whole-batch rejection which attempt it
+    is and the rejected filing it replaces (the last one before it under the
+    same key, decisions §911). No vendor, amount or TIN."""
+    rejected: dict[str, list[Tax1099Filing]] = {}
+    summaries: list[dict] = []
+    for filing in filings:
+        before = rejected.setdefault(filing.idempotency_key, [])
+        summaries.append(
+            {
+                "filing_id": str(filing.id),
+                "year": filing.tax_year,
+                "form_type": filing_form_type(filing),
+                "provider": filing.provider,
+                "status": filing.status,
+                "confirmation_number": filing.confirmation_number,
+                "submitted_count": filing.submitted_count,
+                "accepted_count": filing.accepted_count,
+                "rejected_count": filing.rejected_count,
+                "submitted_at": filing.submitted_at.isoformat(),
+                "attempt": len(before) + 1,
+                "replaces_filing_id": str(before[-1].id) if before else None,
+                "replaces_submitted_at": before[-1].submitted_at.isoformat() if before else None,
+            }
+        )
+        if filing.status == BATCH_REJECTED:
+            before.append(filing)
+    return summaries
+
+
+async def load_year_filings(
+    db: AsyncSession, organization_id: uuid.UUID, year: int
+) -> list[Tax1099Filing]:
+    """Every filing of the year in any status, oldest first."""
     rows = await db.execute(
         select(Tax1099Filing)
         .where(
             Tax1099Filing.organization_id == organization_id,
             Tax1099Filing.tax_year == year,
-            Tax1099Filing.status != BATCH_REJECTED,
         )
         .order_by(Tax1099Filing.submitted_at, Tax1099Filing.created_at, Tax1099Filing.id)
     )
-    return filed_state_from_filings(rows.scalars().all())
+    return list(rows.scalars().all())
