@@ -94,6 +94,7 @@ from app.schemas.privacy import (
     ErasureOverrideRequest,
     ErasureRequest,
     ErasureResponse,
+    UnattributedChangeRequestOut,
 )
 from app.services import partner_staff
 from app.services.admin_lockout import LAST_ADMIN_MESSAGE, LastAdminLockout
@@ -710,6 +711,17 @@ async def _erase_and_record(
             # which a workspace's trail is not told (decisions §732).
             "sessions_revoked": result.sessions_revoked,
             **({"deferred_requests_closed": deferred_closed} if deferred_closed else {}),
+            # Requests on the canonical this merged duplicate's erasure could
+            # not attribute, for a person to check (§954): ids and codes only.
+            **(
+                {
+                    "unattributed_change_requests": [
+                        r.as_detail() for r in result.unattributed_change_requests
+                    ]
+                }
+                if result.unattributed_change_requests
+                else {}
+            ),
             **({"override_of": override["request_id"]} if override else {}),
         },
     )
@@ -789,6 +801,10 @@ async def _erase_and_record(
         passkeys_deleted=0,
         sessions_revoked=result.sessions_revoked,
         override_recorded=override is not None,
+        unattributed_change_requests=[
+            UnattributedChangeRequestOut(**r.as_detail())
+            for r in result.unattributed_change_requests
+        ],
     )
 
 
