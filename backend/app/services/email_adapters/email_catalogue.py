@@ -197,7 +197,7 @@ _EN: dict[str, str] = {
         "{levels}. An invoice the owner enters there cannot be approved by them, so it "
         "waits until you add another approver on Workflows."
     ),
-    "notif.approvals_handed_over.level": "{workflow}, level {number}",
+    "notif.approvals_handed_over.level": "{workflow}, level {level}",
     "notif.approvals_handed_over.step": "{workflow}, approval step",
     "notif.approvals_handed_over.experiment": "{workflow} (A/B test)",
     "notif.approvals_handed_over.separator": "; ",
@@ -387,7 +387,7 @@ _DE: dict[str, str] = {
         "Rechnung, die der Inhaber dort erfasst, kann er nicht selbst freigeben; sie "
         "wartet, bis Sie unter Workflows einen weiteren Freigebenden hinzufügen."
     ),
-    "notif.approvals_handed_over.level": "{workflow}, Stufe {number}",
+    "notif.approvals_handed_over.level": "{workflow}, Stufe {level}",
     "notif.approvals_handed_over.step": "{workflow}, Freigabeschritt",
     "notif.approvals_handed_over.experiment": "{workflow} (A/B-Test)",
     "notif.approvals_handed_over.separator": "; ",
@@ -586,7 +586,7 @@ _FR: dict[str, str] = {
         "qu’il saisit là ne peut pas être approuvée par lui ; elle attend que vous "
         "ajoutiez un autre approbateur dans Workflows."
     ),
-    "notif.approvals_handed_over.level": "{workflow}, niveau {number}",
+    "notif.approvals_handed_over.level": "{workflow}, niveau {level}",
     "notif.approvals_handed_over.step": "{workflow}, étape d’approbation",
     "notif.approvals_handed_over.experiment": "{workflow} (test A/B)",
     "notif.approvals_handed_over.separator": " ; ",
@@ -785,7 +785,7 @@ _ES: dict[str, str] = {
         "propietario registre allí no puede aprobarla él, así que espera hasta que añada "
         "otro aprobador en Flujos de trabajo."
     ),
-    "notif.approvals_handed_over.level": "{workflow}, nivel {number}",
+    "notif.approvals_handed_over.level": "{workflow}, nivel {level}",
     "notif.approvals_handed_over.step": "{workflow}, paso de aprobación",
     "notif.approvals_handed_over.experiment": "{workflow} (prueba A/B)",
     "notif.approvals_handed_over.separator": "; ",
@@ -980,7 +980,7 @@ _PT_BR: dict[str, str] = {
         "não pode ser aprovada por ele, então ela aguarda até que você adicione outro "
         "aprovador em Fluxos de trabalho."
     ),
-    "notif.approvals_handed_over.level": "{workflow}, nível {number}",
+    "notif.approvals_handed_over.level": "{workflow}, nível {level}",
     "notif.approvals_handed_over.step": "{workflow}, etapa de aprovação",
     "notif.approvals_handed_over.experiment": "{workflow} (teste A/B)",
     "notif.approvals_handed_over.separator": "; ",
@@ -1169,7 +1169,7 @@ _JA: dict[str, str] = {
         "で入力した請求書はオーナー自身が承認できないため、ワークフロー画面で別の承認"
         "者を追加するまで待機します。"
     ),
-    "notif.approvals_handed_over.level": "{workflow}、レベル{number}",
+    "notif.approvals_handed_over.level": "{workflow}、レベル{level}",
     "notif.approvals_handed_over.step": "{workflow}、承認ステップ",
     "notif.approvals_handed_over.experiment": "{workflow}（A/Bテスト）",
     "notif.approvals_handed_over.separator": "、",

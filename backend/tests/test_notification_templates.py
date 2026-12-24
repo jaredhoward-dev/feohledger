@@ -164,7 +164,9 @@ def test_every_event_renders():
                 ):
                     rendered = render_approvals_handed_over(workflows=workflows, locale=locale)
                     assert "{" not in rendered.title + rendered.body_text
-                    assert "Big <b>" in rendered.body_text and "Big" not in rendered.title
+                    # The name is filtered as mail text, so its markup is gone.
+                    assert "Big b" in rendered.body_text and "<" not in rendered.body_text
+                    assert "Big" not in rendered.title
                     assert "<b>" not in rendered.body_html
                     seen.add(rendered.body_text)
             assert len(seen) == 12

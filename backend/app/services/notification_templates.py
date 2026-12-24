@@ -635,23 +635,27 @@ def render_approvals_handed_over(
 
     ``workflows`` is ``(name, is an experiment, levels)`` per workflow moved,
     a level by its number from 1 or ``None`` for a single approval step. The
-    names are the workspace's own, shown to its own admins and escaped in the
-    HTML; the title names nothing, and neither the person nor the owner is
+    names are the workspace's own, shown to its own admins, filtered as mail
+    text and escaped in the HTML; the title names nothing, and neither the person nor the owner is
     named: the Workflows page shows who each level names now.
     """
     from app.services.email_adapters.email_catalogue import translate
+    from app.services.email_text import as_email_name
 
     key = "notif.approvals_handed_over"
     sep = translate(f"{key}.separator", locale)
 
     def label(name: str, experiment: bool) -> str:
+        # A workflow's name is text an admin typed: filtered like every other
+        # name a mail prints, whoever reads it.
+        name = as_email_name(name)
         return translate(f"{key}.experiment", locale, workflow=name) if experiment else name
 
     names = sep.join(label(name, experiment) for name, experiment, _ in workflows)
     alone = sep.join(
         translate(f"{key}.step", locale, workflow=label(name, experiment))
         if number is None
-        else translate(f"{key}.level", locale, workflow=label(name, experiment), number=number)
+        else translate(f"{key}.level", locale, workflow=label(name, experiment), level=number)
         for name, experiment, levels in workflows
         for number in levels
     )
