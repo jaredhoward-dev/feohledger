@@ -246,6 +246,53 @@ test.describe('accessibility — authenticated app (WCAG 2.2 AA)', () => {
 		});
 	}
 
+	// The suspended-settings page's group of payment controls to review, and the
+	// confirm dialog over it (decisions §948), at a phone and a laptop width. The
+	// list is answered here: only an offboarding makes one.
+	for (const width of [390, 1280]) {
+		test(`payment controls to review at ${width}px, and the confirm dialog, have no axe violations`, async ({
+			page
+		}) => {
+			const control = {
+				kind: 'control',
+				label: null,
+				target: 'off',
+				written_by_id: '00000000-0000-4000-8000-000000000002',
+				written_by_name: 'Pat Staffer',
+				written_by_email: 'pat@firm.example',
+				suspended_at: null,
+				suspended: false,
+				flagged: true,
+				reason: 'partner_staff_removed'
+			};
+			const items = [
+				{ item_key: 'cfo_approval_above', target: null, amount: '5000', currency: 'USD' },
+				{ item_key: 'run_segregation' },
+				{ item_key: 'workflow:00000000-0000-4000-8000-000000000003', label: 'AP', target: null },
+				{
+					item_key: 'payment_rail',
+					target: null,
+					rails: [
+						{ rail: 'payments', provider: 'increase', environment: 'live', mode: 'processor' }
+					]
+				}
+			].map((item, i) => ({ ...control, id: `00000000-0000-4000-8000-00000000001${i}`, ...item }));
+			await page.route(
+				(url) => url.pathname === '/api/organization/suspended-config',
+				(route) =>
+					route.fulfill({ json: { items, can_confirm: true, owner_name: null, owner_email: null } })
+			);
+			await page.setViewportSize({ width, height: 844 });
+			await page.goto('/organization/suspended-config');
+			await expect(page.getByTestId('suspended-config-flagged')).toBeVisible();
+			await expect(page.getByTestId('suspended-config-item')).toHaveCount(items.length);
+			await expectNoA11yViolations(page);
+			await page.getByRole('button', { name: 'Confirm', exact: true }).nth(1).click();
+			await expect(page.getByTestId('suspended-config-dialog')).toBeVisible();
+			await expectNoA11yViolations(page);
+		});
+	}
+
 	// The round-41 panels at phone width (390px): the match-rules panel with its
 	// rule form open (the scope radios, vendor picker and two-field row are
 	// what wrap), and the SCIM panel's loaded body. axe at that width, plus no
