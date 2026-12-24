@@ -132,7 +132,8 @@ generation fetch it before they lock the row
   exists to prevent.
 - **Fail-soft** → an FX outage leaves the columns `NULL` and never blocks saving
   the invoice. Rollups treat a `NULL` reporting amount as "not yet converted"
-  (see below).
+  (see below). An invoice whose currency changed while no rate can be read has
+  its old figure cleared, so it too counts as not yet converted (decisions §934).
 
 Money is always `Decimal` / `Numeric` and quantizes `ROUND_HALF_UP` to the
 target currency's minor unit, capped at the columns' 2 dp (whole yen for a JPY

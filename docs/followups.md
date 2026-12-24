@@ -363,17 +363,15 @@ nobody re-reads outlives the thing it describes.
 
 ### Punch-out: what a buyer is told when a cart is refused (2026-12-23)
 
-- [ ] **(c) Dropped punch-out returns are logged by reason but nothing counts or alarms on them.**
-      A return that is not verified (bad or missing signature, oversized body,
-      a cookie that does not match, an unknown session) writes nothing to the
-      session, by design (decisions §913). The buyer is told what to check once
-      the session has waited, and each drop logs `punchout_return_dropped
-      reason=<code>`. Still missing: nothing turns that line into a metric, and
-      an administrator has no way to confirm a supplier's returns arrive
-      signed before a buyer finds out by waiting. **Durable fix:** a log metric
-      filter per reason with an alarm on `bad_signature` (`infra/`), and an
-      administrator-facing test return for a punch-out catalog. **Trigger:**
-      the first tenant with a live (`cxml`) punch-out supplier.
+- [ ] **(c) An administrator cannot test that a supplier's punch-out returns arrive signed.**
+      A return that is not verified writes nothing to the session, by design
+      (decisions §913), and the operator is emailed when returns are dropped
+      for a reason someone must fix (decisions §935). A workspace's own
+      administrator still learns that a supplier is not signing, or signs with
+      the wrong secret, only when a buyer's cart does not come back.
+      **Durable fix:** an administrator-facing test return for a punch-out
+      catalog. **Trigger:** the first tenant with a live (`cxml`) punch-out
+      supplier.
 
 ### Surfaced by the round of 2026-12-23 (PR #901, decisions §897–§900)
 
@@ -540,15 +538,15 @@ nobody re-reads outlives the thing it describes.
       of a CFO, raised from the same `segregation_conflicts` counts.
       **Trigger:** the first report, or the next change to
       `services/approval_chain_conflict.py`.
-- [ ] **(c) A white-label product name reaches the mail header as typed.**
-      `services/branding.get_brand_context` returns `settings.brand.product_name`
-      and `email_adapters/layout.py` prints it, escaped but not filtered, at the
-      top of every branded mail, suppliers' included. Found while closing the
-      §881 entry (§882); read, not run. It is an admin's setting, and a brand
-      may legitimately be a domain ("Acme.io"), so whether to defang it in mail
-      or refuse a link when it is saved is a decision. **Durable fix:** one of
-      the two, through `services/email_text`. **Trigger:** the next change to
-      branding or the email layout.
+- [ ] **(c) A product name outside ASCII may not reach SES as a sender name.**
+      `email_adapters/ses_adapter.py` passes the From value as a raw string, and
+      SES asks for a display name outside ASCII to be a MIME encoded word. A
+      brand such as `Müller` may be refused or shown garbled. SMTP is not
+      affected (`email` encodes the header). Found while closing §937; read, not
+      run. **Durable fix:** encode the display name in the SES adapter
+      (`email.header.Header(name, "utf-8")`), with a test on the `Source` it
+      sends and one real send from the sandbox. **Trigger:** the first customer
+      whose product name is not plain ASCII, or the next change to that adapter.
 - [ ] **(c) A chain level can ask for more approvals than it has approvers.**
       An `any` level needing three of two named people, with no escalation
       target to add one, is well-formed to `ApprovalLevelConfig`, so every
@@ -567,29 +565,25 @@ nobody re-reads outlives the thing it describes.
       band or a routing rule need care: they may never apply together.
       **Trigger:** the first report, or the next change to
       `services/workflow_builder.py`'s level checks.
-- [ ] **(c) The other `refresh_warnings` callers still call the anomaly model
-      inside their transaction.** §886 moved the call out for recurring
-      generation only. With `llm_anomaly_enabled` on, these hold the invoice's
-      row lock across a call of up to 30 seconds: `update_invoice`,
-      `save_invoice_line_items`, `bulk_status_change` (one call per row),
-      `recall_approval`, `resubmit_invoice` (staff and portal),
-      `/complete`, approve-with-corrections (`services/review.py`), the
-      `missing_po` and `multi_po_split` agents, and
-      `refresh_invoices_citing_pos` for goods receipts (which also hold the PO
-      lock) and inspections, looping over invoices. Create, upload, extraction, CSV import (one
-      call per row, one transaction) and the portal's submit and PO flip make
-      the call in an open transaction too. **Durable fix:** the §886 shape
-      (`anomaly_facts`, end the transaction, `ask_anomaly`, then
-      `refresh_warnings(anomaly_answer=…)`). Harder there: the facts include
-      the edit being saved, so each door must work out the edited invoice
-      before it locks. **Trigger:** turning on `llm_anomaly_enabled` for any
-      tenant.
-- [ ] **(c) `refresh_warnings` can fetch an exchange rate under the caller's
-      row lock.** `_refresh_reporting_amount` calls the org's FX adapter when
-      the invoice's reporting amount is not locked yet, in recurring generation
-      too. The default `mock` makes no outside call. **Durable fix:** fetch the
-      rate before the lock, as §886 does. **Trigger:** the first tenant on a
-      real FX provider with foreign-currency invoices.
+- [ ] **(c) The remaining `refresh_warnings` callers still call the anomaly
+      model and the FX provider inside their transaction.** §886 and §934 moved
+      both calls out of the lock for recurring generation, `PATCH
+      /invoices/{id}` and `PUT /invoices/{id}/line-items`. The rest pass no
+      `ahead`, so with `llm_anomaly_enabled` on (up to 30 seconds), or a real FX
+      provider and an invoice with no rate locked yet, they wait on it. Holding
+      the invoice's row lock: `bulk_status_change` (one call per row),
+      `recall_approval`, `resubmit_invoice` (staff and portal), `/complete`,
+      approve-with-corrections (`services/review.py`), the `missing_po` and
+      `multi_po_split` agents, and `refresh_invoices_citing_pos` for goods
+      receipts (which also hold the PO lock) and inspections, looping over
+      invoices. In an open transaction: create, upload, extraction, CSV import
+      (one call per row, one transaction), linking and unlinking a contract, and
+      the portal's submit and PO flip. **Durable fix:** `with_outside_answers`
+      and `settle` (`services/outside_answers.py`) where the door is one
+      invoice; a loop needs one transaction per invoice, or every answer asked
+      before the first lock. **Trigger:** turning on `llm_anomaly_enabled` for
+      any tenant, or the first tenant on a real FX provider with
+      foreign-currency invoices.
 - [ ] **(c) A client attached to a partner while the partner's workspace is
       being removed is orphaned without a word.** `delete_tenant` refuses a
       partner with children when it starts, not again under its final locks, and
@@ -2125,26 +2119,16 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by round 62 (2026-12-04, round PR #798, decisions §658–§662)
 
-- [ ] **(c) Which provider a single-key adapter block uses is still set only
-      through the API.** The keys of the sanctions, enrichment, FX, PEPPOL and
-      punch-out blocks (§659) are now entered, replaced and removed on
-      Organization → Provider keys, but `settings.<block>.provider`, the PEPPOL
-      `gateway_url` and sender id, and enrichment's `base_url` have no form:
-      they are `PATCH /api/organization` keys. The panel offers a key only once
-      the block names a provider, because changing the provider drops the
-      stored key. Left out on purpose: `PATCH` replaces a top-level block
-      whole, so a form on `compliance` or `enrichment` could write back stale
-      AML or price-variance thresholds, and the three live sanctions adapters
-      have never run against a live account (they refuse a reply they cannot
-      read). **Also:** enrichment, PEPPOL and punch-out fall
-      back to a `FEOH_*_PROVIDER` process default the page cannot see, so on a
-      deployment that sets one, a workspace naming no provider reads as "no
-      provider is turned on". **Durable fix:** an audited per-block writer for
-      the provider and its host (the shape of `PUT /api/commerce/settings`)
-      that also reports the resolved provider, then a provider picker in
-      `AdapterKeysPanel`; sanctions only after its adapter is checked against a
-      live account. **Trigger:** the
-      first tenant choosing one of those providers without operator help.
+- [ ] **(c) The sanctions provider is still set only through the API.**
+      Enrichment, FX, PEPPOL and punch-out are chosen on Organization →
+      Provider keys (decisions §936); `settings.compliance.sanctions.provider`
+      is still a `PATCH /api/organization` key, shown there and not set. Left
+      out on purpose: the three live adapters have never run against a live
+      account (they refuse a reply they cannot read). **Durable fix:** check
+      one adapter against a live account, then add `sanctions` to
+      `EDITABLE_KEYS` (its block is nested, `BLOCK_LOCATIONS`) and give its
+      entry in `adapterKeys.ts` a `config`. **Trigger:** the first tenant
+      with a sanctions-provider account.
 
 ### Surfaced by round 63 (2026-12-04, round PR #798, decisions §664–§667, §678)
 
@@ -2449,6 +2433,11 @@ as oversights.
 
 ## (b) Operator steps on merged code
 
+- [ ] **(b) Apply `infra/` for the punch-out return alarms.** Until it is
+      applied, dropped returns are only in the API's log (decisions §935).
+      **Durable fix:** plan and apply the stack; expect 8 metric filters and 5
+      alarms added and `api-log-silent` changed in place (`infra/README.md` §
+      Punch-out return alarms). **Trigger:** this change merging.
 - [ ] **(b) Find bills keyed by hand that were approved before §891, per tenant.** Read-only, on each tenant database:
 
   ```sql

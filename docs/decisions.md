@@ -49879,3 +49879,205 @@ administrator cannot test that a supplier's returns arrive signed
 `::test_unsigned_returns_naming_a_live_session_leave_it_untouched`;
 `frontend/src/lib/types/catalog.test.ts` (`punchoutCartOverdue`);
 `tests-e2e/catalogs/punchout-currency.spec.ts`.
+
+## 934. An invoice save asks for its exchange rate and its anomaly answer with the row unlocked (closes the §886 follow-up for the header and line-item saves, and the exchange-rate follow-up for those and recurring generation)
+
+**Problem.** `refresh_warnings` can call two outside services: the workspace's FX provider, when a foreign-currency invoice has no rate locked yet, and the opt-in anomaly model (up to 30 seconds). `PATCH /invoices/{id}` and `PUT /invoices/{id}/line-items` ran it holding the invoice's row lock. §886 moved the model call out for recurring generation only, and left its rate call where it was.
+
+**Decision.**
+
+1. **The edit is tried first, then asked about.** The facts include the edit being saved: the vendor link it resolves to, the currency, the amount. So the door runs its own code: lock, refuse, apply. `settle` then compares the invoice as it stands with the answers in hand. With nothing to ask, the save goes on in the same transaction, as before. Otherwise the attempt is rolled back, which releases the lock, the questions are asked with nothing open, and the edit runs again from the top, every refusal included (`services/outside_answers.py`).
+2. **Every refusal comes before any outside call,** because `settle` is after the last of them.
+3. **`settle` comes before the first audit row.** In `lambda` audit mode `dispatch_audit` sends the row at once, so an attempt rolled back later would leave a record of an edit that never happened. For the same reason the comparison is made once, there, and `refresh_warnings` trusts it (`OutsideAnswers.settled`) instead of comparing the approved history again after the audit row: another approval landing between the two would otherwise reject the answer too late.
+4. **An answer counts for what it was about.** The model's: the whole bill and the approved history it was shown, as in §886. The rate's: the currency pair. A new amount is converted at the rate in hand; a new invoice currency, or a lock another save made meanwhile, is seen under the lock and decides again. `reporting_rate_pair` and `materialize_reporting_amount` read one rule (`_locked_rate_in_force`), so they cannot disagree about when a rate is needed. When a rate is frozen, how it is rounded and when it is re-scaled are unchanged.
+5. **A failed rate read is an answer.** The save goes on and it is not read again for that save. On a first lock the reporting fields stay unset. A row locked for a currency it no longer has loses that figure (`clear_lock_for_another_currency`, on every caller): it used to stay, and the rollups counted a EUR conversion as the value of a GBP bill.
+6. **Three asks, then a coded 503 `invoice_checks_unsettled` and nothing saved.** Only the part that changed is asked again. Saving without the answer would skip a fraud check with nothing to show for it.
+7. **Recurring generation uses the same answers.** `ask_anomaly_ahead` became `ask_ahead` and reads the rate too. `generate_one` refuses to run without an answer it needs. The sweep now reads each due template once, unlocked, before it locks it, whether or not the rule is on: that is how it learns the currency.
+
+A vendor the save creates gets a new id on each attempt, so its facts never compare equal. It also has no approved history, and with none there is nothing to ask the model.
+
+An invoice already in the reporting currency no longer builds an FX adapter at all, on any caller. A workspace whose configured provider names no adapter used to get no reporting amount even there; it now gets the amount at rate 1, as `multi-currency.md` describes.
+
+**Accepted costs.** A save that needs an answer runs its edit twice, and holds the lock for two short spells instead of one long one. Two people saving one invoice at once may each pay for a call. A provider that is down is asked again on every later save of that invoice, as before.
+
+**Rejected.**
+- *Work the edited invoice out from an unlocked copy.* It needs a second version of the edit (vendor matching, currency normalising, the date and credit rules), and two versions drift. The first attempt here holds the lock only for database work.
+- *Save first and ask after the commit.* §886's reasons hold: the invoice would be approvable while its answer is still to come.
+- *Save without the check after three asks, with a warning.* The warning would have to block like the finding it stands for, and someone would have to clear it.
+- *Fetch the rate again when only the amount moved.* The rate does not depend on the amount.
+- *Convert every caller now.* Bulk status, `/complete`, the agents and the goods-receipt loop hold other locks or loop over invoices; each needs its own reading.
+
+**Where it is pinned.** `backend/tests/test_invoice_save_outside_answers.py`, on real Postgres, both doors: the row taken `NOWAIT` from inside the provider and the model call with no other transaction open; one audit call; a currency change and an amount change during the ask; a failed rate; giving up; a refused edit asking nothing; a stale `expected_updated_at`; a created vendor; one attempt when nothing is needed. `backend/tests/test_recurring_anomaly_check.py`: the rate on the sweep and `generate-now`, a re-coded template, a failed rate.
+
+Docs: `backend/docs/invoice-warnings.md` § Outside calls and row locks, `multi-currency.md`, `recurring-invoices.md`, `background-sweeps.md`, `services-map.md`, `api-reference.md`.
+
+**Still open.** Every other `refresh_warnings` caller asks inline (the narrowed follow-up lists them). In `lambda` audit mode the audit send itself is still a queue call made inside the transaction, on these doors as on every audited one.
+
+## 935. Dropped punch-out returns are counted by reason in CloudWatch, and the ones someone must fix email the operator (the metric half of the §913 follow-up)
+
+**Context.** §913 made every dropped return log one line,
+`punchout_return_dropped reason=<code>`, and nothing read it. A supplier
+signing with the wrong secret loses every buyer's cart, and the operator would
+learn of it from a buyer.
+
+**Decision.** `infra/punchout_returns.tf` puts one metric filter per code in
+`RETURN_DROP_REASONS` on the API's log group (§604), publishing to
+`<project>/<env>/punchout`. The reason is in the metric's name; there are no
+dimensions, so nothing about a workspace, supplier or person leaves the log.
+Five reasons alarm, by email, with no OK email (as for the sweep alerts).
+
+Who can cause a drop decides whether it alarms. The route checks size, then the
+signature, then everything else:
+
+- `bad_signature`: any stranger can cause it, and so does a supplier with the
+  wrong secret or none. Alarms at **three in a day**. One stray request emails
+  nobody; a buyer who tries, waits and tries again does.
+- `unknown_tenant`, `no_buyer_cookie`, `buyer_cookie_mismatch`,
+  `unknown_session`: only a sender with a valid signature gets this far, so each
+  is a real supplier's lost cart, and nobody else is told. Alarm at **one**.
+- `oversized_body`: any stranger can cause it, and no real cart nears the cap.
+  Counted only.
+- `session_not_pending`: a second delivery of a cart already stored. Counted
+  only.
+- `cart_refused`: the buyer reads why on the session, and it is on the audit
+  trail. Counted only.
+
+**The window is a day**, not the sweep alerts' five minutes. Buyers shop a few
+times a day, so a broken supplier fails slowly, and three in five minutes would
+miss it. CloudWatch evaluates a one-day period every minute over a sliding
+window, so the email still goes out within minutes of the drop that crosses the
+line. It also bounds abuse: an alarm emails only on entering ALARM, so someone
+posting junk without pause sends one email. The cost is that a second supplier
+breaking while the alarm is already up sends no new email; the metric and the
+log still show it, and the README says to read the log.
+
+**A missing signature and a wrong one share a reason.** Telling them apart would
+need a new code in the handler, and the answer would not change what the
+operator does: a supplier never set up to sign loses carts exactly as one with
+the wrong secret does. The threshold carries the noise instead.
+
+**Drift.** `backend/tests/test_punchout_return_alarms.py` (no database) fails
+when the Terraform map and `RETURN_DROP_REASONS` differ, when the filter's
+phrase is not the line the route logs, or when one code contains another (a
+quoted filter term matches a substring, so both would be counted). A change to
+`infra/` alone does not run the backend suite, so `guardrails.tftest.hcl` pins
+the same eight codes, with the thresholds and the wiring.
+
+**Cost**, at list price: up to 8 custom metrics at $0.30 a month, billed only
+for the hours they receive data, and 5 alarms at $0.10: $0.50 to $2.90 a month.
+No default value is set on the filters, because a zero every minute would bill
+all eight metrics all month to say nothing.
+
+**Rejected.** One metric with a `reason` dimension: a filter can only take a
+dimension from a JSON or space-delimited pattern, which would tie it to the
+whole log format, and each value bills as its own metric anyway. An alarm on
+every reason: three of them need nobody. Counting `bad_signature` above a higher
+number, or per hour: with today's volumes a real supplier would never reach it.
+Paging: a buyer can still raise the order by hand.
+
+**Left open.** An administrator still cannot test that a supplier's returns
+arrive signed before a buyer finds out (`docs/followups.md`, narrowed).
+
+**Owner's step.** Apply the infra stack (`infra/README.md` § Punch-out return
+alarms). No deploy is needed.
+
+## 936. An adapter block's provider has its own audited writer, and sanctions is left out of it (closes most of the §659 follow-up (c))
+
+**Context.** Organization → Provider keys took the key of a single-key adapter block, but which provider the block uses, enrichment's `base_url` and PEPPOL's `gateway_url` and sender id were `PATCH /api/organization` keys with no form. A form over `PATCH` would have been unsafe: it replaces a top-level block whole, and `settings.enrichment` also holds the billing-drift thresholds. The page also could not tell a workspace that chose the built-in provider from one that chose nothing on a deployment with a live `FEOH_*_PROVIDER`.
+
+**Decision.** `api/organization_adapter_providers.py`, admin only, for `enrichment`, `fx`, `peppol` and `punchout`.
+
+- `PUT /api/organization/adapter-providers/{block}` takes the keys to change and writes only `EDITABLE_KEYS[block]`, under the organization row lock. A key left out is kept, null or blank clears it, and clearing `provider` returns the block to the deployment's default.
+- **A changed provider or host drops the sealed key**, by the same test `PATCH` uses (`destination_secrets_to_drop`, §659). It goes through `reset_block`, which does not open the row, so a key that can no longer be opened does not stop an admin moving off it. A host the save does not name goes with a changed provider, because it was the old provider's.
+- **Audit first.** `organization.provider_config_updated` records `changed`, `old_provider`, `new_provider` and the old and new host NAME (never a whole URL). A PEPPOL sender id can be a tax id, so the row names the key and not the value. A row that cannot be written is a 503 with nothing saved.
+- **A host must be public https with no user name, query or fragment.** The adapters append a path to it and send the key as a bearer token. PEPPOL keeps the localhost allowance its adapter has outside a deployment. The adapter's own pinned guard still runs on every call. The check is a DNS lookup, so it runs before the row lock, and again only if another save changed the block meanwhile. A stored value re-sent unchanged is not judged, so an old value never blocks an unrelated save.
+- **`as4_gateway` with no gateway address** is refused unless the deployment supplies one: every send would fail.
+- **A workspace that names its own PEPPOL gateway supplies its own key.** The adapter uses `FEOH_PEPPOL_GATEWAY_API_KEY` only with the deployment's own gateway address. It is the one family of the four that has both a host a workspace can set and a deployment key; punch-out already ties its deployment secret to one host.
+- `GET` reports, per block, the workspace's own choice, the provider in force and what decided it (`workspace`, `deployment`, `built_in`).
+- No second factor is asked for. The save can only remove a key, never read or move one, and `PATCH` asks for none. Entering the new key still needs one (§678).
+- No plan gate applies: no plan feature covers these four families.
+
+**The page.** `AdapterProviderForm` shows the picker. A provider that has never run against a live account says so in its own option as well as after it is chosen; one that makes no call is never listed. A live deployment default is its own option, so "None" and "the default" are two choices there and one elsewhere. A note says the stored key will be removed as soon as the form holds such a change, before the save is pressed.
+
+**Sanctions is left out.** Its three live adapters have never run against a live account, and a screen that answers wrongly is worse than one an operator turned on knowingly. The page shows its provider and does not set it; the route answers 404 for the block. `financing` and `qms` have no finished provider to choose.
+
+**Rejected.** Making `PATCH /api/organization` merge these blocks: every other caller relies on replacement to clear a key. Refusing the provider in `PATCH` so this is the only writer: its change is already audited and already drops the key, and scripts and the e2e seeds use it. Keeping the key when a workspace names the provider the deployment already defaulted to: the two writers would then disagree on when a key is dropped. A second confirming press: the note is on the page before the only press.
+
+**Guards.** `backend/tests/test_organization_adapter_providers.py`; `frontend/src/lib/components/organization/adapterKeys.test.ts` (reads `EDITABLE_KEYS`) and `AdapterKeysPanel.test.ts`; `tests-e2e/organization/adapter-keys.spec.ts`.
+
+## 937. A white-label product name is defanged in mail, and may still be a domain (closes the §882 follow-up (c); extends §703, §809, §881)
+
+**Problem.** `settings.brand.product_name` is typed by an admin, or by a partner for a client workspace, and every branded mail printed it as typed, suppliers' mail included. It was escaped but not filtered, so `acme-login.example` became a live link in mail sent from our address. The From header had a second gap: the name was written without quotes, so `pay@acme.com, Acme` parsed as two senders, and `Acme, Inc.` already split that way.
+
+**Decision.**
+
+1. **The name is filtered in mail, not refused when saved.** A brand can really be a domain (`Acme.io`). It reads `Acme[.]io` in mail: still the brand to a person, no longer a link to a mail client.
+2. **One chokepoint, `branding.brand_name_in_mail`.** The From name, the header, the footer, the HTML `<title>` and the default button's label ("Open Acme[.]io") all read it, in every adapter and locale. Those five are every place the name entered a mail: no subject, preheader or hand-written body names the product, a logo's `alt` is empty, and the plain-text part has only the support link. A partner's name for a client workspace is stored in the same field and takes the same path.
+3. **It keeps every word** (`email_text.product_name_for_email`, the reading a supplier's name gets), so a product called `www.acme.com` reads `www[.]acme[.]com`. A name with nothing left after the filter (`<>`) shows the platform's name.
+4. **The From name is quoted when it needs to be.** The brackets of a defanged dot do not parse in an unquoted display name, nor do `,`, `@`, `(`, `:` and the rest. Such a name is now a quoted string; any other is written as before, byte for byte. Double quotes are still dropped, and the filter runs again after that, because dropping one can join a domain (`acme".io`). `=?` is split, since a client may decode an encoded word, even inside quotes, into text the filter never saw.
+5. **The app, PDFs, CSV exports and the settings page show the name as typed.** `BrandContext.product_name` is unchanged, and the mark is still chosen from it.
+6. **The guard covers it.** `tests/test_email_names_static.py` now reads `services/branding.py` as well and fails on `product_name` printed unfiltered in an f-string, a catalogue keyword, a layout block or `EmailMessage`.
+
+**Accepted cost.** A brand with a dot between letters shows a bracket in mail and in the sender's name, and one written with angle brackets loses them. Hidden joining characters become spaces, as in every other name in mail (a joined emoji, a Persian half-space).
+
+**Rejected.**
+- *Refusing a link-like name when it is saved.* It turns away real brands, and names already stored would still go out.
+- *`name_for_email`.* It drops a `www.` address whole, which would put our name on that customer's mail, cuts at 80 characters where a brand may have 120, and rewrites characters such as `™`.
+- *Filtering in `get_brand_context`, or when `EmailMessage` is built.* The first also feeds PDFs and exports. The second hides which text was filtered and would choose the mark from a changed name.
+- *Leaving the dot plain in the From name.* Some clients print the sender's name in the message view, and two spellings of one brand in one mail look like a mistake.
+
+**Where it is pinned.** `backend/tests/test_branding.py` (names in several scripts, domains, IPv4, line breaks, markup; the parsed From header; all parts of the SMTP and console mail in six locales, with and without a logo), `backend/tests/test_email_names_static.py`.
+
+Docs: `docs/white-label.md`, `backend/docs/notifications.md`.
+
+**Not verified.** No mail client was opened, and nothing was sent through SES.
+
+## 938. The first-customer rehearsal is the day-one journey, carried through QuickBooks to a paid bill
+
+The hand walkthrough of 2026-10-22 (sign up, connect QuickBooks, sync, enter,
+approve, push, pay there, watch the status come back) found what no spec did,
+because every spec starts from seeded state. The day-one suite started from an
+empty database but stopped at the first invoice. It now goes on, in the same
+journey and on the same production-shaped API, to a bill paid in QuickBooks.
+CI runs it on every PR that can break it.
+
+**The browser's names changed, not the guard.** A deployed API binds an ERP
+connect to the browser that began it with a `SameSite=Lax; Secure` cookie, and
+relaxes that only for a loopback API outside a deployed environment. The stack
+served the app at `dayone.localhost` and the API at `localhost`: two sites, so
+the cookie would not come back and every connect would end in
+`browser_mismatch`. The app is now `dayone.feoh.localhost` and the API
+`api.feoh.localhost`, the shape production has. Rejected: booting the API
+non-deployed, or a switch that relaxes the cookie in a deployed one, because
+either turns off the guard the rehearsal should be exercising. Only Chromium
+resolves these names by itself, so everything outside the browser stays on
+`127.0.0.1`. The suite reads the names from `tenant.json`, which also ends the
+need to repeat moved ports to Playwright, and it no longer reuses a server
+already on the web port: that build would call the API by another name.
+
+**The webhook brings the payment back, not the sweep.** Production runs both.
+The sweep is the backstop and runs every six hours, so on a first day a
+customer hears through Intuit's webhook. Shortening the sweep for the test
+would rehearse a setting nobody runs. The suite signs and posts the delivery
+itself: the API listens on the host's loopback, which a container cannot reach.
+
+**The recorded sandbox company, made payable.** The journey uses the company
+recorded from Intuit's sample data because its chart (nested accounts sharing
+a name, inactive records) is what the walkthrough failed on. It could take a
+bill but not be paid. Its bills now come from `qbo_records.py`, whose shapes
+are compared with real recordings, `/__qbo/pay-bill` pays them, and
+`billpayment` and `cdc` answer. A browser that clicks Connect cannot add
+`fake_company=sandbox` to the consent URL, so the existing company cookie
+selects it. Rejected: rewriting the request in Playwright, which would no
+longer be the navigation the product makes, and using the fake's default
+company, whose handful of accounts proves little.
+
+**No shortcut stands in for a screen.** Requests the test makes itself are
+the person in QuickBooks, Intuit's webhook, and reads that wait for work done
+after a response. Each such wait is followed by a freshly loaded page that must
+show the result. The admin who keys the bill is refused as its approver and
+the invited AP Manager signs it, which is what the product tells them to do.
+
+**One part stays by hand.** A fake cannot show a change on Intuit's side, so
+`pnpm test:erp:qbo-live` is run once per release against a connected sandbox
+company, and the release docs and `/release-readiness` now say so.
