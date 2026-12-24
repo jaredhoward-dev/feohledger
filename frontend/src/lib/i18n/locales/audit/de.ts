@@ -167,6 +167,7 @@ export const messages = {
 	'audit.action.invoice.approval_handed_over': "Genehmigung an den Inhaber des Workspace übergeben",
 	'audit.action.invoice.approval_recalled': "Genehmigung zurückgerufen",
 	'audit.action.invoice.approval_steps_replaced': "Genehmigungsschritte ersetzt",
+	'audit.action.invoice.approval_steps_restored': "Ursprüngliche Genehmigungsschritte nach Änderung wiederhergestellt",
 	'audit.action.invoice.approval_step': "Genehmigungsstufe unterzeichnet",
 	'audit.action.invoice.approved': "Rechnung genehmigt",
 	'audit.action.invoice.assigned_for_review': "Rechnung zur Prüfung zugewiesen",

@@ -4806,6 +4806,7 @@ export const messages = {
 	'invoices.modal.recall.confirm': "承認を取り消す",
 	'invoices.modal.recall.recalling': "取り消し中…",
 	'invoices.modal.replaceSteps.open': "承認ステップを置き換える",
+	'invoices.modal.replaceSteps.saveFirst': "先に変更を保存してから、承認ステップを置き換えてください。",
 	'invoices.modal.replaceSteps.title': "この請求書の承認ステップを置き換えますか？",
 	'invoices.modal.replaceSteps.body': "この請求書自身の承認ステップが読み取れないため、誰も承認できません。有効なワークフローのステップに置き換え、承認は最初のレベルから始まります。すでに行われた承認は無効になります。職務分掌上、あなたはアップロードした人と同様に、この請求書の関係者として扱われます。以前のステップは監査証跡に残ります。",
 	'invoices.modal.replaceSteps.replacing': "置き換え中…",

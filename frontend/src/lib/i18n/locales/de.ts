@@ -4886,6 +4886,7 @@ export const messages = {
 	'invoices.modal.recall.confirm': "Genehmigung zurücknehmen",
 	'invoices.modal.recall.recalling': "Wird zurückgenommen…",
 	'invoices.modal.replaceSteps.open': "Genehmigungsschritte ersetzen",
+	'invoices.modal.replaceSteps.saveFirst': "Speichern Sie zuerst Ihre Änderungen und ersetzen Sie dann die Genehmigungsschritte.",
 	'invoices.modal.replaceSteps.title': "Genehmigungsschritte dieser Rechnung ersetzen?",
 	'invoices.modal.replaceSteps.body': "Die eigenen Genehmigungsschritte dieser Rechnung sind nicht lesbar, daher kann sie niemand genehmigen. Sie werden durch die des aktiven Workflows ersetzt, und die Genehmigung beginnt auf der ersten Stufe: Bereits geleistete Genehmigungen zählen nicht mehr. Die Funktionstrennung zählt Sie dann, wie den Einreicher, zu den an dieser Rechnung Beteiligten. Die alten Schritte bleiben im Prüfprotokoll erhalten.",
 	'invoices.modal.replaceSteps.replacing': "Wird ersetzt…",

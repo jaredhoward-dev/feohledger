@@ -1799,6 +1799,15 @@
 	// or a line edit not yet saved. Only where it could have been saved at all.
 	let headerDirty = $derived(fieldsEditable && headerSnapshot() !== headerBaseline);
 	let hasUnsavedEdits = $derived(headerDirty || (lineItemsDirty && canEditLines));
+	// The action closes this dialog and starts the approval over on the figures
+	// the server holds, so unsaved edits are saved (or undone) first.
+	let replaceStepsRefusal = $derived(
+		replaceStepsVerdict
+			? refusalText(replaceStepsVerdict, m)
+			: replaceStepsOffered && hasUnsavedEdits
+				? m('invoices.modal.replaceSteps.saveFirst')
+				: null
+	);
 
 	/** Close, Esc, the backdrop and Cancel: ask before discarding edits, in
 	 *  the app's one unsaved-changes dialog. The workflow actions close through
@@ -3805,7 +3814,7 @@
 				{/if}
 
 					<div class="footer-right">
-						{#if (canSubmit && (submitRefusal || awaitingApprover)) || (resubmitOffered && resubmitRefusal) || (recallOffered && recallRefusal) || (replaceStepsOffered && replaceStepsVerdict)}
+						{#if (canSubmit && (submitRefusal || awaitingApprover)) || (resubmitOffered && resubmitRefusal) || (recallOffered && recallRefusal) || (replaceStepsOffered && replaceStepsRefusal)}
 							<!-- Why a footer action is refused, on its own line ABOVE the
 							     buttons (ui/RefusalNote, ui-patterns § Showing the reason);
 							     each refused button names its note in aria-describedby. -->
@@ -3833,8 +3842,8 @@
 									     PEPPOL transmission or an inter-company pair. -->
 									<RefusalNote id="recall-refusal" reason={refusalText(recallRefusal, m)} testid="recall-refusal" />
 								{/if}
-								{#if replaceStepsOffered && replaceStepsVerdict}
-									<RefusalNote id="replace-steps-refusal" reason={refusalText(replaceStepsVerdict, m)} testid="replace-steps-refusal" />
+								{#if replaceStepsOffered && replaceStepsRefusal}
+									<RefusalNote id="replace-steps-refusal" reason={replaceStepsRefusal} testid="replace-steps-refusal" />
 								{/if}
 							</div>
 						{/if}
@@ -3933,8 +3942,8 @@
 								type="button"
 								class="btn-secondary"
 								data-testid="replace-steps"
-								disabled={saving || !isAllowed(replaceStepsVerdict)}
-								aria-describedby={replaceStepsVerdict ? 'replace-steps-refusal' : undefined}
+								disabled={saving || !isAllowed(replaceStepsVerdict) || replaceStepsRefusal !== null}
+								aria-describedby={replaceStepsRefusal ? 'replace-steps-refusal' : undefined}
 								onclick={() => (showReplaceStepsDialog = true)}
 							>
 								{m('invoices.modal.replaceSteps.open')}

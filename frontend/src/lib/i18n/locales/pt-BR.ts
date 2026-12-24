@@ -4881,6 +4881,7 @@ export const messages = {
 	'invoices.modal.recall.confirm': "Revogar aprovação",
 	'invoices.modal.recall.recalling': "Revogando…",
 	'invoices.modal.replaceSteps.open': "Substituir etapas de aprovação",
+	'invoices.modal.replaceSteps.saveFirst': "Salve primeiro as suas alterações e depois substitua as etapas de aprovação.",
 	'invoices.modal.replaceSteps.title': "Substituir as etapas de aprovação desta fatura?",
 	'invoices.modal.replaceSteps.body': "As etapas de aprovação próprias desta fatura não podem ser lidas, então ninguém consegue aprová-la. Elas são substituídas pelas do fluxo ativo, e a aprovação começa no primeiro nível: as aprovações já dadas deixam de contar. A segregação de funções passará a considerar você envolvido nesta fatura, como quem a enviou. As etapas antigas permanecem na trilha de auditoria.",
 	'invoices.modal.replaceSteps.replacing': "Substituindo…",
