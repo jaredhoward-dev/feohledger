@@ -2,6 +2,7 @@
 
 import logging
 import uuid
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
@@ -836,26 +837,12 @@ async def create_workflow_instance(
     ``late=True`` is for an invoice stored earlier without an instance: it
     joins no experiment either, and is marked :data:`CREATED_LATE_KEY`.
     ``definition`` is :func:`definition_to_freeze`'s answer for this entity,
-    when the caller asked it once for many invoices in this transaction."""
+    when the caller already holds it. Many invoices created together go
+    through :func:`create_workflow_instances`."""
     defn = definition or await definition_to_freeze(db, invoice.organization_id, invoice.entity_id)
-    # A/B testing: if a running experiment targets this definition, the invoice
-    # is deterministically assigned to a variant and that variant's config is
-    # frozen onto the snapshot (respecting the per-invoice snapshot invariant).
-    # Best-effort: a failure here never blocks invoice creation — the invoice
-    # falls back to the live definition's config.
     snapshot = defn.steps_config
-    try:
-        from app.services.workflow_experiments_runtime import maybe_assign_experiment_variant
-
-        variant_config = (
-            await maybe_assign_experiment_variant(db, invoice, defn)
-            if experiment and not late
-            else None
-        )
-        if variant_config is not None:
-            snapshot = variant_config
-    except Exception:  # noqa: BLE001 — experiment routing must never break creation
-        _log.exception("workflow-experiment assignment failed; using live config")
+    if experiment and not late:
+        snapshot = (await _experiment_snapshots(db, [invoice], defn)).get(invoice.id, snapshot)
     instance = WorkflowInstance(
         correlation_id=invoice.correlation_id,
         definition_id=defn.id,
@@ -870,6 +857,71 @@ async def create_workflow_instance(
     db.add(instance)
     await db.flush()
     return instance
+
+
+async def _experiment_snapshots(
+    db: AsyncSession, invoices: Sequence[Invoice], defn: WorkflowDefinition
+) -> dict[uuid.UUID, dict]:
+    """A/B testing: the steps to freeze instead of ``defn``'s, per invoice id,
+    for each of ``invoices`` a running experiment on ``defn`` takes. An invoice
+    is deterministically assigned to a variant and that variant's config is
+    frozen onto its snapshot (respecting the per-invoice snapshot invariant).
+
+    Best-effort: a failure here never blocks invoice creation. Nobody is then
+    assigned (the runtime records nothing when it raises) and every invoice
+    falls back to the live definition's config."""
+    try:
+        from app.services.workflow_experiments_runtime import assign_experiment_variants
+
+        return await assign_experiment_variants(db, invoices, defn)
+    except Exception:  # noqa: BLE001 — experiment routing must never break creation
+        _log.exception("workflow-experiment assignment failed; using live config")
+        return {}
+
+
+async def create_workflow_instances(
+    db: AsyncSession,
+    invoices: Sequence[Invoice],
+    *,
+    definition: WorkflowDefinition,
+    settled: Collection[Invoice] = (),
+) -> list[WorkflowInstance]:
+    """:func:`create_workflow_instance` for many invoices of one entity created
+    in this transaction, such as a file's rows (decisions §943). One instance
+    each, in the order given.
+
+    ``definition`` is :func:`definition_to_freeze`'s answer for their entity,
+    asked by the caller as late as it can be: the row stays share-locked until
+    the transaction commits, and a running experiment's row is locked from
+    here to the same commit. So what is done under those locks is kept to one
+    read of the experiment, one write of its ``assignments`` for the whole
+    batch, and one flush that inserts every instance, rather than a read, a
+    rewrite of the growing map and an insert per invoice.
+
+    ``settled`` holds the invoices that are history: one went through nobody's
+    steps here and has none left, so its instance is ``completed`` from the
+    start and it joins no experiment (``experiment=False`` on the one-invoice
+    door). Every other invoice gets the arm it would have been given alone."""
+    if not invoices:
+        return []
+    over = {id(invoice) for invoice in settled}
+    eligible = [invoice for invoice in invoices if id(invoice) not in over]
+    variants = await _experiment_snapshots(db, eligible, definition) if eligible else {}
+    instances = [
+        WorkflowInstance(
+            correlation_id=invoice.correlation_id,
+            definition_id=definition.id,
+            invoice_id=invoice.id,
+            current_step=0,
+            state="completed" if id(invoice) in over else "active",
+            steps_config_snapshot=variants.get(invoice.id, definition.steps_config),
+        )
+        for invoice in invoices
+    ]
+    for instance in instances:
+        db.add(instance)
+    await db.flush()
+    return instances
 
 
 async def get_workflow_instance(db: AsyncSession, invoice_id: uuid.UUID) -> WorkflowInstance | None:

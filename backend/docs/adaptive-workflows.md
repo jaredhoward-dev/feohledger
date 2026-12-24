@@ -529,9 +529,12 @@ it from `create_all` via the registered model (it is NOT a control table).
 
 ### Assignment at invoice creation (the frozen-snapshot invariant)
 
-`workflow_engine.create_workflow_instance` — the single chokepoint where the
+`workflow_engine.create_workflow_instance` — the chokepoint where the
 per-invoice `steps_config_snapshot` is frozen — calls
-`maybe_assign_experiment_variant`. When a `running` experiment targets the
+`workflow_experiments_runtime.assign_experiment_variants`
+(`maybe_assign_experiment_variant` is the same call for one invoice), and so
+does `create_workflow_instances`, the door a CSV import's rows go through
+together. When a `running` experiment targets the
 invoice's resolved definition (and its entity scope is compatible — an org-wide
 NULL-entity experiment matches any invoice, an entity-scoped one only its own
 entity), the deterministic `assign_variant(invoice_id, experiment_id,
@@ -546,9 +549,17 @@ written. Candidate experiments are fetched `WITH FOR UPDATE` before the
 under the same running experiment would otherwise race a lost update (both read
 the same dict, both add their own entry, the second full-dict write clobbers the
 first); the row lock serializes them so the second caller's write always
-includes the first's entry (issue #149). The whole hook is **best-effort**: its
+includes the first's entry (issue #149). **One call is one locked read and one
+write of the map, however many invoices it assigns** (`_record_assignments` is
+the only writer; decisions §943): an import's rows are assigned together, where
+each row used to re-read the experiment and rewrite the whole, growing map
+under the lock. The arm is `assign_variant`'s answer per invoice either way.
+The lock is held to the caller's commit, so everything else an import does
+comes before it (`backend/docs/csv-import.md` § Every row carries its
+workflow). The whole hook is **best-effort**: its
 caller swallows exceptions, so a routing failure falls back to the live
-definition's config and never breaks invoice creation. At most one experiment is
+definition's config and never breaks invoice creation; the runtime puts the
+map back before it raises, so no invoice is counted in an arm it did not run. At most one experiment is
 honoured per invoice (the most-recently-started match) — running two over one
 definition is a config mistake, not a compounded split.
 
