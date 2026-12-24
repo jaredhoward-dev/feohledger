@@ -322,6 +322,39 @@ step, level and field. Correct the file, import it again, switch the new
 workflow on. An invoice already on the old steps keeps its frozen copy and has
 to be entered again.
 
+**Levels nobody could complete are refused at the same doors** (decisions §921,
+`services/workflow_signability.py`). Every value can be sound and the chain
+still impossible. Refused, with `params.step`, for a `chain` step:
+
+| Code | When | Other `params` |
+|---|---|---|
+| `workflow_level_band_empty` | a level's `min_amount` is above its `max_amount` | `level` |
+| `workflow_level_approvers_short` | an `any` level asks for more approvals than the people it names, plus its escalation targets when `escalation_hours` is set | `level`, `required`, `people` |
+| `workflow_levels_share_approvers` | on every invoice, some levels that apply together need more different people than they name; one person signs one level | `levels` |
+
+422 on create, edit and import (where `errors` lists every one); FastAPI's list
+for an experiment's arms; 409 when stored steps are restored, switched on or
+started as an experiment. Applying the adaptive threshold does not ask: it
+changes one amount on steps already in force.
+
+Levels that clash on some invoices only are saved. A single workflow's response
+then carries `approval_warnings`, each `{code, message, params}` with the code
+`workflow_levels_may_share_approvers`; the list sends `null`, because it does not
+work them out. Which levels can meet is found by asking
+`resolve_applicable_levels` about an amount from every range the bands make, from
+zero up, with each value the routing rules mention. So bands that do not overlap
+and rules that cannot both hold (`department` is IT, `department` is HR) are not
+warned about. Who can sign what is `approval_chain`'s own answer
+(`_ways_to_clear`, `_share_out`). Past 500 such cases the conditions are not
+worked through and levels that could clash are warned about; levels are not
+judged together past 50 levels or 100 signatures. Not judged at all: whether the
+people named are still members (§873), segregation of duties, the CFO gate, and
+an invoice with no exchange rate, to which every band applies.
+
+Reading a workflow and approving an invoice never ask any of this: one stored
+before the rule loads, exports, can be renamed or switched off through the API,
+and its invoices run as before.
+
 Chain bounds matter here even though `resolve_applicable_levels` never raises on
 them: it reads an unparseable bound as *no bound*, silently widening the level
 to every amount and routing money past the tier that should have seen it.

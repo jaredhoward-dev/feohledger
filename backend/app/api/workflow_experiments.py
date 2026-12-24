@@ -61,6 +61,7 @@ from app.services.workflow_experiments import (
     VARIANT_B,
     compute_experiment_results,
 )
+from app.services.workflow_signability import refuse_unsignable_levels
 from app.tenant import (
     apply_entity_scope,
     ensure_in_entity_scope,
@@ -475,6 +476,7 @@ async def start_experiment(
         if refusal is not None:
             raise refusal.http()
         refuse_stored_step_problems(exp.config_a, exp.config_b)
+        refuse_unsignable_levels(exp.config_a, exp.config_b, status_code=409)
         approvers.refuse_in_force([exp.config_a, exp.config_b])
         exp.status = "running"
         exp.started_at = datetime.now(UTC)
