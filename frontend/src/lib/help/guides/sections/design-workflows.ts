@@ -16,7 +16,7 @@ const sections: GuideSection[] = [
 				items: [
 					'Click {ui:workflows.list.newWorkflow}, or {ui:workflows.list.newFromTemplate} to start from a ready-made design.',
 					'Open the workflow. Click a step in the {ui:workflows.builder.palette.title} to add it at the end, then drag it on the canvas to put it in place.',
-					'Select a step to configure it. The usual backbone is {ui:workflows.list.step.extraction}, {ui:workflows.list.step.approval} and {ui:workflows.list.step.erpExport}. You can add conditions that branch on invoice fields, parallel approvals, emails, webhooks and delays.',
+					'Select a step to configure it. The usual backbone is {ui:workflows.list.step.extraction}, {ui:workflows.list.step.approval} and {ui:workflows.list.step.erpExport}. You can add conditions that branch on invoice fields, emails, webhooks and delays.',
 					'Click {ui:common.save}. The toggle beside it switches the workflow between {ui:workflows.builder.status.active} and {ui:workflows.builder.status.inactive}.'
 				]
 			},
@@ -33,6 +33,10 @@ const sections: GuideSection[] = [
 			{
 				type: 'p',
 				text: 'In an {ui:workflows.list.step.approval} step, choose an {ui:workflows.builder.approval.approverAssignment}: manual assignment per invoice, specific named approvers (shared in turn if you pick more than one), a multi-level chain, or automatic. A chain lets you define approval levels by amount band and by department, GL account or vendor, with several approvers per level and [[escalation]] to other people if a level waits too long. That is an [[approval-chain]].'
+			},
+			{
+				type: 'p',
+				text: 'A workflow has one {ui:workflows.list.step.approval} step. When several people must sign, add them as levels of its chain: a second approval step is not enforced, so the workflow cannot be saved with one.'
 			},
 			{
 				type: 'list',

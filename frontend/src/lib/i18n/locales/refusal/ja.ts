@@ -145,6 +145,8 @@ export const messages = {
 	'refusal.workflowApprovalLevelInvalid': "ステップ {step}、承認レベル {level}: 「{field}」の値が正しくありません。",
 	'refusal.workflowApprovalStepInvalid': "ステップ {step}: 「{field}」の値が正しくありません。",
 	'refusal.workflowApprovalEnterAgain': "{problem}この請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、請求書を削除して登録し直してください。",
+	'refusal.workflowSecondApprovalStep': "ステップ {step} は 2 つ目の承認ステップのため、適用されません。請求書が従うのは最初の承認ステップ（ステップ {first}）だけです。ステップ {step} を削除し、その承認者をステップ {first} のレベルとして追加してください（承認者の割り当て: チェーン）。",
+	'refusal.workflowParallelApprovalStep': "ステップ {step}: 並列承認ステップは適用されません。削除して、その承認者をワークフローの承認ステップのレベルとして追加してください（承認者の割り当て: チェーン）。",
 	'refusal.workflowLevelBandEmpty': "ステップ {step}、承認レベル {level}: 最小金額が最大金額を上回っているため、このレベルはどの請求書にも適用されません。",
 	'refusal.workflowLevelApproversShort': "ステップ {step}、承認レベル {level}: 必要な承認数 {required} が承認者の人数（エスカレーション先を含めて {people} 人）を上回っています。承認者を追加するか、必要な承認数を減らしてください。",
 	'refusal.workflowLevelsShareApprovers': "ステップ {step}: 承認レベル {levels} には、指定されている人数より多くの異なる承認者が必要です。1 人が承認できるのは 1 つのレベルだけです。これらのレベルに承認者を追加してください。",

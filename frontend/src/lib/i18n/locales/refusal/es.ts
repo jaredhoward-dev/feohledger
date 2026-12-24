@@ -145,6 +145,8 @@ export const messages = {
 	'refusal.workflowApprovalLevelInvalid': "Paso {step}, nivel de aprobación {level}: el valor de «{field}» no es válido.",
 	'refusal.workflowApprovalStepInvalid': "Paso {step}: el valor de «{field}» no es válido.",
 	'refusal.workflowApprovalEnterAgain': "{problem} Esta factura conserva los pasos con los que se introdujo, así que corregir el flujo de trabajo no los cambia. Cuando el flujo de trabajo sea correcto, elimine la factura e introdúzcala de nuevo.",
+	'refusal.workflowSecondApprovalStep': "El paso {step} es un segundo paso de aprobación y no se aplica: las facturas solo siguen el primero, el paso {first}. Quite el paso {step} y añada sus aprobadores como un nivel del paso {first} (Asignación del aprobador: Cadena).",
+	'refusal.workflowParallelApprovalStep': "Paso {step}: un paso de aprobación en paralelo no se aplica. Quítelo y añada sus aprobadores como niveles del paso de aprobación del flujo de trabajo (Asignación del aprobador: Cadena).",
 	'refusal.workflowLevelBandEmpty': "Paso {step}, nivel de aprobación {level}: el importe mínimo supera el importe máximo, así que el nivel no se aplicaría a ninguna factura.",
 	'refusal.workflowLevelApproversShort': "Paso {step}, nivel de aprobación {level}: pide {required} aprobaciones, más que los aprobadores que tiene ({people}, contando a quienes escala). Añada aprobadores o pida menos aprobaciones.",
 	'refusal.workflowLevelsShareApprovers': "Paso {step}: los niveles de aprobación {levels} necesitan más personas distintas de las que nombran. Una persona solo puede aprobar un nivel. Añada aprobadores a estos niveles.",

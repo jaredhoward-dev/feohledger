@@ -142,6 +142,8 @@ export const enRefusal = {
 	'refusal.workflowApprovalLevelInvalid': "Step {step}, approval level {level}: the value of “{field}” is not valid.",
 	'refusal.workflowApprovalStepInvalid': "Step {step}: the value of “{field}” is not valid.",
 	'refusal.workflowApprovalEnterAgain': "{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn't change them. Once the workflow is right, delete the invoice and enter it again.",
+	'refusal.workflowSecondApprovalStep': "Step {step} is a second approval step and is not enforced: invoices follow only the first, step {first}. Remove step {step}, and add its approvers as a level of step {first} (Approver Assignment: Chain).",
+	'refusal.workflowParallelApprovalStep': "Step {step}: a parallel approval step is not enforced. Remove it, and add its approvers as levels of the workflow’s approval step (Approver Assignment: Chain).",
 	'refusal.workflowLevelBandEmpty': "Step {step}, approval level {level}: the minimum amount is above the maximum amount, so the level would apply to no invoice.",
 	'refusal.workflowLevelApproversShort': "Step {step}, approval level {level} asks for {required} approvals, more than it has approvers ({people}, counting who it escalates to). Add approvers or ask for fewer approvals.",
 	'refusal.workflowLevelsShareApprovers': "Step {step}: approval levels {levels} need more different people than they name. One person can approve only one level. Add approvers to these levels.",

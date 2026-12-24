@@ -12,12 +12,13 @@
 
 	let { onadd }: Props = $props();
 
+	// No `parallel`: nothing collects its approvals, so no save takes one
+	// (decisions §944). A stored one still opens, to be read and removed.
 	const PALETTE: WorkflowStepType[] = [
 		'extraction',
 		'approval',
 		'erp_export',
 		'condition',
-		'parallel',
 		'webhook',
 		'email',
 		'delay',

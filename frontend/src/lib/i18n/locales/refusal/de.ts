@@ -145,6 +145,8 @@ export const messages = {
 	'refusal.workflowApprovalLevelInvalid': "Schritt {step}, Genehmigungsstufe {level}: Der Wert von „{field}“ ist ungültig.",
 	'refusal.workflowApprovalStepInvalid': "Schritt {step}: Der Wert von „{field}“ ist ungültig.",
 	'refusal.workflowApprovalEnterAgain': "{problem} Diese Rechnung behält die Schritte, mit denen sie erfasst wurde. Eine Korrektur des Workflows ändert sie nicht. Sobald der Workflow stimmt, löschen Sie die Rechnung und erfassen Sie sie neu.",
+	'refusal.workflowSecondApprovalStep': "Schritt {step} ist ein zweiter Genehmigungsschritt und wird nicht durchgesetzt: Rechnungen folgen nur dem ersten, Schritt {first}. Entfernen Sie Schritt {step} und fügen Sie seine Genehmiger als Stufe von Schritt {first} hinzu (Zuweisung des Genehmigers: Kette).",
+	'refusal.workflowParallelApprovalStep': "Schritt {step}: Ein paralleler Genehmigungsschritt wird nicht durchgesetzt. Entfernen Sie ihn und fügen Sie seine Genehmiger als Stufen des Genehmigungsschritts des Workflows hinzu (Zuweisung des Genehmigers: Kette).",
 	'refusal.workflowLevelBandEmpty': "Schritt {step}, Genehmigungsstufe {level}: Der Mindestbetrag liegt über dem Höchstbetrag, die Stufe würde also für keine Rechnung gelten.",
 	'refusal.workflowLevelApproversShort': "Schritt {step}, Genehmigungsstufe {level} verlangt {required} Genehmigungen, mehr als sie Genehmiger hat ({people}, einschließlich der Eskalation). Fügen Sie Genehmiger hinzu oder verlangen Sie weniger Genehmigungen.",
 	'refusal.workflowLevelsShareApprovers': "Schritt {step}: Die Genehmigungsstufen {levels} brauchen mehr verschiedene Personen, als sie nennen. Eine Person kann nur eine Stufe genehmigen. Fügen Sie diesen Stufen Genehmiger hinzu.",

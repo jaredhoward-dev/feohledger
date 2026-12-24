@@ -10,6 +10,7 @@
 		renumberSteps,
 		stepToMend,
 		storedList,
+		unenforcedGates,
 		withHiddenValuesReset,
 		withoutApprover
 	} from '#lib/utils/workflowSteps.ts';
@@ -172,6 +173,9 @@
 		}
 	}
 
+	// Said as soon as it is so, on a stored workflow or on one being edited.
+	const gates = $derived(unenforcedGates(steps));
+
 	let selectedStep = $derived(steps[selectedIndex] ?? null);
 
 	function makeStep(type: WorkflowStepType): WorkflowStep {
@@ -281,9 +285,10 @@
 			toast(m('common.amountInvalid'), 'error');
 			return;
 		}
-		// Said before the save is sent, and the step it is on opened: the level
-		// itself shows what is wrong (decisions §921).
-		const problem = chainProblem(steps);
+		// Said before the save is sent, and the step it is on opened: an approval
+		// that would not be enforced (§944), or a level that itself shows what is
+		// wrong (decisions §921).
+		const problem = gates[0] ?? chainProblem(steps);
 		if (problem) {
 			toast(
 				codedRefusalText(problem.code, problem.params, m) ??
@@ -435,6 +440,15 @@
 				oninput={() => markDirty()}
 			/>
 		</div>
+
+		<!-- A step drawn as an approval that nobody would be asked for. -->
+		{#each gates as gate (gate.index)}
+			<FieldWarning
+				show
+				message={codedRefusalText(gate.code, gate.params, m) ?? m('workflows.builder.toast.saveFailed')}
+				testId="workflow-gate-warning"
+			/>
+		{/each}
 
 		<!-- What the server found doubtful about the steps as they are stored: with
 		     edits on the canvas it no longer speaks of what is shown. -->

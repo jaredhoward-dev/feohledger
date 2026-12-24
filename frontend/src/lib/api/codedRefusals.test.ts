@@ -764,6 +764,7 @@ describe('codedRefusalText', () => {
 				['7', '3', '9', '4']
 			],
 			['workflow_levels_share_approvers', together, ['7', '2', '5']],
+			['workflow_second_approval_step', { step: 7, first: 3 }, ['7', '3']],
 			['workflow_levels_may_share_approvers', together, ['7', '2', '5']]
 		];
 		for (const [code, params, parts] of cases) {
@@ -773,6 +774,15 @@ describe('codedRefusalText', () => {
 			}
 			expect(codedRefusalText(code, { step: 7 }, enT)).toBeNull();
 		}
+	});
+
+	it('states a parallel approval step nobody would be asked for (decisions §944)', () => {
+		const code = 'workflow_parallel_approval_step';
+		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+			const text = codedRefusalText(code, { step: 7 }, translator(catalogue as typeof en, loc));
+			expect(text, loc).toContain('7');
+		}
+		expect(codedRefusalText(code, {}, enT)).toBeNull();
 	});
 
 	it("names an expense report's status by its label, and refuses without one", () => {

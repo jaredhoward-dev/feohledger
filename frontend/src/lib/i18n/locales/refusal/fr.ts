@@ -145,6 +145,8 @@ export const messages = {
 	'refusal.workflowApprovalLevelInvalid': "Étape {step}, niveau d’approbation {level} : la valeur de « {field} » n’est pas valide.",
 	'refusal.workflowApprovalStepInvalid': "Étape {step} : la valeur de « {field} » n’est pas valide.",
 	'refusal.workflowApprovalEnterAgain': "{problem} Cette facture garde les étapes avec lesquelles elle a été saisie ; corriger le flux de travail ne les modifie pas. Une fois le flux de travail corrigé, supprimez la facture et saisissez-la à nouveau.",
+	'refusal.workflowSecondApprovalStep': "L’étape {step} est une deuxième étape d’approbation et n’est pas appliquée : les factures ne suivent que la première, l’étape {first}. Supprimez l’étape {step} et ajoutez ses approbateurs comme niveau de l’étape {first} (Attribution de l’approbateur : Chaîne).",
+	'refusal.workflowParallelApprovalStep': "Étape {step} : une étape d’approbation parallèle n’est pas appliquée. Supprimez-la et ajoutez ses approbateurs comme niveaux de l’étape d’approbation du workflow (Attribution de l’approbateur : Chaîne).",
 	'refusal.workflowLevelBandEmpty': "Étape {step}, niveau d’approbation {level} : le montant minimum dépasse le montant maximum, le niveau ne s’appliquerait donc à aucune facture.",
 	'refusal.workflowLevelApproversShort': "Étape {step}, niveau d’approbation {level} : {required} approbations sont demandées, plus que le niveau n’a d’approbateurs ({people}, escalade comprise). Ajoutez des approbateurs ou demandez moins d’approbations.",
 	'refusal.workflowLevelsShareApprovers': "Étape {step} : les niveaux d’approbation {levels} exigent plus de personnes différentes qu’ils n’en nomment. Une personne ne peut approuver qu’un seul niveau. Ajoutez des approbateurs à ces niveaux.",

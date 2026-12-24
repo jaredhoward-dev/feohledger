@@ -1245,6 +1245,16 @@ const BUILDERS: Record<string, Builder> = {
 					levels: formatList(p.levels, 'and')
 				})
 			: null,
+	// `services/workflow_gates.py` — steps saved, imported or put in force that
+	// show an approval nobody would be asked for (decisions §944).
+	workflow_second_approval_step: (p, t) =>
+		typeof p.step === 'number' && typeof p.first === 'number'
+			? t('refusal.workflowSecondApprovalStep', { step: p.step, first: p.first })
+			: null,
+	workflow_parallel_approval_step: (p, t) =>
+		typeof p.step === 'number'
+			? t('refusal.workflowParallelApprovalStep', { step: p.step })
+			: null,
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {
 		const status = str(p, 'status');
