@@ -81,7 +81,7 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, Select, and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from app.models.assistant import AssistantUserUsage, Conversation, ConversationMessage
 from app.models.contract import Contract
@@ -1528,6 +1528,49 @@ async def _change_requests(tenant_db: AsyncSession, *where, include_banking: boo
     return [_change_request_entry(r, include_banking=include_banking) for r in rows]
 
 
+def _own_change_request_clause(vendor_id: uuid.UUID) -> ColumnElement[bool]:
+    """SQL for the change requests a vendor's export holds (decisions §917).
+
+    A merge moves a duplicate's requests onto the canonical vendor, so the vendor
+    a request is on does not say whose data it is. It belongs to the vendor it
+    was raised for, wherever it is now, and to the vendor it was applied to,
+    whose account it became. On the vendor alone it counts only when no other
+    vendor's export can hold it: its origin was never recorded (staged before
+    migration 0191), or the vendor it was raised for has been deleted."""
+    raised_for = aliased(Vendor)
+    origin_exists = (
+        select(raised_for.id)
+        .where(raised_for.id == VendorChangeRequest.raised_for_vendor_id)
+        .correlate(VendorChangeRequest)
+        .exists()
+    )
+    return or_(
+        VendorChangeRequest.raised_for_vendor_id == vendor_id,
+        VendorChangeRequest.applied_to_vendor_id == vendor_id,
+        and_(VendorChangeRequest.vendor_id == vendor_id, ~origin_exists),
+    )
+
+
+async def _merged_vendor_change_requests(
+    tenant_db: AsyncSession, *, vendor_id: uuid.UUID, organization_id: uuid.UUID
+) -> dict[str, int]:
+    """How many requests now on this vendor its export leaves to the merged
+    vendor they were raised for, by that vendor's id. Said in the bundle, so
+    whoever answers the request knows which other export holds them."""
+    rows = await tenant_db.execute(
+        select(VendorChangeRequest.raised_for_vendor_id, func.count())
+        .where(
+            VendorChangeRequest.vendor_id == vendor_id,
+            VendorChangeRequest.organization_id == organization_id,
+            # Not `~`: the clause is NULL where an id was never recorded.
+            _own_change_request_clause(vendor_id).is_not(True),
+        )
+        .group_by(VendorChangeRequest.raised_for_vendor_id)
+        .order_by(VendorChangeRequest.raised_for_vendor_id)
+    )
+    return {str(raised_for): n for raised_for, n in rows}
+
+
 # ---------------------------------------------------------------------------
 # vendor_user — a supplier-portal login
 # ---------------------------------------------------------------------------
@@ -1876,9 +1919,12 @@ async def _plan_vendor_contact(
 
     change_requests = await _change_requests(
         tenant_db,
-        VendorChangeRequest.vendor_id == subject_id,
+        _own_change_request_clause(subject_id),
         VendorChangeRequest.organization_id == organization_id,
         include_banking=include_banking,
+    )
+    left_to_merged_vendors = await _merged_vendor_change_requests(
+        tenant_db, vendor_id=subject_id, organization_id=organization_id
     )
 
     # A reviewer's recorded reason for clearing (or reinstating) a sanctions
@@ -1950,6 +1996,7 @@ async def _plan_vendor_contact(
             {"id": str(r.id), "email": r.email, "full_name": r.full_name} for r in portal_users
         ],
         "vendor_change_requests": change_requests,
+        "merged_vendor_change_requests": left_to_merged_vendors,
         "sanctions_adjudications": [
             {
                 "id": str(a.id),

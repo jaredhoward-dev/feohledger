@@ -3386,29 +3386,71 @@ async def _get_scoped_change_request_for_update(
     An out-of-scope request is the same 404 as a missing one, so a reviewer
     scoped to subsidiary B can neither approve nor reject a bank-detail change
     staged against A's supplier.
+
+    Locks the request ALONE. A caller that goes on to lock the vendor must take
+    the vendor first (:func:`_lock_change_request_and_vendor`).
     """
     # By id alone, then the scope: a merge can be moving the request at this
     # moment. Joined, the wait would end on a row that no longer matches the
     # vendor it was joined to, and a moved request would read as missing.
+    # `populate_existing`: the answer is the row as locked, not as first read.
     req = (
         await db.execute(
             select(VendorChangeRequest)
             .where(VendorChangeRequest.id == request_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    if req is not None:
-        await ensure_in_entity_scope(
-            db,
-            Vendor,
-            req.vendor_id,
-            entity_id,
-            detail="Change request not found",
-            include_shared=True,
-        )
-    if not req:
+    if req is None:
         raise HTTPException(status_code=404, detail="Change request not found")
+    await ensure_in_entity_scope(
+        db,
+        Vendor,
+        req.vendor_id,
+        entity_id,
+        detail="Change request not found",
+        include_shared=True,
+    )
     return req
+
+
+async def _lock_change_request_and_vendor(
+    db: AsyncSession, request_id: uuid.UUID, entity_id: uuid.UUID | None
+) -> tuple[VendorChangeRequest, Vendor]:
+    """Lock the vendor a request would change, THEN the request.
+
+    The order every other path takes (staging, the ERP sync, the merge): the
+    request first, and an approval holding it while a merge held the vendor
+    would each wait for the other (decisions §917).
+
+    Which vendor to lock is read before anything is held, so a merge can move
+    the request in between. ``req.vendor_id`` is then not the returned vendor's
+    id, and the caller must refuse: neither the reviewer nor this transaction
+    looked at the vendor the request is on now.
+    """
+    vendor_id = (
+        await db.execute(
+            select(VendorChangeRequest.vendor_id).where(VendorChangeRequest.id == request_id)
+        )
+    ).scalar_one_or_none()
+    if vendor_id is None:
+        raise HTTPException(status_code=404, detail="Change request not found")
+    # Before the lock: an out-of-scope caller never holds another entity's vendor.
+    await ensure_in_entity_scope(
+        db, Vendor, vendor_id, entity_id, detail="Change request not found", include_shared=True
+    )
+    vendor = (
+        await db.execute(
+            select(Vendor)
+            .where(Vendor.id == vendor_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if vendor is None:
+        raise HTTPException(status_code=404, detail="Vendor not found")
+    return await _get_scoped_change_request_for_update(db, request_id, entity_id), vendor
 
 
 @router.post("/change-requests/{request_id}/approve", response_model=VendorChangeRequestResponse)
@@ -3425,21 +3467,24 @@ async def approve_change_request(
 ):
     """Apply the staged change to the vendor and mark the request approved.
 
-    The request row is locked `FOR UPDATE` so two concurrent approvals can't
-    both apply the change. Re-approving an already-resolved request is a
-    409 — the lock + status check makes the apply exactly-once.
+    The vendor and then the request are locked `FOR UPDATE`, so two concurrent
+    approvals can't both apply the change, and an email approval compares the
+    vendor's address with nobody editing it. Re-approving an already-resolved
+    request is a 409 — the lock + status check makes the apply exactly-once.
     """
-    req = await _get_scoped_change_request_for_update(db, request_id, entity_id)
+    req, vendor = await _lock_change_request_and_vendor(db, request_id, entity_id)
     # Pending, and not proposed by this approver on either axis — the ONE
     # definition the review queue's `approve_refusal` is read from.
     refusal = change_request_approve_refusal(req, user.id)
     if refusal is not None:
         raise refusal.http()
-    # The reviewer looked at the request on another vendor: a merge moved it
-    # after their page loaded, so approving would change a vendor they were
-    # never shown (decisions §889). The request row is locked, so no merge can
-    # move it between this check and the apply.
-    if body and body.vendor_id is not None and body.vendor_id != req.vendor_id:
+    # A merge moved the request after the reviewer's page loaded, or while this
+    # waited for the vendor: approving would change a vendor they were never
+    # shown (decisions §889, §917). Both rows are locked, so no merge can move it
+    # between this check and the apply.
+    if req.vendor_id != vendor.id or (
+        body and body.vendor_id is not None and body.vendor_id != req.vendor_id
+    ):
         raise ActionRefusal(
             CHANGE_REQUEST_VENDOR_MERGED,
             "This request has moved to another vendor, because the vendor it was on was "
@@ -3448,20 +3493,6 @@ async def approve_change_request(
             coded=True,
         ).http()
 
-    # Locked, as `update_vendor` locks it: an email approval compares the
-    # vendor's current address with the one the request was staged against,
-    # and an AP edit committing between that read and the write would slip
-    # past the comparison.
-    vendor = (
-        await db.execute(
-            select(Vendor)
-            .where(Vendor.id == req.vendor_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
-    if not vendor:
-        raise HTTPException(status_code=404, detail="Vendor not found")
     return await _apply_approved_change(db, org, user, req, vendor, body)
 
 
@@ -3542,6 +3573,9 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
         raise HTTPException(status_code=400, detail="Unknown change type")
 
     req.status = "approved"
+    # Which vendor this changed, for good: a later merge moves the request
+    # (decisions §917).
+    req.applied_to_vendor_id = vendor.id
     req.reviewed_by_user_id = user.id
     req.reviewed_at = datetime.now(UTC)
     if body and body.review_note:

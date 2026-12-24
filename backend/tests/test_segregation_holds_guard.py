@@ -92,6 +92,7 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
         NOT_A_SET,
         "a supplier-portal login, not an employee account",
     ),
+    ("vendor_change_requests", "applied_to_vendor_id"): (NOT_A_SET, "a vendor"),
     ("vendor_change_requests", "raised_for_vendor_id"): (NOT_A_SET, "a vendor"),
     ("vendor_users", "provisioned_by_user_id"): (HELD, holds.KIND_OPEN_PORTAL_LOGINS),
     ("vendors", "onboarded_by_user_id"): (HELD, holds.KIND_OPEN_VENDOR_REVIEWS),

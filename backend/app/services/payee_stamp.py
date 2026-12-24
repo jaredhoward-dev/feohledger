@@ -56,8 +56,8 @@ from app.config import settings
 from app.models.invoice import Invoice
 from app.models.payment import Payment
 from app.models.vendor import Vendor
-from app.models.vendor_change_request import VendorChangeRequest
 from app.models.workflow import AuditLog
+from app.services.applied_bank_changes import bank_change_approvers_since
 
 logger = logging.getLogger(__name__)
 
@@ -299,28 +299,6 @@ async def _merge_actors_into(
         )
     ).scalars()
     return [*recorded, *audited]
-
-
-async def bank_change_approvers_since(
-    db: AsyncSession, vendor_id: uuid.UUID | None, *, since: datetime
-) -> list[uuid.UUID | None]:
-    """Every approver of a bank-detail change on ``vendor_id`` after ``since``."""
-    if vendor_id is None:
-        return []
-    return list(
-        (
-            await db.execute(
-                select(VendorChangeRequest.reviewed_by_user_id)
-                .where(
-                    VendorChangeRequest.vendor_id == vendor_id,
-                    VendorChangeRequest.change_type == "bank_details",
-                    VendorChangeRequest.status == "approved",
-                    VendorChangeRequest.reviewed_at > since,
-                )
-                .order_by(VendorChangeRequest.reviewed_at)
-            )
-        ).scalars()
-    )
 
 
 def _distinct(actors: list[uuid.UUID | None]) -> list[uuid.UUID | None]:
