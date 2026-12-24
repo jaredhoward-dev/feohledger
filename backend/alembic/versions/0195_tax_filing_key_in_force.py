@@ -24,6 +24,11 @@ in one transaction, so no moment exists with neither. Plain
 it blocks writes to ``tax_1099_filings`` while it builds, which is a table of
 a few rows per workspace per year.
 
+The constraint's drop carries ``-- squawk-ignore ban-drop-constraint``: the new
+index already guarantees the key for every filing in force, and the previous
+release, which serves during the deploy, never names the constraint (it reads
+by key and catches the insert's ``IntegrityError``, which the index raises too).
+
 Downgrade restores the constraint, and refuses while a key is held by more
 than one row (a re-send after a rejection): dropping history to make the old
 constraint fit is not a migration's call.
@@ -102,7 +107,10 @@ def upgrade() -> None:
     op.execute(CREATE_INDEX)
     # 0113 turned 0026's bare unique index into this constraint; a database
     # that somehow still holds the bare index loses it by the second statement.
-    op.execute(f"ALTER TABLE tax_1099_filings DROP CONSTRAINT IF EXISTS {OLD_CONSTRAINT}")
+    op.execute(
+        "-- squawk-ignore ban-drop-constraint\n"
+        f"ALTER TABLE tax_1099_filings DROP CONSTRAINT IF EXISTS {OLD_CONSTRAINT}"
+    )
     op.execute(f"DROP INDEX IF EXISTS {OLD_CONSTRAINT}")
 
 
