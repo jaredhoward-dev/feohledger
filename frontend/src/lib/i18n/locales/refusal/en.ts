@@ -246,7 +246,7 @@ export const enRefusal = {
 	'refusal.wrongWorkspace': "This account belongs to another workspace, {workspace}. Sign in there instead.",
 	'refusal.wrongWorkspaceNoLink': "This account belongs to a different workspace. Sign in on that workspace's own page.",
 	'refusal.wrongWorkspaceChoose': "Your account isn't in this workspace. It belongs to the workspaces below. Choose one to sign in there.",
-	'refusal.accountSharedWithOtherWorkspaces': "This person's account is also used in another workspace, so an admin here can't change it. They can change their own name from their profile when signed in with their own password. Their email address can't be changed while the account is shared.",
+	'refusal.accountSharedWithOtherWorkspaces': "This person's account is also used in another workspace, so an admin here can't change it. They can change their own name and email address from their profile when signed in with their own password.",
 	'refusal.paymentLockContended': "Payments on this invoice changed while it was being updated. Nothing was saved. Try again.",
 	'refusal.workspaceRequired': "This account belongs to more than one workspace. Sign in on the workspace's own page.",
 	'refusal.membershipEnded': "You are no longer a member of this workspace, so this was not saved.",

@@ -248,7 +248,7 @@ export const messages = {
 	'refusal.wrongWorkspace': "このアカウントは別のワークスペース（{workspace}）のものです。そちらでサインインしてください。",
 	'refusal.wrongWorkspaceNoLink': "このアカウントは別のワークスペースのものです。そのワークスペースのページでサインインしてください。",
 	'refusal.wrongWorkspaceChoose': "このアカウントはこのワークスペースのものではなく、以下のワークスペースのものです。いずれかを選んで、そちらでサインインしてください。",
-	'refusal.accountSharedWithOtherWorkspaces': "この方のアカウントは別のワークスペースでも使われているため、ここの管理者は変更できません。名前は、ご本人がご自身のパスワードでサインインしているときにプロフィールから変更できます。メールアドレスは、アカウントが共有されている間は変更できません。",
+	'refusal.accountSharedWithOtherWorkspaces': "この方のアカウントは別のワークスペースでも使われているため、ここの管理者は変更できません。名前とメールアドレスは、ご本人がご自身のパスワードでサインインしているときにプロフィールから変更できます。",
 	'refusal.paymentLockContended': "更新中にこの請求書の支払いが変更されました。何も保存されていません。もう一度お試しください。",
 	'refusal.workspaceRequired': "このアカウントは複数のワークスペースに所属しています。各ワークスペースのページでサインインしてください。",
 	'refusal.membershipEnded': "このワークスペースのメンバーではなくなったため、保存されませんでした。",

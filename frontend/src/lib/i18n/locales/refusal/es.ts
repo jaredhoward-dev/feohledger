@@ -248,7 +248,7 @@ export const messages = {
 	'refusal.wrongWorkspace': "Esta cuenta pertenece a otro espacio de trabajo, {workspace}. Inicie sesión allí.",
 	'refusal.wrongWorkspaceNoLink': "Esta cuenta pertenece a otro espacio de trabajo. Inicie sesión en la página de ese espacio de trabajo.",
 	'refusal.wrongWorkspaceChoose': "Su cuenta no pertenece a este espacio de trabajo, sino a los siguientes. Elija uno para iniciar sesión allí.",
-	'refusal.accountSharedWithOtherWorkspaces': "La cuenta de esta persona también se usa en otro espacio de trabajo, así que un administrador no puede cambiarla aquí. La persona puede cambiar su nombre desde su perfil si ha iniciado sesión con su propia contraseña. La dirección de correo no se puede cambiar mientras la cuenta esté compartida.",
+	'refusal.accountSharedWithOtherWorkspaces': "La cuenta de esta persona también se usa en otro espacio de trabajo, así que un administrador no puede cambiarla aquí. La persona puede cambiar su nombre y su dirección de correo desde su perfil si ha iniciado sesión con su propia contraseña.",
 	'refusal.paymentLockContended': "Los pagos de esta factura cambiaron mientras se actualizaba. No se guardó nada. Inténtelo de nuevo.",
 	'refusal.workspaceRequired': "Esta cuenta pertenece a más de un espacio de trabajo. Inicie sesión en la página de ese espacio de trabajo.",
 	'refusal.membershipEnded': "Ya no es miembro de este espacio de trabajo, así que esto no se guardó.",

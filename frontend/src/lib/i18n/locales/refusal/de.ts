@@ -248,7 +248,7 @@ export const messages = {
 	'refusal.wrongWorkspace': "Dieses Konto gehört zu einem anderen Workspace, {workspace}. Melden Sie sich stattdessen dort an.",
 	'refusal.wrongWorkspaceNoLink': "Dieses Konto gehört zu einem anderen Workspace. Melden Sie sich auf der Seite dieses Workspace an.",
 	'refusal.wrongWorkspaceChoose': "Ihr Konto gehört nicht zu diesem Workspace, sondern zu den folgenden. Wählen Sie einen aus, um sich dort anzumelden.",
-	'refusal.accountSharedWithOtherWorkspaces': "Das Konto dieser Person wird auch in einem anderen Workspace genutzt, daher kann ein Admin es hier nicht ändern. Ihren Namen kann die Person selbst im Profil ändern, wenn sie mit ihrem eigenen Passwort angemeldet ist. Die E-Mail-Adresse kann nicht geändert werden, solange das Konto geteilt ist.",
+	'refusal.accountSharedWithOtherWorkspaces': "Das Konto dieser Person wird auch in einem anderen Workspace genutzt, daher kann ein Admin es hier nicht ändern. Ihren Namen und ihre E-Mail-Adresse kann die Person selbst im Profil ändern, wenn sie mit ihrem eigenen Passwort angemeldet ist.",
 	'refusal.paymentLockContended': "Die Zahlungen zu dieser Rechnung haben sich während der Aktualisierung geändert. Es wurde nichts gespeichert. Versuchen Sie es erneut.",
 	'refusal.workspaceRequired': "Dieses Konto gehört zu mehreren Workspaces. Melden Sie sich auf der Seite des jeweiligen Workspace an.",
 	'refusal.membershipEnded': "Sie sind kein Mitglied dieses Workspaces mehr, daher wurde dies nicht gespeichert.",
