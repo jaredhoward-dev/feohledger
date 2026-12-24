@@ -2029,7 +2029,8 @@ the runbook, no acceptance record on signup).
       account each batch was sent from first: the check compares the provider's
       name only, so after a change of account the new one would be asked about
       a batch it never held. **Trigger:**
-      before the first live filing partner.
+      before the first live filing partner. The account is an owner step (#446
+      § 5), opened from the owner identity.
 - [ ] **(c) A change to a filed 1099 year is shown on `/tax` but cannot be
       filed.** A first recorded dollar figure (decisions §901), or a payment
       recorded afterwards with a date inside the filed year, can take a vendor

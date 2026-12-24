@@ -50032,8 +50032,10 @@ things read `vendor_id` as if it said whose request it was.
    change newer than the last known one are refused together with that one's.
    The cost is one refusal too many on a vendor merged before 0197, until its
    next approved bank change.
-4. **Whose personal data a moved request is.** *This choice is the operator's to
-   confirm.* Export: the vendor it was raised for, and the vendor it was applied
+4. **Whose personal data a moved request is.** *Confirmed 2026-12-24:
+   the erasure stays this wide. A waiting change it wipes is submitted again by
+   the surviving vendor, which costs less than leaving a person's bank details
+   behind.* Export: the vendor it was raised for, and the vendor it was applied
    to. The canonical's export leaves out what the duplicate proposed and the
    canonical never took on, and states how many, by vendor id, in
    `merged_vendor_change_requests`, so whoever answers the request knows to
