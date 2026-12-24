@@ -16,7 +16,13 @@
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import ApproversNotActive from '#lib/components/workflow-builder/ApproversNotActive.svelte';
 	import FieldWarning from '#lib/components/ui/FieldWarning.svelte';
-	import { approversShort, bandIsEmpty, storedList } from '#lib/utils/workflowSteps.ts';
+	import {
+		approversShort,
+		bandIsEmpty,
+		patchedLevel,
+		shownLevel,
+		storedList,
+	} from '#lib/utils/workflowSteps.ts';
 
 	type Props = {
 		chain: ApprovalLevelConfig[];
@@ -69,14 +75,7 @@
 	}
 
 	function patchLevel(index: number, patch: Partial<ApprovalLevelConfig>) {
-		onchange(chain.map((lvl, i) => (i === index ? { ...lvl, ...patch } : lvl)));
-	}
-
-	/** A level as it is drawn. One stored as no level at all has nothing to show
-	 *  but that its approvers must be chosen (decisions §921). */
-	function shownLevel(level: ApprovalLevelConfig): ApprovalLevelConfig {
-		const readable = level !== null && typeof level === 'object' && !Array.isArray(level);
-		return readable ? level : ({ approver_ids: null } as unknown as ApprovalLevelConfig);
+		onchange(chain.map((lvl, i) => (i === index ? patchedLevel(lvl, patch) : lvl)));
 	}
 
 	function patchRule(levelIdx: number, ruleIdx: number, patch: Partial<RoutingRule>) {

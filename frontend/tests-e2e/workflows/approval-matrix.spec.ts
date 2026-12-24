@@ -248,4 +248,52 @@ test.describe('/workflows/[id] — approval matrix editor', () => {
 		await page.reload();
 		await expect(warning).toBeVisible();
 	});
+
+	test('a save answered after another workflow was opened does not replace it', async ({
+		page
+	}) => {
+		const firstName = `${MARKER}first-${Date.now()}`;
+		const firstId = await createWorkflow(page, firstName);
+		const rowOf = (id: string) => page.locator(`a[href="/workflows/${id}"]`);
+
+		// History: first → list → second, so that going back two opens the first
+		// in the same page component.
+		await page.goto(`/workflows/${firstId}`);
+		await expect(page.locator('select#approver-strategy')).toBeVisible();
+		await page.locator('a[href="/workflows"]').first().click();
+		await rowOf(workflowId).first().click();
+		await expect(page).toHaveURL(new RegExp(workflowId));
+		const description = page.getByLabel('Workflow description');
+		await description.fill('for the second');
+
+		let answer = () => {};
+		const held = new Promise<void>((resolve) => (answer = resolve));
+		await page.route(`**/api/workflows/${workflowId}`, async (route) => {
+			if (route.request().method() !== 'PATCH') return route.fallback();
+			const response = await route.fetch();
+			await held;
+			await route.fulfill({ response });
+		});
+		const sent = page.waitForRequest((r) => r.method() === 'PATCH');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await sent;
+		await page.evaluate(() => history.go(-2));
+		await expect(page.getByText(firstName).first()).toBeVisible();
+
+		const answered = page.waitForResponse((r) => r.request().method() === 'PATCH');
+		answer();
+		await answered;
+		await expect(page.getByText('Workflow saved')).toBeVisible();
+
+		// The next save goes to the workflow on the screen, and the other keeps
+		// what was saved to it.
+		await description.fill('for the first');
+		const next = page.waitForRequest((r) => r.method() === 'PATCH');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		expect((await next).url()).toContain(firstId);
+		const descriptionOf = async (id: string) =>
+			((await getWorkflow(page, id)) as unknown as { description: string }).description;
+		await expect.poll(() => descriptionOf(firstId)).toBe('for the first');
+		expect(await descriptionOf(workflowId)).toBe('for the second');
+	});
 });

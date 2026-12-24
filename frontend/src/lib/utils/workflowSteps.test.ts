@@ -6,6 +6,7 @@ import {
 	approversShort,
 	bandIsEmpty,
 	chainProblem,
+	patchedLevel,
 	renumberSteps,
 	stepToMend,
 	storedList,
@@ -228,6 +229,15 @@ describe('a chain level the server would refuse (decisions §921)', () => {
 		expect(band('100', '100.00')).toBe(false);
 		expect(band('100', null)).toBe(false);
 		expect(band('lots', '1')).toBe(false);
+	});
+
+	it('keeps an unreadable level refused until its approvers are chosen', () => {
+		for (const stored of [null, 7, [], 'level']) {
+			const renamed = patchedLevel(stored as never, { name: 'Director' });
+			expect(chainProblem([chain([renamed])])?.params.field).toBe('approver_ids');
+			const chosen = patchedLevel(renamed, { approver_ids: [] });
+			expect(chainProblem([chain([chosen])])).toBeNull();
+		}
 	});
 
 	it('names the first level to correct, and the step to open', () => {

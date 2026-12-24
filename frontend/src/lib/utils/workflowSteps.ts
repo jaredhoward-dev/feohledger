@@ -129,6 +129,23 @@ export function storedList<T>(value: T[] | null | undefined): T[] | null {
 	return Array.isArray(value) ? value : null;
 }
 
+/** A level as it is drawn. One stored as no level at all has nothing to show
+ *  but that its approvers must be chosen (decisions §921). */
+export function shownLevel(level: ApprovalLevelConfig): ApprovalLevelConfig {
+	const readable = level !== null && typeof level === 'object' && !Array.isArray(level);
+	return readable ? level : ({ approver_ids: null } as unknown as ApprovalLevelConfig);
+}
+
+/** A level with one edit made to it, starting from what is drawn: an unreadable
+ *  level that is only renamed still has no approvers chosen. Without that its
+ *  missing list would be the server's default, open to every approver. */
+export function patchedLevel(
+	level: ApprovalLevelConfig,
+	patch: Partial<ApprovalLevelConfig>
+): ApprovalLevelConfig {
+	return { ...shownLevel(level), ...patch };
+}
+
 /** Whether a level's minimum is above its maximum, so that it would apply to no
  *  invoice. Text that is no amount is another refusal's to name. */
 export function bandIsEmpty(level: ApprovalLevelConfig): boolean {

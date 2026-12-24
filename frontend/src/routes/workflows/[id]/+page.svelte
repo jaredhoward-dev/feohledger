@@ -162,6 +162,7 @@
 			nameInput = wf.name;
 			descInput = wf.description ?? '';
 			selectedIndex = 0;
+			dirty = false;
 		} catch (e) {
 			// `isCurrentRequest`, not `canCommit`: a load superseded by a local
 			// edit still failed, and no newer load is coming to report it.
@@ -294,12 +295,16 @@
 		}
 		saving = true;
 		try {
-			workflow = await workflowStore.update(workflow.id, {
+			const saved = await workflowStore.update(workflow.id, {
 				name: nameInput.trim(),
 				description: descInput.trim() || undefined,
 				steps,
 			});
-			dirty = false;
+			// The page may show another workflow by now; this answer is not its.
+			if (workflow?.id === saved.id) {
+				workflow = saved;
+				dirty = false;
+			}
 			toast(m('workflows.builder.toast.saved'), 'success');
 		} catch (e: unknown) {
 			toast(e instanceof Error ? e.message : m('workflows.builder.toast.saveFailed'), 'error');
@@ -334,7 +339,7 @@
 			const updated = await workflowStore.update(workflow.id, {
 				is_active: !workflow.is_active,
 			});
-			workflow = updated;
+			if (workflow?.id === updated.id) workflow = updated;
 			toast(
 				updated.is_active
 					? m('workflows.builder.toast.activated')
