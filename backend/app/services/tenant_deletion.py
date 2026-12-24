@@ -99,8 +99,8 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -592,11 +592,19 @@ async def _drop_database_under_locks(plan: TenantDeletionPlan) -> bool:
 
 
 def _what_is_left(
-    *, database_dropped: bool, objects_deleted: int, grant: _ErpGrant | None, outcome: str | None
+    *,
+    database_dropped: bool,
+    objects_deleted: int | None,
+    grant: _ErpGrant | None = None,
+    outcome: str | None = None,
 ) -> str:
-    """Where a removal stands when its last step could not run."""
+    """Where a removal stands when a step after the drop could not run.
+    ``objects_deleted`` is ``None`` while the documents are not all removed."""
     gone = "The tenant database is gone" + ("" if database_dropped else " (an earlier run)")
-    gone += f" and so are its documents ({objects_deleted} object(s) in this run)."
+    if objects_deleted is None:
+        gone += "; some or all of its documents may still be there."
+    else:
+        gone += f" and so are its documents ({objects_deleted} object(s) in this run)."
     if grant is not None:
         gone += (
             f" {grant.label} ({grant.provider}): "
@@ -606,6 +614,22 @@ def _what_is_left(
         gone + " The organisation, its accounts and its other control-plane records are "
         "still there. Run the deletion again to finish."
     )
+
+
+@contextmanager
+def _saying_what_is_left(state: str | None) -> Iterator[None]:
+    """A step of an operator's removal after the drop: whatever stops it ends in
+    a :class:`TenantDeletionError` that adds ``state``. The cause is named by its
+    type only (a driver's text can quote a row) and kept as ``__cause__``.
+    ``None``, a closure's run, changes nothing: its caller handles its errors."""
+    try:
+        yield
+    except TenantDeletionError:
+        raise
+    except Exception as exc:
+        if state is None:
+            raise
+        raise TenantDeletionError(f"the removal stopped on {type(exc).__name__}. {state}") from exc
 
 
 async def delete_tenant(
@@ -667,8 +691,11 @@ async def delete_tenant(
     #    PUT its object after the first listing; nothing can commit a new one
     #    now that the database is gone, so the second pass is the last word.
     prefix = f"{plan.organization_id}/"
-    objects_deleted = await storage.delete_prefix(prefix)
-    objects_deleted += await storage.delete_prefix(prefix)
+    operator = control_session is None
+    swept = _what_is_left(database_dropped=database_dropped, objects_deleted=None)
+    with _saying_what_is_left(swept if operator else None):
+        objects_deleted = await storage.delete_prefix(prefix)
+        objects_deleted += await storage.delete_prefix(prefix)
     logger.info(
         "[tenant-deletion] %s: removed %d object(s) under %s", slug, objects_deleted, prefix
     )
@@ -681,7 +708,9 @@ async def delete_tenant(
     #     reported, never raised. Provider and outcome only in the log.
     #     On a closure's session the provider is called after its commit (see
     #     below), never while the closure holds its row locks.
-    grant = await _read_erp_grant(plan, control_session)
+    read = _what_is_left(database_dropped=database_dropped, objects_deleted=objects_deleted)
+    with _saying_what_is_left(read if operator else None):
+        grant = await _read_erp_grant(plan, control_session)
     grant_revocation: str | None = None
     if grant is not None:
         if control_session is None:
@@ -704,16 +733,17 @@ async def delete_tenant(
             grant=grant,
             outcome=grant_revocation,
         )
-        async with _locking_transaction(slug, state) as session:
-            homes = await hold_for_deletion(session, plan.organization_id)
-            # Step 1 closed every way to link one; ON DELETE SET NULL would say
-            # nothing if that ever stopped being true.
-            await _refuse_clients(session, plan.organization_id, slug, state=state)
-            # Whoever joined another workspace since step 1 keeps their
-            # account (decisions §877).
-            await rehome_shared_accounts(session, plan.organization_id, homes)
-            accounts_kept = len(homes)
-            deleted = await _delete_control_rows(session, plan)
+        with _saying_what_is_left(state):
+            async with _locking_transaction(slug, state) as session:
+                homes = await hold_for_deletion(session, plan.organization_id)
+                # Step 1 closed every way to link one; ON DELETE SET NULL would say
+                # nothing if that ever stopped being true.
+                await _refuse_clients(session, plan.organization_id, slug, state=state)
+                # Whoever joined another workspace since step 1 keeps their
+                # account (decisions §877).
+                await rehome_shared_accounts(session, plan.organization_id, homes)
+                accounts_kept = len(homes)
+                deleted = await _delete_control_rows(session, plan)
 
     logger.info(
         "[tenant-deletion] %s: removed %d control-plane row(s) across %d table(s)",

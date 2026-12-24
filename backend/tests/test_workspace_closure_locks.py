@@ -582,8 +582,13 @@ async def test_a_removal_that_fails_after_a_join_is_finished_by_a_re_run(realdb,
             raise RuntimeError("storage is down")
 
         trial["swept"].side_effect = _join_then_fail
-        with pytest.raises(RuntimeError, match="storage is down"):
+        with pytest.raises(tenant_deletion.TenantDeletionError) as stopped:
             await tenant_deletion.delete_tenant(trial["slug"])
+        # What is gone, and that the documents may not be; the cause by its type.
+        assert isinstance(stopped.value.__cause__, RuntimeError)
+        assert "stopped on RuntimeError" in str(stopped.value)
+        assert "storage is down" not in str(stopped.value)
+        assert "database is gone; some or all of its documents may still be" in str(stopped.value)
         assert await _org_exists(realdb, trial["result"].organization_id)
 
         trial["swept"].side_effect = None
@@ -725,6 +730,20 @@ async def test_a_lock_held_at_the_end_says_what_is_gone_and_a_re_run_finishes(
 
     assert not (await tenant_deletion.delete_tenant(trial["slug"])).database_dropped
     assert not await _org_exists(realdb, org_id)
+
+
+async def test_a_failure_of_the_last_step_says_what_is_gone(realdb, trial, monkeypatch):
+    async def _fails(*_args):
+        raise RuntimeError("deadlock detected")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tenant_deletion, "_delete_control_rows", _fails)
+        with pytest.raises(tenant_deletion.TenantDeletionError) as stopped:
+            await tenant_deletion.delete_tenant(trial["slug"])
+    assert "The tenant database is gone and so are its documents" in str(stopped.value)
+    assert await _org_exists(realdb, trial["result"].organization_id)
+    await tenant_deletion.delete_tenant(trial["slug"])
+    assert not await _org_exists(realdb, trial["result"].organization_id)
 
 
 # ---------------------------------------------------------------------------
