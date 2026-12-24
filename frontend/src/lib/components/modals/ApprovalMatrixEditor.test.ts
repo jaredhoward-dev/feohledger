@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 // SvelteKit virtual modules the plain vitest config does not provide, reached
 // through the i18n store and the API client.
 vi.mock('$app/env', () => ({ browser: false }));
+vi.mock('$app/env/public', () => ({
+	PUBLIC_API_URL: '',
+	PUBLIC_PLATFORM_DOMAINS: '',
+	PUBLIC_SITE_URL: ''
+}));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/'), params: {} } }));
 
