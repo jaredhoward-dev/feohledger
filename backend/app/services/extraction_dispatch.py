@@ -488,11 +488,9 @@ async def _read_invoice(
                 land_in_draft=opts.land_in_draft,
                 draft_version=job.content_version,
             )
-            logger.info(
-                "[extraction] Completed extraction for invoice %s, status=%s",
-                job.invoice_id,
-                invoice.status,
-            )
+            # Not the invoice's status: a read that was superseded rolled back,
+            # which expired the row, and reading it here would raise.
+            logger.info("[extraction] Finished with invoice %s", job.invoice_id)
         except Exception as exc:
             # Class name only — never the raw message. An extraction exception
             # (vision/OCR SDK, GL validation, dup-detect) can carry invoice PII

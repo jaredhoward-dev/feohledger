@@ -472,7 +472,7 @@ async def _content(realdb, invoice_id) -> tuple:
 def correct(realdb, monkeypatch):
     """A manager corrects the draft through one of the edit doors."""
 
-    async def _stored(org_id, invoice_id, _file):
+    async def _stored(org_id, invoice_id, _file, **_kwargs):
         return f"{org_id}/{invoice_id}/b.pdf", "http://files/b.pdf", uuid.uuid4().hex * 2
 
     monkeypatch.setattr("app.api.invoices.upload_invoice_file", _stored)
@@ -519,6 +519,28 @@ async def test_a_draft_corrected_while_it_is_read_keeps_the_correction(
     assert await _job(realdb, invoice_id) is None
     assert await _count(realdb, InvoiceExtractionResult, invoice_id) == 0
     assert await _count(realdb, ExtractionUsage, invoice_id) == 1  # the provider was asked
+
+
+async def test_an_old_read_ending_late_leaves_the_newer_one_waiting(realdb, worker):
+    """The `pending` counterpart: its invoice was sent for another read meanwhile."""
+    invoice_id = await _queued(realdb)
+    model = _Model(hold=True)
+    reading = asyncio.create_task(worker(invoice_id, model))
+    try:
+        await asyncio.wait_for(model.asked.wait(), timeout=30)
+        async with realdb.sessionmaker("a")() as s:
+            invoice = await s.get(Invoice, invoice_id, with_for_update=True)
+            invoice.status = InvoiceStatus.failed
+            await s.flush()
+            invoice.status = InvoiceStatus.pending
+            await extraction_dispatch.queue_extraction(s, invoice, None)
+            await s.commit()
+    finally:
+        model.answer.set()
+        await reading
+
+    assert (await _invoice(realdb, invoice_id)).status == InvoiceStatus.pending
+    assert (await _job(realdb, invoice_id)).attempts == 0
 
 
 async def test_a_draft_nobody_touched_is_read(realdb, worker):

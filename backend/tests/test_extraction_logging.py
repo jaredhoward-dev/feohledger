@@ -238,6 +238,7 @@ async def test_dispatch_run_local_logs_class_name_not_raw_message(caplog):
         async def execute(self, *a, **k):
             r = MagicMock()
             r.scalar_one_or_none = MagicMock(return_value=self._scalar)
+            r.one_or_none = MagicMock(return_value=self._scalar)
             return r
 
         async def commit(self):
