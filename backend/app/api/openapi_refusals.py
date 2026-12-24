@@ -83,3 +83,14 @@ def install_refusal_responses(app: FastAPI) -> None:
         return app.openapi_schema
 
     app.openapi = openapi  # type: ignore[method-assign]
+
+
+def refusal_responses(described: dict[int, str]) -> dict[int | str, dict[str, Any]]:
+    """``responses=`` entries for the 400 / 404 / 409 a handler raises itself.
+
+    FastAPI does not document a status a handler raises, so each route lists its
+    own; ``tests/test_refusal_declarations.py`` fails when one is missing
+    (decisions §960). The body is ``HTTPRefusal``: the text or coded refusal the
+    ``HTTPException`` carries.
+    """
+    return {code: {"model": HTTPRefusal, "description": text} for code, text in described.items()}

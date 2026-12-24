@@ -32,6 +32,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import MAX_PAGE
 from app.api.refusals import coded_refusal, refuse_places_after_edit
 from app.models.invoice import Invoice
@@ -578,7 +579,16 @@ async def update_template(
     return await _respond(db, template)
 
 
-@router.delete("/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{template_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            404: "No such recurring template.",
+            409: "The template has generated invoices; end it instead.",
+        }
+    ),
+)
 async def delete_template(
     template_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -749,7 +759,13 @@ async def _generating[T](
             attempt += 1
 
 
-@router.post("/{template_id}/pause", response_model=RecurringTemplateResponse)
+@router.post(
+    "/{template_id}/pause",
+    response_model=RecurringTemplateResponse,
+    responses=refusal_responses(
+        {404: "No such recurring template.", 409: "Only an active template can be paused."}
+    ),
+)
 async def pause_template(
     template_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -905,7 +921,13 @@ async def _backfill_failed_period(
     return period_key
 
 
-@router.post("/{template_id}/end", response_model=RecurringTemplateResponse)
+@router.post(
+    "/{template_id}/end",
+    response_model=RecurringTemplateResponse,
+    responses=refusal_responses(
+        {404: "No such recurring template.", 409: "The template is already ended."}
+    ),
+)
 async def end_template(
     template_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

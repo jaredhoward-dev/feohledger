@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_entitlement, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.database import get_control_db
 from app.models.api_key import ApiKey, ApiKeyUsage
 from app.models.organization import Organization
@@ -166,7 +167,11 @@ async def list_api_keys(
     return [ApiKeyResponse.model_validate(r) for r in rows]
 
 
-@router.delete("/{key_id}", response_model=ApiKeyResponse)
+@router.delete(
+    "/{key_id}",
+    response_model=ApiKeyResponse,
+    responses=refusal_responses({404: "No such API key in this workspace."}),
+)
 async def revoke_api_key(
     key_id: uuid.UUID,
     org: Organization = Depends(get_tenant),
@@ -199,7 +204,11 @@ async def revoke_api_key(
     return ApiKeyResponse.model_validate(row)
 
 
-@router.get("/{key_id}/usage", response_model=ApiKeyUsageResponse)
+@router.get(
+    "/{key_id}/usage",
+    response_model=ApiKeyUsageResponse,
+    responses=refusal_responses({404: "No such API key in this workspace."}),
+)
 async def get_api_key_usage(
     key_id: uuid.UUID,
     org: Organization = Depends(get_tenant),

@@ -21,6 +21,7 @@ from app.api.deps import (
     require_entitlement,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.models.entity import Entity
 from app.models.user import User
 from app.schemas.entity import EntityCreate, EntityUpdate
@@ -67,7 +68,16 @@ async def list_entities(
     return [_serialize(e) for e in result.scalars().all()]
 
 
-@router.post("", status_code=201)
+@router.post(
+    "",
+    status_code=201,
+    responses=refusal_responses(
+        {
+            400: "The slug is not lowercase alphanumeric with hyphens.",
+            409: "An entity with that slug already exists.",
+        }
+    ),
+)
 async def create_entity(
     body: EntityCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -118,7 +128,12 @@ async def create_entity(
     return _serialize(entity)
 
 
-@router.patch("/{entity_id}")
+@router.patch(
+    "/{entity_id}",
+    responses=refusal_responses(
+        {400: "The default entity cannot be deactivated.", 404: "No such entity."}
+    ),
+)
 async def update_entity(
     entity_id: uuid.UUID,
     body: EntityUpdate,
@@ -167,7 +182,12 @@ async def update_entity(
     return _serialize(entity)
 
 
-@router.post("/{entity_id}/set-default")
+@router.post(
+    "/{entity_id}/set-default",
+    responses=refusal_responses(
+        {400: "An inactive entity cannot be the default.", 404: "No such entity."}
+    ),
+)
 async def set_default_entity(
     entity_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

@@ -24,6 +24,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, paginated, pagination_params
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -190,7 +191,17 @@ async def list_inspections(
 _NUMBER_TAKEN = "An inspection with this number already exists."
 
 
-@router.post("", status_code=201)
+@router.post(
+    "",
+    status_code=201,
+    responses=refusal_responses(
+        {
+            400: "`po_id` or `gr_id` is not a valid id.",
+            404: "No such purchase order or goods receipt.",
+            409: "That inspection number is already taken.",
+        }
+    ),
+)
 async def create_inspection(
     body: InspectionCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -405,7 +416,12 @@ async def _rematch(
     )
 
 
-@router.post("/sync")
+@router.post(
+    "/sync",
+    responses=refusal_responses(
+        {409: "No quality management system is configured, or it cannot be synced."}
+    ),
+)
 async def sync_inspections(
     db: AsyncSession = Depends(get_tenant_db),
     control_db: AsyncSession = Depends(get_control_db),
@@ -488,7 +504,7 @@ async def sync_inspections(
         ) from None
 
 
-@router.get("/{inspection_id}")
+@router.get("/{inspection_id}", responses=refusal_responses({404: "No such inspection."}))
 async def get_inspection(
     inspection_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

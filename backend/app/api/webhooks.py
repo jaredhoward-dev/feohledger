@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, ensure_entitlement, require_entitlement, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import MAX_PAGE
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -529,7 +530,16 @@ async def list_deliveries(
     return [DeliveryResponse.model_validate(r) for r in rows]
 
 
-@router.post("/deliveries/{delivery_id}/redeliver", response_model=DeliveryResponse)
+@router.post(
+    "/deliveries/{delivery_id}/redeliver",
+    response_model=DeliveryResponse,
+    responses=refusal_responses(
+        {
+            404: "No such webhook delivery in this workspace.",
+            409: "Only a failed or dead delivery can be redelivered.",
+        }
+    ),
+)
 async def redeliver(
     delivery_id: uuid.UUID,
     org: Organization = Depends(get_tenant),

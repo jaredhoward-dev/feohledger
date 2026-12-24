@@ -51,6 +51,7 @@ from app.api.deps import (
     ROLE_CFO,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal, refuse_places_beyond
 from app.config import settings
 from app.database import get_control_db
@@ -180,7 +181,11 @@ def _budget_exceeded_http(exc: AssistantBudgetExceeded) -> HTTPException:
     )
 
 
-@router.post("/copilot", response_model=ChatResponse)
+@router.post(
+    "/copilot",
+    response_model=ChatResponse,
+    responses=refusal_responses({409: "The caller is no longer a member of this workspace."}),
+)
 async def copilot(
     body: ChatRequest,
     consolidated: bool = Query(default=False, description=_CONSOLIDATED_DESC),
@@ -380,7 +385,13 @@ DRAFT_RUN_SKIP_NOT_RUN_CURRENCY = "currency_not_run_currency"
 DRAFT_RUN_NO_RUN_CURRENCY = "draft_run_no_run_currency"
 
 
-@router.post("/plans/{plan_id}/draft-run", response_model=DraftRunResponse)
+@router.post(
+    "/plans/{plan_id}/draft-run",
+    response_model=DraftRunResponse,
+    responses=refusal_responses(
+        {409: "Nothing in the plan can be staged, or its invoices share no currency."}
+    ),
+)
 async def draft_run_from_plan(
     plan_id: str,
     body: CashFlowPlanReplay,
@@ -769,7 +780,11 @@ def _detail(row: CashPlan, *, has_draft_run: bool) -> SavedPlanDetail:
     )
 
 
-@router.post("/plans/{plan_id}/save", response_model=SaveCashPlanResponse)
+@router.post(
+    "/plans/{plan_id}/save",
+    response_model=SaveCashPlanResponse,
+    responses=refusal_responses({409: "The plan could not be reproduced from its own parameters."}),
+)
 async def save_plan(
     plan_id: str,
     body: CashFlowPlanSaveRequest,
@@ -968,7 +983,11 @@ async def list_saved_plans(
     return [SavedPlanSummary(**_summary_fields(row)) for row in rows]
 
 
-@router.get("/plans/{plan_id}", response_model=SavedPlanDetail)
+@router.get(
+    "/plans/{plan_id}",
+    response_model=SavedPlanDetail,
+    responses=refusal_responses({404: "No such saved plan."}),
+)
 async def get_saved_plan(
     plan_id: str,
     tenant_db: AsyncSession = Depends(get_tenant_db),
@@ -1079,7 +1098,11 @@ async def _actual_outflows(
     return by_period, undated_count, unconvertible
 
 
-@router.get("/plans/{plan_id}/variance", response_model=PlanVarianceResponse)
+@router.get(
+    "/plans/{plan_id}/variance",
+    response_model=PlanVarianceResponse,
+    responses=refusal_responses({404: "No such saved plan."}),
+)
 async def saved_plan_variance(
     plan_id: str,
     tenant_db: AsyncSession = Depends(get_tenant_db),
@@ -1180,7 +1203,11 @@ async def saved_plan_variance(
     )
 
 
-@router.delete("/plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/plans/{plan_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such saved plan."}),
+)
 async def delete_saved_plan(
     plan_id: str,
     tenant_db: AsyncSession = Depends(get_tenant_db),

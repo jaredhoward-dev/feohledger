@@ -26,6 +26,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import refuse_places_after_edit
 from app.models.procurement import Budget, PurchaseRequisition, RequisitionStatus
@@ -536,7 +537,13 @@ async def update_budget(
     return _to_response(fresh)
 
 
-@router.delete("/{budget_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{budget_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No such budget.", 409: "The budget is linked to requisitions and cannot be deleted."}
+    ),
+)
 async def delete_budget(
     budget_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
