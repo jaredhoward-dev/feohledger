@@ -163,6 +163,7 @@ When the `X-Tenant-Slug` header is **absent**, `get_tenant_slug` falls back to m
 | `user_roles`           | Role grants, keyed by membership (`membership_id`, `role_id`)    |
 | `memberships`          | An account's place in a workspace, one row per (user, org). Every session acts through one: its roles (`user_roles` is keyed by membership) and its workspace come from it, and `get_tenant` checks it is still active (decisions §682, §698). One per account in its home workspace, plus one per workspace it has since joined by accepting an invitation or creating a workspace while signed in (§703) |
 | `membership_invitations` | An invitation of an existing account into a workspace (#614 Phase 3, §703). Grants nothing until the invited account, signed in, accepts it; token stored as SHA-256, single use, expiring |
+| `webauthn_credential_workspaces` | What one workspace knows of an account's passkey, one row per (passkey, membership): its last use there and whether it was registered there (decisions §951) |
 | `email_verifications`  | Self-service signups (token, slug, expires_at); purged a day after expiry |
 | `extraction_usage`     | Per-invoice billing rows for platform extraction                 |
 | `card_rebates`         | Per-virtual-card rebate billing rows                             |

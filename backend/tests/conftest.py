@@ -1693,6 +1693,22 @@ def no_auth_audit_write(monkeypatch, request):
     return stub
 
 
+@pytest.fixture
+def no_passkey_workspace_rows(monkeypatch):
+    """For a DB-FREE test of a passkey endpoint: a mock session has no
+    savepoint and answers no `webauthn_credential_workspaces` read. Stubs the
+    two functions that use one (`services/passkey_workspaces`): a use is
+    recorded nowhere, and this workspace has no row for any passkey. Returns
+    both stubs. The rows themselves are `test_passkey_workspaces.py`'s."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    stubs = SimpleNamespace(record_use=AsyncMock(), rows_for=AsyncMock(return_value={}))
+    monkeypatch.setattr("app.services.passkey_workspaces.record_use", stubs.record_use)
+    monkeypatch.setattr("app.services.passkey_workspaces.rows_for", stubs.rows_for)
+    return stubs
+
+
 def pytest_configure(config) -> None:
     config.addinivalue_line(
         "markers",

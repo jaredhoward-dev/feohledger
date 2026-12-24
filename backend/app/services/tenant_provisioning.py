@@ -107,6 +107,10 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # user_id, the same placement as User.mfa_secret. Control-plane only,
         # never fanned to tenant DBs.
         "webauthn_credentials",
+        # Each workspace's last use of each passkey (see app/models/
+        # webauthn_credential_workspace.py). Keyed by credential + membership.
+        # Control-plane only.
+        "webauthn_credential_workspaces",
         # Sealed ERP / payment-rail / card-issuer credentials (see app/models/
         # provider_credential.py for why they sit beside `organizations`).
         # Control-plane only, never fanned to tenant DBs.

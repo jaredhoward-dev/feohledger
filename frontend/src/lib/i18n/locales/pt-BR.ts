@@ -314,7 +314,7 @@ export const messages = {
 	'profile.passkeys.stepUpPasskeyOnly':
 		'Você vai confirmar com uma das chaves de acesso que você já tem.',
 	'profile.passkeys.lastUsed': 'Último uso {date}',
-	'profile.passkeys.neverUsed': 'Nunca usada',
+	'profile.passkeys.neverUsed': 'Nenhum uso registrado',
 	'profile.passkeys.remove': 'Remover',
 	'profile.passkeys.confirmRemove': 'Confirmar a remoção',
 	'profile.passkeys.loadFailed':

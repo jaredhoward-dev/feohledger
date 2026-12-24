@@ -29,7 +29,10 @@ import pyotp
 import pytest
 
 from app.services import mfa as mfa_service
+from tests.members import membership_double
 from tests.sealed_fakes import sealed_user_seed, sealed_vendor_seed
+
+pytestmark = pytest.mark.usefixtures("no_passkey_workspace_rows")
 
 # ---------------------------------------------------------------------------
 # Employee surface (`app/api/auth.py`) — control-plane account
@@ -45,6 +48,9 @@ def _fake_user(*, mfa_secret: str | None = None, mfa_enabled: bool = False):
         organization_id=org_id,
         # The request user acts in its home membership's workspace (#614).
         workspace_id=org_id,
+        membership=membership_double(
+            id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+        ),
         is_active=True,
         hashed_password=(
             "$bcrypt-sha256$v=2,t=2b,r=12$Jl.B.u9pD6kCuDNdO0nFfu$cK3Jg2DYkqzysEPJ0Q1opQpBVRQtyka"
@@ -283,7 +289,7 @@ async def test_passkey_registration_audit_names_the_credential(audit):
 
 
 @pytest.mark.asyncio
-async def test_passkey_removal_audit_names_the_same_credential(audit):
+async def test_passkey_removal_audit_names_the_same_credential(audit, no_passkey_workspace_rows):
     """The removal row is joinable to the registration row by `credential`,
     which is what makes "who took this factor off, and when" answerable."""
     from app.api.auth import passkey_delete
@@ -296,6 +302,10 @@ async def test_passkey_removal_audit_names_the_same_credential(audit):
         rp_id="localhost",
         credential_id="authenticator-handle",
     )
+    # Registered in this workspace, so its label is this trail's (§951).
+    no_passkey_workspace_rows.rows_for.return_value = {
+        cred.id: SimpleNamespace(registered_here=True, last_used_at=None)
+    }
     org = SimpleNamespace(
         id=user.organization_id,
         settings={},

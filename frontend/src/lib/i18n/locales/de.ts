@@ -310,7 +310,7 @@ export const messages = {
 		'Lassen Sie das Feld leer, um stattdessen mit einem Ihrer vorhandenen Passkeys zu bestätigen.',
 	'profile.passkeys.stepUpPasskeyOnly': 'Sie bestätigen mit einem Ihrer vorhandenen Passkeys.',
 	'profile.passkeys.lastUsed': 'Zuletzt verwendet {date}',
-	'profile.passkeys.neverUsed': 'Nie verwendet',
+	'profile.passkeys.neverUsed': 'Keine Nutzung erfasst',
 	'profile.passkeys.remove': 'Entfernen',
 	'profile.passkeys.confirmRemove': 'Entfernen bestätigen',
 	'profile.passkeys.loadFailed':

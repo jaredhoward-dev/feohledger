@@ -1259,7 +1259,7 @@ Action names:
 | TOTP enrollment completed (`/mfa/enroll/verify`) | `auth.mfa.enrolled` (employee) · `portal.mfa.enrolled` (supplier portal) — PII-free, records `{factor: "totp", replaced: <bool>}`. `replaced` says whether it displaced a live authenticator |
 | TOTP turned off (`/mfa/disable`) | `auth.mfa.disabled` (employee) · `portal.mfa.disabled` (supplier portal) — PII-free, records `{factor: "totp"}` |
 | Passkey registered (`/mfa/passkey/register/verify`) | `auth.mfa.passkey.registered` — PII-free, records `{factor: "passkey", credential, name, rp_id}`. `credential` is the API-visible passkey id (`webauthn_credentials.id`), never the authenticator's credential handle or its public key |
-| Passkey removed (`DELETE /mfa/passkey/{id}`) | `auth.mfa.passkey.removed` — same shape, so the removal row joins to the registration row on `credential` |
+| Passkey removed (`DELETE /mfa/passkey/{id}`) | `auth.mfa.passkey.removed` — `{factor: "passkey", credential, name}`, so the removal row joins to the registration row on `credential`. `name` is left out when the passkey was not registered in this workspace, or was before migration 0205: a label typed in another workspace is not this trail's to keep (decisions §951) |
 | Supplier-portal Privacy Policy acknowledged (a set-password redemption that carried it; `POST /portal/auth/legal-acknowledgement` on a first acknowledgement — a repeat writes nothing) | `portal.legal.accepted` — `{versions: {privacy}, source: "set_password" \| "reprompt", ip}`; actor and entity are the vendor user. Best-effort, dispatched after the acknowledgement commits. The tenant `vendor_user_legal_acceptances` row is the record; this is the trail entry (decisions §499, §500). `scripts/seed.py`'s fixture acknowledgements (source `seed`) write the record only, no audit row |
 | Supplier-portal reset link requested (`POST /portal/auth/forgot-password`) | `portal.password_reset.requested` — the portal twin of `auth.password_reset.requested`: `actor_id` null, `{ip}` only, `entity_id` the vendor user; written only for an existing, active account in the requesting tenant. The redemption is the existing `portal.password.changed` `{via: "set_password_link"}` |
 | Failed supplier-portal password login | `portal.login.failure` — records `{ip, reason}` (`bad_password` \| `no_password` \| `inactive`) and identifies the account by `entity_id`, never by address (a supplier contact's email is third-party PII we don't restate on every guess). Queued off the response path, like its employee twin |
@@ -3516,7 +3516,29 @@ The rule reads only how the session signed in, never what other workspaces the
 account has, so the narrowed answer says nothing about them either. The web
 passkey panel works from the list as it is given: the rows it shows are the
 ones it could ask the browser for. The phone has no passkey list.
+
+Every workspace on a platform subdomain shares one relying party, so a passkey
+registered under it is in each of their lists. Of a passkey it is shown, a
+session that is not the account's own is told **only what its own workspace
+knows** (`api/auth._credential_to_response`, decisions §951):
+
+| field | the account's own session | any other session |
+|---|---|---|
+| `last_used_at` | the last use anywhere | the last use in this workspace (sign-in or step-up), or null |
+| `name` | the label | the label if the passkey was registered in this workspace, otherwise `Passkey`, which is what one nobody named is called |
+| `created_at` | when it was registered | null, on every row |
+
+Rows come in the order of their random ids, for the list and for the
+credentials a step-up offers, so the order says nothing about use either.
+`services/passkey_workspaces` owns the record (`webauthn_credential_workspaces`,
+one row per passkey and membership). A use is written after the assertion's own
+commit and is best-effort: a write the database refuses is logged and the
+sign-in goes on. The clone check reads the account's `sign_count`, as before.
+Uses and registrations from before migration 0205 belong to no known workspace,
+so a workspace's session shows neither a last use nor a label for them.
+
 Tests: `backend/tests/test_passkey_list_scope.py`,
+`backend/tests/test_passkey_workspaces.py`,
 `backend/tests/test_webauthn_custom_domain.py`.
 
 #### Purpose binding — why a step-up assertion is not a login
@@ -3641,6 +3663,7 @@ Both surfaces funnel through one helper each (`api/auth._audit_mfa_event`, `api/
 | Pending (unverified) enrollment secret | Redis (`mfa:pending_enroll:<user_id>`, `mfa:vendor_pending_enroll:<id>`) | The candidate from an in-flight enrollment. Kept off the account row so starting an enrollment can't disturb the factor already in force; TTL `FEOH_MFA_ENROLL_PENDING_TTL_SECONDS`, consumed on verify. |
 | `User.mfa_enabled`, `mfa_enrolled_at` | control-plane DB | Drives login-flow decisions. |
 | `WebAuthnCredential` rows (credential id, COSE public key, sign counter, `rp_id`) | control-plane DB (`webauthn_credentials`, migrations 0063 + 0091) | One row per registered passkey, keyed by `user_id` (control-plane, never tenant-fanned). Not secret in the password sense; never logged. `rp_id` records the registrable domain the credential is bound to — see "Passkeys on a custom domain". |
+| `WebAuthnCredentialWorkspace` rows (last use, whether it was registered here) | control-plane DB (`webauthn_credential_workspaces`, migration 0205) | One row per passkey and membership (decisions §951); goes with either. |
 | `Organization.settings.mfa.required` | control-plane DB (JSONB) | Org-wide policy; lives next to other settings. |
 | Email-OTP hash | Redis (`mfa:email_otp:<user_id>`) | Short-lived, single-use, no need to persist. |
 | WebAuthn ceremony challenge | Redis (`webauthn:{reg,auth}_challenge:<user_id>`) | Short-lived, single-use; the verify call rejects an attacker-chosen challenge. |

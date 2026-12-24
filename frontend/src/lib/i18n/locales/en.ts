@@ -350,7 +350,7 @@ export const en = {
 		'Leave this blank to confirm with one of your existing passkeys instead.',
 	'profile.passkeys.stepUpPasskeyOnly': "You'll confirm with one of your existing passkeys.",
 	'profile.passkeys.lastUsed': 'Last used {date}',
-	'profile.passkeys.neverUsed': 'Never used',
+	'profile.passkeys.neverUsed': 'No recorded use',
 	'profile.passkeys.remove': 'Remove',
 	'profile.passkeys.confirmRemove': 'Confirm remove',
 	'profile.passkeys.loadFailed':

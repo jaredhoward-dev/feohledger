@@ -203,6 +203,14 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
     # The org's sealed provider credentials. Deleting the row is enough: the
     # ciphertext is useless without its wrapped data key, which goes with it.
     ("provider_credentials", "DELETE FROM provider_credentials WHERE organization_id = :org"),
+    # This workspace's record of its members' passkeys (decisions §951). Keyed
+    # by its memberships, like their grants: a member homed elsewhere keeps
+    # the passkey and loses only this workspace's row.
+    (
+        "webauthn_credential_workspaces",
+        "DELETE FROM webauthn_credential_workspaces WHERE membership_id IN "
+        "(SELECT id FROM memberships WHERE organization_id = :org)",
+    ),
     (
         "webauthn_credentials",
         "DELETE FROM webauthn_credentials WHERE user_id IN "
