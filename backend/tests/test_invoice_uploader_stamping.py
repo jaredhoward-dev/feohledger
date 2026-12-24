@@ -363,6 +363,9 @@ _POST_CONSTRUCTION_WRITERS: frozenset[tuple[str, str]] = frozenset(
         # The same people, read back from the audit trail for a bill keyed while
         # it had no workflow instance to say so (decisions §891).
         ("services/workflow_engine.py", "_stamp_recorded_keyers"),
+        # Not a writer of the invoice: the same stamp on a view of it, so the
+        # review verdict judges the set the door will (decisions §955).
+        ("services/approval_chain.py", "with_implicated_actors"),
     }
 )
 

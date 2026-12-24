@@ -987,35 +987,6 @@ async def _chain_level_gate(
 _UNLOADED = object()
 
 
-class _KeyedInvoice:
-    """``invoice`` as the approve door judges it once it has given the invoice its
-    workflow instance: ``workflow_engine.ensure_workflow_instance`` first adds
-    whoever the audit trail says keyed the bill to its segregation set (decisions
-    §891, §955). Every read goes to the invoice; the segregation set is this
-    view's own, so the verdict judges the same set and writes nothing."""
-
-    def __init__(self, invoice: Invoice) -> None:
-        object.__setattr__(self, "_invoice", invoice)
-        self.segregation_actor_ids = invoice.segregation_actor_ids
-
-    def __getattr__(self, name: str):
-        return getattr(self._invoice, name)
-
-
-def _as_the_door_stamps(invoice: Invoice, keyers: Collection[uuid.UUID]) -> Invoice:
-    """``invoice`` with ``keyers`` added to its segregation set by the door's own
-    ``approval_chain.add_implicated_actor``, on a :class:`_KeyedInvoice`; the
-    invoice itself when the set already names them all."""
-    from app.services.approval_chain import add_implicated_actor, implicated_actors
-
-    if {str(k) for k in keyers} <= implicated_actors(invoice):
-        return invoice
-    view = _KeyedInvoice(invoice)
-    for keyer in keyers:
-        add_implicated_actor(view, keyer)  # type: ignore[arg-type]
-    return view  # type: ignore[return-value]
-
-
 async def review_refusals(
     db: AsyncSession,
     invoice: Invoice,
@@ -1047,7 +1018,8 @@ async def review_refusals(
       the door judges once it has given it one: whoever the audit trail says
       keyed the bill by hand joins it (``workflow_engine.
       recorded_keyers_by_invoice``, decisions §891, §955), on a view of the
-      invoice, so nothing is written;
+      invoice (``approval_chain.with_implicated_actors``), so nothing is
+      written;
     * :func:`_identity_gates`, :func:`_figure_gates`;
     * for a chain, :func:`_chain_level_gate`,
       ``approval_chain.refuse_before_escalation`` and
@@ -1105,7 +1077,9 @@ async def review_refusals(
             from app.services.workflow_engine import recorded_keyers_by_invoice
 
             recorded_keyers = (await recorded_keyers_by_invoice(db, [invoice])).get(invoice.id, ())
-        invoice = _as_the_door_stamps(invoice, recorded_keyers)
+        from app.services.approval_chain import with_implicated_actors
+
+        invoice = with_implicated_actors(invoice, recorded_keyers)
     actor_roles = {r.name for r in actor.roles} if actor.roles else set()
     try:
         await _identity_gates(
