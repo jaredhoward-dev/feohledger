@@ -2000,10 +2000,16 @@ async def erase_vendor_contact(
     )
 
     # The bank / tax-ID proposals staged for this vendor, from the portal or
-    # by AP, carry the same banking PII the vendor row did.
+    # by AP, carry the same banking PII the vendor row did. A merge moves them
+    # to another vendor, so one is this vendor's if it is on it, was raised for
+    # it, or was applied to it (decisions §917).
     requests_redacted, requests_closed = await _redact_change_requests(
         tenant_db,
-        VendorChangeRequest.vendor_id == subject_id,
+        or_(
+            VendorChangeRequest.vendor_id == subject_id,
+            VendorChangeRequest.raised_for_vendor_id == subject_id,
+            VendorChangeRequest.applied_to_vendor_id == subject_id,
+        ),
         VendorChangeRequest.organization_id == organization_id,
         now=now,
         result=result,

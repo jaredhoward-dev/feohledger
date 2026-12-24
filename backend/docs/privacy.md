@@ -127,7 +127,9 @@ records). Per subject type:
   `virtual_cards` (the row stores `last_four` only; no PAN is ever persisted),
   `chat_messages`, `vendor_change_requests` (every change staged for the
   vendor, from the portal or by AP; proposed bank details masked unless the
-  gated `include_banking` disclosure was asked for), `sanctions_checks` (every
+  gated `include_banking` disclosure was asked for; whose a merged vendor's
+  requests are is in § Change requests after a vendor merge),
+  `merged_vendor_change_requests`, `sanctions_checks` (every
   screen: provider, type, result, score, list, the PII-free category taxonomy
   and date — the provider's match payload is withheld, see § Screening data),
   `sanctions_adjudications` (each false-positive clearance with its `reason`
@@ -218,6 +220,25 @@ another workspace's requests about the same person are never in it. Each entry:
   else wrote it.
 - **An extension's reason is always included,** on a workspace's own request
   too, and the extension form says so.
+
+#### Change requests after a vendor merge
+
+A merge moves a duplicate's change requests onto the canonical vendor, so the
+vendor a request is on does not say whose data it is (decisions §917).
+
+- **Export.** A request is in the export of the vendor it was raised for and of
+  the vendor it was applied to. The canonical's export therefore leaves out what
+  the duplicate proposed and the canonical never took on, and says so:
+  `merged_vendor_change_requests` maps each such vendor id to how many were left
+  out. When the two were the same supplier, export that vendor too. A request
+  whose origin is not recorded (staged before migration 0191), or whose vendor
+  has been deleted, stays in the export of the vendor it is on, because no other
+  export could hold it.
+- **Erasure.** Wider, since a value left behind is the worse mistake: it clears
+  every request that is on the vendor, was raised for it, or was applied to it.
+  Erasing a duplicate therefore closes its pending request even though that now
+  waits on the canonical. A request staged before migration 0191 and moved since
+  carries no trace of the duplicate; erasing the canonical clears it.
 
 #### Internal fraud-control notes
 
@@ -1000,7 +1021,7 @@ transactional rows.** We redact PII *text* fields and keep the money trail.
 |---|---|---|
 | `user` (the account: a sole member, or the person's own request; for a shared member see the next section) | email → tombstone, full_name, sso_provider/id, hashed_password, mfa_secret, `mfa_enrolled_at`, locale; the membership's `delegate_to_id` / `delegate_until` cleared, and every out-of-office in the workspace that names the person (each audited `auth.delegation.cleared`); `device_tokens` and `notification_prefs` emptied (cleared even on a re-run against an already-tombstoned subject); deactivated; **every `WebAuthnCredential` row deleted**; **every `assistant_user_usage` row deleted** (the per-user assistant token meter; the org-level `assistant_usage` meter keeps the same tokens without the person, so the org's budget and billing are unchanged; counted as `record_counts.assistant_usage_rows_deleted`); **every live session revoked**; in the tenant, **every in-app `notifications` row addressed to them deleted** (a copy of events the audit trail holds, for a reader who no longer exists) and `author_name` cleared on the chat messages they wrote, **every assistant conversation of theirs deleted** with its messages, and their address taken off every scheduled report's recipient list ([below](#scheduled-report-recipients)); in the control plane, **this workspace's `membership_invitations` of them deleted** (pending or accepted: their address and the name the inviter typed, #614 Phase 3, decisions §703). When the account itself goes: the address and typed name on invitations they **accepted in other workspaces** (the row stays: who a partner brought in and which admins are independent are read from it by account id), and **their `email_verifications` rows deleted** (what they typed to sign up, with the IP). Neither is counted, so the answer says nothing about other workspaces | row id, organization_id, role assignments, **every `audit_log` row authored** (the `actor_id` link stays — non-repudiation); the bodies and `author_user_id` of the chat messages they wrote (the AP team's correspondence with a supplier, which the supplier is party to); ownership claims and co-signatures (ids only); **ownership disputes, with their statement, note and documents** (whether these may be erased is an open decision, `docs/followups.md`) |
 | `vendor_user` | email → tombstone, full_name, hashed_password, mfa_secret, `mfa_enrolled_at`, `locale`, `last_login_at`; `notification_prefs` emptied; deactivated; **every live portal session revoked** (portal sessions share the employee session keyspace, so the same `revoke_user_sessions` call reaches them); the **body, `author_name` and `mentions` of every chat message they wrote**; their supplier-authored chat attachments; on every change request they staged, `proposed_value` → `{}`, `review_note` and `supplier_message` → tombstone (a still-`pending` one is closed as `rejected` with no reviewer: there is nothing left to approve. The rows are locked `FOR UPDATE` and re-read first, the lock an approval takes, so a bank change approved concurrently stays `approved`; each closure writes the `vendor.<change_type>_change_rejected` audit row an AP rejection writes, with `reason: privacy_erasure` and the erasure request's id) | row id, vendor link, **`provisioned_by_user_id`** (names the employee who held the credential, not the supplier; the bank-change dual-control check reads it), the parent vendor's own documents (the company is a separate subject), the `vendor_user_legal_acceptances` rows (ids, document, version, time, control only — the evidence the Privacy Policy was shown, decisions §499), each change request's `change_type`, `status`, requester / reviewer ids and dates (the dual-control record of a payee bank change), **every `audit_log` row authored** (`actor_id` stays) |
-| `vendor_contact` | vendor email, phone, address, tax_id, bank_details, beneficial_owner_data; the vendor's portal users (as above, sessions included); supplier-authored **chat message bodies, names and mentions** (free-text PII); every change request staged for the vendor (as above); the **provider payload** of every sanctions screen (see § Screening data); the documents listed below | **`vendor.name`** (the legal payee, denormalised onto every Invoice's `vendor_name` money field), **every related Invoice / Payment amount + status + date**, the chat threads + AP-side messages, the screening verdicts, adjudications and risk state (§ Screening data), the `audit_log` |
+| `vendor_contact` | vendor email, phone, address, tax_id, bank_details, beneficial_owner_data; the vendor's portal users (as above, sessions included); supplier-authored **chat message bodies, names and mentions** (free-text PII); every change request staged for the vendor (as above), those a merge moved to another vendor included (§ Change requests after a vendor merge); the **provider payload** of every sanctions screen (see § Screening data); the documents listed below | **`vendor.name`** (the legal payee, denormalised onto every Invoice's `vendor_name` money field), **every related Invoice / Payment amount + status + date**, the chat threads + AP-side messages, the screening verdicts, adjudications and risk state (§ Screening data), the `audit_log` |
 
 ### Scheduled report recipients
 
