@@ -924,6 +924,33 @@ async def test_a_drop_that_fails_leaves_the_partner_as_it_was(realdb, trial, par
     trial["swept"].assert_not_awaited()
 
 
+async def test_a_commit_that_fails_after_the_drop_says_the_database_is_gone(
+    realdb, trial, monkeypatch
+):
+    drop = tenant_deletion._drop_postgres_database
+
+    async def _drop_then_lose_the_connection(db_name):
+        await drop(db_name)
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND state = 'idle in transaction' "
+                    "AND pid <> pg_backend_pid()"
+                )
+            )
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tenant_deletion, "_drop_postgres_database", _drop_then_lose_the_connection)
+        with pytest.raises(tenant_deletion.TenantDeletionError) as stopped:
+            await tenant_deletion.delete_tenant(trial["slug"])
+    assert "The tenant database is gone; some or all of its documents" in str(stopped.value)
+    assert not await _database_exists(trial["result"].db_name)
+    trial["swept"].assert_not_awaited()
+    await tenant_deletion.delete_tenant(trial["slug"])
+    assert not await _org_exists(realdb, trial["result"].organization_id)
+
+
 async def test_a_client_found_at_the_very_end_is_still_not_orphaned(realdb, trial, partner):
     """No path writes such a link; the last check does not rely on that."""
 

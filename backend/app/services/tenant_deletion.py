@@ -577,17 +577,26 @@ async def _drop_database_under_locks(plan: TenantDeletionPlan) -> bool:
             "This run removed nothing; the tenant database was already gone. "
             "Run the deletion again to finish."
         )
-    async with _locking_transaction(plan.slug, state) as session:
-        await hold_for_deletion(session, plan.organization_id)
-        await _refuse_clients(session, plan.organization_id, plan.slug, state=state)
-        if plan.database_exists:
-            await _refuse_shared_accounts(session, plan.organization_id, plan.slug)
-        await session.execute(
-            text("UPDATE organizations SET is_partner = false WHERE id = :org AND is_partner"),
-            {"org": plan.organization_id},
-        )
-        if plan.database_exists:
-            await _drop_postgres_database(plan.db_name)
+    dropped = False
+    try:
+        async with _locking_transaction(plan.slug, state) as session:
+            await hold_for_deletion(session, plan.organization_id)
+            await _refuse_clients(session, plan.organization_id, plan.slug, state=state)
+            if plan.database_exists:
+                await _refuse_shared_accounts(session, plan.organization_id, plan.slug)
+            await session.execute(
+                text("UPDATE organizations SET is_partner = false WHERE id = :org AND is_partner"),
+                {"org": plan.organization_id},
+            )
+            if plan.database_exists:
+                await _drop_postgres_database(plan.db_name)
+                dropped = True
+    except Exception as exc:
+        if not dropped:
+            raise
+        # The commit after the drop failed: the database is gone all the same.
+        gone = _what_is_left(database_dropped=True, objects_deleted=None)
+        raise TenantDeletionError(f"the removal stopped on {type(exc).__name__}. {gone}") from exc
     return plan.database_exists
 
 
