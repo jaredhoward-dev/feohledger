@@ -16,6 +16,7 @@ from app.services.sanctions_categories import (
     categories_from_raw_response,
     has_adverse_media,
 )
+from app.services.screened_vendor import SCREENED_THIS, ScreenedLabel
 
 
 class SanctionsCheckResponse(BaseModel):
@@ -38,9 +39,15 @@ class SanctionsCheckResponse(BaseModel):
     categories: list[str] = []
     adverse_media: bool = False
     checked_at: str
+    # Whose screening this is (decisions §946): `this` vendor's, a `merged`
+    # vendor's a merge moved here (named, unless since deleted), or `unknown`
+    # where a merge moved it before the screened vendor was recorded.
+    screened: str = SCREENED_THIS
+    screened_vendor_name: str | None = None
 
     @classmethod
-    def from_db(cls, c) -> SanctionsCheckResponse:
+    def from_db(cls, c, label: ScreenedLabel | None = None) -> SanctionsCheckResponse:
+        label = label or ScreenedLabel()
         categories = categories_from_raw_response(c.raw_response)
         return cls(
             id=str(c.id),
@@ -53,6 +60,8 @@ class SanctionsCheckResponse(BaseModel):
             categories=list(categories),
             adverse_media=has_adverse_media(categories),
             checked_at=c.checked_at.isoformat() if c.checked_at else "",
+            screened=label.whose,
+            screened_vendor_name=label.vendor_name,
         )
 
 

@@ -130,7 +130,9 @@ records). Per subject type:
   gated `include_banking` disclosure was asked for; whose a merged vendor's
   requests are is in § Change requests after a vendor merge),
   `merged_vendor_change_requests`, `sanctions_checks` (every
-  screen: provider, type, result, score, list, the PII-free category taxonomy
+  screen of this vendor, wherever a merge moved it; how many on this vendor were
+  left to the merged vendor they screened is in
+  `merged_vendor_sanctions_checks`, by that vendor's id, decisions §946: provider, type, result, score, list, the PII-free category taxonomy
   and date — the provider's match payload is withheld, see § Screening data),
   `sanctions_adjudications` (each false-positive clearance with its `reason`
   and any `revoke_reason`, without the employees' ids), `privacy_requests`
@@ -1263,7 +1265,13 @@ what justified paying — or refusing to pay — the supplier. Erasure therefore
 | `vendors.verified_by`, `kyc_verified_by` | kept | Name the employee who verified, not the supplier. |
 | `sanctions_adjudications.reason`, `revoke_reason` | kept | The segregated reviewer's written justification for releasing (or re-holding) payment to a screened payee — the compliance decision record itself. Art. 17(3)(b) and (e). Exported to the subject. |
 
-`sanctions_checks` is otherwise append-only; this strip is its only UPDATE.
+The strip covers every check on the vendor and every one that screened it, so a
+merged duplicate's are reached where the merge moved them (decisions §946). One
+stored before migration 0202 and moved since carries no trace of the duplicate;
+erasing the canonical strips it.
+
+`sanctions_checks` is otherwise append-only: a vendor merge rewrites `vendor_id`
+(never `screened_vendor_id`), and nothing else updates it.
 An adjudication whose screen was stripped stays as it was; a later screen of
 the erased vendor screens different (nulled) inputs and is a new result
 regardless.

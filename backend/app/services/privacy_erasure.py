@@ -142,6 +142,7 @@ from app.services.privacy_documents import (
 from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 from app.services.scheduled_reports import remove_recipients
+from app.services.screened_vendor import on_or_screened
 from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
 from app.services.signup_verifications import forget_address
 from app.services.workspace_locks import hold_workspaces
@@ -377,14 +378,15 @@ async def _redact_sanctions_payloads(
     ``checked_at``) is KEPT — screening is a legal obligation and the payment
     gate and auditors read it (GDPR Art. 17(3)(b)) — and so are the
     :data:`_SCREEN_KEYS_KEPT` keys. The rest of ``raw_response`` is the
-    provider's match detail about natural persons and goes. This is the only
-    UPDATE ``sanctions_checks`` has (``models/sanctions_check``).
+    provider's match detail about natural persons and goes. Only this and a
+    vendor merge update ``sanctions_checks`` (``models/sanctions_check``).
     """
     rows = (
         (
             await tenant_db.execute(
                 select(SanctionsCheck).where(
-                    SanctionsCheck.vendor_id == vendor_id,
+                    # A merge moves them, so also the ones that screened it.
+                    on_or_screened(vendor_id),
                     SanctionsCheck.organization_id == organization_id,
                 )
             )

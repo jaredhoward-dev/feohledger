@@ -139,6 +139,12 @@ from app.services.sanctions_categories import (
     categories_from_raw_response,
     has_adverse_media,
 )
+from app.services.screened_vendor import (
+    may_have_screened,
+    on_or_screened,
+    return_moved_checks,
+    screened_labels,
+)
 from app.services.session_management import revoke_user_sessions
 from app.services.vendor_bank_change import flag_invoice_for_bank_change
 from app.services.vendor_card_revocation import revoke_vendor_cards
@@ -1445,7 +1451,7 @@ async def screening_review_queue(
             ilike_contains(Vendor.name, search)
             | select(SanctionsCheck.id)
             .where(
-                SanctionsCheck.vendor_id == Vendor.id,
+                may_have_screened(Vendor.id),
                 ilike_contains(SanctionsCheck.matched_list, search),
             )
             .exists()
@@ -1871,6 +1877,8 @@ async def delete_vendor(
     await db.execute(
         sa_delete(SanctionsAdjudication).where(SanctionsAdjudication.vendor_id == vendor_id)
     )
+    # Not a merged vendor's checks: those go back to the vendor they screened.
+    await return_moved_checks(db, vendor_id)
     await db.execute(sa_delete(SanctionsCheck).where(SanctionsCheck.vendor_id == vendor_id))
     await db.execute(
         sa_delete(VendorExtractionPrior).where(VendorExtractionPrior.vendor_id == vendor_id)
@@ -1957,7 +1965,9 @@ async def vendor_screening_history(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    """The append-only screening trail for one vendor, newest first (cap 100)."""
+    """The append-only screening trail for one vendor, newest first (cap 100).
+    Checks a merge moved are included on both vendors, each saying whose
+    screening it is (`screened`, decisions §946)."""
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
@@ -1967,7 +1977,7 @@ async def vendor_screening_history(
         (
             await db.execute(
                 select(SanctionsCheck)
-                .where(SanctionsCheck.vendor_id == vendor_id)
+                .where(on_or_screened(vendor_id))
                 .order_by(SanctionsCheck.checked_at.desc())
                 .limit(100)
             )
@@ -1975,6 +1985,8 @@ async def vendor_screening_history(
         .scalars()
         .all()
     )
+
+    labels = await screened_labels(db, vendor_id, rows)
 
     # SOX access auditing: record who VIEWED the screening trail (field-name
     # only, never the underlying match details).
@@ -1988,7 +2000,7 @@ async def vendor_screening_history(
     )
     await db.commit()
 
-    return [SanctionsCheckResponse.from_db(c) for c in rows]
+    return [SanctionsCheckResponse.from_db(c, labels[c.id]) for c in rows]
 
 
 @router.post("/{vendor_id}/block", response_model=VendorResponse)

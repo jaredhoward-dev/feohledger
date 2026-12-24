@@ -287,6 +287,11 @@ an approved invoice therefore refuses the merge too; cancel or settle the card
 first. An approval that lands while the merge runs is caught as well: the
 invoice reassignment skips such a row and a recount refuses the merge.
 
+**A merge never drops a duplicate's own sanctions hit** (decisions §946). A
+duplicate whose stored screen is `match` or `review` with no adjudication
+covering it refuses the merge, 409 `vendor_merge_unresolved_screen`, whatever the
+canonical's state. Adjudicate it or re-screen it clear, then merge.
+
 **A merge never leaves two pending change requests of one type on a vendor.**
 Pending `bank_details` / `tax_id` / `email` requests move with their vendor,
 and a vendor may hold one pending request per type (migration 0160's partial
@@ -759,7 +764,7 @@ must be asked **once per page**, never once per row:
 |---|---|---|
 | `GET /api/vendors` | invoice tally per vendor | one grouped `SELECT vendor_id, count(*) … WHERE vendor_id IN (…) GROUP BY vendor_id` |
 | `GET /api/vendors/change-requests` | vendor name per staged request | one batched `IN` via `_vendor_names` |
-| `GET /api/vendors/screening/review-queue` | newest `sanctions_checks` row per vendor | one `DISTINCT ON (vendor_id) … ORDER BY vendor_id, checked_at DESC, id DESC` |
+| `GET /api/vendors/screening/review-queue` | newest `sanctions_checks` row that screened each vendor | one `DISTINCT ON (coalesce(screened_vendor_id, vendor_id)) … ORDER BY …, checked_at DESC, id DESC` (`services/screened_vendor`), plus one more only when a row on the page predates migration 0202 |
 
 All three were fanned out per row. Each individual query was index-only and
 cheap **on the database**, which is why none of them ever appeared in a
@@ -853,6 +858,11 @@ not this vendor (decisions §477):
   covering it), `active_adjudications` (every unrevoked one), and
   `adjudicate_refusal` / `revoke_adjudication_refusal`, from the gates the two
   endpoints raise.
+- **The vendor's own screen, never a merged one's.** The screen shown, stamped
+  and re-applied is the newest that screened this vendor
+  (`services/screened_vendor`, decisions §946). Where a merge from before
+  migration 0202 left that unknown, adjudicate answers
+  `sanctions_adjudication_no_screen` until the vendor is screened again.
 - **The stamp covers the screen the reviewer saw.** Adjudicate posts
   `sanctions_check_id`; a newer stored screen answers 409
   `sanctions_adjudication_stale_screen`.
