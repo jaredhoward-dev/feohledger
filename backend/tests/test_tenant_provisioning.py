@@ -78,6 +78,7 @@ def test_control_tables_are_the_expected_control_plane_set():
             "webhook_subscriptions",
             "webhook_deliveries",
             "webauthn_credentials",
+            "webauthn_credential_workspaces",
             "provider_credentials",
             "workspace_closures",
             "subprocessor_notices",
