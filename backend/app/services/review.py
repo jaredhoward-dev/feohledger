@@ -555,6 +555,26 @@ async def cfo_signature_required(
         return False
 
 
+def _escalation_will_come(instance, *, changed_fields: Collection[str] = ()) -> bool:
+    """Whether the escalation sweep will reach the chain on ``instance``, as
+    ``approval_chain.refuse_before_escalation`` needs to know before it tells
+    somebody to wait: the sweep is switched on, and the invoice is stored with
+    an active workflow whose own steps are a chain, which is where the sweep
+    looks. ``instance`` is the row as it was before this approval, ``None`` when
+    there was none: a refusal takes back whatever the approval created. The same
+    goes for a correction to a figure or a routing input, so with one the chain
+    left behind may be another chain."""
+    from app.config import settings
+    from app.services.approval_chain import CHAIN_RESET_FIELDS
+
+    if instance is None or not settings.approval_escalation_enabled:
+        return False
+    if CHAIN_RESET_FIELDS.intersection(changed_fields):
+        return False
+    step = _approval_step_of(getattr(instance, "steps_config_snapshot", None))
+    return instance.state == "active" and step.get("approver_strategy") == "chain"
+
+
 async def _refuse_unreadable(
     db: AsyncSession | None, invoice: Invoice, instance, exc: UnreadableApprovalStep
 ) -> NoReturn:
@@ -994,7 +1014,8 @@ async def review_refusals(
     * the permission ``require_permission(invoice.approve)`` checks;
     * :func:`refuse_unless_in_review`;
     * :func:`_identity_gates`, :func:`_figure_gates`;
-    * for a chain, :func:`_chain_level_gate` and
+    * for a chain, :func:`_chain_level_gate`,
+      ``approval_chain.refuse_before_escalation`` and
       ``approval_chain.advance_approval_chain`` (level reuse, a seat a later
       level needs) on a SCRATCH copy
       of the workflow instance's state, so reading the verdict writes nothing.
@@ -1026,6 +1047,7 @@ async def review_refusals(
         advance_approval_chain,
         delegated_seat,
         later_seat_signers,
+        refuse_before_escalation,
         refused_at_later_levels,
     )
 
@@ -1093,6 +1115,19 @@ async def review_refusals(
                 approvers=approvers,
                 seat_signers=seat_signers,
             )
+            if _escalation_will_come(instance):
+                await refuse_before_escalation(
+                    db,
+                    scratch,
+                    invoice,
+                    actor.id,
+                    approval_config,
+                    on_behalf_of=seat,
+                    seat_signers=seat_signers,
+                    receipt_recorder_ids=receipt_recorders,
+                    inspection_recorder_ids=inspection_recorders,
+                    approvers=approvers,
+                )
             advance_approval_chain(
                 scratch,
                 actor.id,
@@ -1337,6 +1372,7 @@ async def approve_invoice(
         advance_approval_chain,
         delegated_seat,
         later_seat_signers,
+        refuse_before_escalation,
         refused_at_later_levels,
     )
     from app.services.invoice_warnings import reraise_holds_cleared_by_an_approver
@@ -1349,6 +1385,7 @@ async def approve_invoice(
     # An invoice stored without an instance gets it first, or a chain would have
     # nowhere to record its levels (decisions §891).
     instance = await get_workflow_instance(db, invoice.id)
+    had_instance = instance is not None
     if instance is None:
         instance = await ensure_workflow_instance(db, invoice)
     approval_config: dict = await resolve_approval_config(db, invoice, instance)
@@ -1556,6 +1593,20 @@ async def approve_invoice(
             inspection_recorder_ids=None if corrections else inspection_recorders,
             seat_signers=seat_signers,
         )
+        # A seat on this very level that only its escalation can fill may need
+        # the same person (`approval_wait_for_escalation`, decisions §922).
+        if had_instance and _escalation_will_come(instance, changed_fields=field_diff or ()):
+            await refuse_before_escalation(
+                db,
+                instance,
+                invoice,
+                actor_id,
+                approval_config,
+                on_behalf_of=on_behalf_of,
+                seat_signers=seat_signers,
+                receipt_recorder_ids=None if corrections else receipt_recorders,
+                inspection_recorder_ids=None if corrections else inspection_recorders,
+            )
         # Records the approval; refuses an approver who already signed another
         # level (`approval_level_reuse`) and one a later level cannot clear
         # without (`approval_seat_needed_later`, decisions §885).
@@ -1580,8 +1631,9 @@ async def approve_invoice(
         if not chain_complete:
             # A level this chain still has to clear may be one segregation has
             # made unclearable (an `all` seat held by an implicated actor, no
-            # eligible escalation): say so on the queue rather than leave the
-            # invoice silently stranded (decisions §606).
+            # eligible escalation), or one short of a CFO (decisions §922): say
+            # so on the queue rather than leave the invoice silently stranded
+            # (decisions §606).
             from app.services.approval_chain_conflict import surface_segregation_conflict
 
             await surface_segregation_conflict(

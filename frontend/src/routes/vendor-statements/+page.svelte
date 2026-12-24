@@ -7,6 +7,7 @@
 		RECON_STATUS_TONES,
 		unknownAmountLineTotal,
 		unconvertedThresholdTotal,
+		closeThresholdLabelKey,
 		closeThresholdText
 	} from '#lib/types/vendorStatementRecon.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
@@ -88,11 +89,12 @@
 	let unknownAmountLines = $state(0);
 	let unconvertedVendors = $state(0);
 	let thresholdText = $state<string | null>(null);
+	let thresholdKey = $state(closeThresholdLabelKey(undefined));
 	// One line under the card: the threshold in its own currency, then whatever
 	// blocks close regardless of it.
 	let closeSub = $derived(
 		[
-			thresholdText ? m('vendorStatements.kpi.threshold', { amount: thresholdText }) : null,
+			thresholdText ? m(thresholdKey, { amount: thresholdText }) : null,
 			unknownAmountLines > 0 ? m('vendorStatements.kpi.unknownAmountLines', { n: unknownAmountLines }) : null,
 			unconvertedVendors > 0 ? m('vendorStatements.kpi.noRate', { n: unconvertedVendors }) : null
 		]
@@ -246,6 +248,7 @@
 			unknownAmountLines = unknownAmountLineTotal(data);
 			unconvertedVendors = unconvertedThresholdTotal(data);
 			thresholdText = closeThresholdText(data);
+			thresholdKey = closeThresholdLabelKey(data.materiality_source);
 		} catch {
 			closeReady = null;
 			blockingCount = 0;

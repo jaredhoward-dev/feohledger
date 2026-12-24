@@ -1652,7 +1652,7 @@ is seen by whichever of the two runs second.
 | The voided payment | The invoice now | Flag (`fraud_flag`, blocks the run and the ERP push) | Raisers (one flag each; none can clear their own) |
 |---|---|---|---|
 | stamped | another vendor | `payee_changed_since_paid` | every steward on the merge chain from the paid vendor to the current one |
-| stamped | same vendor, other bank fingerprint, or one that cannot be recomputed (no fingerprint, or its key in neither setting) | `payee_changed_since_paid` | every approver of a bank change since the stamp |
+| stamped | same vendor, other bank fingerprint, or one that cannot be recomputed (no fingerprint, or its key in neither setting) | `payee_changed_since_paid` | every approver of a bank change applied to that vendor since the stamp (one approved before migration 0197 and possibly moved by a merge counts too, §917) |
 | stamped | same vendor, same fingerprint | none | |
 | unstamped (paid before 0128) | a merge into its vendor since the payment was booked | `payee_unrecorded_after_merge` | the stewards of those merges |
 | unstamped | a bank change approved since the payment was booked | `vendor_bank_changed` (`services/vendor_bank_change.reflag_voided_invoice_for_bank_change`) | every approver of those changes |

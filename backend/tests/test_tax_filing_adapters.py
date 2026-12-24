@@ -16,6 +16,9 @@ from app.services.tax_filing_adapters.base import (
     IN_FORCE_STATUSES,
     FilingBatchResult,
     FilingFormResult,
+    FilingStatusUnsupportedError,
+    SentForm,
+    final_answer,
     status_to_store,
 )
 
@@ -355,3 +358,135 @@ def test_the_api_stores_a_clean_verdict_as_given():
     assert status_to_store(_batch("partial", confirmation="C", accepted=1)) == BATCH_PARTIAL
     assert status_to_store(_batch("pending", confirmation="C")) == BATCH_PENDING
     assert BATCH_REJECTED not in IN_FORCE_STATUSES
+
+
+# --- reading a pending batch's status (decisions §914) ----------------------
+
+_SENT = [SentForm("v1", "1099-NEC"), SentForm("v2", "1099-NEC")]
+
+
+def _answered(status, *forms, confirmation="C-1"):
+    """An answer to a status read. ``forms``: FilingFormResult entries."""
+    return FilingBatchResult(
+        status=status,
+        provider="mock",
+        confirmation_number=confirmation,
+        tax_year=2026,
+        submitted_count=0,
+        accepted_count=0,
+        rejected_count=0,
+        forms=list(forms),
+        reason_code=None,
+    )
+
+
+def _one(vendor, accepted, *, form_type="1099-NEC", pending=False):
+    return FilingFormResult(vendor, form_type, accepted=accepted, reason_code=None, pending=pending)
+
+
+def _final(answer, sent=None):
+    return final_answer(answer, confirmation_number="C-1", sent=_SENT if sent is None else sent)
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "accepted", "rejected"),
+    [
+        (_answered("accepted", _one("v1", True), _one("v2", True)), BATCH_ACCEPTED, 2, 0),
+        (_answered("partial", _one("v1", True), _one("v2", False)), BATCH_PARTIAL, 1, 1),
+        # Refused as a whole: the stored confirmation number was its receipt.
+        (_answered("rejected"), BATCH_REJECTED, 0, 2),
+        (_answered("rejected", _one("v1", False), _one("v2", False)), BATCH_REJECTED, 0, 2),
+    ],
+)
+def test_an_explicit_answer_for_every_form_is_final(answer, status, accepted, rejected):
+    outcome = _final(answer)
+    assert outcome is not None
+    assert (outcome.status, outcome.submitted_count) == (status, 2)
+    # Counted from the forms, never copied from the partner's own totals.
+    assert (outcome.accepted_count, outcome.rejected_count) == (accepted, rejected)
+    assert outcome.confirmation_number == "C-1"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _answered("pending"),
+        _answered("processing"),
+        _answered(""),
+        # The word alone, or an answer for some of the forms.
+        _answered("accepted"),
+        _answered("accepted", _one("v1", True)),
+        _answered("partial", _one("v1", True)),
+        _answered("rejected", _one("v1", False)),
+        # A form still open.
+        _answered("accepted", _one("v1", True), _one("v2", False, pending=True)),
+        # The word and the forms disagree.
+        _answered("accepted", _one("v1", True), _one("v2", False)),
+        _answered("partial", _one("v1", True), _one("v2", True)),
+        _answered("partial", _one("v1", False), _one("v2", False)),
+        _answered("rejected", _one("v1", True), _one("v2", False)),
+        # Not this batch: another confirmation, vendor or form; one form twice.
+        _answered("rejected", confirmation="C-2"),
+        _answered("accepted", _one("v1", True), _one("v3", True)),
+        _answered("accepted", _one("v1", True), _one("v2", True, form_type="1099-MISC")),
+        _answered("partial", _one("v1", True), _one("v1", False)),
+    ],
+)
+def test_anything_short_of_a_final_answer_changes_nothing(answer):
+    assert _final(answer) is None
+
+
+def test_a_bare_rejection_does_not_undo_forms_the_partner_had_accepted():
+    """`rejected` lets every form be sent again. After an acceptance it takes
+    the partner's word on each form, not one word for the batch."""
+
+    def _after_one_accepted(answer):
+        return final_answer(answer, confirmation_number="C-1", sent=_SENT, accepted_before=1)
+
+    assert _after_one_accepted(_answered("rejected")) is None
+    each = _answered("rejected", _one("v1", False), _one("v2", False))
+    assert _after_one_accepted(each).status == BATCH_REJECTED
+
+
+def test_a_batch_whose_forms_are_not_on_record_is_never_settled():
+    assert _final(_answered("rejected"), sent=[]) is None
+
+
+def test_the_final_answer_names_our_vendor_and_form_not_the_partners_echo():
+    outcome = _final(
+        _answered("accepted", _one("V1", True, form_type=""), _one(" v2 ", True, form_type=""))
+    )
+    assert [(f.vendor_id, f.form_type) for f in outcome.forms] == [
+        ("v1", "1099-NEC"),
+        ("v2", "1099-NEC"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("simulate", "expected"),
+    [(None, "accepted"), ("partial", "partial"), ("rejected", "rejected"), ("pending", None)],
+)
+async def test_the_mock_answers_a_status_read(simulate, expected):
+    adapter = get_tax_filing_adapter({"provider": "mock", "simulate_status": simulate})
+    answer = await adapter.read_status(
+        tax_year=2026, confirmation_number="C-1", submission_reference="k", forms=_SENT
+    )
+    outcome = _final(answer)
+    assert (outcome.status if outcome else None) == expected
+
+
+@pytest.mark.asyncio
+async def test_tax1099_refuses_a_status_read_and_calls_nobody(monkeypatch):
+    """No status endpoint could be confirmed, so none is guessed at, with a
+    key configured or without."""
+
+    def _no_client(*_args, **_kwargs):
+        raise AssertionError("no request may be made to an unconfirmed endpoint")
+
+    monkeypatch.setattr(httpx, "AsyncClient", _no_client)
+    for config in ({"provider": "tax1099"}, {"provider": "tax1099", "api_key": "k"}):
+        with pytest.raises(FilingStatusUnsupportedError):
+            await get_tax_filing_adapter(config).read_status(
+                tax_year=2026, confirmation_number="C-1", submission_reference="k", forms=_SENT
+            )

@@ -228,6 +228,33 @@ export interface Filing1099Response {
 	replaces_filing_id: string | null;
 }
 
+/** One stored batch of the year, in any status: an entry of the report's
+ *  `filings`, and the answer of `POST /api/tax/1099/filings/{id}/check-status`
+ *  (decisions §914). No vendor, amount or TIN. */
+export interface Filing1099Summary {
+	filing_id: string;
+	year: number;
+	/** `null` when the stored row does not say which form it was for. */
+	form_type: string | null;
+	provider: string;
+	/** `pending` | `accepted` | `partial` | `rejected`. */
+	status: string;
+	confirmation_number: string | null;
+	submitted_count: number;
+	accepted_count: number;
+	rejected_count: number;
+	submitted_at: string;
+	attempt: number;
+	/** The rejected batch this one replaces, and when that one was sent. */
+	replaces_filing_id: string | null;
+	replaces_submitted_at: string | null;
+}
+
+export interface Filing1099StatusCheck extends Filing1099Summary {
+	/** True only for the call that recorded the partner's final answer. */
+	changed: boolean;
+}
+
 /** The per-box detail behind one filed form. PII-free: vendor id, box codes
  *  and amounts — never a name or TIN. */
 export interface Filing1099BoxBreakdown {
@@ -257,6 +284,9 @@ export interface Report1099 {
 	/** A filing exists for the year in any status but `rejected`. This and the
 	 *  three counts are optional so a response from before them parses. */
 	filing_in_force?: boolean;
+	/** The year's batches, oldest first, rejected ones included. Optional so a
+	 *  response from before it parses. */
+	filings?: Filing1099Summary[];
 	/** Rows with `changed_since_filing`; the next two count its two causes, and
 	 *  one vendor can be in both. */
 	vendor_count_changed_since_filing?: number;

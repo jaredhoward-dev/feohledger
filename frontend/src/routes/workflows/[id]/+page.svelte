@@ -6,8 +6,10 @@
 	import { guardUnsavedChanges } from '#lib/stores/unsavedChanges.svelte.ts';
 	import {
 		approversNamedUnseen,
+		chainProblem,
 		renumberSteps,
 		stepToMend,
+		storedList,
 		withHiddenValuesReset,
 		withoutApprover
 	} from '#lib/utils/workflowSteps.ts';
@@ -16,6 +18,7 @@
 	import { workflowStore } from '#lib/stores/workflows.svelte.ts';
 	import { adminStore } from '#lib/stores/admin.svelte.ts';
 	import { api, ApiError } from '#lib/api.ts';
+	import { codedRefusalText } from '#lib/api/refusalRegistry.svelte.ts';
 	import { createRequestSequencer } from '#lib/utils/requestSequence.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
@@ -27,6 +30,7 @@
 	import ApprovalMatrixEditor from '#lib/components/modals/ApprovalMatrixEditor.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
+	import FieldWarning from '#lib/components/ui/FieldWarning.svelte';
 	import WorkflowCanvas from '#lib/components/workflow-builder/WorkflowCanvas.svelte';
 	import StepPalette from '#lib/components/workflow-builder/StepPalette.svelte';
 	import ConditionBuilder from '#lib/components/workflow-builder/ConditionBuilder.svelte';
@@ -158,6 +162,7 @@
 			nameInput = wf.name;
 			descInput = wf.description ?? '';
 			selectedIndex = 0;
+			dirty = false;
 		} catch (e) {
 			// `isCurrentRequest`, not `canCommit`: a load superseded by a local
 			// edit still failed, and no newer load is coming to report it.
@@ -251,7 +256,10 @@
 				cfg.auto_approve_below,
 				cfg.require_cfo_above,
 				cfg.max_invoice_amount,
-				...(cfg.approval_chain ?? []).flatMap((level) => [level.min_amount, level.max_amount]),
+				...(storedList(cfg.approval_chain) ?? []).flatMap((level) => [
+					level?.min_amount,
+					level?.max_amount,
+				]),
 			];
 			return thresholds.some(
 				(value) =>
@@ -273,14 +281,30 @@
 			toast(m('common.amountInvalid'), 'error');
 			return;
 		}
+		// Said before the save is sent, and the step it is on opened: the level
+		// itself shows what is wrong (decisions §921).
+		const problem = chainProblem(steps);
+		if (problem) {
+			toast(
+				codedRefusalText(problem.code, problem.params, m) ??
+					m('workflows.builder.toast.saveFailed'),
+				'error'
+			);
+			await showStep(problem.index);
+			return;
+		}
 		saving = true;
 		try {
-			await workflowStore.update(workflow.id, {
+			const saved = await workflowStore.update(workflow.id, {
 				name: nameInput.trim(),
 				description: descInput.trim() || undefined,
 				steps,
 			});
-			dirty = false;
+			// The page may show another workflow by now; this answer is not its.
+			if (workflow?.id === saved.id) {
+				workflow = saved;
+				dirty = false;
+			}
 			toast(m('workflows.builder.toast.saved'), 'success');
 		} catch (e: unknown) {
 			toast(e instanceof Error ? e.message : m('workflows.builder.toast.saveFailed'), 'error');
@@ -298,10 +322,13 @@
 
 	/** Open the step that names someone who is not an active member. */
 	async function showStepToMend() {
-		selectedIndex = stepToMend(
-			steps,
-			new Set(members.filter((u) => u.is_active).map((u) => u.id))
+		await showStep(
+			stepToMend(steps, new Set(members.filter((u) => u.is_active).map((u) => u.id)))
 		);
+	}
+
+	async function showStep(index: number) {
+		selectedIndex = index;
 		await tick();
 		if (configPanel) revealElement(configPanel);
 	}
@@ -312,7 +339,7 @@
 			const updated = await workflowStore.update(workflow.id, {
 				is_active: !workflow.is_active,
 			});
-			workflow = updated;
+			if (workflow?.id === updated.id) workflow = updated;
 			toast(
 				updated.is_active
 					? m('workflows.builder.toast.activated')
@@ -408,6 +435,18 @@
 				oninput={() => markDirty()}
 			/>
 		</div>
+
+		<!-- What the server found doubtful about the steps as they are stored: with
+		     edits on the canvas it no longer speaks of what is shown. -->
+		{#if !dirty}
+			{#each workflow.approval_warnings ?? [] as warning}
+				<FieldWarning
+					show
+					message={codedRefusalText(warning.code, warning.params, m) ?? warning.message}
+					testId="workflow-approval-warning"
+				/>
+			{/each}
+		{/if}
 
 		<div class="editor">
 			<!-- Left: step library (click to add) -->
@@ -658,7 +697,7 @@
 										{m('workflows.builder.approval.matrixHint')}
 									</p>
 									<ApprovalMatrixEditor
-										chain={cfg.approval_chain ?? []}
+										chain={storedList(cfg.approval_chain) ?? []}
 										users={members}
 										onchange={(next: ApprovalLevelConfig[]) =>
 											updateStepConfig(selectedIndex, 'approval_chain', next)}

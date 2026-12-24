@@ -431,6 +431,21 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String paymentsUsdReported(String amount) {
+    return 'Valor em dólares americanos para o 1099: $amount';
+  }
+
+  @override
+  String paymentsUsdRateSource(String source) {
+    return 'Fonte da taxa: $source';
+  }
+
+  @override
+  String paymentsUsdRateDate(String date) {
+    return 'Data da taxa: $date';
+  }
+
+  @override
   String get paymentStatusPending => 'Pendente';
 
   @override
@@ -740,6 +755,11 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {
     return 'Se aprovar aqui, o nível posterior «$level» ficará sem aprovadores suficientes, porque cada pessoa só pode aprovar um nível desta cadeia. Outra pessoa tem de aprovar este nível. Se mais ninguém puder, rejeite a fatura e peça que seja registada novamente depois de os níveis serem alterados na definição do fluxo de trabalho.';
+  }
+
+  @override
+  String codedRefusalApprovalWaitForEscalation(String level) {
+    return 'Não aprove ainda «$level». O lugar de outro aprovador neste nível só poderá ser preenchido quando o nível for escalonado, e o escalonamento precisará da sua aprovação. Cada pessoa só pode aprovar um nível uma vez; se aprovar agora, ficarão poucos aprovadores. Espere que o nível seja escalonado e aprove depois.';
   }
 
   @override
@@ -4251,6 +4271,11 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionApprovalChainCfoShortfall(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e poucos dos aprovadores que ainda podem assinar ali são CFO ou têm um CFO como delegado durante a ausência. Nenhum escalonamento pode trazer o suficiente. Um aprovador indicado nesse nível pode definir como delegado durante a ausência um CFO que possa aprovar esta fatura. Caso contrário, rejeite-a, indique um CFO nesse nível na definição do fluxo de trabalho e peça que ela seja registrada novamente.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -6681,6 +6706,21 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   }
 
   @override
+  String paymentsUsdReported(String amount) {
+    return 'Valor em dólares americanos para o 1099: $amount';
+  }
+
+  @override
+  String paymentsUsdRateSource(String source) {
+    return 'Fonte da taxa: $source';
+  }
+
+  @override
+  String paymentsUsdRateDate(String date) {
+    return 'Data da taxa: $date';
+  }
+
+  @override
   String get paymentStatusPending => 'Pendente';
 
   @override
@@ -6990,6 +7030,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {
     return 'Se você aprovar aqui, o nível posterior “$level” ficará sem aprovadores suficientes, porque cada pessoa só pode aprovar um nível desta cadeia. Outra pessoa precisa aprovar este nível. Se ninguém mais puder, rejeite a fatura e peça que ela seja registrada novamente depois que os níveis forem alterados na definição do fluxo de trabalho.';
+  }
+
+  @override
+  String codedRefusalApprovalWaitForEscalation(String level) {
+    return 'Não aprove “$level” ainda. O lugar de outro aprovador neste nível só poderá ser preenchido quando o nível for escalonado, e o escalonamento precisará da sua aprovação. Cada pessoa só pode aprovar um nível uma vez; se você aprovar agora, restarão poucos aprovadores. Espere o nível ser escalonado e aprove depois.';
   }
 
   @override
@@ -10497,6 +10542,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
     return 'A cadeia de aprovação não pode ser concluída em $levels: pelo menos um aprovador indicado nesse nível participou da criação desta fatura, então a segregação de funções recusa a aprovação dele, restam poucos aprovadores para assinar e nenhum escalonamento pode substituí-lo. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainCfoShortfall(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e poucos dos aprovadores que ainda podem assinar ali são CFO ou têm um CFO como delegado durante a ausência. Nenhum escalonamento pode trazer o suficiente. Um aprovador indicado nesse nível pode definir como delegado durante a ausência um CFO que possa aprovar esta fatura. Caso contrário, rejeite-a, indique um CFO nesse nível na definição do fluxo de trabalho e peça que ela seja registrada novamente.';
   }
 
   @override

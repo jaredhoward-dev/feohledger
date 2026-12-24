@@ -293,6 +293,7 @@ const codedRefusalCodes = <String>{
   'approval_segregation_inspector',
   'approval_level_reuse',
   'approval_seat_needed_later',
+  'approval_wait_for_escalation',
   'workflow_approval_invalid',
   'approval_not_named_approver',
   'approval_max_amount_exceeded',
@@ -443,6 +444,13 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       return level == null
           ? null
           : l.codedRefusalApprovalSeatNeededLater(level);
+    // The escalation of this very level, `params.level`, needs this approver
+    // (backend decisions §922).
+    case 'approval_wait_for_escalation':
+      final level = _str(params, 'level');
+      return level == null
+          ? null
+          : l.codedRefusalApprovalWaitForEscalation(level);
     // The invoice's stored approval step cannot be decided on; `level` is
     // absent for a setting of the step itself (backend decisions §885).
     case 'workflow_approval_invalid':

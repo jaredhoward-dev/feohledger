@@ -57,6 +57,7 @@ from app.api import (
     organization_adapter_providers,
     organization_billing_drift,
     organization_close,
+    organization_close_materiality,
     organization_controls,
     organization_credentials,
     organization_match_rules,
@@ -900,6 +901,9 @@ app.include_router(organization_match_rules.router, prefix="/api")
 # Hangs off /api/organization/billing-drift-thresholds — the audited writer of
 # the three billing-drift thresholds in settings.enrichment (decisions §804).
 app.include_router(organization_billing_drift.router, prefix="/api")
+# Hangs off /api/organization/close-materiality — the audited writer of the
+# vendor close-readiness threshold, settings.close_readiness (decisions §919).
+app.include_router(organization_close_materiality.router, prefix="/api")
 # Hangs off /api/organization/close — an administrator closing an unused
 # workspace (services/workspace_closure, decisions §306).
 app.include_router(organization_close.router, prefix="/api")

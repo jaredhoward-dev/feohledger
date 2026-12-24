@@ -47,6 +47,7 @@ const COVERED = [
 	'lib/components/modals/InvoiceModal.svelte',
 	'lib/components/modals/RunDetailModal.svelte',
 	'lib/components/organization/AgentAutonomyPanel.svelte',
+	'lib/components/organization/CloseMaterialityPanel.svelte',
 	'lib/components/organization/CloseWorkspacePanel.svelte',
 	'lib/components/organization/LineTotalCheckPanel.svelte',
 	'lib/components/organization/OrgSettingPanel.svelte',

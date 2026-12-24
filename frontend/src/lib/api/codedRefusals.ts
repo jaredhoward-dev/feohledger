@@ -661,6 +661,12 @@ const BUILDERS: Record<string, Builder> = {
 		typeof p.level === 'string' && p.level.trim()
 			? t('refusal.approvalSeatNeededLater', { level: p.level.trim() })
 			: null,
+	// `approval_chain.refuse_before_escalation` (decisions §922): this level's
+	// escalation needs the same person. `params.level` names the level.
+	approval_wait_for_escalation: (p, t) =>
+		typeof p.level === 'string' && p.level.trim()
+			? t('refusal.approvalWaitForEscalation', { level: p.level.trim() })
+			: null,
 	approval_not_named_approver: fixed('refusal.approvalNotNamedApprover'),
 	// `services/review.py::refuse_unless_in_review`
 	invoice_not_in_review: fixed('refusal.invoiceNotInReview'),
@@ -1086,6 +1092,10 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/tax.py` — the filing door (decisions §911).
 	tax_1099_nothing_to_file: fixed('refusal.tax1099NothingToFile'),
 	tax_1099_key_used_for_another_year: fixed('refusal.tax1099KeyUsedForAnotherYear'),
+	// Reading a pending filing's status from the partner (decisions §914).
+	tax_1099_filing_provider_changed: fixed('refusal.tax1099FilingProviderChanged'),
+	tax_1099_status_unsupported: fixed('refusal.tax1099StatusUnsupported'),
+	tax_1099_status_unavailable: fixed('refusal.tax1099StatusUnavailable'),
 	payment_usd_figure_not_completed: fixed('refusal.usdFigureNotCompleted'),
 	payment_usd_figure_established: (p, t) =>
 		t(USD_FIGURE_BASIS_KEYS[str(p, 'basis') ?? ''] ?? 'refusal.usdFigureEstablished'),
@@ -1205,6 +1215,39 @@ const BUILDERS: Record<string, Builder> = {
 			? t('refusal.workflowApprovalEnterAgain', { problem })
 			: problem;
 	},
+	// `services/workflow_signability.py` — steps saved, imported or put in force
+	// whose approval levels nobody could complete (decisions §921). The last is
+	// a warning on a workflow that was stored (`approval_warnings`).
+	workflow_level_band_empty: (p, t) =>
+		typeof p.step === 'number' && typeof p.level === 'number'
+			? t('refusal.workflowLevelBandEmpty', { step: p.step, level: p.level })
+			: null,
+	workflow_level_approvers_short: (p, t) =>
+		typeof p.step === 'number' &&
+		typeof p.level === 'number' &&
+		typeof p.required === 'number' &&
+		typeof p.people === 'number'
+			? t('refusal.workflowLevelApproversShort', {
+					step: p.step,
+					level: p.level,
+					required: p.required,
+					people: p.people
+				})
+			: null,
+	workflow_levels_share_approvers: (p, t) =>
+		typeof p.step === 'number' && Array.isArray(p.levels)
+			? t('refusal.workflowLevelsShareApprovers', {
+					step: p.step,
+					levels: formatList(p.levels, 'and')
+				})
+			: null,
+	workflow_levels_may_share_approvers: (p, t) =>
+		typeof p.step === 'number' && Array.isArray(p.levels)
+			? t('refusal.workflowLevelsMayShareApprovers', {
+					step: p.step,
+					levels: formatList(p.levels, 'and')
+				})
+			: null,
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {
 		const status = str(p, 'status');
@@ -1257,6 +1300,16 @@ const BUILDERS: Record<string, Builder> = {
 	// billing-drift threshold other than the stored one: the thresholds have
 	// their own audited writer (decisions §804).
 	billing_drift_threshold_owned: fixed('refusal.billingDriftThresholdOwned'),
+	// `api/organization_close_materiality.py` — the close-readiness threshold
+	// panel's save, and the generic PATCH naming its block (decisions §919).
+	close_materiality_places: (p, t) => {
+		const currency = str(p, 'currency');
+		return currency !== null && typeof p.places === 'number'
+			? t('refusal.closeMaterialityPlaces', { currency, places: p.places })
+			: null;
+	},
+	close_materiality_currency_changed: fixed('refusal.closeMaterialityCurrencyChanged'),
+	close_materiality_owned: fixed('refusal.closeMaterialityOwned'),
 	credit_memo_invoice_settled: (p, t) => {
 		const status = str(p, 'status');
 		return status === null

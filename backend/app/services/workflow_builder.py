@@ -40,6 +40,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.api.refusals import coded_refusal
 from app.schemas.workflow import STEP_CONFIG_MODELS, WorkflowStepConfig
+from app.services.workflow_signability import signability_problems
 from app.services.workflow_step_types import (
     BUILDER_STEP_TYPES,
     clashing_steps,
@@ -698,7 +699,7 @@ def validate_builder_steps(steps: list[dict], *, complete: bool = False) -> list
 
     Returns a list of human-readable error strings (empty list = valid).
 
-    Three checks:
+    Four checks:
 
     1. **Every step's ``type`` must be one the platform recognises** — a
        canonical engine step, a legacy alias, or one of the five builder types
@@ -716,6 +717,8 @@ def validate_builder_steps(steps: list[dict], *, complete: bool = False) -> list
     3. **The step itself** — its own fields and its config, by the models create
        and edit use (:func:`step_problems`, decisions §883), and the
        ``extraction`` step's ``auto_approve_threshold``.
+    4. **Whether anyone could complete the approval levels**
+       (``workflow_signability.signability_problems``, decisions §921).
     """
     errors: list[str] = []
     if not isinstance(steps, list):
@@ -724,6 +727,7 @@ def validate_builder_steps(steps: list[dict], *, complete: bool = False) -> list
     for p in step_problems(steps, complete=complete):
         level = "" if p.level is None else f" level {p.level}"
         errors.append(f"step {p.step}{level}: '{p.field}' is not valid: {p.why}")
+    errors += [problem["message"] for problem in signability_problems(steps)]
 
     step_numbers = [s.get("number") for s in steps if isinstance(s, dict)]
 

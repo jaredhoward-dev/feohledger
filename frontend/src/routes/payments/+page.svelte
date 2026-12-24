@@ -1,5 +1,8 @@
 <script lang="ts">
 	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
+	import VendorPicker from '#lib/components/ui/VendorPicker.svelte';
+	import { getVendorOption } from '#lib/api/vendors.ts';
+	import { vendorOptionLabel } from '#lib/utils/vendorPicker.ts';
 	import type { Payment, PaymentMethod, PaymentStatus } from '#lib/types/payment.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import { queueBlockedReasonKey } from '#lib/types/paymentQueue.ts';
@@ -63,7 +66,9 @@
 		PERM_PAYMENT_EXECUTE,
 		PERM_PAYMENT_RECORD_EXTERNAL,
 		PERM_PAYMENT_RUN_APPROVE,
-		PERM_PAYMENT_VOID
+		PERM_PAYMENT_VOID,
+		PERM_VENDOR_BLOCK,
+		PERM_VENDOR_MANAGE
 	} from '#lib/types/admin.ts';
 
 	// The run detail dialog is opened per run and is the heaviest thing this
@@ -156,7 +161,9 @@
 		queueCurrencyChips,
 		queueCurrencyFromUrl,
 		runIdFromUrl,
-		showQueueCurrencyChips
+		showQueueCurrencyChips,
+		VENDOR_ID_PARAM,
+		vendorIdFromUrl
 	} from '#lib/utils/paymentsUrl.ts';
 	import SortableHeader from '#lib/components/ui/SortableHeader.svelte';
 	import { clearSort, sortFromUrl, toggleSort, type SortOrder } from '#lib/utils/sort.ts';
@@ -234,6 +241,12 @@
 	// leaves out for want of a US-dollar figure, resolved by the server with
 	// the 1099's own rule (decisions §912). `/tax` links here with it.
 	let needsUsdFigure = $state(needsUsdFigureFromUrl(page.url.searchParams));
+	// `?vendor_id=<id>` (History): only the payments of that vendor's invoices.
+	// The server filters the list and the chip counts alike. `vendorLabel` is
+	// the picker's text for it: a link carries the id only, and the picker
+	// forgets its own choice when the tab unmounts it.
+	let vendorId = $state(vendorIdFromUrl(page.url.searchParams));
+	let vendorLabel = $state<string | null>(null);
 
 	// Only the history table's headers are read back (`sortFromUrl`).
 	// `date` is the History tab's one date column: the day a settled payment
@@ -268,6 +281,8 @@
 			if (needsUsdFigure && activeTab === 'history')
 				url.searchParams.set(NEEDS_USD_FIGURE_PARAM, 'true');
 			else url.searchParams.delete(NEEDS_USD_FIGURE_PARAM);
+			if (vendorId && activeTab === 'history') url.searchParams.set(VENDOR_ID_PARAM, vendorId);
+			else url.searchParams.delete(VENDOR_ID_PARAM);
 			if (sortField && activeTab === 'history') {
 				url.searchParams.set('sort', sortField);
 				url.searchParams.set('order', sortOrder);
@@ -1088,6 +1103,30 @@
 		return !!auth.user && auth.can(PERM_PAYMENT_RECORD_EXTERNAL);
 	}
 
+	/** Who `GET /api/vendors` answers (`vendors.py::_VENDOR_READ`): the picker's
+	 *  list. A payments-only custom role would get a control that cannot load. */
+	function canListVendors(): boolean {
+		return (
+			auth.hasAnyRole('admin', 'ap_manager', 'cfo') ||
+			auth.can(PERM_VENDOR_MANAGE) ||
+			auth.can(PERM_VENDOR_BLOCK)
+		);
+	}
+
+	// Names the vendor a link opened History with; a vendor picked here brings
+	// its own label. A failed read, or a vendor outside the reader's
+	// entity, leaves the picker saying a vendor is set that it cannot name.
+	$effect(() => {
+		const linked = untrack(() => vendorId);
+		if (!linked || untrack(() => vendorLabel) || !canListVendors()) return;
+		getVendorOption(linked).then(
+			(vendor) => {
+				if (vendor && vendorId === linked) vendorLabel = vendorOptionLabel(vendor);
+			},
+			() => {}
+		);
+	});
+
 	/** The queue's actions column is drawn when the caller holds either of
 	 *  its two row actions (compare routes, record as paid). */
 	function hasQueueActions(): boolean {
@@ -1687,6 +1726,7 @@
 		const params: Record<string, string> = {};
 		if (activeStatus !== 'all') params.status = activeStatus;
 		if (needsUsdFigure) params[NEEDS_USD_FIGURE_PARAM] = 'true';
+		if (vendorId) params[VENDOR_ID_PARAM] = vendorId;
 		// `untrack`: `buildParams()` is also called from the tab-change `$effect`
 		// below. A plain read of `search` here would make THAT effect depend on
 		// `search` too (Svelte tracks reads transitively through called
@@ -1714,7 +1754,7 @@
 	// first visit blamed filters nobody had set. A failed load renders
 	// `<LoadError>` instead of the table (see the template).
 	let historyFiltered = $derived(
-		search.trim() !== '' || activeStatus !== 'all' || needsUsdFigure
+		search.trim() !== '' || activeStatus !== 'all' || needsUsdFigure || vendorId !== ''
 	);
 
 	function retryHistory() {
@@ -1759,6 +1799,7 @@
 		if (activeTab === 'history') {
 			activeStatus;
 			needsUsdFigure;
+			vendorId;
 			// `.catch`: fire-and-forget from an $effect — `paymentStore.errored`
 			// renders the failure, so the re-thrown rejection has no other home.
 			paymentStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method; routes through api.get
@@ -2657,6 +2698,21 @@
 				placeholder={m('payments.search.placeholder')}
 				ariaLabel={m('payments.search.aria')}
 			/>
+			<!-- Kept on screen while a vendor is set, whoever is reading, so a
+			     link that set it can be cleared. -->
+			{#if vendorId || canListVendors()}
+				<div class="vendor-filter">
+					<VendorPicker
+						bind:value={vendorId}
+						ariaLabel={m('payments.history.filter.vendor')}
+						placeholder={m('payments.history.filter.vendor')}
+						selectedLabel={vendorLabel}
+						compact
+						testid="history-vendor-filter"
+						onselect={(vendor) => (vendorLabel = vendor ? vendorOptionLabel(vendor) : null)}
+					/>
+				</div>
+			{/if}
 			<FilterChips chips={historyChips} bind:active={activeStatus} />
 			<!-- The payments the 1099 is leaving out (decisions §912). Offered
 			     to whoever may record a figure, and always while it is on, so a
@@ -5296,7 +5352,17 @@
 		letter-spacing: 0.06em;
 	}
 
+	/* The picker sizes itself for a row; here the wrapper owns the width, so
+	   the stacked phone layout below cannot read that width as a height. */
+	.vendor-filter {
+		flex: 0 1 220px;
+	}
+
 	@media (max-width: 768px) {
+		.vendor-filter {
+			flex: none;
+		}
+
 		.summary-cards {
 			grid-template-columns: repeat(2, 1fr);
 		}

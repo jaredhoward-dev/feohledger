@@ -383,6 +383,14 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('billing_drift_threshold_invalid', { field: 'x' }, deT)).toBeNull();
 	});
 
+	it('states how many decimals a close-readiness threshold may have', () => {
+		const say = (places: number) =>
+			codedRefusalText('close_materiality_places', { currency: 'XYZ', places }, enT);
+		expect(say(0)).toBe('An amount in XYZ can have no decimal places.');
+		expect(say(2)).toBe('An amount in XYZ can have at most 2 decimal places.');
+		expect(codedRefusalText('close_materiality_places', { currency: 'XYZ' }, enT)).toBeNull();
+	});
+
 	it('states a refused workspace closure only when it can read the blockers', () => {
 		expect(
 			codedRefusalText('workspace_close_refused', { blockers: ['payments'] }, deT)
@@ -746,6 +754,27 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText(code, { step: 1, level: 1 }, enT)).toBeNull();
 	});
 
+	it('states what is wrong with approval levels nobody could complete (decisions §921)', () => {
+		const together = { step: 7, levels: [2, 5] };
+		const cases: [string, Record<string, unknown>, string[]][] = [
+			['workflow_level_band_empty', { step: 7, level: 3 }, ['7', '3']],
+			[
+				'workflow_level_approvers_short',
+				{ step: 7, level: 3, required: 9, people: 4 },
+				['7', '3', '9', '4']
+			],
+			['workflow_levels_share_approvers', together, ['7', '2', '5']],
+			['workflow_levels_may_share_approvers', together, ['7', '2', '5']]
+		];
+		for (const [code, params, parts] of cases) {
+			for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+				const text = codedRefusalText(code, params, translator(catalogue as typeof en, loc));
+				for (const part of parts) expect(text, `${code} ${loc}`).toContain(part);
+			}
+			expect(codedRefusalText(code, { step: 7 }, enT)).toBeNull();
+		}
+	});
+
 	it("names an expense report's status by its label, and refuses without one", () => {
 		expect(codedRefusalText('expense_report_not_draft', { status: 'submitted' }, enT)).toContain(
 			EN_ALL['expenses.reports.status.submitted']
@@ -942,6 +971,31 @@ describe('codedRefusalText', () => {
 		// No level to name: the server's own sentence is shown instead.
 		for (const params of [{}, { level: ' ' }, { level: 2 }]) {
 			expect(codedRefusalText('approval_seat_needed_later', params, enT)).toBeNull();
+		}
+	});
+
+	it('names the level whose escalation needs the approver, in all six locales (§922)', () => {
+		const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+		const texts = Object.entries(locales).map(([locale, messages]) => {
+			const text = codedRefusalText(
+				'approval_wait_for_escalation',
+				{ level: ' CFO sign-off ' },
+				translator(messages, locale)
+			);
+			expect(text, locale).toBe(
+				interpolate(
+					messages['refusal.approvalWaitForEscalation'],
+					{ level: 'CFO sign-off' },
+					locale
+				)
+			);
+			expect(text, locale).toContain('CFO sign-off');
+			return text;
+		});
+		expect(new Set(texts).size).toBe(texts.length);
+		// No level to name: the server's own sentence is shown instead.
+		for (const params of [{}, { level: ' ' }, { level: 2 }]) {
+			expect(codedRefusalText('approval_wait_for_escalation', params, enT)).toBeNull();
 		}
 	});
 

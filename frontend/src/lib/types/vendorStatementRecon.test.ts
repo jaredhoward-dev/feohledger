@@ -14,6 +14,7 @@ import {
 	sourceStatementFilename,
 	unknownAmountLineTotal,
 	unconvertedThresholdTotal,
+	closeThresholdLabelKey,
 	closeThresholdText
 } from './vendorStatementRecon';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
@@ -218,6 +219,13 @@ describe('close-readiness threshold', () => {
 		expect(closeThresholdText({ materiality_threshold: 1000, materiality_currency: '' })).toBeNull();
 		expect(closeThresholdText({ materiality_threshold: 1000 })).toBeNull();
 		expect(closeThresholdText(null)).toBeNull();
+	});
+
+	it('says whose figure it is, and stays neutral when the answer does not', () => {
+		expect(EN_ALL[closeThresholdLabelKey('workspace')]).toBe('Workspace threshold {amount}');
+		expect(EN_ALL[closeThresholdLabelKey('platform_default')]).toBe('Default threshold {amount}');
+		expect(EN_ALL[closeThresholdLabelKey('request')]).toBe('Threshold {amount}');
+		expect(EN_ALL[closeThresholdLabelKey(undefined)]).toBe('Threshold {amount}');
 	});
 
 	it('counts the vendors no exchange rate could judge', () => {

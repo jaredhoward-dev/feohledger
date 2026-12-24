@@ -9,11 +9,15 @@ parsed to UUID in the router. See
 
 from __future__ import annotations
 
+from datetime import datetime
+from decimal import Decimal
+
 from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.currency import CurrencyCode
 from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
+from app.services.statement_close_materiality import MaterialitySource
 from app.utils.minor_units import excess_places
 
 
@@ -198,15 +202,37 @@ class CloseReadinessVendor(BaseModel):
     threshold_unconverted: bool = False
 
 
+class CloseReadinessFxRate(BaseModel):
+    """A rate the threshold was converted at. ``as_of`` is the moment the
+    provider says it is of; ``stale`` means the provider is unreachable and
+    this is its last good rate (decisions §920)."""
+
+    source_currency: str
+    target_currency: str
+    # A rate, not money: an exact decimal string on the wire.
+    rate: Decimal
+    as_of: datetime
+    stale: bool
+
+
 class CloseReadinessResponse(BaseModel):
-    # An amount of ``materiality_currency`` (the organisation's reporting
-    # currency), not of each run's own. "" when the reporting currency is
-    # misconfigured: nothing can then be judged against the threshold.
+    # An amount of ``materiality_currency``, not of each run's own. That is the
+    # reporting currency, except for a workspace figure set before the
+    # reporting currency changed, which stays in the currency it was set in
+    # (decisions §919). "" when the currency is misconfigured: nothing can then
+    # be judged against the threshold.
     materiality_threshold: MoneyAmount
     materiality_currency: str
+    # Which figure applied: this call's ``?materiality=``, the workspace's own
+    # setting, or the platform default.
+    materiality_source: MaterialitySource
     blocking_vendors: list[CloseReadinessVendor]
     is_close_ready: bool
     # Blocking vendors whose run could not be measured against the threshold
     # for want of a rate into the run's currency. Named as the reporting
     # rollups name the same condition.
     unconverted_count: int = 0
+    # Every rate this answer used, on the response rather than the vendor row:
+    # a vendor the converted threshold cleared is not listed, and the reader
+    # still has to see how old the rate that cleared it was.
+    fx_rates: list[CloseReadinessFxRate] = Field(default_factory=list)

@@ -283,6 +283,8 @@ An FX provider with no registered adapter raises `UnknownFxProviderError` (absen
 
 `services/international_payments.prepare_international_payment` calls `get_rate` exactly once at payment-submission time, persists the locked rate + `fx_locked_at` on the Payment row, and never re-fetches even if the market moves before settlement. The corridor selector decides whether an FX leg is needed (`requires_fx` on `CorridorChoice`); same-currency payments skip the lookup entirely. Per-org config in `Organization.settings.fx`. See `docs/international-payments.md`.
 
+**Two doors, by what the rate is for** (`../docs/decisions.md` §920). `get_fx_adapter` asks the provider every time: use it for any rate that is locked, stored or acted on. `get_display_fx_adapter(org.id, config)` (`display_cache.py`) puts a short-lived in-process cache in front of the same adapter, for a figure that is only shown and is worked out again on the next request: close readiness and the CFO dashboard's unrealized gain/loss today. It reuses a rate for `FEOH_FX_DISPLAY_CACHE_TTL_SECONDS`, makes one provider call for concurrent reads of one rate, and during an outage (unreachable, 5xx, 429) serves the last good rate until `FEOH_FX_DISPLAY_CACHE_MAX_STALE_SECONDS` after it was fetched. Any other failure is raised at once, and none is stored. The key is the workspace, the provider, a salted digest of its configuration, the pair and the rate date, so no workspace reads another's rate and a changed credential starts afresh. A display read must return `rates_used` (each with `as_of` and `stale`). `tests/test_fx_display_cache.py` lists every caller of both doors and fails on a new one.
+
 ### Supplier-financing adapters (`services/financing_adapters/`)
 
 ```python
@@ -403,10 +405,11 @@ class MyAdapter:
     provider_name = "my_provider"
     def __init__(self, config: dict | None = None): ...
     async def submit_batch(self, *, tax_year, forms, idempotency_key) -> FilingBatchResult: ...
+    async def read_status(self, *, tax_year, confirmation_number, submission_reference, forms) -> FilingBatchResult: ...
     async def test_connection(self) -> bool: ...
 ```
 
-Registered: `mock` (offline, deterministic, idempotent — the local-first default), `tax1099` (partner e-file skeleton — live key required). Selected per-org via `Organization.settings.tax.filing` → falls back to `FEOH_TAX_FILING_PROVIDER` (default `mock`). `POST /api/tax/1099/file` is idempotent on `(organization_id, idempotency_key)` via the `tax_1099_filings` table (a duplicate IRS filing is a real problem); the filing row carries no recipient TIN. **An adapter returns `rejected` only on the partner's explicit whole-batch rejection** (it frees the key for another send); a reply that is empty, unfinished or not understood is `pending`, and the confirmation number is always returned (decisions §911). See `docs/tax-1099.md`.
+Registered: `mock` (offline, deterministic, idempotent — the local-first default), `tax1099` (partner e-file skeleton — live key required). Selected per-org via `Organization.settings.tax.filing` → falls back to `FEOH_TAX_FILING_PROVIDER` (default `mock`). `POST /api/tax/1099/file` is idempotent on `(organization_id, idempotency_key)` via the `tax_1099_filings` table (a duplicate IRS filing is a real problem); the filing row carries no recipient TIN. **An adapter returns `rejected` only on the partner's explicit whole-batch rejection** (it frees the key for another send); a reply that is empty, unfinished or not understood is `pending`, and the confirmation number is always returned (decisions §911). **`read_status` never files**, and raises `FilingStatusUnsupportedError` when the provider has no confirmed way to ask (`tax1099` today); it never guesses a status (decisions §914). See `docs/tax-1099.md`.
 
 ### Exception-agent resolvers (`services/exception_agents/`)
 

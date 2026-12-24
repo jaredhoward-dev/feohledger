@@ -36,6 +36,9 @@ Columns
   (``POST /api/partner/children/{id}/members``); ``partner_org_id`` names the
   partner for the latter.
 * ``is_active`` — false while an admin has deactivated the pending row.
+* ``mail_sent_at`` — when the mail carrying the CURRENT token went; NULL when
+  none did (it failed, or has not been sent yet) and on rows from before the
+  column (decisions §918).
 * ``accepted_at`` / ``accepted_user_id`` / ``revoked_at`` — at most one is
   ever set; a live invitation has neither and an unexpired ``expires_at``.
 
@@ -47,7 +50,7 @@ workspace; ``tenant_deletion`` also sweeps it explicitly, the order being the
 check there), ``invited_by_id`` and ``accepted_user_id`` are set NULL when
 the account goes (they are records, not dependencies).
 
-Mirrored exactly by migration 0171 (``tests/test_schema_build_parity.py``).
+Mirrored exactly by migrations 0171 and 0198 (``tests/test_schema_build_parity.py``).
 """
 
 import uuid
@@ -131,6 +134,10 @@ class MembershipInvitation(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # When the mail with the current link went (``membership_invitations.
+    # note_mailed``); NULL: no mail is known to have carried it. What a
+    # partner's re-send reads to leave a fresh link alone (decisions §918).
+    mail_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     accepted_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")

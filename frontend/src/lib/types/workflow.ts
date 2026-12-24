@@ -235,6 +235,12 @@ export interface WorkflowDefinition {
 	is_default: boolean;
 	created_at: string;
 	updated_at: string | null;
+	/** Approval levels that could leave some invoices with nobody to sign, each
+	 *  in a coded refusal's shape (backend decisions §921). The list does not
+	 *  work it out and sends null. */
+	approval_warnings?:
+		| { code: string; message: string; params: Record<string, unknown> }[]
+		| null;
 }
 
 export const DEFAULT_EXTRACTION_CONFIG: ExtractionStepConfig = {

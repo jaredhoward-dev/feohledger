@@ -321,6 +321,28 @@ and no merge rewrites it: through A → B → C it stays A.
 Who may approve is unchanged: the requester checks read who asked, which a
 merge does not touch.
 
+**An approved change request says which vendor it was applied to** (decisions
+§917). A merge moves decided requests too, so `vendor_id` does not say whose
+account one changed. The approval writes `applied_to_vendor_id` (migration
+0197), and no merge rewrites it. "The bank changes on this vendor" is read
+through `services/applied_bank_changes`, never by `vendor_id`: the people
+refused the clearing of its sanctions hold, the hash of what a screen covered,
+and the approvers a voided payment's flag names.
+
+- NULL on an approved request means approved before 0197. Where no merge into
+  its vendor has happened since it was staged it cannot have moved, and is read
+  as applied to the vendor it is on; a merge records exactly those, for the
+  canonical vendor and the duplicates, before it moves anything.
+- Any other NULL is **unknown** and counts for every vendor it may have changed.
+  So a vendor merged before 0197 may refuse one person too many, until its next
+  approved bank change, rather than let through one who should be refused.
+
+**Approving locks the vendor, then the request,** the order the staging paths,
+the ERP sync and the merge use. The vendor to lock is read first with nothing
+held; if a merge moved the request in between, the approval answers the same
+409 `vendor_change_vendor_merged`. Reject locks the request alone and never a
+vendor.
+
 ### Linking a vendor to an ERP record by hand
 
 A sync links only the records the adapter's vendor walk lists. Xero's walk
@@ -817,7 +839,9 @@ not this vendor (decisions §477):
   vendor's onboarder (`vendors.onboarded_by_user_id`, stamped by create and the
   CSV imports since 0139) and for the latest applied bank change's requester,
   the AP user who provisioned the portal login that requested it, and its
-  approver. Other refusals: `sanctions_adjudication_not_flagged`,
+  approver. Only changes applied to this vendor count, not ones a merge brought
+  over (`services/applied_bank_changes`, decisions §917). Other refusals:
+  `sanctions_adjudication_not_flagged`,
   `sanctions_adjudication_already_cleared`, `sanctions_adjudication_no_screen`
   (adjudicate), `sanctions_adjudication_not_active` (revoke).
 - **Audit.** `vendor.sanctions_adjudicated` / `vendor.sanctions_adjudication_revoked`

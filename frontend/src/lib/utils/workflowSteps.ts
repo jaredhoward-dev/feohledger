@@ -1,4 +1,10 @@
-import type { ConditionStepConfig, WorkflowStep } from '#lib/types/workflow.ts';
+import type {
+	ApprovalLevelConfig,
+	ApprovalStepConfig,
+	ConditionStepConfig,
+	WorkflowStep,
+} from '#lib/types/workflow.ts';
+import { compareDecimal } from '#lib/utils/compareDecimal.ts';
 import { isMoneyInput } from '#lib/utils/moneyInput.ts';
 
 /**
@@ -95,10 +101,11 @@ const isCount = (v: unknown): boolean => Number.isInteger(v) && (v as number) >=
 const isBound = (v: unknown): boolean =>
 	v === null || ((typeof v === 'string' || typeof v === 'number') && isMoneyInput(String(v)));
 
-/** Whether the server would take each value of a chain level. A key that is
- *  not there is the server's default, so it is fine. */
-function levelIsSound(level: unknown): boolean {
-	if (level === null || typeof level !== 'object' || Array.isArray(level)) return false;
+/** The first value of a chain level the server would not take, by its key; null
+ *  when it takes them all. A key that is not there is the server's default, so
+ *  it is fine. */
+function unsoundField(level: unknown): string | null {
+	if (level === null || typeof level !== 'object' || Array.isArray(level)) return 'approval_chain';
 	const l = level as Record<string, unknown>;
 	const ids = (v: unknown) => Array.isArray(v) && v.every(isAccountId);
 	const checks: Record<string, (v: unknown) => boolean> = {
@@ -111,7 +118,86 @@ function levelIsSound(level: unknown): boolean {
 		parallel_mode: (v) => v === 'any' || v === 'all',
 		routing_rules: Array.isArray,
 	};
-	return Object.entries(checks).every(([key, ok]) => l[key] === undefined || ok(l[key]));
+	return Object.keys(checks).find((key) => l[key] !== undefined && !checks[key](l[key])) ?? null;
+}
+
+/** A list of a stored level: empty when the key is not there (the server's
+ *  default), `null` when what is stored is no list. The two are never the same
+ *  thing: an empty approver list opens the level to everyone who may approve. */
+export function storedList<T>(value: T[] | null | undefined): T[] | null {
+	if (value === undefined) return [];
+	return Array.isArray(value) ? value : null;
+}
+
+/** A level as it is drawn. One stored as no level at all has nothing to show
+ *  but that its approvers must be chosen (decisions §921). */
+export function shownLevel(level: ApprovalLevelConfig): ApprovalLevelConfig {
+	const readable = level !== null && typeof level === 'object' && !Array.isArray(level);
+	return readable ? level : ({ approver_ids: null } as unknown as ApprovalLevelConfig);
+}
+
+/** A level with one edit made to it, starting from what is drawn: an unreadable
+ *  level that is only renamed still has no approvers chosen. Without that its
+ *  missing list would be the server's default, open to every approver. */
+export function patchedLevel(
+	level: ApprovalLevelConfig,
+	patch: Partial<ApprovalLevelConfig>
+): ApprovalLevelConfig {
+	return { ...shownLevel(level), ...patch };
+}
+
+/** Whether a level's minimum is above its maximum, so that it would apply to no
+ *  invoice. Text that is no amount is another refusal's to name. */
+export function bandIsEmpty(level: ApprovalLevelConfig): boolean {
+	const [low, high] = [level.min_amount, level.max_amount].map((v) => String(v ?? '').trim());
+	return isMoneyInput(low) && isMoneyInput(high) && compareDecimal(low, high) > 0;
+}
+
+/** How many people a level has when that is fewer than the approvals it asks
+ *  for, else null: those it names and, once it escalates, its targets. The
+ *  server's rule (`services/workflow_signability.py`, decisions §921). */
+export function approversShort(level: ApprovalLevelConfig): number | null {
+	const named = storedList(level.approver_ids);
+	if (!named?.length || (level.parallel_mode ?? 'any') !== 'any') return null;
+	const targets = level.escalation_hours ? (storedList(level.escalation_to_user_ids) ?? []) : [];
+	const people = new Set([...named, ...targets]).size;
+	return people < (level.required_approvals ?? 1) ? people : null;
+}
+
+/** What the server would refuse about the first chain level it would refuse, as
+ *  its own coded refusal, with the position of the step to open; null when it
+ *  would take them all. Only a chain in use is on the screen to be corrected.
+ *  Levels that name too few people BETWEEN them are the server's to find. */
+export function chainProblem(
+	steps: WorkflowStep[]
+): { index: number; code: string; params: Record<string, unknown> } | null {
+	for (const [index, step] of steps.entries()) {
+		const cfg = step.config as ApprovalStepConfig;
+		if (step.type !== 'approval' || cfg.approver_strategy !== 'chain') continue;
+		const invalid = (level: number | null, field: string) => ({
+			index,
+			code: 'workflow_approval_invalid',
+			params: { step: step.number, level, field },
+		});
+		const chain = storedList(cfg.approval_chain);
+		if (chain === null) return invalid(null, 'approval_chain');
+		for (const [i, level] of chain.entries()) {
+			const params = { step: step.number, level: i + 1 };
+			const field = unsoundField(level);
+			if (field !== null) return invalid(i + 1, field);
+			if (bandIsEmpty(level)) return { index, code: 'workflow_level_band_empty', params };
+			const people = approversShort(level);
+			if (people !== null) {
+				const required = level.required_approvals;
+				return {
+					index,
+					code: 'workflow_level_approvers_short',
+					params: { ...params, required, people },
+				};
+			}
+		}
+	}
+	return null;
 }
 
 /**
@@ -135,7 +221,7 @@ export function withHiddenValuesReset(steps: WorkflowStep[]): WorkflowStep[] {
 		if (cfg.approver_strategy !== 'chain') {
 			if (
 				cfg.approval_chain !== undefined &&
-				!(Array.isArray(cfg.approval_chain) && cfg.approval_chain.every(levelIsSound))
+				!(Array.isArray(cfg.approval_chain) && cfg.approval_chain.every((level) => unsoundField(level) === null))
 			) {
 				cfg.approval_chain = [];
 			}

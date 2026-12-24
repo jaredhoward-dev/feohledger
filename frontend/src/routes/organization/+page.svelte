@@ -390,7 +390,9 @@
 				{ slug: 'payments', labelKey: 'org.rail.payments' },
 				{ slug: 'cards', labelKey: 'org.section.cards' },
 				// Its own audited writer (decisions §512).
-				{ slug: 'match-rules', labelKey: 'org.section.matchRules' }
+				{ slug: 'match-rules', labelKey: 'org.section.matchRules' },
+				// Its own audited writer (decisions §919).
+				{ slug: 'close-materiality', labelKey: 'org.section.closeMateriality' }
 			]
 		},
 		{
@@ -2365,6 +2367,12 @@
 
 				{#if section === 'match-rules'}
 					{#await import('#lib/components/organization/MatchRulesPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} {userLoaded} />
+					{/await}
+				{/if}
+
+				{#if section === 'close-materiality'}
+					{#await import('#lib/components/organization/CloseMaterialityPanel.svelte') then { default: Panel }}
 						<Panel {readOnly} {userLoaded} />
 					{/await}
 				{/if}

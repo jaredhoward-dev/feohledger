@@ -288,9 +288,15 @@ class WorkflowDefinitionResponse(BaseModel):
     is_default: bool
     created_at: str
     updated_at: str | None
+    # Approval levels some invoices could meet together that no set of people
+    # could then all sign (decisions §921): `{code, message, params}` each, a
+    # refusal's shape. Null on the list, which does not work it out.
+    approval_warnings: list[dict] | None = None
 
     @classmethod
-    def from_db(cls, defn) -> "WorkflowDefinitionResponse":
+    def from_db(
+        cls, defn, *, approval_warnings: list[dict] | None = None
+    ) -> "WorkflowDefinitionResponse":
         return cls(
             id=str(defn.id),
             name=defn.name,
@@ -301,6 +307,7 @@ class WorkflowDefinitionResponse(BaseModel):
             is_default=defn.is_default,
             created_at=defn.created_at.isoformat() if defn.created_at else "",
             updated_at=defn.updated_at.isoformat() if defn.updated_at else None,
+            approval_warnings=approval_warnings,
         )
 
 

@@ -40,7 +40,7 @@ from app.api.refusals import ActionRefusal
 from app.models.sanctions_adjudication import SanctionsAdjudication
 from app.models.sanctions_check import SanctionsCheck
 from app.models.vendor import Vendor
-from app.models.vendor_change_request import VendorChangeRequest
+from app.services.applied_bank_changes import AppliedBankChange, bank_changes_behind_account
 from app.services.audit_dispatch import dispatch_audit
 
 #: Results an adjudication can clear. `clear` needs none; anything else is a
@@ -139,26 +139,6 @@ def check_fingerprint(check: SanctionsCheck) -> str:
     )
 
 
-async def _latest_applied_bank_change(
-    db: AsyncSession, vendor_id: uuid.UUID
-) -> VendorChangeRequest | None:
-    return (
-        await db.execute(
-            select(VendorChangeRequest)
-            .where(
-                VendorChangeRequest.vendor_id == vendor_id,
-                VendorChangeRequest.change_type == "bank_details",
-                VendorChangeRequest.status == "approved",
-            )
-            .order_by(
-                VendorChangeRequest.reviewed_at.desc().nulls_last(),
-                VendorChangeRequest.id.desc(),
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-
-
 async def screened_inputs_hash(db: AsyncSession, vendor: Vendor) -> str:
     """sha256 hex of what a screen of ``vendor`` sends the provider (name, tax
     id, bank country, beneficial owners) plus the id of the bank change that put
@@ -169,14 +149,14 @@ async def screened_inputs_hash(db: AsyncSession, vendor: Vendor) -> str:
     blob = vendor.beneficial_owner_data or {}
     owners = blob.get("owners") if isinstance(blob, dict) else None
     country = (vendor.bank_details or {}).get("country") if vendor.bank_details else None
-    bank_change = await _latest_applied_bank_change(db, vendor.id)
+    changes = (await bank_changes_behind_account(db, [vendor.id]))[vendor.id]
     payload = json.dumps(
         {
             "name": vendor.name,
             "tax_id": vendor.tax_id,
             "country": country,
             "owners": owners if isinstance(owners, list) else None,
-            "bank_change": str(bank_change.id) if bank_change is not None else None,
+            "bank_change": str(changes[0].id) if changes else None,
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -284,25 +264,23 @@ async def active_adjudications(
 
 async def segregation_actors(db: AsyncSession, vendor: Vendor) -> set[uuid.UUID]:
     """Who may not adjudicate this vendor's screen: its onboarder, and the
-    people behind its current bank details — the latest APPLIED bank change's
-    requester, the AP user who provisioned the portal login that requested it,
-    and its approver. Each put the payee or its account in place; clearing the
-    sanctions hold on it is a second, independent judgement."""
-    return _segregation_actors(vendor, await _latest_applied_bank_change(db, vendor.id))
+    people behind its current bank details — the requester of the latest bank
+    change applied to THIS vendor (never one a merge brought over), the AP user
+    who provisioned the portal login that requested it, and its approver. Each
+    put the payee or its account in place; clearing the sanctions hold on it is
+    a second, independent judgement. Where an older record cannot say which
+    vendor a change was applied to, its people are included
+    (``services/applied_bank_changes``, decisions §917)."""
+    changes = (await bank_changes_behind_account(db, [vendor.id]))[vendor.id]
+    return _segregation_actors(vendor, changes)
 
 
-def _segregation_actors(vendor: Vendor, last_change: VendorChangeRequest | None) -> set[uuid.UUID]:
+def _segregation_actors(vendor: Vendor, changes: list[AppliedBankChange]) -> set[uuid.UUID]:
     actors: set[uuid.UUID] = set()
     if vendor.onboarded_by_user_id is not None:
         actors.add(vendor.onboarded_by_user_id)
-    if last_change is not None:
-        for uid in (
-            last_change.requested_by_user_id,
-            last_change.requester_provisioned_by_user_id,
-            last_change.reviewed_by_user_id,
-        ):
-            if uid is not None:
-                actors.add(uid)
+    for change in changes:
+        actors |= change.people
     return actors
 
 
@@ -320,8 +298,8 @@ class AdjudicationContext:
     active: list[SanctionsAdjudication] = field(default_factory=list)
     #: :func:`latest_stored_screen`.
     latest: SanctionsCheck | None = None
-    #: The latest applied bank change (segregation).
-    last_bank_change: VendorChangeRequest | None = None
+    #: The bank changes behind the current account (segregation).
+    bank_changes: list[AppliedBankChange] = field(default_factory=list)
 
 
 def _newest_first(rows: list[SanctionsAdjudication]) -> list[SanctionsAdjudication]:
@@ -375,28 +353,8 @@ async def load_contexts(
     )
     for check in latest_rows:
         out[check.vendor_id].latest = check
-    change_rows = (
-        (
-            await db.execute(
-                select(VendorChangeRequest)
-                .where(
-                    VendorChangeRequest.vendor_id.in_(ids),
-                    VendorChangeRequest.change_type == "bank_details",
-                    VendorChangeRequest.status == "approved",
-                )
-                .distinct(VendorChangeRequest.vendor_id)
-                .order_by(
-                    VendorChangeRequest.vendor_id,
-                    VendorChangeRequest.reviewed_at.desc().nulls_last(),
-                    VendorChangeRequest.id.desc(),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for change in change_rows:
-        out[change.vendor_id].last_bank_change = change
+    for vendor_id, changes in (await bank_changes_behind_account(db, ids)).items():
+        out[vendor_id].bank_changes = changes
     return out
 
 
@@ -449,7 +407,7 @@ async def adjudicate_refusal(
             "the latest result before adjudicating.",
             status.HTTP_409_CONFLICT,
         )
-    if actor_id in _segregation_actors(vendor, ctx.last_bank_change):
+    if actor_id in _segregation_actors(vendor, ctx.bank_changes):
         return ActionRefusal(
             SANCTIONS_ADJUDICATION_SEGREGATION,
             "You onboarded this vendor or put its current bank details in place, "

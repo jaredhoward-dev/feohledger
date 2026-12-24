@@ -766,6 +766,7 @@ _OPERATOR_HOST_MODULES = {
     "services/erp_status_sync.py": "httpx types only; sends nothing",
     "services/extraction_adapters/base.py": "httpx exception types only; sends nothing",
     "services/extraction_adapters/openai_vision.py": "OpenAI constant",
+    "services/fx_adapters/display_cache.py": "none: builds no client, reads httpx's error types",
     "services/fx_adapters/openexchangerates.py": "OXR constant",
     "services/payment_adapters/checkeeper.py": "Checkeeper constants; `sandbox` picks one",
     "services/payment_adapters/column.py": "Column constants; `sandbox` picks one",

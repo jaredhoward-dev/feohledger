@@ -3,6 +3,7 @@
 // line-total reconciliation check and the exception-agent autonomy level.
 
 import type { MessageKey } from '#lib/i18n/messages.ts';
+import type { MoneyString } from '#lib/utils/money.ts';
 
 /** `settings.fraud_rules` key owned by `PUT /api/organization/line-total-check`. */
 export const LINE_TOTAL_RULE = 'line_total_mismatch_enabled';
@@ -17,6 +18,20 @@ export interface LineTotalCheckSetting {
 
 export interface AutonomySetting {
 	autonomy_level: AutonomyLevel;
+}
+
+/**
+ * `GET/PUT /api/organization/close-materiality` (decisions §919): the vendor
+ * close-readiness threshold. Amounts are exact decimal strings. `materiality`
+ * and `currency` are `null` while the platform default applies; `currency`
+ * differs from `reporting_currency` when that changed after the figure was set.
+ */
+export interface CloseMaterialitySetting {
+	materiality: MoneyString | null;
+	currency: string | null;
+	/** What a new figure is set in; `''` when it is misconfigured. */
+	reporting_currency: string;
+	platform_default: MoneyString;
 }
 
 /**

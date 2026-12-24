@@ -202,4 +202,98 @@ test.describe('/workflows/[id] — approval matrix editor', () => {
 		await expect(levelInput).toBeVisible();
 		await expect(levelInput).toHaveValue(/Level\s*1/);
 	});
+
+	test('a level that needs more approvals than it has approvers is stopped before saving', async ({
+		page
+	}) => {
+		await page.goto(`/workflows/${workflowId}`);
+		await expect(page.locator('select#approver-strategy')).toBeVisible();
+		await page.locator('select#approver-strategy').selectOption('chain');
+		await page.getByRole('button', { name: /add approval level/i }).click();
+
+		const card = page.locator('[data-level-index="0"]');
+		await card.locator('.chip').first().click();
+		await card.getByLabel('Required approvals').fill('2');
+		await expect(card.getByTestId('approvers-short')).toContainText('2 approvals');
+
+		// Nothing is sent: the level is still as it was stored.
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByText(/approval level 1 asks for 2 approvals/i)).toBeVisible();
+		const chainOf = async () =>
+			(await getWorkflow(page, workflowId)).steps_config.steps[0].config.approval_chain;
+		expect(await chainOf()).toEqual([]);
+
+		await card.getByLabel('Required approvals').fill('1');
+		await expect(card.getByTestId('approvers-short')).toHaveCount(0);
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.poll(chainOf).toHaveLength(1);
+	});
+
+	test('levels that only some invoices would get stuck on are saved with a warning', async ({
+		page
+	}) => {
+		await page.goto(`/workflows/${workflowId}`);
+		await expect(page.locator('select#approver-strategy')).toBeVisible();
+		await page.locator('select#approver-strategy').selectOption('chain');
+		for (const index of [0, 1]) {
+			await page.getByRole('button', { name: /add approval level/i }).click();
+			await page.locator(`[data-level-index="${index}"] .chip`).first().click();
+		}
+		await page.locator('#matrix-min-1').fill('1000');
+		await expect(page.getByTestId('workflow-approval-warning')).toHaveCount(0);
+
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		const warning = page.getByTestId('workflow-approval-warning');
+		await expect(warning).toContainText('approval levels 1 and 2');
+		await page.reload();
+		await expect(warning).toBeVisible();
+	});
+
+	test('a save answered after another workflow was opened does not replace it', async ({
+		page
+	}) => {
+		const firstName = `${MARKER}first-${Date.now()}`;
+		const firstId = await createWorkflow(page, firstName);
+		const rowOf = (id: string) => page.locator(`a[href="/workflows/${id}"]`);
+
+		// History: first → list → second, so that going back two opens the first
+		// in the same page component.
+		await page.goto(`/workflows/${firstId}`);
+		await expect(page.locator('select#approver-strategy')).toBeVisible();
+		await page.locator('a[href="/workflows"]').first().click();
+		await rowOf(workflowId).first().click();
+		await expect(page).toHaveURL(new RegExp(workflowId));
+		const description = page.getByLabel('Workflow description');
+		await description.fill('for the second');
+
+		let answer = () => {};
+		const held = new Promise<void>((resolve) => (answer = resolve));
+		await page.route(`**/api/workflows/${workflowId}`, async (route) => {
+			if (route.request().method() !== 'PATCH') return route.fallback();
+			const response = await route.fetch();
+			await held;
+			await route.fulfill({ response });
+		});
+		const sent = page.waitForRequest((r) => r.method() === 'PATCH');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await sent;
+		await page.evaluate(() => history.go(-2));
+		await expect(page.getByText(firstName).first()).toBeVisible();
+
+		const answered = page.waitForResponse((r) => r.request().method() === 'PATCH');
+		answer();
+		await answered;
+		await expect(page.getByText('Workflow saved')).toBeVisible();
+
+		// The next save goes to the workflow on the screen, and the other keeps
+		// what was saved to it.
+		await description.fill('for the first');
+		const next = page.waitForRequest((r) => r.method() === 'PATCH');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		expect((await next).url()).toContain(firstId);
+		const descriptionOf = async (id: string) =>
+			((await getWorkflow(page, id)) as unknown as { description: string }).description;
+		await expect.poll(() => descriptionOf(firstId)).toBe('for the first');
+		expect(await descriptionOf(workflowId)).toBe('for the second');
+	});
 });
