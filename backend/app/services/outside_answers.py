@@ -11,8 +11,8 @@ for the length of the call. A door that locks the invoice asks ahead instead
 2. The edit calls :func:`settle` once the invoice stands as it will be saved.
    With nothing to ask, the save goes on in the same transaction.
 3. Otherwise :class:`OutsideAnswerNeeded` ends the attempt: everything is rolled
-   back, the questions are asked with nothing open, and the edit runs again from
-   the top. An answer counts only for the facts it was given about.
+   back, the questions are asked with no lock and no tenant transaction, and the
+   edit runs again from the top. An answer counts only for the facts it was given about.
 """
 
 from __future__ import annotations
@@ -132,7 +132,10 @@ async def fetch_reporting_rate(
         adapter = get_fx_adapter(
             await adapter_config(organization_id, "fx", (org_settings or {}).get("fx"))
         )
-        return ReportingRate(pair, await adapter.get_rate(*pair))
+        fx = await adapter.get_rate(*pair)
+        if fx.rate <= 0:
+            raise ValueError("provider returned a rate that is not positive")
+        return ReportingRate(pair, fx)
     except Exception as exc:  # noqa: BLE001 — a missing rate never breaks the save
         logger.warning("reporting-currency rate not read: %s", exc.__class__.__name__)
         return ReportingRate(pair, None)

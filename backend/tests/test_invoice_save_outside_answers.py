@@ -2,7 +2,7 @@
 
 ``PATCH /invoices/{id}`` and ``PUT /invoices/{id}/line-items`` can need an
 exchange rate and the LLM anomaly rule's answer. Both are asked with the row
-unlocked and no transaction open, and count only for the invoice as it is then
+unlocked and no tenant transaction open, and count only for the invoice as it is then
 saved. Real Postgres throughout; the provider and the model are fakes that can
 look at, and change, the database while they "think".
 """
@@ -55,7 +55,7 @@ def _model(monkeypatch, *replies, during=None):
     return fake
 
 
-def _provider(monkeypatch, *, during=None, fails=False):
+def _provider(monkeypatch, *, during=None, fails=False, rate=None):
     """Fake FX provider; returns the list of pairs it was asked for."""
     asked: list[tuple[str, str]] = []
 
@@ -66,7 +66,9 @@ def _provider(monkeypatch, *, during=None, fails=False):
                 await during(len(asked))
             if fails:
                 raise RuntimeError("provider down")
-            return FXRate(source, target, RATES[source], datetime.now(UTC), "fake")
+            return FXRate(
+                source, target, RATES[source] if rate is None else rate, datetime.now(UTC), "fake"
+            )
 
     monkeypatch.setattr(fx_adapters, "get_fx_adapter", lambda _cfg: _Fx())
     return asked
@@ -278,7 +280,10 @@ async def test_a_failed_rate_leaves_the_fields_null_and_saves(realdb, monkeypatc
     assert await _saved_edits(mk, invoice_id) == 1
 
 
-async def test_a_failed_rate_drops_the_figure_of_the_currency_the_bill_had(realdb, monkeypatch):
+@pytest.mark.parametrize("answer", [{"fails": True}, {"rate": Decimal("0")}])
+async def test_a_failed_rate_drops_the_figure_of_the_currency_the_bill_had(
+    realdb, monkeypatch, answer
+):
     """The euro figure must not stand as the converted value of a sterling bill."""
     mk, invoice_id = await _setup(realdb, rule=False)
     await _set(
@@ -289,7 +294,7 @@ async def test_a_failed_rate_drops_the_figure_of_the_currency_the_bill_had(reald
         reporting_fx_rate=Decimal("1.1"),
         reporting_source_currency="EUR",
     )
-    asked = _provider(monkeypatch, fails=True)
+    asked = _provider(monkeypatch, **answer)
     resp = await _save(realdb, "patch", invoice_id, patch={"currency": "GBP"})
     assert resp.status_code == 200, resp.text
     assert asked == [("GBP", "USD")]
