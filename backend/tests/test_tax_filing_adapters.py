@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import httpx
 import pytest
 
 from app.services.tax_filing_adapters import FilingFormPayload, get_tax_filing_adapter
@@ -153,11 +154,14 @@ async def test_tax1099_without_key_raises():
 # ---------------------------------------------------------------------------
 
 
+#: Taken once at import: a test that builds two adapters patches the name
+#: twice, and the second patch must not wrap the first.
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+
+
 def _tax1099(monkeypatch, reply, *, status_code=200, sent=None):
     """A tax1099 adapter whose partner answers ``reply``; ``sent`` collects
     each request's (json body, headers)."""
-    import httpx
-
     from app.services.tax_filing_adapters import tax1099_adapter
 
     def _handler(request: httpx.Request) -> httpx.Response:
@@ -167,10 +171,8 @@ def _tax1099(monkeypatch, reply, *, status_code=200, sent=None):
             sent.append((json.loads(request.content), dict(request.headers)))
         return httpx.Response(status_code, json=reply)
 
-    real_client = httpx.AsyncClient
-
     def _client(**kwargs):
-        return real_client(transport=httpx.MockTransport(_handler), **kwargs)
+        return _REAL_ASYNC_CLIENT(transport=httpx.MockTransport(_handler), **kwargs)
 
     monkeypatch.setattr(tax1099_adapter.httpx, "AsyncClient", _client)
     return get_tax_filing_adapter({"provider": "tax1099", "api_key": "test-key"})
