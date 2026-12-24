@@ -1,6 +1,7 @@
 """Organization settings endpoints."""
 
 import logging
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
@@ -24,6 +25,7 @@ from app.api.organization_match_rules import guard_matching_block
 from app.api.refusals import coded_refusal, credential_block_unopenable_detail
 from app.config import settings
 from app.database import get_control_db, get_tenant_engine
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.auth import STEP_UP_OPERATION_SCIM_TOKEN_MINT, MFAStepUpRequest
@@ -57,6 +59,7 @@ from app.services.data_residency import (
     resolve_region,
 )
 from app.services.erp_adapters import catalog as erp_catalog
+from app.services.mfa import org_requires_mfa
 from app.services.org_settings_view import settings_for_response
 from app.services.provider_credentials import (
     ADAPTER_BLOCKS,
@@ -76,6 +79,7 @@ from app.services.provider_credentials import (
     update_secrets,
     with_block_settings,
 )
+from app.services.session_management import revoke_password_only_membership_sessions
 from app.services.sso import generate_scim_token, set_scim_hash
 from app.services.sso_settings import SCIM_BEARER_HASH_KEY
 from app.services.workspace_names import require_workspace_name
@@ -575,6 +579,9 @@ async def update_organization(
     # row lock (`tenant.lock_organization`) or a concurrent audited writer —
     # `PUT /organization/sso`, the SCIM group writes — is silently reverted.
     org = await lock_organization(db, org)
+    # Read under the lock, so the false → true turn is judged against what
+    # is stored, not a concurrent writer's earlier read (decisions §961).
+    mfa_required_before = org_requires_mfa(org.settings)
     if body.name is not None and body.name != org.name:
         # A stored name from before the rule re-saves untouched; a new one
         # must meet it (decisions §809).
@@ -1040,9 +1047,69 @@ async def update_organization(
             changed=(org.settings or {}).get("email_intake") != prior_intake,
         )
     await db.commit()
+    # The workspace now requires a second factor: its members' sessions that
+    # passed none end now, not at their next renewal (decisions §961). After
+    # the commit, so no Redis round trip runs under the org row lock, and only
+    # once the requirement is stored.
+    if not mfa_required_before and org_requires_mfa(org.settings):
+        await _end_password_only_sessions(db, org.id, user)
     # Admin-only endpoint, so the response is the admin projection.
     plan = (await live_plan_codes(db, [org.id]))[org.id]
     return _org_response(org, is_admin=True, plan=plan)
+
+
+async def _end_password_only_sessions(db: AsyncSession, org_id: uuid.UUID, actor: User) -> None:
+    """End, in this workspace only, every member's live session that passed no
+    second factor, once the workspace has turned its requirement on (decisions
+    §961). The rule is the renewal's (`is_password_only_method`): a password
+    sign-in without a second factor, or an unrecorded method, is ended, device
+    sessions included; a `password+mfa:` session and an identity provider's
+    are not. The same people's sessions in their other workspaces are not this
+    workspace's to end.
+
+    The acting admin's own session is spared, whichever way it signed in: the
+    save asks for no step-up, and ending the session that just made it would
+    sign the admin out without a word. A password-only one still ends at its
+    next renewal (`second_factor_required`), which the app answers with a
+    sign-in that asks for the second factor.
+
+    Best-effort after the commit, like every other revocation: the setting is
+    stored whatever happens here, and the renewal rule refuses any session
+    this misses within one idle window. One audit row records the switch and
+    how many sessions ended: a count, never a session id or an address.
+    """
+    ended = 0
+    complete = True
+    try:
+        member_ids = (
+            (
+                await db.execute(
+                    select(Membership.user_id).where(Membership.organization_id == org_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for member_id in member_ids:
+            # A caller whose own session cannot be named (no `jti`) spares
+            # nothing: the fail-toward-less-access reading revoke-others uses.
+            keep = getattr(actor, "session_jti", None) if member_id == actor.id else None
+            ended += len(await revoke_password_only_membership_sessions(member_id, org_id, keep))
+    except Exception as exc:  # noqa: BLE001 -- the setting is committed; renewal is the backstop
+        complete = False
+        logger.warning(
+            "[organization] ending password-only sessions for org %s stopped err=%s",
+            org_id,
+            type(exc).__name__,
+        )
+    await dispatch_auth_audit(
+        organization_id=org_id,
+        actor_id=actor.id,
+        action="organization.mfa_requirement_enabled",
+        entity_type="organization",
+        entity_id=org_id,
+        details={"sessions_ended": ended, **({} if complete else {"incomplete": True})},
+    )
 
 
 def _residency_response(org: Organization, region: str) -> DataResidencyResponse:

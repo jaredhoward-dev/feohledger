@@ -96,6 +96,23 @@ def is_own_proof_method(method: str | None) -> bool:
     return method == "password" or bool(method and method.startswith("password+mfa:"))
 
 
+def is_password_only_method(method: str | None) -> bool:
+    """Whether a session recorded with ``method`` passed NO second factor and
+    is one a requirement of one holds to it: a bare password sign-in
+    (`password`), or a session whose method was never recorded, read as the
+    most restricted case so a lost record cannot slip past.
+
+    The one statement of "this session did not pass a second factor that a
+    second-factor requirement reaches", read by the renewal rule
+    (`api/auth._renewal_refusal`) and by the workspace that turns the
+    requirement on (`revoke_password_only_membership_sessions`, decisions
+    §961). A `password+mfa:<factor>` session passed one; an identity
+    provider's session (`SSO_METHOD_PREFIXES`) is not held to it, since the
+    IdP is the authority on its second factor.
+    """
+    return (method or "password") == "password"
+
+
 def absolute_session_seconds(method: str | None = None, *, device: bool = False) -> int:
     """The absolute limit on one sign-in, never shorter than one token
     lifetime: an absolute limit below the idle timeout would only mean the
@@ -1167,6 +1184,46 @@ async def revoke_user_sessions(user_id: uuid.UUID) -> list[str]:
     revoked = await revoke_all_sessions(user_id, ttl)
     if revoked:
         logger.info("Revoked %d active session(s) for user %s", len(revoked), user_id)
+    return revoked
+
+
+async def revoke_password_only_membership_sessions(
+    user_id: uuid.UUID, organization_id: uuid.UUID, keep_jti: str | None = None
+) -> list[str]:
+    """Blocklist every session of this account that acts in
+    ``organization_id`` and passed no second factor (`is_password_only_method`),
+    except ``keep_jti``; returns the JTIs ended.
+
+    Called when that workspace turns its second-factor requirement on
+    (decisions §961): such a session would be refused at its next renewal
+    (`second_factor_required`), and this ends it at once instead. Sessions
+    that passed a second factor, identity-provider sessions, and the same
+    person's sessions in other workspaces are left alone. A session that
+    names no workspace is ended too, but not returned, as in
+    `revoke_membership_sessions`.
+    """
+    await _end_sessions_with_no_workspace(user_id)
+    meta = await get_session_meta(user_id)
+    targets: list[str] = []
+    for jti, raw in meta.items():
+        detail = _decode_meta(raw)
+        if (
+            jti != keep_jti
+            and _in_workspace(detail, organization_id)
+            and is_password_only_method(detail.get("method"))
+        ):
+            targets.append(jti)
+    if not targets:
+        return []
+    ttl = await blocklist_ttl_for(user_id)
+    revoked = [jti for jti in targets if await revoke_session(user_id, jti, ttl)]
+    if revoked:
+        logger.info(
+            "Revoked %d password-only session(s) for user %s in organization %s",
+            len(revoked),
+            user_id,
+            organization_id,
+        )
     return revoked
 
 
