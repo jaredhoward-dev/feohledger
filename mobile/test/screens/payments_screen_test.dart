@@ -13,6 +13,9 @@ import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/payments_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/payment_store.dart';
+import 'package:feohledger_mobile/utils/format_locale.dart';
+
+import '../support/layout_guard.dart';
 
 /// The history list is a page of the Pay tab's tab view, with no scaffold of
 /// its own: the test hosts it in one, as `PaymentQueueScreen` does.
@@ -40,6 +43,7 @@ Map<String, dynamic> _paymentJson(
   // exactly that (a legacy row), which is the case that must render bare.
   Object? currency = 'USD',
   String? failureCode,
+  Map<String, dynamic> extra = const {},
 }) =>
     {
       'id': id,
@@ -51,7 +55,15 @@ Map<String, dynamic> _paymentJson(
       'reference': reference,
       'created_at': '2026-01-01T12:00:00',
       'failure_code': ?failureCode,
+      ...extra,
     };
+
+const _usdFigure = {
+  'usd_reported_amount': '2190.00',
+  'usd_reported_rate_source': 'Bank of Canada daily rate',
+  'usd_reported_as_of': '2026-07-01',
+  'usd_reported_at': '2026-07-02T10:00:00Z',
+};
 
 /// Pumps fixed bounded frames until [finder] appears (or the budget runs out),
 /// so the screen's fetch resolves and the loading spinner leaves the tree.
@@ -328,6 +340,124 @@ void main() {
       findsOneWidget,
     );
     handle.dispose();
+  });
+
+  testWidgets('a completed payment shows its recorded US-dollar figure, rate '
+      'source and rate date, and the row announces them', (tester) async {
+    final handle = tester.ensureSemantics();
+    ApiClient().debugConfigure(
+      client: MockClient((req) async => _list([
+            _paymentJson('1',
+                amount: '3000.00', currency: 'EUR', extra: _usdFigure),
+          ])),
+    );
+
+    await tester.pumpWidget(_localized(const PaymentsScreen()));
+    await _pumpUntil(tester, find.byType(ListTile));
+
+    // Beside the payment's own amount, which stays the headline.
+    expect(find.text('€3,000.00'), findsOneWidget);
+    // Dollars, never the payment's own currency.
+    expect(find.text(r'US-dollar figure for the 1099: $2,190.00'), findsOneWidget);
+    expect(
+      find.text('Rate source: Bank of Canada daily rate'),
+      findsOneWidget,
+    );
+    // The calendar day as served, whatever the device's timezone.
+    expect(find.text('Rate date: Jul 1, 2026'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        RegExp(
+          RegExp.escape(
+            r'US-dollar figure for the 1099: $2,190.00, '
+            'Rate source: Bank of Canada daily rate, Rate date: Jul 1, 2026',
+          ),
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    handle.dispose();
+  });
+
+  testWidgets('a payment that did not complete, or has no figure, shows none',
+      (tester) async {
+    ApiClient().debugConfigure(
+      client: MockClient((req) async => _list([
+            // Reversed after the figure was recorded: the 1099 leaves it out.
+            _paymentJson('1', status: 'voided', extra: _usdFigure),
+            _paymentJson('2', currency: 'CAD', reference: 'R2'),
+          ])),
+    );
+
+    await tester.pumpWidget(_localized(const PaymentsScreen()));
+    await _pumpUntil(tester, find.byType(ListTile));
+
+    expect(find.byType(ListTile), findsNWidgets(2));
+    expect(find.textContaining('1099'), findsNothing);
+    expect(find.textContaining('Rate '), findsNothing);
+  });
+
+  testWidgets('the US-dollar figure is localized', (tester) async {
+    ApiClient().debugConfigure(
+      client: MockClient((req) async => _list([
+            _paymentJson('1', currency: 'CAD', extra: _usdFigure),
+          ])),
+    );
+
+    addTearDown(() => setActiveFormatLocale(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('de'),
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        // As main.dart does: figures and dates follow the words.
+        builder: (context, child) => FormatLocaleScope(child: child!),
+        home: const Scaffold(body: PaymentsScreen()),
+      ),
+    );
+    await _pumpUntil(tester, find.byType(ListTile));
+
+    expect(find.textContaining('US-Dollar-Betrag für das 1099: 2.190,00'), findsOneWidget);
+    expect(
+      find.text('Kursquelle: Bank of Canada daily rate'),
+      findsOneWidget,
+    );
+    expect(find.text('Kursdatum: 1. Juli 2026'), findsOneWidget);
+  });
+
+  group('on a 360dp phone', () {
+    setUpAll(loadRoboto);
+
+    for (final locale in AppLocalizations.supportedLocales) {
+      for (final scale in phoneTextScales) {
+        testWidgets('every row is whole in $locale at text x$scale',
+            (tester) async {
+          usePhone(tester, textScale: scale);
+          addTearDown(() => setActiveFormatLocale(null));
+          ApiClient().debugConfigure(
+            client: MockClient((req) async => _list([
+                  _paymentJson('1',
+                      amount: '1234567.89', currency: 'CAD', extra: _usdFigure),
+                  _paymentJson('2',
+                      status: 'failed', failureCode: 'provider_declined'),
+                  _paymentJson('3', status: 'pending_compliance'),
+                ])),
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              localizationsDelegates: appLocalizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              builder: (context, child) => FormatLocaleScope(child: child!),
+              home: const Scaffold(body: PaymentsScreen()),
+            ),
+          );
+          await _pumpUntil(tester, find.byType(ListTile));
+          await expectNoClippedTextWhileScrolling(tester);
+        });
+      }
+    }
   });
 
   testWidgets('renders a method icon (CircleAvatar) for each payment',

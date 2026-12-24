@@ -110,7 +110,7 @@ async def issue(
 ) -> tuple[MembershipInvitation, str]:
     """Write a new invitation (replacing any live one for the same address in
     this workspace) and return it with its raw token. The caller sends the
-    email and commits."""
+    email, records that it went (:func:`note_mailed`) and commits."""
     email = normalize_email(email)
     # The backstop for every caller (admin add, partner invites and
     # provisioning): an invitation on the erasure's reserved domain would make
@@ -195,12 +195,29 @@ async def withdraw_live_for(db: AsyncSession, *, organization_id: uuid.UUID, ema
 
 async def reissue(db: AsyncSession, invitation: MembershipInvitation) -> str:
     """A fresh token and expiry for a pending invitation (the admin's
-    "resend"); the old link stops working."""
+    "resend"); the old link stops working. No mail has carried the new token
+    yet: the caller sends it and calls :func:`note_mailed`."""
     token = secrets.token_urlsafe(32)
     invitation.token_hash = hash_token(token)
+    invitation.mail_sent_at = None
     invitation.expires_at = datetime.now(UTC) + ttl()
     await db.flush()
     return token
+
+
+async def note_mailed(db: AsyncSession, invitation_id: uuid.UUID, token: str) -> None:
+    """The mail carrying ``token`` went (decisions §918). Written only while
+    ``token`` is still the invitation's: provisioning mails after its commit,
+    and a re-send that replaced the link meanwhile must not have the dead
+    link's mail counted as its own. The caller commits."""
+    await db.execute(
+        update(MembershipInvitation)
+        .where(
+            MembershipInvitation.id == invitation_id,
+            MembershipInvitation.token_hash == hash_token(token),
+        )
+        .values(mail_sent_at=datetime.now(UTC))
+    )
 
 
 async def pending_unlocked(

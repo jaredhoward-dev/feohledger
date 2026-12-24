@@ -91,7 +91,7 @@ async def reflag_voided_invoice_for_bank_change(
     Asked only for a payment with no payee stamp (paid before migration 0128):
     a stamped one carries the fingerprint of the details it paid, which
     `services/payee_stamp.payee_changes_since` compares directly (§383)."""
-    from app.services.payee_stamp import bank_change_approvers_since
+    from app.services.applied_bank_changes import bank_change_approvers_since
 
     approvers = await bank_change_approvers_since(db, invoice.vendor_id, since=paid_since)
     for approver in dict.fromkeys(approvers):

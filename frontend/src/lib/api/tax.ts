@@ -4,6 +4,7 @@
 import { api } from '#lib/api.ts';
 import type {
 	Filing1099Response,
+	Filing1099StatusCheck,
 	Report1099,
 	TinVerifyResponse,
 	VendorTaxProfile,
@@ -104,4 +105,11 @@ export function file1099Batch(
 		form_type: formType,
 		idempotency_key: idempotencyKey ?? null
 	});
+}
+
+/** Ask the filing partner what became of a `pending` batch, and record its
+ *  final answer if it has one. Never files anything; safe to repeat.
+ *  `admin` / `ap_manager` only. */
+export function check1099FilingStatus(filingId: string): Promise<Filing1099StatusCheck> {
+	return api.post<Filing1099StatusCheck>(`/api/tax/1099/filings/${filingId}/check-status`, {});
 }

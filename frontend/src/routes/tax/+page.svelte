@@ -9,6 +9,7 @@
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import LazyDialog from '#lib/components/ui/LazyDialog.svelte';
+	import FiledBatches from '#lib/components/tax/FiledBatches.svelte';
 	import FiledMarks from '#lib/components/tax/FiledMarks.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import VendorTaxModal from '#lib/components/modals/VendorTaxModal.svelte';
@@ -249,6 +250,8 @@
 	function hasChangedSinceFiling(r: Vendor1099Row): boolean {
 		return r.changed_since_filing === true;
 	}
+	const filings = $derived(report?.filings ?? []);
+	const awaitingPartner = $derived(filings.filter((f) => f.status === 'pending').length);
 	let changedSinceFiling = $derived(report?.vendor_count_changed_since_filing ?? 0);
 
 	// The reportable total's qualifiers: first the payments it is understated
@@ -437,12 +440,16 @@
 		fileError = null;
 		try {
 			fileResult = await file1099Batch(year, fileFormType);
-			toast(
-				fileResult.already_filed
-					? m('tax.fileModal.toast.alreadyFiled')
-					: m('tax.fileModal.toast.filed', { accepted: fileResult.accepted_count, submitted: fileResult.submitted_count }),
-				'success'
-			);
+			// Only a batch with an accepted form is announced as filed. The dialog
+			// states a pending or rejected one (decisions §914).
+			if (fileResult.status !== 'pending' && fileResult.status !== 'rejected') {
+				toast(
+					fileResult.already_filed
+						? m('tax.fileModal.toast.alreadyFiled')
+						: m('tax.fileModal.toast.filed', { accepted: fileResult.accepted_count, submitted: fileResult.submitted_count }),
+					'success'
+				);
+			}
 			await load();
 		} catch (err) {
 			// Stated in the dialog (role="alert"), and only there: one error, one
@@ -541,9 +548,18 @@
 		<div class="tax-notes" data-testid="tax-notes">
 			{#if report && report.unconverted_payment_count > 0}
 				<!-- Where the understated total is put right: the figure is
-				     recorded per payment, on its History row (decisions §901). -->
+				     recorded per payment, on its History row (decisions §901).
+				     History takes no dates, so the link says its list is every
+				     year's while the count here is this year's (§914). -->
 				<p class="box-note" data-testid="tax-unconverted-how">
-					<a href="/payments?tab=history&needs_usd_figure=true">{m('tax.unconvertedHow')}</a>
+					<a href="/payments?tab=history&needs_usd_figure=true">{m('tax.unconvertedHow', {
+							year: String(report.year)
+						})}</a>
+				</p>
+			{/if}
+			{#if awaitingPartner > 0}
+				<p class="box-note" data-testid="tax-filings-awaiting">
+					<a href="#tax-filings">{m('tax.filings.awaiting', { n: awaitingPartner })}</a>
 				</p>
 			{/if}
 			{#if report && changedSinceFiling > 0}
@@ -792,6 +808,10 @@
 			{m('tax.reportMetaCard')}
 		</p>
 
+		{#if filings.length > 0}
+			<FiledBatches {filings} {canManage} onchanged={load} />
+		{/if}
+
 		{#if report.box_allocations.length > 0}
 			<section class="box-panel" aria-labelledby="box-panel-title">
 				<div class="help-row">
@@ -869,14 +889,21 @@
 	onclose={closeFileModal}
 >
 	{#if fileResult}
-		<p class="modal-hint">
-			{fileResult.already_filed
-				? m('tax.fileModal.resultAlready')
-				: m('tax.fileModal.resultAccepted', {
-						accepted: fileResult.accepted_count,
-						submitted: fileResult.submitted_count
-					})}
-		</p>
+		{#if fileResult.already_filed}
+			<p class="modal-hint">{m('tax.fileModal.resultAlready')}</p>
+		{/if}
+		{#if fileResult.status === 'pending'}
+			<p class="modal-hint" role="status">{m('tax.filings.resultPending')}</p>
+		{:else if fileResult.status === 'rejected'}
+			<p class="modal-warn" role="alert">{m('tax.filings.resultRejected')}</p>
+		{:else if !fileResult.already_filed}
+			<p class="modal-hint">
+				{m('tax.fileModal.resultAccepted', {
+					accepted: fileResult.accepted_count,
+					submitted: fileResult.submitted_count
+				})}
+			</p>
+		{/if}
 		{#if fileResult.confirmation_number}
 			<p class="modal-hint confirmation-number">
 				{m('tax.fileModal.confirmationNumber')}: {fileResult.confirmation_number}

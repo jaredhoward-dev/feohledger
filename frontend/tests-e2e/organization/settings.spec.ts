@@ -89,6 +89,7 @@ const PANELS = [
 	['payments', 'Payments (ACH / Wire / RTP)'],
 	['cards', 'Virtual Cards'],
 	['match-rules', 'PO match rules'],
+	['close-materiality', 'Close-readiness threshold'],
 	['security', 'Security'],
 	['sso', 'Single Sign-On'],
 	['scim', 'SCIM provisioning'],

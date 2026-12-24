@@ -18,6 +18,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.organization_billing_drift import guard_billing_drift_thresholds
+from app.api.organization_close_materiality import guard_close_materiality
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL, guard_owned_keys
 from app.api.organization_match_rules import guard_matching_block
 from app.api.refusals import coded_refusal, credential_block_unopenable_detail
@@ -621,6 +622,8 @@ async def update_organization(
         # (decisions §804): carried across an `enrichment` save, a different
         # value refused. Their range is checked by that writer.
         guard_billing_drift_thresholds(body.settings, org.settings)
+        # And the vendor close-readiness threshold (decisions §919).
+        guard_close_materiality(body.settings, org.settings)
         # A nested credential block (`compliance.sanctions`) the body's parent
         # omits is carried, not reset: merge semantics below the top level.
         body.settings = _carry_omitted_nested_blocks(body.settings, org.settings)

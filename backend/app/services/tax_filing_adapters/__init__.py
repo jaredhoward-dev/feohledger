@@ -7,6 +7,8 @@ families::
     @register_tax_filing_adapter("my_provider")
     class MyAdapter(TaxFilingAdapter):
         async def submit_batch(self, *, tax_year, forms, idempotency_key): ...
+        async def read_status(self, *, tax_year, confirmation_number,
+                              submission_reference, forms): ...
         async def test_connection(self) -> bool: ...
 
 Registered: ``mock`` (offline, deterministic, idempotent — the local-first
@@ -20,6 +22,8 @@ from app.services.tax_filing_adapters.base import (
     FilingBatchResult,
     FilingFormPayload,
     FilingFormResult,
+    FilingStatusUnsupportedError,
+    SentForm,
     TaxFilingAdapter,
 )
 from app.services.tax_filing_adapters.dispatcher import (
@@ -33,6 +37,8 @@ __all__ = [
     "FilingBatchResult",
     "FilingFormPayload",
     "FilingFormResult",
+    "FilingStatusUnsupportedError",
+    "SentForm",
     "TaxFilingAdapter",
     "UnknownTaxFilingProviderError",
     "get_tax_filing_adapter",

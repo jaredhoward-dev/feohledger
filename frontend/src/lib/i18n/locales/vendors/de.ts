@@ -356,6 +356,8 @@ export const messages = {
 	'vendorStatements.kpi.openRecons': 'Offene Abstimmungen',
 	'vendorStatements.kpi.ready': 'Bereit',
 	'vendorStatements.kpi.threshold': 'Schwellenwert {amount}',
+	'vendorStatements.kpi.thresholdDefault': 'Standard-Schwellenwert {amount}',
+	'vendorStatements.kpi.thresholdWorkspace': 'Eigener Schwellenwert {amount}',
 	'vendorStatements.kpi.unknownAmountLines': '{n, plural, one {# Zeile mit einem nicht lesbaren Betrag} other {# Zeilen mit einem nicht lesbaren Betrag}}',
 	'vendorStatements.loadMore': 'Mehr laden ({shown} von {total})',
 	'vendorStatements.new': '+ Neue Abstimmung',

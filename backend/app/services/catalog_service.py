@@ -22,11 +22,13 @@ sibling subsidiary.
 """
 
 import logging
+import math
 import secrets
 import uuid
+from datetime import datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -483,6 +485,38 @@ async def last_cart_refusal(db: AsyncSession, session: PunchoutSession) -> str |
             .limit(1)
         )
     ).scalar_one_or_none()
+
+
+#: How long a session waits for its cart before the buyer is told what to check.
+#: The one threshold: the browser is told the answer, never this figure.
+CART_OVERDUE_AFTER = timedelta(minutes=3)
+
+
+def cart_overdue_in_seconds(
+    session: PunchoutSession, *, refusal_code: str | None, now: datetime
+) -> int | None:
+    """Whole seconds until the session has waited too long for its cart: ``0``
+    once it has, ``None`` when it is not waiting on one (a cart was accepted or
+    its last one refused, or the session expired or was cancelled).
+
+    A return that is not verified writes nothing to the session (decisions
+    §913), so its age is the only honest signal. Rounded up, so a caller that
+    waits this long and asks again is past the threshold.
+    """
+    if session.status != PunchoutSessionStatus.pending or refusal_code:
+        return None
+    left = (session.created_at + CART_OVERDUE_AFTER - now).total_seconds()
+    return max(0, math.ceil(left))
+
+
+async def session_cart_wait(
+    db: AsyncSession, session: PunchoutSession, *, refusal_code: str | None
+) -> int | None:
+    """:func:`cart_overdue_in_seconds` by the database's clock, the one that
+    stamped ``created_at``, so no other clock enters the comparison (decisions
+    §916)."""
+    now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
+    return cart_overdue_in_seconds(session, refusal_code=refusal_code, now=now)
 
 
 def build_requisition_lines_from_cart(session: PunchoutSession) -> list[RequisitionLineItem]:

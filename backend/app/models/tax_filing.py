@@ -16,8 +16,10 @@ The endpoint overwrites the placeholder with the outcome once the partner
 responds (``accepted``/``rejected``/``partial``), or deletes the row if the
 partner call itself fails (so a legitimate retry isn't permanently blocked).
 A committed ``pending`` is a batch the partner took whose outcome is not final
-or could not be told from its reply: in force, and nothing yet moves it on
-(``docs/followups.md``).
+or could not be told from its reply: in force, until a person asks the partner
+(``POST /api/tax/1099/filings/{id}/check-status``) and it gives a final answer,
+which overwrites the status, counts and per-form list on the same row
+(``docs/decisions.md`` §914).
 
 A batch the partner rejected whole filed nothing. Its row is kept as the
 record of what was sent and refused, and leaves the index, so the same key
@@ -73,6 +75,7 @@ class Tax1099Filing(Base, TimestampMixin):
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-    # Redacted per-form result (vendor_id, form_type, accepted, reason_code).
-    # No TIN. Mirrors FilingBatchResult.to_dict()["forms"].
+    # Redacted per-form result (vendor_id, form_type, accepted, reason_code)
+    # as FilingBatchResult.to_dict()["forms"], with box_breakdown,
+    # reason_code, partner_reference and the batch's form_type. No TIN.
     result: Mapped[dict | None] = mapped_column(JSONB)

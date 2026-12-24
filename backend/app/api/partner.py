@@ -923,6 +923,11 @@ async def provision_child(
             db, child, invitation=owner_invitation, token=owner_token, account=owner_account
         )
         link_expiry = owner_invitation.expires_at if email_sent else None
+        if email_sent:
+            # What holds a re-send back for an hour (decisions §918). A mail
+            # that failed records nothing, so the first re-send goes at once.
+            await membership_invitations.note_mailed(db, owner_invitation.id, owner_token)
+            await db.commit()
     else:
         email_sent = await _send_child_admin_link(
             child, user_id=result.user_id, admin_name=admin_name, admin_email=owner_email
@@ -1120,14 +1125,35 @@ PARTNER_OWNER_ALREADY_JOINED = "partner_owner_already_joined"
 PARTNER_OWNER_ALREADY_JOINED_MSG = "This workspace's owner has already joined."
 
 
-#: How long a new owner's set-password link is left alone after it is sent: a
+#: How long a client owner's link (a new owner's set-password link, or an
+#: existing account's owner invitation) is left alone after it is sent: a
 #: re-send inside this window mails nothing and ends nothing, so the newest
-#: link always has this long to be used (decisions §897).
+#: link always has this long to be used (decisions §897, §918).
 OWNER_LINK_FRESH_WINDOW = timedelta(hours=1)
 
 #: Requests an hour per child the re-send route answers at all, held ones
 #: included; the 5 an hour applies to the ones that mail (decisions §897).
 OWNER_RESEND_REQUESTS_PER_HOUR = 30
+
+
+def _in_fresh_window(sent_at: datetime) -> bool:
+    now = datetime.now(UTC)
+    return now - OWNER_LINK_FRESH_WINDOW < sent_at <= now
+
+
+def _owner_invitation_still_fresh(invitation: MembershipInvitation, account: User) -> bool:
+    """Whether the mail with this pending owner invitation's current link went
+    inside the fresh window and the link still works for ``account``. No
+    recorded mail (it failed, or predates the record) holds nothing back; nor
+    does a link nobody could use now: expired, deactivated by the workspace,
+    or sent to an account that no longer has the address (decisions §918)."""
+    return (
+        invitation.mail_sent_at is not None
+        and invitation.is_active
+        and invitation.expires_at > datetime.now(UTC)
+        and invitation.invited_user_id in (None, account.id)
+        and _in_fresh_window(invitation.mail_sent_at)
+    )
 
 
 def _owner_link_still_fresh(invite_expires_at: datetime | None) -> bool:
@@ -1141,8 +1167,7 @@ def _owner_link_still_fresh(invite_expires_at: datetime | None) -> bool:
     from app.services import password_reset
 
     sent_at = invite_expires_at - timedelta(seconds=password_reset.set_password_link_ttl_seconds())
-    now = datetime.now(UTC)
-    return now - OWNER_LINK_FRESH_WINDOW < sent_at <= now
+    return _in_fresh_window(sent_at)
 
 
 def _owner_already_joined() -> HTTPException:
@@ -1181,7 +1206,8 @@ class OwnerInvitationResent(BaseModel):
     #: When the owner's newest link stops working.
     expires_at: datetime
     #: Whether this request mailed anything. ``False``: a link went to the
-    #: owner within the last hour and is left to be used (decisions §897).
+    #: owner within the last hour and is left to be used (decisions §897,
+    #: §918).
     sent: bool = True
 
 
@@ -1207,12 +1233,12 @@ async def resend_child_owner_invitation(
       uses too, and has still not signed in here: a mail saying where to sign
       in. No link is minted and none is voided, and the answer is the same.
 
-    For the last two, a re-send within an hour of the last mail
-    (``OWNER_LINK_FRESH_WINDOW``, read from the membership's
-    ``invite_expires_at``) sends nothing and ends nothing: it answers
+    For all three, a re-send within an hour of the last mail
+    (``OWNER_LINK_FRESH_WINDOW``, read from the invitation's ``mail_sent_at``
+    or the membership's ``invite_expires_at``) sends nothing and ends nothing: it answers
     ``sent: false`` with the expiry of the link already out, so repeated
     re-sends cannot keep ending a link before its owner uses it. Both trails
-    still name who asked (``*.invitation_resend_held``, decisions §897).
+    still name who asked (``*.invitation_resend_held``, decisions §897, §918).
 
     Partner admins only, for the partner's own children; budgeted per child
     (5 mails an hour; a held re-send does not spend one).
@@ -1247,7 +1273,6 @@ async def resend_child_owner_invitation(
 
     held = False
     if child.owner_handover_email:
-        await spend_mail_budget()
         email = child.owner_handover_email
         # The accounts a fresh invitation names, then the workspace, then the
         # invitation: the order an acceptance takes them in (§884).
@@ -1282,9 +1307,18 @@ async def resend_child_owner_invitation(
                 .order_by(MembershipInvitation.created_at.desc())
                 .limit(1)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
-        if invitation is not None:
+        # Decided under the workspace's row lock, so of two re-sends at once
+        # the second reads the first one's mail and is held (decisions §918).
+        held = invitation is not None and _owner_invitation_still_fresh(invitation, account)
+        if not held:
+            await spend_mail_budget()
+        if held:
+            # The link already out keeps working; nothing about it changes.
+            token = None
+        elif invitation is not None:
             token = await membership_invitations.reissue(db, invitation)
         else:
             admin_role = (
@@ -1304,14 +1338,17 @@ async def resend_child_owner_invitation(
             )
             invitation.makes_owner = True
             await db.flush()
-        await send_set_password_email(
-            await membership_invitations.build_email(
-                db, invitation=invitation, token=token, account=account, org=child
-            ),
-            log_ref=f"invitation={invitation.id}",
-        )
-        # The re-send restarts the handover's clock toward stale (§703).
-        workspace_owner.note_handover_sent(child)
+        if token is not None:
+            await send_set_password_email(
+                await membership_invitations.build_email(
+                    db, invitation=invitation, token=token, account=account, org=child
+                ),
+                log_ref=f"invitation={invitation.id}",
+            )
+            await membership_invitations.note_mailed(db, invitation.id, token)
+            # The re-send restarts the handover's clock toward stale (§703);
+            # a held one leaves it running.
+            workspace_owner.note_handover_sent(child)
         expires_at = invitation.expires_at
         entity_id = invitation.id
         kind = "handover_invitation"
@@ -1628,6 +1665,8 @@ async def name_child_owner(
     # Sent before the commit: a failed send unwinds the whole request (the
     # minted link or invitation token then resolves to nothing).
     await send_set_password_email(message, log_ref=log_ref)
+    if owner_account is not None:
+        await membership_invitations.note_mailed(db, invitation.id, token)
     child_id_, child_slug, child_name_ = child.id, child.slug, child.name
     try:
         await record_auth_audit_or_raise(
@@ -2115,6 +2154,7 @@ async def invite_child_member(
         ),
         log_ref=f"invitation={invitation.id}",
     )
+    await membership_invitations.note_mailed(db, invitation.id, token)
     child_id_, invitation_id, expires_at = child.id, invitation.id, invitation.expires_at
     member_id, partner_id = member.id, org.id
     member_email, partner_name = member.email, org.name
@@ -2291,6 +2331,7 @@ async def resend_partner_invitation(
         ),
         log_ref=f"invitation={invitation.id}",
     )
+    await membership_invitations.note_mailed(db, invitation.id, token)
     out = await _partner_invitation_out(db, invitation, child_name)
     partner_id, partner_name = org.id, org.name
     await db.commit()

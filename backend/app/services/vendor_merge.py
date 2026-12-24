@@ -104,7 +104,7 @@ from app.models.vendor_priors import VendorExtractionPrior
 from app.models.vendor_statement_recon import VendorStatementReconciliation
 from app.models.vendor_user import VendorUser
 from app.models.virtual_card import VirtualCard
-from app.models.workflow import AuditLog
+from app.services.applied_bank_changes import never_moved_clause, record_applied_vendors
 from app.services.erp_link_realm import names_company
 
 __all__ = [
@@ -440,43 +440,20 @@ async def _apply_erp_links(
         )
 
 
-async def _record_change_request_origins(db: AsyncSession, duplicates: list[uuid.UUID]) -> None:
-    """Record the origin of the duplicates' change requests staged before
-    migration 0191, where it is certain (decisions §889).
+async def _record_change_request_origins(db: AsyncSession, vendor_ids: list[uuid.UUID]) -> None:
+    """Record the origin of these vendors' change requests staged before
+    migration 0191, where it is certain (decisions §889, §917).
 
     Every later request carries ``raised_for_vendor_id`` from its insert. An
     older one still on the vendor it was raised for can be recorded now, before
-    it moves. But an earlier merge may already have moved it here, so it is
-    recorded only when no merge into its vendor has happened since it was
-    staged: by the retired vendors' own records, and by the audit row, which is
-    all a merge older than migration 0128 left. Otherwise it stays NULL."""
-    merged_in_since = (
-        select(Vendor.id)
-        .where(
-            Vendor.merged_into_vendor_id == VendorChangeRequest.vendor_id,
-            or_(Vendor.merged_at.is_(None), Vendor.merged_at >= VendorChangeRequest.created_at),
-        )
-        .correlate(VendorChangeRequest)
-        .exists()
-    )
-    merge_audited_since = (
-        select(AuditLog.id)
-        .where(
-            AuditLog.action == "vendor.merged",
-            AuditLog.entity_type == "vendor",
-            AuditLog.entity_id == VendorChangeRequest.vendor_id,
-            AuditLog.created_at >= VendorChangeRequest.created_at,
-        )
-        .correlate(VendorChangeRequest)
-        .exists()
-    )
+    this merge makes it impossible to tell. An earlier merge may already have
+    moved it here, and then it stays NULL (``never_moved_clause``)."""
     await db.execute(
         update(VendorChangeRequest)
         .where(
-            VendorChangeRequest.vendor_id.in_(duplicates),
+            VendorChangeRequest.vendor_id.in_(vendor_ids),
             VendorChangeRequest.raised_for_vendor_id.is_(None),
-            ~merged_in_since,
-            ~merge_audited_since,
+            never_moved_clause(),
         )
         .values(raised_for_vendor_id=VendorChangeRequest.vendor_id)
         .execution_options(synchronize_session=False)
@@ -683,9 +660,22 @@ async def merge_vendors(
         erp_links=erp_plan.records,
     )
 
-    # Change requests: which vendor each was raised for is settled before the
-    # reassign below rewrites `vendor_id`.
-    await _record_change_request_origins(db, duplicates)
+    # Every change request on these vendors, locked in id order before any is
+    # written: an erasure of an earlier duplicate locks the same rows in that
+    # order without holding this canonical (decisions §917).
+    await db.execute(
+        select(VendorChangeRequest.id)
+        .where(VendorChangeRequest.vendor_id.in_(all_ids))
+        .order_by(VendorChangeRequest.id)
+        .with_for_update()
+    )
+
+    # Change requests: which vendor each was raised for, and which an approved
+    # one was applied to, is settled before the reassign below rewrites
+    # `vendor_id`. The canonical's too: its own rows cannot be told from the
+    # arrivals afterwards.
+    await _record_change_request_origins(db, all_ids)
+    await record_applied_vendors(db, all_ids)
     result.pending_change_requests = await _pending_change_request_records(db, duplicates)
 
     # 1. Reassign every plain vendor_id FK child table duplicate → canonical.

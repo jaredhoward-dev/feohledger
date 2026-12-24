@@ -16,15 +16,26 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import memberships as memberships_api
+from app.api import partner as partner_api
+from app.config import settings
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import tenant_deletion, workspace_closure, workspace_locks, workspace_owner
+from app.services import (
+    partner_capability,
+    tenant_deletion,
+    workspace_closure,
+    workspace_locks,
+    workspace_owner,
+)
 from app.services.memberships import SharedAccountError
+from app.services.partner_link_token import build_link_code
 from app.utils.passwords import pwd_context
 from tests.members import add_member
 from tests.test_erasure_open_records import _role
@@ -518,17 +529,25 @@ async def test_a_change_that_waited_for_an_erasure_writes_nothing(
             assert {"full_name": user.full_name, "email": user.email} == tombstone
 
 
+@pytest.mark.parametrize("step", ["before_the_drop", "after_the_sweep"])
 async def test_people_who_keep_joining_a_removal_get_the_operator_a_plain_answer(
-    realdb, trial, monkeypatch
+    realdb, trial, monkeypatch, step
 ):
+    hold = tenant_deletion.hold_for_deletion
+
+    async def _keeps_changing(session, org_id):
+        if step == "before_the_drop" or trial["swept"].await_count:
+            raise workspace_locks.AccountsChanged
+        return await hold(session, org_id)
+
     with monkeypatch.context() as patched:
-        patched.setattr(
-            tenant_deletion,
-            "hold_for_deletion",
-            AsyncMock(side_effect=workspace_locks.AccountsChanged),
-        )
-        with pytest.raises(tenant_deletion.TenantDeletionError, match="run the deletion again"):
+        patched.setattr(tenant_deletion, "hold_for_deletion", _keeps_changing)
+        with pytest.raises(tenant_deletion.TenantDeletionError, match="kept joining") as stopped:
             await tenant_deletion.delete_tenant(trial["slug"])
+    before = step == "before_the_drop"
+    assert ("Nothing was removed." in str(stopped.value)) is before
+    assert ("The tenant database is gone" in str(stopped.value)) is not before
+    assert await _database_exists(trial["result"].db_name) is before
     assert await _org_exists(realdb, trial["result"].organization_id)
     # And running it again does finish it.
     await tenant_deletion.delete_tenant(trial["slug"])
@@ -563,8 +582,13 @@ async def test_a_removal_that_fails_after_a_join_is_finished_by_a_re_run(realdb,
             raise RuntimeError("storage is down")
 
         trial["swept"].side_effect = _join_then_fail
-        with pytest.raises(RuntimeError, match="storage is down"):
+        with pytest.raises(tenant_deletion.TenantDeletionError) as stopped:
             await tenant_deletion.delete_tenant(trial["slug"])
+        # What is gone, and that the documents may not be; the cause by its type.
+        assert isinstance(stopped.value.__cause__, RuntimeError)
+        assert "stopped on RuntimeError" in str(stopped.value)
+        assert "storage is down" not in str(stopped.value)
+        assert "database is gone; some or all of its documents may still be" in str(stopped.value)
         assert await _org_exists(realdb, trial["result"].organization_id)
 
         trial["swept"].side_effect = None
@@ -586,15 +610,18 @@ async def test_an_account_shared_before_the_removal_starts_refuses_it(realdb, tr
         assert await _database_exists(trial["result"].db_name)
 
 
-async def test_someone_who_joins_both_while_the_removal_locks_is_kept(realdb, trial, monkeypatch):
-    """Added here and to b between the accounts' locks and the workspace's."""
+@pytest.mark.parametrize("step", ["before_the_drop", "after_the_sweep"])
+async def test_someone_who_joins_both_while_the_removal_locks(realdb, trial, monkeypatch, step):
+    """Added here and to b between the accounts' locks and the workspace's.
+    While the database is still there the operator decides; after that the
+    account is kept."""
     hold = workspace_locks.hold_closing_workspace
     async with _member(realdb, home="b") as lee:
         joined = False
 
         async def _join_first(session, org_id, *, new_homes):
             nonlocal joined
-            if not joined:
+            if not joined and (step == "before_the_drop" or trial["swept"].await_count):
                 joined = True
                 async with realdb.control_sessionmaker()() as s:
                     user = await s.get(User, lee["user_id"])
@@ -604,6 +631,343 @@ async def test_someone_who_joins_both_while_the_removal_locks_is_kept(realdb, tr
             await hold(session, org_id, new_homes=new_homes)
 
         monkeypatch.setattr(workspace_locks, "hold_closing_workspace", _join_first)
-        result = await tenant_deletion.delete_tenant(trial["slug"])
-        assert result.accounts_kept == 1
-        assert await _lives_in_b(realdb, lee["user_id"])
+        if step == "before_the_drop":
+            with pytest.raises(SharedAccountError):
+                await tenant_deletion.delete_tenant(trial["slug"])
+            assert await _database_exists(trial["result"].db_name)
+            trial["swept"].assert_not_awaited()
+        else:
+            result = await tenant_deletion.delete_tenant(trial["slug"])
+            assert result.accounts_kept == 1
+            assert await _lives_in_b(realdb, lee["user_id"])
+
+
+# ---------------------------------------------------------------------------
+# An operator's removal: a lock it cannot have (decisions §923)
+# ---------------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def one_connection(realdb, monkeypatch):
+    """The removal's control-plane sessions on one pooled connection, so what
+    it left set on that connection is what the next borrower would see."""
+    engine = create_async_engine(realdb.control_db_url(), pool_size=1, max_overflow=0)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def _setting() -> tuple[int, str]:
+        async with maker() as s:
+            row = await s.execute(text("SELECT pg_backend_pid(), current_setting('lock_timeout')"))
+            return tuple(row.one())
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tenant_deletion, "control_session_factory", maker)
+        yield _setting
+    await engine.dispose()
+
+
+@pytest.mark.parametrize("held", ["account", "workspace"])
+async def test_a_lock_held_elsewhere_stops_the_removal_with_nothing_removed(
+    realdb, trial, monkeypatch, one_connection, held
+):
+    monkeypatch.setattr(tenant_deletion, "LOCK_TIMEOUT", "300ms")
+    org_id, owner_id = trial["result"].organization_id, trial["result"].user_id
+    await _make_partner(realdb, org_id)
+    before = await one_connection()
+    stuck = select(User.id).where(User.id == owner_id)
+    if held == "workspace":
+        stuck = select(Organization.id).where(Organization.id == org_id)
+    async with realdb.control_sessionmaker()() as holder:
+        await holder.execute(stuck.with_for_update())
+        async with asyncio.timeout(20):
+            with pytest.raises(tenant_deletion.TenantDeletionError) as stopped:
+                await tenant_deletion.delete_tenant(trial["slug"])
+        await holder.rollback()
+    assert "Nothing was removed." in str(stopped.value)
+    assert "300ms" in str(stopped.value)
+    assert await _database_exists(trial["result"].db_name)
+    trial["swept"].assert_not_awaited()
+    assert await _is_partner(realdb, org_id)
+    # Same connection, and the bound did not stay on it.
+    assert await one_connection() == before
+
+
+async def test_a_lock_held_at_the_end_says_what_is_gone_and_a_re_run_finishes(
+    realdb, trial, monkeypatch, one_connection
+):
+    """The database and the documents went first, so "nothing was removed"
+    would be false by now."""
+    monkeypatch.setattr(tenant_deletion, "LOCK_TIMEOUT", "300ms")
+    org_id, owner_id = trial["result"].organization_id, trial["result"].user_id
+    before = await one_connection()
+    async with realdb.control_sessionmaker()() as holder:
+
+        async def _then_stuck(_prefix):
+            await holder.execute(select(User.id).where(User.id == owner_id).with_for_update())
+            return 2
+
+        trial["swept"].side_effect = _then_stuck
+        async with asyncio.timeout(20):
+            with pytest.raises(tenant_deletion.TenantDeletionError) as stopped:
+                await tenant_deletion.delete_tenant(trial["slug"])
+        await holder.rollback()
+    trial["swept"].side_effect = None
+    said = str(stopped.value)
+    assert "Nothing was removed" not in said
+    assert "The tenant database is gone and so are its documents (4 object(s) in this run)" in said
+    assert "The organisation, its accounts and its other control-plane records are still" in said
+    assert not await _database_exists(trial["result"].db_name)
+    assert await _org_exists(realdb, org_id)
+    async with realdb.control_sessionmaker()() as s:
+        assert await s.get(User, owner_id) is not None
+    assert await one_connection() == before
+
+    # Stuck again on the re-run, before its first step: this run removed nothing.
+    async with realdb.control_sessionmaker()() as holder:
+        await holder.execute(select(User.id).where(User.id == owner_id).with_for_update())
+        with pytest.raises(tenant_deletion.TenantDeletionError, match="was already gone"):
+            await tenant_deletion.delete_tenant(trial["slug"])
+        await holder.rollback()
+
+    assert not (await tenant_deletion.delete_tenant(trial["slug"])).database_dropped
+    assert not await _org_exists(realdb, org_id)
+
+
+async def test_a_failure_of_the_last_step_says_what_is_gone(realdb, trial, monkeypatch):
+    async def _fails(*_args):
+        raise RuntimeError("deadlock detected")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tenant_deletion, "_delete_control_rows", _fails)
+        with pytest.raises(tenant_deletion.TenantDeletionError) as stopped:
+            await tenant_deletion.delete_tenant(trial["slug"])
+    assert "The tenant database is gone and so are its documents" in str(stopped.value)
+    assert await _org_exists(realdb, trial["result"].organization_id)
+    await tenant_deletion.delete_tenant(trial["slug"])
+    assert not await _org_exists(realdb, trial["result"].organization_id)
+
+
+# ---------------------------------------------------------------------------
+# An operator's removal of a partner: a client linked while it runs (§923)
+# ---------------------------------------------------------------------------
+
+
+async def _make_partner(realdb, org_id) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization).where(Organization.id == org_id).values(is_partner=True)
+        )
+        await s.commit()
+
+
+async def _is_partner(realdb, org_id) -> bool:
+    async with realdb.control_sessionmaker()() as s:
+        return (
+            await s.execute(select(Organization.is_partner).where(Organization.id == org_id))
+        ).scalar_one()
+
+
+async def _set_parent_of_b(realdb, parent_id) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization)
+            .where(Organization.id == realdb.info("b").org_id)
+            .values(parent_org_id=parent_id)
+        )
+        await s.commit()
+
+
+async def _parent_of_b(realdb):
+    async with realdb.control_sessionmaker()() as s:
+        return (
+            await s.execute(
+                select(Organization.parent_org_id).where(Organization.id == realdb.info("b").org_id)
+            )
+        ).scalar_one()
+
+
+@pytest_asyncio.fixture
+async def partner(realdb, trial, monkeypatch):
+    """``trial`` as a partner; b is unlinked again whatever the test did."""
+    monkeypatch.setattr(settings, "partner_link_signing_key", "deletion-race-partner-key")
+    monkeypatch.setattr(settings, "partner_link_ttl_minutes", 30)
+    org_id = trial["result"].organization_id
+    await _make_partner(realdb, org_id)
+    yield org_id
+    await _set_parent_of_b(realdb, None)
+
+
+async def _adopt_b(realdb, partner_id):
+    """The partner's admin redeems b's link code, through the real route."""
+    code = build_link_code(
+        child_org_id=realdb.info("b").org_id,
+        partner_org_id=partner_id,
+        signing_key=settings.partner_link_signing_key,
+        ttl_minutes=30,
+    )
+    async with realdb.client(key="t", role="admin") as c:
+        return await c.post("/api/partner/children", json={"link_code": code})
+
+
+async def _provision_client(realdb, slug: str):
+    async with realdb.client(key="t", role="admin") as c:
+        return await c.post(
+            "/api/partner/children/provision",
+            json={"name": "Late Client", "slug": slug, "admin_email": f"admin@{slug}.test"},
+        )
+
+
+async def test_a_client_linked_while_the_removal_waits_refuses_it(
+    realdb, trial, partner, monkeypatch
+):
+    """The adoption holds the partner's row when the removal, which saw no
+    client, asks for it."""
+    lock = partner_api._lock_partner_and_child
+    row_held = asyncio.Event()
+
+    async def _once_the_removal_waits(db, org, child_id):
+        rows = await lock(db, org, child_id)
+        row_held.set()
+        await _someone_waits_for_a_lock(realdb)
+        return rows
+
+    monkeypatch.setattr(partner_api, "_lock_partner_and_child", _once_the_removal_waits)
+
+    async def _remove_after():
+        async with asyncio.timeout(20):
+            await row_held.wait()
+        return await tenant_deletion.delete_tenant(trial["slug"])
+
+    adopted, removed = await asyncio.gather(
+        _adopt_b(realdb, partner), _remove_after(), return_exceptions=True
+    )
+    assert adopted.status_code == 201, adopted.text
+    assert isinstance(removed, tenant_deletion.TenantDeletionError), removed
+    assert "1 client workspace(s)" in str(removed)
+    assert "Nothing was removed." in str(removed)
+    assert realdb.info("b").slug not in str(removed)
+    assert await _parent_of_b(realdb) == partner
+    assert await _database_exists(trial["result"].db_name)
+    assert await _is_partner(realdb, partner)
+    trial["swept"].assert_not_awaited()
+
+
+@pytest.mark.parametrize("path", ["adopt", "provision"])
+async def test_a_client_asked_for_while_the_removal_drops_is_refused(
+    realdb, trial, partner, monkeypatch, path
+):
+    """The other order: the request passed its first partner check and waits
+    for the row the removal holds across the drop."""
+    drop = tenant_deletion._drop_postgres_database
+    slug = "late" + uuid.uuid4().hex[:8]
+    asked: list[asyncio.Task] = []
+
+    async def _drop_once_asked(db_name):
+        # Not a step-up test: a partner's first client asks for a second factor.
+        asked.append(
+            asyncio.create_task(
+                _adopt_b(realdb, partner) if path == "adopt" else _provision_client(realdb, slug)
+            )
+        )
+        await _someone_waits_for_a_lock(realdb)
+        await drop(db_name)
+
+    monkeypatch.setattr(partner_api, "_provision_step_up", AsyncMock(return_value=None))
+    with monkeypatch.context() as patched:
+        patched.setattr(tenant_deletion, "_drop_postgres_database", _drop_once_asked)
+
+        async def _once_answered(_prefix):
+            # Before the partner's row goes for good.
+            await asyncio.wait(asked, timeout=20)
+            return 0
+
+        trial["swept"].side_effect = _once_answered
+        await tenant_deletion.delete_tenant(trial["slug"])
+    answer = await asked[0]
+    assert answer.status_code == 403, answer.text
+    assert answer.json()["detail"]["code"] == "partner_capability_required"
+    assert await _parent_of_b(realdb) is None
+    assert not await _database_exists(f"{settings.tenant_db_prefix}{slug}")
+    assert not await _org_exists(realdb, partner)
+
+
+async def test_no_client_can_be_linked_during_the_sweep(realdb, trial, partner, monkeypatch):
+    """No lock is held for the minutes a sweep can take, and none is needed:
+    partner access is off, and cannot be turned back on."""
+    monkeypatch.setattr(partner_api, "_provision_step_up", AsyncMock(return_value=None))
+    slug = "late" + uuid.uuid4().hex[:8]
+    seen: list = []
+
+    async def _try_everything(_prefix):
+        if not seen:
+            seen.append(await _free(realdb, _row(Organization, partner)))
+            seen.append((await _adopt_b(realdb, partner)).status_code)
+            seen.append((await _provision_client(realdb, slug)).status_code)
+            async with realdb.control_sessionmaker()() as s:
+                with pytest.raises(partner_capability.AuditWriteFailed):
+                    await partner_capability.set_partner_capability(s, trial["slug"], enabled=True)
+        return 0
+
+    trial["swept"].side_effect = _try_everything
+    await tenant_deletion.delete_tenant(trial["slug"])
+    assert seen == [True, 403, 403]
+    assert await _parent_of_b(realdb) is None
+
+
+async def test_a_drop_that_fails_leaves_the_partner_as_it_was(realdb, trial, partner, monkeypatch):
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            tenant_deletion, "_drop_postgres_database", AsyncMock(side_effect=OSError("no server"))
+        )
+        with pytest.raises(OSError):
+            await tenant_deletion.delete_tenant(trial["slug"])
+    assert await _is_partner(realdb, partner)
+    trial["swept"].assert_not_awaited()
+
+
+async def test_a_commit_that_fails_after_the_drop_says_the_database_is_gone(
+    realdb, trial, monkeypatch
+):
+    drop = tenant_deletion._drop_postgres_database
+
+    async def _drop_then_lose_the_connection(db_name):
+        await drop(db_name)
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND state = 'idle in transaction' "
+                    "AND pid <> pg_backend_pid()"
+                )
+            )
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tenant_deletion, "_drop_postgres_database", _drop_then_lose_the_connection)
+        with pytest.raises(tenant_deletion.TenantDeletionError) as stopped:
+            await tenant_deletion.delete_tenant(trial["slug"])
+    assert "The tenant database is gone; some or all of its documents" in str(stopped.value)
+    assert not await _database_exists(trial["result"].db_name)
+    trial["swept"].assert_not_awaited()
+    await tenant_deletion.delete_tenant(trial["slug"])
+    assert not await _org_exists(realdb, trial["result"].organization_id)
+
+
+async def test_a_client_found_at_the_very_end_is_still_not_orphaned(realdb, trial, partner):
+    """No path writes such a link; the last check does not rely on that."""
+
+    async def _link(_prefix):
+        await _set_parent_of_b(realdb, partner)
+        return 0
+
+    trial["swept"].side_effect = _link
+    with pytest.raises(tenant_deletion.TenantDeletionError) as refused:
+        await tenant_deletion.delete_tenant(trial["slug"])
+    trial["swept"].side_effect = None
+    assert "1 client workspace(s)" in str(refused.value)
+    assert "The tenant database is gone" in str(refused.value)
+    assert "Nothing was removed" not in str(refused.value)
+    assert await _parent_of_b(realdb) == partner
+    assert await _org_exists(realdb, partner)
+
+    await _set_parent_of_b(realdb, None)
+    await tenant_deletion.delete_tenant(trial["slug"])
+    assert not await _org_exists(realdb, partner)

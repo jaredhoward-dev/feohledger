@@ -70,7 +70,8 @@ export const CATALOGUE_LOADERS: Record<Locale, () => Promise<Messages>> = {
 //              screening badge, the vendor modal opened from an invoice) stays
 //              in the main catalogue.
 //   tax      — /tax's marks of what changed after a year was filed
-//              (`tax.filedMarks.*`, §905) and its list of a vendor's
+//              (`tax.filedMarks.*`, §905), its filed batches with their status
+//              (`tax.filings.*`, §914) and its list of a vendor's
 //              payments that need a US-dollar figure (`tax.usdFigures.*`,
 //              §910). Loaded by /tax's `+layout.ts`.
 //              The rest of `tax.*` stays in the main catalogue.
@@ -177,7 +178,7 @@ export const SLICE_PREFIXES: Record<SliceName, readonly string[]> = {
 	audit: ['audit.action.', 'audit.actionPattern.', 'audit.extractionReason.', 'audit.via'],
 	workspaces: ['workspaces.'],
 	vendors: ['vendors.', 'vendorStatements.'],
-	tax: ['tax.filedMarks.', 'tax.usdFigures.'],
+	tax: ['tax.filedMarks.', 'tax.filings.', 'tax.usdFigures.'],
 };
 
 /**
