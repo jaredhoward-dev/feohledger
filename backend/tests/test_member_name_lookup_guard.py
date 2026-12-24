@@ -216,7 +216,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/services/report_leavers.py": {
         "_address_in_force": (
-            1,
+            2,
             MEMBERS,
             "the present address of a member in force here, to list in place of the old one; "
             "nothing for someone who has left",
