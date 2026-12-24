@@ -497,4 +497,5 @@ export const messages = {
 	'audit.action.workspace.owner_named_by_partner': "Propriétaire de l'espace de travail désigné par le partenaire",
 	'audit.action.workspace.owner_confirmed': "Propriété confirmée par son propriétaire",
 	'audit.action.config.suspended': "Paramètres suspendus à la fin d'une adhésion",
+	'audit.action.config.review_flagged': "Contrôles de paiement à vérifier à la fin d'une adhésion",
 } satisfies AuditMessages;

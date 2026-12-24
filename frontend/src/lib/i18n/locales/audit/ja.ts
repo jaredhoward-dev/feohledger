@@ -497,4 +497,5 @@ export const messages = {
 	'audit.action.workspace.owner_named_by_partner': "パートナーがワークスペースのオーナーを指定",
 	'audit.action.workspace.owner_confirmed': "オーナーが所有権を確認",
 	'audit.action.config.suspended': "メンバーシップ終了に伴い設定を一時停止",
+	'audit.action.config.review_flagged': "メンバーシップ終了に伴い支払統制を要確認に設定",
 } satisfies AuditMessages;

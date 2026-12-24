@@ -502,4 +502,5 @@ export const enAudit = {
 	'audit.action.workspace.owner_named_by_partner': "Workspace owner named by the partner",
 	'audit.action.workspace.owner_confirmed': "Workspace ownership confirmed by its owner",
 	'audit.action.config.suspended': "Settings suspended when a membership ended",
+	'audit.action.config.review_flagged': "Payment controls listed for review when a membership ended",
 };

@@ -497,4 +497,5 @@ export const messages = {
 	'audit.action.workspace.owner_named_by_partner': "Inhaber des Arbeitsbereichs vom Partner benannt",
 	'audit.action.workspace.owner_confirmed': "Inhaberschaft vom Inhaber bestätigt",
 	'audit.action.config.suspended': "Einstellungen beim Ende einer Mitgliedschaft ausgesetzt",
+	'audit.action.config.review_flagged': "Zahlungskontrollen beim Ende einer Mitgliedschaft zur Prüfung vorgelegt",
 } satisfies AuditMessages;

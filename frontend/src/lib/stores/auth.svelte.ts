@@ -161,6 +161,9 @@ interface User {
 	// wrote them left (decisions §703). `layout/SuspendedConfigNotice` shows
 	// it. Absent reads as none.
 	suspended_config_count?: number;
+	// For admins: payment controls such a person set, still in force and
+	// waiting to be confirmed (decisions §948). The same notice shows it.
+	config_review_count?: number;
 	// For admins, while the ERP credential is suspended: payments paid here
 	// still waiting to be written to the ERP (decisions §703). The same
 	// notice says those bills stay open there. Absent reads as none.
