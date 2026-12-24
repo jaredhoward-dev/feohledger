@@ -535,7 +535,7 @@ async def _is_partner_path(db: AsyncSession, membership_id: uuid.UUID) -> bool:
     """Whether the membership is partner-held: an accepted partner invitation
     made it and it has not been ended since (how the provisioning staffer's
     interim membership is marked, ``api/partner._begin_owner_handover``)."""
-    from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
+    from app.models.membership_invitation import MembershipInvitation, live_partner_tie
 
     row = (
         await db.execute(
@@ -552,9 +552,7 @@ async def _is_partner_path(db: AsyncSession, membership_id: uuid.UUID) -> bool:
             .where(
                 MembershipInvitation.organization_id == row.organization_id,
                 MembershipInvitation.accepted_user_id == row.user_id,
-                MembershipInvitation.via == INVITATION_VIA_PARTNER,
-                MembershipInvitation.accepted_at.is_not(None),
-                MembershipInvitation.membership_ended_at.is_(None),
+                live_partner_tie(),
             )
             .limit(1)
         )

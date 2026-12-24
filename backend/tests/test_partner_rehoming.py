@@ -18,6 +18,7 @@ from sqlalchemy import delete, func, select, text, update
 
 from app.api.deps import create_access_token
 from app.config import settings
+from app.models.api_key import ApiKey
 from app.models.membership import Membership
 from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
 from app.models.organization import Organization
@@ -32,6 +33,7 @@ from tests.test_admin_independence import (  # noqa: F401 — fixtures
 from tests.test_membership_invitations import (  # noqa: F401 — fixtures
     PASSWORD,
     _b_child_of_a,
+    _partner_invite,
     _token_client,
     cleanup,
     links,
@@ -319,7 +321,8 @@ async def test_only_an_active_member_a_partner_brought_in(realdb):
         assert (r.status_code, _code(r)) == (409, "rehome_not_partner_member")
         await _patch_active(realdb, "a", staffer, False)  # ends them here too
         for nobody in (staffer, uuid.uuid4(), a.users["cfo"]):
-            assert (await _rehome(realdb, nobody)).status_code == 404
+            r = await _rehome(realdb, nobody)
+            assert (r.status_code, _code(r)) == (404, "member_not_found")
 
 
 async def test_a_reactivation_at_the_partner_in_flight_is_waited_for(realdb):
@@ -380,10 +383,205 @@ async def test_rejoining_the_partner_ends_it_for_good(realdb):
 
         await _patch_active(realdb, "a", staffer, True)
         assert (await _standings(realdb, b.org_id))[staffer] is False
-        # Leaving again does not bring it back; only the owner's act does.
+        # Leaving again does not bring it back; only the owner's act does, once
+        # the client has taken them back.
         await _patch_active(realdb, "a", staffer, False)
+        assert (await _rehome(realdb, staffer)).status_code == 404
+        await _patch_active(realdb, "b", staffer, True)
         assert (await _standings(realdb, b.org_id))[staffer] is False
         assert (await _rehome(realdb, staffer)).status_code == 200
+
+
+# The person is the partner's again in full, not only for who may confirm
+# them: what ends any staffer's access ends theirs. Through the real doors.
+
+
+async def _add_footholds(realdb, staffer, org_id) -> uuid.UUID:
+    """An API key, the SCIM token and a setting, all the staffer's."""
+    key_id = uuid.uuid4()
+    async with realdb.control_sessionmaker()() as s:
+        s.add(
+            ApiKey(
+                id=key_id,
+                organization_id=org_id,
+                name="minted by staff",
+                key_prefix="feoh_test_x",
+                key_hash=key_id.hex * 2,
+                created_by_id=staffer,
+            )
+        )
+        s.add(
+            WorkspaceConfigWrite(
+                id=uuid.uuid4(),
+                organization_id=org_id,
+                kind="sso",
+                item_key="sso",
+                written_by_id=staffer,
+                written_by_independent=False,
+                written_at=datetime.now(UTC),
+            )
+        )
+        (await s.get(Organization, org_id)).scim_token_minted_by_id = staffer
+        await s.commit()
+    return key_id
+
+
+async def _assert_access_ended(realdb, staffer, org_id, key_id) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        active = select(Membership.is_active).where(
+            Membership.user_id == staffer, Membership.organization_id == org_id
+        )
+        assert (await s.execute(active)).scalar_one() is False
+        key = await s.get(ApiKey, key_id)
+        assert key.revoked_at is not None
+        assert (await s.get(Organization, org_id)).scim_token_minted_by_id is None
+        writes = select(WorkspaceConfigWrite).where(WorkspaceConfigWrite.organization_id == org_id)
+        assert (await s.execute(writes)).scalar_one().suspended_at is not None
+        await s.delete(key)
+        await s.commit()
+
+
+async def _member_active(realdb, user_id, org_id) -> bool:
+    async with realdb.control_sessionmaker()() as s:
+        stmt = select(Membership.is_active).where(
+            Membership.user_id == user_id, Membership.organization_id == org_id
+        )
+        return (await s.execute(stmt)).scalar_one()
+
+
+@pytest.fixture
+def link_key(monkeypatch):
+    monkeypatch.setattr(settings, "partner_link_signing_key", "rehoming-partner-link-key")
+
+    async def _first_use(_jti):
+        return True
+
+    monkeypatch.setattr("app.api.partner._claim_link_code_jti", _first_use)
+
+
+async def _link_code(realdb) -> str:
+    async with realdb.client(key="b", role="admin") as c:
+        r = await c.post(
+            "/api/organization/partner-link-code", json={"partner_slug": realdb.info("a").slug}
+        )
+    assert r.status_code == 200, r.text
+    return r.json()["link_code"]
+
+
+async def _link(realdb, code: str) -> None:
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.post("/api/partner/children", json={"link_code": code})
+    assert r.status_code == 201, r.text
+
+
+async def _detach(realdb) -> dict:
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.delete(f"/api/partner/children/{realdb.info('b').org_id}")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_rejoining_then_leaving_the_partner_ends_their_access(realdb):
+    async with _client_with_staffer(realdb) as (a, b, staffer, _mid):
+        await _patch_active(realdb, "a", staffer, False)
+        await _patch_active(realdb, "b", staffer, True)
+        assert (await _rehome(realdb, staffer)).status_code == 200
+        key_id = await _add_footholds(realdb, staffer, b.org_id)
+        await _patch_active(realdb, "a", staffer, True)
+        async with realdb.client(key="b", role="admin") as c:
+            roster = (await c.get("/api/admin/users", params={"page_size": 100})).json()["items"]
+        assert next(r for r in roster if r["id"] == str(staffer))["via_partner"]
+        await _patch_active(realdb, "a", staffer, False)
+        await _assert_access_ended(realdb, staffer, b.org_id, key_id)
+
+
+async def test_linking_again_then_detaching_ends_their_access(realdb, link_key):
+    async with _client_with_staffer(realdb) as (a, b, staffer, _mid):
+        assert (await _detach(realdb))["members_ended"] == 1
+        await _patch_active(realdb, "b", staffer, True)
+        assert (await _rehome(realdb, staffer)).status_code == 200
+        await _link(realdb, await _link_code(realdb))
+        key_id = await _add_footholds(realdb, staffer, b.org_id)
+        assert (await _detach(realdb))["members_ended"] == 1
+        await _assert_access_ended(realdb, staffer, b.org_id, key_id)
+
+
+async def test_after_rejoining_the_clients_removal_still_binds_the_partner(realdb):
+    async with _client_with_staffer(realdb) as (_a, _b, staffer, _mid):
+        await _patch_active(realdb, "a", staffer, False)
+        await _patch_active(realdb, "b", staffer, True)
+        assert (await _rehome(realdb, staffer)).status_code == 200
+        await _patch_active(realdb, "a", staffer, True)
+        await _patch_active(realdb, "b", staffer, False)
+        r = await _partner_invite(realdb, "ap_clerk", ["ap_clerk"])
+        assert (r.status_code, _code(r)) == (409, "partner_member_removed_by_workspace"), r.text
+
+
+async def test_removed_by_the_client_before_rejoining_stays_removed(realdb):
+    """Rejoining makes nobody a member again and gives the partner no way
+    back; a restore by the client does make them the partner's."""
+    async with _client_with_staffer(realdb) as (a, b, staffer, _mid):
+        await _patch_active(realdb, "a", staffer, False)
+        await _patch_active(realdb, "b", staffer, True)
+        assert (await _rehome(realdb, staffer)).status_code == 200
+        await _patch_active(realdb, "b", staffer, False)
+        await _patch_active(realdb, "a", staffer, True)
+        assert await _member_active(realdb, staffer, b.org_id) is False
+        r = await _partner_invite(realdb, "ap_clerk", ["ap_clerk"])
+        assert (r.status_code, _code(r)) == (409, "partner_member_removed_by_workspace"), r.text
+        await _patch_active(realdb, "b", staffer, True)
+        await _patch_active(realdb, "a", staffer, False)
+        assert await _member_active(realdb, staffer, b.org_id) is False
+
+
+@pytest.mark.parametrize("ended_first", [True, False])
+async def test_the_firm_letting_them_go_leaves_a_rehomed_person_alone(realdb, ended_first):
+    """Re-homed while the workspace had no partner, still the firm's staffer
+    then. Whether a detach had ended them first or not, they are the
+    workspace's own: its removal by the firm is none of theirs."""
+    async with _client_with_staffer(realdb) as (a, b, staffer, _mid):
+        if ended_first:
+            await _detach(realdb)
+            await _patch_active(realdb, "b", staffer, True)
+        else:
+            await _set_parent(realdb, b.org_id, None)
+        assert (await _rehome(realdb, staffer)).status_code == 200
+        async with realdb.client(key="b", role="admin") as c:
+            roster = (await c.get("/api/admin/users", params={"page_size": 100})).json()["items"]
+        assert next(r for r in roster if r["id"] == str(staffer))["via_partner"] is None
+        await _patch_active(realdb, "a", staffer, False)
+        assert await _member_active(realdb, staffer, b.org_id) is True
+        assert staffer not in await _partner_path(realdb, b.org_id)
+
+
+async def test_a_link_waits_for_a_restore_at_the_partner_in_flight(realdb, link_key):
+    """Neither sees the other's uncommitted write, so without the partner's
+    row between them both would commit and the re-homing would stand."""
+    async with _client_with_staffer(realdb) as (a, b, staffer, _mid):
+        await _set_parent(realdb, b.org_id, None)
+        await _set_active(realdb, staffer, a.org_id, False)
+        assert (await _rehome(realdb, staffer)).status_code == 200
+        code = await _link_code(realdb)
+        mk = realdb.control_sessionmaker()
+        async with mk() as s:
+            m = (
+                await s.execute(
+                    select(Membership).where(
+                        Membership.user_id == staffer, Membership.organization_id == a.org_id
+                    )
+                )
+            ).scalar_one()
+            pid = (await s.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+            m.is_active = True
+            await s.flush()
+            linking = asyncio.create_task(_link(realdb, code))
+            try:
+                assert await _somebody_waits_for(mk, pid)
+            finally:
+                await s.commit()
+                await linking
+        await _patch_active(realdb, "a", staffer, False)
+        assert await _member_active(realdb, staffer, b.org_id) is False
 
 
 async def test_a_new_membership_at_the_partner_ends_it(realdb):

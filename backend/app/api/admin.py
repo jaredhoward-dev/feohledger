@@ -54,7 +54,11 @@ from app.api.set_password_links import (
 )
 from app.database import get_control_db, get_tenant_engine
 from app.models.membership import Membership
-from app.models.membership_invitation import INVITATION_VIA_ADMIN, MembershipInvitation
+from app.models.membership_invitation import (
+    INVITATION_VIA_ADMIN,
+    MembershipInvitation,
+    live_partner_tie,
+)
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.schemas.admin import (
@@ -337,9 +341,8 @@ async def _partner_names(
                     MembershipInvitation.accepted_user_id, MembershipInvitation.partner_org_id
                 ).where(
                     MembershipInvitation.organization_id == org_id,
-                    MembershipInvitation.via == "partner",
                     MembershipInvitation.accepted_user_id.in_(member_ids),
-                    MembershipInvitation.membership_ended_at.is_(None),
+                    live_partner_tie(),
                 )
             )
         ).all()

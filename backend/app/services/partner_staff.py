@@ -47,7 +47,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models.api_key import ApiKey
 from app.models.membership import Membership
-from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
+from app.models.membership_invitation import (
+    INVITATION_VIA_PARTNER,
+    MembershipInvitation,
+    live_partner_tie,
+)
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services.admin_independence import admin_in_force
@@ -86,12 +90,10 @@ def _partner_joined(partner_id: uuid.UUID):
         MembershipInvitation.organization_id, MembershipInvitation.accepted_user_id
     ).where(
         MembershipInvitation.partner_org_id == partner_id,
-        MembershipInvitation.via == INVITATION_VIA_PARTNER,
-        MembershipInvitation.accepted_at.is_not(None),
-        MembershipInvitation.accepted_user_id.is_not(None),
         # Not one whose membership was already ended: if the workspace later
-        # reactivated that person, they are its own member now.
-        MembershipInvitation.membership_ended_at.is_(None),
+        # reactivated that person, they are its own member now. Nor one its
+        # owner re-homed (§949).
+        live_partner_tie(),
     )
 
 
@@ -353,10 +355,18 @@ async def restore_partner_path(
     """The workspace reactivated these people: a membership a partner
     invitation created is partner-held again, so the partner's offboarding
     still ends it. A deactivate-then-reactivate never takes someone out of
-    the partner's control (fraudster re-review N6)."""
+    the partner's control (fraudster re-review N6). Someone the owner re-homed
+    stays the workspace's own: `rehomed_at` is what says so (§949)."""
     ids = list(user_ids)
     if not ids:
         return
+    # The workspace's row before the invitation's, as a detach takes them: the
+    # reactivation needs it next (``models/membership_invitation``).
+    await db.execute(
+        select(Organization.id)
+        .where(Organization.id == organization_id)
+        .with_for_update(read=True, key_share=True)
+    )
     await db.execute(
         update(MembershipInvitation)
         .where(
@@ -364,8 +374,6 @@ async def restore_partner_path(
             MembershipInvitation.via == INVITATION_VIA_PARTNER,
             MembershipInvitation.accepted_user_id.in_(ids),
             MembershipInvitation.membership_ended_by == ENDED_BY_WORKSPACE,
-            # Someone the owner re-homed is the workspace's own (§949).
-            MembershipInvitation.rehomed_at.is_(None),
         )
         .values(membership_ended_at=None, membership_ended_by=None)
     )
@@ -389,9 +397,9 @@ async def mark_ended_by_workspace(
             MembershipInvitation.organization_id == organization_id,
             MembershipInvitation.via == INVITATION_VIA_PARTNER,
             MembershipInvitation.accepted_user_id.in_(ids),
-            # A re-homed person's is stamped ended already, by the partner; the
-            # workspace ending them now is what a later invitation from the
-            # partner must meet (§949).
+            # A re-homed person's may carry the partner's stamp from before;
+            # the workspace ending them now is what a later invitation from
+            # the partner must meet (§949).
             or_(
                 MembershipInvitation.membership_ended_at.is_(None),
                 MembershipInvitation.rehomed_at.is_not(None),

@@ -550,11 +550,13 @@ settings suspended because of them stay suspended. Refused:
   rehome_partner_not_ended`). A workspace no partner manages has no such limit,
   even if the person still works for the firm, so the owner decides;
 - while a backed ownership claim is open (`409 rehome_ownership_claimed`), and
-  for someone who is not a partner's (`409 rehome_not_partner_member`).
+  for someone who is not a partner's (`409 rehome_not_partner_member`) or not an
+  active member (`404 member_not_found`).
 
 It ends by itself, for good, when the person joins the managing partner again
-or the workspace is linked to a partner they work for. The owner can then do it
-again once they have left.
+or the workspace is linked to a partner they work for. They are then the
+partner's staffer again: leaving the partner, or a detach, ends their access
+here. The owner can do it again once the client has taken them back.
 
 When a partner staffer leaves the partner or the partner detaches the
 workspace, the settings that staffer, or anyone dependent, last wrote there
