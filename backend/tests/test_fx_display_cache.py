@@ -327,9 +327,9 @@ def test_an_unknown_provider_is_refused_as_before():
 #: Locks, stores or acts on the rate, so it asks the provider every time.
 LIVE_CALLERS = {
     "api/payments.py::_execute_single_payment",  # locks the rate a payment goes out at
-    "api/expenses.py::_fx_adapter_for",  # locks an expense line, and the report total the CFO gate reads
+    "api/expenses.py::_fx_adapter_for",  # locks an expense line; the CFO gate's total
     "services/invoice_warnings.py::_refresh_reporting_amount",  # stores Invoice.reporting_amount
-    "services/payment_usd_figure.py::dated_usd_rate",  # decides whether a figure needs a confirmation; audited
+    "services/payment_usd_figure.py::dated_usd_rate",  # decides a confirmation; audited
 }
 #: Shows a figure and stores nothing.
 DISPLAY_CALLERS = {
