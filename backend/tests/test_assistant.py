@@ -868,12 +868,13 @@ async def test_assert_within_budget_releases_lock_before_the_model_call(realdb):
 
     The fix commits right after the check, releasing the lock immediately.
     Proven here with two real Postgres sessions (a single mock session can't
-    model two connections contending for a row lock): turn A's simulated
-    model call is slow (0.6s) and runs AFTER its budget check; turn B's
-    budget check — running concurrently — must not be blocked behind it.
+    model two connections contending for a row lock): turn A passes its check
+    and stays inside its turn, as it does during the model call, while turn B
+    makes its own check. Turn B's ``lock_timeout`` turns a lock still held by
+    turn A into an error. It counts only time spent waiting for a lock, so a
+    slow machine cannot fail this the way a wall-clock limit could.
     """
-    import asyncio
-    import time
+    from sqlalchemy import text
 
     from app.models.organization import Organization
     from app.services.assistant import usage as usage_service
@@ -891,37 +892,23 @@ async def test_assert_within_budget_releases_lock_before_the_model_call(realdb):
         await usage_service.record(seed_db, info.org_id, info.users["admin"], 0, 0)
         await seed_db.commit()
 
-    checked_at: dict[str, float] = {}
-
-    async def _simulated_turn(label: str, model_call_seconds: float) -> None:
-        async with ctrl_mk() as db:
-            org = await db.get(Organization, info.org_id)
-            await usage_service.assert_within_budget(db, org)
-            checked_at[label] = time.monotonic()
-            # Stand-in for the model call / SSE stream that runs AFTER the
-            # budget gate and BEFORE usage is recorded.
-            await asyncio.sleep(model_call_seconds)
-            await usage_service.record(db, info.org_id, info.users["admin"], 10, 10)
-            await db.commit()
-
-    t0 = time.monotonic()
     try:
-        await asyncio.gather(
-            _simulated_turn("slow_turn", 0.6),
-            _simulated_turn("fast_turn", 0.0),
-        )
+        async with ctrl_mk() as turn_a, ctrl_mk() as turn_b:
+            org_a = await turn_a.get(Organization, info.org_id)
+            org_b = await turn_b.get(Organization, info.org_id)
+
+            await usage_service.assert_within_budget(turn_a, org_a)
+
+            # Turn A is now "in the model call": checked, not yet recorded.
+            await turn_b.execute(text("SET LOCAL lock_timeout = '1s'"))
+            await usage_service.assert_within_budget(turn_b, org_b)
+
+            for turn in (turn_b, turn_a):
+                await usage_service.record(turn, info.org_id, info.users["admin"], 10, 10)
+                await turn.commit()
     finally:
         await _clear_org_budget(realdb, "a")
         await _clear_usage(realdb, "a")
-
-    # Both checks must land promptly — neither should have waited on the
-    # other's post-check "model call". A row lock held across the model call
-    # would delay whichever check lost the race by ~0.6s.
-    slowest_check = max(checked_at.values()) - t0
-    assert slowest_check < 0.3, (
-        f"a budget check took {slowest_check:.2f}s to return — looks like it "
-        "blocked on the other turn's row lock across its simulated model call"
-    )
 
 
 # ===========================================================================
