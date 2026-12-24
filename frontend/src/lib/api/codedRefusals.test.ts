@@ -754,6 +754,27 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText(code, { step: 1, level: 1 }, enT)).toBeNull();
 	});
 
+	it('states what is wrong with approval levels nobody could complete (decisions §921)', () => {
+		const together = { step: 7, levels: [2, 5] };
+		const cases: [string, Record<string, unknown>, string[]][] = [
+			['workflow_level_band_empty', { step: 7, level: 3 }, ['7', '3']],
+			[
+				'workflow_level_approvers_short',
+				{ step: 7, level: 3, required: 9, people: 4 },
+				['7', '3', '9', '4']
+			],
+			['workflow_levels_share_approvers', together, ['7', '2', '5']],
+			['workflow_levels_may_share_approvers', together, ['7', '2', '5']]
+		];
+		for (const [code, params, parts] of cases) {
+			for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+				const text = codedRefusalText(code, params, translator(catalogue as typeof en, loc));
+				for (const part of parts) expect(text, `${code} ${loc}`).toContain(part);
+			}
+			expect(codedRefusalText(code, { step: 7 }, enT)).toBeNull();
+		}
+	});
+
 	it("names an expense report's status by its label, and refuses without one", () => {
 		expect(codedRefusalText('expense_report_not_draft', { status: 'submitted' }, enT)).toContain(
 			EN_ALL['expenses.reports.status.submitted']

@@ -40,6 +40,11 @@ from app.services.segregation_holds import KIND_WORKFLOW_APPROVER
 from app.services.workflow_approvers import naming_approvers
 from app.services.workflow_builder import refuse_stored_step_problems
 from app.services.workflow_engine import DEFAULT_STEPS_CONFIG
+from app.services.workflow_signability import (
+    approval_warnings,
+    refuse_unsignable_levels,
+    signability_problems,
+)
 from app.services.workflow_step_types import (
     resolve_step_type,
     step_config,
@@ -63,6 +68,14 @@ router = APIRouter(prefix="/workflows", tags=["workflows"])
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
+
+def _shown(defn: WorkflowDefinition) -> WorkflowDefinitionResponse:
+    """One workflow as every endpoint but the list answers it, with what is
+    doubtful about its approval levels (decisions §921)."""
+    return WorkflowDefinitionResponse.from_db(
+        defn, approval_warnings=approval_warnings((defn.steps_config or {}).get("steps"))
+    )
 
 
 async def _get_workflow_or_404(
@@ -301,6 +314,7 @@ async def create_workflow(
     # json.dumps chokes on. json mode serializes them as exact strings,
     # matching what `_to_decimal` (workflow_engine.py) already coerces back.
     steps_config = {"steps": [s.model_dump(mode="json") for s in body.steps]}
+    refuse_unsignable_levels(steps_config)
     # New workflows start inactive — user must explicitly activate
     # Stamp the caller's entity, like every other entity-scoped create. This
     # left `entity_id` NULL, which put every UI-created definition in the
@@ -358,7 +372,7 @@ async def _add_workflow(
     )
     await db.commit()
     await db.refresh(defn)
-    return WorkflowDefinitionResponse.from_db(defn)
+    return _shown(defn)
 
 
 # ---------------------------------------------------------------------------
@@ -418,7 +432,7 @@ async def create_workflow_from_template(
     )
     await db.commit()
     await db.refresh(defn)
-    return WorkflowDefinitionResponse.from_db(defn)
+    return _shown(defn)
 
 
 # ---------------------------------------------------------------------------
@@ -442,7 +456,8 @@ async def import_workflow(
     Validates the step config before persisting, so a malformed import is
     rejected with a clear 422: an approval step by the schema create and edit
     use (`workflow_approval_invalid`, naming the step, level and field;
-    decisions §883). What passes is stored as it came, unknown keys included.
+    decisions §883), and its levels by whether anyone could complete them
+    (§921). What passes is stored as it came, unknown keys included.
     Who it names is asked when it is switched on (decisions §873), not here: an
     import often comes from another workspace, for its approvers to be chosen
     in this one.
@@ -456,7 +471,10 @@ async def import_workflow(
 
     errors = validate_builder_steps(steps, complete=True)
     if errors:
-        refusal = step_refusal(steps, complete=True) or {"message": "Invalid workflow"}
+        unsignable = next(iter(signability_problems(steps)), None)
+        refusal = (
+            step_refusal(steps, complete=True) or unsignable or {"message": "Invalid workflow"}
+        )
         raise HTTPException(status_code=422, detail={**refusal, "errors": errors})
 
     defn = WorkflowDefinition(
@@ -483,7 +501,7 @@ async def import_workflow(
     )
     await db.commit()
     await db.refresh(defn)
-    return WorkflowDefinitionResponse.from_db(defn)
+    return _shown(defn)
 
 
 @router.get("/{workflow_id}", response_model=WorkflowDefinitionResponse)
@@ -511,7 +529,7 @@ async def get_workflow(
     defn = result.scalar_one_or_none()
     if not defn:
         raise HTTPException(status_code=404, detail="Workflow not found")
-    return WorkflowDefinitionResponse.from_db(defn)
+    return _shown(defn)
 
 
 @router.patch("/{workflow_id}", response_model=WorkflowDefinitionResponse)
@@ -539,6 +557,7 @@ async def update_workflow(
         if body.steps is not None
         else None
     )
+    refuse_unsignable_levels(new_steps_config)
     # Switching it on puts its steps, and the arms of an experiment running on
     # it, in force. What they name is read before the row is locked, because
     # the accounts are locked first; steps another admin saves in between can
@@ -549,6 +568,9 @@ async def update_workflow(
         defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
         if body.is_active and not defn.is_active:
             refuse_stored_step_problems(new_steps_config or defn.steps_config)
+            refuse_unsignable_levels(
+                defn.steps_config if new_steps_config is None else None, status_code=409
+            )
             approvers.refuse_in_force(new_steps_config or defn.steps_config)
             for name, *arms in await _running_arms(db, workflow_id):
                 approvers.refuse_in_force(arms, experiment=name)
@@ -557,7 +579,7 @@ async def update_workflow(
         await _apply_update(db, defn, body, new_steps_config, user=user, org_id=org_id)
         await db.commit()
     await db.refresh(defn)
-    return WorkflowDefinitionResponse.from_db(defn)
+    return _shown(defn)
 
 
 async def _running_arms(db: AsyncSession, workflow_id: uuid.UUID) -> list[tuple]:
@@ -764,7 +786,8 @@ async def restore_version(
     naming someone the current steps do not, who is no longer an active
     member, is refused (`workflow_approver_not_member`, decisions §868), and so
     is one whose approval step holds a value the schema refuses
-    (`workflow_approval_invalid`, §883).
+    (`workflow_approval_invalid`, §883) or whose levels nobody could complete
+    (§921).
     """
     await ensure_in_entity_scope(
         db,
@@ -787,6 +810,7 @@ async def restore_version(
         raise HTTPException(status_code=404, detail="Version not found")
 
     refuse_stored_step_problems(version.steps_config)
+    refuse_unsignable_levels(version.steps_config, status_code=409)
     async with naming_approvers(org_id, version.steps_config) as approvers:
         defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
         approvers.refuse_added(version.steps_config, before=defn.steps_config)
@@ -812,7 +836,7 @@ async def restore_version(
         )
         await db.commit()
     await db.refresh(defn)
-    return WorkflowDefinitionResponse.from_db(defn)
+    return _shown(defn)
 
 
 @router.get("/{workflow_id}/versions/diff", response_model=WorkflowDiff)

@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { ConditionStepConfig, WorkflowStep } from '#lib/types/workflow.ts';
+import type { ApprovalLevelConfig, ConditionStepConfig, WorkflowStep } from '#lib/types/workflow.ts';
 import {
 	approversNamed,
 	approversNamedUnseen,
+	approversShort,
+	bandIsEmpty,
+	chainProblem,
 	renumberSteps,
 	stepToMend,
+	storedList,
 	withHiddenValuesReset,
 	withoutApprover,
 } from './workflowSteps.ts';
@@ -168,5 +172,86 @@ describe('unusable values the editor hides (decisions §883)', () => {
 	it('leaves other steps alone', () => {
 		const other = [condition(1, null, null)];
 		expect(withHiddenValuesReset(other)).toEqual(other);
+	});
+});
+
+describe('a chain level the server would refuse (decisions §921)', () => {
+	const [ANN, BEN, CAT] = [1, 2, 3].map((n) => `00000000-0000-0000-0000-00000000000${n}`);
+	const level = (over: Record<string, unknown>) =>
+		({
+			name: 'L',
+			min_amount: null,
+			max_amount: null,
+			approver_ids: [ANN, BEN],
+			required_approvals: 1,
+			parallel_mode: 'any',
+			routing_rules: [],
+			escalation_hours: null,
+			escalation_to_user_ids: [],
+			...over,
+		}) as unknown as ApprovalLevelConfig;
+	const chain = (approval_chain: unknown, approver_strategy = 'chain'): WorkflowStep => ({
+		...step(4, 'Sign-off'),
+		config: { approver_strategy, approval_chain } as unknown as WorkflowStep['config'],
+	});
+
+	it('tells a list that is not there from one that cannot be read', () => {
+		expect(storedList(undefined)).toEqual([]);
+		expect(storedList([1])).toEqual([1]);
+		for (const bad of [null, 0, false, {}, 'x']) expect(storedList(bad as null)).toBeNull();
+	});
+
+	it('counts the people a level has against the approvals it asks for', () => {
+		const three = { required_approvals: 3 };
+		expect(approversShort(level(three))).toBe(2);
+		expect(approversShort(level({ required_approvals: 2 }))).toBeNull();
+		expect(approversShort(level({ required_approvals: 2, approver_ids: [ANN, ANN] }))).toBe(1);
+		// Only a level that escalates gains its targets, and a new one only.
+		const to = { ...three, escalation_to_user_ids: [CAT] };
+		expect(approversShort(level(to))).toBe(2);
+		expect(approversShort(level({ ...to, escalation_hours: 2 }))).toBeNull();
+		expect(
+			approversShort(level({ ...three, escalation_hours: 2, escalation_to_user_ids: [BEN] }))
+		).toBe(2);
+		// Open to everyone, everyone must approve, and unreadable: not a shortage.
+		for (const over of [{ approver_ids: [] }, { parallel_mode: 'all' }, { approver_ids: null }]) {
+			expect(approversShort(level({ ...three, ...over }))).toBeNull();
+		}
+	});
+
+	it('compares a band as amounts, not as text', () => {
+		const band = (min_amount: unknown, max_amount: unknown) =>
+			bandIsEmpty(level({ min_amount, max_amount }));
+		expect(band('100', '50')).toBe(true);
+		expect(band(100, '99.99')).toBe(true);
+		expect(band('9', '10')).toBe(false);
+		expect(band('100', '100.00')).toBe(false);
+		expect(band('100', null)).toBe(false);
+		expect(band('lots', '1')).toBe(false);
+	});
+
+	it('names the first level to correct, and the step to open', () => {
+		const found = (...levels: unknown[]) => chainProblem([step(1, 'Other'), chain(levels)]);
+		expect(found(level({}), level({ required_approvals: 3 }))).toEqual({
+			index: 1,
+			code: 'workflow_level_approvers_short',
+			params: { step: 4, level: 2, required: 3, people: 2 },
+		});
+		expect(found(level({ min_amount: '2', max_amount: '1' }))).toEqual({
+			index: 1,
+			code: 'workflow_level_band_empty',
+			params: { step: 4, level: 1 },
+		});
+		const invalid = (at: number | null, field: string) => ({
+			index: 1,
+			code: 'workflow_approval_invalid',
+			params: { step: 4, level: at, field },
+		});
+		expect(found(level({ approver_ids: null }))).toEqual(invalid(1, 'approver_ids'));
+		expect(found(level({}), null)).toEqual(invalid(2, 'approval_chain'));
+		expect(chainProblem([step(1, 'Other'), chain({})])).toEqual(invalid(null, 'approval_chain'));
+		expect(found(level({}), {})).toBeNull();
+		// Not in use, so nothing on the screen to correct.
+		expect(chainProblem([chain([level({ approver_ids: null })], 'manual')])).toBeNull();
 	});
 });
