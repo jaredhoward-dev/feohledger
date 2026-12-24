@@ -1046,19 +1046,36 @@ async def update_organization(
             label="email_intake",
             changed=(org.settings or {}).get("email_intake") != prior_intake,
         )
-    await db.commit()
     # The workspace now requires a second factor: its members' sessions that
-    # passed none end now, not at their next renewal (decisions §961). After
-    # the commit, so no Redis round trip runs under the org row lock, and only
-    # once the requirement is stored.
-    if not mfa_required_before and org_requires_mfa(org.settings):
-        await _end_password_only_sessions(db, org.id, user)
+    # passed none end now, not at their next renewal (decisions §961). Who
+    # its members are is read here, in the save's own transaction: a failed
+    # read then fails the save whole, where one made after the commit would
+    # leave the session unusable for the response of a save already stored.
+    ends_password_only_sessions = not mfa_required_before and org_requires_mfa(org.settings)
+    member_ids: list[uuid.UUID] = []
+    if ends_password_only_sessions:
+        member_ids = list(
+            (
+                await db.execute(
+                    select(Membership.user_id).where(Membership.organization_id == org.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    await db.commit()
+    # After the commit, so no Redis round trip runs under the org row lock,
+    # and only once the requirement is stored.
+    if ends_password_only_sessions:
+        await _end_password_only_sessions(org.id, user, member_ids)
     # Admin-only endpoint, so the response is the admin projection.
     plan = (await live_plan_codes(db, [org.id]))[org.id]
     return _org_response(org, is_admin=True, plan=plan)
 
 
-async def _end_password_only_sessions(db: AsyncSession, org_id: uuid.UUID, actor: User) -> None:
+async def _end_password_only_sessions(
+    org_id: uuid.UUID, actor: User, member_ids: list[uuid.UUID]
+) -> None:
     """End, in this workspace only, every member's live session that passed no
     second factor, once the workspace has turned its requirement on (decisions
     §961). The rule is the renewal's (`is_password_only_method`): a password
@@ -1073,7 +1090,8 @@ async def _end_password_only_sessions(db: AsyncSession, org_id: uuid.UUID, actor
     next renewal (`second_factor_required`), which the app answers with a
     sign-in that asks for the second factor.
 
-    Best-effort after the commit, like every other revocation: the setting is
+    `member_ids` is read by the caller before its commit, so nothing here
+    touches the database. Best-effort after the commit, like every other revocation: the setting is
     stored whatever happens here, and the renewal rule refuses any session
     this misses within one idle window. One audit row records the switch and
     how many sessions ended: a count, never a session id or an address.
@@ -1081,15 +1099,6 @@ async def _end_password_only_sessions(db: AsyncSession, org_id: uuid.UUID, actor
     ended = 0
     complete = True
     try:
-        member_ids = (
-            (
-                await db.execute(
-                    select(Membership.user_id).where(Membership.organization_id == org_id)
-                )
-            )
-            .scalars()
-            .all()
-        )
         for member_id in member_ids:
             # A caller whose own session cannot be named (no `jti`) spares
             # nothing: the fail-toward-less-access reading revoke-others uses.
