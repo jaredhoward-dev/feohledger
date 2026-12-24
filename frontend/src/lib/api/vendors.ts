@@ -83,6 +83,18 @@ export async function searchVendorOptions(
 	return { items: res.items ?? [], total: res.total ?? 0 };
 }
 
+/**
+ * One vendor's picker option by id, to name a vendor a link carries only the
+ * id of; `null` when the reader's entity has no such vendor. The LIST route,
+ * not `GET /api/vendors/{id}`: that one audits a view of the vendor's bank and
+ * tax fields, which naming a filter is not.
+ */
+export async function getVendorOption(id: string): Promise<VendorOption | null> {
+	const qs = new URLSearchParams({ id, page_size: '1' });
+	const res = await api.get<{ items: VendorOption[] }>(`/api/vendors?${qs.toString()}`);
+	return res.items?.[0] ?? null;
+}
+
 /** An existing vendor the invoice forms' vendor field may suggest. */
 export interface VendorSuggestion {
 	id: string;

@@ -474,24 +474,43 @@ prior run is superseded by the vendor's latest statement), it sums
 whose unreconciled total **exceeds** the materiality threshold is a
 `blocking_vendor`; the period is `is_close_ready` only when no vendor blocks.
 
-The threshold comes from `settings.statement_recon_materiality_default` (config
-key `statement_recon_materiality_default`, default `1000.00`), overridable
-per-request via `?materiality=` (≥ 0). Both are `Decimal`, so the comparison
-stays exact.
+### Which threshold applies (decisions §919)
+
+First match wins, and the response says which in `materiality_source`:
+
+| `materiality_source` | Figure | Currency |
+|---|---|---|
+| `request` | `?materiality=` (≥ 0) | The reporting currency |
+| `workspace` | `Organization.settings.close_readiness` (`{materiality, currency}`) | The one stored with it: the reporting currency when it was set |
+| `platform_default` | `FEOH_STATEMENT_RECON_MATERIALITY_DEFAULT` (`1000.00`) | The reporting currency |
+
+All are `Decimal`, so the comparison stays exact. An administrator sets the
+workspace figure on `/organization?section=close-materiality`, through its one
+audited writer `PUT /api/organization/close-materiality`
+(`api/organization_close_materiality.py`): zero or more, no finer than the
+reporting currency's minor unit, sent with the currency it was typed in (a 409
+if that is no longer the reporting currency). `{"materiality": null}` clears it.
+
+**A later change of reporting currency does not re-read the number.** USD 1,500
+stays USD 1,500 and is converted into each run's currency like any threshold, so
+`materiality_currency` can differ from the reporting currency; the settings
+panel says so and offers an empty field in the new one. A stored block that
+cannot be read is not treated as absent (the default might be looser): it yields
+no currency, so every open balance blocks.
 
 ### The threshold has a currency (decisions §899)
 
 The figure is an amount of the organisation's **reporting currency**
-(`currency_conversion.resolve_reporting_currency`), the setting and the
-`?materiality=` override alike. It is not an amount of each run's own currency:
+(`currency_conversion.resolve_reporting_currency`), or of the currency a
+workspace figure was set in (above). It is not an amount of each run's own currency:
 read that way, 1,000 was about USD 7 on a JPY statement and about USD 3,250 on
 a KWD one. The response names it (`materiality_currency`), and each run is
 measured against the threshold **converted into the run's currency**:
 
 | Run | Threshold it is measured against |
 |-----|----------------------------------|
-| In the reporting currency | The figure as given. No rate is fetched |
-| In another currency | `convert_amount` (the reporting-currency path) at the org's FX adapter's current rate, rounded half-up to the run currency's minor unit: whole yen, three places for a dinar. One fetch per currency per request (`services/statement_close_materiality.py`) |
+| In the threshold's currency | The figure as given. No rate is fetched |
+| In another currency | `convert_amount` (the reporting-currency path) at the org's FX provider's current rate, read through the display cache (below), rounded half-up to the run currency's minor unit: whole yen, three places for a dinar (`services/statement_close_materiality.py`) |
 | In another currency, no rate | **Not judged, so it blocks.** The vendor row carries `threshold_unconverted: true` and `materiality_threshold: null`, and the response counts such vendors in `unconverted_count` (the name the reporting rollups use). No rate means: a currency the provider does not quote, a provider error, a non-positive rate, an FX provider we have no adapter for, or a misconfigured reporting currency (`materiality_currency: ""`) |
 
 A run with nothing unresolved to measure (a zero balance and no line of unknown
@@ -502,8 +521,18 @@ Each blocking vendor row also carries `materiality_threshold`, the converted
 figure in that row's `currency`, beside its `unreconciled_amount`. The rate is
 today's, not one locked on the run: readiness is a question about the present
 balance, recomputed on every read, and nothing is stored. The web card shows
-the threshold with its currency ("Threshold $1,000.00") and how many vendors
+the threshold with its currency and source ("Workspace threshold $1,000.00",
+"Default threshold $1,000.00") and how many vendors
 have no exchange rate.
+
+The rate comes through `get_display_fx_adapter`
+(`adapter-patterns.md` § FX rate adapters): re-reading the card after each line
+resolve reuses the rate for five minutes, and a provider outage serves the last
+good one for up to an hour after it was fetched, then blocks as "no rate" does.
+`fx_rates[]` on the response lists each rate used (`source_currency`,
+`target_currency`, `rate`, `as_of`, `stale`), whether or not the vendor it
+judged is still blocking. The web card does not show it yet
+(`../../docs/followups.md`).
 
 ## Intake paths
 

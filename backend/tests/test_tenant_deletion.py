@@ -159,9 +159,11 @@ async def test_the_database_goes_first_then_documents_then_the_control_row():
         def expunge_all(self):
             pass
 
-        async def execute(self, *_args, **_kwargs):
-            if "control" not in order:
-                order.append("control")
+        async def execute(self, statement, *_args, **_kwargs):
+            sql = str(statement).lstrip()
+            for step, verb in (("decided", "UPDATE organizations"), ("control", "DELETE")):
+                if sql.startswith(verb) and step not in order:
+                    order.append(step)
             result = MagicMock()
             result.scalar_one.return_value = 0  # no shared account
             result.rowcount = 1
@@ -180,8 +182,9 @@ async def test_the_database_goes_first_then_documents_then_the_control_row():
     ):
         result = await delete_tenant("ordertest")
 
-    assert order == ["database", "storage", "storage", "grant", "control"], (
-        "the database goes first, so a drop that fails leaves a whole workspace "
+    assert order == ["decided", "database", "storage", "storage", "grant", "control"], (
+        "the refusals are asked again under the locks before anything goes "
+        "(decisions §923); the database goes first, so a drop that fails leaves a whole workspace "
         "rather than one whose files are gone (decisions §306); the sweep runs twice "
         "for an object PUT mid-listing; the ERP grant is revoked once the workspace "
         "is unusable but while its sealed tokens can still be read (decisions §371); "
@@ -211,6 +214,7 @@ async def test_a_drop_that_fails_leaves_the_documents_in_place():
     with (
         patch.object(tenant_deletion, "_load_plan", AsyncMock(return_value=plan)),
         patch.object(tenant_deletion.storage, "delete_prefix", sweep),
+        patch.object(tenant_deletion, "control_session_factory", lambda: _GrantSession(None)),
         patch.object(tenant_deletion, "_drop_postgres_database", _drop),
         pytest.raises(RuntimeError),
     ):

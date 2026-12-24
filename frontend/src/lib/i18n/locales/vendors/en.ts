@@ -374,6 +374,8 @@ export const enVendors = {
 	'vendorStatements.kpi.openRecons': 'Open reconciliations',
 	'vendorStatements.kpi.ready': 'Ready',
 	'vendorStatements.kpi.threshold': 'Threshold {amount}',
+	'vendorStatements.kpi.thresholdDefault': 'Default threshold {amount}',
+	'vendorStatements.kpi.thresholdWorkspace': 'Workspace threshold {amount}',
 	'vendorStatements.kpi.unknownAmountLines': '{n, plural, one {# line with an amount we couldn’t read} other {# lines with an amount we couldn’t read}}',
 	'vendorStatements.loadMore': 'Load more ({shown} of {total})',
 	'vendorStatements.new': '+ New reconciliation',

@@ -322,6 +322,39 @@ step, level and field. Correct the file, import it again, switch the new
 workflow on. An invoice already on the old steps keeps its frozen copy and has
 to be entered again.
 
+**Levels nobody could complete are refused at the same doors** (decisions §921,
+`services/workflow_signability.py`). Every value can be sound and the chain
+still impossible. Refused, with `params.step`, for a `chain` step:
+
+| Code | When | Other `params` |
+|---|---|---|
+| `workflow_level_band_empty` | a level's `min_amount` is above its `max_amount` | `level` |
+| `workflow_level_approvers_short` | an `any` level asks for more approvals than the people it names, plus its escalation targets when `escalation_hours` is set | `level`, `required`, `people` |
+| `workflow_levels_share_approvers` | on every invoice, some levels that apply together need more different people than they name; one person signs one level | `levels` |
+
+422 on create, edit and import (where `errors` lists every one); FastAPI's list
+for an experiment's arms; 409 when stored steps are restored, switched on or
+started as an experiment. Applying the adaptive threshold does not ask: it
+changes one amount on steps already in force.
+
+Levels that clash on some invoices only are saved. A single workflow's response
+then carries `approval_warnings`, each `{code, message, params}` with the code
+`workflow_levels_may_share_approvers`; the list sends `null`, because it does not
+work them out. Which levels can meet is found by asking
+`resolve_applicable_levels` about an amount from every range the bands make, from
+zero up, with each value the routing rules mention. So bands that do not overlap
+and rules that cannot both hold (`department` is IT, `department` is HR) are not
+warned about. Who can sign what is `approval_chain`'s own answer
+(`_ways_to_clear`, `_share_out`). Past 500 such cases the conditions are not
+worked through and levels that could clash are warned about; levels are not
+judged together past 50 levels or 100 signatures. Not judged at all: whether the
+people named are still members (§873), segregation of duties, the CFO gate, and
+an invoice with no exchange rate, to which every band applies.
+
+Reading a workflow and approving an invoice never ask any of this: one stored
+before the rule loads, exports, can be renamed or switched off through the API,
+and its invoices run as before.
+
 Chain bounds matter here even though `resolve_applicable_levels` never raises on
 them: it reads an unparseable bound as *no bound*, silently widening the level
 to every amount and routing money past the tier that should have seen it.
@@ -522,6 +555,22 @@ transaction before the next instance whether or not it opened a row. The refused
 `approval_segregation` and adds `params.chain_conflict:
 "approval_chain_segregation_conflict"` and `params.level`.
 
+**A level short of a CFO is reported too** (decisions §922). When the CFO gate
+(`require_cfo_above`) applies, only a CFO's signature counts, on every level. A
+level whose open seats have too few CFOs to sign them (their own holder, or the
+holder's active delegate), and no escalation that brings in enough, never
+clears, and each manager is refused with `approval_cfo_required`.
+`approval_chain.cfo_shortfalls` finds such a level with the same counts as
+`segregation_conflicts`: it cannot clear under the gate and could without it. It
+opens the same exception type at the same moments, with a description of its own
+(`exception.approval_chain_cfo_shortfall`), because the way out differs: an
+approver on the level makes a CFO their out-of-office delegate, or the invoice is
+rejected, the level names a CFO, and it is entered again. A level both rules
+strand gets the CFO text when it would be short of a CFO whoever had entered the
+invoice, and the segregation text otherwise. The two kinds are separate rows,
+each deduplicated against its own kind. It is reported with
+`require_segregation: false` as well. Who may approve does not change.
+
 **A signature a later level needs is refused** (decisions §885). One person
 signs one level of a chain, and only a recall takes a signature back. So
 `advance_approval_chain` refuses an approver (403 `approval_seat_needed_later`,
@@ -562,6 +611,30 @@ a signature is spent, and names the way out. Reject the invoice (always open to
 a reviewer), change the levels in the workflow definition, and have it entered
 again. On a level that names nobody, another approver joining the workspace is
 enough. Who is still active is checked only under the CFO gate.
+
+**A signature this level's own escalation needs is refused** (decisions §922). A
+level counts each person once. When a seat on it has nobody left to sign it, and
+the escalation that would replace the seat rests on one person (its target, or
+whoever signs for the target), that person signing another seat of the level
+first, as somebody's delegate or on their own seat, leaves the escalation nobody
+to bring in. `approval_chain.refuse_before_escalation` answers 403
+`approval_wait_for_escalation` (`params.level`, nothing recorded): wait until the
+level has escalated, then approve. It refuses only when both halves are certain:
+
+- after the signature the level cannot clear, even counting every escalation
+  target. A holder or target who can no longer approve in the workspace, with
+  nobody standing in, counts as nobody;
+- the sweep's own step, run on a copy, takes somebody on, and this level and
+  every later one can then clear with each person signing once;
+- the sweep will reach the invoice (`review._escalation_will_come`): it is
+  switched on (`FEOH_APPROVAL_ESCALATION_ENABLED`), the invoice is stored with an
+  active workflow whose steps are a chain, and the approval carries no correction
+  to a figure or a routing input, which the refusal would take back.
+
+Otherwise the signature is accepted as before, and the conflict report says so
+when the level is then stuck. The refusals of `advance_approval_chain` win over
+this one. Single and bulk approval, the email link (which stays usable) and the
+review verdict all give it; a chat button approves nothing.
 
 **A stored step no approval can be decided on is refused, not an error**
 (decisions §885). Saving, importing and restoring check the step (above), but an

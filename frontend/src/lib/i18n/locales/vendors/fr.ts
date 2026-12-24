@@ -356,6 +356,8 @@ export const messages = {
 	'vendorStatements.kpi.openRecons': 'Rapprochements ouverts',
 	'vendorStatements.kpi.ready': 'Prêt',
 	'vendorStatements.kpi.threshold': 'Seuil {amount}',
+	'vendorStatements.kpi.thresholdDefault': 'Seuil par défaut {amount}',
+	'vendorStatements.kpi.thresholdWorkspace': 'Seuil défini {amount}',
 	'vendorStatements.kpi.unknownAmountLines': '{n, plural, one {# ligne avec un montant illisible} other {# lignes avec un montant illisible}}',
 	'vendorStatements.loadMore': 'Charger plus ({shown} sur {total})',
 	'vendorStatements.new': '+ Nouveau rapprochement',

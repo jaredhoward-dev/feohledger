@@ -8,11 +8,10 @@ import {
 	PUNCHOUT_STATUS_LABEL_KEYS,
 	PUNCHOUT_STATUS_TONES,
 	punchoutStatusLabelKey,
-	punchoutCartOverdue,
-	PUNCHOUT_CART_OVERDUE_MS,
 	type PunchoutSessionStatus
 } from './catalog';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
+import punchoutModal from '#lib/components/modals/PunchoutModal.svelte?raw';
 
 /**
  * Map-completeness guard for the punch-out session-status labels.
@@ -91,34 +90,16 @@ describe('GUIDED_BUYING_REASON_LABEL_KEYS', () => {
 	});
 });
 
-describe('punchoutCartOverdue', () => {
-	const started = Date.parse('2026-12-23T10:00:00Z');
-	const pending = {
-		status: 'pending',
-		cart_refusal: null,
-		created_at: '2026-12-23T10:00:00Z'
-	};
-
-	it('is false until the session has waited, then true', () => {
-		expect(punchoutCartOverdue(pending, started)).toBe(false);
-		expect(punchoutCartOverdue(pending, started + PUNCHOUT_CART_OVERDUE_MS - 1)).toBe(false);
-		expect(punchoutCartOverdue(pending, started + PUNCHOUT_CART_OVERDUE_MS)).toBe(true);
-	});
-
-	it('never speaks over a stated refusal or a cart that arrived', () => {
-		const late = started + 10 * PUNCHOUT_CART_OVERDUE_MS;
-		const refused = {
-			...pending,
-			cart_refusal: { code: 'mixed_cart_currency', message: 'x', params: {} }
-		};
-		expect(punchoutCartOverdue(refused, late)).toBe(false);
-		for (const status of ['returned', 'converted', 'expired', 'cancelled']) {
-			expect(punchoutCartOverdue({ ...pending, status }, late), status).toBe(false);
-		}
-	});
-
-	it('says nothing for a start time it cannot read', () => {
-		expect(punchoutCartOverdue({ ...pending, created_at: '' }, started + 1e9)).toBe(false);
+/**
+ * The panel's own rules for a session that has waited for its cart (decisions
+ * §916). What it does with the server's answer runs in a browser:
+ * `tests-e2e/catalogs/punchout-currency.spec.ts`.
+ */
+describe('PunchoutModal, a session that has waited', () => {
+	it('takes the wait from the server, never from a clock of its own', () => {
+		expect(punchoutModal).not.toMatch(/Date\.now|new Date\(|created_at|setInterval/);
+		expect(punchoutModal.match(/setTimeout\(/g)).toHaveLength(1);
+		expect(punchoutModal).toContain('return () => clearTimeout(timer);');
 	});
 
 	it('has its sentence in the catalogue', () => {

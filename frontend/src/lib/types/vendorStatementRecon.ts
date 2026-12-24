@@ -251,8 +251,11 @@ export interface CloseReadinessVendor {
 export interface CloseReadinessResponse {
 	/** An amount of `materiality_currency`, not of each run's own currency. */
 	materiality_threshold: MoneyAmount;
-	/** The organisation's reporting currency; `''` when it is misconfigured. */
+	/** The reporting currency, or the one the workspace's figure was set in;
+	 *  `''` when it is misconfigured. */
 	materiality_currency: string;
+	/** Which figure applied (decisions §919). */
+	materiality_source: 'request' | 'workspace' | 'platform_default';
 	blocking_vendors: CloseReadinessVendor[];
 	is_close_ready: boolean;
 	/** Blocking vendors not judged for want of a rate into their run's currency. */
@@ -349,6 +352,15 @@ export function closeThresholdText(
 	const currency = response?.materiality_currency;
 	if (typeof currency !== 'string' || !currency.trim()) return null;
 	return formatMoney(response?.materiality_threshold ?? null, { currency }, '') || null;
+}
+
+/** The card's sentence for the threshold, by where the figure came from. */
+export function closeThresholdLabelKey(
+	source: CloseReadinessResponse['materiality_source'] | undefined
+): MessageKey {
+	if (source === 'workspace') return 'vendorStatements.kpi.thresholdWorkspace';
+	if (source === 'platform_default') return 'vendorStatements.kpi.thresholdDefault';
+	return 'vendorStatements.kpi.threshold';
 }
 
 /**

@@ -15,6 +15,14 @@
 	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import ApproversNotActive from '#lib/components/workflow-builder/ApproversNotActive.svelte';
+	import FieldWarning from '#lib/components/ui/FieldWarning.svelte';
+	import {
+		approversShort,
+		bandIsEmpty,
+		patchedLevel,
+		shownLevel,
+		storedList,
+	} from '#lib/utils/workflowSteps.ts';
 
 	type Props = {
 		chain: ApprovalLevelConfig[];
@@ -67,7 +75,7 @@
 	}
 
 	function patchLevel(index: number, patch: Partial<ApprovalLevelConfig>) {
-		onchange(chain.map((lvl, i) => (i === index ? { ...lvl, ...patch } : lvl)));
+		onchange(chain.map((lvl, i) => (i === index ? patchedLevel(lvl, patch) : lvl)));
 	}
 
 	function patchRule(levelIdx: number, ruleIdx: number, patch: Partial<RoutingRule>) {
@@ -80,7 +88,7 @@
 	function addRule(levelIdx: number) {
 		const rule: RoutingRule = { field: 'gl_account', operator: 'eq', value: '' };
 		patchLevel(levelIdx, {
-			routing_rules: [...chain[levelIdx].routing_rules, rule],
+			routing_rules: [...(storedList(chain[levelIdx]?.routing_rules) ?? []), rule],
 		});
 	}
 
@@ -127,7 +135,7 @@
 	}
 
 	function toggleApprover(levelIdx: number, userId: string, list: 'approver_ids' | 'escalation_to_user_ids') {
-		const current = chain[levelIdx][list];
+		const current = storedList(chain[levelIdx]?.[list]) ?? [];
 		const next = current.includes(userId)
 			? current.filter((id) => id !== userId)
 			: [...current, userId];
@@ -136,7 +144,13 @@
 </script>
 
 <div class="matrix">
-	{#each chain as level, levelIdx}
+	{#each chain as stored, levelIdx}
+		{@const level = shownLevel(stored)}
+		{@const approvers = storedList(level.approver_ids)}
+		{@const rules = storedList(level.routing_rules)}
+		{@const targets = storedList(level.escalation_to_user_ids)}
+		{@const mode = level.parallel_mode === undefined ? 'any' : level.parallel_mode}
+		{@const short = approversShort(level)}
 		<div class="level-card" data-level-index={levelIdx}>
 			<div class="level-header">
 				<input
@@ -208,6 +222,7 @@
 					/>
 				</label>
 			</div>
+			<FieldWarning show={bandIsEmpty(level)} message={m('approvalMatrix.bandEmpty')} />
 
 			<div class="field">
 				<div class="help-row label-row">
@@ -215,7 +230,7 @@
 					<HelpTip term="segregation-of-duties" />
 				</div>
 				<ApproversNotActive
-					ids={level.approver_ids}
+					ids={approvers ?? []}
 					{users}
 					onremove={(id) => toggleApprover(levelIdx, id, 'approver_ids')}
 				/>
@@ -224,20 +239,39 @@
 						<button
 							type="button"
 							class="chip"
-							class:on={level.approver_ids.includes(u.id)}
+							class:on={approvers?.includes(u.id)}
 							onclick={() => toggleApprover(levelIdx, u.id, 'approver_ids')}
 						>
 							{u.full_name}
 						</button>
 					{/each}
+					<!-- A list that cannot be read is never drawn as an empty one, which
+					     opens the level to everyone: that is a choice to make. -->
+					{#if approvers === null}
+						<button
+							type="button"
+							class="chip"
+							onclick={() => patchLevel(levelIdx, { approver_ids: [] })}
+						>
+							{m('approvalMatrix.anyApprover')}
+						</button>
+					{/if}
 				</div>
+				<FieldWarning
+					show={approvers === null}
+					message={m('approvalMatrix.unreadable')}
+					testId="approvers-unreadable"
+				/>
+				{#if approvers?.length === 0}
+					<p class="hint">{m('approvalMatrix.noApprovers')}</p>
+				{/if}
 			</div>
 
 			<div class="row">
 				<label class="field">
 					<span>{m('approvalMatrix.parallelMode')}</span>
 					<select
-						value={level.parallel_mode}
+						value={mode}
 						onchange={(e) =>
 							patchLevel(levelIdx, {
 								parallel_mode: e.currentTarget.value as 'any' | 'all',
@@ -247,13 +281,13 @@
 						<option value="all">{m('approvalMatrix.parallelAll')}</option>
 					</select>
 				</label>
-				{#if level.parallel_mode === 'any'}
+				{#if mode === 'any'}
 					<label class="field">
 						<span>{m('approvalMatrix.requiredApprovals')}</span>
 						<input
 							type="number"
 							min="1"
-							value={level.required_approvals}
+							value={level.required_approvals ?? 1}
 							oninput={(e) =>
 								patchLevel(levelIdx, {
 									required_approvals: Math.max(1, parseInt(e.currentTarget.value) || 1),
@@ -262,6 +296,14 @@
 					</label>
 				{/if}
 			</div>
+			<FieldWarning
+				show={short !== null}
+				message={m('approvalMatrix.approversShort', {
+					required: level.required_approvals,
+					people: short ?? 0,
+				})}
+				testId="approvers-short"
+			/>
 
 			<div class="field">
 				<div class="field-label-row">
@@ -270,10 +312,19 @@
 						{m('approvalMatrix.addRule')}
 					</button>
 				</div>
-				{#if level.routing_rules.length === 0}
+				{#if rules === null}
+					<FieldWarning show message={m('approvalMatrix.unreadable')} />
+					<button
+						type="button"
+						class="link-btn"
+						onclick={() => patchLevel(levelIdx, { routing_rules: [] })}
+					>
+						{m('common.clear')}
+					</button>
+				{:else if rules.length === 0}
 					<p class="hint">{m('approvalMatrix.noRules')}</p>
 				{/if}
-				{#each level.routing_rules as rule, ruleIdx}
+				{#each rules ?? [] as rule, ruleIdx}
 					<div class="rule-row">
 						<select
 							value={rule.field}
@@ -341,11 +392,23 @@
 			<!-- Targets kept after escalation is turned off are still named by the
 			     step, so one who is gone shows here either way. -->
 			<ApproversNotActive
-				ids={level.escalation_to_user_ids ?? []}
+				ids={targets ?? []}
 				{users}
 				onremove={(id) => toggleApprover(levelIdx, id, 'escalation_to_user_ids')}
 			/>
-			{#if level.escalation_hours}
+			{#if targets === null}
+				<div class="field">
+					<span class="field-label">{m('approvalMatrix.escalateTo')}</span>
+					<FieldWarning show message={m('approvalMatrix.unreadable')} />
+					<button
+						type="button"
+						class="link-btn"
+						onclick={() => patchLevel(levelIdx, { escalation_to_user_ids: [] })}
+					>
+						{m('common.clear')}
+					</button>
+				</div>
+			{:else if level.escalation_hours}
 				<div class="field">
 					<span class="field-label">{m('approvalMatrix.escalateTo')}</span>
 					<div class="user-chips">
@@ -353,7 +416,7 @@
 							<button
 								type="button"
 								class="chip"
-								class:on={level.escalation_to_user_ids.includes(u.id)}
+								class:on={targets.includes(u.id)}
 								onclick={() => toggleApprover(levelIdx, u.id, 'escalation_to_user_ids')}
 							>
 								{u.full_name}
@@ -480,6 +543,13 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+	}
+
+	/* A lone text button in a field's column: its own width, and tall enough
+	   to hit. */
+	.field > .link-btn {
+		align-self: flex-start;
+		min-height: 24px;
 	}
 
 	/* A field label's ⓘ row (global `.help-row`) sits tighter than a heading's. */

@@ -384,6 +384,7 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'exception.payee_changed_since_paid': {},
   'exception.payee_unrecorded_after_merge': {},
   'exception.approval_chain_conflict': {'levels': 'list'},
+  'exception.approval_chain_cfo_shortfall': {'levels': 'list'},
   'exception.compliance_hold_findings': {'count': 'count'},
   'exception.compliance_no_screenable_vendor': {},
   'exception.compliance_provider_unavailable': {'provider': 'text'},
@@ -1496,6 +1497,11 @@ String? _localizeWarningCode(
       final levels = _list(p['levels'], currency);
       if (levels == null) return null;
       return l.exceptionDescriptionApprovalChainConflict(levels);
+    // Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few of the approvers left to sign there are CFOs or have a CFO as their out-of-office delegate. No escalation can bring in enough. An approver named there can make a CFO who is free to approve this invoice their out-of-office delegate. Otherwise reject it, name a CFO at that level in the workflow definition, and have it entered again.
+    case 'exception.approval_chain_cfo_shortfall':
+      final levels = _list(p['levels'], currency);
+      if (levels == null) return null;
+      return l.exceptionDescriptionApprovalChainCfoShortfall(levels);
     // Payment held for compliance review ({count, plural, one {# reason} other {# reasons}})
     case 'exception.compliance_hold_findings':
       final count = _count(p['count']);

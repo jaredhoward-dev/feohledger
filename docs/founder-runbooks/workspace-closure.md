@@ -217,6 +217,18 @@ administrator as its requester, and the backups join the erasure queue.
 Someone who joined another workspace in the meantime keeps their account there;
 the written confirmation counts them as "user accounts kept".
 
+The operator deletion itself stops with a message when something else holds the
+workspace, or an account in it, for longer than 30 seconds. "Nothing was
+removed" means what it says: the workspace is whole, so run it again later. A
+message that the tenant database and documents are gone means only the
+control-plane records are left, and running it again finishes the job. If that
+message names an ERP connection, keep the line for the customer: it is the
+outcome of this run's revocation, and a re-run reports its own attempt.
+
+It refuses a partner that has client workspaces, giving their number. Detach,
+re-parent or delete them first. Once its database has been dropped the
+workspace's partner access is off, so no new client can be linked to it.
+
 ## When a customer asks support to close a workspace the page refused
 
 The page refuses any workspace holding records that must be kept (approved

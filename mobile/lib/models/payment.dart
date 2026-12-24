@@ -105,7 +105,8 @@ class Payment {
   /// The US-dollar figure a person recorded for the 1099 on a payment made in
   /// another currency (`PaymentResponse.usd_reported_amount`, backend decisions
   /// §901), as a display string in DOLLARS, never in [currency]. `null` when
-  /// none is recorded. Parsed and cached; no mobile screen shows or records it.
+  /// none is recorded. Shown on the
+  /// History row of a completed payment; recording it stays on the web.
   final String? usdReportedAmountDisplay;
 
   /// Where that figure's rate came from, as the person stated it.

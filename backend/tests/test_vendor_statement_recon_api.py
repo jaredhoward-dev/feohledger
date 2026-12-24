@@ -992,6 +992,78 @@ async def test_close_readiness_converts_the_threshold_into_a_three_decimal_run(r
     assert res["unconverted_count"] == 0
 
 
+async def test_close_readiness_applies_the_call_then_the_workspace_then_the_default(realdb):
+    """`?materiality=` beats the workspace figure, which beats the platform
+    default, and the answer names the one that applied (decisions §919)."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Which Figure Co")
+    url = "/api/vendor-statements/close-readiness"
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await _open_run(c, vendor_id, "USD", "600.00")
+        default = (await c.get(url)).json()
+        await _set_org_settings(
+            realdb, "a", close_readiness={"materiality": "500.00", "currency": "USD"}
+        )
+        workspace = (await c.get(url)).json()
+        call = (await c.get(f"{url}?materiality=700")).json()
+
+    assert (default["materiality_source"], default["materiality_threshold"]) == (
+        "platform_default",
+        1000.0,
+    )
+    assert _blocked(default, vendor_id) == []
+    assert (workspace["materiality_source"], workspace["materiality_threshold"]) == (
+        "workspace",
+        500.0,
+    )
+    assert len(_blocked(workspace, vendor_id)) == 1
+    assert (call["materiality_source"], call["materiality_threshold"]) == ("request", 700.0)
+    assert _blocked(call, vendor_id) == []
+
+
+async def test_close_readiness_keeps_a_workspace_figure_in_the_currency_it_was_set_in(realdb):
+    """USD 1,000 set while reporting in USD stays USD 1,000 (JPY 154,000) after
+    the workspace moves to JPY. Read as JPY 1,000 it would block JPY 5,000."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    small = await _add_vendor(mk, org_id, name="Small Yen Set In USD Co")
+    big = await _add_vendor(mk, org_id, name="Big Yen Set In USD Co")
+    await _set_org_settings(
+        realdb,
+        "a",
+        reporting_currency="JPY",
+        close_readiness={"materiality": "1000.00", "currency": "USD"},
+    )
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await _open_run(c, small, "JPY", "5000")
+        await _open_run(c, big, "JPY", "154001")
+        res = (await c.get("/api/vendor-statements/close-readiness")).json()
+
+    assert (res["materiality_threshold"], res["materiality_currency"]) == (1000.0, "USD")
+    assert _blocked(res, small) == []
+    (row,) = _blocked(res, big)
+    assert row["materiality_threshold"] == 154000.0
+
+
+async def test_close_readiness_blocks_when_the_stored_workspace_figure_is_unreadable(realdb):
+    """Falling back to the default would loosen the gate unnoticed."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Unreadable Figure Co")
+    await _set_org_settings(realdb, "a", close_readiness={"materiality": "1000.00"})
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await _open_run(c, vendor_id, "USD", "1.00")
+        res = (await c.get("/api/vendor-statements/close-readiness")).json()
+
+    assert res["materiality_currency"] == ""
+    (row,) = _blocked(res, vendor_id)
+    assert row["threshold_unconverted"] is True
+
+
 async def test_close_readiness_does_not_judge_a_run_it_has_no_rate_for(realdb):
     """The mock provider quotes no KWD. A KWD run with an open balance is then
     neither passed nor compared against the bare figure: it blocks, marked

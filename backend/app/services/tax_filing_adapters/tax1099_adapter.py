@@ -22,6 +22,12 @@ the result carries only counts + confirmation.
 
 What counts as a rejection is narrow on purpose: see ``_result``. The reply
 mapping has not been confirmed against the live partner.
+
+``read_status`` always refuses. The partner's API reference
+(https://developer.tax1099.com/) opens only to a signed-in developer account,
+so no status endpoint or reply shape could be confirmed when this was written.
+An invented one could move a filing on a reply that means something else, and
+``rejected`` lets the batch be sent to the IRS again (decisions §914).
 """
 
 from __future__ import annotations
@@ -39,6 +45,8 @@ from app.services.tax_filing_adapters.base import (
     FilingBatchResult,
     FilingFormPayload,
     FilingFormResult,
+    FilingStatusUnsupportedError,
+    SentForm,
 )
 from app.services.tax_filing_adapters.dispatcher import register_tax_filing_adapter
 
@@ -194,6 +202,16 @@ class Tax1099FilingAdapter:
             forms=results,
             reason_code=reason_code,
         )
+
+    async def read_status(
+        self,
+        *,
+        tax_year: int,
+        confirmation_number: str | None,
+        submission_reference: str,
+        forms: list[SentForm],
+    ) -> FilingBatchResult:
+        raise FilingStatusUnsupportedError("tax1099: no confirmed way to read a batch's status")
 
     async def test_connection(self) -> bool:
         if not self.api_key:

@@ -227,6 +227,33 @@
       }
     }
   },
+  "paymentsUsdReported": "US-dollar figure for the 1099: {amount}",
+  "@paymentsUsdReported": {
+    "description": "Payments history row: the US-dollar figure a person recorded for the US 1099 tax form on a payment made in another currency. The amount arrives already formatted in dollars. Keep the words US dollars: the row's own amount can carry a bare $ in another dollar currency.",
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "paymentsUsdRateSource": "Rate source: {source}",
+  "@paymentsUsdRateSource": {
+    "description": "Under paymentsUsdReported: where the exchange rate came from, as the person who recorded it typed it.",
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "paymentsUsdRateDate": "Rate date: {date}",
+  "@paymentsUsdRateDate": {
+    "description": "Under paymentsUsdReported: the calendar date the exchange rate is of, already localized.",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
   "paymentStatusPending": "Pending",
   "paymentStatusProcessing": "Processing",
   "paymentStatusCompleted": "Completed",
@@ -455,6 +482,15 @@
   "codedRefusalApprovalSeatNeededLater": "Approving here would leave the later level “{level}” without enough approvers, because one person can approve only one level of this chain. Someone else has to approve this level. If nobody else can, reject the invoice and have it entered again after the levels are changed in the workflow definition.",
   "@codedRefusalApprovalSeatNeededLater": {
     "description": "Coded refusal `approval_seat_needed_later` (backend decisions §885): a later chain level cannot clear without this approver, who may sign only one level. The placeholder is the later level's name.",
+    "placeholders": {
+      "level": {
+        "type": "String"
+      }
+    }
+  },
+  "codedRefusalApprovalWaitForEscalation": "Do not approve “{level}” yet. Another approver's place on this level can only be filled once the level escalates, and the escalation will need your approval. One person can approve a level only once, so approving now would leave it with too few approvers. Wait until the level has escalated, then approve.",
+  "@codedRefusalApprovalWaitForEscalation": {
+    "description": "Coded refusal `approval_wait_for_escalation` (backend decisions §922): signing the level now would leave its escalation nobody to bring in. The placeholder is the level's name.",
     "placeholders": {
       "level": {
         "type": "String"
@@ -3776,6 +3812,14 @@
   "exceptionDescriptionPayeeUnrecordedAfterMerge": "Vendor merged since this invoice was last paid, and that payment recorded no payee; verify before paying again.",
   "exceptionDescriptionApprovalChainConflict": "Approval chain cannot clear at {levels}: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.",
   "@exceptionDescriptionApprovalChainConflict": {
+    "placeholders": {
+      "levels": {
+        "type": "String"
+      }
+    }
+  },
+  "exceptionDescriptionApprovalChainCfoShortfall": "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few of the approvers left to sign there are CFOs or have a CFO as their out-of-office delegate. No escalation can bring in enough. An approver named there can make a CFO who is free to approve this invoice their out-of-office delegate. Otherwise reject it, name a CFO at that level in the workflow definition, and have it entered again.",
+  "@exceptionDescriptionApprovalChainCfoShortfall": {
     "placeholders": {
       "levels": {
         "type": "String"

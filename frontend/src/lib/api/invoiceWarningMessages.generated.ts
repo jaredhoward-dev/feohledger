@@ -354,6 +354,8 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.payee_unrecorded_after_merge': 'exceptions.description.payeeUnrecordedAfterMerge',
 	// Approval chain cannot clear at {levels}: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.
 	'exception.approval_chain_conflict': 'exceptions.description.approvalChainConflict',
+	// Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few of the approvers left to sign there are CFOs or have a CFO as their out-of-office delegate. No escalation can bring in enough. An approver named there can make a CFO who is free to approve this invoice their out-of-office delegate. Otherwise reject it, name a CFO at that level in the workflow definition, and have it entered again.
+	'exception.approval_chain_cfo_shortfall': 'exceptions.description.approvalChainCfoShortfall',
 	// Payment held for compliance review ({count, plural, one {# reason} other {# reasons}})
 	'exception.compliance_hold_findings': 'exceptions.description.complianceHoldFindings',
 	// no screenable vendor on invoice
@@ -579,6 +581,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.payee_changed_since_paid': {},
 	'exception.payee_unrecorded_after_merge': {},
 	'exception.approval_chain_conflict': { levels: 'list' },
+	'exception.approval_chain_cfo_shortfall': { levels: 'list' },
 	'exception.compliance_hold_findings': { count: 'count' },
 	'exception.compliance_no_screenable_vendor': {},
 	'exception.compliance_provider_unavailable': { provider: 'text' },

@@ -433,6 +433,21 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String paymentsUsdReported(String amount) {
+    return 'Montant en dollars US pour le 1099 : $amount';
+  }
+
+  @override
+  String paymentsUsdRateSource(String source) {
+    return 'Source du taux : $source';
+  }
+
+  @override
+  String paymentsUsdRateDate(String date) {
+    return 'Date du taux : $date';
+  }
+
+  @override
   String get paymentStatusPending => 'En attente';
 
   @override
@@ -744,6 +759,11 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {
     return 'Si vous approuvez ici, il ne restera pas assez d\'approbateurs pour le niveau ultérieur « $level », car une même personne ne peut approuver qu\'un seul niveau de cette chaîne. Une autre personne doit approuver ce niveau. Si personne d\'autre ne le peut, rejetez la facture et faites-la saisir à nouveau une fois les niveaux modifiés dans la définition du workflow.';
+  }
+
+  @override
+  String codedRefusalApprovalWaitForEscalation(String level) {
+    return 'N\'approuvez pas encore « $level ». La place d\'un autre approbateur à ce niveau ne pourra être prise qu\'une fois le niveau escaladé, et l\'escalade aura besoin de votre approbation. Une même personne ne peut approuver un niveau qu\'une seule fois : si vous approuvez maintenant, il restera trop peu d\'approbateurs. Attendez que le niveau ait été escaladé, puis approuvez.';
   }
 
   @override
@@ -4256,6 +4276,11 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
     return 'La chaîne d\'approbation ne peut pas aboutir à $levels : au moins un approbateur désigné à ce niveau a participé à la création de cette facture ; la séparation des tâches refuse donc son approbation, il reste trop peu d\'approbateurs pour signer et aucune escalade ne peut le remplacer. Rejetez-la, faites-la saisir à nouveau par une personne qui n\'est pas approbatrice à ce niveau, et modifiez le niveau dans la définition du workflow pour les factures futures.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainCfoShortfall(String levels) {
+    return 'La chaîne d\'approbation ne peut pas aboutir à $levels : cette facture exige l\'approbation d\'un CFO, et trop peu des approbateurs qui peuvent encore y signer sont CFO ou ont un CFO comme délégué en cas d\'absence. Aucune escalade ne peut en ajouter assez. Un approbateur désigné à ce niveau peut choisir comme délégué en cas d\'absence un CFO libre d\'approuver cette facture. Sinon, rejetez-la, désignez un CFO à ce niveau dans la définition du workflow et faites-la saisir à nouveau.';
   }
 
   @override

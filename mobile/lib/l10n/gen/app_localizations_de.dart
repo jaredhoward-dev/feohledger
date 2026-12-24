@@ -430,6 +430,21 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String paymentsUsdReported(String amount) {
+    return 'US-Dollar-Betrag für das 1099: $amount';
+  }
+
+  @override
+  String paymentsUsdRateSource(String source) {
+    return 'Kursquelle: $source';
+  }
+
+  @override
+  String paymentsUsdRateDate(String date) {
+    return 'Kursdatum: $date';
+  }
+
+  @override
   String get paymentStatusPending => 'Ausstehend';
 
   @override
@@ -740,6 +755,11 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String codedRefusalApprovalSeatNeededLater(String level) {
     return 'Mit Ihrer Freigabe hier blieben für die spätere Stufe „$level“ zu wenige Freigeber, denn jede Person kann nur eine Stufe dieser Kette freigeben. Diese Stufe muss jemand anderes freigeben. Wenn das niemand sonst kann, lehnen Sie die Rechnung ab und lassen Sie sie neu erfassen, nachdem die Stufen in der Workflow-Definition geändert wurden.';
+  }
+
+  @override
+  String codedRefusalApprovalWaitForEscalation(String level) {
+    return 'Geben Sie „$level“ noch nicht frei. Der Platz eines anderen Freigebers auf dieser Stufe kann erst besetzt werden, wenn die Stufe eskaliert, und die Eskalation wird Ihre Freigabe brauchen. Jede Person kann eine Stufe nur einmal freigeben; mit Ihrer Freigabe jetzt blieben also zu wenige Freigeber übrig. Warten Sie, bis die Stufe eskaliert ist, und geben Sie sie dann frei.';
   }
 
   @override
@@ -4242,6 +4262,11 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
     return 'Die Freigabekette kann bei $levels nicht abgeschlossen werden: Mindestens ein dort benannter Freigeber war an der Erstellung dieser Rechnung beteiligt, daher verweigert die Funktionstrennung seine Freigabe, es bleiben zu wenige Freigeber zum Zeichnen, und keine Eskalation kann ihn ersetzen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainCfoShortfall(String levels) {
+    return 'Die Freigabekette kann bei $levels nicht abgeschlossen werden: Diese Rechnung braucht die Freigabe eines CFO, und zu wenige der dort verbliebenen Freigeber sind CFO oder haben einen CFO als Abwesenheitsvertretung. Keine Eskalation kann genügend hinzuziehen. Ein dort benannter Freigeber kann einen CFO, der diese Rechnung freigeben darf, als Abwesenheitsvertretung einsetzen. Andernfalls lehnen Sie die Rechnung ab, benennen Sie auf dieser Stufe in der Workflow-Definition einen CFO und lassen Sie sie neu erfassen.';
   }
 
   @override

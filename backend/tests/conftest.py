@@ -235,6 +235,17 @@ def _autouse_fake_redis(monkeypatch):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def _empty_fx_display_cache():
+    """No test sees a rate another one fetched: the display cache is
+    module-level, and the harness orgs keep their ids (decisions §920)."""
+    from app.services.fx_adapters.display_cache import reset_cache_for_tests
+
+    reset_cache_for_tests()
+    yield
+    reset_cache_for_tests()
+
+
 @pytest.fixture
 def mock_session_lock_wait(monkeypatch):
     """Let a MOCK session through `api/payments._lock_payment_invoice`'s bound.

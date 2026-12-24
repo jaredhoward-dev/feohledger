@@ -1465,6 +1465,7 @@ async def _invite_existing_account(
         ),
         log_ref=f"invitation={invitation.id}",
     )
+    await membership_invitations.note_mailed(db, invitation.id, token)
     await db.commit()
 
     await dispatch_auth_audit(
@@ -2015,6 +2016,7 @@ async def _resend_invitation(
             ),
             log_ref=f"invitation={invitation.id}",
         )
+        await membership_invitations.note_mailed(db, invitation.id, token)
     # No account any more (erased or renamed since): the invitation can never
     # be accepted, and the answer stays the same as for any re-send.
     await db.commit()

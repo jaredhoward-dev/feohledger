@@ -71,6 +71,15 @@ class VendorChangeRequest(Base, TimestampMixin):
     raised_for_vendor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True, default=_staged_vendor_id
     )
+    # The vendor approval CHANGED (migration 0197, decisions §917), written by
+    # the approval and never rewritten: a merge moves a decided request too, and
+    # it then sits on a vendor it never touched. NULL on an approved row:
+    # approved before 0197, so unknown unless no merge can have moved it. Read
+    # through `services/applied_bank_changes`, never compared to one vendor
+    # directly. No FK: it must outlive a deleted vendor.
+    applied_to_vendor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), nullable=False, index=True
     )
