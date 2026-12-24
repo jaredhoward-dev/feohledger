@@ -1236,6 +1236,12 @@ abstract class AppLocalizations {
   /// **'Approving here would leave the later level “{level}” without enough approvers, because one person can approve only one level of this chain. Someone else has to approve this level. If nobody else can, reject the invoice and have it entered again after the levels are changed in the workflow definition.'**
   String codedRefusalApprovalSeatNeededLater(String level);
 
+  /// Coded refusal `approval_wait_for_escalation` (backend decisions §922): signing the level now would leave its escalation nobody to bring in. The placeholder is the level's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Do not approve “{level}” yet. Another approver\'s place on this level can only be filled once the level escalates, and the escalation will need your approval. One person can approve a level only once, so approving now would leave it with too few approvers. Wait until the level has escalated, then approve.'**
+  String codedRefusalApprovalWaitForEscalation(String level);
+
   /// Coded refusal `workflow_approval_invalid` (backend decisions §883, §885): the invoice's stored approval step holds a value no approval can be decided on. `step` counts from 1; `field` is the setting's stored name.
   ///
   /// In en, this message translates to:
@@ -6151,6 +6157,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Approval chain cannot clear at {levels}: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.'**
   String exceptionDescriptionApprovalChainConflict(String levels);
+
+  /// No description provided for @exceptionDescriptionApprovalChainCfoShortfall.
+  ///
+  /// In en, this message translates to:
+  /// **'Approval chain cannot clear at {levels}: this invoice needs a CFO\'s approval, and too few of the approvers left to sign there are CFOs or have a CFO as their out-of-office delegate. No escalation can bring in enough. An approver named there can make a CFO who is free to approve this invoice their out-of-office delegate. Otherwise reject it, name a CFO at that level in the workflow definition, and have it entered again.'**
+  String exceptionDescriptionApprovalChainCfoShortfall(String levels);
 
   /// No description provided for @exceptionDescriptionComplianceHoldFindings.
   ///

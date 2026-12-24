@@ -1327,6 +1327,20 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         "there, and change the level in the workflow definition for future invoices.",
         {"levels": "list"},
     ),
+    # The same exception type, for levels past the CFO limit with too few seats
+    # a CFO can sign (decisions §922). Entering the invoice again helps only
+    # once the level names a CFO; until then a delegate who is a CFO can sign.
+    WarningSpec(
+        EXCEPTION_PREFIX + "approval_chain_cfo_shortfall",
+        "approval_chain_conflict",
+        "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and "
+        "too few of the approvers left to sign there are CFOs or have a CFO as their "
+        "out-of-office delegate. No escalation can bring in enough. An approver named there "
+        "can make a CFO who is free to approve this invoice their out-of-office delegate. "
+        "Otherwise reject it, name a CFO at that level in the workflow definition, and have "
+        "it entered again.",
+        {"levels": "list"},
+    ),
     # `api/payments._open_compliance_hold_exception`: a FRAME over the hold's
     # reasons (`params.findings`), always — even one reason, because each
     # reason is a lower-case clause written to follow it.

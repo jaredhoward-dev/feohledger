@@ -35,9 +35,6 @@ from app.services.approval_chain import (
     CHAIN_SNAPSHOT_MARKERS,
     CHAIN_STATE_KEY,
     UnreadableApprovalStep,
-    _stored_ids,
-    active_approvers,
-    active_delegates,
     apply_escalation,
     cfo_seat_signers,
     escalation_ineligible,
@@ -46,6 +43,7 @@ from app.services.approval_chain import (
     inspection_recorders,
     receipt_recorders,
     started_chain,
+    targets_who_cannot_sign,
 )
 from app.services.audit_dispatch import dispatch_audit
 from app.services.sweep_health import SWEEP_APPROVAL_ESCALATION, run_sweep_loop
@@ -177,7 +175,7 @@ async def _prepare_for_escalation(
     rolls back otherwise, leaving the lazy path exactly as it was.
 
     The set is every target who can no longer approve here
-    (:func:`_targets_who_cannot_sign`), and, unless segregation is switched
+    (``approval_chain.targets_who_cannot_sign``), and, unless segregation is switched
     off, the payable's implicated actors plus whoever recorded a
     goods receipt it is billed against or an inspection of those goods
     (``approval_chain.escalation_ineligible``) — segregation of duties refuses
@@ -205,7 +203,7 @@ async def _prepare_for_escalation(
         ):
             return None
 
-    gone = await _targets_who_cannot_sign(instance, invoice.organization_id)
+    gone = await targets_who_cannot_sign(instance, invoice.organization_id)
     signers = None
     if await cfo_signature_required(db, invoice, approval_config, org_settings=org_settings):
         levels, current = started_chain(instance)
@@ -219,23 +217,6 @@ async def _prepare_for_escalation(
         await inspection_recorders(db, invoice),
     )
     return gone | refused, signers
-
-
-async def _targets_who_cannot_sign(
-    instance: WorkflowInstance, organization_id: uuid.UUID
-) -> set[str]:
-    """The escalation targets on ``instance``'s chain who can no longer approve
-    in the workspace and have nobody standing in for them (decisions §873). On
-    an ``all`` level the targets take the unsigned seats, each of them then
-    required: one who has left, beside one who is here, would leave the level
-    waiting for good, and the escalation, already made, would not run again."""
-    targets = {
-        uid
-        for level in started_chain(instance)[0]
-        for uid in _stored_ids(level.get("escalation_to_user_ids"))
-    }
-    gone = targets - await active_approvers(targets, organization_id)
-    return gone - set(await active_delegates(gone, organization_id))
 
 
 async def _surface_conflict(

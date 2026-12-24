@@ -1,4 +1,5 @@
-"""Surface an approval chain that segregation of duties has made unclearable.
+"""Surface an approval chain that segregation of duties, or the CFO limit, has
+made unclearable.
 
 An ``all``-mode chain level needs every named approver's signature, an
 ``any``-mode one ``required`` of them, and segregation of duties refuses anyone
@@ -20,6 +21,14 @@ level, and to fix the level in the workflow definition for invoices to come.
 It is not payment-blocking (an invoice in
 review cannot be paid anyway) and it never changes who may approve.
 
+Past the CFO limit (``require_cfo_above``) a level can also be short of a CFO:
+only a CFO's signature counts, and too few seats have a CFO to sign them. Each
+manager is refused with ``approval_cfo_required``, which is true and says
+nothing of the chain. Such a level opens the same exception type with a
+sentence of its own (``approval_chain_cfo_shortfall``, decisions §922),
+because the way out is another one: entering the invoice again does not help
+unless the level names a CFO.
+
 Called wherever the chain's requirement or the implicated set can change while
 the invoice is in review: an approval that leaves the chain incomplete
 (``review.approve_invoice``), a recall, which implicates the recaller and
@@ -35,8 +44,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Collection
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.exception import Exception as APException
@@ -46,32 +56,47 @@ from app.models.invoice import Invoice, InvoiceStatus
 APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE = "approval_chain_conflict"
 
 #: ``description_params`` key holding :func:`conflict_set_key` on the row. The
-#: row has no ``description_code``, so the queue renders the English
-#: ``description`` and never reads this; it exists for the dedupe.
+#: sentence does not declare it, so no reader renders it; it exists for the
+#: dedupe.
 CONFLICT_SET_PARAM = "conflict_set"
+
+
+#: Marks a conflict as a level short of a CFO (``approval_chain.cfo_shortfalls``)
+#: rather than one segregation of duties strands.
+CFO_SHORTFALL = "cfo_shortfall"
 
 
 def conflict_set_key(conflicts: list[dict]) -> str:
     """An opaque digest of WHICH levels are stranded by WHOM: each conflict's
-    level index and its sorted blocked ids. Opaque so the row carries no user
-    id; stable so a sweep tick that finds the same strand recognises the row a
-    person already closed (decisions §606)."""
+    level index and its sorted blocked ids, and that it is short of a CFO when
+    it is. Opaque so the row carries no user id; stable so a sweep tick that
+    finds the same strand recognises the row a person already closed (decisions
+    §606)."""
     canonical = sorted(
-        (int(c["level"]), sorted(str(u) for u in c.get("blocked_user_ids") or []))
+        (
+            int(c["level"]),
+            sorted(str(u) for u in c.get("blocked_user_ids") or []),
+            *([CFO_SHORTFALL] if c.get(CFO_SHORTFALL) else []),
+        )
         for c in conflicts
     )
     return hashlib.sha256(json.dumps(canonical).encode()).hexdigest()
 
 
 def conflict_finding(conflicts: list[dict]) -> dict:
-    """The catalogue description (``exception.approval_chain_conflict``):
-    ``{code, params, message}``. Names the level(s), never a user id or
-    anything from the invoice."""
+    """The catalogue description (``exception.approval_chain_conflict``, or
+    ``exception.approval_chain_cfo_shortfall`` for levels short of a CFO; one
+    kind per call): ``{code, params, message}``. Names the level(s), never a
+    user id or anything from the invoice."""
     from app.services.invoice_warning_catalog import exception_finding
 
     # A list, not a pre-joined string: each client quotes and joins the names
     # in its reader's locale (the catalogue's `list` kind).
-    return exception_finding("approval_chain_conflict", levels=[c["name"] for c in conflicts])
+    short_of_a_cfo = any(c.get(CFO_SHORTFALL) for c in conflicts)
+    return exception_finding(
+        "approval_chain_cfo_shortfall" if short_of_a_cfo else "approval_chain_conflict",
+        levels=[c["name"] for c in conflicts],
+    )
 
 
 def conflict_description(conflicts: list[dict]) -> str:
@@ -87,14 +112,23 @@ async def find_conflicts(
     approval_config: dict,
     org_settings: dict | None,
 ) -> list[dict]:
-    """``approval_chain.segregation_conflicts`` for ``invoice`` as it stands.
+    """The levels of ``invoice``'s chain, as it stands, that nobody can clear:
+    ``approval_chain.segregation_conflicts`` and, past the CFO limit,
+    ``approval_chain.cfo_shortfalls`` (marked :data:`CFO_SHORTFALL`), each level
+    at most once.
 
     Ineligible is exactly who the approval path refuses
     (``approval_chain.escalation_ineligible``: implicated actors, receipt and
-    inspection recorders), and nothing when the step opted out of segregation.
+    inspection recorders), and nobody when the step opted out of segregation.
+
+    A level both rules strand is reported by what would mend it. When it would
+    be short of a CFO whoever had entered the invoice, entering it again
+    changes nothing, so the CFO sentence is the true one; otherwise segregation
+    is what took the last CFO away.
     """
     from app.services.approval_chain import (
         cfo_seat_signers,
+        cfo_shortfalls,
         chain_levels_for,
         escalation_ineligible,
         inspection_recorders,
@@ -103,24 +137,36 @@ async def find_conflicts(
     )
     from app.services.review import cfo_signature_required
 
-    if approval_config.get("require_segregation", True) is False:
-        return []
     levels, start = chain_levels_for(instance, invoice, approval_config, org_settings=org_settings)
     if not levels:
         return []
-    ineligible = escalation_ineligible(
-        invoice,
-        approval_config,
-        await receipt_recorders(db, invoice),
-        await inspection_recorders(db, invoice),
-    )
-    if not ineligible:
-        return []
+    ineligible: set[str] = set()
+    if approval_config.get("require_segregation", True) is not False:
+        ineligible = escalation_ineligible(
+            invoice,
+            approval_config,
+            await receipt_recorders(db, invoice),
+            await inspection_recorders(db, invoice),
+        )
     # Past the CFO limit every signature is a CFO's (decisions §885).
     seat_signers = None
     if await cfo_signature_required(db, invoice, approval_config, org_settings=org_settings):
         seat_signers = await cfo_seat_signers(levels[start:], invoice.organization_id)
-    return segregation_conflicts(levels, ineligible, start=start, seat_signers=seat_signers)
+
+    def short_of_a_cfo(refused: Collection[str]) -> list[dict]:
+        found = cfo_shortfalls(levels, refused, seat_signers, start=start)
+        return [{**conflict, CFO_SHORTFALL: True} for conflict in found]
+
+    # Later entries give way to earlier ones on the same level.
+    found = [
+        *short_of_a_cfo(()),
+        *segregation_conflicts(levels, ineligible, start=start, seat_signers=seat_signers),
+        *short_of_a_cfo(ineligible),
+    ]
+    by_level: dict[int, dict] = {}
+    for conflict in found:
+        by_level.setdefault(conflict["level"], conflict)
+    return [by_level[level] for level in sorted(by_level)]
 
 
 async def surface_segregation_conflict(
@@ -136,6 +182,10 @@ async def surface_segregation_conflict(
     a live (open / escalated) one already names this invoice, or a row of ANY
     status already recorded this same conflict set (:func:`conflict_set_key`).
 
+    Levels segregation strands and levels short of a CFO have different ways
+    out, so each kind is a row of its own, deduplicated against its own kind;
+    when both open, the first is returned.
+
     A person who resolved or dismissed the row has seen it; the escalation
     sweep runs every tick, so re-opening it for an unchanged strand would add
     an audit row and an outbound ``exception.raised`` webhook each time while
@@ -144,7 +194,6 @@ async def surface_segregation_conflict(
 
     ``instance`` / ``approval_config`` are looked up when not handed in.
     """
-    from app.services.exception_service import create_exception
     from app.services.review import resolve_approval_config
     from app.services.workflow_engine import get_workflow_instance
 
@@ -173,14 +222,38 @@ async def surface_segregation_conflict(
     # READ COMMITTED snapshot — then sees that caller's row. An id-only select
     # so a caller's unflushed edits on ``invoice`` are never overwritten.
     await db.execute(select(Invoice.id).where(Invoice.id == invoice.id).with_for_update())
+    opened: list[APException] = []
+    for short_of_a_cfo in (False, True):
+        kind = [c for c in conflicts if bool(c.get(CFO_SHORTFALL)) is short_of_a_cfo]
+        if kind and (row := await _open_once(db, invoice, kind)) is not None:
+            opened.append(row)
+    return opened[0] if opened else None
+
+
+async def _open_once(
+    db: AsyncSession, invoice: Invoice, conflicts: list[dict]
+) -> APException | None:
+    """Open one row for ``conflicts``, all of one kind, unless a live one of
+    that kind names the invoice or a row of any status recorded the same set.
+    The caller holds the invoice's row lock."""
+    from app.services.exception_service import create_exception
+
     key = conflict_set_key(conflicts)
+    finding = conflict_finding(conflicts)
     seen = await db.scalar(
         select(APException.id)
         .where(
             APException.invoice_id == invoice.id,
             APException.exception_type == APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
             or_(
-                APException.status.in_(("open", "escalated")),
+                and_(
+                    APException.status.in_(("open", "escalated")),
+                    or_(
+                        APException.description_code == finding["code"],
+                        # A row from before the descriptions had codes.
+                        APException.description_code.is_(None),
+                    ),
+                ),
                 APException.description_params[CONFLICT_SET_PARAM].astext == key,
             ),
         )
@@ -188,7 +261,6 @@ async def surface_segregation_conflict(
     )
     if seen is not None:
         return None
-    finding = conflict_finding(conflicts)
     return await create_exception(
         db,
         exception_type=APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
@@ -202,7 +274,7 @@ async def surface_segregation_conflict(
         organization_id=invoice.organization_id,
         invoice=invoice,
         # No person's own act is under review here: the conflict is between a
-        # configured level and the invoice's implicated set. Naming the
+        # configured level and the invoice's implicated set, or its CFO limit. Naming the
         # implicated approver would be meaningless on a row that exists to
         # route around them, and naming anyone else would be invented.
         raised_by_user_id=None,

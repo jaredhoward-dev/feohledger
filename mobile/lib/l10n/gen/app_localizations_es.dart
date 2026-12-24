@@ -758,6 +758,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String codedRefusalApprovalWaitForEscalation(String level) {
+    return 'No apruebe todavía «$level». El puesto de otro aprobador en este nivel solo podrá cubrirse cuando el nivel se escale, y la escalada necesitará su aprobación. Cada persona solo puede aprobar un nivel una vez, así que, si aprueba ahora, quedarían muy pocos aprobadores. Espere a que el nivel se haya escalado y apruebe entonces.';
+  }
+
+  @override
   String codedRefusalWorkflowApprovalInvalid(int step, String field) {
     return 'Paso $step: el valor de «$field» no es válido.';
   }
@@ -4263,6 +4268,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String exceptionDescriptionApprovalChainConflict(String levels) {
     return 'La cadena de aprobación no puede completarse en $levels: al menos un aprobador nombrado en ese nivel participó en la creación de esta factura, por lo que la segregación de funciones rechaza su aprobación, quedan muy pocos aprobadores para firmar y ninguna escalada puede sustituirlo. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainCfoShortfall(String levels) {
+    return 'La cadena de aprobación no puede completarse en $levels: esta factura necesita la aprobación de un CFO, y muy pocos de los aprobadores que aún pueden firmar ahí son CFO o tienen a un CFO como delegado por ausencia. Ninguna escalada puede incorporar a suficientes. Un aprobador nombrado en ese nivel puede designar como delegado por ausencia a un CFO que pueda aprobar esta factura. Si no, rechácela, nombre a un CFO en ese nivel en la definición del flujo de trabajo y haga que se vuelva a registrar.';
   }
 
   @override

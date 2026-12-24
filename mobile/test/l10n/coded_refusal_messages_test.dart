@@ -229,6 +229,18 @@ void main() {
     expect(
       localizeCodedRefusal(
         de,
+        refusal('approval_wait_for_escalation', {'level': 'CFO'}),
+      ),
+      de.codedRefusalApprovalWaitForEscalation('CFO'),
+    );
+    expect(de.codedRefusalApprovalWaitForEscalation('CFO'), contains('CFO'));
+    expect(
+      localizeCodedRefusal(de, refusal('approval_wait_for_escalation')),
+      isNull,
+    );
+    expect(
+      localizeCodedRefusal(
+        de,
         refusal('workflow_approval_invalid', {
           'step': 2,
           'level': 3,
