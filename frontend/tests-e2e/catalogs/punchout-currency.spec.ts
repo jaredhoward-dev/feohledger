@@ -9,7 +9,7 @@ import type { Locator, Page } from '@playwright/test';
 import { en } from '#lib/i18n/locales/en.ts';
 import { enRefusal } from '#lib/i18n/locales/refusal/en.ts';
 
-import { expect, test } from '../fixtures/helpers';
+import { expect, signInAndWait, test } from '../fixtures/helpers';
 
 /**
  * A punch-out session states no currency until the supplier returns a cart.
@@ -188,86 +188,94 @@ test('a waiting session already overdue when it is read says what to check', asy
 	await expect(modal.getByRole('alert')).toHaveCount(0);
 });
 
-test('the note appears by itself when the wait runs out, from one more read', async ({ page }) => {
-	// A return that is not verified writes nothing to the session (decisions
-	// §913); the server says when it has waited too long (§916).
-	await page.clock.install();
-	const reads = countSessionReads(page);
-	let current: PunchoutSession = { ...pending, cart_overdue_in_seconds: 180 };
-	const modal = await startPunchout(page, () => current);
-	const refresh = modal.getByRole('button', { name: 'Refresh — has the cart returned?' });
-	const note = modal.getByTestId('punchout-cart-overdue');
-	await expect(refresh).toBeVisible();
-	expect(reads()).toBe(1);
+test.describe('as time passes', () => {
+	// Signed in here: the worker's stored session may be most of its half hour
+	// old already, and moving the page's clock on would end it.
+	test.use({ storageState: { cookies: [], origins: [] } });
 
-	// A Refresh before then: the usual "no cart yet", no note, and the wait is
-	// taken from the newer answer.
-	current = { ...pending, cart_overdue_in_seconds: 60 };
-	await refresh.click();
-	await expect(page.getByText('No cart returned yet')).toBeVisible();
-	await expect(note).toHaveCount(0);
-	expect(reads()).toBe(2);
-
-	// The live region is on the page before the note is, so it is announced.
-	const region = modal.getByRole('status').filter({ hasText: 'Status' });
-	await expect(region).toBeVisible();
-	current = overdue;
-	await page.clock.fastForward(60_000);
-	await expect(region.getByTestId('punchout-cart-overdue')).toHaveText(
-		en['catalogs.punchout.cartNotArrived']
-	);
-	expect(reads()).toBe(3);
-
-	// Said once: another Refresh changes nothing in the live region.
-	await region.evaluate((el) => {
-		const seen = window as unknown as { regionChanges: number };
-		seen.regionChanges = 0;
-		new MutationObserver((list) => (seen.regionChanges += list.length)).observe(el, {
-			childList: true,
-			characterData: true,
-			subtree: true
-		});
+	test.beforeEach(async ({ page, tenantAdmin }) => {
+		await page.clock.install();
+		await signInAndWait(page, tenantAdmin);
 	});
-	const answered = page.waitForResponse(`**/api/catalogs/punchout/sessions/${SESSION_ID}`);
-	await refresh.click();
-	await answered;
-	await expect(refresh).toBeEnabled();
-	expect(
-		await page.evaluate(() => (window as unknown as { regionChanges: number }).regionChanges)
-	).toBe(0);
 
-	// And no poll follows it: ten minutes is several waits, and short of the
-	// half hour that signs an idle person out.
-	await page.clock.fastForward(600_000);
-	expect(reads()).toBe(4);
+	test('the note appears by itself when the wait runs out, from one more read', async ({ page }) => {
+		// A return that is not verified writes nothing to the session (decisions
+		// §913); the server says when it has waited too long (§916).
+		const reads = countSessionReads(page);
+		let current: PunchoutSession = { ...pending, cart_overdue_in_seconds: 180 };
+		const modal = await startPunchout(page, () => current);
+		const refresh = modal.getByRole('button', { name: 'Refresh — has the cart returned?' });
+		const note = modal.getByTestId('punchout-cart-overdue');
+		await expect(refresh).toBeVisible();
+		expect(reads()).toBe(1);
 
-	// A cart that is accepted clears it.
-	current = returned;
-	await refresh.click();
-	await expect(modal.getByText('Cart total')).toBeVisible();
-	await expect(note).toHaveCount(0);
-});
+		// A Refresh before then: the usual "no cart yet", no note, and the wait is
+		// taken from the newer answer.
+		current = { ...pending, cart_overdue_in_seconds: 60 };
+		await refresh.click();
+		await expect(page.getByText('No cart returned yet')).toBeVisible();
+		await expect(note).toHaveCount(0);
+		expect(reads()).toBe(2);
 
-test('the one read is not repeated, whatever it answers', async ({ page }) => {
-	await page.clock.install();
-	const reads = countSessionReads(page);
-	const modal = await startPunchout(page, () => ({ ...pending, cart_overdue_in_seconds: 30 }));
-	await expect(modal.getByText('Awaiting cart')).toBeVisible();
-	const second = page.waitForResponse(`**/api/catalogs/punchout/sessions/${SESSION_ID}`);
-	await page.clock.fastForward(30_000);
-	await second;
-	await page.clock.fastForward(600_000);
-	expect(reads()).toBe(2);
-	await expect(modal.getByTestId('punchout-cart-overdue')).toHaveCount(0);
-});
+		// The live region is on the page before the note is, so it is announced.
+		const region = modal.getByRole('status').filter({ hasText: 'Status' });
+		await expect(region).toBeVisible();
+		current = overdue;
+		await page.clock.fastForward(60_000);
+		await expect(region.getByTestId('punchout-cart-overdue')).toHaveText(
+			en['catalogs.punchout.cartNotArrived']
+		);
+		expect(reads()).toBe(3);
 
-test('closing the panel drops the read it was waiting to make', async ({ page }) => {
-	await page.clock.install();
-	const reads = countSessionReads(page);
-	const modal = await startPunchout(page, () => ({ ...pending, cart_overdue_in_seconds: 180 }));
-	await expect(modal.getByText('Awaiting cart')).toBeVisible();
-	await modal.getByRole('button', { name: 'Close' }).click();
-	await expect(modal).toHaveCount(0);
-	await page.clock.fastForward(600_000);
-	expect(reads()).toBe(1);
+		// Said once: another Refresh changes nothing in the live region.
+		await region.evaluate((el) => {
+			const seen = window as unknown as { regionChanges: number };
+			seen.regionChanges = 0;
+			new MutationObserver((list) => (seen.regionChanges += list.length)).observe(el, {
+				childList: true,
+				characterData: true,
+				subtree: true
+			});
+		});
+		const answered = page.waitForResponse(`**/api/catalogs/punchout/sessions/${SESSION_ID}`);
+		await refresh.click();
+		await answered;
+		await expect(refresh).toBeEnabled();
+		expect(
+			await page.evaluate(() => (window as unknown as { regionChanges: number }).regionChanges)
+		).toBe(0);
+
+		// And no poll follows it: ten minutes is several waits, and short of the
+		// half hour that signs an idle person out.
+		await page.clock.fastForward(600_000);
+		expect(reads()).toBe(4);
+
+		// A cart that is accepted clears it.
+		current = returned;
+		await refresh.click();
+		await expect(modal.getByText('Cart total')).toBeVisible();
+		await expect(note).toHaveCount(0);
+	});
+
+	test('the one read is not repeated, whatever it answers', async ({ page }) => {
+		const reads = countSessionReads(page);
+		const modal = await startPunchout(page, () => ({ ...pending, cart_overdue_in_seconds: 30 }));
+		await expect(modal.getByText('Awaiting cart')).toBeVisible();
+		const second = page.waitForResponse(`**/api/catalogs/punchout/sessions/${SESSION_ID}`);
+		await page.clock.fastForward(30_000);
+		await second;
+		await page.clock.fastForward(600_000);
+		expect(reads()).toBe(2);
+		await expect(modal.getByTestId('punchout-cart-overdue')).toHaveCount(0);
+	});
+
+	test('closing the panel drops the read it was waiting to make', async ({ page }) => {
+		const reads = countSessionReads(page);
+		const modal = await startPunchout(page, () => ({ ...pending, cart_overdue_in_seconds: 180 }));
+		await expect(modal.getByText('Awaiting cart')).toBeVisible();
+		await modal.getByRole('button', { name: 'Close' }).click();
+		await expect(modal).toHaveCount(0);
+		await page.clock.fastForward(600_000);
+		expect(reads()).toBe(1);
+	});
 });
