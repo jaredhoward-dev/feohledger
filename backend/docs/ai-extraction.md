@@ -861,7 +861,12 @@ masked and the platform key scrubbed (the release log is public). Exit 0 pass,
 
 `deploy/deploy.sh` runs it last, inside the live API container
 (`deploy/README.md` § Extraction smoke); a failure fails the release and rolls
-nothing back (decisions §699). On a laptop, `pnpm test:extraction:smoke` runs it on
+nothing back (decisions §699). The ECS release (`aws-deploy.yml`) runs it as a
+one-off Fargate task on the new task definition and, for `lambda` extraction
+mode, in the extraction Lambda: `extraction_lambda.handler` answers the exact
+payload `{"feohledger_smoke":"extraction"}` (`SMOKE_EVENT`, never an SQS batch)
+by running the same script and returning `{"passed", "log"}`
+(`deploy/aws-extraction-smoke.sh`, decisions §958). On a laptop, `pnpm test:extraction:smoke` runs it on
 the `mock` adapter (path exercised, values unchecked); your own
 `FEOH_ANTHROPIC_API_KEY` and `FEOH_EXTRACTION_PROVIDER=claude_vision` in
 `backend/.env` make it a real read on your account. In a deployed environment

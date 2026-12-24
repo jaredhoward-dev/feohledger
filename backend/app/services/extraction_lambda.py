@@ -4,24 +4,77 @@ Triggered by SQS messages when extraction_mode = "lambda".
 Each message contains { invoice_id, org_id, actor_id }.
 
 Deploy this module as the Lambda handler: app.services.extraction_lambda.handler
+
+A direct invocation whose payload is exactly ``SMOKE_EVENT`` (no ``Records``,
+so no SQS trigger can send it) runs the post-deploy extraction smoke instead,
+``scripts/smoke_extraction.py``, in this function's own environment and image:
+the same two synthetic fixtures, read through the platform extraction path, no
+tenant touched, nothing written. ``aws-deploy.yml`` invokes it after the
+workers move to the new image (``deploy/aws-extraction-smoke.sh``,
+docs/decisions.md §958).
 """
 
+import contextlib
+import importlib.util
+import io
+import sys
 import uuid
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db_engine import create_async_engine
-from app.services.lambda_runtime import run_sqs_batch
+from app.services.lambda_runtime import run_sqs_batch, worker_event_loop
 
 # `app.tenant_url` imports nothing (bar `os`), so it is safe on this
 # dotenv-free path where `app.database` — which reaches `app.config` — is not.
 from app.tenant_url import control_url_from_env, make_tenant_url
 
+#: The one payload that selects the smoke. Exact match: anything else,
+#: including an event carrying this key beside others, is an SQS batch.
+SMOKE_EVENT = {"feohledger_smoke": "extraction"}
+
+_SMOKE_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "smoke_extraction.py"
+
 
 def handler(event, context):
     """AWS Lambda entry point — processes an SQS batch (``lambda_runtime``)."""
+    if event == SMOKE_EVENT:
+        return run_extraction_smoke()
     return run_sqs_batch(event, _process_message)
+
+
+def _load_smoke_script():
+    # `scripts/` is not a package; load the file the image ships beside `app/`.
+    # Imported here, not at module load: the script reaches `app.config`.
+    name = "feohledger_smoke_extraction"
+    module = sys.modules.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(name, _SMOKE_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return module
+
+
+def run_extraction_smoke() -> dict:
+    """Run ``smoke_extraction.run`` on the worker loop and return its verdict.
+
+    ``passed`` is the script's own exit code read as a boolean; ``log`` is its
+    printed lines, already scrubbed by the script for a public deploy log (no
+    key, no UUID; the inputs are synthetic). The deploy step fails on
+    ``passed`` being anything but ``true``, as deploy.sh fails on the exit code.
+    """
+    smoke = _load_smoke_script()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = worker_event_loop().run_until_complete(smoke.run())
+    return {
+        "smoke": "extraction",
+        "passed": code == smoke.EXIT_OK,
+        "log": out.getvalue().splitlines(),
+    }
 
 
 async def _process_message(body: dict) -> None:

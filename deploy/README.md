@@ -362,6 +362,14 @@ backend and the UI match, and fails the run at its last step. Uploads land in
   release's first; an older image over a newer schema is only safe when every
   migration in between is backward compatible.
 
+On the ECS path (`aws-deploy.yml`, disarmed) the same script runs at the end of
+the `lambdas` job through `deploy/aws-extraction-smoke.sh`: once as a one-off
+Fargate task on the new task definition, once in the extraction Lambda through
+its smoke payload, since with `FEOH_EXTRACTION_MODE=lambda` that function, not
+the API, reads uploads (`docs/production-deployment.md` § Lambda workers,
+`docs/decisions.md` §958). The same diagnosis prints in the run log; there is
+no skip flag there.
+
 Run it by hand any time, from this directory:
 `./compose.sh exec -T api python scripts/smoke_extraction.py`.
 `./deploy.sh --skip-extraction-smoke` skips it, for an emergency only (the

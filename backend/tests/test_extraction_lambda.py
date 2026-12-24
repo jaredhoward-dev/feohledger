@@ -275,3 +275,90 @@ def test_handler_processes_each_record_and_reports_no_failures():
         result = extraction_lambda.handler(event, None)
     assert result == {"batchItemFailures": []}
     assert [b["invoice_id"] for b in seen] == [b["invoice_id"] for b in bodies]
+
+
+# ---------------------------------------------------------------------------
+# the post-deploy smoke entry (aws-deploy.yml, decisions §958)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fresh_worker_loop():
+    """A fresh Lambda container: no current loop until the worker makes one."""
+    import asyncio
+
+    from app.services import lambda_runtime
+
+    asyncio.set_event_loop(None)
+    lambda_runtime._loop = None
+    yield
+    if lambda_runtime._loop is not None and not lambda_runtime._loop.is_closed():
+        lambda_runtime._loop.close()
+    lambda_runtime._loop = None
+    asyncio.set_event_loop(None)
+
+
+def test_the_smoke_entry_loads_the_script_the_image_ships():
+    # `parents[2]` of app/services/extraction_lambda.py is backend/, which the
+    # image copies whole to its WORKDIR: the same file deploy.sh runs.
+    assert extraction_lambda._SMOKE_SCRIPT.is_file()
+    assert extraction_lambda._SMOKE_SCRIPT.name == "smoke_extraction.py"
+    assert extraction_lambda._SMOKE_SCRIPT.parent.name == "scripts"
+
+
+def test_the_smoke_event_runs_the_real_smoke_and_reports_its_verdict(
+    monkeypatch, fresh_worker_loop
+):
+    """On the offline adapter outside a deployed environment the script passes
+    without checking values; the point here is the wiring: the real script, on
+    the real worker loop, its printed lines returned, nothing touched in a DB."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+    monkeypatch.setattr(settings, "extraction_provider", "mock")
+    monkeypatch.setattr(settings, "environment", "development")
+    process = AsyncMock()
+    with patch.object(extraction_lambda, "_process_message", new=process):
+        result = extraction_lambda.handler(dict(extraction_lambda.SMOKE_EVENT), None)
+    process.assert_not_awaited()
+    assert result["smoke"] == "extraction"
+    assert result["passed"] is True, result["log"]
+    assert "extraction smoke passed." in result["log"]
+    assert any(line.startswith("extraction smoke: adapter: mock") for line in result["log"])
+
+
+def test_a_failed_smoke_is_reported_not_raised(monkeypatch, fresh_worker_loop):
+    """`mock` in a deployed environment is a failure (decisions §699): the
+    handler returns passed=false with the diagnosis, and the deploy step fails
+    on that, the way deploy.sh fails on the script's exit code."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "extraction_provider", "mock")
+    monkeypatch.setattr(settings, "environment", "production")
+    result = extraction_lambda.handler(dict(extraction_lambda.SMOKE_EVENT), None)
+    assert result["passed"] is False
+    assert any("extraction smoke FAILED" in line for line in result["log"])
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"feohledger_smoke": "extraction", "Records": []},
+        {"feohledger_smoke": "erp"},
+        {"Records": [{"body": json.dumps({"feohledger_smoke": "extraction"})}]},
+    ],
+)
+def test_only_the_exact_smoke_payload_selects_the_smoke(event, fresh_worker_loop):
+    """An SQS message can never trigger it: a record body is handed to
+    `_process_message` like any other, and an event with anything beside the
+    one key is a batch."""
+    smoke = MagicMock(side_effect=AssertionError("the smoke must not run"))
+    process = AsyncMock()
+    with (
+        patch.object(extraction_lambda, "run_extraction_smoke", new=smoke),
+        patch.object(extraction_lambda, "_process_message", new=process),
+    ):
+        result = extraction_lambda.handler(event, None)
+    assert result == {"batchItemFailures": []}
+    smoke.assert_not_called()
+    assert process.await_count == len(event.get("Records", []))
