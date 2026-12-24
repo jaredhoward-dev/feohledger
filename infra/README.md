@@ -25,6 +25,7 @@ infra/
 ├── canary.tf                    # hourly Synthetics canary validating api.'s Let's Encrypt certificate (pages under 14 days) + its artifacts bucket and role
 ├── canary/api-certificate/      # the canary's script (index.js), zipped at plan time into .build/ (gitignored)
 ├── api_logs.tf                  # the api container's CloudWatch log group (14 days, app key) + an emailing alarm per sweep alert line + a silent-log alarm
+├── punchout_returns.tf         # a metric per reason a punch-out cart return is dropped + an emailing alarm on the five someone must fix
 ├── deploy.tf                    # release deploys: the SSM command document that runs deploy.sh --ref, + the deploy role's grant to run it
 ├── backup_erasure.tf            # backup erasure (decisions §490): two OIDC roles (daily check; approved erase) + three SSM documents on the VM
 ├── secrets_delivery.tf          # secrets delivery (decisions §591): the ciphertext bucket + infra-secrets' upload role (put one key, no KMS)
@@ -702,7 +703,7 @@ operator.
 - **A silent-log alarm** `<project>-<env>-api-log-silent`: no event in the
   group for 15 minutes **emails** (ALARM and OK). The API's own healthcheck logs
   a line every 10 seconds, so silence means the container is down or its
-  driver cannot ship, and the sweep alarms are blind.
+  driver cannot ship, and the sweep and punch-out alarms are blind.
 - **Grants**: the VM role may `logs:CreateLogStream` and `logs:PutLogEvents` in
   that group only (no create, read or delete), and the app key's policy lets
   CloudWatch Logs use the key for that group only.
@@ -734,6 +735,46 @@ operator.
 **Cost**: well under $1 a month for ingestion at today's traffic ($0.50/GB at
 the list price this was sized on; check the CloudWatch pricing page), plus
 three standard alarms ($0.30).
+
+## Punch-out return alarms
+
+`punchout_returns.tf` (`../docs/decisions.md` §935). The public address
+suppliers return carts to answers the same silent 204 whether it kept the cart
+or dropped it; a drop is one log line, `punchout_return_dropped reason=<code>`.
+A metric filter per reason on the API's log group (§ Sweep alerts) counts them
+in `<project>/<env>/punchout`. The metrics have no dimensions and name no
+workspace, supplier or person.
+
+| Reason | Metric `PunchoutReturn…` | Emails at (per day) |
+|---|---|---|
+| `bad_signature` (missing or wrong) | `BadSignature` | 3: anyone can cause it, so one stray request is not an alert |
+| `unknown_tenant` | `UnknownTenant` | 1 |
+| `no_buyer_cookie` | `NoBuyerCookie` | 1 |
+| `buyer_cookie_mismatch` | `BuyerCookieMismatch` | 1 |
+| `unknown_session` | `UnknownSession` | 1 |
+| `oversized_body` | `OversizedBody` | never: anyone can cause it, and no real cart is that large |
+| `session_not_pending` | `SessionNotPending` | never: a second delivery of a cart already stored |
+| `cart_refused` | `CartRefused` | never: the buyer reads why on the session |
+
+The four that email at 1 come after the signature check, so each is a real
+supplier's cart that was lost with nobody told. Alarms are named
+`<project>-<env>-punchout-<reason>`, email the alerts topic, never page, and
+send no OK email. An alarm emails once, on the way in, and stays in ALARM until
+the last 24 hours hold fewer drops than its number. A second supplier breaking
+meanwhile sends no new email, so look at the log lines, not only the email. The
+access line next to each drop names the workspace in its path.
+
+A new reason in `backend/app/api/catalogs.py` needs a row in
+`punchout_returns.tf`; `backend/tests/test_punchout_return_alarms.py` fails
+until it has one.
+
+**Owner's step**: plan and apply this stack (§ Workload stack step 3), after the
+log group exists. Expect 8 metric filters and 5 alarms added, and
+`api-log-silent` changed in place (its description). No deploy is needed.
+
+**Cost**, at list price: 5 standard alarms ($0.50 a month), and up to 8 custom
+metrics at $0.30 a month each, billed only for the hours they receive data, so
+$2.40 at most and nothing while no cart is dropped.
 
 ## Secrets
 
