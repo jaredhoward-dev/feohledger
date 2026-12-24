@@ -739,6 +739,190 @@ async def test_1099_report_marks_what_changed_after_the_year_was_filed(realdb):
     assert Decimal(difference["current_amount"]) == Decimal("3100.00")
 
 
+async def _filings_for_key(realdb, key: str, idempotency_key: str) -> list:
+    from sqlalchemy import select
+
+    from app.models.tax_filing import Tax1099Filing
+
+    async with realdb.sessionmaker(key)() as s:
+        return list(
+            (
+                await s.execute(
+                    select(Tax1099Filing)
+                    .where(Tax1099Filing.idempotency_key == idempotency_key)
+                    .order_by(Tax1099Filing.submitted_at, Tax1099Filing.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def _filed_audit_rows(realdb, key: str) -> list:
+    from sqlalchemy import select
+
+    from app.models.workflow import AuditLog
+
+    async with realdb.sessionmaker(key)() as s:
+        return list(
+            (
+                await s.execute(
+                    select(AuditLog)
+                    .where(AuditLog.action == "tax_1099.filed")
+                    .order_by(AuditLog.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def test_a_batch_rejected_whole_is_sent_again_by_the_same_request(realdb):
+    """Decisions §911. The mock partner rejects a batch with no forms whole.
+    That filing is kept and holds no key, so the SAME request (no key of its
+    own, as `/tax` sends it) files again as a new row once there is a vendor
+    to file; the filing then in force answers every repeat and is never sent
+    twice."""
+    org_id = realdb.info("a").org_id
+    default_key = f"{org_id}:2026:1099-NEC"
+    request = {"year": 2026}
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        rejected = await c.post("/api/tax/1099/file", json=request)
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["status"] == "rejected"
+    assert rejected.json()["already_filed"] is False
+    assert rejected.json()["attempt"] == 1
+    assert rejected.json()["replaces_filing_id"] is None
+
+    vendor_id = await _make_paid_vendor(realdb, "a", name="Filed", amount="3000.00", year=2026)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resent = await c.post("/api/tax/1099/file", json=request)
+        repeat = await c.post("/api/tax/1099/file", json=request)
+        report = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+
+    assert resent.status_code == 200, resent.text
+    assert resent.json()["status"] == "accepted"
+    assert resent.json()["already_filed"] is False
+    assert resent.json()["attempt"] == 2
+    assert resent.json()["replaces_filing_id"] == rejected.json()["filing_id"]
+    assert resent.json()["filing_id"] != rejected.json()["filing_id"]
+    assert [f["vendor_id"] for f in resent.json()["forms"]] == [str(vendor_id)]
+
+    # The accepted filing holds the key: a repeat is answered from the store.
+    assert repeat.status_code == 200, repeat.text
+    assert repeat.json()["already_filed"] is True
+    assert repeat.json()["filing_id"] == resent.json()["filing_id"]
+    assert repeat.json()["confirmation_number"] == resent.json()["confirmation_number"]
+    assert repeat.json()["attempt"] == 2
+    assert repeat.json()["replaces_filing_id"] == rejected.json()["filing_id"]
+    assert report["filing_in_force"] is True
+
+    # Both rows are kept, the rejected one untouched.
+    rows = await _filings_for_key(realdb, "a", default_key)
+    assert [r.status for r in rows] == ["rejected", "accepted"]
+    assert str(rows[0].id) == rejected.json()["filing_id"]
+
+    # One audit row per send, none for the repeat; the re-send names what it follows.
+    audit = await _filed_audit_rows(realdb, "a")
+    assert [(a.details["status"], a.details["attempt"]) for a in audit] == [
+        ("rejected", 1),
+        ("accepted", 2),
+    ]
+    assert audit[0].details["replaces_filing_id"] is None
+    assert audit[1].details["replaces_filing_id"] == rejected.json()["filing_id"]
+
+
+async def test_a_resend_after_a_rejection_carries_its_own_partner_reference(realdb):
+    """A partner that dedupes on the reference would answer a re-send with the
+    rejection it already gave, so each attempt after the first sends its own
+    (decisions §911). A second rejection is one more kept row."""
+    from unittest.mock import patch
+
+    from app.services.tax_filing_adapters.base import FilingBatchResult
+
+    sent: list[str] = []
+
+    async def _reject_whole(*, tax_year, forms, idempotency_key):
+        sent.append(idempotency_key)
+        return FilingBatchResult(
+            status="rejected",
+            provider="mock",
+            confirmation_number=None,
+            tax_year=tax_year,
+            submitted_count=len(forms),
+            accepted_count=0,
+            rejected_count=len(forms),
+            forms=[],
+        )
+
+    from types import SimpleNamespace
+
+    adapter = SimpleNamespace(provider_name="mock", submit_batch=_reject_whole)
+    await _make_paid_vendor(realdb, "a", name="Filed", amount="3000.00", year=2026)
+    request = {"year": 2026, "idempotency_key": "refused-twice"}
+
+    with patch("app.api.tax.get_tax_filing_adapter", return_value=adapter):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            answers = [await c.post("/api/tax/1099/file", json=request) for _ in range(3)]
+
+    assert [a.status_code for a in answers] == [200, 200, 200]
+    assert [a.json()["attempt"] for a in answers] == [1, 2, 3]
+    assert all(a.json()["already_filed"] is False for a in answers)
+    assert sent == ["refused-twice", "refused-twice:attempt-2", "refused-twice:attempt-3"]
+    rows = await _filings_for_key(realdb, "a", "refused-twice")
+    assert [r.status for r in rows] == ["rejected", "rejected", "rejected"]
+
+
+@pytest.mark.parametrize("status", ["pending", "accepted", "partial"])
+async def test_a_filing_in_force_holds_its_key_and_a_rejected_one_does_not(realdb, status):
+    """`uq_tax_1099_filing_key_in_force`: a second row under a key is refused
+    by the database while a pending, accepted or partial filing holds it, and
+    allowed beside any number of rejected ones. A stored filing in force is
+    answered `already_filed` whatever its status; the partner is not called."""
+    from unittest.mock import patch
+
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models.tax_filing import Tax1099Filing
+
+    org_id = realdb.info("a").org_id
+
+    def _row(row_status: str) -> Tax1099Filing:
+        return Tax1099Filing(
+            organization_id=org_id,
+            tax_year=2026,
+            provider="mock",
+            idempotency_key="held",
+            status=row_status,
+        )
+
+    async with realdb.sessionmaker("a")() as s:
+        s.add_all([_row("rejected"), _row("rejected"), _row(status)])
+        await s.commit()
+    for second in ("pending", "accepted", "partial"):
+        async with realdb.sessionmaker("a")() as s:
+            s.add(_row(second))
+            with pytest.raises(IntegrityError):
+                await s.commit()
+
+    def _no_partner(_config):
+        raise AssertionError("a filing in force must not reach the partner")
+
+    await _make_paid_vendor(realdb, "a", name="Filed", amount="3000.00", year=2026)
+    with patch("app.api.tax.get_tax_filing_adapter", _no_partner):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            answer = await c.post(
+                "/api/tax/1099/file", json={"year": 2026, "idempotency_key": "held"}
+            )
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["already_filed"] is True
+    assert answer.json()["status"] == status
+    assert answer.json()["attempt"] == 3
+    assert [r.status for r in await _filings_for_key(realdb, "a", "held")].count("rejected") == 2
+
+
 async def test_1099_report_reads_nothing_from_a_rejected_or_other_year_filing(realdb):
     """Only a filing in force for the year is read: a batch the partner
     rejected whole filed nothing, and another year's filing is another year's."""

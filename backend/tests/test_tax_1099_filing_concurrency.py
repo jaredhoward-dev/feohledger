@@ -146,3 +146,89 @@ async def test_concurrent_1099_file_calls_partner_exactly_once(realdb):
         )
         assert len(rows) == 1, f"expected exactly 1 filing row, got {len(rows)}"
         assert rows[0].status == "accepted"
+
+
+async def test_a_send_in_flight_does_not_follow_a_concurrent_rejection_with_its_own(realdb):
+    """Decisions §911. A batch rejected whole may be sent again, by a request
+    made after the rejection. An identical send that was already waiting on
+    the tax-year lock when the partner refused the first is answered 409 and
+    never reaches the partner: one rejected row, one partner call.
+
+    Ordered by events, not timing: the first send's partner call returns only
+    once the second has read the key's state and is about to take the lock.
+    """
+    from app.api import tax as tax_api
+    from app.api.tax import FileBatchRequest, file_1099_batch
+
+    info = realdb.info("a")
+    org_id = info.org_id
+    admin_id = info.users["admin"]
+
+    second_at_the_lock = asyncio.Event()
+    lock_calls = 0
+    real_lock_sql = tax_api.tax_year_lock_sql
+
+    def _counting_lock_sql(*args, **kwargs):
+        nonlocal lock_calls
+        lock_calls += 1
+        if lock_calls == 2:
+            second_at_the_lock.set()
+        return real_lock_sql(*args, **kwargs)
+
+    partner_calls = 0
+
+    async def _reject_whole(*, tax_year, forms, idempotency_key):
+        nonlocal partner_calls
+        partner_calls += 1
+        await second_at_the_lock.wait()
+        return FilingBatchResult(
+            status="rejected",
+            provider="mock",
+            confirmation_number=None,
+            tax_year=tax_year,
+            submitted_count=len(forms),
+            accepted_count=0,
+            rejected_count=len(forms),
+            forms=[],
+        )
+
+    adapter = SimpleNamespace(provider_name="mock", submit_batch=_reject_whole)
+    body = FileBatchRequest(year=YEAR, idempotency_key="race-rejected-911")
+
+    async def _file_once():
+        async with realdb.sessionmaker("a")() as db:
+            try:
+                res = await file_1099_batch(
+                    body=body, db=db, org=_org(org_id), user=_user(admin_id), org_id=org_id
+                )
+                return ("ok", res)
+            except HTTPException as exc:
+                return ("http", exc.status_code)
+
+    with (
+        patch("app.api.tax.get_tax_filing_adapter", return_value=adapter),
+        patch("app.api.tax.tax_year_lock_sql", _counting_lock_sql),
+    ):
+        results = await asyncio.gather(_file_once(), _file_once())
+
+    assert partner_calls == 1, f"partner called {partner_calls}x"
+    assert sorted(kind for kind, _ in results) == ["http", "ok"], results
+    assert [r for kind, r in results if kind == "http"] == [409]
+    sent = next(r for kind, r in results if kind == "ok")
+    assert sent["status"] == "rejected"
+    assert sent["already_filed"] is False
+    assert sent["attempt"] == 1
+
+    async with realdb.sessionmaker("a")() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(Tax1099Filing).where(
+                        Tax1099Filing.idempotency_key == "race-rejected-911"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert [r.status for r in rows] == ["rejected"]

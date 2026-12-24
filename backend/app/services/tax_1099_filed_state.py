@@ -116,6 +116,20 @@ def filed_state_from_filings(filings: Iterable[_StoredFiling]) -> FiledState:
     return FiledState(filing_in_force=in_force, forms_filed=frozenset(forms_filed), filed=filed)
 
 
+def partner_submission_key(idempotency_key: str, attempt: int) -> str:
+    """The reference a filing attempt carries to the partner.
+
+    The first attempt sends the workspace's key unchanged. A batch the partner
+    rejected whole is not in force and may be sent again under the same key
+    (decisions §911); a partner that dedupes on the reference would answer that
+    re-send with the rejection it already gave, so each later attempt carries
+    its number. Deterministic, so the reference of any attempt can be told
+    from its place among the key's filings."""
+    if attempt < 1:
+        raise ValueError("a filing attempt is numbered from 1")
+    return idempotency_key if attempt == 1 else f"{idempotency_key}:attempt-{attempt}"
+
+
 def filable_amount(row: VendorReportRow, form_type: str) -> Decimal | None:
     """What ``POST /api/tax/1099/file`` would send for ``row`` on ``form_type``
     today, or None when it would send no form: the vendor is not 1099-eligible,

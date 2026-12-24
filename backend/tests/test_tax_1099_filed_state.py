@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from app.services.tax_1099 import (
     FORM_MISC,
     FORM_NEC,
@@ -24,6 +26,7 @@ from app.services.tax_1099_filed_state import (
     filable_amount,
     filed_state_from_filings,
     mark_report,
+    partner_submission_key,
 )
 
 YEAR = 2025  # $600 on NEC-1 and MISC-1
@@ -251,3 +254,33 @@ def test_mark_report_stamps_rows_and_counts_each_vendor_once():
     assert by_id[moved.vendor_id]["filed_amount_differences"] == [
         {"form_type": FORM_NEC, "filed_amount": "800.00", "current_amount": "1000.00"}
     ]
+
+
+def test_the_first_attempt_sends_the_key_and_each_later_one_its_own_reference():
+    """Decisions §911: a batch rejected whole is sent again under the same
+    key, and the partner must not take the re-send for the one it refused."""
+    assert partner_submission_key("org:2026:1099-NEC", 1) == "org:2026:1099-NEC"
+    assert partner_submission_key("org:2026:1099-NEC", 2) == "org:2026:1099-NEC:attempt-2"
+    assert partner_submission_key("org:2026:1099-NEC", 3) == "org:2026:1099-NEC:attempt-3"
+    references = {partner_submission_key("k", n) for n in range(1, 50)}
+    assert len(references) == 49
+    with pytest.raises(ValueError):
+        partner_submission_key("k", 0)
+
+
+def test_only_a_filing_in_force_holds_its_idempotency_key():
+    """The model declares the key unique over every status but `rejected`,
+    the rule `filed_state_from_filings` reads a year by, and nothing else on
+    the table makes the key unique (migration 0195)."""
+    from sqlalchemy import UniqueConstraint
+
+    from app.models.tax_filing import Tax1099Filing
+    from app.services.tax_filing_adapters.base import BATCH_REJECTED
+
+    table = Tax1099Filing.__table__
+    index = next(i for i in table.indexes if i.name == "uq_tax_1099_filing_key_in_force")
+    assert index.unique is True
+    assert [c.name for c in index.columns] == ["organization_id", "idempotency_key"]
+    assert str(index.dialect_options["postgresql"]["where"]) == f"status <> '{BATCH_REJECTED}'"
+    assert not [c for c in table.constraints if isinstance(c, UniqueConstraint)]
+    assert not [i for i in table.indexes if i.unique and i is not index]
