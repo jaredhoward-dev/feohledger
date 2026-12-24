@@ -514,9 +514,18 @@ in every workspace with the person, through the outbox. A workspace whose
 membership has ended is told that the address changed and not what to. No row
 names another workspace.
 
-**What keeps the old address:** scheduled-report recipients and a workspace's
-billing contact (the workspace's own lists), and the label an authenticator app
-or passkey was saved under. The phone has no screen for this.
+**When it cannot finish.** The change is committed first, then the other
+sessions and the links minted meanwhile end. A failure there answers `503
+email_changed_not_signed_out`: the address was changed, and the person should
+sign out everywhere.
+
+**What follows the person:** in each workspace that has them in force, the
+scheduled reports that list the old address and the privacy contact, through
+the outbox (`services/report_leavers`), for an administrator's or SCIM's change
+too.
+
+**What keeps the old address:** a workspace's billing contact, and the label an
+authenticator app or passkey was saved under. The phone has no screen for this.
 Tests: `backend/tests/test_account_email_change.py`,
 `frontend/tests-e2e/auth/account-email.spec.ts`.
 

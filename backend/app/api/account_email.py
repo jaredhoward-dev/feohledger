@@ -65,6 +65,8 @@ EMAIL_CHANGE_MANAGED = "email_change_managed"
 EMAIL_CHANGE_OWNERSHIP_OPEN = "email_change_ownership_open"
 EMAIL_CHANGE_INVALID = "email_change_invalid"
 EMAIL_CHANGE_UNAVAILABLE = "email_change_unavailable"
+#: The address WAS changed; ending the other sessions or the old links failed.
+EMAIL_CHANGED_NOT_SIGNED_OUT = "email_changed_not_signed_out"
 
 _REFUSALS = {
     EMAIL_CHANGE_MANAGED: (
@@ -299,17 +301,33 @@ async def confirm_email_change(
             ),
         ) from None
     await db.commit()
-    # The change is made: from here nothing may keep the old address from being
-    # told or a trail from getting its row.
+    # The change is made: nothing from here may stop the rest, or read as "not
+    # changed". Access first, before anything that waits on a mail server or on
+    # each workspace's database.
+    ended = True
+    for step, finish in (
+        ("sessions", lambda: _revoke_other_sessions_after(user, reason="email_changed")),
+        ("links", lambda: email_change.end_mailed_links(user_id)),
+    ):
+        try:
+            await finish()
+        except Exception as exc:  # noqa: BLE001 -- answered below
+            ended = False
+            logger.error(
+                "Address changed, %s not ended (user=%s): %s", step, user_id, type(exc).__name__
+            )
     spawn_detached(
         email_change.send_changed_notice(user_id=user_id, changed=changed),
         name="account_email.changed_notice",
     )
     await audit_outbox.deliver_now(changed.owed)
-    # Not swallowed, as on a password change: a 5xx with the change made is the
-    # signal to sign out everywhere from the profile page.
-    try:
-        await email_change.end_mailed_links(user_id)
-    finally:
-        await _revoke_other_sessions_after(user, reason="email_changed")
+    if not ended:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=coded_refusal(
+                EMAIL_CHANGED_NOT_SIGNED_OUT,
+                "Your address was changed, but your other sessions may still be signed in. "
+                "Sign out everywhere on your profile page.",
+            ),
+        )
     return EmailChangeConfirmed(email=changed.email)

@@ -1069,6 +1069,10 @@ detach. Each workspace changes its own lists, when it ends the membership.
   `reason: membership_ended` and the person's `user_id`, no address. Switching
   the membership back on does not restore the address; those rows name the
   reports, so an admin can add it again.
+- When a member's address changes, a `scheduled_report.member_address_changed`
+  row moves it the same way, on the reports and the privacy contact, with
+  `reason: address_changed` (decisions §952). A removal or an erasure also
+  takes off any old address still owed a move.
 - An address a member in force here has stays. So does any recipient who is
   not a member: nothing matches them.
 

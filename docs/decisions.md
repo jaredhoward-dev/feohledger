@@ -50460,7 +50460,7 @@ No migration.
 
 Docs: `backend/docs/privacy.md`, `backend/docs/analytics.md`, `backend/docs/background-sweeps.md`, `backend/docs/database.md`, `docs/user-management.md`, `docs/environment.md`.
 
-**Still open.** Addresses stranded before this change, and an address the person had before changing it: see the follow-up. The CISO has not confirmed point 1.
+**Still open.** Addresses stranded before this change: see the follow-up. An address the person changed is moved since §952. The CISO has not confirmed point 1.
 
 ## 948. A payment control its departed writer weakened is listed for review, and only the segregation opt-out is held at its safe value (closes the control-weakening follow-up of the #839 reviews; follows §169, §703, §729)
 
@@ -50623,7 +50623,11 @@ The refusal an admin gets for a shared account said its address could not be cha
 - *Allowing it with SSO on and moving the identity too.* The directory keeps asserting the old address; only its administrator can change that.
 - *A link in the old mailbox that undoes the change.* It would make the old mailbox a way back in after a person has left it, which is often why they change it. The notice says what to do instead.
 
-**What keeps the old address.** Scheduled-report recipients and a workspace's billing contact are the workspace's own lists. The mails are in English, like the neighbouring account mails. The phone has no screen.
+10. **Finishing.** Straight after the commit the other sessions end, then the links minted meanwhile, before anything that waits on a workspace's database. If either fails, the rest is still done and the answer is `503 email_changed_not_signed_out`: the address WAS changed, and the page shows it as done and says to sign out everywhere. A busy server or a failed read leaves the link usable, and the page offers another try.
+11. **The address follows into each workspace that has the person in force:** its scheduled reports, once per report, and its privacy contact (§950). One outbox row per workspace (`scheduled_report.member_address_changed`, `services/report_leavers`) commits with the change, whoever made it: the listener sees an administrator's or SCIM's rename too. The row holds the old address only, and the new one is read when it is carried out, so two changes end on the present address in either order. A removal names every old address still owed a move, a move for somebody no longer in force removes and never adds, and both take one lock per person, so a change followed at once by a removal leaves neither address on a report. An erasure takes over what is owed. The trail gets the person's id or the domains, never an address. A removal alone still leaves the privacy contact, as §950 has it; only a move carried out after the person has gone clears it, because that workspace is not told the new address.
+12. **A partner's leaver is matched by account as well as address** when the partner's pending invitations are withdrawn: one sent before the change names the old address. A withdrawn one cannot be re-sent.
+
+**What keeps the old address.** A workspace's billing contact is its own to change. The mails are in English, like the neighbouring account mails. The phone has no screen.
 
 **Where it is pinned.** `backend/tests/test_account_email_change.py`, `backend/tests/test_migration_0206_email_change_requests.py`, `frontend/src/lib/utils/emailChange.test.ts`, `frontend/src/lib/api/codedRefusals.test.ts`, `frontend/tests-e2e/auth/account-email.spec.ts`.
 
