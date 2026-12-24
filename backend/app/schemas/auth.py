@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.schemas.notification import DeviceTokenRegister
 
@@ -11,8 +11,9 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1)
     # The phone app asks for a device session (decisions §796): the token
     # response then also carries `device_token`. With a second factor the ask
-    # goes on `MFAVerifyRequest` instead, where the token is issued.
-    device_session: bool = False
+    # goes on `MFAVerifyRequest` instead, where the token is issued. A JSON
+    # true or false only: `1` or `"yes"` is a 422, not a guess (§676).
+    device_session: StrictBool = False
     # The known-client proof an earlier sign-in from this client returned
     # (`known_client` below). With it, failed passwords are counted against
     # this client's own budget, not the address's shared one (decisions §892).
@@ -280,7 +281,7 @@ class MFAVerifyRequest(BaseModel):
     code: str = Field(..., min_length=6, max_length=8)
     method: str = Field(..., pattern="^(totp|email)$")
     # As on `LoginRequest` (decisions §796).
-    device_session: bool = False
+    device_session: StrictBool = False
 
 
 # ---- WebAuthn / passkeys (additional MFA factor) ------------------------

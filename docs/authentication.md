@@ -968,7 +968,8 @@ corrected by the offset measured when each token arrived (secure storage
 
 The phone app stays signed in for weeks, unlocked on the device (decisions §796).
 A password sign-in (`POST /api/auth/login`, or `POST /api/auth/mfa/verify` after
-a second factor) that sends `device_session: true` gets a **device credential**
+a second factor) that sends `device_session: true` (a JSON boolean: `1` or
+`"yes"` is a 422, decisions §676) gets a **device credential**
 in `TokenResponse.device_token` beside its ordinary access token. Only a sign-in
 the account's own password established gets one (`is_own_proof_method`); an SSO
 sign-in never does, and the web app never asks.

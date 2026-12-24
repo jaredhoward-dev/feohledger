@@ -27,6 +27,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel, StrictBool, TypeAdapter, ValidationError
 
 from app.main import app
+from app.schemas.auth import LoginRequest, MFAVerifyRequest
 from app.schemas.contract import ContractCreate
 from app.schemas.dates import IsoDate
 
@@ -39,8 +40,6 @@ SCIM_FIELDS = {"SCIMEmail.primary", "SCIMUserCreate.active"}
 
 #: Still loose. Shrink only.
 LOOSE_BODY_FIELDS = {
-    "LoginRequest.device_session",
-    "MFAVerifyRequest.device_session",
     "RecordErpReportedPaymentRequest.paid_on",
     "RecordPaymentOutsideRequest.paid_on",
     "RecordRunOutsideRequest.paid_on",
@@ -183,3 +182,24 @@ def test_a_contract_refuses_a_loose_date_or_boolean(bad):
     with pytest.raises(ValidationError) as caught:
         ContractCreate.model_validate(bad)
     assert next(iter(bad)) in {error["loc"][0] for error in caught.value.errors()}
+
+
+_SIGN_IN_BODIES = [
+    (LoginRequest, {"email": "a@example.com", "password": "x"}),
+    (MFAVerifyRequest, {"challenge_token": "t", "code": "123456", "method": "totp"}),
+]
+
+
+@pytest.mark.parametrize(("model", "body"), _SIGN_IN_BODIES)
+@pytest.mark.parametrize("bad", [1, 0, "yes", "true", "false", None])
+def test_a_sign_in_refuses_a_loose_device_session(model, body, bad):
+    with pytest.raises(ValidationError) as caught:
+        model.model_validate({**body, "device_session": bad})
+    assert [error["loc"] for error in caught.value.errors()] == [("device_session",)]
+
+
+@pytest.mark.parametrize(("model", "body"), _SIGN_IN_BODIES)
+def test_a_sign_in_reads_a_json_boolean_device_session(model, body):
+    assert model.model_validate({**body, "device_session": True}).device_session is True
+    assert model.model_validate({**body, "device_session": False}).device_session is False
+    assert model.model_validate(body).device_session is False
