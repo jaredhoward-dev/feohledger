@@ -39,7 +39,9 @@
 		ADAPTER_KEY_BLOCKS,
 		adapterKeyProblem,
 		adapterKeyState,
-		type AdapterKeyBlock
+		providerFormState,
+		type AdapterKeyBlock,
+		type ProviderDraft
 	} from './adapterKeys.ts';
 
 	let {
@@ -48,6 +50,7 @@
 		userLoaded,
 		initialStatus = null,
 		initialProviders = null,
+		drafts = $bindable({}),
 		onstatus
 	}: {
 		/** `Organization.settings` as `GET /api/organization` serves it. */
@@ -60,6 +63,9 @@
 		initialStatus?: ProviderCredentialStatus | null;
 		/** Which provider each block uses, when already read. */
 		initialProviders?: AdapterProviders | null;
+		/** Provider choices not saved yet, by block. The page's, so they outlive
+		 *  this component; a typed key never goes in here. */
+		drafts?: Record<string, ProviderDraft | undefined>;
 		/** The stored names after a load, a save or a removal. */
 		onstatus?: (status: ProviderCredentialStatus) => void;
 	} = $props();
@@ -119,6 +125,15 @@
 		if (status) accept({ ...status, [block]: [] });
 	}
 
+	/** The provider form holds a new provider or host that is not saved, so a
+	 *  key typed now would be stored for the old one. */
+	function moving(b: AdapterKeyBlock): boolean {
+		const view = providers?.blocks[b.block];
+		if (!view || !b.config) return false;
+		return providerFormState(b, view, drafts[b.block], status?.default_providers?.[b.block])
+			.dropsKey;
+	}
+
 	/** The control just used may be gone now, so focus goes to its group. */
 	async function focusGroup(block: CredentialBlock) {
 		await tick();
@@ -126,7 +141,7 @@
 	}
 
 	async function save(b: AdapterKeyBlock) {
-		if (busy) return;
+		if (busy || moving(b)) return;
 		const form = forms[b.block];
 		const problem = adapterKeyProblem(b, form, form.host);
 		form.error = problem ? m(problem) : '';
@@ -202,6 +217,7 @@
 		)}
 		{@const form = forms[b.block]}
 		{@const id = `${uid}-${b.block}`}
+		{@const isMoving = moving(b)}
 		{@const isStored = stored(b.block).includes(b.secret.path)}
 		<fieldset {id} tabindex="-1" data-testid="adapter-keys-{b.block}" data-state={state.kind}>
 			<legend>{m(b.titleKey)}</legend>
@@ -214,10 +230,13 @@
 					{view}
 					deploymentDefault={status?.default_providers?.[b.block]}
 					keyStored={stored(b.block).length > 0}
+					bind:draft={drafts[b.block]}
 					onsaved={(next, keyDropped) => onProvider(b.block, next, keyDropped)}
 				/>
 			{/if}
-			{#if state.kind === 'offered'}
+			{#if state.kind === 'offered' && isMoving}
+				<!-- No key field: the form above says to save the provider first. -->
+			{:else if state.kind === 'offered'}
 				{#if !view}
 					<p class="note">{m('org.adapterKeys.provider', { provider: state.provider.label })}</p>
 				{/if}
@@ -267,7 +286,9 @@
 						{#if state.kind === 'unfinished'}
 							{m('org.adapterKeys.unfinished')}
 						{:else if state.kind === 'unsupported'}
-							{m('org.adapterKeys.unsupported', { provider: state.name })}
+							{m(b.config ? 'org.adapterKeys.unsupportedPick' : 'org.adapterKeys.unsupported', {
+								provider: state.name
+							})}
 						{:else}
 							{m('org.adapterKeys.noProvider')}
 						{/if}
@@ -280,13 +301,15 @@
 
 			<!-- Always mounted, so a refusal is announced when it arrives (WCAG 4.1.3). -->
 			<p class="error" role="alert" id="{id}-error" data-testid="adapter-keys-{b.block}-error">
-				{form.error}
+				{isMoving ? '' : form.error}
 			</p>
 			{#if form.unopenable}
 				<CredentialResetPrompt block={b.block} oncleared={(next) => onCleared(b.block, next)} />
 			{/if}
 
-			{#if state.kind === 'offered'}
+			{#if state.kind === 'offered' && isMoving}
+				<!-- Nor its button. -->
+			{:else if state.kind === 'offered'}
 				<!-- `aria-disabled`, not `disabled`: the button keeps the focus it was pressed with. -->
 				<button
 					type="button"

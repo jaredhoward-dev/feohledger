@@ -648,10 +648,12 @@ a definition as JSON). All wrap the shared `ui/Modal.svelte` and call the
 - `AdapterProviderForm.svelte` — inside `AdapterKeysPanel`, for a block whose entry has `config`
   (enrichment, FX, PEPPOL, punch-out; decisions §936): the provider picker and the fields beside it,
   saved with `PUT /api/organization/adapter-providers/{block}`. Props: `block`, `view` (that block of
-  the GET), `deploymentDefault`, `keyStored`, `onsaved(next, keyDropped)`. An untested provider says
+  the GET), `deploymentDefault`, `keyStored`, bindable `draft` (what is typed and not saved; the page holds
+  them as the panel's `drafts`, so they survive a section switch), `onsaved(next, keyDropped)`. An untested provider says
   so in its option; an unfinished one is never listed; a live deployment default is named as its own
   option. While the form holds a change that makes the server remove the stored key, a
-  `role="status"` note says so. Sanctions has no `config`, so its provider is shown and not set.
+  `role="status"` note says so, and the panel takes the key field away until it is saved or undone:
+  the field belongs to the stored provider. Sanctions has no `config`, so its provider is shown and not set.
 - **The page-state panels** (decisions §526): `GettingStartedPanel`, `CompanyProfilePanel`,
   `InvoiceDefaultsPanel`, `BrandingPanel`, `CustomDomainsPanel`, `ChatNotificationsPanel`,
   `EmailIntakePanel`, `ResidencyPanel`, `ExtractionPanel`, `PaymentsPanel`, `CardsPanel`,

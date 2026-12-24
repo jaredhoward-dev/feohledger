@@ -14,7 +14,7 @@ import type {
 	AdapterProviders,
 	ProviderCredentialStatus
 } from '#lib/types/providerCredentials.ts';
-import { ADAPTER_KEY_BLOCKS } from './adapterKeys.ts';
+import { ADAPTER_KEY_BLOCKS, type ProviderDraft } from './adapterKeys.ts';
 import AdapterKeysPanel from './AdapterKeysPanel.svelte';
 
 /** What the panel shows for a set of settings and stored names. The save and
@@ -49,7 +49,8 @@ function html(
 	settings: Record<string, unknown>,
 	status: Partial<ProviderCredentialStatus> = {},
 	readOnly = false,
-	providers: AdapterProviders | null = providersFor(settings, status.default_providers)
+	providers: AdapterProviders | null = providersFor(settings, status.default_providers),
+	drafts: Record<string, ProviderDraft> = {}
 ) {
 	return stripMarkupComments(
 		render(AdapterKeysPanel, {
@@ -58,7 +59,8 @@ function html(
 				readOnly,
 				userLoaded: true,
 				initialStatus: { ...NONE, ...status },
-				initialProviders: providers
+				initialProviders: providers,
+				drafts
 			}
 		}).body
 	);
@@ -139,6 +141,29 @@ describe('AdapterKeysPanel', () => {
 		expect(has(body, 'adapter-provider-peppol-gateway_url')).toBe(true);
 		expect(has(body, 'adapter-provider-peppol-sender_value')).toBe(true);
 		expect(body).toContain('value="https://ap.example.com"');
+	});
+
+	it('takes no key while a new provider or host is not saved', () => {
+		const settings = {
+			enrichment: { provider: 'clearbit' },
+			peppol: { provider: 'as4_gateway', gateway_url: 'https://a.example.com' }
+		};
+		const draft = (provider: string, fields = {}) => ({ provider, fields });
+		const shown = (drafts: Record<string, ProviderDraft>) =>
+			html(settings, {}, false, providersFor(settings), drafts);
+
+		const picked = shown({ enrichment: draft('dun_bradstreet') });
+		expect(has(picked, 'adapter-keys-enrichment-secret')).toBe(false);
+		expect(has(picked, 'adapter-keys-enrichment-save')).toBe(false);
+		expect(picked).toContain('Save the provider first');
+		// Another block's key is not affected.
+		expect(has(picked, 'adapter-keys-peppol-secret')).toBe(true);
+
+		const moved = shown({ peppol: draft('as4_gateway', { gateway_url: 'https://b.example.com' }) });
+		expect(has(moved, 'adapter-keys-peppol-secret')).toBe(false);
+		// The sender id does not decide where the key goes.
+		const sender = shown({ peppol: draft('as4_gateway', { sender_scheme: '9930' }) });
+		expect(has(sender, 'adapter-keys-peppol-secret')).toBe(true);
 	});
 
 	it('names the deployment default and takes a key for it', () => {

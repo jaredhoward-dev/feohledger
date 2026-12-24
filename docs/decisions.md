@@ -49892,7 +49892,7 @@ administrator cannot test that a supplier's returns arrive signed
 4. **An answer counts for what it was about.** The model's: the whole bill and the approved history it was shown, as in §886. The rate's: the currency pair. A new amount is converted at the rate in hand; a new invoice currency, or a lock another save made meanwhile, is seen under the lock and decides again. `reporting_rate_pair` and `materialize_reporting_amount` read one rule (`_locked_rate_in_force`), so they cannot disagree about when a rate is needed. When a rate is frozen, how it is rounded and when it is re-scaled are unchanged.
 5. **A failed rate read is an answer.** The save goes on and it is not read again for that save. A rate of zero or less counts as failed. On a first lock the reporting fields stay unset. A row locked for a currency it no longer has loses that figure (`clear_lock_for_another_currency`, on every caller): it used to stay, and the rollups counted a EUR conversion as the value of a GBP bill.
 6. **Three asks, then a coded 503 `invoice_checks_unsettled` and nothing saved.** Only the part that changed is asked again. Saving without the answer would skip a fraud check with nothing to show for it.
-7. **Recurring generation uses the same answers.** `ask_anomaly_ahead` became `ask_ahead` and reads the rate too. `generate_one` refuses to run without an answer it needs. The sweep now reads each due template once, unlocked, before it locks it, whether or not the rule is on: that is how it learns the currency.
+7. **Recurring generation uses the same answers.** `ask_anomaly_ahead` became `ask_ahead` and reads the rate too. `generate_one` refuses to run without an answer it needs, and calls `settle` before it audits anything, as the two saves do. The sweep now reads each due template once, unlocked, before it locks it, whether or not the rule is on: that is how it learns the currency.
 
 A vendor the save creates gets a new id on each attempt, so its facts never compare equal. It also has no approved history, and with none there is nothing to ask the model.
 
@@ -49998,6 +49998,8 @@ alarms). No deploy is needed.
 - No plan gate applies: no plan feature covers these four families.
 
 **The page.** `AdapterProviderForm` shows the picker. A provider that has never run against a live account says so in its own option as well as after it is chosen; one that makes no call is never listed. A live deployment default is its own option, so "None" and "the default" are two choices there and one elsewhere. A note says the stored key will be removed as soon as the form holds such a change, before the save is pressed.
+
+**A key cannot be typed for a provider that is only picked.** The key field belongs to the stored provider and host, so while the form holds a change to either, the key field and its button give way to "save the provider first". Otherwise a key typed under a newly picked provider would be sealed for the old one and sent to it.
 
 **Sanctions is left out.** Its three live adapters have never run against a live account, and a screen that answers wrongly is worse than one an operator turned on knowingly. The page shows its provider and does not set it; the route answers 404 for the block. `financing` and `qms` have no finished provider to choose.
 

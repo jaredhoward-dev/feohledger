@@ -242,3 +242,34 @@ export function adapterProviderChange(
 	}
 	return { body: Object.keys(body).length ? body : null, dropsKey };
 }
+
+/** A provider choice typed and not saved yet. Holds no secret, so the page
+ *  keeps it while the reader looks at another section. */
+export interface ProviderDraft {
+	provider: string;
+	fields: Record<string, string>;
+}
+
+/** What the provider form shows: `draft` over what is stored, and what saving
+ *  it would do. While `dropsKey` is true no key may be typed: the key field
+ *  belongs to the STORED provider and host, and a key typed under a newly
+ *  picked one would be sealed for, and sent to, the old one. */
+export function providerFormState(
+	block: AdapterKeyBlock,
+	view: AdapterProviderView,
+	draft: ProviderDraft | undefined,
+	deploymentDefault = ''
+) {
+	const provider = draft?.provider ?? chosenProvider(view, deploymentDefault);
+	const fields = Object.fromEntries(
+		(block.config ?? []).map((f) => [f.path, draft?.fields[f.path] ?? view.fields[f.path] ?? ''])
+	);
+	const live = (provider || deploymentDefault || 'mock') !== 'mock';
+	const change = adapterProviderChange(
+		block,
+		view,
+		{ provider, fields: live ? fields : {} },
+		deploymentDefault
+	);
+	return { provider, fields, live, ...change };
+}
