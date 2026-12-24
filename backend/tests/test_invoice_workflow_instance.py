@@ -39,6 +39,11 @@ _NO_WORKFLOW: dict[str, str] = {}
 # ---------------------------------------------------------------------------
 
 
+#: The engine's two doors that freeze a workflow: one invoice, or a file of
+#: them together (decisions §943).
+_CREATORS = frozenset({"create_workflow_instance", "create_workflow_instances"})
+
+
 def _sites(source: str) -> list[tuple[str, bool]]:
     """``(function, creates an instance)`` per ``Invoice(...)`` in ``source``,
     judged on the innermost function around it."""
@@ -53,8 +58,7 @@ def _sites(source: str) -> list[tuple[str, bool]]:
             creates = any(
                 isinstance(n, ast.Await)
                 and isinstance(n.value, ast.Call)
-                and getattr(n.value.func, "id", getattr(n.value.func, "attr", None))
-                == "create_workflow_instance"
+                and getattr(n.value.func, "id", getattr(n.value.func, "attr", None)) in _CREATORS
                 for n in ast.walk(scope)
             )
             found.append((getattr(scope, "name", "<module>"), creates))
@@ -76,7 +80,7 @@ def test_every_path_that_creates_an_invoice_gives_it_its_workflow():
                 missing.append(f"{rel}::{function}")
     assert seen >= 9, "the scan lost a known construction site"
     assert missing == sorted(_NO_WORKFLOW), (
-        "call `workflow_engine.create_workflow_instance` beside the Invoice(...), or declare "
+        "call `workflow_engine.create_workflow_instance(s)` beside the Invoice(...), or declare "
         "the site in _NO_WORKFLOW with the reason (and drop an entry that no longer applies)"
     )
 
@@ -87,6 +91,8 @@ def test_the_scan_judges_the_function_around_the_invoice():
     other = "async def b(db, i):\n    await create_workflow_instance(db, i)\n"
     assert _sites(imports + lone + other) == [("a", False)]
     assert _sites(imports + lone + "    await create_workflow_instance(db, i)\n") == [("a", True)]
+    many = "    await create_workflow_instances(db, [i], definition=d)\n"
+    assert _sites(imports + lone + many) == [("a", True)]
 
 
 # ---------------------------------------------------------------------------
