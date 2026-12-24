@@ -128,7 +128,13 @@ PRINTING_CALLS = frozenset(
         "email_fallback_link",
     }
 )
-MAIL_MARKERS = ("EmailMessage", "send_email", "email_catalogue", "RenderedNotification", "brand_email_")
+MAIL_MARKERS = (
+    "EmailMessage",
+    "send_email",
+    "email_catalogue",
+    "RenderedNotification",
+    "brand_email_",
+)
 
 #: (file, function, printed expression) → why it is not mail text. Keep it
 #: short: each entry is a place the guard was shown a name that is never put
