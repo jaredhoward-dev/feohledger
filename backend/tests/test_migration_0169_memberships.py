@@ -91,6 +91,8 @@ async def test_0169_creates_the_table_and_gives_every_account_one_membership(rea
     try:
         roles_before = await _roles_by_user(engine)
         async with engine.begin() as conn:
+            # 0205's table references memberships; the clean-up below re-creates it.
+            await conn.execute(text("DROP TABLE IF EXISTS webauthn_credential_workspaces"))
             await conn.execute(text("DROP TABLE IF EXISTS memberships"))
             await conn.execute(
                 text(

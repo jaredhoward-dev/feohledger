@@ -38,7 +38,15 @@ LONG_AGO = datetime(2025, 1, 2, tzinfo=UTC)
 
 @pytest.fixture
 def session_redis(monkeypatch):
-    return install_session_store(monkeypatch)
+    fake = install_session_store(monkeypatch)
+
+    async def _get_redis():
+        return fake
+
+    # The ceremony module holds its own reference; the shared client belongs to
+    # whichever event loop opened it.
+    monkeypatch.setattr("app.services.webauthn.get_redis", _get_redis)
+    return fake
 
 
 @pytest.fixture

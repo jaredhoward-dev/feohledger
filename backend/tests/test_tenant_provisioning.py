@@ -68,6 +68,7 @@ def test_control_tables_are_the_expected_control_plane_set():
             "memberships",
             "membership_invitations",
             "email_verifications",
+            "email_change_requests",
             "assistant_usage",
             "assistant_user_usage",
             "api_keys",
