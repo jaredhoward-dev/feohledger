@@ -226,6 +226,9 @@ async def _nobody_could_approve(
     signers = await cfo_seat_signers(levels, organization_id) if cfo_only else None
     if any(not level["approver_ids"] for level in levels):
         anyone = sorted(await _open_seat_signers(organization_id, cfo_only=cfo_only) - refused)
+        if not anyone:
+            # An empty list below would read as open to everyone.
+            return True
         if signers is not None:
             signers |= {uid: uid for uid in anyone}
         for level in levels:
@@ -380,9 +383,6 @@ async def replace_unreadable_steps(
             else status.HTTP_409_CONFLICT
         )
         raise HTTPException(status_code=code, detail=refused)
-        if not anyone:
-            # An empty list below would read as open to everyone.
-            return True
 
     previous_steps = instance.steps_config_snapshot
     previous_definition_id = instance.definition_id
