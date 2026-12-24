@@ -49879,3 +49879,446 @@ administrator cannot test that a supplier's returns arrive signed
 `::test_unsigned_returns_naming_a_live_session_leave_it_untouched`;
 `frontend/src/lib/types/catalog.test.ts` (`punchoutCartOverdue`);
 `tests-e2e/catalogs/punchout-currency.spec.ts`.
+
+## 914. A pending 1099 filing is settled by asking the partner, on a person's click, and only by an explicit final answer (closes the §911 follow-up)
+
+**Problem.** Since §911 a partner reply that is not an explicit rejection is stored `pending`, in force, holding its idempotency key. Nothing moved such a filing on: a partner that answers asynchronously left every batch pending for good. `/tax` showed a filing's counts and confirmation number but not its status, so a batch the partner had merely acknowledged read "0 of N forms accepted" under a success toast. The page's pointer to payments without a US-dollar figure sits beside a count for one tax year and opened a History list of every year.
+
+**Decision.**
+
+- **The adapter interface has `read_status`.** It reads what became of a batch and never files. `mock` implements it (`simulate_status`: accepted by default, or `pending`, `partial`, `rejected`). `tax1099` raises `FilingStatusUnsupportedError`: the partner's API reference (developer.tax1099.com) opens only to a signed-in developer account, so neither an endpoint nor a reply shape could be confirmed. No request is made.
+- **`POST /api/tax/1099/filings/{id}/check-status`,** `admin` + `ap_manager`, the roles that file. A POST because it may write.
+- **Only a final answer moves a filing** (`tax_filing_adapters.base.final_answer`), whichever adapter gave it. `accepted` and `partial` need an answer for every form the stored row says was sent. `rejected` needs the partner's refusal of the whole batch or a rejection of every form, and a bare whole-batch refusal is not taken once the partner had accepted some of the forms. An answer naming another confirmation number, an unknown vendor or form, one form twice, or whose word disagrees with its forms changes nothing.
+- **A stored confirmation number does not block `rejected` here,** unlike on a submission reply (`status_to_store`, §911). There, a number beside a rejection contradicts it. Here the number is the receipt for a batch the partner has since refused; blocking on it would leave every asynchronously rejected batch pending, which is the defect.
+- **Asked only of the partner that holds it.** If the configured provider is not the filing's own, 409 `tax_1099_filing_provider_changed`. Otherwise switching a workspace to `mock` would "accept" a batch a real partner holds, or free its key.
+- **Locking.** The transaction ends before the partner call, so no row, advisory lock or connection is held across it. The filing is then read again `FOR UPDATE`; if another check settled it meanwhile, that answer stands and this one writes nothing. The (workspace, tax year) advisory lock is not taken: its other holders ask only whether a filing is in force, and this can only end one that was, so a decision made a moment earlier erred towards refusing.
+- **Idempotent.** A filing that is not pending is answered from the store with no partner call. `changed` is true only for the call that moved it.
+- **Audit.** One `tax_1099.status_changed` row per change: previous status, status, counts, confirmation number, partner codes. No TIN, name or amount. A check with no final answer writes nothing.
+- **The report lists the year's batches** (`filings`, every status) and `/tax` shows them under **Filed batches**: status, counts, confirmation number, and for a re-send the rejected batch it replaces. The filing dialog says a pending batch awaits an answer and a rejected one filed nothing; neither is announced as filed.
+- **The row says which form it was for** (`result.form_type`). A batch with no per-form answer otherwise named it only through its boxes, which older rows are still read by. No migration.
+- **The dollar-figure pointer names its year and says the list is every year's.** Payments History takes no date bounds through its URL, so the link cannot be limited to one.
+
+**Rejected.**
+- A background sweep: it would call a partner nobody asked about, and by default. A person's check is enough until a live partner shows how long answers take.
+- Guessing a `tax1099` status endpoint: a reply that means something else could free the key and send the same forms to the IRS twice.
+- An operator action that sets the status by hand: a person's word is not the partner's, and `rejected` permits a second filing.
+- Storing partial progress while still pending: an unaudited write that settles nothing.
+
+**Left open** (`docs/followups.md`). The `tax1099` status read, and its submission reply mapping, need the partner's documentation or sandbox. There is no sweep or webhook. Corrected returns are unchanged.
+
+**Guards.** `tests/test_tax_1099_filing_status.py`; `tests/test_tax_filing_adapters.py` (`final_answer`, the adapters); `frontend/src/lib/components/tax/FiledBatches.test.ts`; `frontend/tests-e2e/tax/filed-batches.spec.ts`.
+
+## 915. History filters to one vendor by id, and the phone shows a payment's recorded US-dollar figure (closes the §912 follow-up)
+
+**Context.** `GET /api/payments` and `/counts` both took `vendor_id`, through
+one filter builder, and no page sent it: one vendor's payments could be reached
+only from `/tax` or by searching a printed name, which two vendors can share.
+The phone parsed and cached the four `usd_reported_*` fields and showed none.
+
+**Decision.**
+
+1. **The vendor control is the shared `VendorPicker`, keyed on the id.**
+   `?vendor_id=<uuid>` on the History tab, the API's own name for it, sent to
+   the list and the chip counts from the one `buildParams()`. A value that is
+   not a UUID reads as no filter. The choice survives a change of tab; the
+   address carries it only on History, like the tab's other filters.
+2. **Offered to whoever may list vendors, and to anyone while it is set.** A
+   custom role with only a payment permission is refused by `GET /api/vendors`,
+   so it gets no picker that cannot load; a link that sets the filter still
+   shows it, and can be cleared.
+3. **A link's vendor is named through the list route.** `getVendorOption` asks
+   `GET /api/vendors?id=`. `GET /api/vendors/{id}` writes an access-audit row
+   for the vendor's bank and tax fields, and naming a filter is not viewing
+   them. If the vendor cannot be named the picker says one is set.
+4. **The phone shows the figure read-only, on a completed payment only.** The
+   amount, the rate's source and its date, under the History row and in its
+   announcement. A voided payment keeps the recorded figure in the data, but
+   the 1099 does not count it, so the row does not show it. The label says "US
+   dollars" in words, because the phone's formatter can draw another dollar
+   currency with a bare `$`. The rate date is a calendar day and never moves
+   with the device's timezone.
+
+**Not done.** History has no export, so there was none to make follow the
+filter. The phone still neither records a figure nor filters to the payments
+that need one; both stay on the web.
+
+## 916. The server says when a punch-out session has waited too long for its cart, and the open panel shows it without a Refresh (replaces the browser-side measure of §913)
+
+**Context.** §913 tells a buyer what to check once a session has waited three
+minutes with no cart. The browser measured it, `Date.now()` against the
+server's `created_at`, so a wrong clock on the buyer's machine showed the note
+at once or never. It was also measured only when the buyer pressed Refresh: a
+buyer who came back to the panel and waited was told nothing.
+
+**Decision.** `GET /api/catalogs/punchout/sessions/{id}` states it.
+`cart_overdue` is true once the session has waited
+`catalog_service.CART_OVERDUE_AFTER` (three minutes, the only copy of the
+figure). Until then `cart_overdue_in_seconds` gives the time left, rounded up.
+Both are measured by the database's clock (`clock_timestamp()`), the one that
+stamped `created_at`, so no second clock enters. They are `false` / `null`
+unless the session is `pending` with no `cart_refusal`: a returned, converted,
+expired, cancelled or refused session never says it. No column was added.
+
+`PunchoutModal` shows the note whenever the session it holds says
+`cart_overdue`. While it is open it sets one timer from
+`cart_overdue_in_seconds` and reads the session once more when it runs out. A
+Refresh before then re-times that read from the newer answer; the panel's own
+read happens at most once, whatever it answers; closing the panel cancels the
+timer. If that read fails, nothing is shown and the Refresh button remains.
+The note appears inside a `role="status"` region that is on the page before it,
+so it is announced when it appears and not again on a later Refresh.
+
+**This reverses one rejection in §913**, which refused a timer because the
+buyer may still be shopping when the note appears. That is still true, and the
+wording already allows for it ("If you already sent the cart"). A buyer whose
+supplier is misconfigured is the one the note exists for, and is the one who
+sees nothing move and has no reason to press Refresh. The reason §913 gave
+against polling stands: this is one read, not a poll.
+
+**Rejected.** Sending the time it becomes overdue (`cart_overdue_at`): the
+browser would have to compare it with its own clock, which is the defect.
+Showing the note when the timer runs out without reading again: a cart may have
+arrived meanwhile, and the note would then be false. A stored flag or a sweep:
+the answer follows from `created_at`.
+
+**Unchanged.** The public return route: every exit is the one silent 204, and
+nothing unverified is written to a session (§913).
+
+**Left open.** The panel only holds a session it started; there is no way to
+reopen a waiting session after closing it. The metric, alarm and
+administrator's test return named in `docs/followups.md` are not built.
+
+**Guards.** `tests/test_punchout.py::test_a_session_counts_down_to_the_threshold_and_stops_there`,
+`::test_only_a_session_still_waiting_for_a_cart_is_measured`,
+`::test_the_session_read_says_when_a_cart_is_overdue`,
+`::test_an_expired_session_is_never_overdue`;
+`frontend/src/lib/types/catalog.test.ts` (the panel reads no clock and clears
+its one timer); `tests-e2e/catalogs/punchout-currency.spec.ts`.
+
+## 917. An approved change request records the vendor it was applied to
+
+**Problem.** A vendor merge moves a duplicate's change requests onto the
+canonical vendor by rewriting `vendor_id`, the decided ones included. Three
+things read `vendor_id` as if it said whose request it was.
+
+1. *Segregation.* `sanctions_adjudication` took the newest approved bank change
+   on the vendor as the one behind its account. After a merge that could be one
+   that only ever changed the duplicate, so the requester, the provisioner and
+   the approver of the canonical's real account dropped out of the people
+   refused the clearing of its sanctions hold. The hash of what a screen covered
+   read the same row. `payee_stamp.bank_change_approvers_since` could stamp a
+   voided payment's flag with an approver who never changed that vendor.
+2. *Privacy.* Erasing the duplicate left its proposed bank, tax and email values
+   on the canonical's rows, and the canonical's export disclosed them.
+3. *Locks.* Approval took the request, then the vendor. The merge takes the
+   vendors, then the request. Postgres ended one of them with a 500.
+
+**Decided.**
+
+1. **A column written by the approval.** `applied_to_vendor_id` (migration 0197,
+   tenant, nullable, no foreign key so it outlives a deleted vendor). No merge
+   rewrites it. `raised_for_vendor_id` (§889) cannot serve: a request raised for
+   the duplicate and approved after the move changed the canonical.
+2. **One reader.** `services/applied_bank_changes` answers "which bank changes
+   are behind this vendor's account" and "who approved one since", for the
+   single read, the review queue's batch, the removal holds and the void.
+3. **An older row is read as certain or as unknown, never guessed.** Nothing is
+   backfilled by the migration. Where no merge into its vendor has happened
+   since it was staged, the request cannot have moved, so it was applied to the
+   vendor it is on. A merge writes exactly those down before it moves anything,
+   for the canonical's own rows as well as the duplicates', because afterwards
+   they could not be told apart. Any other NULL is unknown and counts for the
+   vendor it is on and the one it was raised for. The people of every unknown
+   change newer than the last known one are refused together with that one's.
+   The cost is one refusal too many on a vendor merged before 0197, until its
+   next approved bank change.
+4. **Whose personal data a moved request is.** *This choice is the operator's to
+   confirm.* Export: the vendor it was raised for, and the vendor it was applied
+   to. The canonical's export leaves out what the duplicate proposed and the
+   canonical never took on, and states how many, by vendor id, in
+   `merged_vendor_change_requests`, so whoever answers the request knows to
+   export that vendor too. A request with no recorded origin, or whose vendor
+   was deleted, stays with the vendor it is on. Erasure is wider: on the vendor,
+   raised for it, or applied to it. Disclosing another subject's bank details
+   and leaving a subject's own behind are the two mistakes, so each side errs
+   away from its own.
+5. **Vendor first, then the request.** Approval reads which vendor the request
+   is on with nothing held, locks that vendor, locks the request, and refuses
+   with the existing 409 `vendor_change_vendor_merged` if a merge moved it in
+   between, whether or not the caller sent the vendor it was shown. Reject locks
+   the request alone and never a vendor, so it cannot close the circle. Staging
+   (portal, AP, ERP sync) already locks the vendor first, and there is no
+   withdraw path.
+
+**Rejected.** Not moving decided requests in a merge: the canonical's history
+and its supplier's portal page would lose them, and retired vendors would keep
+rows the merge promises to clear. Reading `raised_for_vendor_id` instead: wrong
+for a request approved after the move. Counting every NULL as unknown: every
+vendor would refuse the people of its whole bank history on the day of the
+migration. Retrying the approval on the vendor the request moved to: the
+reviewer never saw that vendor.
+
+**Left open.** A request staged before 0191 and moved by a merge carries no trace
+of the duplicate, so the duplicate's erasure cannot find it (the canonical's
+does). For the same reason a *retired* duplicate's own screen does not name the
+people of such a request; it holds no invoices to pay.
+
+**Guards.** `tests/test_vendor_change_request_applied.py`,
+`tests/test_migration_0197_vcr_applied_to_vendor.py`.
+
+## 918. A partner's re-send leaves a client owner's invitation alone for an hour too (closes the follow-up "A partner's re-send still replaces a handover invitation the client owner is about to accept")
+
+**Problem.** §897 stopped `POST /api/partner/children/{id}/owner-invitation/resend` from replacing a new owner's set-password link within an hour of sending it. The other branch, a client owner whose account already exists and who holds a `makes_owner` invitation, still called `membership_invitations.reissue` on every request, up to 5 an hour per child, so each invitation link could stop working before the owner accepted it. Delay only: the address cannot change and nothing is granted to anyone else. No date could decide the hour. `expires_at` is written whether or not the mail went, and `Organization.owner_handover_sent_at` is set when the owner is named, before the first mail, and is also the clock that lets a claim past a stale handover, so clearing it on a failed mail would break the claim.
+
+**Decision.**
+
+1. **`membership_invitations.mail_sent_at` records when the mail carrying the row's current link went** (migration 0198, control plane, nullable, no backfill). `membership_invitations.note_mailed` is its one writer, called after the send at every place that mails an invitation: provisioning, naming the owner, both partner re-sends, the partner's staff invitation, and the workspace's own add-user and re-send. `reissue` clears it with the token it replaces.
+2. **The write is conditional on the token.** Provisioning mails after its commit, so a re-send can replace the link in between. The late mail then carries a dead link and must not be counted as the new one's.
+3. **The hold is §897's.** Within `OWNER_LINK_FRESH_WINDOW` of that mail a re-send mails nothing, changes nothing on the invitation, does not spend the 5-an-hour mail budget (the 30-an-hour request budget still applies), answers `sent: false` with the live link's `expires_at`, and writes `user.invitation_resend_held` and `partner.owner_invitation_resend_held` with the actor. It does not restart the handover's stale clock: nothing was sent.
+4. **Only a link the owner could use holds anything back.** A NULL (the mail failed, or the row is from before the column), an expired, withdrawn or accepted invitation, one the workspace deactivated, or one bound to an account that no longer has the address behaves as before.
+5. **Two re-sends at once send one mail.** The decision is made under the workspace's row lock the branch already takes (§884). The second request waits for the first to commit, reads its `mail_sent_at`, and is held. The mail budget is therefore spent after the locks, as in the other branch; the looser budget is still checked before them.
+6. **The page is unchanged.** "{name}'s owner was sent a link in the last hour. It works until {date}; nothing new was sent." is true of an invitation link as well, in all six locales.
+
+**Known edge, kept.** The mail to an account that can sign in to no workspace carries no link (`build_email`), and it holds a re-send like any other. Answering differently would tell the partner something about the account's other workspaces, which §703 keeps from it.
+
+**Rejected.**
+- *Read the hour from `owner_handover_sent_at`.* A first mail that failed would hold back the re-send that delivers the invitation.
+- *Clear or move `owner_handover_sent_at` when the mail fails.* It is the stale clock; clearing it leaves the workspace waiting without an end (§703, round 5).
+- *Send provisioning's mail before its commit.* The tenant database already exists by then and cannot be unwound by a failed mail, which is why that send is best-effort.
+- *Derive the send time from `expires_at`, as §897 does from the membership's date.* `expires_at` cannot be cleared: it is not nullable, and it is what the acceptance checks.
+- *Backfill from `created_at`.* It would claim mails that may have failed.
+
+**Not changed.** The workspace's own re-send (`POST /api/admin/users/{id}/reset-password`) is not windowed, as in §897. During a handover the partner's staffer is interim admin there, so that door can still replace the link; it is a new follow-up.
+
+**Where it is pinned.** `backend/tests/test_workspace_owner.py`: a re-send 59 minutes after the mail (nothing mailed, row and stale clock unchanged, both held rows with the actor, budgets), then past the hour (replaced, and its own mail holds the next); a first mail and a re-send mail that failed; expired, withdrawn and deactivated; two concurrent re-sends, the first held in its send until the second waits on a lock; a mail sent by the workspace's own re-send, and by naming the owner; a replaced link's late mail. `backend/tests/test_migration_0198_invitation_mail_sent_at.py`.
+
+Docs: `backend/docs/api-surface.md` § partner; `backend/docs/database.md`; `docs/user-management.md`.
+
+## 919. A workspace sets its own close-readiness threshold; the figure is stored with its currency and is never re-read in another (closes the §899 follow-up "the close-readiness threshold has no per-organisation setting")
+
+**Context.** Since §899 the vendor close-readiness threshold is an amount of the
+reporting currency, but it came only from the platform-wide
+`FEOH_STATEMENT_RECON_MATERIALITY_DEFAULT` or a `?materiality=` the web page
+never sends. A workspace reporting in JPY got ¥1,000 and one reporting in KWD
+got KWD 1,000, and neither had chosen it.
+
+**Decision.**
+
+1. **`Organization.settings.close_readiness` holds `{materiality, currency}`**:
+   exact decimal text and the currency it was set in. No migration.
+2. **Precedence** is the call's `?materiality=`, then the workspace figure, then
+   the platform default (`services/statement_close_materiality.resolve_materiality`).
+   The answer names the one that applied in `materiality_source`: `request`,
+   `workspace` or `platform_default`.
+3. **One audited writer**, `GET/PUT /api/organization/close-materiality`: admin
+   only, under the organization row lock, audit row first
+   (`organization.close_materiality_updated`; 503 and nothing saved without it).
+   The generic `PATCH /api/organization` refuses a different block. `null`
+   clears it; an empty body is refused, so clearing is always said.
+4. **The figure is zero or more**, as `?materiality=` allows, within
+   `Numeric(18, 3)`, and **no finer than the reporting currency's minor unit**:
+   no decimals for yen, three for a dinar. This is stricter than the shared
+   input rule (§823 lets every currency carry two so no older input is newly
+   refused); this field has no older input, and a ¥1,000.50 threshold would be
+   displayed as ¥1,001.
+5. **The save names the currency the figure was typed in.** It is compared with
+   the reporting currency on the locked row and a mismatch is a 409, so a figure
+   typed on a stale page is refused, never relabelled.
+6. **When the reporting currency changes later, the figure stays an amount of
+   the currency it was set in.** USD 1,500 remains USD 1,500 and is converted
+   into each run's currency by the §899 path; with no rate the run blocks. The
+   settings panel states the old figure in its own currency and offers an empty
+   field in the new one.
+7. **A stored block that cannot be read blocks**, instead of falling back to a
+   default that might be looser.
+8. **The panel** is `/organization?section=close-materiality`, in the money
+   group beside PO match rules. The vendor-statements card reads "Workspace
+   threshold …" or "Default threshold …".
+
+**Rejected.** *Reading the number in the new reporting currency:* the defect
+this avoids; 1,500 would move from dollars to yen. *Converting the stored figure
+once when the currency changes:* the reporting currency has several sources, one
+of them deployment config, so there is no single write to hook, and it would
+save a figure nobody chose at one day's rate. *Falling back to the platform
+default on a change:* it silently replaces a chosen threshold, possibly with a
+looser one. *Blocking every vendor until an admin re-enters it:* fails closed,
+but stops the period close over a figure that is still well defined.
+
+**Consequences.** `materiality_currency` can now differ from the reporting
+currency. After a currency change, runs in the new reporting currency need an
+exchange rate until the figure is re-entered. Tests:
+`tests/test_organization_close_materiality.py`,
+`tests/test_vendor_statement_recon_api.py`, `vendorStatementRecon.test.ts`,
+`codedRefusals.test.ts`, `tests-e2e/organization/org-controls.spec.ts`.
+
+## 920. A rate that is only shown may be a few minutes old, and says so; a rate that is used is always asked for
+
+**Context.** Close readiness converts its threshold with one provider call per
+foreign statement currency on every read, and the page re-reads it after each
+line resolved (§899). The CFO dashboard's unrealized gain/loss makes the same
+calls on every load. On a metered provider that is spend and rate limits for a
+figure nobody stored, and a provider that is down for a minute made every
+foreign vendor read as blocking.
+
+**Every caller of the FX adapters, and which door it uses.**
+
+| Caller | What it does with the rate | Door |
+|---|---|---|
+| `api/payments.py` (international leg, `prepare_international_payment`) | Locks `Payment.fx_rate`, `source_amount`: what is debited | live |
+| `api/expenses.py::_lock_line_conversion` | Locks the line into the report's currency | live |
+| `api/expenses.py`, report submit | Locks the reporting total the CFO gate reads | live |
+| `services/invoice_warnings.py::_refresh_reporting_amount` | Stores `Invoice.reporting_amount` and its rate | live |
+| `services/payment_usd_figure.py::dated_usd_rate` | Decides whether a recorded 1099 figure needs a confirmation, and is written to the audit row (§908) | live |
+| `api/vendor_statement_recon.py::close_readiness` | Shows which vendors are over the threshold. Stores nothing, and no server path is gated on the answer | display |
+| `api/analytics.py`, CFO dashboard `unrealized_fx` | Shows a mark-to-market figure | display |
+
+There is no other pure read: every other rollup reads the rate stored on the
+row.
+
+**Decision.** `services/fx_adapters/display_cache.py` puts a cache in front of
+the workspace's own adapter, behind a second door, `get_display_fx_adapter`.
+`get_fx_adapter` is unchanged and never cached, so a caller that says nothing
+gets a live rate.
+
+* **Reuse:** 300 seconds (`FEOH_FX_DISPLAY_CACHE_TTL_SECONDS`; 0 turns it off).
+* **Burst:** concurrent reads of one rate await one provider call, run in a
+  task of its own so a reader who disconnects does not cancel it for the rest.
+* **Outage** (unreachable, timed out, 5xx, 429): the last good rate, marked
+  `stale`, until 3,600 seconds after it was FETCHED
+  (`FEOH_FX_DISPLAY_CACHE_MAX_STALE_SECONDS`). A failed refresh never extends
+  that. While it lasts the provider is asked again every 30 seconds, not on
+  every read, each of which would otherwise wait out a timeout. Past it the
+  read fails closed as before: the vendor is not judged and blocks, the panel
+  is `available: false`.
+* **Any other failure** (a refused key, a currency not quoted, an unreadable
+  answer) is raised at once. Those are answers, and an old rate would hide
+  them. No failure is ever stored, nor is a zero, negative or non-finite rate.
+* **Key:** workspace, provider, a digest of its configuration, currency pair,
+  and the rate date (none for the current rate). The digest is an HMAC under a
+  key drawn per process, so it is of no use outside the process and is never
+  logged; a changed credential or setting starts afresh. The workspace is in
+  the key as well, so two workspaces never share a rate even on one credential.
+* **Seen by the reader:** both responses carry `fx_rates[]` with each rate's
+  `as_of` and `stale`. It is on the response, not the vendor row, because a
+  stale rate can also CLEAR a vendor, and a cleared vendor is not listed.
+
+The outage log line names the exception's type and the currency pair only: an
+HTTP error's text carries the request URL, and the provider's key is in it.
+For the same reason the shared task marks its own failure as seen, or asyncio
+would log it whole when every reader has left.
+
+**Why in process.** Redis here is for the token blocklist, not general caching.
+A rate is cheap to fetch again, so each worker holding its own costs one call
+per rate per worker per five minutes. It holds at most 1,024 rates, least
+recently used out first.
+
+**Rejected.** Caching inside `get_fx_adapter`, with the payment path opting
+out: the caller that forgets would lock an old rate. Caching the US-dollar
+plausibility check's rate for a past day: it hardly changes, but its result is
+audited evidence, and it is one call per recorded figure. Serving the last good
+rate on any error: it would hide a revoked key for an hour.
+
+**Left open.** The web card and dashboard do not show `as_of` or `stale` yet
+(`docs/followups.md`).
+
+**Guards.** `tests/test_fx_display_cache.py`: reuse, burst, cancellation, key
+separation, outage window, refusals, bound, event loops, both endpoints, and
+`test_every_caller_of_an_fx_adapter_is_classified`, which fails on a new caller
+of either door. An autouse fixture in `tests/conftest.py` empties the cache
+around every test.
+
+## 921. Approval levels nobody could complete are refused when a workflow is saved, and ones that only some invoices get stuck on are warned about (completes §883, §885; closes the follow-ups on a level asking for more approvals than it has approvers, on levels no set of people can sign, and on the editor not opening on a null approver list)
+
+**Problem.** §883 holds each value of a level to the schema. A level can pass and still never clear: three approvals asked of two named people. Two levels naming only the same person can never both clear, because one person signs one level. A level whose minimum amount is above its maximum applies to no invoice, so the approver it names is skipped without a word. All of these were stored, and the first two were noticed only when an invoice was already waiting on them. The editor itself failed to open on a level stored with a null approver list.
+
+**Decision.**
+
+1. **Certain is refused, possible is warned about.** Refused: a band with its minimum above its maximum (`workflow_level_band_empty`), an `any` level asking for more approvals than it has people (`workflow_level_approvers_short`), and levels that clash on every invoice (`workflow_levels_share_approvers`). Levels that clash on some invoices only are stored, and the workflow's response lists them (`approval_warnings`), which the builder shows above the canvas.
+2. **An escalation target counts when it can arrive.** Targets are added to the people a level has only when `escalation_hours` is set, as the runtime does. A person named twice, or both named and a target, is one person. A level that names nobody is open to every approver and is never short.
+3. **One statement of who can sign what.** The sharing-out is `approval_chain._share_out` over `_ways_to_clear`, and which levels meet is `resolve_applicable_levels`, asked about sample invoices: an amount from every range the bands make, and every value a routing rule mentions, plus one it does not. A level for IT and one for HR that both name the same person are therefore no clash.
+4. **The rule belongs to the doors, not to the schema.** `services/workflow_signability.py` is asked by create, edit, import and an experiment's save (422), and by restore, switching on and starting an experiment (409). Nothing that reads a workflow or decides an approval asks it, so a stored definition still loads and an invoice in review still runs on its frozen steps.
+5. **The adaptive threshold does not ask.** It changes one amount on steps already in force. Refusing it would mend nothing, and a workflow with an inverted band does approve invoices today.
+6. **The editor says it first.** Under the level while it is typed, and again on Save, which is not sent and opens the step. Only the clash between levels is left to the server.
+7. **A list that cannot be read is never drawn as an empty one.** An empty approver list opens the level to everyone who may approve. The level says its approvers cannot be read and asks for a choice: people, or "Anyone who can approve". It cannot be saved until then. The same goes for a level's rules and escalation targets, and for a level that is not an object. An empty approver list now says in words that anyone can sign.
+
+**Choices made.**
+- A short level is refused even if an amount band or a rule limits it, since it can clear for nobody it applies to.
+- Amounts are taken from zero up, so a level with a minimum of 0 counts as applying to every invoice.
+- An invoice with no exchange rate meets every band at once (fail closed). Warning about that would flag most tiered chains that reuse a person, so it is not judged.
+- Past 500 combinations of amounts and rule values, the conditions are not worked through: levels that would clash if they all applied are warned about, and only levels without any condition can be refused. Levels are not judged together past 50 levels or 100 signatures, which bounds the work one save can ask for.
+
+**Not judged:** whether the people named are still members (§873 does, when it is switched on), segregation of duties, the CFO gate. These depend on the invoice or the day.
+
+**Rejected.**
+- *A validator on `ApprovalLevelConfig`.* Every door already asks that model, the adaptive threshold included, and its refusal on create is a field list no reader sees translated.
+- *Refusing any possible clash.* A second level for large amounts naming the same person is often a mistake, but the smaller invoices go through, and the admin may know the two never meet.
+- *Repeating the sharing-out in the browser.* Two versions of it would drift.
+
+**Where it is pinned.** `backend/tests/test_workflow_signability.py`: each rule, random chains against trying every choice of signers, every door, and a workflow and an invoice stored before the rule. `frontend/src/lib/utils/workflowSteps.test.ts`, `components/modals/ApprovalMatrixEditor.test.ts` and `api/codedRefusals.test.ts`; `tests-e2e/workflows/approval-matrix.spec.ts`.
+
+## 922. A chain level that stops for lack of a CFO is reported, and nobody spends the signature their own level's escalation needs (completes §885; closes its two follow-ups)
+
+**Problem.** §885 left two chains stopping with nothing said.
+
+- Past `require_cfo_above` only a CFO's signature counts, at every level. A level with too few seats a CFO can sign never clears. Each manager is refused with `approval_cfo_required`, which is true, but the conflict report speaks only of people involved in the invoice, so no exception was opened.
+- A level counts each person once. When a seat on it has nobody left to sign it, and the escalation that would replace the seat rests on one person, that person could sign another seat of the level first. The escalation then had nobody to bring in.
+
+**Decision.**
+
+1. **The same exception type, a sentence of its own.** `approval_chain.cfo_shortfalls` reports a level that cannot clear under the CFO gate and could without it, counted by the same function as `segregation_conflicts` (`_can_clear`). It opens an `approval_chain_conflict` row with the description `exception.approval_chain_cfo_shortfall`, from the same three places: an approval that leaves the chain incomplete, a recall, and the escalation sweep. The way out it names: an approver on the level makes a CFO their out-of-office delegate, which §858 already allows, or the invoice is rejected, the level names a CFO, and it is entered again.
+2. **One sentence per level, chosen by what would mend it.** A level both rules strand gets the CFO text when it would be short of a CFO whoever had entered the invoice. Otherwise it gets the segregation text. The CFO text also covers a level whose only CFO is an escalation target segregation refuses, which nothing reported before.
+3. **One row per kind.** An invoice can have both kinds on different levels, with different ways out. Each kind is deduplicated against its own live row and its own closed set. Digests of existing rows do not change.
+4. **Reported with segregation switched off too.** The CFO limit does not depend on it.
+5. **A signature the level's own escalation needs is refused**, 403 `approval_wait_for_escalation`, with the level's name, and nothing is recorded (`approval_chain.refuse_before_escalation`). The reader is told to wait until the level has escalated and then approve.
+6. **Only when both halves are certain.** After the signature the level cannot clear, even counting every escalation target. And the sweep's own step, run on a copy, takes somebody on, after which this level and every later one can clear with each person signing once. A holder or target who can no longer approve in the workspace, with nobody standing in, counts as nobody.
+7. **Only when the escalation will come.** The sweep is switched on, the invoice is stored with an active workflow whose steps are a chain, and the approval carries no correction to a figure or a routing input, since the refusal takes the correction back and with it the chain it routed to. Otherwise the signature is accepted as before, and the report in point 1, or the segregation one, says the level is stuck.
+8. **The refusals of §885 come first.** Someone a later level needs is told that.
+
+Nobody can approve who could not before, and the CFO gate and segregation are untouched. Single and bulk approval, the email link and the review verdict (so the queue and the notification) run the same check. The email link stays usable and works after the escalation. Slack and Teams buttons approve nothing (§668).
+
+**Left as is.**
+- With the sweep off, which is the default, the signature is accepted and only the report follows. Waiting would not help.
+- A level that names nobody counts as open to somebody, also under the CFO limit. A workspace with no CFO at all is not reported for such a level.
+- A CFO standing in for an approver only for some days can leave the level reported once the days end. A person closes the row, as for every row of this type.
+
+**Rejected.**
+- *A new exception type.* It would need its own label, tone, filter and agent rules for the same event: a chain nobody can finish.
+- *Advise giving the approver the CFO role.* It would clear the level by widening who is a CFO.
+- *Refuse when the sweep is off, and tell them to ask an admin.* Nothing an admin edits reaches the invoice's frozen levels.
+- *Put the refusal in `advance_approval_chain`.* That function is synchronous and reads no roles; whether a target can still sign is a control-plane lookup.
+
+**Where it is pinned.** `backend/tests/test_approval_wait_for_escalation.py`: both rules, random chains against every order of events, single, bulk, email link and verdict before and after a real escalation, the sweep's row and its dedupe, both kinds on one invoice. `codedRefusals.test.ts`, `coded_refusal_messages_test.dart`.
+
+Docs: `backend/docs/workflow-design.md`, `backend/docs/api-reference.md`, `docs/authentication.md`, `mobile/docs/i18n.md`.
+
+**Not verified.** The translations have had no native reader.
+
+## 923. An operator's removal decides under its locks before it drops anything, and never waits without limit (closes the two removal follow-ups of the round of 2026-12-22; follows §306, §578, §698, §877)
+
+**Problem.** `delete_tenant`, run by an operator, read its refusals with nothing locked, dropped the database, swept the documents, revoked the ERP grant, and only then took the accounts' and the workspace's locks (§877). Two things followed.
+
+- The wait for those locks had no limit, so a stuck transaction elsewhere held the command for as long as it lasted, with nothing said. The follow-up asked for an error saying nothing was removed. At that point it would have been false: the database, the documents and the ERP access were already gone.
+- A client linked to a partner after the first check was orphaned. `parent_org_id` is `ON DELETE SET NULL`, and nothing asked again. Both ways to link one (`POST /api/partner/children` and `/children/provision`) already take the partner's row `FOR UPDATE` and read `is_partner` again under it (§578), but the removal held no lock then, so there was nothing for theirs to conflict with.
+
+**Decision.**
+
+1. **The refusals are asked again under the locks, and the database is dropped before they are let go.** One transaction takes `hold_for_deletion`, counts the clients, checks for accounts other workspaces use, and drops. A client or a shared account that appeared since the plan was read refuses the removal with everything intact.
+2. **The same transaction ends the workspace's partner access.** The sweep can take minutes and holds no lock (§877), so something else has to stop a client being linked meanwhile. With `is_partner` false, a request that was waiting for the row, or arrives later, gets the existing 403 `partner_capability_required`. It cannot be turned back on: a grant writes its audit row first, into the database that has gone, and is refused when it cannot. A drop that fails rolls the change back, so a workspace left whole is still a partner.
+3. **Every lock wait is bounded at 30 seconds** (`tenant_deletion.LOCK_TIMEOUT`), in this transaction and the last one, the deletes included. It is `SET LOCAL`, so it does not stay on the pooled connection. The limit is per lock, as Postgres counts it.
+4. **The message states where the run stands.** Before the drop: nothing was removed. On a re-run whose database had already gone: this run removed nothing. At the end: the database and the documents are gone, with the count, what became of the ERP access, and that the organisation, its accounts and its other records are still there. Each says to run it again.
+5. **The last step counts clients too.** No path can link one by then. `ON DELETE SET NULL` would hide it if that ever stopped being true.
+6. **The refusal gives a number, not the clients' slugs,** in the first check as well, like the shared-account refusal of §877.
+
+A self-service closure is unchanged: it already holds the same locks from its checks to its commit.
+
+**Rejected.**
+- *Only bounding the final wait.* The operator would get an answer, but only once the database had gone, for a lock that could have been found stuck before it.
+- *Holding the locks through the sweep.* §877 rejected it: a former member could not sign in where they work now for as long as it runs.
+- *An advisory lock taken by the removal and both link paths.* It works, but it needs a new refusal and a connection kept open through the sweep, and a dropped connection would lose it silently.
+- *Clearing `is_partner` in a transaction of its own before the drop.* A failed drop would leave a working partner without its access.
+
+**Cost.** While the database is dropped, usually seconds, the accounts are locked: a former member's sign-in elsewhere can wait for it, as during a closure. The `workspace_closures` row the command writes first stays `started` after a refusal, as before; it is not queued for backup erasure while the organisation exists.
+
+**Where it is pinned.** `backend/tests/test_workspace_closure_locks.py`, on real Postgres with a second connection: an account or the workspace held elsewhere stops the removal with the database there and partner access on; an account held during the sweep stops it with the truthful message, and a re-run finishes; the bound is not left on the one pooled connection; an adoption holding the row first refuses the removal; an adoption and a provision that wait for the removal's row are refused; neither can start during the sweep, nor can access be granted again; a failed drop leaves the partner as it was; a link written behind the checks refuses at the end. `backend/tests/test_tenant_deletion.py` pins the order of the steps.
+
+Docs: `backend/docs/services-map.md`, `docs/founder-runbooks/workspace-closure.md`.
