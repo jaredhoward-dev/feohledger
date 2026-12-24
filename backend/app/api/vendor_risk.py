@@ -34,6 +34,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.vendor import Vendor
@@ -80,7 +81,11 @@ async def get_risk_summary(
     ]
 
 
-@router.get("/{vendor_id}/risk", response_model=VendorRiskResponse)
+@router.get(
+    "/{vendor_id}/risk",
+    response_model=VendorRiskResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def get_vendor_risk(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -98,7 +103,11 @@ async def get_vendor_risk(
     return _to_response(vendor)
 
 
-@router.post("/{vendor_id}/risk/recompute", response_model=VendorRiskResponse)
+@router.post(
+    "/{vendor_id}/risk/recompute",
+    response_model=VendorRiskResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def recompute_vendor_risk(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
