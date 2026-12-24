@@ -103,5 +103,6 @@ export const messages = {
 	'workspaces.address.confirm.doneBody': "A partir de ahora, inicie sesión con {email}.",
 	'workspaces.address.confirm.failed': "No se pudo cambiar su dirección. Inténtelo de nuevo.",
 	'workspaces.address.confirm.noToken': "Abra esta página desde el enlace del correo que enviamos a su nueva dirección.",
+	'workspaces.address.confirm.invalid': "Este enlace no se puede usar. Puede que haya caducado, se haya usado o reemplazado, o que lo haya pedido una cuenta distinta de la que tiene abierta. Vuelva a pedir el cambio en su página de perfil.",
 	'workspaces.address.confirm.back': "Volver a su perfil",
 } satisfies WorkspacesMessages;

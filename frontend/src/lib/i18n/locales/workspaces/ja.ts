@@ -103,5 +103,6 @@ export const messages = {
 	'workspaces.address.confirm.doneBody': "今後は {email} でサインインしてください。",
 	'workspaces.address.confirm.failed': "アドレスを変更できませんでした。もう一度お試しください。",
 	'workspaces.address.confirm.noToken': "新しいアドレスに送信したメールのリンクからこのページを開いてください。",
+	'workspaces.address.confirm.invalid': "このリンクは使用できません。期限切れ、使用済み、または新しいリンクに置き換えられたか、現在サインインしているアカウントとは別のアカウントが要求したものです。プロフィールページからもう一度変更を申請してください。",
 	'workspaces.address.confirm.back': "プロフィールに戻る",
 } satisfies WorkspacesMessages;

@@ -103,5 +103,6 @@ export const enWorkspaces = {
 	'workspaces.address.confirm.doneBody': "From now on, sign in with {email}.",
 	'workspaces.address.confirm.failed': "Your address couldn't be changed. Try again.",
 	'workspaces.address.confirm.noToken': "Open this page from the link in the email we sent to your new address.",
+	'workspaces.address.confirm.invalid': "This link can't be used. It may have expired or been used or replaced, or it was asked for by a different account than the one you are signed in to. Ask for the change again on your profile page.",
 	'workspaces.address.confirm.back': "Back to your profile",
 };

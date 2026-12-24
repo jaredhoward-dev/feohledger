@@ -103,5 +103,6 @@ export const messages = {
 	'workspaces.address.confirm.doneBody': "Connectez-vous désormais avec {email}.",
 	'workspaces.address.confirm.failed': "Votre adresse n’a pas pu être changée. Réessayez.",
 	'workspaces.address.confirm.noToken': "Ouvrez cette page depuis le lien de l’e-mail envoyé à votre nouvelle adresse.",
+	'workspaces.address.confirm.invalid': "Ce lien ne peut pas être utilisé. Il a peut-être expiré, déjà servi ou été remplacé, ou il a été demandé par un autre compte que celui auquel vous êtes connecté. Redemandez le changement sur votre page de profil.",
 	'workspaces.address.confirm.back': "Retour à votre profil",
 } satisfies WorkspacesMessages;

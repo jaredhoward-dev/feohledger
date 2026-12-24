@@ -47,7 +47,7 @@
 			const status = await api.get<EmailChangeStatus>('/api/auth/account/email');
 			// Nothing waits on the account signed in here: another account's
 			// link, or one that has expired. The same words as the refusal.
-			if (!status.pending) return fail(m('refusal.emailChangeInvalid'));
+			if (!status.pending) return fail(m('workspaces.address.confirm.invalid'));
 			newEmail = status.pending.new_email;
 			phase = 'ready';
 		} catch (err) {

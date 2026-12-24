@@ -68,6 +68,11 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "list_users": (2, MEMBERS, "the roster: members of the caller's workspace"),
     },
     "app/api/auth.py": {
+        "_issue_and_send_reset": (
+            1,
+            SELF,
+            "whether the account still has the address its reset link is about to go to",
+        ),
         "check_reset_token": (1, SELF, "the holder of a reset link"),
         "passkey_authenticate_finish": (1, SELF, "the account a passkey assertion names"),
         "request_email_otp": (1, SELF, "the account of a pending second-factor challenge"),
@@ -178,6 +183,9 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             MEMBERS,
             "addresses of the partner's own staff, to withdraw the partner's invitations of them",
         ),
+    },
+    "app/services/email_change.py": {
+        "confirm": (1, LOCK, "the account whose own session is changing its address"),
     },
     "app/services/erasure_deferral_notices.py": {
         "email_erasure_extended": (

@@ -230,7 +230,7 @@ async def request_email_change(
             full_name=user.full_name,
             url=f"{base}/profile/confirm-email?token={quote(token)}",
         ),
-        name="auth.email_change_request",
+        name="account_email.request_mails",
     )
     return EmailChangePending(new_email=new_email, expires_at=expires_at)
 
@@ -303,7 +303,7 @@ async def confirm_email_change(
     # told or a trail from getting its row.
     spawn_detached(
         email_change.send_changed_notice(user_id=user_id, changed=changed),
-        name="auth.email_changed_notice",
+        name="account_email.changed_notice",
     )
     await audit_outbox.deliver_now(changed.owed)
     # Not swallowed, as on a password change: a 5xx with the change made is the
