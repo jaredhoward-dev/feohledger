@@ -371,8 +371,8 @@ def _platform_mark_header(brand: BrandContext, *, max_height_pt: float, name_sty
 # ---------------------------------------------------------------------------
 
 
-# Characters that end or split a display name written without quotes: a comma
-# or an "@" in one would add a second sender to the From header, and the
+# Characters that end or split a display name written without quotes: a comma or
+# an address among them would add a second sender to the From header, and the
 # brackets of a defanged dot do not parse there at all.
 _FROM_NAME_SPECIALS = re.compile(r"[()<>@,:;\\\[\]]")
 
