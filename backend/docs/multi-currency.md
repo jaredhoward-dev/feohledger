@@ -89,7 +89,11 @@ later market move never silently rewrites historical reporting numbers
 These are written by `currency_conversion.materialize_reporting_amount(...)`,
 invoked best-effort from `invoice_warnings.refresh_warnings` — the existing
 chokepoint that already runs after every extraction and on every invoice
-mutation. Behaviour:
+mutation. `currency_conversion.reporting_rate_pair` says whether an invoice needs
+a rate and for which pair; the invoice header and line-item saves and recurring
+generation fetch it before they lock the row
+(`services/outside_answers.fetch_reporting_rate`, `invoice-warnings.md`
+§ Outside calls and row locks, decisions §934). Behaviour:
 
 - **Same currency** → rate `1`, no FX adapter call, `reporting_amount == amount`.
 - **Idempotent** → a row whose lock still *describes it* is left untouched; the

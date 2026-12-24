@@ -614,13 +614,13 @@ def _calls(fn, helper: str) -> bool:
             "money",
             "refuse_money_edit_with_payments",
             _EXEMPT,
-            ("update_invoice", "save_invoice_line_items", "approve_invoice"),
+            ("_update_invoice_locked", "_save_line_items_locked", "approve_invoice"),
         ),
         (
             "payee",
             "refuse_payee_change_with_payments",
             _PAYEE_EXEMPT,
-            ("update_invoice", "approve_invoice"),
+            ("_update_invoice_locked", "approve_invoice"),
         ),
     ],
 )
