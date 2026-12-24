@@ -604,7 +604,11 @@ test('admin keys a bill, codes it, and submits it to the AP Manager', async () =
 	await form.locator('label', { hasText: 'Amount' }).locator('input').fill(QBO.amount);
 	await form.getByLabel('Invoice date').fill(dateInDays(-1));
 	await form.getByLabel('Due Date').fill(dateInDays(29));
-	await form.getByLabel('GL Account').selectOption({ label: QBO.account });
+	// A free-text field until the synced chart has loaded, then the picker.
+	await form
+		.locator('label', { hasText: 'GL Account' })
+		.locator('select')
+		.selectOption({ label: QBO.account });
 	const created = admin.waitForResponse(
 		(r) => r.url().endsWith('/api/invoices') && r.request().method() === 'POST'
 	);

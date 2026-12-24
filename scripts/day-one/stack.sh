@@ -23,7 +23,7 @@
 #             the suite needs (its admin's address, the origins) to
 #             $DAY_ONE_STATE_DIR/tenant.json
 #   all       up, build, migrate, serve, provision, no-op — in that order
-#   logs      the API container's log, then fake-erp's
+#   logs      fake-erp's latest lines, then the API container's log
 #   down      remove the API container and the stack, data included
 #
 # Needs docker (compose v2.24+, for the override file's !reset / !override),
@@ -280,8 +280,8 @@ cmd_provision() {
 }
 
 cmd_logs() {
+	"${COMPOSE[@]}" logs --tail 100 fake-erp
 	docker logs "$API_CONTAINER"
-	"${COMPOSE[@]}" logs fake-erp
 }
 
 cmd_down() {

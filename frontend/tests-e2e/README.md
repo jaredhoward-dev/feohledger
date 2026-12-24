@@ -687,7 +687,7 @@ same commands, step by step):
 ```bash
 pnpm day-one:up          # empty stack → deploy's migrations → API → tenant → re-run must be a no-op
 pnpm test:day-one        # the journey
-pnpm day-one:logs        # the API's log, then fake-erp's
+pnpm day-one:logs        # fake-erp's latest lines, then the API's log
 pnpm day-one:down        # removes everything, data included
 ```
 
