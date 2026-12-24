@@ -372,6 +372,7 @@ export const messages = {
 	'audit.action.scheduled_report.deleted': "定期レポートを削除",
 	'audit.action.scheduled_report.updated': "定期レポートを更新",
 	'audit.action.tax_1099.filed': "1099を提出",
+	'audit.action.tax_1099.status_changed': "1099申告の状況を変更",
 	'audit.action.user.created': "ユーザーを作成",
 	'audit.action.user.deactivation_refused': "ユーザー無効化を拒否",
 	'audit.action.user.deleted': "ユーザーを削除",

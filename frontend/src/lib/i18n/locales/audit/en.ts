@@ -375,6 +375,7 @@ export const enAudit = {
 	'audit.action.scheduled_report.deleted': "Scheduled report deleted",
 	'audit.action.scheduled_report.updated': "Scheduled report updated",
 	'audit.action.tax_1099.filed': "1099 filed",
+	'audit.action.tax_1099.status_changed': "1099 filing status changed",
 	'audit.action.user.created': "User created",
 	'audit.action.user.deactivation_refused': "User deactivation refused",
 	'audit.action.user.deleted': "User deleted",

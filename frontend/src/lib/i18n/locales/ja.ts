@@ -4099,7 +4099,7 @@ export const messages = {
 	'tax.filter.unconverted': '米ドル額なし',
 	'tax.kpi.cardExcludedSub': 'カード払いの {amount} を除く（決済事業者が 1099-K で報告します）',
 	'tax.kpi.unconvertedSub': '過少: 米ドル額が記録されていない支払いが {n, plural, other {#件}} あります',
-	'tax.unconvertedHow': "各支払いの米ドル額は「支払い」の「履歴」で記録します",
+	'tax.unconvertedHow': "各支払いの米ドル額は「支払い」の「履歴」で記録します。この一覧は{year}年だけでなく、すべての課税年度が対象です",
 	'tax.kpi.reportableOver': "報告対象（1099、{threshold}以上）",
 	'tax.kpi.reportableWithoutW9': 'W-9なしの報告対象',
 	'tax.kpi.needsReviewSub': "{n, plural, other {さらに # 件の仕入先が要確認：W-9 も税務区分も未登録}}",

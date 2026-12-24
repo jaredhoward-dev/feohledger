@@ -372,6 +372,7 @@ export const messages = {
 	'audit.action.scheduled_report.deleted': "Rapport planifié supprimé",
 	'audit.action.scheduled_report.updated': "Rapport planifié mis à jour",
 	'audit.action.tax_1099.filed': "1099 déposé",
+	'audit.action.tax_1099.status_changed': "Statut du dépôt 1099 modifié",
 	'audit.action.user.created': "Utilisateur créé",
 	'audit.action.user.deactivation_refused': "Désactivation de l'utilisateur refusée",
 	'audit.action.user.deleted': "Utilisateur supprimé",

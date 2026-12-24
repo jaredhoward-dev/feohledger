@@ -4158,7 +4158,7 @@ export const messages = {
 	'tax.filter.unconverted': 'Ohne USD-Betrag',
 	'tax.kpi.cardExcludedSub': 'Ohne {amount} per Karte gezahlt – der Abwickler meldet dies auf dem 1099-K',
 	'tax.kpi.unconvertedSub': 'Zu niedrig: {n, plural, one {# Zahlung hat} other {# Zahlungen haben}} keinen erfassten US-Dollar-Betrag',
-	'tax.unconvertedHow': "Erfassen Sie den US-Dollar-Betrag jeder Zahlung unter Zahlungen, im Verlauf",
+	'tax.unconvertedHow': "Erfassen Sie den US-Dollar-Betrag jeder Zahlung unter Zahlungen, im Verlauf. Diese Liste umfasst alle Steuerjahre, nicht nur {year}",
 	'tax.kpi.reportableOver': "Meldepflichtig (1099, {threshold} oder mehr)",
 	'tax.kpi.reportableWithoutW9': 'Meldepflichtig ohne W-9',
 	'tax.kpi.needsReviewSub': "{n, plural, one {# weiterer Lieferant ist} other {# weitere Lieferanten sind}} zu prüfen: kein W-9 und keine Einstufung hinterlegt",

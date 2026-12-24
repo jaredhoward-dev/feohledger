@@ -4328,7 +4328,7 @@ export const en = {
 	'tax.filter.unconverted': 'No USD figure',
 	'tax.kpi.cardExcludedSub': 'Excludes {amount} paid by card — the processor reports that on a 1099-K',
 	'tax.kpi.unconvertedSub': 'Understated: {n, plural, one {# payment has} other {# payments have}} no US-dollar figure on record',
-	'tax.unconvertedHow': "Record each payment’s US-dollar figure in Payments, under History",
+	'tax.unconvertedHow': "Record each payment’s US-dollar figure in Payments, under History. That list covers every tax year, not only {year}",
 	'tax.kpi.reportableOver': "Reportable (1099, {threshold} or more)",
 	'tax.kpi.reportableWithoutW9': 'Reportable without W-9',
 	'tax.kpi.needsReviewSub': "{n, plural, one {# more vendor needs} other {# more vendors need}} review: no W-9 or classification on file",
