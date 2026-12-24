@@ -288,6 +288,26 @@ class PunchoutSessionResponse(BaseModel):
     updated_at: str
 
 
+class PunchoutSessionSummary(BaseModel):
+    """One of the caller's own open punch-out sessions, as the panel's way back
+    to it (decisions §939).
+
+    Enough to tell one session from another and no more: the correlation token,
+    the start URL that carries it and the cart lines stay on the session read
+    (``PunchoutSessionResponse``), which the panel makes when one is chosen."""
+
+    id: str
+    catalog_id: str
+    # ``pending`` or ``returned``: the two a buyer can still act on.
+    status: str
+    cart_line_count: int = 0
+    cart_total: OptionalMoneyAmount = None
+    # ``null`` until a cart returns (decisions §650).
+    currency: str | None = None
+    created_at: str
+    returned_at: str | None = None
+
+
 class PunchoutConvertResponse(BaseModel):
     """Result of converting a returned session's cart into a requisition.
 
@@ -318,5 +338,6 @@ __all__ = [
     "PunchoutStartResponse",
     "PunchoutCartItemResponse",
     "PunchoutSessionResponse",
+    "PunchoutSessionSummary",
     "PunchoutConvertResponse",
 ]

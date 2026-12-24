@@ -69,6 +69,7 @@ from app.schemas.catalog import (
     GuidedBuyingSuggestion,
     PunchoutConvertResponse,
     PunchoutSessionResponse,
+    PunchoutSessionSummary,
     PunchoutStartResponse,
 )
 from app.services.audit_dispatch import dispatch_audit
@@ -531,6 +532,57 @@ async def start_punchout(
         status=str(fresh.status),
         provider=fresh.provider or "",
     )
+
+
+# How many open sessions one buyer is shown for one catalog. Nothing closes a
+# session the buyer walked away from, so the list is cut, not paged: a returned
+# cart leads, and past this many the buyer is better served by starting again.
+OPEN_PUNCHOUT_SESSIONS_LIMIT = 20
+
+_OPEN_PUNCHOUT_STATUSES = (PunchoutSessionStatus.pending, PunchoutSessionStatus.returned)
+
+
+@router.get("/{catalog_id}/punchout/sessions", response_model=list[PunchoutSessionSummary])
+async def list_open_punchout_sessions(
+    catalog_id: uuid.UUID,
+    db: AsyncSession = Depends(get_tenant_db),
+    user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_AP_CLERK, ROLE_CFO)),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """The caller's own open (``pending`` / ``returned``) sessions on a catalog,
+    so a buyer who closed the panel can get back to one (decisions §939).
+
+    Only sessions the caller started, in the entity scope the session read
+    uses. Returned carts first, then the newest. Each row is a summary: the
+    panel reads the session it opens through ``GET /punchout/sessions/{id}``."""
+    catalog = await _get_catalog_or_404(db, catalog_id, entity_id)
+    stmt = apply_entity_scope(
+        select(PunchoutSession).where(
+            PunchoutSession.catalog_id == catalog.id,
+            PunchoutSession.requested_by_user_id == user.id,
+            PunchoutSession.status.in_(_OPEN_PUNCHOUT_STATUSES),
+        ),
+        PunchoutSession,
+        entity_id,
+    ).order_by(
+        (PunchoutSession.status == PunchoutSessionStatus.returned).desc(),
+        PunchoutSession.created_at.desc(),
+        PunchoutSession.id,
+    )
+    sessions = (await db.execute(stmt.limit(OPEN_PUNCHOUT_SESSIONS_LIMIT))).scalars().all()
+    return [
+        PunchoutSessionSummary(
+            id=str(s.id),
+            catalog_id=str(s.catalog_id),
+            status=str(s.status),
+            cart_line_count=len(s.cart_items or []),
+            cart_total=s.cart_total,
+            currency=s.currency,
+            created_at=s.created_at.isoformat() if s.created_at else "",
+            returned_at=s.returned_at.isoformat() if s.returned_at else None,
+        )
+        for s in sessions
+    ]
 
 
 @router.get("/punchout/sessions/{session_id}", response_model=PunchoutSessionResponse)
