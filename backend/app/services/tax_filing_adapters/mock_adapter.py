@@ -18,6 +18,10 @@ or when told to reject the batch (``config["simulate"] == "reject_batch"``).
 ``config["simulate"] == "async_ack"`` models a partner that takes the batch,
 returns a confirmation number and no per-form results yet: ``pending``, in
 force. An empty batch is refused outright; it is never "rejected".
+
+``read_status`` answers for such a batch: every form accepted, unless
+``config["simulate_status"]`` is ``pending`` (still no answer), ``partial`` (the
+first form accepted, the rest turned away) or ``rejected`` (refused whole).
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from app.services.tax_filing_adapters.base import (
     FilingBatchResult,
     FilingFormPayload,
     FilingFormResult,
+    SentForm,
 )
 from app.services.tax_filing_adapters.dispatcher import register_tax_filing_adapter
 from app.services.tin_validation_adapters.format_rules import check_format
@@ -135,6 +140,42 @@ class MockTaxFilingAdapter:
         if not form.recipient_name.strip():
             return "missing_recipient_name"
         return None
+
+    async def read_status(
+        self,
+        *,
+        tax_year: int,
+        confirmation_number: str | None,
+        submission_reference: str,
+        forms: list[SentForm],
+    ) -> FilingBatchResult:
+        status = self.config.get("simulate_status") or BATCH_ACCEPTED
+        if status in (BATCH_PENDING, BATCH_REJECTED):
+            results: list[FilingFormResult] = []
+        else:
+            results = [
+                FilingFormResult(
+                    vendor_id=f.vendor_id,
+                    form_type=f.form_type,
+                    accepted=status == BATCH_ACCEPTED or i == 0,
+                    reason_code=None if status == BATCH_ACCEPTED or i == 0 else "form_rejected",
+                )
+                for i, f in enumerate(forms)
+            ]
+        accepted = sum(1 for r in results if r.accepted)
+        return FilingBatchResult(
+            status=status,
+            provider=self.provider_name,
+            confirmation_number=confirmation_number,
+            tax_year=tax_year,
+            submitted_count=len(forms),
+            accepted_count=accepted,
+            rejected_count=len(forms) if status == BATCH_REJECTED else len(results) - accepted,
+            forms=results,
+            reason_code={BATCH_PENDING: "outcome_not_final", BATCH_REJECTED: "batch_rejected"}.get(
+                status
+            ),
+        )
 
     async def test_connection(self) -> bool:
         return True
