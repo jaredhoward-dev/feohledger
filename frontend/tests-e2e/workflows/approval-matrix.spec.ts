@@ -202,4 +202,50 @@ test.describe('/workflows/[id] — approval matrix editor', () => {
 		await expect(levelInput).toBeVisible();
 		await expect(levelInput).toHaveValue(/Level\s*1/);
 	});
+
+	test('a level that needs more approvals than it has approvers is stopped before saving', async ({
+		page
+	}) => {
+		await page.goto(`/workflows/${workflowId}`);
+		await expect(page.locator('select#approver-strategy')).toBeVisible();
+		await page.locator('select#approver-strategy').selectOption('chain');
+		await page.getByRole('button', { name: /add approval level/i }).click();
+
+		const card = page.locator('[data-level-index="0"]');
+		await card.locator('.chip').first().click();
+		await card.getByLabel('Required approvals').fill('2');
+		await expect(card.getByTestId('approvers-short')).toContainText('2 approvals');
+
+		// Nothing is sent: the level is still as it was stored.
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByText(/approval level 1 asks for 2 approvals/i)).toBeVisible();
+		const chainOf = async () =>
+			(await getWorkflow(page, workflowId)).steps_config.steps[0].config.approval_chain;
+		expect(await chainOf()).toEqual([]);
+
+		await card.getByLabel('Required approvals').fill('1');
+		await expect(card.getByTestId('approvers-short')).toHaveCount(0);
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.poll(chainOf).toHaveLength(1);
+	});
+
+	test('levels that only some invoices would get stuck on are saved with a warning', async ({
+		page
+	}) => {
+		await page.goto(`/workflows/${workflowId}`);
+		await expect(page.locator('select#approver-strategy')).toBeVisible();
+		await page.locator('select#approver-strategy').selectOption('chain');
+		for (const index of [0, 1]) {
+			await page.getByRole('button', { name: /add approval level/i }).click();
+			await page.locator(`[data-level-index="${index}"] .chip`).first().click();
+		}
+		await page.locator('#matrix-min-1').fill('1000');
+		await expect(page.getByTestId('workflow-approval-warning')).toHaveCount(0);
+
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		const warning = page.getByTestId('workflow-approval-warning');
+		await expect(warning).toContainText('approval levels 1 and 2');
+		await page.reload();
+		await expect(warning).toBeVisible();
+	});
 });

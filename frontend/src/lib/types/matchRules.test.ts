@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-	compareDecimal,
 	inspectionChoice,
 	inspectionFromChoice,
 	isLooserThanOrganization,
@@ -10,6 +9,7 @@ import {
 	toleranceInput,
 	type MatchRules
 } from './matchRules.ts';
+import { compareDecimal } from '#lib/utils/compareDecimal.ts';
 
 function rules(orgTolerance: string | null): MatchRules {
 	return {

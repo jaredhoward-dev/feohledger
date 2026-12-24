@@ -1202,6 +1202,39 @@ const BUILDERS: Record<string, Builder> = {
 			? t('refusal.workflowApprovalEnterAgain', { problem })
 			: problem;
 	},
+	// `services/workflow_signability.py` — steps saved, imported or put in force
+	// whose approval levels nobody could complete (decisions §921). The last is
+	// a warning on a workflow that was stored (`approval_warnings`).
+	workflow_level_band_empty: (p, t) =>
+		typeof p.step === 'number' && typeof p.level === 'number'
+			? t('refusal.workflowLevelBandEmpty', { step: p.step, level: p.level })
+			: null,
+	workflow_level_approvers_short: (p, t) =>
+		typeof p.step === 'number' &&
+		typeof p.level === 'number' &&
+		typeof p.required === 'number' &&
+		typeof p.people === 'number'
+			? t('refusal.workflowLevelApproversShort', {
+					step: p.step,
+					level: p.level,
+					required: p.required,
+					people: p.people
+				})
+			: null,
+	workflow_levels_share_approvers: (p, t) =>
+		typeof p.step === 'number' && Array.isArray(p.levels)
+			? t('refusal.workflowLevelsShareApprovers', {
+					step: p.step,
+					levels: formatList(p.levels, 'and')
+				})
+			: null,
+	workflow_levels_may_share_approvers: (p, t) =>
+		typeof p.step === 'number' && Array.isArray(p.levels)
+			? t('refusal.workflowLevelsMayShareApprovers', {
+					step: p.step,
+					levels: formatList(p.levels, 'and')
+				})
+			: null,
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {
 		const status = str(p, 'status');
