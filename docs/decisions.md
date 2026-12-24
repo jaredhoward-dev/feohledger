@@ -50048,7 +50048,7 @@ things read `vendor_id` as if it said whose request it was.
    between, whether or not the caller sent the vendor it was shown. Reject locks
    the request alone and never a vendor, so it cannot close the circle. Staging
    (portal, AP, ERP sync) already locks the vendor first, and there is no
-   withdraw path.
+   withdraw path. An erasure locks requests by id, on a vendor it does not hold when a merge moved them, so a merge locks its vendors' requests in id order before it writes any.
 
 **Rejected.** Not moving decided requests in a merge: the canonical's history
 and its supplier's portal page would lose them, and retired vendors would keep
@@ -50236,7 +50236,7 @@ around every test.
 1. **Certain is refused, possible is warned about.** Refused: a band with its minimum above its maximum (`workflow_level_band_empty`), an `any` level asking for more approvals than it has people (`workflow_level_approvers_short`), and levels that clash on every invoice (`workflow_levels_share_approvers`). Levels that clash on some invoices only are stored, and the workflow's response lists them (`approval_warnings`), which the builder shows above the canvas.
 2. **An escalation target counts when it can arrive.** Targets are added to the people a level has only when `escalation_hours` is set, as the runtime does. A person named twice, or both named and a target, is one person. A level that names nobody is open to every approver and is never short.
 3. **One statement of who can sign what.** The sharing-out is `approval_chain._share_out` over `_ways_to_clear`, and which levels meet is `resolve_applicable_levels`, asked about sample invoices: an amount from every range the bands make, and every value a routing rule mentions, plus one it does not. A level for IT and one for HR that both name the same person are therefore no clash.
-4. **The rule belongs to the doors, not to the schema.** `services/workflow_signability.py` is asked by create, edit, import and an experiment's save (422), and by restore, switching on and starting an experiment (409). Nothing that reads a workflow or decides an approval asks it, so a stored definition still loads and an invoice in review still runs on its frozen steps.
+4. **The rule belongs to the doors, not to the schema.** `services/workflow_signability.py` is asked by create, edit, import and an experiment's save (422), and by restore, switching on (the arms of an experiment running on the workflow included) and starting an experiment (409). Nothing that reads a workflow or decides an approval asks it, so a stored definition still loads and an invoice in review still runs on its frozen steps.
 5. **The adaptive threshold does not ask.** It changes one amount on steps already in force. Refusing it would mend nothing, and a workflow with an inverted band does approve invoices today.
 6. **The editor says it first.** Under the level while it is typed, and again on Save, which is not sent and opens the step. Only the clash between levels is left to the server.
 7. **A list that cannot be read is never drawn as an empty one.** An empty approver list opens the level to everyone who may approve. The level says its approvers cannot be read and asks for a choice: people, or "Anyone who can approve". It cannot be saved until then. The same goes for a level's rules and escalation targets, and for a level that is not an object. An empty approver list now says in words that anyone can sign.
@@ -50245,7 +50245,9 @@ around every test.
 - A short level is refused even if an amount band or a rule limits it, since it can clear for nobody it applies to.
 - Amounts are taken from zero up, so a level with a minimum of 0 counts as applying to every invoice.
 - An invoice with no exchange rate meets every band at once (fail closed). Warning about that would flag most tiered chains that reuse a person, so it is not judged.
-- Past 500 combinations of amounts and rule values, the conditions are not worked through: levels that would clash if they all applied are warned about, and only levels without any condition can be refused. Levels are not judged together past 50 levels or 100 signatures, which bounds the work one save can ask for.
+- Past 500 combinations of amounts and rule values, the conditions are not worked through: levels that would clash if they all applied are warned about, and only levels without any condition can be refused. Levels are not judged together past 50 levels or 100 signatures. One chain's judging has a total bound as well (`_MAX_WORK`), because it runs on the event loop: a hard chain inside those limits took two seconds. Past it, what was found so far is a warning and nothing is refused.
+- An approval step that is switched off is judged too. Switching it on again is one click on the same steps.
+- An edit to a level that cannot be read starts from what is drawn (`patchedLevel`), so renaming it does not turn its missing approver list into "anyone".
 
 **Not judged:** whether the people named are still members (§873 does, when it is switched on), segregation of duties, the CFO gate. These depend on the invoice or the day.
 
@@ -50307,6 +50309,7 @@ Docs: `backend/docs/workflow-design.md`, `backend/docs/api-reference.md`, `docs/
 3. **Every lock wait is bounded at 30 seconds** (`tenant_deletion.LOCK_TIMEOUT`), in this transaction and the last one, the deletes included. It is `SET LOCAL`, so it does not stay on the pooled connection. The limit is per lock, as Postgres counts it.
 4. **The message states where the run stands.** Before the drop: nothing was removed. On a re-run whose database had already gone: this run removed nothing. At the end: the database and the documents are gone, with the count, what became of the ERP access, and that the organisation, its accounts and its other records are still there. Each says to run it again.
 5. **The last step counts clients too.** No path can link one by then. `ON DELETE SET NULL` would hide it if that ever stopped being true.
+6. **Any failure after the drop says what is left.** Storage that refuses the sweep, or a database error in the last step, ends in the same `TenantDeletionError`: what is gone, that the documents may not be, and that a re-run finishes. The cause is named by its type only.
 6. **The refusal gives a number, not the clients' slugs,** in the first check as well, like the shared-account refusal of §877.
 
 A self-service closure is unchanged: it already holds the same locks from its checks to its commit.

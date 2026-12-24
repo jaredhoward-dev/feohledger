@@ -268,7 +268,10 @@ class TaxFilingAdapter(Protocol):
         """What became of a batch submitted earlier under
         ``submission_reference``. Read-only: never submits or re-submits.
         ``pending`` when the partner has not finished; a final status only on
-        the partner's explicit word (the caller checks it, ``final_answer``).
+        the partner's explicit word (the caller checks it, ``final_answer``). A
+        batch the partner does not know is ``pending``, never ``rejected``: the
+        account asked may not be the one it was sent from, and a rejection
+        frees the key for a second filing.
         Raises ``FilingStatusUnsupportedError`` when the provider has no
         confirmed way to ask."""
         ...
