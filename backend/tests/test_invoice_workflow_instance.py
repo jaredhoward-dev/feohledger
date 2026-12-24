@@ -509,6 +509,107 @@ async def test_the_trail_names_who_keyed_a_bill_already_in_review(realdb):
     assert (await _invoice(realdb, invoice_id)).segregation_actor_ids == [keyer]
 
 
+def test_the_trail_names_its_keyers_once_each_in_the_order_they_keyed():
+    """``keyers_in_trail``, the one reading of the trail (decisions §891, §955)."""
+    from app.services.workflow_engine import keyers_in_trail
+
+    clerk, manager, cfo = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    started = "invoice.manual_entry_started"
+    assert keyers_in_trail([("invoice.edited", manager, {})]) == ()
+    assert keyers_in_trail([(started, clerk, {"via": "bulk_status", **_MOVED})]) == ()
+    trail = [
+        (started, clerk, {"via": "edit", **_MOVED}),
+        ("invoice.edited", clerk, {"changes": {}}),
+        ("invoice.submitted_for_review", clerk, {"new_status": "ready_for_review"}),
+        ("invoice.edited", cfo, {"changes": {}}),
+        ("invoice.status_changed", cfo, {"new_status": "new"}),
+        ("invoice.line_items_edited", manager, None),
+        (started, None, {"via": "edit", **_MOVED}),
+    ]
+    assert keyers_in_trail(trail) == (clerk, manager)
+
+
+async def _verdict_and_door(realdb, role: str, invoice_id) -> tuple[dict | None, dict | None]:
+    """The page's Approve refusal for ``role`` and what the door then answers."""
+    refused, _ = await _shown(realdb, role, invoice_id)
+    door = await _approve(realdb, role, invoice_id)
+    return refused, (door.json()["detail"] if door.status_code != 200 else None)
+
+
+@pytest.mark.parametrize("workflow", ["manual", "chain", "none"])
+async def test_the_page_refuses_the_keyer_the_trail_names_as_the_door_does(realdb, workflow):
+    """An invoice in review with no instance yet: the door stamps the trail's
+    keyer before judging, so the page, the queue and the door all refuse them,
+    and looking writes nothing (decisions §955)."""
+    if workflow == "none":
+        async with realdb.sessionmaker("a")() as s:
+            for definition in (await s.execute(select(WorkflowDefinition))).scalars():
+                definition.is_active = False
+            await s.commit()
+    else:
+        await _active(
+            realdb,
+            _steps(realdb, approver_strategy=workflow) if workflow == "manual" else _steps(realdb),
+        )
+    invoice_id = await _stored(realdb)
+    await _trail(realdb, invoice_id, *_TRAILS["edit"])
+
+    refused, queued = await _shown(realdb, "ap_manager", invoice_id)
+    assert refused is not None and refused["code"] == "approval_segregation"
+    assert queued is False
+    # Looking wrote nothing.
+    assert await _instances(realdb, invoice_id) == []
+    assert (await _invoice(realdb, invoice_id)).segregation_actor_ids is None
+
+    door = await _approve(realdb, "ap_manager", invoice_id)
+    assert door.status_code == 403, door.text
+    assert door.json()["detail"]["code"] == refused["code"]
+    if workflow != "chain":
+        # Under a chain the door judges the instance it has just created, the
+        # page none; the code is the contract (§891).
+        assert door.json()["detail"].get("params") == refused.get("params")
+
+
+async def test_the_page_and_the_door_agree_for_everyone_else_on_a_keyed_bill(realdb):
+    """The control: the trail's keyer is the only one it refuses."""
+    await _active(realdb, _steps(realdb, approver_strategy="manual"))
+    invoice_id = await _stored(realdb)
+    await _trail(realdb, invoice_id, *_TRAILS["bulk"])
+    assert await _shown(realdb, "cfo", invoice_id) == (None, True)
+    refused, door = await _verdict_and_door(realdb, "ap_manager", invoice_id)
+    assert refused is not None and door is not None
+    assert (refused["code"], door["code"]) == ("approval_segregation", "approval_segregation")
+    signed = await _approve(realdb, "cfo", invoice_id)
+    assert (signed.status_code, signed.json()["status"]) == (200, "approved")
+
+
+async def test_the_queue_reads_the_trail_once_for_a_page(realdb, monkeypatch):
+    """No query per row: the keyers of every instance-less invoice on the page
+    are read together (decisions §955)."""
+    from app.services import workflow_engine
+
+    await _active(realdb, _steps(realdb, approver_strategy="manual"))
+    keyed = [await _stored(realdb) for _ in range(3)]
+    for invoice_id in keyed:
+        await _trail(realdb, invoice_id, *_TRAILS["edit"])
+    calls: list[int] = []
+    real = workflow_engine.recorded_keyers_by_invoice
+
+    async def counted(db, invoices):
+        calls.append(len(invoices))
+        return await real(db, invoices)
+
+    monkeypatch.setattr(workflow_engine, "recorded_keyers_by_invoice", counted)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        queue = await c.get("/api/invoices", params={"awaiting_my_decision": "true"})
+    assert queue.status_code == 200, queue.text
+    assert not any(str(i) in queue.text for i in keyed)
+    # One read for the queue's rows (and at most one more for the page's own),
+    # never one per row.
+    read = [n for n in calls if n]
+    assert len(read) <= 2 and max(read) >= 3, calls
+
+
 @pytest.mark.parametrize("strategy", ["manual", "chain"])
 @pytest.mark.parametrize("earlier", ["none", "push", "rejection"])
 async def test_a_draft_stored_without_a_workflow_goes_to_a_person(realdb, strategy, earlier):
