@@ -50,6 +50,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import MAX_PAGE
 from app.api.refusals import statement_currency
 from app.models.bank_reconciliation import BankStatement, BankTransaction
@@ -327,7 +328,14 @@ async def _statement_by_hash(
     ).scalar_one_or_none()
 
 
-@router.post("/upload", response_model=BankStatementResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/upload",
+    response_model=BankStatementResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {409: "The same statement is being imported at the same time; retry."}
+    ),
+)
 async def upload_statement(
     response: Response,
     period_start: Annotated[IsoDate, Form()],
@@ -935,7 +943,14 @@ async def get_statement(
 
 
 @router.post(
-    "/{statement_id}/transactions/{transaction_id}/resolve", response_model=BankStatementResponse
+    "/{statement_id}/transactions/{transaction_id}/resolve",
+    response_model=BankStatementResponse,
+    responses=refusal_responses(
+        {
+            404: "No such statement, transaction or payment.",
+            409: "The payment is already matched to another bank transaction.",
+        }
+    ),
 )
 async def resolve_transaction(
     statement_id: uuid.UUID,
