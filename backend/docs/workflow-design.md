@@ -93,7 +93,9 @@ Every engine 409 is a coded refusal (`api/refusals.coded_refusal`), so a client 
 
 Every path that creates an `Invoice` calls
 `workflow_engine.create_workflow_instance` in the same transaction (decisions
-§891); `tests/test_invoice_workflow_instance.py` fails on one that does not.
+§891), or `create_workflow_instances` when it creates many together, as the
+CSV import does for a file's rows (decisions §943);
+`tests/test_invoice_workflow_instance.py` fails on one that does neither.
 The instance is where a chain's levels, the review round that approval links
 bind and an ERP push's claim are recorded.
 
