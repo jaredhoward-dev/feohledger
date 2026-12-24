@@ -37,6 +37,8 @@ from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from app.services.email_text import product_name_for_email
+
 logger = logging.getLogger(__name__)
 
 # Platform defaults — used for any brand field the tenant hasn't set. Kept in
@@ -85,7 +87,7 @@ class BrandContext:
     unset, since "" cleanly means "render nothing" for both <img> and <a>.
     """
 
-    product_name: str
+    product_name: str  # as typed; mail prints brand_name_in_mail() instead
     logo_url: str
     accent_color: str
     support_url: str
@@ -369,27 +371,48 @@ def _platform_mark_header(brand: BrandContext, *, max_height_pt: float, name_sty
 # ---------------------------------------------------------------------------
 
 
+# Characters that end or split a display name written without quotes: a comma
+# or an "@" in one would add a second sender to the From header, and the
+# brackets of a defanged dot do not parse there at all.
+_FROM_NAME_SPECIALS = re.compile(r"[()<>@,:;\\\[\]]")
+
+
+def brand_name_in_mail(brand: BrandContext) -> str:
+    """The product name as every part of a mail prints it (decisions §937).
+
+    ``product_name`` is what an admin typed, and a mail client makes a live
+    link of a domain in it. So mail never prints the field itself: the From
+    name, the header, the footer, the document title and the default button's
+    label all read this. A brand that is a domain stays readable
+    (``Acme[.]io``). The app, PDFs and exports show the name as typed.
+    ``tests/test_email_names_static.py`` fails on a mail builder that prints
+    the field.
+    """
+    return product_name_for_email(brand.product_name, fallback=PLATFORM_PRODUCT_NAME)
+
+
 def brand_email_from(brand: BrandContext, base_from_address: str) -> str:
     """Compose an RFC 5322 ``From`` value with the tenant product name.
 
     Keeps the configured sending address (the deliverable identity) and only
     swaps the display name to the tenant's product name, e.g.
-    ``Acme Pay <no-reply@platform.com>``. Falls back to the bare address if the
-    product name is empty (it never is — it carries a platform default) or the
-    address already includes a display name.
+    ``Acme Pay <no-reply@platform.com>``. An address that already includes a
+    display name is returned as it is. A name with a character that means
+    something in the header is quoted (``"Acme[.]io" <...>``).
     """
-    name = (brand.product_name or "").strip()
     addr = (base_from_address or "").strip()
     if not addr or "<" in addr:
         # Already a full "Name <addr>" or empty — leave as-is.
         return addr or base_from_address
-    if not name:
+    # Dropping a quote can join a domain (`acme".com`), so the filter runs again.
+    # "=?" opens an RFC 2047 encoded word, which a client may decode, even
+    # inside quotes, into text the filter never saw.
+    shown = product_name_for_email(brand_name_in_mail(brand).replace('"', "")).replace("=?", "= ?")
+    if not shown:
         return addr
-    # Sanitize the display name for the header: no quotes / control chars that
-    # could break the From line. Product name is length-capped + stripped by the
-    # schema, but be defensive on read.
-    safe = name.replace('"', "").replace("\r", "").replace("\n", "").strip()
-    return f"{safe} <{addr}>"
+    if _FROM_NAME_SPECIALS.search(shown):
+        shown = '"' + shown.replace("\\", "\\\\") + '"'
+    return f"{shown} <{addr}>"
 
 
 def platform_email_mark_url(public_url: str | None) -> str:
@@ -446,7 +469,7 @@ def brand_email_html_header(brand: BrandContext, *, public_url: str | None) -> s
     PII-free. Returns a fragment (no <html>/<body>);
     ``email_adapters.layout.render_email`` places it in the document.
     """
-    name = _escape_html(brand.product_name)
+    name = _escape_html(brand_name_in_mail(brand))
     accent = brand.accent_color  # already a validated hex literal or platform default
     img = _email_mark_img(brand, public_url)
     label = f'{img}<span style="vertical-align:middle">{name}</span>' if img else name

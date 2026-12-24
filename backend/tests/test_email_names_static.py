@@ -1,15 +1,15 @@
 """No mail builder prints text someone typed that skipped the filters
-(decisions §809, §882).
+(decisions §809, §882, §937).
 
 A static walk over every module under ``app/`` that builds mail (it names
-``EmailMessage``, ``send_email``, the email catalogue or
-``RenderedNotification``). In each function it finds the places typed text is
+``EmailMessage``, ``send_email``, the email catalogue,
+``RenderedNotification`` or ``brand_email_*``). In each function it finds the places typed text is
 printed (an f-string, a ``translate`` / ``portal_string`` keyword, a layout block
 or ``EmailMessage`` itself) and fails on:
 
 * a workspace's, person's or supplier's name, an invoice or contract number, or
   a reason, by variable (``org_name``, ``full_name``, ``invoice_number``,
-  ``reason``, ...) or by attribute (``org.name``, ``vu.full_name``,
+  ``reason``, ...), a white-label ``product_name``, or by attribute (``org.name``, ``vu.full_name``,
   ``invoice.invoice_number``, ``schedule.name``, ...), also inside ``a or b``,
   ``str(...)`` and any other call but a filter;
 * a variable assigned from one of those (``ref = invoice.invoice_number or ...``);
@@ -62,6 +62,8 @@ NAME_VARS = frozenset(
         "invoice_number",
         "contract_number",
         "po_number",
+        # A white-label brand
+        "product_name",
         # Sentences
         "reason",
         "note",
@@ -94,6 +96,8 @@ FILTERS = frozenset(
         "workspace_label_for_email",
         "reference_for_email",
         "vendor_name_for_email",
+        "product_name_for_email",
+        "brand_name_in_mail",
         "free_text_for_email",
         "lines_for_email",
         # Functions that filter what they are given, and are scanned here
@@ -109,6 +113,7 @@ NAME_KEYWORDS = frozenset(
     {
         *("org", "org_name", "workspace", "partner", "child", "company"),
         *("name", "number", "vendor", "reason", "note", "ref"),
+        *("product", "product_name", "brand"),
     }
 )
 #: Blocks of the HTML layout, and the message itself: what they are given is
@@ -123,7 +128,7 @@ PRINTING_CALLS = frozenset(
         "email_fallback_link",
     }
 )
-MAIL_MARKERS = ("EmailMessage", "send_email", "email_catalogue", "RenderedNotification")
+MAIL_MARKERS = ("EmailMessage", "send_email", "email_catalogue", "RenderedNotification", "brand_email_")
 
 #: (file, function, printed expression) → why it is not mail text. Keep it
 #: short: each entry is a place the guard was shown a name that is never put
@@ -374,6 +379,39 @@ def test_the_guard_catches_people_references_and_reasons(tmp_path):
     for name in ("code", "card", "row", "chat", "why", "rebound"):
         assert any(f" {name}: " in f for f in found), name
     assert not any(" good:" in f for f in found), found
+
+
+def test_the_guard_catches_a_brand_name_as_typed(tmp_path):
+    """The shapes §937 fixed: the header and footer (behind an escape), the From
+    name, the default button's label; the filtered name passes in each."""
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / "branding.py").write_text(
+        "def brand_email_header(brand):\n"
+        "    name = _escape_html(brand.product_name)\n"
+        "    return f'<div>{name}</div>'\n"
+        "def brand_email_from(brand, addr):\n"
+        "    name = (brand.product_name or '').strip()\n"
+        "    safe = name.replace('x', '')\n"
+        "    return f'{safe} <{addr}>'\n"
+        "def label(brand):\n"
+        "    return translate('k', None, product=brand.product_name)\n"
+        "def subject(brand):\n"
+        "    return EmailMessage(to='v', subject='From ' + brand.product_name, body_text='')\n"
+        "def good(brand, addr):\n"
+        "    name = _escape_html(brand_name_in_mail(brand))\n"
+        "    label = translate('k', None, product=brand_name_in_mail(brand))\n"
+        "    return f'{name} {label}'\n"
+    )
+    found = _findings(app_dir)
+    for name in ("brand_email_header", "brand_email_from", "label", "subject"):
+        assert any(f" {name}: " in f for f in found), name
+    assert not any(" good:" in f for f in found), found
+
+
+def test_the_guard_reads_every_module_that_puts_the_brand_in_a_mail():
+    for module in ("services/branding.py", "services/email_adapters/layout.py"):
+        assert any(marker in (APP / module).read_text() for marker in MAIL_MARKERS), module
 
 
 if __name__ == "__main__":  # pragma: no cover - a local listing

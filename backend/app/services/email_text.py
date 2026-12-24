@@ -31,8 +31,10 @@ between Latin letters, or after ``www``.
 
 :func:`reference_for_email` (an invoice or contract number) and
 :func:`vendor_name_for_email` only defang: people match on both, so no part is
-dropped or cut. :func:`lines_for_email` is the filter for a whole body someone
-wrote (decisions §882). :func:`name_has_link` asks the same question before a name is stored.
+dropped or cut. :func:`product_name_for_email` does the same for a white-label
+brand; mail reads it through ``branding.brand_name_in_mail`` (decisions §937).
+:func:`lines_for_email` is the filter for a whole body someone wrote (decisions
+§882). :func:`name_has_link` asks the same question before a name is stored.
 
 Both defang (decisions §881): a domain in any script, with a port, a path,
 userinfo or an unspaced script's text around it, and four numbers of 0 to 255
@@ -314,6 +316,13 @@ def vendor_name_for_email(value: object, *, fallback: str = "") -> str:
     reference it loses its angle brackets, as every name does in mail."""
     text = _MARKUP.sub("", _printable(str(value or "")))
     return _defanged_line(text, MAX_VENDOR_NAME_LENGTH) or fallback
+
+
+def product_name_for_email(value: object, *, fallback: str = "") -> str:
+    """A white-label product name for an email (decisions §937): read as a
+    supplier's name is, because a brand may be a domain. ``Acme.io`` reads
+    ``Acme[.]io`` and ``www.acme.com`` is still named, not dropped."""
+    return vendor_name_for_email(value, fallback=fallback)
 
 
 # Full-width letters and digits, and the mathematical alphabets (`𝐞𝐯𝐢𝐥`).
