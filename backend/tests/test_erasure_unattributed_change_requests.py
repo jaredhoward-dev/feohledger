@@ -129,7 +129,7 @@ async def test_a_moved_request_with_no_origin_is_listed_and_left(realdb, mk):
 
     result = await _erase(realdb, mk, dup)
 
-    # Either could have been the duplicate's: both are listed, oldest first.
+    # Either could have been the duplicate's: both are listed.
     assert sorted(_ids(result)) == sorted([moved, canonicals_own])
     assert {r.vendor_id for r in result.unattributed_change_requests} == {canonical}
     assert result.record_counts["change_requests_origin_unknown"] == 2
