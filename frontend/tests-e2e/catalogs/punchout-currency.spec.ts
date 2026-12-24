@@ -53,6 +53,8 @@ const pending: PunchoutSession = {
 	cart_total: null,
 	currency: null,
 	cart_refusal: null,
+	cart_overdue: false,
+	cart_overdue_in_seconds: null,
 	returned_at: null,
 	converted_requisition_id: null,
 	created_at: '2026-01-01T00:00:00Z',
@@ -166,29 +168,105 @@ test('a refused cart says why, until the supplier sends one that is accepted', a
 	await expect(modal.getByTestId('punchout-cart-refusal')).toHaveCount(0);
 });
 
-test('a session that has waited with no cart says what to check', async ({ page }) => {
+/** Still waiting, and past the wait the server allows. */
+const overdue: PunchoutSession = { ...pending, cart_overdue: true };
+
+/** Count the reads of the session. Call before `startPunchout`. */
+function countSessionReads(page: Page): () => number {
+	let reads = 0;
+	page.on('request', (r) => {
+		if (r.url().endsWith(`/api/catalogs/punchout/sessions/${SESSION_ID}`)) reads += 1;
+	});
+	return () => reads;
+}
+
+test('a waiting session already overdue when it is read says what to check', async ({ page }) => {
+	const modal = await startPunchout(page, () => overdue);
+	await expect(modal.getByTestId('punchout-cart-overdue')).toHaveText(
+		en['catalogs.punchout.cartNotArrived']
+	);
+	await expect(modal.getByRole('alert')).toHaveCount(0);
+});
+
+test('the note appears by itself when the wait runs out, from one more read', async ({ page }) => {
 	// A return that is not verified writes nothing to the session (decisions
-	// §913), so the panel speaks from the session's own age, at the buyer's check.
-	let current: PunchoutSession = { ...pending, created_at: new Date().toISOString() };
+	// §913); the server says when it has waited too long (§916).
+	await page.clock.install();
+	const reads = countSessionReads(page);
+	let current: PunchoutSession = { ...pending, cart_overdue_in_seconds: 180 };
 	const modal = await startPunchout(page, () => current);
 	const refresh = modal.getByRole('button', { name: 'Refresh — has the cart returned?' });
 	const note = modal.getByTestId('punchout-cart-overdue');
-	await expect(note).toHaveCount(0);
+	await expect(refresh).toBeVisible();
+	expect(reads()).toBe(1);
 
-	// Just started: the usual "no cart yet", and no note.
+	// A Refresh before then: the usual "no cart yet", no note, and the wait is
+	// taken from the newer answer.
+	current = { ...pending, cart_overdue_in_seconds: 60 };
 	await refresh.click();
 	await expect(page.getByText('No cart returned yet')).toBeVisible();
 	await expect(note).toHaveCount(0);
+	expect(reads()).toBe(2);
 
-	// Still pending well after it started: the note, in place of the toast.
-	current = { ...pending, created_at: '2026-01-01T00:00:00Z' };
+	// The live region is on the page before the note is, so it is announced.
+	const region = modal.getByRole('status').filter({ hasText: 'Status' });
+	await expect(region).toBeVisible();
+	current = overdue;
+	await page.clock.fastForward(60_000);
+	await expect(region.getByTestId('punchout-cart-overdue')).toHaveText(
+		en['catalogs.punchout.cartNotArrived']
+	);
+	expect(reads()).toBe(3);
+
+	// Said once: another Refresh changes nothing in the live region.
+	await region.evaluate((el) => {
+		const seen = window as unknown as { regionChanges: number };
+		seen.regionChanges = 0;
+		new MutationObserver((list) => (seen.regionChanges += list.length)).observe(el, {
+			childList: true,
+			characterData: true,
+			subtree: true
+		});
+	});
+	const answered = page.waitForResponse(`**/api/catalogs/punchout/sessions/${SESSION_ID}`);
 	await refresh.click();
-	await expect(note).toHaveText(en['catalogs.punchout.cartNotArrived']);
-	await expect(modal.getByRole('alert')).toHaveCount(0);
+	await answered;
+	await expect(refresh).toBeEnabled();
+	expect(
+		await page.evaluate(() => (window as unknown as { regionChanges: number }).regionChanges)
+	).toBe(0);
+
+	// And no poll follows it.
+	await page.clock.fastForward(3_600_000);
+	expect(reads()).toBe(4);
 
 	// A cart that is accepted clears it.
 	current = returned;
 	await refresh.click();
 	await expect(modal.getByText('Cart total')).toBeVisible();
 	await expect(note).toHaveCount(0);
+});
+
+test('the one read is not repeated, whatever it answers', async ({ page }) => {
+	await page.clock.install();
+	const reads = countSessionReads(page);
+	const modal = await startPunchout(page, () => ({ ...pending, cart_overdue_in_seconds: 30 }));
+	await expect(modal.getByText('Awaiting cart')).toBeVisible();
+	const second = page.waitForResponse(`**/api/catalogs/punchout/sessions/${SESSION_ID}`);
+	await page.clock.fastForward(30_000);
+	await second;
+	await page.clock.fastForward(3_600_000);
+	expect(reads()).toBe(2);
+	await expect(modal.getByTestId('punchout-cart-overdue')).toHaveCount(0);
+});
+
+test('closing the panel drops the read it was waiting to make', async ({ page }) => {
+	await page.clock.install();
+	const reads = countSessionReads(page);
+	const modal = await startPunchout(page, () => ({ ...pending, cart_overdue_in_seconds: 180 }));
+	await expect(modal.getByText('Awaiting cart')).toBeVisible();
+	await modal.getByRole('button', { name: 'Close' }).click();
+	await expect(modal).toHaveCount(0);
+	await page.clock.fastForward(3_600_000);
+	expect(reads()).toBe(1);
 });

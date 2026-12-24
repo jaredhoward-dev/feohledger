@@ -277,7 +277,7 @@ book the requisition, its approval cap and its budget draw in an invented one.
 | Endpoint | Auth | Notes |
 |----------|------|-------|
 | `POST /catalogs/{id}/punchout/start` | admin / ap_manager / **ap_clerk** | Buyers shop, so a clerk may start. 422 coded refusal (`detail = {code, message, params}`, `api/refusals.punchout_start_refusal_detail`): `catalog_not_punchout` / `no_punchout_url` / `punchout_not_configured` / `punchout_provider_not_configured` / `punchout_secret_host_unbound` / `punchout_secret_host_mismatch` (decisions §895) — fails closed. The web app states each in the reader's language (`frontend/src/lib/api/codedRefusals.ts`). |
-| `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart, or `cart_refusal`: why the last cart was not accepted (below). |
+| `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart, or `cart_refusal`: why the last cart was not accepted, or `cart_overdue`: it has waited too long for one (below). |
 | `POST /catalogs/punchout/sessions/{id}/convert` | admin / ap_manager / ap_clerk | Returned cart → requisition. **Idempotent + row-locked** (`SELECT … FOR UPDATE` on the session; a session already carrying `converted_requisition_id` returns its existing requisition with `created=false`). Reuses `requisition_service` primitives (`line_total` / `recompute_total` / `next_requisition_number`) — never duplicated. |
 | `POST /catalogs/punchout/return/{slug}` | **PUBLIC-by-design** | The supplier cart return. No JWT. A refused cart (`invalid_cart_currency` / `invalid_cart_line` / `mixed_cart_currency`) is a silent 204 here; the buyer reads why on the session (below). |
 
@@ -325,7 +325,7 @@ redirect, and nothing about it reaches the supplier.
   from the newest such row (`catalog_service.last_cart_refusal`). It is `null`
   when no cart was refused and once one is accepted. In `lambda` audit mode the
   row lands moments after the 204, so a refresh can be one read behind.
-- `PunchoutModal` shows it on Refresh in the reader's language
+- `PunchoutModal` shows it when it reads the session, in the reader's language
   (`frontend/src/lib/api/codedRefusals.ts`): `invalid_cart_currency`,
   `mixed_cart_currency`, `invalid_cart_line`, `unreadable_cart` (a body that does
   not parse or names no BuyerCookie, matched by the return URL's cookie) and
@@ -357,17 +357,26 @@ session that is not pending) name no session waiting on that cart.
   `no_buyer_cookie`, `buyer_cookie_mismatch`, `unknown_session`,
   `session_not_pending`, `cart_refused`. The line carries no tenant, cookie or
   payload. It is the line a log metric filter counts by reason.
-- **Stated to the buyer from the session's own age.** When the buyer presses
-  Refresh on a session that is still `pending`, has no `cart_refusal`, and
-  started at least three minutes earlier (`punchoutCartOverdue`,
-  `PUNCHOUT_CART_OVERDUE_MS` in `frontend/src/lib/types/catalog.ts`),
-  `PunchoutModal` shows a note in place of the "no cart yet" toast: no cart has
-  reached the workspace, and if one was sent it was not accepted as the
-  supplier's, so an administrator should check the return address and signing
-  secret agreed with the supplier (`catalogs.punchout.cartNotArrived`, six
-  locales, in the main catalogue: it is the panel's own sentence, not a code
-  the server sends, so it is not in `codedRefusals.ts`). It is a `role="status"` note, not an alert: it says what to check,
-  not what happened. A stated refusal or an accepted cart replaces it.
+- **Stated to the buyer from the session's own age, by the server's clock**
+  (decisions §916). The session read carries `cart_overdue` (it has waited
+  `catalog_service.CART_OVERDUE_AFTER`, three minutes, or longer) and, until
+  then, `cart_overdue_in_seconds` (rounded up). Both are measured by the
+  database's clock, the one that stamped `created_at`; the browser's clock is
+  never read. They are `false` / `null` for a session that has its cart, has a
+  `cart_refusal`, or is expired or cancelled.
+- **Shown without a Refresh.** `PunchoutModal` shows the note whenever the
+  session it holds says `cart_overdue`. While the panel is open it sets one
+  timer from `cart_overdue_in_seconds` and reads the session once more when it
+  runs out; it never polls, a Refresh in between re-times the read from the
+  newer answer, and closing the panel cancels it. The note replaces the "no
+  cart yet" toast and says no cart has reached the workspace, and if one was
+  sent it was not accepted as the supplier's, so an administrator should check
+  the return address and signing secret agreed with the supplier
+  (`catalogs.punchout.cartNotArrived`, six locales, in the main catalogue: it
+  is the panel's own sentence, not a code the server sends, so it is not in
+  `codedRefusals.ts`). It appears inside the panel's `role="status"` region, so
+  it is announced once; it is not an alert, because it says what to check, not
+  what happened.
 
 ### The cart's own currency is a rejection path
 

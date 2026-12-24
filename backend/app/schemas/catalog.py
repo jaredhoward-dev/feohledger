@@ -276,6 +276,12 @@ class PunchoutSessionResponse(BaseModel):
     # Why the last cart the supplier sent was not accepted, while the session
     # still waits for one. ``null`` when none was refused, or once one returns.
     cart_refusal: CodedRefusal | None = None
+    # Whether the session has waited too long for a cart, by the server's clock
+    # (``catalog_service.CART_OVERDUE_AFTER``, decisions §916), and until it
+    # has, the seconds left. Both are quiet (``false`` / ``null``) for a session
+    # that has its cart, was refused one, or is over.
+    cart_overdue: bool = False
+    cart_overdue_in_seconds: int | None = None
     returned_at: str | None
     converted_requisition_id: str | None
     created_at: str
