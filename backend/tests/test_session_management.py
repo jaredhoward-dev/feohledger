@@ -871,3 +871,90 @@ def test_revoke_others_and_revoke_all_end_liveness(fake_redis):
     assert asyncio.run(sm.session_is_live(user_id, other)) is False
     asyncio.run(sm.revoke_user_sessions(user_id))
     assert asyncio.run(sm.session_is_live(user_id, keep)) is False
+
+
+# ---------------------------------------------------------------------------
+# A workspace turning its second-factor requirement on (decisions §961)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "method,expected",
+    [
+        ("password", True),
+        (None, True),  # unrecorded: the most restricted reading
+        ("", True),
+        ("password+mfa:totp", False),
+        ("password+mfa:passkey", False),
+        ("sso:okta", False),
+        ("saml:entra", False),
+    ],
+)
+def test_is_password_only_method(method, expected):
+    from app.services.session_management import is_password_only_method
+
+    assert is_password_only_method(method) is expected
+
+
+def test_revoke_password_only_membership_sessions_ends_only_those_in_the_workspace(fake_redis):
+    """Ends this workspace's sessions that passed no second factor (a bare
+    password, an unrecorded method, a phone's device session signed in with a
+    password alone), spares the caller's, and leaves the second-factor, the
+    identity-provider and the other workspace's sessions alone."""
+    from app.redis import track_session
+    from app.services import session_management
+
+    user_id = uuid.uuid4()
+    other_org = uuid.uuid4()
+    records = {
+        "password": {"method": "password", "org": str(ORG)},
+        "unrecorded": {"org": str(ORG)},
+        "device": {"method": "password", "org": str(ORG), "dev": "1"},
+        "totp": {"method": "password+mfa:totp", "org": str(ORG)},
+        "sso": {"method": "sso:okta", "org": str(ORG)},
+        "saml": {"method": "saml:entra", "org": str(ORG)},
+        "elsewhere": {"method": "password", "org": str(other_org)},
+        "mine": {"method": "password", "org": str(ORG)},
+    }
+    jtis = {name: str(uuid.uuid4()) for name in records}
+    for name, meta in records.items():
+        asyncio.run(
+            track_session(
+                user_id, jtis[name], ttl_seconds=1800, max_sessions=0, meta=json.dumps(meta)
+            )
+        )
+
+    with patch("app.services.session_management.settings") as fake:
+        fake.access_token_expire_minutes = 30
+        revoked = asyncio.run(
+            session_management.revoke_password_only_membership_sessions(
+                user_id, ORG, keep_jti=jtis["mine"]
+            )
+        )
+
+    ended = {"password", "unrecorded", "device"}
+    assert sorted(revoked) == sorted(jtis[name] for name in ended)
+    for name, jti in jtis.items():
+        blocked = f"token:blocked:{jti}" in fake_redis.strings
+        assert blocked is (name in ended), name
+    tracked = {m for (_, m) in fake_redis.zsets[f"active_jtis:{user_id}"]}
+    assert tracked == {jtis[name] for name in records if name not in ended}
+
+
+def test_revoke_password_only_membership_sessions_with_none_to_end(fake_redis):
+    from app.redis import track_session
+    from app.services import session_management
+
+    user_id = uuid.uuid4()
+    jti = str(uuid.uuid4())
+    meta = json.dumps({"method": "password+mfa:totp", "org": str(ORG)})
+    asyncio.run(track_session(user_id, jti, ttl_seconds=1800, max_sessions=0, meta=meta))
+
+    with patch("app.services.session_management.settings") as fake:
+        fake.access_token_expire_minutes = 30
+        revoked = asyncio.run(
+            session_management.revoke_password_only_membership_sessions(user_id, ORG)
+        )
+
+    assert revoked == []
+    assert f"token:blocked:{jti}" not in fake_redis.strings
