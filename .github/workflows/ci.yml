@@ -1956,10 +1956,12 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         env:
-          PUBLIC_API_URL: http://localhost:8000
+          # The names scripts/day-one/stack.sh gives the app and the API: one
+          # parent domain for both (decisions §938).
+          PUBLIC_API_URL: http://api.feoh.localhost:8000
           # See the e2e-shard job's Build step for why this is here.
-          PUBLIC_PLATFORM_DOMAINS: localhost
-          PUBLIC_SITE_URL: http://localhost:7777
+          PUBLIC_PLATFORM_DOMAINS: feoh.localhost
+          PUBLIC_SITE_URL: http://feoh.localhost:7777
         run: pnpm build
 
       - name: Cache Playwright browsers
@@ -1984,8 +1986,6 @@ jobs:
       - name: Run the day-one journey
         working-directory: frontend
         env:
-          PUBLIC_API_URL: http://localhost:8000
-          PUBLIC_PLATFORM_DOMAINS: localhost
           # The stack above wrote the tenant file this suite reads; a skip here
           # would mean it never ran. Fail instead.
           FEOH_REQUIRE_INTEGRATION: "1"

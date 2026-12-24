@@ -1,12 +1,13 @@
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 
-import { API_BASE, TENANT_ROOT_URL } from '../fixtures/env';
 import {
+	API_LOOPBACK,
 	REAL,
 	STATE_FILE,
 	awaitEmail,
 	expectNoPageOverflow,
 	inboxIds,
+	isTenantRoot,
 	readTenant,
 	totpCode,
 	totpStep,
@@ -104,7 +105,7 @@ function t(): DayOneTenant {
 }
 
 function api(path: string): string {
-	return `${API_BASE}${path}`;
+	return `${API_LOOPBACK}${path}`;
 }
 
 async function headers(page: Page): Promise<Record<string, string>> {
@@ -188,7 +189,7 @@ async function setPasswordFromLink(page: Page, link: string, email: string, pass
 	expect((await redeemed).status()).toBe(200);
 	await page.getByRole('link', { name: 'Go to sign in' }).click();
 	await submitLogin(page, email, password);
-	await page.waitForURL(TENANT_ROOT_URL);
+	await page.waitForURL(isTenantRoot);
 }
 
 /** The one set-password link in an email's text. */
@@ -525,5 +526,5 @@ test('admin signs back in through the TOTP challenge', async () => {
 	// a step none of them used.
 	await admin.locator('input[autocomplete="one-time-code"]').fill(await freshTotpCode());
 	await admin.getByRole('button', { name: /Verify/ }).click();
-	await admin.waitForURL(TENANT_ROOT_URL);
+	await admin.waitForURL(isTenantRoot);
 });

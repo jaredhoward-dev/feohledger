@@ -18,12 +18,19 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '../../..');
 
 /** What `stack.sh provision` writes: the first tenant and the address its
- *  admin's set-password link was emailed to — all add-tenant.sh prints. */
+ *  admin's set-password link was emailed to (all add-tenant.sh prints), and
+ *  where the stack's pieces are. */
 export interface DayOneTenant {
 	slug: string;
 	name: string;
 	admin_email: string;
 	mailpit_url: string;
+	/** The app without a tenant subdomain, as the browser names it. */
+	web_origin: string;
+	/** The API as the browser names it. */
+	api_origin: string;
+	/** The same API for requests made outside the browser. */
+	api_loopback_url: string;
 }
 
 export const STATE_FILE = resolve(
@@ -35,6 +42,30 @@ export const STATE_FILE = resolve(
 export function readTenant(): DayOneTenant | null {
 	if (!existsSync(STATE_FILE)) return null;
 	return JSON.parse(readFileSync(STATE_FILE, 'utf8')) as DayOneTenant;
+}
+
+/**
+ * Where the suite points, from the stack that is up; the defaults are
+ * `stack.sh`'s own, for a listing or typecheck with no stack.
+ *
+ * The browser opens the app at `<slug>.feoh.localhost` and calls the API at
+ * `api.feoh.localhost`: one site, as in production, which the QuickBooks
+ * connect's cookie needs (decisions §938). Chromium resolves `*.localhost` to
+ * loopback itself; Node asks the operating system, which may not, so requests
+ * made from the test process use `API_LOOPBACK`.
+ */
+const stack = readTenant();
+const WEB_ORIGIN = stack?.web_origin ?? 'http://feoh.localhost:7777';
+const web = new URL(WEB_ORIGIN);
+export const WEB_PORT = web.port;
+export const PLATFORM_DOMAIN = web.hostname;
+export const TENANT_ORIGIN = `${web.protocol}//${stack?.slug ?? 'dayone'}.${web.host}`;
+export const API_ORIGIN = stack?.api_origin ?? 'http://api.feoh.localhost:8000';
+export const API_LOOPBACK = stack?.api_loopback_url ?? 'http://127.0.0.1:8000';
+
+/** The tenant's root, where a sign-in lands, and none of its other pages. */
+export function isTenantRoot(url: URL): boolean {
+	return url.origin === TENANT_ORIGIN && url.pathname === '/';
 }
 
 /**

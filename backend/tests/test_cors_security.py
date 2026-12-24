@@ -225,7 +225,7 @@ _LOOPBACK_ORIGINS = [
     "http://localhost:7777",
     "http://acme.localhost:7777",
     "http://localhost:7801",  # a worktree's E2E_WEB_ORIGIN
-    "http://dayone.localhost:7777",
+    "http://dayone.feoh.localhost:7777",
 ]
 
 
@@ -299,8 +299,8 @@ def test_deployed_environment_keeps_an_explicitly_set_loopback_origin(caplog):
     from app.main import _cors_allow_origins
 
     with patched_setting("environment", "production"), caplog.at_level("WARNING"):
-        got = _cors_allow_origins(origins=["http://dayone.localhost:7777"], explicit=True)
-    assert got == ["http://dayone.localhost:7777"]
+        got = _cors_allow_origins(origins=["http://dayone.feoh.localhost:7777"], explicit=True)
+    assert got == ["http://dayone.feoh.localhost:7777"]
     assert "loopback origin in a deployed environment" in caplog.text
 
 
@@ -311,10 +311,10 @@ def test_explicit_is_read_from_the_fields_the_environment_set(monkeypatch):
 
     monkeypatch.delenv("FEOH_CORS_ORIGINS", raising=False)
     assert "cors_origins" not in Settings().model_fields_set
-    monkeypatch.setenv("FEOH_CORS_ORIGINS", '["http://dayone.localhost:7777"]')
+    monkeypatch.setenv("FEOH_CORS_ORIGINS", '["http://dayone.feoh.localhost:7777"]')
     s = Settings()
     assert "cors_origins" in s.model_fields_set
-    assert s.cors_origins == ["http://dayone.localhost:7777"]
+    assert s.cors_origins == ["http://dayone.feoh.localhost:7777"]
 
 
 @pytest.mark.asyncio

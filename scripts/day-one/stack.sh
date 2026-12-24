@@ -18,8 +18,9 @@
 #   migrate   run the deploy's migration step (against an empty database first)
 #   no-op     run the migration step AGAIN and fail unless it changed nothing
 #   serve     start the API container and wait for /api/health
-#   provision provision the first tenant the way add-tenant.sh does, and write
-#             its admin login for the suite to $DAY_ONE_STATE_DIR/tenant.json
+#   provision provision the first tenant the way add-tenant.sh does, and write what
+#             the suite needs (its admin's address, the origins) to
+#             $DAY_ONE_STATE_DIR/tenant.json
 #   all       up, build, migrate, serve, provision, no-op — in that order
 #   logs      the API container's log
 #   down      remove the API container and the stack, data included
@@ -42,6 +43,16 @@ API_PORT=${DAY_ONE_API_PORT:-8000}
 WEB_PORT=${DAY_ONE_WEB_PORT:-7777}
 export DAY_ONE_PG_PORT=$PG_PORT DAY_ONE_REDIS_PORT=$REDIS_PORT DAY_ONE_S3_PORT=$S3_PORT \
 	DAY_ONE_SMTP_PORT=$SMTP_PORT DAY_ONE_MAILPIT_PORT=$MAILPIT_PORT DAY_ONE_AWS_PORT=$AWS_PORT
+
+# The names the browser uses (docs/decisions.md §938): the app under one parent
+# domain and the API beside it, as in production (`acme.<domain>` and
+# `api.<domain>`), so the two are one site and a cookie the API sets for its
+# QuickBooks connect comes back. `dayone.localhost` and `localhost` are two
+# sites. Only Chromium resolves these names by itself: whatever runs outside the
+# browser (curl here, Playwright's own requests) uses 127.0.0.1.
+WEB_DOMAIN=feoh.localhost
+WEB_ORIGIN=http://${WEB_DOMAIN}:${WEB_PORT}
+API_ORIGIN=http://api.${WEB_DOMAIN}:${API_PORT}
 
 # The first tenant, as an operator would type it into add-tenant.sh.
 SLUG=${DAY_ONE_SLUG:-dayone}
@@ -118,10 +129,10 @@ FEOH_S3_ENDPOINT_URL=http://127.0.0.1:${S3_PORT}
 FEOH_S3_ACCESS_KEY=minioadmin
 FEOH_S3_SECRET_KEY=minioadmin
 FEOH_S3_BUCKET=invoices
-FEOH_PUBLIC_URL=http://localhost:${WEB_PORT}
-FEOH_API_PUBLIC_URL=http://localhost:${API_PORT}
-FEOH_TENANT_URL_TEMPLATE=http://{slug}.localhost:${WEB_PORT}
-FEOH_CORS_ORIGINS=["http://${SLUG}.localhost:${WEB_PORT}","http://localhost:${WEB_PORT}"]
+FEOH_PUBLIC_URL=${WEB_ORIGIN}
+FEOH_API_PUBLIC_URL=${API_ORIGIN}
+FEOH_TENANT_URL_TEMPLATE=http://{slug}.${WEB_DOMAIN}:${WEB_PORT}
+FEOH_CORS_ORIGINS=["http://${SLUG}.${WEB_DOMAIN}:${WEB_PORT}","${WEB_ORIGIN}"]
 FEOH_MFA_ENABLED=true
 FEOH_HSTS_ENABLED=true
 FEOH_SIGNUP_ENABLED=false
@@ -239,7 +250,10 @@ cmd_provision() {
 		umask 077
 		jq -n --arg slug "$SLUG" --arg name "$TENANT_NAME" --arg email "$ADMIN_EMAIL" \
 			--arg mailpit "http://127.0.0.1:${MAILPIT_PORT}" \
-			'{slug: $slug, name: $name, admin_email: $email, mailpit_url: $mailpit}' \
+			--arg web "$WEB_ORIGIN" --arg api "$API_ORIGIN" \
+			--arg api_loopback "http://127.0.0.1:${API_PORT}" \
+			'{slug: $slug, name: $name, admin_email: $email, mailpit_url: $mailpit,
+			  web_origin: $web, api_origin: $api, api_loopback_url: $api_loopback}' \
 			>"$STATE_DIR/tenant.json"
 	)
 	echo "==> tenant '${SLUG}' provisioned; admin login written to ${STATE_DIR}/tenant.json"

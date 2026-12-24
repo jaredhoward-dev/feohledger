@@ -677,13 +677,22 @@ pnpm day-one:down        # removes everything, data included
 
 The stack is its own compose project on alternate ports, so it runs beside the
 dev stack; only the API (`:8000`) and the web origin (`:7777`) default to the
-usual ones. In a worktree, or with a dev server already up, move both and pass
-the same origins to Playwright:
+usual ones. In a worktree, or with a dev server already up, move both. The suite
+reads where the stack is from `tenant.json`, so it needs nothing more, and it
+never reuses a server already on the web port:
 
 ```bash
 DAY_ONE_API_PORT=8011 DAY_ONE_WEB_PORT=7811 pnpm day-one:up
-E2E_WEB_ORIGIN=http://localhost:7811 PUBLIC_API_URL=http://localhost:8011 pnpm test:day-one
+pnpm test:day-one
 ```
+
+The browser opens the app at `dayone.feoh.localhost` and calls the API at
+`api.feoh.localhost`, one parent domain as in production (decisions §938). A
+deployed API ties a QuickBooks connect to the browser that began it with a
+`SameSite=Lax` cookie, and the everyday pair, `dayone.localhost` and
+`localhost`, are two sites: the cookie would never come back. Only Chromium
+resolves those names by itself, so requests made from the test process go to
+`127.0.0.1` (`fixtures.ts::API_LOOPBACK`).
 
 The suite skips when no stack is up (it reads `.day-one-state/tenant.json`,
 written by `stack.sh provision`); CI sets `FEOH_REQUIRE_INTEGRATION` so a
