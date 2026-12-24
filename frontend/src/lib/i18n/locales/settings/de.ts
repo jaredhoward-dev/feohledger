@@ -1571,7 +1571,7 @@ export const messages = {
 	'admin.privacy.toast.erased': "Gelöscht: {fields, plural, one {# Feld geschwärzt} other {# Felder geschwärzt}}, {documents, plural, one {# Dokument gelöscht} other {# Dokumente gelöscht}}.",
 	'admin.privacy.toast.erasureIncomplete': "{failed, plural, one {# Dokument konnte nicht gelöscht werden} other {# Dokumente konnten nicht gelöscht werden}}, die Löschung ist daher unvollständig. Führen Sie sie erneut aus.",
 	'admin.privacy.unattributed.title': "Diese Änderungsanträge prüfen",
-	'admin.privacy.unattributed.body': "Dieser Lieferant wurde mit einem anderen Lieferanten zusammengeführt. {count, plural, one {# Änderungsantrag dort nennt} other {# Änderungsanträge dort nennen}} keinen Lieferanten, für den er gestellt wurde, daher hat die Löschung {count, plural, one {ihn} other {sie}} nicht angetastet. Prüfen Sie jeden mit dem Lieferanten und lehnen Sie jeden ab, der von diesem stammte.",
+	'admin.privacy.unattributed.body': "Dieser Lieferant wurde mit einem anderen Lieferanten zusammengeführt. {count, plural, one {# Änderungsantrag dort nennt} other {# Änderungsanträge dort nennen}} keinen Lieferanten, für den er gestellt wurde, daher hat die Löschung {count, plural, one {diesen Antrag} other {diese Anträge}} nicht angetastet. Prüfen Sie jeden mit dem Lieferanten und lehnen Sie jeden ab, der von diesem stammte.",
 	'admin.privacy.unattributed.type.bankDetails': "Änderung der Bankverbindung",
 	'admin.privacy.unattributed.type.taxId': "Änderung der Steuernummer",
 	'admin.privacy.unattributed.type.email': "Änderung der Kontakt-E-Mail",

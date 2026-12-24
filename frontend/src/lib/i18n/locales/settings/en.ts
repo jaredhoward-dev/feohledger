@@ -1588,7 +1588,7 @@ export const enSettings = {
 	'admin.privacy.toast.erased': "Erased: {fields, plural, one {# field redacted} other {# fields redacted}}, {documents, plural, one {# document deleted} other {# documents deleted}}.",
 	'admin.privacy.toast.erasureIncomplete': "{failed, plural, one {# document could not be deleted} other {# documents could not be deleted}}, so the erasure is incomplete. Run it again.",
 	'admin.privacy.unattributed.title': "Check these change requests",
-	'admin.privacy.unattributed.body': "This supplier was merged into another vendor. {count, plural, one {# change request there records} other {# change requests there record}} no supplier it was raised for, so the erasure left {count, plural, one {it} other {them}}. Check each with the supplier, and reject any that was this one's.",
+	'admin.privacy.unattributed.body': "This supplier was merged into another vendor. {count, plural, one {# change request there records} other {# change requests there record}} no supplier it was raised for, so the erasure did not change {count, plural, one {that request} other {those requests}}. Check each with the supplier, and reject any that was this one's.",
 	'admin.privacy.unattributed.type.bankDetails': "Bank details change",
 	'admin.privacy.unattributed.type.taxId': "Tax ID change",
 	'admin.privacy.unattributed.type.email': "Contact email change",
