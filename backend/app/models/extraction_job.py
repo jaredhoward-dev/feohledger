@@ -8,8 +8,8 @@ control-plane row could not commit together with the invoice. It also goes with
 the tenant when a workspace is deleted, and with the invoice (``ON DELETE
 CASCADE``). Lambda mode writes none.
 
-It names the read and holds nothing of the document: ids, three flags, times and
-a counter. ``services/extraction_jobs`` is its only reader and writer.
+It names the read and holds nothing of the document: ids, three flags, times, a
+counter and, for a draft, a digest. ``services/extraction_jobs`` is its only reader and writer.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, func, text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,6 +40,9 @@ class ExtractionJob(Base):
     #: ``invoices.pending_since`` when the job was written: which read this is.
     #: NULL for an invoice read while still ``new`` (inbound PEPPOL).
     pending_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Which read this is for a ``new`` invoice: the digest of the draft it was
+    #: asked for (``services/draft_version``). NULL for a ``pending`` one.
+    content_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     queued_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

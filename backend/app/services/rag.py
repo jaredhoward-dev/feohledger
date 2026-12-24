@@ -152,6 +152,16 @@ async def store_embedding(
     return existing
 
 
+async def embed_query(text: str) -> list[float] | None:
+    """The vector of a document's text, for :func:`retrieve_similar` and
+    `duplicate_detection.find_semantic_duplicates`; None when both would find
+    nothing (RAG off, or no text). A network call: make it with no transaction
+    open, and once for the two."""
+    if not settings.rag_enabled or not text:
+        return None
+    return (await get_embedding_adapter().embed(text)).vector
+
+
 async def retrieve_similar(
     db: AsyncSession,
     query_text: str,
@@ -159,10 +169,12 @@ async def retrieve_similar(
     k: int | None = None,
     exclude_invoice_id: uuid.UUID | None = None,
     entity_id: uuid.UUID | None = None,
+    vector: list[float] | None = None,
 ) -> list[Neighbor]:
     """Find the top-k most semantically similar past invoices.
 
     Uses pgvector's cosine distance (`<=>`). Empty query text → no results.
+    ``vector`` is the text's own (:func:`embed_query`), when the caller has it.
 
     ``entity_id`` (when not ``None``) narrows the search to a single
     subsidiary by joining each embedding back to its ``Invoice.entity_id`` —
@@ -177,15 +189,15 @@ async def retrieve_similar(
 
     k = k or settings.rag_top_k
 
-    adapter = get_embedding_adapter()
-    query = await adapter.embed(query_text)
+    if vector is None:
+        vector = await embed_query(query_text)
 
     # cosine_distance returns 0 for identical vectors, 2 for opposite;
     # similarity = 1 - distance / 2 for normalized vectors, but pgvector's
     # cosine_distance already returns a value in [0, 2]. We expose
     # similarity = 1 - distance which is the standard cosine similarity
     # when inputs are unit-normalized.
-    distance = InvoiceEmbedding.embedding.cosine_distance(query.vector).label("distance")
+    distance = InvoiceEmbedding.embedding.cosine_distance(vector).label("distance")
 
     stmt = select(
         InvoiceEmbedding.invoice_id,

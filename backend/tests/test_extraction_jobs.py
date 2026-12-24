@@ -13,6 +13,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -21,9 +22,15 @@ from sqlalchemy import delete, func, select, text, update
 from app.config import settings
 from app.models.exception import Exception as APException
 from app.models.extraction_job import ExtractionJob
-from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceStatus
+from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceLineItem, InvoiceStatus
+from app.models.invoice_embedding import InvoiceEmbedding
 from app.models.usage import ExtractionUsage
-from app.services import extraction_dispatch, extraction_jobs, extraction_queue_sweep
+from app.services import (
+    draft_version,
+    extraction_dispatch,
+    extraction_jobs,
+    extraction_queue_sweep,
+)
 from app.services import extraction_reaper as reaper
 from app.services.extraction_adapters.base import ExtractedField, ExtractionResult
 
@@ -104,8 +111,9 @@ class _Model:
 
     provider_name = "claude_vision"
 
-    def __init__(self, *, hold: bool = False):
+    def __init__(self, *, hold: bool = False, confidence: float = 0.5):
         self.calls = 0
+        self.confidence = confidence
         self.asked = asyncio.Event()
         self.answer = asyncio.Event()
         if not hold:
@@ -117,7 +125,7 @@ class _Model:
         await self.answer.wait()
         return ExtractionResult(
             success=True,
-            overall_confidence=0.5,
+            overall_confidence=self.confidence,
             vendor_name=ExtractedField("Queue Vendor", 0.9),
             invoice_number=ExtractedField(f"Q-{uuid.uuid4().hex[:8]}", 0.9),
             amount=ExtractedField("120.00", 0.9),
@@ -193,16 +201,75 @@ def _calls(tree: ast.AST, name: str) -> list[ast.Call]:
     ]
 
 
+def _doors(tree: ast.Module) -> dict[str, str | None]:
+    """Every function that dispatches a read, with what is wrong with it.
+
+    In source order it must record the read, commit, then dispatch, with the
+    same flags. The recording may sit in a helper of the same module that the
+    function calls (email intake's does), at the line of that call.
+    """
+    functions = [
+        n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    recording = {f.name: calls[0] for f in functions if (calls := _calls(f, "queue_extraction"))}
+
+    def flags(call: ast.Call) -> list[str]:
+        return sorted(ast.dump(k) for k in call.keywords)
+
+    doors: dict[str, str | None] = {}
+    for f in functions:
+        commits = [c.lineno for c in _calls(f, "commit")]
+        recorded = [(c.lineno, flags(c)) for c in _calls(f, "queue_extraction")] or [
+            (c.lineno, flags(call))
+            for name, call in recording.items()
+            if name != f.name
+            for c in _calls(f, name)
+        ]
+        for dispatch in _calls(f, "dispatch_extraction"):
+            before = [r for r in recorded if r[0] < dispatch.lineno]
+            wrong = None
+            if not before:
+                wrong = "dispatches a read it never recorded"
+            elif not any(before[-1][0] < line < dispatch.lineno for line in commits):
+                wrong = "does not commit between the two"
+            elif before[-1][1] != flags(dispatch):
+                wrong = "records and dispatches different flags"
+            doors[f.name] = doors.get(f.name) or wrong
+    return doors
+
+
 async def test_every_door_that_dispatches_a_read_records_it_first():
-    """A read dispatched without its row never runs in local mode."""
+    """A read dispatched without its row never runs in local mode, and one
+    recorded with other flags runs with those."""
     doors = {}
-    for path in APP.rglob("*.py"):
-        tree = ast.parse(path.read_text())
-        dispatched = len(_calls(tree, "dispatch_extraction"))
-        if dispatched:
-            doors[path.name] = (dispatched, len(_calls(tree, "queue_extraction")))
-    assert set(doors) == {"portal.py", "workflow.py", "email_intake.py", "peppol_receive.py"}
-    assert all(dispatched == recorded for dispatched, recorded in doors.values()), doors
+    for module in APP.rglob("*.py"):
+        for name, wrong in _doors(ast.parse(module.read_text())).items():
+            doors[f"{module.name}:{name}"] = wrong
+    assert {d.split(":")[0] for d in doors} == {
+        "portal.py",
+        "workflow.py",
+        "email_intake.py",
+        "peppol_receive.py",
+    }
+    assert len(doors) == 7, sorted(doors)
+    assert not {d: wrong for d, wrong in doors.items() if wrong}
+
+
+@pytest.mark.parametrize(
+    ("body", "wrong"),
+    [
+        ("queue_extraction(a=1); db.commit(); dispatch_extraction(a=1)", None),
+        ("db.commit(); dispatch_extraction()", "never recorded"),
+        ("db.commit(); queue_extraction(); dispatch_extraction()", "not commit between"),
+        ("db.commit(); dispatch_extraction(); queue_extraction()", "never recorded"),
+        ("queue_extraction(a=1); db.commit(); dispatch_extraction()", "different flags"),
+        ("queue_extraction(a=1); db.commit(); dispatch_extraction(a=2)", "different flags"),
+    ],
+)
+async def test_the_door_check_sees_each_mistake(body, wrong):
+    source = "def door():\n" + "".join(f"    {line.strip()}\n" for line in body.split(";"))
+    found = _doors(ast.parse(source))["door"]
+    assert (found is None) if wrong is None else (wrong in found)
 
 
 async def test_the_upload_door_leaves_a_job_when_the_process_dies_before_dispatch(
@@ -319,6 +386,188 @@ async def test_an_invoice_that_keeps_killing_its_worker_is_failed(realdb):
     assert await _count(realdb, ExtractionUsage, invoice_id) == 0
 
 
+async def _exceptions(realdb, invoice_id) -> list[APException]:
+    async with realdb.sessionmaker("a")() as s:
+        return list(
+            (
+                await s.execute(select(APException).where(APException.invoice_id == invoice_id))
+            ).scalars()
+        )
+
+
+async def test_a_draft_that_keeps_killing_its_worker_is_put_before_a_person(realdb):
+    """It has no status to fail to, so the exception is all anyone would see."""
+    mk = realdb.sessionmaker("a")
+    invoice_id = await _queued(realdb, status=InvoiceStatus.new)
+    for _ in range(extraction_jobs.MAX_ATTEMPTS):
+        assert await extraction_jobs.claim(mk, invoice_id) is not None
+        await _worker_dies(realdb, invoice_id)
+
+    assert await extraction_jobs.claim(mk, invoice_id) is None
+    assert (await _invoice(realdb, invoice_id)).status == InvoiceStatus.new
+    assert await _job(realdb, invoice_id) is None
+    (raised,) = await _exceptions(realdb, invoice_id)
+    assert (raised.exception_type, raised.status) == ("extraction_failed", "open")
+    assert raised.description_params == {"errorClass": "WorkerStopped"}
+
+
+async def test_a_drafts_job_is_not_run_a_day_late(realdb):
+    """No reaper watches a `new` invoice, so the claim bounds the wait."""
+    mk = realdb.sessionmaker("a")
+    invoice_id = await _queued(realdb, status=InvoiceStatus.new)
+    await _set_job(realdb, invoice_id, queued_at=func.now() - extraction_jobs.MAX_WAIT)
+    assert await extraction_jobs.claim(mk, invoice_id) is None
+    assert await _job(realdb, invoice_id) is None
+    (raised,) = await _exceptions(realdb, invoice_id)
+    assert raised.description_params == {"errorClass": "ReadOverdue"}
+
+
+async def test_a_spent_job_for_a_draft_since_corrected_raises_nothing(realdb):
+    mk = realdb.sessionmaker("a")
+    invoice_id = await _queued(realdb, status=InvoiceStatus.new)
+    await _set_job(realdb, invoice_id, attempts=extraction_jobs.MAX_ATTEMPTS)
+    await _set_status(realdb, invoice_id, InvoiceStatus.new, amount=Decimal("900"))
+    assert await extraction_jobs.claim(mk, invoice_id) is None
+    assert await _job(realdb, invoice_id) is None
+    assert await _exceptions(realdb, invoice_id) == []
+
+
+# --- A draft someone corrects while its read waits or runs (PEPPOL) --------
+
+
+async def _edit_header(c, invoice_id):
+    return await c.patch(f"/api/invoices/{invoice_id}", json={"amount": "900.00"})
+
+
+async def _edit_lines(c, invoice_id):
+    return await c.put(
+        f"/api/invoices/{invoice_id}/line-items", json=[{"description": "Keyed", "total": "900.00"}]
+    )
+
+
+async def _swap_file(c, invoice_id):
+    return await c.put(
+        f"/api/invoices/{invoice_id}/file",
+        files={"file": ("b.pdf", b"%PDF-1.4 b", "application/pdf")},
+    )
+
+
+DOORS = pytest.mark.parametrize("edit", [_edit_header, _edit_lines, _swap_file])
+
+
+async def _content(realdb, invoice_id) -> tuple:
+    async with realdb.sessionmaker("a")() as s:
+        invoice = await s.get(Invoice, invoice_id)
+        lines = (
+            await s.execute(
+                select(InvoiceLineItem.description, InvoiceLineItem.total).where(
+                    InvoiceLineItem.invoice_id == invoice_id
+                )
+            )
+        ).all()
+        return invoice.status, invoice.vendor_name, invoice.amount, invoice.file_key, lines
+
+
+@pytest.fixture
+def correct(realdb, monkeypatch):
+    """A manager corrects the draft through one of the edit doors."""
+
+    async def _stored(org_id, invoice_id, _file):
+        return f"{org_id}/{invoice_id}/b.pdf", "http://files/b.pdf", uuid.uuid4().hex * 2
+
+    monkeypatch.setattr("app.api.invoices.upload_invoice_file", _stored)
+
+    async def run(edit, invoice_id):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            resp = await edit(c, invoice_id)
+        assert resp.status_code == 200, resp.text
+        return await _content(realdb, invoice_id)
+
+    return run
+
+
+@DOORS
+async def test_a_draft_corrected_before_the_claim_is_not_read(realdb, worker, correct, edit):
+    invoice_id = await _queued(realdb, status=InvoiceStatus.new)
+    corrected = await correct(edit, invoice_id)
+    model = _Model(confidence=1.0)
+    await worker(invoice_id, model)
+
+    assert model.calls == 0
+    assert await _content(realdb, invoice_id) == corrected
+    assert corrected[0] == InvoiceStatus.new
+    assert await _job(realdb, invoice_id) is None
+
+
+@DOORS
+async def test_a_draft_corrected_while_it_is_read_keeps_the_correction(
+    realdb, worker, correct, edit
+):
+    """The check that decides is the one under the row lock, at the write."""
+    invoice_id = await _queued(realdb, status=InvoiceStatus.new)
+    model = _Model(hold=True, confidence=1.0)
+    reading = asyncio.create_task(worker(invoice_id, model))
+    try:
+        await asyncio.wait_for(model.asked.wait(), timeout=30)
+        corrected = await correct(edit, invoice_id)
+    finally:
+        model.answer.set()
+        await reading
+
+    assert model.calls == 1
+    assert await _content(realdb, invoice_id) == corrected
+    assert await _job(realdb, invoice_id) is None
+    assert await _count(realdb, InvoiceExtractionResult, invoice_id) == 0
+    assert await _count(realdb, ExtractionUsage, invoice_id) == 1  # the provider was asked
+
+
+async def test_a_draft_nobody_touched_is_read(realdb, worker):
+    invoice_id = await _queued(realdb, status=InvoiceStatus.new)
+    async with realdb.sessionmaker("a")() as s:  # the app's own bookkeeping
+        await s.execute(update(Invoice).where(Invoice.id == invoice_id).values(warnings=[]))
+        await s.commit()
+    await worker(invoice_id, _Model())
+    status, vendor, amount, _key, _lines = await _content(realdb, invoice_id)
+    assert (status, vendor, amount) == (
+        InvoiceStatus.ready_for_review,
+        "Queue Vendor",
+        Decimal("120"),
+    )
+
+
+async def test_a_drafts_failed_read_raises_an_exception_and_leaves_the_draft(realdb, worker):
+    invoice_id = await _queued(realdb, status=InvoiceStatus.new)
+    model = _Model()
+    model.extract = AsyncMock(side_effect=ValueError("unreadable"))
+    await worker(invoice_id, model)
+    assert (await _invoice(realdb, invoice_id)).status == InvoiceStatus.new
+    assert await _job(realdb, invoice_id) is None
+    (raised,) = await _exceptions(realdb, invoice_id)
+    assert raised.description_params == {"errorClass": "ValueError"}
+
+
+async def test_a_drafts_read_that_breaks_beyond_recording_is_tried_again(realdb, worker):
+    invoice_id = await _queued(realdb, status=InvoiceStatus.new)
+    with patch("app.services.extraction.run_extraction", AsyncMock(side_effect=OSError)):
+        with pytest.raises(OSError):
+            await worker(invoice_id, _Model())
+    assert (await _job(realdb, invoice_id)).attempts == 1
+
+
+async def test_every_field_the_edit_form_takes_is_part_of_a_drafts_version():
+    from app.schemas.invoice import InvoiceUpdate
+
+    editable = {"vendor_name" if f == "vendor" else f for f in InvoiceUpdate.model_fields}
+    assert editable - {"expected_updated_at"} <= set(draft_version.HEADER_FIELDS)
+    # Not content: the row's identity.
+    assert set(InvoiceLineItem.__table__.columns.keys()) - set(draft_version.LINE_FIELDS) == {
+        "id",
+        "invoice_id",
+        "created_at",
+        "updated_at",
+    }
+
+
 # --- Reading under the lease -----------------------------------------------
 
 
@@ -358,30 +607,48 @@ async def test_a_worker_that_died_after_its_commit_is_not_repeated(realdb, worke
     assert await _count(realdb, ExtractionUsage, invoice_id) == 1
 
 
-async def test_nothing_is_held_open_while_the_model_answers(realdb, worker):
-    """No transaction (so no row lock) is open in the tenant, and the lease can
-    be renewed over the engine's one connection."""
+async def _open_transactions(realdb) -> int:
+    async with realdb.sessionmaker("a")() as s:
+        return (
+            await s.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+                    "AND xact_start IS NOT NULL AND backend_type = 'client backend'"
+                )
+            )
+        ).scalar_one()
+
+
+async def test_nothing_is_held_open_while_the_model_answers(realdb, worker, monkeypatch):
+    """No transaction (so no row lock) is open in the tenant while the embedding
+    provider or the model answers, and the lease can be renewed over the
+    engine's one connection."""
+    open_while_embedding = []
+
+    class Embedder:
+        async def embed(self, _text):
+            open_while_embedding.append(await _open_transactions(realdb))
+            return SimpleNamespace(vector=[0.1] * InvoiceEmbedding.embedding.type.dim)
+
+    monkeypatch.setattr(settings, "rag_enabled", True)
+    monkeypatch.setattr("app.services.rag.read_invoice_text", AsyncMock(return_value="a bill"))
+    for module in ("rag", "duplicate_detection"):
+        monkeypatch.setattr(f"app.services.{module}.get_embedding_adapter", Embedder)
+
     invoice_id = await _queued(realdb)
     model = _Model(hold=True)
     reading = asyncio.create_task(worker(invoice_id, model))
     try:
         await asyncio.wait_for(model.asked.wait(), timeout=30)
-        async with realdb.sessionmaker("a")() as s:
-            open_transactions = (
-                await s.execute(
-                    text(
-                        "SELECT count(*) FROM pg_stat_activity "
-                        "WHERE datname = current_database() AND pid <> pg_backend_pid() "
-                        "AND xact_start IS NOT NULL AND backend_type = 'client backend'"
-                    )
-                )
-            ).scalar_one()
-        assert open_transactions == 0
+        assert await _open_transactions(realdb) == 0
         assert await extraction_jobs.claim(realdb.sessionmaker("a"), invoice_id) is None
     finally:
         model.answer.set()
         await reading
     assert (await _invoice(realdb, invoice_id)).status == InvoiceStatus.ready_for_review
+    # Asked once, for the examples and the duplicate search alike.
+    assert open_while_embedding == [0]
 
 
 async def test_a_worker_whose_job_was_taken_stops_reading(realdb, worker, monkeypatch):

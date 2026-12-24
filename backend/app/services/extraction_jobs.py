@@ -5,7 +5,9 @@ write of ``extraction_jobs``: writing a job, claiming it under a lease, renewing
 the lease while the read runs, and ending it.
 
 - **A job names one read.** ``pending_since`` is the invoice's entry into
-  ``pending`` it was written for. A job whose invoice has moved on (reaped, reset,
+  ``pending`` it was written for. An invoice read while still ``new`` has none,
+  so its job names the draft's content instead (``services/draft_version``), and
+  any edit ends it. A job whose invoice has moved on (reaped, reset,
   keyed by hand, read again, or already read by a worker that died before it
   could delete the job) is deleted, never run.
 - **One holder.** A claim takes the row ``FOR UPDATE SKIP LOCKED``, stamps a
@@ -33,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.config import settings
 from app.models.extraction_job import ExtractionJob
 from app.models.invoice import Invoice, InvoiceStatus
+from app.services.draft_version import read_draft_version
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +49,9 @@ RENEW_SECONDS = 30
 GIVE_WAY_SECONDS = LEASE_SECONDS - 2 * RENEW_SECONDS
 #: Claims before an invoice whose reads keep dying is failed for a person.
 MAX_ATTEMPTS = 3
-#: The reaper leaves a waiting job alone for this long. Only a queue nothing is
-#: working through gets here.
+#: The reaper leaves a waiting job alone for this long, and a draft's job (which
+#: no reaper watches) is given up after it. Only a queue nothing is working
+#: through gets here.
 MAX_WAIT = timedelta(hours=24)
 
 
@@ -61,15 +65,33 @@ class ClaimedJob:
     pending_since: datetime | None
     lease_token: uuid.UUID
     attempt: int
+    content_version: str | None = None
 
 
-def read_is_owed(
-    status: InvoiceStatus | None, pending_since: datetime | None, job_pending_since: datetime | None
+async def read_is_owed(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    *,
+    pending_since: datetime | None,
+    content_version: str | None,
 ) -> bool:
-    """Whether the invoice still awaits the read a job was written for."""
-    if job_pending_since is None:
-        return status == InvoiceStatus.new
-    return status == InvoiceStatus.pending and pending_since == job_pending_since
+    """Whether the invoice still awaits the read a job was written for: the same
+    entry into ``pending``, or a draft nobody has changed. Without the invoice's
+    lock the answer is only a hint; `run_extraction` asks again under it."""
+    row = (
+        await db.execute(
+            select(Invoice.status, Invoice.pending_since).where(Invoice.id == invoice_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return False
+    if pending_since is not None:
+        return row.status == InvoiceStatus.pending and row.pending_since == pending_since
+    return (
+        row.status == InvoiceStatus.new
+        and content_version is not None
+        and await read_draft_version(db, invoice_id) == content_version
+    )
 
 
 def _free():
@@ -85,13 +107,13 @@ async def record_job(
     """Write the invoice's job in the caller's transaction, replacing an earlier
     one. The caller has already set the status the read starts from."""
     await db.flush()
+    started_pending = invoice.status == InvoiceStatus.pending
     values: dict[str, Any] = {
         "organization_id": invoice.organization_id,
         "actor_id": actor_id,
         "options": options,
-        "pending_since": (
-            invoice.pending_since if invoice.status == InvoiceStatus.pending else None
-        ),
+        "pending_since": invoice.pending_since if started_pending else None,
+        "content_version": None if started_pending else await read_draft_version(db, invoice.id),
         "queued_at": func.now(),
         "attempts": 0,
         "claimed_at": None,
@@ -105,36 +127,47 @@ async def record_job(
     )
 
 
-async def _invoice_awaits(
-    db: AsyncSession, invoice_id: uuid.UUID, job_pending_since: datetime | None
-) -> bool:
-    row = (
-        await db.execute(
-            select(Invoice.status, Invoice.pending_since).where(Invoice.id == invoice_id)
-        )
-    ).one_or_none()
-    return row is not None and read_is_owed(row.status, row.pending_since, job_pending_since)
+def _free_job(invoice_id: uuid.UUID):
+    """The invoice's unheld job, and whether it has waited past ``MAX_WAIT``."""
+    return select(ExtractionJob, ExtractionJob.queued_at <= func.now() - MAX_WAIT).where(
+        ExtractionJob.invoice_id == invoice_id, _free()
+    )
+
+
+def _why_spent(job: ExtractionJob, overdue: bool) -> str | None:
+    """Why a free job is not to be run again (the exception's class), or None.
+
+    Age ends only a draft's job. A ``pending`` invoice left that long is the
+    reaper's.
+    """
+    if job.attempts >= MAX_ATTEMPTS:
+        return "WorkerStopped"
+    if overdue and job.pending_since is None:
+        return "ReadOverdue"
+    return None
 
 
 async def claim(sessions: async_sessionmaker, invoice_id: uuid.UUID) -> ClaimedJob | None:
     """Take the invoice's job, or None when there is nothing to run: no job,
-    somebody holds it, the read is no longer owed, or its attempts are used up
-    (which fails the invoice)."""
+    somebody holds it, the read is no longer owed, or it is spent (which raises
+    an exception for a person)."""
     async with sessions() as db:
-        job = (
-            await db.execute(
-                select(ExtractionJob)
-                .where(ExtractionJob.invoice_id == invoice_id, _free())
-                .with_for_update(skip_locked=True)
-            )
-        ).scalar_one_or_none()
-        if job is None:
+        found = (
+            await db.execute(_free_job(invoice_id).with_for_update(skip_locked=True))
+        ).one_or_none()
+        if found is None:
             return None
-        if not await _invoice_awaits(db, invoice_id, job.pending_since):
+        job, overdue = found
+        if not await read_is_owed(
+            db,
+            invoice_id,
+            pending_since=job.pending_since,
+            content_version=job.content_version,
+        ):
             await db.delete(job)
             await db.commit()
             return None
-        if job.attempts >= MAX_ATTEMPTS:
+        if _why_spent(job, overdue):
             await db.rollback()
             await _give_up(db, invoice_id)
             return None
@@ -143,6 +176,7 @@ async def claim(sessions: async_sessionmaker, invoice_id: uuid.UUID) -> ClaimedJ
             actor_id=job.actor_id,
             options=dict(job.options or {}),
             pending_since=job.pending_since,
+            content_version=job.content_version,
             lease_token=uuid.uuid4(),
             attempt=job.attempts + 1,
         )
@@ -162,40 +196,38 @@ async def claim(sessions: async_sessionmaker, invoice_id: uuid.UUID) -> ClaimedJ
 
 
 async def _give_up(db: AsyncSession, invoice_id: uuid.UUID) -> None:
-    """Fail an invoice whose every attempt died with its worker, and drop the
-    job. Everything is asked again under the locks."""
+    """Put an invoice whose job is spent in front of a person, and drop the job:
+    a ``pending`` one is failed, a draft stays a draft with the same exception.
+    Everything is asked again under the locks."""
     from app.services.extraction import fail_read
     from app.services.extraction_adapters.base import INVOICE_REASON_UNKNOWN
 
     invoice = await db.get(Invoice, invoice_id, with_for_update=True)
-    job = (
-        await db.execute(
-            select(ExtractionJob)
-            .where(ExtractionJob.invoice_id == invoice_id, _free())
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if invoice is None or job is None or job.attempts < MAX_ATTEMPTS:
+    found = (await db.execute(_free_job(invoice_id).with_for_update())).one_or_none()
+    why = _why_spent(*found) if found else None
+    if invoice is None or why is None:
         await db.rollback()
         return
-    # A read that started from a draft has nothing to fail: the draft stays.
-    if invoice.status == InvoiceStatus.pending and read_is_owed(
-        invoice.status, invoice.pending_since, job.pending_since
+    job = found[0]
+    attempts = job.attempts
+    if await read_is_owed(
+        db, invoice_id, pending_since=job.pending_since, content_version=job.content_version
     ):
         await fail_read(
             db,
             invoice,
             actor_id=None,
-            error_class="WorkerStopped",
-            error=f"The worker stopped during each of {job.attempts} attempts",
+            error_class=why,
+            error=f"The read never finished: {attempts} attempts since {job.queued_at}",
             reason_code=INVOICE_REASON_UNKNOWN,
         )
     await db.delete(job)
     await db.commit()
     logger.error(
-        "[extraction] Gave up on invoice %s: its read never finished in %d attempts",
+        "[extraction] Gave up on invoice %s after %d attempts: %s",
         invoice_id,
-        MAX_ATTEMPTS,
+        attempts,
+        why,
     )
 
 
@@ -219,7 +251,12 @@ async def _another_worker_has_it(sessions: async_sessionmaker, job: ClaimedJob) 
     """After a refused renewal: is the same read still owed (so somebody else
     runs it), or has the invoice moved on?"""
     async with sessions() as db:
-        return await _invoice_awaits(db, job.invoice_id, job.pending_since)
+        return await read_is_owed(
+            db,
+            job.invoice_id,
+            pending_since=job.pending_since,
+            content_version=job.content_version,
+        )
 
 
 async def keep_lease(

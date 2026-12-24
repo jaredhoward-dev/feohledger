@@ -220,19 +220,31 @@ In `local` mode a read waits as a row in the tenant table `extraction_jobs`
   actor_id, **flags)` before the commit that makes the invoice `pending`, and
   `dispatch_extraction(...)` with the same flags after it. The row commits with
   the invoice; the second call only tells this process's workers to try it now.
-  `tests/test_extraction_jobs.py` fails on a door that makes one call without the
-  other. The row holds ids, the flags, times and an attempt count, nothing from
-  the document.
+  `tests/test_extraction_jobs.py` fails on a door that does not do the three in
+  that order, or passes the two calls different flags. The row holds ids, the
+  flags, times, an attempt count and, for a draft, a digest: nothing readable
+  from the document.
 - **Claiming.** Three worker threads claim with `FOR UPDATE SKIP LOCKED`, stamp a
   180 s lease and commit. The lease is renewed every 30 s while the read runs, on
-  the tenant engine's one connection: `run_extraction` commits before it calls a
-  provider, so no transaction or row lock is held while one answers. A worker
+  the tenant engine's one connection: `run_extraction` commits before it calls
+  the embedding provider or the model, so no transaction or row lock is held
+  while either answers. The text is embedded once (`rag.embed_query`), and the
+  duplicate search under the invoice's lock is handed that vector. (An exchange
+  rate can still be looked up under the lock, by `refresh_warnings`.) A worker
   that cannot renew for 120 s stops its read, before anyone else may start it.
 - **A dead worker's job** is free when its lease runs out. The
   `extraction-queue` sweep (`FEOH_EXTRACTION_QUEUE_INTERVAL_SECONDS`, 30 s) hands
   every free job to the workers of whichever container is running. After three
   attempts that ended with their worker, the invoice is failed with an
   `extraction_failed` exception (`WorkerStopped`).
+- **A draft's job** (`new`, inbound PEPPOL) names the content it was asked to
+  read, by a digest (`services/draft_version`): every field and line a person can
+  change, the file and the segregation set. It is compared at the claim, when the
+  read starts, and under the invoice's row lock before anything is written. A
+  draft someone corrected keeps the correction, and the read is not applied or
+  approved. A new editable invoice field goes in `HEADER_FIELDS`. A draft whose
+  read fails, is spent, or has waited 24 h (`ReadOverdue`) stays a draft and gets
+  the `extraction_failed` exception.
 - **A job names one read,** by the invoice's `pending_since`. When the invoice
   has moved on (read already, reset, keyed by hand, sent for another read) the
   job is deleted unrun. That is what makes a crash between the result's commit
