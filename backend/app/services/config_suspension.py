@@ -22,6 +22,10 @@ transaction. A write NEVER clears a suspension, whoever makes it: a save of
 one field is not a review of the whole item (the leaver's IdP issuer, the
 other sealed secrets in the block), so only the confirm route
 (:func:`reconfirm`) lifts it.
+
+Settings that weaken a payment control are in the same table as kind
+``control`` but are never suspended: ``services/control_review`` flags them
+for review (decisions §948).
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,7 +46,19 @@ KIND_CREDENTIAL = "credential"
 KIND_WEBHOOK = "webhook"
 KIND_CUSTOM_DOMAIN = "custom_domain"
 KIND_EMAIL_INTAKE = "email_intake"
-KINDS = frozenset({KIND_SSO, KIND_CREDENTIAL, KIND_WEBHOOK, KIND_CUSTOM_DOMAIN, KIND_EMAIL_INTAKE})
+#: Never suspended: a setting that weakens a payment control, flagged for
+#: review instead (``services/control_review``, decisions §948).
+KIND_CONTROL = "control"
+KINDS = frozenset(
+    {
+        KIND_SSO,
+        KIND_CREDENTIAL,
+        KIND_WEBHOOK,
+        KIND_CUSTOM_DOMAIN,
+        KIND_EMAIL_INTAKE,
+        KIND_CONTROL,
+    }
+)
 
 #: The single item of the one-per-workspace kinds.
 SSO_KEY = "sso"
@@ -321,15 +337,35 @@ async def list_suspended(db: AsyncSession, org_id: uuid.UUID) -> list[WorkspaceC
     )
 
 
+def flagged_for_review(row: WorkspaceConfigWrite) -> bool:
+    """A control whose writer left (``services/control_review``, §948): live,
+    and listed until it is confirmed."""
+    return row.suspended_at is None and row.suspended_by_event is not None
+
+
 def needs_confirmation(row: WorkspaceConfigWrite) -> bool:
     """A live item a person wrote that is not wholly independent (security
     M1, §703): a dependent person wrote it, or an independent save covered
-    only part of what one did. Only the confirm route adopts it."""
-    return (
+    only part of what one did; or a control :func:`flagged_for_review`. Only
+    the confirm route adopts it."""
+    return flagged_for_review(row) or (
         row.suspended_at is None
         and row.written_by_id is not None
         and row.written_by_independent is not True
     )
+
+
+async def flagged_count(db: AsyncSession, org_id: uuid.UUID) -> int:
+    """How many controls are :func:`flagged_for_review`."""
+    return (
+        await db.execute(
+            select(func.count(WorkspaceConfigWrite.id)).where(
+                WorkspaceConfigWrite.organization_id == org_id,
+                WorkspaceConfigWrite.suspended_at.is_(None),
+                WorkspaceConfigWrite.suspended_by_event.is_not(None),
+            )
+        )
+    ).scalar_one()
 
 
 async def list_unconfirmed(db: AsyncSession, org_id: uuid.UUID) -> list[WorkspaceConfigWrite]:
@@ -341,8 +377,11 @@ async def list_unconfirmed(db: AsyncSession, org_id: uuid.UUID) -> list[Workspac
                 .where(
                     WorkspaceConfigWrite.organization_id == org_id,
                     WorkspaceConfigWrite.suspended_at.is_(None),
-                    WorkspaceConfigWrite.written_by_id.is_not(None),
-                    WorkspaceConfigWrite.written_by_independent.is_not(True),
+                    or_(
+                        WorkspaceConfigWrite.suspended_by_event.is_not(None),
+                        WorkspaceConfigWrite.written_by_id.is_not(None)
+                        & WorkspaceConfigWrite.written_by_independent.is_not(True),
+                    ),
                 )
                 .order_by(WorkspaceConfigWrite.written_at, WorkspaceConfigWrite.kind)
             )
@@ -377,6 +416,8 @@ async def _suspend(
                 .where(
                     WorkspaceConfigWrite.organization_id == org_id,
                     WorkspaceConfigWrite.suspended_at.is_(None),
+                    # A control is flagged, never switched off (§948).
+                    WorkspaceConfigWrite.kind != KIND_CONTROL,
                     condition,
                 )
                 .order_by(WorkspaceConfigWrite.kind, WorkspaceConfigWrite.item_key)
@@ -431,8 +472,6 @@ async def suspend_dependent_writes(
     """A partner's people left ``org_id``: suspend what they wrote, and what
     ANY person wrote while dependent (an admin a leaver made admin keeps
     writing after the leaver is gone). Items no person wrote are kept."""
-    from sqlalchemy import or_
-
     ids = list(leaver_ids)
     dependent = WorkspaceConfigWrite.written_by_id.is_not(None) & _not_independent()
     condition = or_(WorkspaceConfigWrite.written_by_id.in_(ids), dependent) if ids else dependent
@@ -448,9 +487,10 @@ async def suspend_writes_of(
 ) -> list[dict]:
     """The workspace ended these people's memberships: suspend what each
     wrote while dependent, and record ``config.suspended`` in its trail (or
-    its outbox, with the change: the end is never refused for it). In the
-    caller's transaction."""
-    from app.services import audit_outbox
+    its outbox, with the change: the end is never refused for it). The
+    controls they wrote are flagged instead, recorded
+    ``config.review_flagged`` (§948). In the caller's transaction."""
+    from app.services import audit_outbox, control_review
 
     ids = list(user_ids)
     if not ids:
@@ -474,6 +514,28 @@ async def suspend_writes_of(
                 "reason": REASON_MEMBER_ENDED,
                 "user_ids": sorted(str(i) for i in ids),
                 "suspended": suspended,
+            },
+        )
+    flagged = await control_review.flag_for_review(
+        db,
+        org_id=org_id,
+        leaver_ids=ids,
+        dependents_too=False,
+        reason=REASON_MEMBER_ENDED,
+        event="config.review_flagged",
+    )
+    if flagged:
+        await audit_outbox.write_or_enqueue(
+            db,
+            organization_id=org_id,
+            actor_id=None,
+            action="config.review_flagged",
+            entity_type="organization",
+            entity_id=org_id,
+            details={
+                "reason": REASON_MEMBER_ENDED,
+                "user_ids": sorted(str(i) for i in ids),
+                "controls_to_review": flagged,
             },
         )
     return suspended
@@ -507,6 +569,10 @@ async def target_of(db: AsyncSession, org, row: WorkspaceConfigWrite) -> str | N
     confirm it: the IdP, the domain, the webhook's URL, the credential's
     provider, the intake address. Never a secret. ``org`` is its workspace."""
     settings_ = org.settings or {}
+    if row.kind == KIND_CONTROL:
+        from app.services import control_review
+
+        return await control_review.target_of(db, org, row)
     if row.kind == KIND_SSO:
         from app.services.sso_settings import stored_sso_block
 

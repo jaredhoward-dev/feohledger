@@ -629,6 +629,30 @@ block) or the confirm route does. Such an item keeps working; the same page
 lists it under "Working, not yet confirmed" (`suspended: false`), with
 Confirm and no Discard.
 
+**Controls are reviewed, not suspended** (`services/control_review`,
+decisions §948). Some settings do not give access but weaken a payment
+control: the CFO threshold, a workflow's or an experiment's approval steps,
+the segregation opt-out for exceptions
+(`settings.exceptions.require_segregation: false`), the payment and card
+providers, the accounts payments are sent from, the remit-to change check
+(`settings.fraud_rules.bank_change_enabled`), and a custom role that may
+approve a vendor's bank change. Whoever last changed the value of one is
+recorded in the same table (kind `control`); a save that changes no value
+records nobody. When a dependent writer's membership ends, those controls are
+**flagged**: listed under `controls_to_review` in `partner.members_ended` (or
+in `config.review_flagged`, when the workspace itself ended the membership),
+counted for admins in `/api/auth/me` `config_review_count`, and shown on the
+same page under "Still in force, to review". They keep applying as set. The
+owner or an independent admin confirms each one through the same route and
+step-up; a save does not clear the flag, and there is no Discard: a wrong
+value is changed where it is set.
+
+The segregation opt-out alone is not honoured while it is flagged: nobody can
+clear a payment-blocking exception on an invoice they entered or approved
+until it is confirmed. The flag is kept in the settings themselves
+(`settings.control_review`, which `PATCH /api/organization` refuses to
+change), so every reader sees the opt-out and its flag together.
+
 ### Freeing an address held by an abandoned workspace
 
 Adding an address that has an account elsewhere now invites that account

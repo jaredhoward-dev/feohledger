@@ -12,6 +12,9 @@ import { expect, test } from '../fixtures/helpers';
  *     it was paused (single sign-on with a stronger warning), and the list
  *     and the banner follow;
  *   - discarding a webhook says what is deleted, and the item goes;
+ *   - a payment control such a person set is listed for review: still in
+ *     force, never discarded, and the exception queue's segregation opt-out
+ *     says it is treated as on (decisions §948);
  *   - anyone else sees the list without the actions, and is told who can
  *     confirm (the owner, by name).
  *
@@ -60,6 +63,26 @@ const WEBHOOK = {
 	reason: 'partner_detached'
 };
 
+/** A payment control whose writer left: live, listed for review (§948). */
+const FLAGGED_THRESHOLD = {
+	...SSO,
+	id: '00000000-0000-4000-8000-000000000006',
+	kind: 'control',
+	item_key: 'cfo_approval_above',
+	label: null,
+	target: '5000',
+	suspended_at: null,
+	suspended: false,
+	flagged: true
+};
+
+const FLAGGED_OPT_OUT = {
+	...FLAGGED_THRESHOLD,
+	id: '00000000-0000-4000-8000-000000000007',
+	item_key: 'exception_segregation',
+	target: 'off'
+};
+
 const OWNER = { owner_name: 'Olive Owner', owner_email: 'olive@client.example' };
 
 async function answer(page: Page, items: object[], { canConfirm }: { canConfirm: boolean }) {
@@ -76,7 +99,9 @@ async function answer(page: Page, items: object[], { canConfirm }: { canConfirm:
 					...body,
 					suspended_config_count: (remaining as { suspended?: boolean }[]).filter(
 						(i) => i.suspended
-					).length
+					).length,
+					config_review_count: (remaining as { flagged?: boolean }[]).filter((i) => i.flagged)
+						.length
 				}
 			});
 		}
@@ -189,6 +214,43 @@ test.describe('suspended settings', () => {
 		await dialog.getByTestId('suspended-config-dialog-submit').click();
 		await expect(page.getByTestId('suspended-config-empty')).toBeVisible();
 		await meReread;
+	});
+
+	test("a leaver's payment controls are listed as still in force, and confirmed", async ({
+		page
+	}) => {
+		await answer(page, [FLAGGED_THRESHOLD, FLAGGED_OPT_OUT], { canConfirm: true });
+		await page.goto('/');
+		const banner = page.getByTestId('suspended-config-notice');
+		await expect(banner).toContainText('2 payment controls still apply but need your review');
+		await expect(banner).not.toContainText('switched off');
+		await banner.getByTestId('suspended-config-review').click();
+
+		await expect(page.getByTestId('suspended-config-flagged')).toHaveText(
+			'Still in force, to review'
+		);
+		await expect(page.getByTestId('suspended-config')).toContainText('are not suspended');
+		const items = page.getByTestId('suspended-config-item');
+		await expect(items).toHaveCount(2);
+		await expect(items.getByRole('button', { name: 'Discard' })).toHaveCount(0);
+		const threshold = items.filter({ hasText: 'CFO sign-off threshold for payments' });
+		await expect(threshold.getByTestId('suspended-config-target')).toHaveText('Set to: 5000');
+		await expect(threshold.getByTestId('suspended-config-held-on')).toHaveCount(0);
+		const optOut = items.filter({ hasText: 'Separation of duties on exceptions' });
+		await expect(optOut.getByTestId('suspended-config-target')).toHaveText('Set to: Off');
+		await expect(optOut.getByTestId('suspended-config-held-on')).toContainText(
+			'treated as on until you confirm it'
+		);
+
+		const dialog = page.getByTestId('suspended-config-dialog');
+		await optOut.getByRole('button', { name: 'Confirm', exact: true }).click();
+		await expect(dialog).toContainText('To keep it on, do not confirm it.');
+		await dialog.getByRole('button', { name: 'Cancel' }).click();
+		await threshold.getByRole('button', { name: 'Confirm', exact: true }).click();
+		await expect(dialog).toContainText('It keeps working as configured');
+		await dialog.getByTestId('suspended-config-dialog-submit').click();
+		await expect(items).toHaveCount(1);
+		await expect(banner).toContainText('1 payment control still applies but needs your review');
 	});
 
 	test('an admin who may not confirm sees who can', async ({ page }) => {

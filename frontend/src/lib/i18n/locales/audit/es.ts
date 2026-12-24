@@ -500,4 +500,5 @@ export const messages = {
 	'audit.action.workspace.owner_named_by_partner': "Propietario del espacio de trabajo indicado por el socio",
 	'audit.action.workspace.owner_confirmed': "Propiedad confirmada por su propietario",
 	'audit.action.config.suspended': "Ajustes suspendidos al terminar una membresía",
+	'audit.action.config.review_flagged': "Controles de pago marcados para revisión al terminar una membresía",
 } satisfies AuditMessages;

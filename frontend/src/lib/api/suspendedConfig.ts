@@ -7,16 +7,23 @@ import { api } from "#lib/api.ts";
 import { withSensitiveStepUp } from "#lib/stores/sensitiveStepUp.svelte.ts";
 
 export type SuspendedConfigKind =
-  "sso" | "credential" | "webhook" | "custom_domain" | "email_intake";
+  | "sso"
+  | "credential"
+  | "webhook"
+  | "custom_domain"
+  | "email_intake"
+  | "control";
 
 export interface SuspendedConfigItem {
   id: string;
   kind: SuspendedConfigKind;
   item_key: string;
-  /** On-screen name (a provider block, a webhook's host, a domain). */
+  /** On-screen name (a provider block, a webhook's host, a domain, a
+   *  workflow or a role). */
   label: string | null;
   /** What it points at: the IdP, the domain, the webhook URL, the
-   *  credential's provider, the intake address. */
+   *  credential's provider, the intake address. For a control, its present
+   *  value: an amount, `on` / `off`, the providers, the masked accounts. */
   target: string | null;
   /** Who last changed it, as the roster shows them to admins. */
   written_by_id: string | null;
@@ -28,6 +35,10 @@ export interface SuspendedConfigItem {
    *  admins wrote it or part of it. Confirmed the same way; never discarded
    *  from here. */
   suspended: boolean;
+  /** A payment control (`kind` "control") whose writer left: still in force,
+   *  listed for review (decisions §948). The exception queue's segregation
+   *  opt-out alone is treated as on meanwhile. */
+  flagged?: boolean;
   /** `partner_staff_removed` | `partner_detached`. */
   reason: string | null;
 }

@@ -215,6 +215,9 @@ REFUSAL_CODES: dict[str, str] = {
     "external_payment_segregation": holds.KIND_OPEN_INVOICES,
     # Not a refusal: why extraction did not auto-approve (the same set again).
     "segregation_actors": holds.KIND_OPEN_INVOICES,
+    # Not a refusal either: the key the exception queue's opt-out is reviewed
+    # under (`services/control_review`, decisions §948).
+    "exception_segregation": holds.KIND_OPEN_EXCEPTIONS,
     "requisition_approval_segregation": holds.KIND_OPEN_REQUISITIONS,
     "expense_report_approval_segregation": holds.KIND_OPEN_EXPENSES,
     "expense_preapproval_segregation": holds.KIND_OPEN_EXPENSE_PREAPPROVALS,

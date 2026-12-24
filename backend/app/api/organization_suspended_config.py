@@ -19,6 +19,10 @@ suspension and makes them its writer.
   deleted, custom domain removed, intake address replaced and switched off);
   audited ``config.discarded`` before it commits.
 
+A setting that weakens a payment control (kind ``control``,
+``services/control_review``, decisions §948) is listed for review instead:
+it stays in force, is confirmed the same way, and is never discarded here.
+
 Each listed item names its target (the IdP, the domain, the webhook URL, the
 credential's provider), who last wrote it (as the roster shows them to
 admins) and why it was paused; the list names the owner, who can confirm.
@@ -46,7 +50,12 @@ from app.schemas.auth import (
     STEP_UP_OPERATION_CONFIG_RECONFIRM,
     MFAStepUpRequest,
 )
-from app.services import admin_independence, config_suspension, workspace_owner
+from app.services import (
+    admin_independence,
+    config_suspension,
+    control_review,
+    workspace_owner,
+)
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.member_names import MemberName, member_names
 from app.services.rate_limit import check_rate_limit
@@ -59,7 +68,8 @@ _AUDIT_UNAVAILABLE = "The change could not be recorded in the audit trail, so it
 
 class SuspendedConfigItem(BaseModel):
     id: str
-    #: ``sso`` | ``credential`` | ``webhook`` | ``custom_domain`` | ``email_intake``.
+    #: ``sso`` | ``credential`` | ``webhook`` | ``custom_domain`` |
+    #: ``email_intake`` | ``control`` (``services/control_review``, §948).
     kind: str
     item_key: str
     #: What the item is called on screen (a provider block, a webhook's
@@ -80,6 +90,9 @@ class SuspendedConfigItem(BaseModel):
     #: covered only part of): it works, but is not yet the workspace's own
     #: until confirmed. Never discarded from here.
     suspended: bool = True
+    #: A payment control whose writer left (§948): still in force, except that
+    #: the exception queue's segregation opt-out reads as on meanwhile.
+    flagged: bool = False
     #: The ``partner.members_ended`` reason (``partner_staff_removed`` /
     #: ``partner_detached``).
     reason: str | None = None
@@ -114,6 +127,7 @@ def _item(row, *, target: str | None, writer: MemberName | None) -> SuspendedCon
         written_by_email=writer.email if writer is not None else None,
         suspended_at=row.suspended_at,
         suspended=row.suspended_at is not None,
+        flagged=config_suspension.flagged_for_review(row),
         reason=row.suspended_reason,
     )
 
@@ -224,8 +238,15 @@ async def reconfirm_suspended_config(
     described = {
         **config_suspension.describe(row, for_audit=True),
         "was_suspended": row.suspended_at is not None,
+        "was_flagged": config_suspension.flagged_for_review(row),
     }
     config_suspension.reconfirm(row, confirmer_id=user_id)
+    if (row.kind, row.item_key) == (
+        config_suspension.KIND_CONTROL,
+        control_review.EXCEPTION_SEGREGATION,
+    ):
+        # The opt-out counts again, from this commit.
+        control_review.set_segregation_marker(org, False)
     try:
         await db.flush()
         await record_auth_audit_or_raise(

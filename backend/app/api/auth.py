@@ -490,12 +490,13 @@ async def _suspended_config_notice(
     from app.api.deps import ROLE_ADMIN
     from app.services import config_suspension
 
-    out = {"suspended_config_count": 0, "deferred_erp_writebacks": 0}
+    out = {"suspended_config_count": 0, "config_review_count": 0, "deferred_erp_writebacks": 0}
     if org is None or user is None:
         return out
     if not any(r.name == ROLE_ADMIN and r.organization_id is None for r in user.roles):
         return out
     out["suspended_config_count"] = await config_suspension.suspended_count(db, org.id)
+    out["config_review_count"] = await config_suspension.flagged_count(db, org.id)
     if out["suspended_config_count"] and await config_suspension.credential_suspended(
         org.id, "erp", db=db
     ):

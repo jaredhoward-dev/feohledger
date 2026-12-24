@@ -341,7 +341,16 @@ def exception_segregation_enabled(org_settings: dict | None) -> bool:
     self-approval on invoices and turning off self-clearing on the queue are
     also separate decisions, and an org should not be able to make the second
     by accident while making the first.
+
+    An opt-out flagged for review, because the partner's person who set it
+    left, reads as ON until the workspace's own people confirm it (decisions
+    §948). The flag is in ``org_settings`` itself, written with the row that
+    records it, so this stays a pure read.
     """
+    from app.services.control_review import segregation_flagged
+
+    if segregation_flagged(org_settings):
+        return True
     return ((org_settings or {}).get("exceptions") or {}).get(
         "require_segregation", True
     ) is not False

@@ -63,6 +63,7 @@ from app.schemas.adaptive_workflows import (
     SuggestionListResponse,
     ThresholdRecommendationResponse,
 )
+from app.services import control_review
 from app.services.adaptive_workflows import (
     DerivedSuggestion,
     EffectivenessMetric,
@@ -1554,6 +1555,7 @@ async def apply_threshold_recommendation(
                 },
             }
         )
+    steps_before = defn.steps_config
     defn.steps_config = new_steps_config
 
     # A second, threshold-specific audit row records the dollar change itself
@@ -1575,6 +1577,15 @@ async def apply_threshold_recommendation(
             "reason_code": rec.reason_code,
             "source": "adaptive_recommendation",
         },
+    )
+    # Who raised it (decisions §948), before the raise commits.
+    await control_review.record_approval_steps(
+        org_id=org.id,
+        item_key=f"{control_review.WORKFLOW_PREFIX}{defn.id}",
+        label=defn.name,
+        writer=user,
+        before=[steps_before],
+        after=[new_steps_config],
     )
     await db.commit()
     await db.refresh(defn)

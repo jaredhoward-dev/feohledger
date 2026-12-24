@@ -202,6 +202,9 @@ class UserResponse(BaseModel):
     #: For admins: how many settings are suspended because a partner's
     #: staffer who last wrote them left (decisions §703). 0 for everyone else.
     suspended_config_count: int = 0
+    #: For admins: how many payment controls such a staffer set, still in force
+    #: and waiting to be confirmed (decisions §948). 0 for everyone else.
+    config_review_count: int = 0
     #: For admins, while the ERP credential is suspended: how many payments
     #: paid here wait to be written to the ERP (decisions §703), so the
     #: banner says those bills are still open there. 0 otherwise.
