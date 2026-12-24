@@ -307,7 +307,7 @@ export const messages = {
 	'profile.passkeys.stepUpCodeBlankHint': '空欄のままにすると、登録済みのパスキーで確認します。',
 	'profile.passkeys.stepUpPasskeyOnly': '登録済みのパスキーで確認します。',
 	'profile.passkeys.lastUsed': '最終使用 {date}',
-	'profile.passkeys.neverUsed': '未使用',
+	'profile.passkeys.neverUsed': '使用記録なし',
 	'profile.passkeys.remove': '削除',
 	'profile.passkeys.confirmRemove': '削除を確定',
 	'profile.passkeys.loadFailed':

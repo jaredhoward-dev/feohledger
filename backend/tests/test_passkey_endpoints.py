@@ -29,7 +29,7 @@ from tests.test_webauthn import RP_ID, SoftAuthenticator, _challenge_from_option
 
 # Mock-DB tests: a refused step-up writes an audit row through its own control-plane/tenant
 # sessions (tests/conftest.py).
-pytestmark = pytest.mark.usefixtures("no_auth_audit_write")
+pytestmark = pytest.mark.usefixtures("no_auth_audit_write", "no_passkey_workspace_rows")
 
 
 @pytest.fixture(autouse=True)
@@ -185,7 +185,9 @@ class _RegDB:
 
 
 @pytest.mark.asyncio
-async def test_full_passkey_register_then_authenticate(_pin_settings_and_redis):
+async def test_full_passkey_register_then_authenticate(
+    _pin_settings_and_redis, no_passkey_workspace_rows
+):
     from app.api import auth as auth_mod
     from app.schemas.auth import (
         WebAuthnAuthFinishRequest,
@@ -220,8 +222,12 @@ async def test_full_passkey_register_then_authenticate(_pin_settings_and_redis):
             db=db,
         )
         assert cred_meta.name == "My Key"
-        assert len(db.added) == 1
-        stored = db.added[0]
+        # The credential, and this workspace's record that it was registered
+        # here (decisions §951).
+        stored, registered = db.added
+        assert registered.credential_id == stored.id
+        assert registered.membership_id == user.membership.id
+        assert registered.registered_here is True
 
         # The user now "has" this passkey — wire a DB that returns it.
         auth_db = _RegDB(existing=[stored])
@@ -250,6 +256,12 @@ async def test_full_passkey_register_then_authenticate(_pin_settings_and_redis):
     # Counter advanced + last_used stamped on the credential
     assert stored.sign_count == 1
     assert stored.last_used_at is not None
+    no_passkey_workspace_rows.record_use.assert_awaited_once_with(
+        verify_db,
+        credential_id=stored.id,
+        membership_id=user.membership.id,
+        at=stored.last_used_at,
+    )
     session_reg.assert_awaited()
 
 

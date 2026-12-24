@@ -313,6 +313,10 @@ class WebAuthnCredentialResponse(BaseModel):
     presented on a tenant's vanity host — surfacing both fields is what lets the
     UI say "registered for ap.acmecorp.com" instead of offering a credential
     whose ceremony is guaranteed to fail.
+
+    `name`, `created_at` and `last_used_at` are the account's to a session the
+    person opened themselves, and this workspace's to any other (decisions
+    §951, `api/auth._credential_to_response`).
     """
 
     id: str

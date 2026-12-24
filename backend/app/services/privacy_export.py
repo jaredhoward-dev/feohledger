@@ -111,6 +111,7 @@ from app.models.vendor_user import VendorUser
 from app.models.vendor_user_legal_acceptance import VendorUserLegalAcceptance
 from app.models.virtual_card import VirtualCard
 from app.models.webauthn_credential import WebAuthnCredential
+from app.models.webauthn_credential_workspace import WebAuthnCredentialWorkspace
 from app.models.workflow import AuditLog
 from app.services.erasure_deferral_notices import answer_term, asked_by_the_person
 from app.services.member_names import is_erased_account, is_erased_member, not_erased
@@ -1288,6 +1289,25 @@ async def build_account_export(
         .scalars()
         .all()
     )
+    # Where each was registered and last used, by workspace (decisions §951).
+    # Only ever in this bundle, which the account's own proof opens.
+    passkey_workspaces: dict[uuid.UUID, list[dict]] = {}
+    for use, slug in (
+        await control_db.execute(
+            select(WebAuthnCredentialWorkspace, Organization.slug)
+            .join(Membership, Membership.id == WebAuthnCredentialWorkspace.membership_id)
+            .join(Organization, Organization.id == Membership.organization_id)
+            .where(Membership.user_id == user_id)
+            .order_by(Organization.slug)
+        )
+    ).all():
+        passkey_workspaces.setdefault(use.credential_id, []).append(
+            {
+                "workspace": slug,
+                "registered_here": use.registered_here,
+                "last_used_at": _jsonable(use.last_used_at),
+            }
+        )
     acceptances = (
         (
             await control_db.execute(
@@ -1396,7 +1416,9 @@ async def build_account_export(
             "sso_provider": user.sso_provider,
             "sso_provider_id": user.sso_provider_id,
         },
-        "passkeys": [_passkey_entry(c) for c in passkeys],
+        "passkeys": [
+            {**_passkey_entry(c), "workspaces": passkey_workspaces.get(c.id, [])} for c in passkeys
+        ],
         "legal_acceptances": [
             {**_acceptance_entry(a), "workspace": org_slugs.get(a.organization_id)}
             for a in acceptances

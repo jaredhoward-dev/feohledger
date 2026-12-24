@@ -342,7 +342,7 @@ person works anywhere else:
 
 | Was in the workspace export | Now | Why |
 |---|---|---|
-| `passkeys` (name, host, transports, counter, dates) | own export, `passkeys` | A passkey is the account's credential, and its host can be another workspace's custom domain. Not even a count is left: the count would include those. |
+| `passkeys` (name, host, transports, counter, dates, and each workspace's last use) | own export, `passkeys` | A passkey is the account's credential, and its host can be another workspace's custom domain. Not even a count is left: the count would include those. |
 | `profile.sso_provider`, `profile.sso_provider_id` | own export, `account` | One link per account; it may have been made by another workspace's identity provider, and nothing on the row says which. |
 | `profile.mfa_enabled`, `profile.mfa_enrolled_at` | own export, `account` | The account's second-factor state. |
 | `profile.locale` | own export, `account` | The person's email language, one for every workspace (decisions §726). |
@@ -1163,7 +1163,8 @@ spool file like the complete DSAR bundle and never stored:
     "account": { "id", "email", "full_name", "locale", "is_active", "created_at",
                  "has_password", "must_change_password", "mfa_enabled",
                  "mfa_enrolled_at", "sso_provider", "sso_provider_id" },
-    "passkeys": [{ "id", "name", "rp_id", "transports", "sign_count", "last_used_at", "created_at" }],
+    "passkeys": [{ "id", "name", "rp_id", "transports", "sign_count", "last_used_at", "created_at",
+                   "workspaces": [{ "workspace", "registered_here", "last_used_at" }] }],
     "legal_acceptances": [{ "document", "version", "accepted_at", "source", "workspace" }],
     "sessions": [{ "signed_in_at", "expires_at", "ip", "device", "method",
                    "last_renewed_at", "last_ip", "last_device", "current" }],
@@ -1285,7 +1286,10 @@ sessions, through `revoke_membership_sessions`.)
 Passkey rows are **deleted, not redacted**: a `WebAuthnCredential` is
 authenticator material, not a financial record — there is nothing in it the
 money trail needs and every byte of it is a handle to the erased person's
-device. Sessions are revoked through the existing
+device. Its per-workspace rows (`webauthn_credential_workspaces`: last use
+and whether it was registered there, decisions §951) go with it, and with the
+membership when only one workspace erases the person. Sessions are revoked
+through the existing
 `services/session_management.revoke_user_sessions`, the same path admin
 deactivation and password reset use, rather than a second implementation.
 

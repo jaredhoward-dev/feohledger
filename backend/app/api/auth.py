@@ -36,9 +36,11 @@ from app.api.refusals import (
 )
 from app.config import settings
 from app.database import control_session_factory, get_control_db
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.webauthn_credential import WebAuthnCredential
+from app.models.webauthn_credential_workspace import WebAuthnCredentialWorkspace
 from app.redis import is_token_blocked
 from app.schemas.auth import (
     SESSION_SCOPE_ACCOUNT,
@@ -80,6 +82,7 @@ from app.services import (
     config_suspension,
     legal_acceptance,
     mfa,
+    passkey_workspaces,
     password_reset,
     webauthn,
     webauthn_rp,
@@ -194,7 +197,12 @@ async def _load_user_org(db: AsyncSession, org_id) -> Organization | None:
 async def _user_passkeys(db: AsyncSession, user_id) -> list[WebAuthnCredential]:
     """All registered passkeys for a user (control-plane). Empty list = none."""
     result = await db.execute(
-        select(WebAuthnCredential).where(WebAuthnCredential.user_id == user_id)
+        select(WebAuthnCredential)
+        .where(WebAuthnCredential.user_id == user_id)
+        # By id, which is random. Unordered, Postgres returns the row updated
+        # last in a different place, and every use updates it: the order would
+        # say which passkey was used last, in whichever workspace (§951).
+        .order_by(WebAuthnCredential.id)
     )
     return list(result.scalars().all())
 
@@ -312,7 +320,9 @@ async def _verify_presented_assertion(
     bad signature, wrong / expired / already-consumed challenge, counter
     regression — and the caller turns that into its own opaque response, so the
     reason never leaks. On success the credential's signature counter and
-    ``last_used_at`` are updated on the session; the caller persists them.
+    ``last_used_at`` are updated on the session; the caller persists them, and
+    then records the use in the workspace it is acting in
+    (``_commit_passkey_use``).
     """
     presented_id = webauthn.extract_credential_id(credential_json)
     cred = None
@@ -344,6 +354,19 @@ async def _verify_presented_assertion(
     )
     cred.last_used_at = datetime.now(UTC)
     return cred
+
+
+async def _commit_passkey_use(
+    db: AsyncSession, cred: WebAuthnCredential, membership: Membership
+) -> None:
+    """Persist an accepted assertion: the signature counter and the account's
+    last use, committed first, then the last use in the workspace the caller
+    acts in (best-effort, decisions §951). Every caller of
+    ``_verify_presented_assertion`` ends in this."""
+    await db.commit()
+    await passkey_workspaces.record_use(
+        db, credential_id=cred.id, membership_id=membership.id, at=cred.last_used_at
+    )
 
 
 async def _user_response(
@@ -2000,7 +2023,7 @@ async def _step_up_satisfied(
     if body is None or not body.assertion:
         return False
     try:
-        await _verify_presented_assertion(
+        cred = await _verify_presented_assertion(
             db,
             user.id,
             json.dumps(body.assertion),
@@ -2014,7 +2037,7 @@ async def _step_up_satisfied(
     # anything if the counter actually moves forward in the database; leaving it
     # to whatever the caller happens to commit later would silently regress it
     # on the routes that write nothing (enroll-start, register-start).
-    await db.commit()
+    await _commit_passkey_use(db, cred, user.membership)
     return True
 
 
@@ -2505,6 +2528,8 @@ async def _passkeys_shown_to(
     user: User,
     creds: list[WebAuthnCredential],
     rp: webauthn_rp.RelyingParty,
+    *,
+    own_proof: bool | None = None,
 ) -> list[WebAuthnCredential]:
     """The passkeys of the account this session may be told about: all of
     them for a session the account itself established, otherwise only those
@@ -2515,15 +2540,25 @@ async def _passkeys_shown_to(
     Whether a second factor is DUE is decided on every passkey regardless
     (`_require_mfa_step_up`, `require_account_step_up`): a session that is not
     shown a passkey is still held to it.
+
+    ``own_proof`` is ``session_is_own_proof`` when the caller has already read
+    it. What may be SAID of a passkey that is shown is a separate question
+    (`_credential_to_response`).
     """
     usable = _usable_passkeys(creds, rp)
-    if len(usable) == len(creds) or await session_is_own_proof(db, user):
+    if len(usable) == len(creds):
         return creds
-    return usable
+    if own_proof is None:
+        own_proof = await session_is_own_proof(db, user)
+    return creds if own_proof else usable
 
 
 def _credential_to_response(
-    c: WebAuthnCredential, rp: webauthn_rp.RelyingParty
+    c: WebAuthnCredential,
+    rp: webauthn_rp.RelyingParty,
+    *,
+    own_proof: bool,
+    workspace_row: WebAuthnCredentialWorkspace | None,
 ) -> WebAuthnCredentialResponse:
     """Passkey metadata for the security UI.
 
@@ -2531,13 +2566,26 @@ def _credential_to_response(
     legible: a passkey registered on the platform host shows up on a vanity host
     as belonging elsewhere, instead of silently offering itself and then failing
     the ceremony. Both are derived, never stored twice.
+
+    A session the account itself established (``own_proof``) is told the
+    account's facts. Any other is told its own workspace's
+    (``workspace_row``, decisions §951): the last use there, the label only
+    of a passkey registered there and otherwise what an unnamed one is called,
+    and never when it was registered, for ANY passkey: a date from before the
+    person joined, or one missing on some rows, would say it came from
+    elsewhere.
     """
+    if own_proof:
+        name, created_at, last_used_at = c.name, c.created_at, c.last_used_at
+    else:
+        view = passkey_workspaces.workspace_view(c.name, workspace_row)
+        name, created_at, last_used_at = view.name, None, view.last_used_at
     return WebAuthnCredentialResponse(
         id=str(c.id),
-        name=c.name,
+        name=name,
         transports=c.transports,
-        created_at=c.created_at.isoformat() if c.created_at else None,
-        last_used_at=c.last_used_at.isoformat() if c.last_used_at else None,
+        created_at=created_at.isoformat() if created_at else None,
+        last_used_at=last_used_at.isoformat() if last_used_at else None,
         rp_id=webauthn_rp.effective_rp_id(c.rp_id),
         usable_here=webauthn_rp.usable_under(c.rp_id, rp),
     )
@@ -2614,15 +2662,21 @@ async def passkey_register_finish(
     await _refuse_first_factor_completion(db, user)
 
     cred = WebAuthnCredential(
+        # Set here rather than at flush: the workspace row below names it.
+        id=uuid.uuid4(),
         user_id=user.id,
         credential_id=fields["credential_id"],
         public_key=fields["public_key"],
         sign_count=fields["sign_count"],
         transports=fields["transports"],
         rp_id=fields["rp_id"],
-        name=body.name or "Passkey",
+        name=body.name or passkey_workspaces.UNNAMED,
     )
     db.add(cred)
+    registered = passkey_workspaces.registration(
+        credential_id=cred.id, membership_id=user.membership.id
+    )
+    db.add(registered)
     await db.commit()
     await db.refresh(cred)
     # `credential` is the API-visible passkey id (`webauthn_credentials.id`) —
@@ -2640,7 +2694,9 @@ async def passkey_register_finish(
             "rp_id": cred.rp_id,
         },
     )
-    return _credential_to_response(cred, rp)
+    return _credential_to_response(
+        cred, rp, own_proof=await session_is_own_proof(db, user), workspace_row=registered
+    )
 
 
 @router.get("/mfa/passkey", response_model=list[WebAuthnCredentialResponse])
@@ -2661,11 +2717,25 @@ async def passkey_list(
     Any other session gets the passkeys this host can use and no others, in
     the same shape (`_passkeys_shown_to`): a passkey's host, its label and
     when it was last used describe the person's sign-ins elsewhere, which may
-    be another workspace's own domain.
+    be another workspace's own domain. Every workspace on a platform subdomain
+    can use the same passkeys, so of those it does list, such a session is
+    told only what its own workspace knows (`_credential_to_response`).
     """
     creds = await _user_passkeys(db, user.id)
     rp = await _relying_party(db, user.workspace_id, host)
-    return [_credential_to_response(c, rp) for c in await _passkeys_shown_to(db, user, creds, rp)]
+    own_proof = await session_is_own_proof(db, user)
+    shown = await _passkeys_shown_to(db, user, creds, rp, own_proof=own_proof)
+    rows = (
+        {}
+        if own_proof
+        else await passkey_workspaces.rows_for(
+            db, membership_id=user.membership.id, credential_ids=[c.id for c in shown]
+        )
+    )
+    return [
+        _credential_to_response(c, rp, own_proof=own_proof, workspace_row=rows.get(c.id))
+        for c in shown
+    ]
 
 
 @router.delete("/mfa/passkey/{credential_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -2721,13 +2791,20 @@ async def passkey_delete(
         if not other_factor:
             raise HTTPException(status_code=400, detail=SECOND_FACTOR_REQUIRED_DETAIL)
 
+    # The trail this row goes to is this workspace's. A label typed in another
+    # one is not its to keep (decisions §951): the row then names the passkey
+    # by id alone. Read before the delete takes the workspace row with it.
+    here = (
+        await passkey_workspaces.rows_for(
+            db, membership_id=user.membership.id, credential_ids=[cred.id]
+        )
+    ).get(cred.id)
+    details = {"factor": "passkey", "credential": str(cred.id)}
+    if here is not None and here.registered_here:
+        details["name"] = cred.name
     await db.delete(cred)
     await db.commit()
-    await _audit_mfa_event(
-        user,
-        action="auth.mfa.passkey.removed",
-        details={"factor": "passkey", "credential": str(cred.id), "name": cred.name},
-    )
+    await _audit_mfa_event(user, action="auth.mfa.passkey.removed", details=details)
     # Removing a factor weakens the account like turning TOTP off, so every
     # other session ends with it (decisions §681).
     await _revoke_other_sessions_after(user, reason="passkey_removed")
@@ -2875,7 +2952,7 @@ async def passkey_authenticate_finish(
         # `purpose=login` pins which Redis challenge slot this assertion must
         # match — a step-up assertion signs a challenge from a different slot and
         # therefore cannot mint an access token here.
-        await _verify_presented_assertion(
+        cred = await _verify_presented_assertion(
             db,
             claims.subject_id,
             json.dumps(body.credential),
@@ -2892,7 +2969,7 @@ async def passkey_authenticate_finish(
         )
         raise HTTPException(status_code=401, detail="Invalid passkey") from exc
 
-    await db.commit()
+    await _commit_passkey_use(db, cred, membership)
 
     # Single-use: burn the challenge token now that the passkey factor is
     # verified so it can't be replayed to mint a second session (issue #162).

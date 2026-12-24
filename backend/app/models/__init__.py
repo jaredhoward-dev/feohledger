@@ -97,6 +97,7 @@ from app.models.virtual_card import (
     VirtualCard,
 )
 from app.models.webauthn_credential import WebAuthnCredential
+from app.models.webauthn_credential_workspace import WebAuthnCredentialWorkspace
 from app.models.webhook import WebhookDelivery, WebhookSubscription
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.models.workflow_experiment import WorkflowExperiment
@@ -124,6 +125,7 @@ __all__ = [
     "Membership",
     "MembershipInvitation",
     "WebAuthnCredential",
+    "WebAuthnCredentialWorkspace",
     "WebhookSubscription",
     "WebhookDelivery",
     "WorkspaceClosure",
