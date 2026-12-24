@@ -668,7 +668,7 @@ async def _generate_or_refuse(
             ahead=ahead,
         )
     except OutsideAnswerOutdated as exc:
-        raise type(exc)(period_key) from exc
+        raise OutsideAnswerOutdated(period_key) from exc
     except Exception as exc:  # noqa: BLE001 — answered and recorded, never swallowed
         raise await _generation_refused(
             db, template_id, period_key=period_key, user=user, exc=exc

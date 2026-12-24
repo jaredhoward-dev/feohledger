@@ -95,6 +95,7 @@ from app.services.outside_answers import (
     OutsideAnswers,
     OutsideQuestions,
     ask_outside,
+    settle,
 )
 from app.services.sweep_health import SWEEP_RECURRING_INVOICES, run_sweep_loop
 from app.services.workflow_engine import create_workflow_instance
@@ -989,6 +990,10 @@ async def generate_one(
             )
         ).scalar_one_or_none()
         return existing
+
+    # Before anything is audited: in `lambda` audit mode a row is sent at once,
+    # and the caller rolls back and generates again when this raises (§934).
+    ahead = await settle(db, invoice, org_settings=org_settings, known=ahead)
 
     # Snapshot the active workflow definition onto the invoice (frozen routing).
     await create_workflow_instance(db, invoice)

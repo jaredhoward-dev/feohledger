@@ -430,13 +430,14 @@ before either is called.
 |----------|---------|---------|
 | `FEOH_PEPPOL_PROVIDER` | `mock` | `mock` (in-process default) \| `as4_gateway` |
 | `FEOH_PEPPOL_GATEWAY_URL` | (empty) | Hosted Access Point base URL (deployed only) |
-| `FEOH_PEPPOL_GATEWAY_API_KEY` | (empty) | Gateway API key — **no hardcoded fallback**; sops in deployed |
+| `FEOH_PEPPOL_GATEWAY_API_KEY` | (empty) | Gateway API key, sent only to `FEOH_PEPPOL_GATEWAY_URL` — **no hardcoded fallback**; sops in deployed |
 | `FEOH_PEPPOL_INBOUND_ENABLED` | `false` | Master switch for the inbound receive webhook — no-op 204 until on |
 | `FEOH_PEPPOL_INBOUND_SIGNING_SECRET` | (empty) | HMAC-SHA256 key the Access Point signs the inbound POST body with — **no hardcoded fallback**; boot refuses if inbound is enabled without it; a NON-secret dev value is set in `.env.development` |
 | `FEOH_PEPPOL_INBOUND_MAX_BYTES` | `4194304` | Hard cap (bytes) on the inbound webhook body — oversized POSTs are rejected (204) before buffering/parsing. PEPPOL UBL is tens of KB; 4 MiB headroom |
 
 Per-org overrides live on `Organization.settings.peppol` and win over the
-process-level defaults.
+process-level defaults. An admin sets them on Organization → Provider keys
+(`PUT /api/organization/adapter-providers/peppol`, decisions §936).
 
 **A workspace that names its own `gateway_url` supplies its own key.**
 `FEOH_PEPPOL_GATEWAY_API_KEY` is used only with `FEOH_PEPPOL_GATEWAY_URL`; with

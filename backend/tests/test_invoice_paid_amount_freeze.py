@@ -473,8 +473,8 @@ _EXEMPT = {
     ("app/services/audit_summary.py", "get_or_build_summary"): (
         "an UPDATE of the summary cache (`meta`) only"
     ),
-    ("app/services/currency_conversion.py", "materialize_reporting_amount"): (
-        "writes the reporting-currency lock fields, never the invoice's own money"
+    ("app/services/currency_conversion.py", "_clear_lock"): (
+        "clears the reporting-currency lock fields, never the invoice's own money"
     ),
     ("app/services/extraction.py", "run_extraction"): (
         "a read is never applied over a payment row (decisions §853)"
@@ -517,8 +517,8 @@ _PAYEE_EXEMPT = {
     ("app/services/audit_summary.py", "get_or_build_summary"): _EXEMPT[
         ("app/services/audit_summary.py", "get_or_build_summary")
     ],
-    ("app/services/currency_conversion.py", "materialize_reporting_amount"): _EXEMPT[
-        ("app/services/currency_conversion.py", "materialize_reporting_amount")
+    ("app/services/currency_conversion.py", "_clear_lock"): _EXEMPT[
+        ("app/services/currency_conversion.py", "_clear_lock")
     ],
     ("app/services/extraction.py", "run_extraction"): _EXEMPT[
         ("app/services/extraction.py", "run_extraction")

@@ -356,7 +356,9 @@ session that is not pending) name no session waiting on that cart.
   `RETURN_DROP_REASONS`: `oversized_body`, `bad_signature`, `unknown_tenant`,
   `no_buyer_cookie`, `buyer_cookie_mismatch`, `unknown_session`,
   `session_not_pending`, `cart_refused`. The line carries no tenant, cookie or
-  payload. It is the line a log metric filter counts by reason.
+  payload. `infra/punchout_returns.tf` counts each code as a CloudWatch metric
+  and emails the operator about five of them (decisions §935, `infra/README.md`
+  § Punch-out return alarms).
 - **Stated to the buyer from the session's own age.** When the buyer presses
   Refresh on a session that is still `pending`, has no `cart_refusal`, and
   started at least three minutes earlier (`punchoutCartOverdue`,

@@ -383,6 +383,21 @@ async def test_a_vendor_the_save_creates_has_no_history_to_ask_about(realdb, mon
 
 
 @pytest.mark.parametrize("door", DOORS)
+async def test_a_bill_in_the_reporting_currency_needs_no_provider(realdb, monkeypatch, door):
+    """Rate 1 is known, so a provider that cannot even be built costs nothing."""
+    mk, invoice_id = await _setup(realdb, currency="USD", rule=False)
+
+    def _unusable(_cfg):
+        raise AssertionError("built an FX adapter for a bill that needs no rate")
+
+    monkeypatch.setattr(fx_adapters, "get_fx_adapter", _unusable)
+    resp = await _save(realdb, door, invoice_id)
+    assert resp.status_code == 200, resp.text
+    invoice = await _invoice(mk, invoice_id)
+    assert (invoice.reporting_amount, invoice.reporting_fx_rate) == (Decimal("512.34"), 1)
+
+
+@pytest.mark.parametrize("door", DOORS)
 async def test_with_nothing_to_ask_the_save_is_one_attempt(realdb, monkeypatch, door):
     mk, invoice_id = await _setup(realdb, currency="USD", rule=False)
     locks = []

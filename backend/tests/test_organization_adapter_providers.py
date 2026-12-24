@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
 
+from app.api import organization_adapter_providers as adapter_providers_api
 from app.config import settings
 from app.models.organization import Organization
 from app.models.provider_credential import ProviderCredential
@@ -246,6 +247,29 @@ async def test_an_unsafe_host_is_refused(realdb, monkeypatch, block, provider, k
     detail = resp.json()["detail"]
     assert (detail["code"], detail["params"]) == ("adapter_host_invalid", {"field": key})
     assert not (await _settings(realdb)).get(block)
+
+
+async def test_a_host_is_judged_again_when_another_save_got_in_first(realdb, monkeypatch):
+    """A stored host re-sent as it was is not judged. If another save replaced it
+    before the lock, sending it is a change after all."""
+    old = {"provider": "clearbit", "base_url": "https://internal.example.com"}
+    new = {**old, "base_url": "https://data.example.com"}
+    await _seed(realdb, {"enrichment": old})
+    async with realdb.client(key="a", role="admin") as c:
+        unchanged = await c.put(f"{URL}/enrichment", json=old)
+        assert unchanged.status_code == 200, unchanged.text
+
+        lock = adapter_providers_api.lock_organization
+
+        async def _lock(db, org):
+            await _seed(realdb, {"enrichment": new})
+            return await lock(db, org)
+
+        monkeypatch.setattr(adapter_providers_api, "lock_organization", _lock)
+        raced = await c.put(f"{URL}/enrichment", json=old)
+    assert raced.status_code == 422, raced.text
+    assert raced.json()["detail"]["code"] == "adapter_host_invalid"
+    assert (await _settings(realdb))["enrichment"] == new
 
 
 async def test_a_local_gateway_is_for_peppol_outside_a_deployment_only(realdb):

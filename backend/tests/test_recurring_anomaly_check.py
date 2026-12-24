@@ -29,7 +29,13 @@ from app.models.recurring_invoice import (
     RecurringInvoiceTemplate,
 )
 from app.models.vendor import Vendor
-from app.services import claude_client, fx_adapters, invoice_warnings, outside_answers
+from app.services import (
+    claude_client,
+    exception_lifecycle,
+    fx_adapters,
+    invoice_warnings,
+    outside_answers,
+)
 from app.services import recurring_invoices as svc
 from app.services.fx_adapters import FXRate
 from app.services.outside_answers import OUTSIDE_ASK_ATTEMPTS
@@ -367,7 +373,7 @@ async def test_generate_now_answers_a_coded_refusal_when_the_template_keeps_chan
     detail = resp.json()["detail"]
     assert detail["code"] == "recurring_generation_failed"
     assert detail["params"]["period_key"] == svc.period_key_for(CADENCE_MONTHLY, _month_start())
-    assert detail["params"]["error_class"] == "AnomalyAnswerOutdated"
+    assert detail["params"]["error_class"] == "OutsideAnswerOutdated"
     assert await _invoices(mk, tid) == []
 
 
@@ -549,6 +555,32 @@ async def test_a_template_recoded_while_the_rate_is_read_is_asked_again(realdb, 
     assert asked == ["EUR", "GBP"]
     [invoice] = await _invoices(mk, tid)
     assert (invoice.currency, invoice.reporting_amount) == ("GBP", Decimal("1024.68"))
+
+
+async def test_an_attempt_rolled_back_for_its_rate_audits_nothing(realdb, monkeypatch):
+    """In `lambda` audit mode a row is sent at once, where no rollback reaches
+    it: the attempt that ends for a rate must come before the first one."""
+    mk, info = realdb.sessionmaker("a"), realdb.info("a")
+    tid, _, _ = await _setup(mk, info.org_id)
+    await _set_currency(mk, tid, "EUR")
+    await _set_amount(mk, tid, "5000.00")  # round, so generation raises a flag
+
+    async def during(n):
+        if n == 1:
+            await _set_currency(mk, tid, "GBP")
+
+    _provider(monkeypatch, {"EUR": "1.1", "GBP": "2"}, during=during)
+    raised = []
+    dispatch = exception_lifecycle.dispatch_audit
+
+    async def _dispatch(db, **kwargs):
+        raised.append(kwargs["action"])
+        return await dispatch(db, **kwargs)
+
+    monkeypatch.setattr(exception_lifecycle, "dispatch_audit", _dispatch)
+    outcome = await svc._sweep_tenant(info.db_name, SWEEP_DAY, org_settings={})
+    assert (outcome.generated, outcome.template_failures) == (1, 0)
+    assert raised == ["exception.raised"]
 
 
 async def test_a_failed_rate_still_generates_with_the_fields_null(realdb, monkeypatch):
