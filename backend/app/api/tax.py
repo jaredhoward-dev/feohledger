@@ -40,6 +40,7 @@ from app.api.deps import (
 )
 from app.api.refusals import coded_refusal
 from app.config import settings as app_settings
+from app.database import get_control_db
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.payment import Payment
@@ -1022,6 +1023,7 @@ async def file_1099_batch(
 async def check_1099_filing_status(
     filing_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
+    control_db: AsyncSession = Depends(get_control_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     org_id: uuid.UUID = Depends(get_org_id),
@@ -1063,9 +1065,11 @@ async def check_1099_filing_status(
     confirmation = filing.confirmation_number
 
     # Nothing is held while the partner answers: no row, no advisory lock, no
-    # open transaction. The rollback also expires what was read, so the locked
-    # read below judges the row as it is then.
+    # open transaction on either database. The rollback also expires what was
+    # read, so the locked read below judges the row as it is then; the commit,
+    # of nothing, keeps the workspace and the person that were loaded.
     await db.rollback()
+    await control_db.commit()
     try:
         answer = await adapter.read_status(
             tax_year=tax_year,

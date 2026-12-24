@@ -238,3 +238,26 @@ async def test_two_checks_at_once_hold_nothing_and_record_one_change(realdb):
     assert audit.details["status"] == winner["status"]
     async with realdb.sessionmaker("a")() as s:
         assert await s.scalar(select(func.count()).select_from(Tax1099Filing)) == 1
+
+
+async def test_no_transaction_is_open_on_either_database_while_the_partner_answers(realdb):
+    filing_id = await _file_pending(realdb)
+    left_open: dict[str, int] = {}
+
+    async def _read(**kwargs):
+        makers = {"tenant": realdb.sessionmaker("a"), "control": realdb.control_sessionmaker()}
+        for name, maker in makers.items():
+            async with maker() as s:
+                left_open[name] = await s.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                        "AND state LIKE 'idle in transaction%' AND pid <> pg_backend_pid()"
+                    )
+                )
+        return await _partner().read_status(**kwargs)
+
+    checked = await _check(
+        realdb, filing_id, SimpleNamespace(provider_name="mock", read_status=_read)
+    )
+    assert checked.status_code == 200, checked.text
+    assert left_open == {"tenant": 0, "control": 0}
