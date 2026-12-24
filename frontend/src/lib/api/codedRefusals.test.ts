@@ -303,6 +303,7 @@ describe('codedRefusalText', () => {
 		['status_sync_unsupported', 'refusal.statusSyncUnsupported'],
 		['status_sync_needs_reconnect', 'refusal.statusSyncNeedsReconnect'],
 		['owner_transfer_target_held', 'refusal.ownerTransferTargetHeld'],
+		['member_not_found', 'refusal.memberNotFound'],
 		['rehome_owner_unconfirmed', 'refusal.rehomeOwnerUnconfirmed'],
 		['rehome_not_partner_member', 'refusal.rehomeNotPartnerMember'],
 		['rehome_ownership_claimed', 'refusal.rehomeOwnershipClaimed'],

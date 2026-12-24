@@ -179,6 +179,65 @@ test.describe('owner model hardening', () => {
 		await expect(row.getByTestId('user-can-rehome')).toHaveCount(0);
 		await expect(row.getByRole('button', { name: /^Make them our own/ })).toHaveCount(0);
 		expect(rehomed).toEqual([{ user_id: formerId, step_up: { password: 'the-password' } }]);
+		// The button that opened the dialog is gone with the reread; focus stays
+		// on the row, not at the top of the page.
+		await expect(row.getByRole('button', { name: 'Edit user E2E Former' })).toBeFocused();
+	});
+
+	test('a refused re-homing says why and leaves the row as it was', async ({ page }) => {
+		const email = ownerEmail();
+		const formerId = '00000000-0000-4000-8000-0000000000de';
+		await meAs(page, () => ({
+			has_password: true,
+			password_sign_in_closed: false,
+			mfa_enabled: false
+		}));
+		await page.route(
+			(url) => url.pathname === '/api/admin/users',
+			async (route) => {
+				const real = await route.fetch();
+				const body = await real.json();
+				const items = body.items as Record<string, unknown>[];
+				if (Array.isArray(items) && items.length > 0) {
+					items.push({
+						...items[0],
+						id: formerId,
+						email: 'e2e-returned@example.test',
+						full_name: 'E2E Returned',
+						is_owner: false,
+						independent: false,
+						pending: false,
+						is_active: true,
+						roles: [{ id: 'r', name: 'admin' }],
+						can_rehome: true
+					});
+				}
+				await route.fulfill({ response: real, json: body });
+			}
+		);
+		// They rejoined the partner after the page was read.
+		await page.route(
+			(url) => url.pathname === '/api/organization/owner/rehome',
+			(route) =>
+				route.fulfill({
+					status: 409,
+					json: { detail: { code: 'rehome_partner_not_ended', message: 'server words' } }
+				})
+		);
+		await page.goto('/admin');
+		await searchRoster(page, email);
+		const row = page.locator('table tbody tr', { hasText: 'e2e-returned@example.test' });
+		const action = row.getByRole('button', { name: /^Make them our own/ });
+		await action.click();
+		const dialog = page.getByTestId('rehome-member-dialog');
+		await dialog.getByLabel('Your password').fill('the-password');
+		await dialog.getByTestId('account-step-up-confirm').click();
+		await expect(dialog.getByRole('alert')).toContainText(
+			'This person still works for the partner that manages this workspace.'
+		);
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		await expect(action).toBeFocused();
 	});
 
 	test('the roster says which partner named the owner until they confirm', async ({ page }) => {

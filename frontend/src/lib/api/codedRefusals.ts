@@ -1645,6 +1645,7 @@ const BUILDERS: Record<string, Builder> = {
 	partner_member_not_confirmable: fixed('refusal.partnerMemberNotConfirmable'),
 	// The owner making a partner's former staffer the workspace's own
 	// (`services/partner_rehoming.py`, decisions §949).
+	member_not_found: fixed('refusal.memberNotFound'),
 	rehome_owner_unconfirmed: fixed('refusal.rehomeOwnerUnconfirmed'),
 	rehome_not_partner_member: fixed('refusal.rehomeNotPartnerMember'),
 	rehome_ownership_claimed: fixed('refusal.rehomeOwnershipClaimed'),

@@ -608,6 +608,7 @@ export const messages = {
 	'refusal.ownerConfirmPartnerHeld': "このワークスペースへのアクセスはパートナー経由のため、ご自身のものとして確認できません。顧客側の担当者がオーナーになった後に確認します。",
 	'refusal.ownerTransferTargetHeld': "このメンバーのロールは、ワークスペースが確認するまで保留中です。先に「ユーザー」ページで確認してから、オーナーにしてください。",
 	'refusal.partnerMemberNotConfirmable': "この人のアクセスはパートナー経由のため、ワークスペース自身のメンバーとして扱えません。パートナーを離れた後、ワークスペースのオーナーがユーザーページで自社メンバーにできます。",
+	'refusal.memberNotFound': "この人は、このワークスペースの有効なメンバーではなくなりました。ページを再読み込みして最新の一覧を確認してください。",
 	'refusal.rehomeOwnerUnconfirmed': "この操作は、このワークスペースが自分のものであると確認したオーナーだけが行えます。パートナーからオーナーに指定された場合は、先にオーナーであることを確認してください。",
 	'refusal.rehomeNotPartnerMember': "この人はすでにワークスペース自身のメンバーとして扱われています。",
 	'refusal.rehomeOwnershipClaimed': "このワークスペースのオーナー権限について、裏付けのある申し立てが進行中です。申し立てが終了すると実行できます。",

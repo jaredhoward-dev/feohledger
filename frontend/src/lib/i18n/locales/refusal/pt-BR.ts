@@ -608,6 +608,7 @@ export const messages = {
 	'refusal.ownerConfirmPartnerHeld': "Seu acesso a este espaço de trabalho vem de um parceiro, então você não pode confirmá-lo como seu. A pessoa do próprio cliente confirma quando for a proprietária.",
 	'refusal.ownerTransferTargetHeld': "Os papéis deste membro estão retidos até que o espaço de trabalho o confirme. Confirme-o primeiro na página Usuários e depois torne-o o proprietário.",
 	'refusal.partnerMemberNotConfirmable': "O acesso desta pessoa vem de um parceiro, então ela não pode contar como alguém do próprio espaço de trabalho. Depois que ela deixar o parceiro, o proprietário poderá incorporá-la na página Usuários.",
+	'refusal.memberNotFound': "Esta pessoa não é mais um membro ativo deste espaço de trabalho. Atualize a página para ver a lista atual.",
 	'refusal.rehomeOwnerUnconfirmed': "Só um proprietário que confirmou que este espaço de trabalho é seu pode fazer isso. Se um parceiro indicou você como proprietário, confirme primeiro a sua propriedade.",
 	'refusal.rehomeNotPartnerMember': "Esta pessoa já conta como alguém do próprio espaço de trabalho.",
 	'refusal.rehomeOwnershipClaimed': "Há uma reivindicação comprovada da propriedade deste espaço de trabalho em andamento. Isso será possível quando ela terminar.",
