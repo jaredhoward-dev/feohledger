@@ -999,6 +999,7 @@ async def review_refusals(
     sole_user: SoleUserLookup | None = None,
     approval_config: dict | None = None,
     approvers: ApproverLookup | None = None,
+    recorded_keyers: Collection[uuid.UUID] | None = None,
 ) -> dict[str, dict | None]:
     """What ``POST /approve`` and ``POST /reject`` would answer ``actor`` for
     ``invoice`` right now: ``{"approve": refusal | None, "reject": refusal |
@@ -1013,6 +1014,12 @@ async def review_refusals(
 
     * the permission ``require_permission(invoice.approve)`` checks;
     * :func:`refuse_unless_in_review`;
+    * for an invoice still without a workflow instance, the segregation set
+      the door judges once it has given it one: whoever the audit trail says
+      keyed the bill by hand joins it (``workflow_engine.
+      recorded_keyers_by_invoice``, decisions §891, §955), on a view of the
+      invoice (``approval_chain.with_implicated_actors``), so nothing is
+      written;
     * :func:`_identity_gates`, :func:`_figure_gates`;
     * for a chain, :func:`_chain_level_gate`,
       ``approval_chain.refuse_before_escalation`` and
@@ -1030,8 +1037,8 @@ async def review_refusals(
     review stage only.
 
     ``instance`` / ``receipt_recorders`` / ``inspection_recorders`` /
-    ``sole_user`` / ``approval_config`` / ``approvers`` let
-    :func:`review_refusals_by_invoice` hand in a page's worth resolved up front
+    ``sole_user`` / ``approval_config`` / ``approvers`` / ``recorded_keyers``
+    let :func:`review_refusals_by_invoice` hand in a page's worth resolved up front
     (the same seam :func:`approve_invoice` gives bulk approve); left out, each
     is looked up here.
     """
@@ -1063,6 +1070,16 @@ async def review_refusals(
         instance = await get_workflow_instance(db, invoice.id)
     if approval_config is None:
         approval_config = await resolve_approval_config(db, invoice, instance)
+    if instance is None:
+        # The door creates the instance before its gates, and that stamps the
+        # trail's keyers (decisions §891, §955).
+        if recorded_keyers is None:
+            from app.services.workflow_engine import recorded_keyers_by_invoice
+
+            recorded_keyers = (await recorded_keyers_by_invoice(db, [invoice])).get(invoice.id, ())
+        from app.services.approval_chain import with_implicated_actors
+
+        invoice = with_implicated_actors(invoice, recorded_keyers)
     actor_roles = {r.name for r in actor.roles} if actor.roles else set()
     try:
         await _identity_gates(
@@ -1169,7 +1186,9 @@ async def review_refusals_by_invoice(
     ``ApproverLookup`` so each named approver's delegate and standing is read
     once per call, not once per row. A caller that already loaded the
     instances, configs or lookup (the "awaiting my decision" queue) hands them
-    in. Only an invoice that reaches the gates needs any of it: a caller
+    in. The trail's hand keyers of the rows with no instance are read in one
+    query too (``workflow_engine.recorded_keyers_by_invoice``, decisions §955).
+    Only an invoice that reaches the gates needs any of it: a caller
     without ``invoice.approve`` and a row not awaiting review are answered
     before any lookup, so a page with neither pays nothing. What stays per row
     is the structuring guard's same-vendor spend when that guard is on.
@@ -1189,8 +1208,11 @@ async def review_refusals_by_invoice(
         if holds_any_permission(actor, {PERM_INVOICE_APPROVE})
         else []
     )
+    from app.services.workflow_engine import recorded_keyers_by_invoice
+
     receivers: dict[uuid.UUID, frozenset[str]] = {}
     inspectors: dict[uuid.UUID, frozenset[str]] = {}
+    keyers: dict[uuid.UUID, tuple[uuid.UUID, ...]] = {}
     if gated:
         if instances is None:
             rows = await db.execute(
@@ -1203,6 +1225,9 @@ async def review_refusals_by_invoice(
             approval_configs = await approval_configs_by_invoice(db, gated, instances)
         receivers = await receipt_recorders_by_invoice(db, gated)
         inspectors = await inspection_recorders_by_invoice(db, gated)
+        keyers = await recorded_keyers_by_invoice(
+            db, [inv for inv in gated if instances.get(inv.id) is None]
+        )
     instances = instances or {}
     approval_configs = approval_configs or {}
     if approvers is None:
@@ -1240,6 +1265,7 @@ async def review_refusals_by_invoice(
             sole_user=sole_user,
             approval_config=approval_configs.get(inv.id),
             approvers=approvers,
+            recorded_keyers=keyers.get(inv.id, ()),
         )
         for inv in invoices
     }
@@ -2195,7 +2221,9 @@ async def segregated_from_approving(db: AsyncSession, invoice: Invoice) -> froze
     cannot disagree with approving:
 
     * segregation of duties — the implicated actors (uploader ∪
-      ``segregation_actor_ids``, ``approval_chain.implicated_actors``), whoever
+      ``segregation_actor_ids``, ``approval_chain.implicated_actors``; with no
+      workflow instance yet, also the audit trail's hand keyers the approval
+      would stamp, decisions §955), whoever
       hand-recorded a live goods receipt on its PO, and whoever hand-recorded a
       manual quality inspection of those goods. Empty when the approval step
       opts out (``require_segregation: false``), as every segregation check
@@ -2231,6 +2259,12 @@ async def segregated_from_approving(db: AsyncSession, invoice: Invoice) -> froze
     approval_config = await resolve_approval_config(db, invoice, instance)
     if approval_config.get("require_segregation", True) is not False:
         refused |= implicated_actors(invoice)
+        if instance is None:
+            # The trail's hand keyers, whom the approval stamps first (§955).
+            from app.services.workflow_engine import recorded_keyers_by_invoice
+
+            keyers = await recorded_keyers_by_invoice(db, [invoice])
+            refused |= {str(x) for x in keyers.get(invoice.id, ())}
         refused |= {str(x) for x in await receipt_recorders(db, invoice)}
         refused |= {str(x) for x in await inspection_recorders(db, invoice)}
     return frozenset(refused)

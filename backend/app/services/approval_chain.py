@@ -157,6 +157,36 @@ def add_implicated_actor(invoice: Invoice, actor_id: uuid.UUID) -> None:
     invoice.segregation_actor_ids = [*current, str(actor_id)]
 
 
+class _WithImplicatedActors:
+    """An invoice read through a segregation set of its own (see
+    :func:`with_implicated_actors`). Every other read goes to the invoice."""
+
+    def __init__(self, invoice: Invoice) -> None:
+        object.__setattr__(self, "_invoice", invoice)
+        self.segregation_actor_ids = invoice.segregation_actor_ids
+
+    def __getattr__(self, name: str):
+        return getattr(self._invoice, name)
+
+
+def with_implicated_actors(invoice: Invoice, actor_ids: Collection[uuid.UUID]) -> Invoice:
+    """``invoice`` as judged once :func:`add_implicated_actor` has added
+    ``actor_ids``, without writing it: a view whose segregation set is its own,
+    or the invoice itself when :func:`implicated_actors` already names them all.
+
+    For a reader that must judge what a door will judge after stamping: the
+    review verdict on an invoice with no workflow instance yet, whose approval
+    first stamps the audit trail's hand keyers
+    (``workflow_engine.ensure_workflow_instance``, decisions §891, §955). The
+    invoice's own row is never dirtied, so no flush can carry the set."""
+    if {str(a) for a in actor_ids} <= implicated_actors(invoice):
+        return invoice
+    view = _WithImplicatedActors(invoice)
+    for actor_id in actor_ids:
+        add_implicated_actor(view, actor_id)  # type: ignore[arg-type]
+    return view  # type: ignore[return-value]
+
+
 def violates_segregation(
     invoice: Invoice,
     actor_id: uuid.UUID,
