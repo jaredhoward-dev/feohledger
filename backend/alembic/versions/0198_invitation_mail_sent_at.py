@@ -22,7 +22,7 @@ Idempotent (``ADD COLUMN IF NOT EXISTS``); a nullable column with no default
 rewrites nothing.
 
 Revision ID: 0198_invitation_mail_sent_at
-Revises: 0195_tax_filing_key_in_force
+Revises: 0197_vcr_applied_to_vendor
 Create Date: 2026-12-23
 
 28 characters (``alembic_version.version_num`` is ``VARCHAR(32)``); the filename
@@ -34,7 +34,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0198_invitation_mail_sent_at"
-down_revision = "0195_tax_filing_key_in_force"
+down_revision = "0197_vcr_applied_to_vendor"
 branch_labels = None
 depends_on = None
 
