@@ -37,15 +37,28 @@ so nothing in front of the API stops serving it first; the window is the few
 seconds between the two steps, on a tenant whose termination is already
 under way, and ends with the API answering the slug as an unknown tenant.
 
+**An operator's removal decides under locks, then destroys** (decisions §923).
+Just before the drop it takes the accounts and the workspace
+(``workspace_locks.hold_for_deletion``), asks again whether another workspace
+uses an account or a client is linked to it as its partner, and drops the
+database while it holds them. In the same transaction it ends the workspace's
+partner access, so no client can be attached or created under it while the
+documents are swept with no lock held: both paths read ``is_partner`` again
+under the partner's row lock, and turning it back on needs an audit row in the
+database that has just gone. A drop that fails rolls that back too. Every lock
+wait, here and in the last step, is bounded by :data:`LOCK_TIMEOUT` and ends in
+a :class:`TenantDeletionError` that says what is gone and what is left.
+
 **An account another workspace uses is never deleted** (decisions §877). A
-workspace that has one when the deletion starts is refused, so the operator
-decides first. Someone can still join another workspace while the database is dropped
-and the documents are swept, which can take minutes, and refusing then would
-leave a workspace nobody can use or remove. So the control-plane step locks the
-accounts, moves those out the way leaving does, and deletes the rest in the same
-transaction. The locks are not held from the start: that would keep a former
-member from signing in where they work now for as long as the sweep runs. A
-re-run whose database is already gone does the same instead of refusing.
+workspace that has one when the database is about to go is refused, so the
+operator decides first. Someone can still join another workspace while the
+documents are swept, which can take minutes, and refusing then would leave a
+workspace nobody can use or remove. So the control-plane step locks the
+accounts, moves those out the way leaving does, and deletes the rest in the
+same transaction. The locks are not held through the sweep: that would keep a
+former member from signing in where they work now for as long as the sweep
+runs. A re-run whose database is already gone does the same instead of
+refusing.
 
 **An ERP OAuth grant is revoked on the way out** (decisions §371). Its tokens
 are sealed in ``provider_credentials``, which the control-plane step deletes, so
@@ -86,10 +99,13 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import exists, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import control_session_factory
@@ -103,12 +119,19 @@ from app.services.tenant_provisioning import (
     _drop_postgres_database,
 )
 from app.services.workspace_locks import AccountsChanged, hold_for_deletion
+from app.utils.db_locks import is_lock_not_available
 
 logger = logging.getLogger(__name__)
 
+#: How long an operator's removal waits for any one control-plane lock before it
+#: stops and says where it stands (decisions §923). ``SET LOCAL``, so it ends
+#: with the transaction. A closure sets its own (`services/workspace_closure`).
+LOCK_TIMEOUT = "30s"
+
 
 class TenantDeletionError(RuntimeError):
-    """A deletion that must not proceed — unknown slug, or a parent org."""
+    """A deletion that did not run to its end: refused, or stopped part-way.
+    The message says which, and what is already gone."""
 
 
 class SharedAccountsHomedHere(TenantDeletionError, SharedAccountError):
@@ -413,27 +436,7 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
         )
     org_id, name, db_name = row
 
-    children = (
-        (
-            await session.execute(
-                text("SELECT slug FROM organizations WHERE parent_org_id = :org ORDER BY slug"),
-                {"org": org_id},
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if children:
-        # `organizations.parent_org_id` is ON DELETE SET NULL, so Postgres would
-        # accept this delete and silently promote every child to a standalone
-        # tenant — a reseller's customers, detached from the partner that
-        # administers them, with nothing in the log saying it happened. Refusing
-        # makes the operator decide what should become of them first.
-        raise TenantDeletionError(
-            f"{slug!r} is a partner organisation with {len(children)} child tenant(s): "
-            f"{', '.join(children)}. Deleting it would silently orphan them "
-            "(parent_org_id is ON DELETE SET NULL). Re-parent or delete the children first."
-        )
+    await _refuse_clients(session, org_id, slug)
 
     # Accounts homed here that other workspaces still use would be deleted with
     # it (`DELETE FROM users WHERE organization_id = :org`), taking their other
@@ -467,6 +470,28 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
             await session.execute(count_sql, {"org": org_id, "slug": slug})
         ).scalar_one()
     return plan
+
+
+async def _refuse_clients(session, org_id: uuid.UUID, slug: str, *, state: str = "") -> None:
+    """Raise when other workspaces have this one as their partner.
+
+    ``organizations.parent_org_id`` is ON DELETE SET NULL, so Postgres would
+    accept the delete and silently promote every child to a standalone tenant:
+    a reseller's customers, detached from the partner that administers them,
+    with nothing saying it happened. Refusing makes the operator decide what
+    becomes of them first. A count, not their names. ``state`` says what an
+    earlier step has already removed, if anything."""
+    clients = (
+        await session.execute(
+            text("SELECT count(*) FROM organizations WHERE parent_org_id = :org"), {"org": org_id}
+        )
+    ).scalar_one()
+    if clients:
+        raise TenantDeletionError(
+            f"{slug!r} is a partner organisation with {clients} client workspace(s) linked to "
+            "it. Deleting it would silently orphan them (parent_org_id is ON DELETE SET NULL). "
+            f"Detach, re-parent or delete them first. {state}".rstrip()
+        )
 
 
 async def _refuse_shared_accounts(session, org_id: uuid.UUID, slug: str) -> None:
@@ -507,6 +532,80 @@ async def plan_tenant_deletion(slug: str) -> TenantDeletionPlan:
     """Survey what deleting ``slug`` would remove. Destroys nothing."""
     async with control_session_factory() as session:
         return await _load_plan(session, slug)
+
+
+@asynccontextmanager
+async def _locking_transaction(slug: str, state: str) -> AsyncIterator[AsyncSession]:
+    """One control-plane transaction of an operator's removal, no lock wait in
+    it longer than :data:`LOCK_TIMEOUT`. What it could not lock ends in a
+    :class:`TenantDeletionError` that adds ``state``: what is gone, what is
+    left. The bound is ``SET LOCAL``: the pooled connection goes back without
+    it."""
+    try:
+        async with control_session_factory() as session:
+            async with session.begin():
+                await session.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+                yield session
+    except AccountsChanged:
+        raise TenantDeletionError(
+            f"people kept joining {slug!r} while its accounts were being locked. {state}"
+        ) from None
+    except DBAPIError as exc:
+        if not is_lock_not_available(exc):
+            raise
+        raise TenantDeletionError(
+            f"something else held {slug!r}, or an account in it, for longer than "
+            f"{LOCK_TIMEOUT}. {state}"
+        ) from None
+
+
+async def _drop_database_under_locks(plan: TenantDeletionPlan) -> bool:
+    """Step 1 of an operator's removal: decide, under the locks, that it may go
+    ahead, then drop the database before letting them go. True if it dropped.
+
+    The plan was read with nothing locked, so a client may have been linked or
+    an account may have joined another workspace since. The drop takes seconds
+    and waits for none of these locks (a closure holds the same ones across
+    it). ``is_partner`` goes in the same transaction, so a failed drop leaves it
+    as it was, and once this commits no client can be linked (module
+    docstring). It is cleared on a re-run too: a run that died between the drop
+    and its commit left it on."""
+    if plan.database_exists:
+        state = "Nothing was removed. Run the deletion again."
+    else:
+        state = (
+            "This run removed nothing; the tenant database was already gone. "
+            "Run the deletion again to finish."
+        )
+    async with _locking_transaction(plan.slug, state) as session:
+        await hold_for_deletion(session, plan.organization_id)
+        await _refuse_clients(session, plan.organization_id, plan.slug, state=state)
+        if plan.database_exists:
+            await _refuse_shared_accounts(session, plan.organization_id, plan.slug)
+        await session.execute(
+            text("UPDATE organizations SET is_partner = false WHERE id = :org AND is_partner"),
+            {"org": plan.organization_id},
+        )
+        if plan.database_exists:
+            await _drop_postgres_database(plan.db_name)
+    return plan.database_exists
+
+
+def _what_is_left(
+    *, database_dropped: bool, objects_deleted: int, grant: _ErpGrant | None, outcome: str | None
+) -> str:
+    """Where a removal stands when its last step could not run."""
+    gone = "The tenant database is gone" + ("" if database_dropped else " (an earlier run)")
+    gone += f" and so are its documents ({objects_deleted} object(s) in this run)."
+    if grant is not None:
+        gone += (
+            f" {grant.label} ({grant.provider}): "
+            f"{_grant_outcome_text(outcome, grant.provider_step)}."
+        )
+    return (
+        gone + " The organisation, its accounts and its other control-plane records are "
+        "still there. Run the deletion again to finish."
+    )
 
 
 async def delete_tenant(
@@ -551,10 +650,15 @@ async def delete_tenant(
     #    in it. WITH (FORCE) terminates live connections — a session still open
     #    on a tenant being deleted must not be able to veto the deletion. First,
     #    so a drop that fails leaves the workspace whole (see the docstring).
-    database_dropped = False
-    if plan.database_exists:
-        await _drop_postgres_database(plan.db_name)
-        database_dropped = True
+    #    An operator's removal asks its refusals again and drops under the
+    #    accounts' and the workspace's locks; a closure's caller holds them.
+    if control_session is None:
+        database_dropped = await _drop_database_under_locks(plan)
+    else:
+        database_dropped = plan.database_exists
+        if database_dropped:
+            await _drop_postgres_database(plan.db_name)
+    if database_dropped:
         logger.info("[tenant-deletion] %s: dropped database %s", slug, plan.db_name)
 
     # 2. Documents. Must precede the control-plane delete: the org id is the
@@ -594,20 +698,22 @@ async def delete_tenant(
     if control_session is not None:
         deleted = await _delete_control_rows(control_session, plan)
     else:
-        async with control_session_factory() as session:
-            async with session.begin():
-                # Whoever joined another workspace since the plan was read
-                # keeps their account (decisions §877).
-                try:
-                    homes = await hold_for_deletion(session, plan.organization_id)
-                except AccountsChanged:
-                    raise TenantDeletionError(
-                        f"people kept joining {slug!r} while its accounts were being locked. "
-                        "Its database and documents are gone; run the deletion again to finish."
-                    ) from None
-                await rehome_shared_accounts(session, plan.organization_id, homes)
-                accounts_kept = len(homes)
-                deleted = await _delete_control_rows(session, plan)
+        state = _what_is_left(
+            database_dropped=database_dropped,
+            objects_deleted=objects_deleted,
+            grant=grant,
+            outcome=grant_revocation,
+        )
+        async with _locking_transaction(slug, state) as session:
+            homes = await hold_for_deletion(session, plan.organization_id)
+            # Step 1 closed every way to link one; ON DELETE SET NULL would say
+            # nothing if that ever stopped being true.
+            await _refuse_clients(session, plan.organization_id, slug, state=state)
+            # Whoever joined another workspace since step 1 keeps their
+            # account (decisions §877).
+            await rehome_shared_accounts(session, plan.organization_id, homes)
+            accounts_kept = len(homes)
+            deleted = await _delete_control_rows(session, plan)
 
     logger.info(
         "[tenant-deletion] %s: removed %d control-plane row(s) across %d table(s)",
