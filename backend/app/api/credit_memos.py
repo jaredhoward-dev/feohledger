@@ -19,6 +19,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.invoices import _invoice_list_filters
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import coded_refusal, refuse_places_beyond
 from app.api.sorting import SortParams, resolve_order_by, sort_params
@@ -886,7 +887,17 @@ async def _get_scoped_vendor(
     return vendor
 
 
-@router.post("", response_model=CreditMemoResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=CreditMemoResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            404: "No such vendor or invoice.",
+            409: "The credit exceeds the invoice's open balance, or the invoice cannot take it.",
+        }
+    ),
+)
 async def create_credit_memo(
     body: CreditMemoCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1108,7 +1119,16 @@ async def update_credit_memo(
     return _to_response(memo, vendor_name=vendor_name)
 
 
-@router.post("/{memo_id}/apply", response_model=CreditMemoResponse)
+@router.post(
+    "/{memo_id}/apply",
+    response_model=CreditMemoResponse,
+    responses=refusal_responses(
+        {
+            404: "No such credit memo or invoice.",
+            409: "The memo cannot be applied to this invoice, or exceeds its open balance.",
+        }
+    ),
+)
 async def apply_credit_memo(
     memo_id: uuid.UUID,
     body: CreditMemoApply,
