@@ -224,8 +224,9 @@ on the guide's `<h1>` still measure it drawn.
 The glossary, help-route and diagram **strings** are their own lazy catalogue
 slice too (`src/lib/i18n/locales/help/<locale>.ts`, decisions §261): the /help
 `+layout.ts` awaits `ensureSlices('help', 'settings', 'workspaces')` before rendering, and
-each `HelpTip` calls `ensureSlices('help')` as it initialises, showing the
-static English copy until the reader's slice lands. Add a new `help.*` key
+each `HelpTip` calls `ensureSlices('help')` as it initialises, named by its
+term's id in plain words until the reader's slice lands (English is lazy like
+every other locale). Add a new `help.*` key
 there, in all six locales — only `help.pageLink` and `help.tip.*` stay in the
 main catalogue.
 

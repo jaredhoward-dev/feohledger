@@ -24,7 +24,7 @@ from decimal import Decimal
 
 import httpx
 
-from app.services.sanctions_adapters.base import ScreeningResult
+from app.services.sanctions_adapters.base import ScreeningResult, screening_hits
 from app.services.sanctions_adapters.dispatcher import register_sanctions_adapter
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,7 @@ class RefinitivAdapter:
         only → `review_required`. No results → clear. Only the
         PII-free category taxonomy is surfaced.
         """
-        results = payload.get("results") or []
+        results = screening_hits(payload, "results")
         if not results:
             return ScreeningResult(
                 provider=self.provider_name,

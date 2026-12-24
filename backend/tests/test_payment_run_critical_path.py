@@ -613,6 +613,8 @@ async def test_get_run_detail_serialises_money_as_strings_not_floats():
         retry_of_payment_id=None,
         submitted_at=None,
         completed_at=None,
+        erp_writeback_outcome=None,
+        erp_writeback_code=None,
     )
     inv = _invoice(amount=Decimal("250.00"))
 

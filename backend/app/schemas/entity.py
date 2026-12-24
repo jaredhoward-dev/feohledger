@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.schemas.currency import OptionalCurrencyCode
 
@@ -13,4 +13,4 @@ class EntityCreate(BaseModel):
 class EntityUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=255)
     currency: OptionalCurrencyCode = None
-    is_active: bool | None = None
+    is_active: StrictBool | None = None

@@ -33,7 +33,7 @@
 	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
 	import { apiErrorMessage } from '#lib/utils/apiError.ts';
 	import { ApiError } from '#lib/api.ts';
-	import { openRecordLinks, openRecordParts } from '#lib/api/codedRefusals.ts';
+	import { openRecordLinks, openRecordParts } from '#lib/api/refusalRegistry.svelte.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 

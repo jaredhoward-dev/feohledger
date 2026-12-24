@@ -1644,7 +1644,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get mfaEnforcedNotice =>
-      'Votre organisation exige une authentification à deux facteurs. Vérifiez maintenant avec un code par e-mail, puis terminez la configuration d\'une application d\'authentification dans l\'application web.';
+      'Un espace de travail dont vous êtes membre exige une authentification à deux facteurs. Vérifiez maintenant avec un code par e-mail, puis terminez la configuration d\'une application d\'authentification dans l\'application web.';
 
   @override
   String get mfaCode => 'Code';
@@ -4289,6 +4289,11 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String exceptionDescriptionComplianceReviewRequiredUnlisted(String provider) {
     return 'Le contrôle du fournisseur via $provider nécessite un examen (voir l’enregistrement du contrôle)';
+  }
+
+  @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return 'Le contrôle des sanctions n’a reçu aucune réponse exploitable de $provider';
   }
 
   @override

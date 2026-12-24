@@ -505,6 +505,7 @@ async def _paid(
     currency="USD",
     source_amount=None,
     source_currency=None,
+    usd_reported=None,
 ):
     async with mk() as s:
         inv = Invoice(
@@ -530,6 +531,12 @@ async def _paid(
                 source_amount=Decimal(source_amount) if source_amount else None,
                 source_currency=source_currency,
                 completed_at=datetime(YEAR, 6, 1, tzinfo=UTC),
+                # A recorded dollar figure is whole or absent (the CHECK of
+                # migration 0192): the amount with its source, date and time.
+                usd_reported_amount=Decimal(usd_reported) if usd_reported else None,
+                usd_reported_rate_source="test rate" if usd_reported else None,
+                usd_reported_as_of=date(YEAR, 6, 1) if usd_reported else None,
+                usd_reported_at=datetime(YEAR, 6, 2, tzinfo=UTC) if usd_reported else None,
             )
         )
         await s.commit()
@@ -591,6 +598,96 @@ async def test_a_payment_made_on_two_rails_is_split_by_its_breakdown(realdb):
     assert boxes["NEC-1"]["amount"] == "110.00"
     assert sum(Decimal(b["amount"]) for b in boxes.values()) == Decimal(row["ytd_paid"])
     assert body["box_allocation_reconciled"] is True
+
+
+async def _row_for(realdb, vid) -> dict:
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.get(f"/api/tax/1099-report?year={YEAR}")
+    assert resp.status_code == 200, resp.text
+    return next(r for r in resp.json()["rows"] if r["vendor_id"] == str(vid))
+
+
+async def test_a_split_payment_at_a_recorded_dollar_figure_is_prorated(realdb):
+    """CAD 1,000.00 paid as card 333.33 + check 666.67, recorded at $731.00
+    (decisions §901): the card part is the same proportion of the dollar
+    figure, rounded to the cent once (731.00 x 333.33 / 1000.00 = 243.66423),
+    and the reportable part is the remainder, so they sum to the figure."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vid = await _vendor(mk, org_id, "Two Rails CAD")
+    await _paid(
+        mk,
+        org_id,
+        vid,
+        "1000.00",
+        currency="CAD",
+        rail_breakdown=_parts(("card", "333.33"), ("check", "666.67")),
+        usd_reported="731.00",
+    )
+    row = await _row_for(realdb, vid)
+    assert row["card_paid"] == "243.66"
+    assert row["ytd_paid"] == "487.34"
+    assert Decimal(row["card_paid"]) + Decimal(row["ytd_paid"]) == Decimal("731.00")
+    assert row["payment_count"] == 1
+    assert row["card_payment_count"] == 1
+    assert row["unconverted_payment_count"] == 0
+
+
+async def test_exactly_half_a_cent_of_a_prorated_split_goes_to_the_card_part(realdb):
+    """$100.01 over two equal parts is 50.005 each: `round(numeric, 2)` rounds
+    half away from zero, so the card part is 50.01 and the remainder 50.00."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vid = await _vendor(mk, org_id, "Half Cent CAD")
+    await _paid(
+        mk,
+        org_id,
+        vid,
+        "1.00",
+        currency="CAD",
+        rail_breakdown=_parts(("card", "0.50"), ("check", "0.50")),
+        usd_reported="100.01",
+    )
+    row = await _row_for(realdb, vid)
+    assert row["card_paid"] == "50.01"
+    assert row["ytd_paid"] == "50.00"
+
+
+async def test_a_prorated_part_that_rounds_to_nothing_is_not_counted_as_a_payment(realdb):
+    """The counts follow the rounded shares. A card part that prorates to
+    $0.00 (0.01 of 1,000.00 at $100.00 is a tenth of a cent) adds no card
+    payment; the mirror, a reportable part that rounds to $0.00, adds no
+    reportable one."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    card_dust = await _vendor(mk, org_id, "Card Dust CAD")
+    await _paid(
+        mk,
+        org_id,
+        card_dust,
+        "1000.00",
+        currency="CAD",
+        rail_breakdown=_parts(("card", "0.01"), ("check", "999.99")),
+        usd_reported="100.00",
+    )
+    check_dust = await _vendor(mk, org_id, "Check Dust CAD")
+    await _paid(
+        mk,
+        org_id,
+        check_dust,
+        "1000.00",
+        currency="CAD",
+        rail_breakdown=_parts(("card", "999.99"), ("check", "0.01")),
+        usd_reported="100.00",
+    )
+
+    row = await _row_for(realdb, card_dust)
+    assert (row["ytd_paid"], row["payment_count"]) == ("100.00", 1)
+    assert (row["card_paid"], row["card_payment_count"]) == ("0", 0)
+
+    row = await _row_for(realdb, check_dust)
+    assert (row["card_paid"], row["card_payment_count"]) == ("100.00", 1)
+    assert (row["ytd_paid"], row["payment_count"]) == ("0", 0)
 
 
 async def test_a_breakdown_that_does_not_sum_to_the_payment_counts_it_whole(realdb):

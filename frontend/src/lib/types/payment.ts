@@ -377,6 +377,12 @@ export interface Payment {
 	 *  settlement does NOT cover the invoice, and the invoice is still held at
 	 *  `payment_scheduled`). */
 	accept_settlement_refusal?: ActionRefusal;
+	/** The same, for `PUT /{id}/usd-reported-amount` (`payment.record_external`
+	 *  + `payment_usd_figure.usd_figure_write_refusal`): as far as a read can
+	 *  know, so a filing being submitted this moment, and anything about the
+	 *  figure typed, is still the dialog's to hear (decisions §912). Read
+	 *  through `utils/paymentUsdFigure.ts::usdFigureOffer`. */
+	usd_figure_refusal?: ActionRefusal;
 	correlation_id: string | null;
 	invoice_id: string;
 	payment_run_id: string | null;
@@ -448,6 +454,20 @@ export interface Payment {
 	 */
 	discount_amount?: MoneyAmount;
 	discount_offer_id?: string | null;
+	/**
+	 * The US-dollar figure a person RECORDED for a completed payment made in
+	 * another currency with no dollar leg, so the 1099 can count it
+	 * (`schemas/payment.py::PaymentResponse`, migration 0192, decisions §901):
+	 * the figure, where its rate came from, the rate's date (`YYYY-MM-DD`) and
+	 * when it was recorded. All four set or all `null`. Always US dollars,
+	 * whatever `currency` says; never derived or compared client-side. Written
+	 * by `api/payments.ts::recordPaymentUsdFigure`. Optional so an older
+	 * backend parses.
+	 */
+	usd_reported_amount?: MoneyAmount;
+	usd_reported_rate_source?: string | null;
+	usd_reported_as_of?: string | null;
+	usd_reported_at?: string | null;
 	vendor_name: string | null;
 	invoice_number: string | null;
 	card_last_four: string | null;

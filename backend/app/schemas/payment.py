@@ -1,11 +1,11 @@
 import uuid
-from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.action_verdict import CodedRefusal
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalExactMoneyInput, OptionalMoneyAmount
 from app.services.card_issuance import CardCancelDisposition
 from app.services.payment_failure_codes import payment_failure_code
@@ -130,7 +130,7 @@ class RecordErpReportedPaymentRequest(BaseModel):
     # reconciliation matches the statement line on, and the only evidence the
     # record carries.
     reference: str = Field(min_length=1, max_length=255)
-    paid_on: date
+    paid_on: IsoDate
     # Optional cross-check, exactly like `PaymentCreate.amount`: the server
     # binds the figure to what the invoice owes and 422s a disagreeing one.
     # Digits match `payments.amount` Numeric(18, 3). Up to three places here;
@@ -167,7 +167,7 @@ class RecordRunOutsideRequest(BaseModel):
     paid through its own bank (typically by uploading the run's NACHA file)."""
 
     reference: str = Field(min_length=1, max_length=255)
-    paid_on: date
+    paid_on: IsoDate
 
     @field_validator("reference")
     @classmethod
@@ -186,6 +186,10 @@ class PaymentRailPart(BaseModel):
 
     method: str | None
     amount: MoneyAmount
+
+
+def _iso_or_none(value) -> str | None:
+    return value.isoformat() if value is not None else None
 
 
 class PaymentResponse(BaseModel):
@@ -304,6 +308,18 @@ class PaymentResponse(BaseModel):
     # before migration 0130), never an empty list standing in for "unknown".
     rail_breakdown: list[PaymentRailPart] | None = None
 
+    # The US-dollar figure a person recorded for a completed payment that
+    # carries none, with its rate's source and date (decisions §901): what the
+    # 1099 counts for it. All `None` when none is recorded, which is every
+    # payment in dollars or with a dollar leg.
+    usd_reported_amount: OptionalMoneyAmount = None
+    usd_reported_rate_source: str | None = None
+    usd_reported_as_of: str | None = None
+    usd_reported_at: str | None = None
+    # Who stated that figure (decisions §908). `None` beside a figure recorded
+    # before migration 0193.
+    usd_reported_by_user_id: str | None = None
+
     model_config = {"from_attributes": True}
 
     @classmethod
@@ -341,6 +357,13 @@ class PaymentResponse(BaseModel):
             card_id=str(card.id) if card else None,
             card_charge_settled=_card_charge_settled(p, card),
             rail_breakdown=_rail_breakdown(getattr(p, "rail_breakdown", None)),
+            usd_reported_amount=getattr(p, "usd_reported_amount", None),
+            usd_reported_rate_source=getattr(p, "usd_reported_rate_source", None),
+            usd_reported_as_of=_iso_or_none(getattr(p, "usd_reported_as_of", None)),
+            usd_reported_at=_iso_or_none(getattr(p, "usd_reported_at", None)),
+            usd_reported_by_user_id=(
+                str(recorder) if (recorder := getattr(p, "usd_reported_by_user_id", None)) else None
+            ),
         )
 
 
@@ -383,7 +406,10 @@ class PaymentListItem(PaymentResponse):
     * ``release_refusal`` / ``dismiss_refusal`` — ``POST
       /api/payments/{id}/compliance/release`` / ``dismiss``;
     * ``accept_settlement_refusal`` — ``POST
-      /api/payments/{id}/settlement/accept``.
+      /api/payments/{id}/settlement/accept``;
+    * ``usd_figure_refusal`` — ``PUT /api/payments/{id}/usd-reported-amount``,
+      as far as a read can know (not a filing being submitted this moment, nor
+      anything about the figure itself; decisions §912).
 
     Required, not defaulted: a ``None`` nobody computed would read as
     "allowed".
@@ -393,6 +419,7 @@ class PaymentListItem(PaymentResponse):
     release_refusal: CodedRefusal | None
     dismiss_refusal: CodedRefusal | None
     accept_settlement_refusal: CodedRefusal | None
+    usd_figure_refusal: CodedRefusal | None
 
 
 class PaymentListResponse(BaseModel):
@@ -425,15 +452,17 @@ class PaymentRunResponse(BaseModel):
     # Payments held `pending_compliance` — waiting on a person, not on a
     # processor, so never folded into `payments_in_flight`.
     payments_held: int = 0
-    # What reached the customer's accounting system (decisions §777), derived
-    # on read like the tallies above. `payments_recordable` = settled payments
-    # FeohLedger itself made (one recorded as paid outside it is excluded: the
-    # sync-back never pushes it). `payments_recorded` = how many of those have
-    # their invoice at `paid` / `done`; `None` when the org has no accounting
-    # system configured — then the sync-back marks invoices paid with no
-    # adapter, and "recorded in accounting system" would be a false claim.
+    # What reached the customer's accounting system, counted from the outcome
+    # each payment stores (§909). `payments_recordable` = settled payments
+    # FeohLedger made whose invoice has a bill in the connected company;
+    # `payments_recorded` = those the ERP confirmed; `payments_record_unknown`
+    # = those whose invoice is paid with no outcome stored (from before the
+    # column, or still being written), so a reader never takes them for
+    # unrecorded. `payments_recorded` is `None`, no claim, where nothing here
+    # writes payments back.
     payments_recordable: int = 0
     payments_recorded: int | None = None
+    payments_record_unknown: int = 0
 
     # The CFO sign-off gate, on the LIST shape. These columns have always
     # existed on the row and `GET /runs/{id}` (a raw dict) has always returned
@@ -477,6 +506,7 @@ class PaymentRunResponse(BaseModel):
         held: int = 0,
         recorded: int | None = None,
         recordable: int = 0,
+        record_unknown: int = 0,
         currency: str | None = None,
     ) -> "PaymentRunResponse":
         return cls(
@@ -494,6 +524,7 @@ class PaymentRunResponse(BaseModel):
             payments_held=held,
             payments_recorded=recorded,
             payments_recordable=recordable,
+            payments_record_unknown=record_unknown,
             currency=currency,
             requires_cfo_approval=bool(getattr(pr, "requires_cfo_approval", False)),
             cfo_approved_at=(

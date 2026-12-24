@@ -11,13 +11,14 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 
 from app.models.data_subject_request import (
     REQUEST_TYPES,
     SUBJECT_TYPES,
 )
 from app.schemas.auth import MFAStepUpRequest
+from app.schemas.dates import IsoDate
 from app.utils.dates import utc_today
 
 # Surfaced for the OpenAPI docs + validation error messages.
@@ -42,7 +43,7 @@ class DSARRequest(BaseModel):
 
     subject_type: str = Field(..., description=f"One of {SUBJECT_TYPE_VALUES}")
     identifier: str = Field(..., min_length=1, max_length=320)
-    include_banking: bool = Field(
+    include_banking: StrictBool = Field(
         default=False,
         description=(
             "Return bank_details / beneficial_owner_data unmasked. "
@@ -109,7 +110,7 @@ class ErasureRequest(BaseModel):
 
     subject_type: str = Field(..., description=f"One of {SUBJECT_TYPE_VALUES}")
     identifier: str = Field(..., min_length=1, max_length=320)
-    confirm: bool = Field(..., description="Must be true to proceed")
+    confirm: StrictBool = Field(..., description="Must be true to proceed")
     note: str | None = Field(default=None, max_length=500)
 
 
@@ -162,7 +163,7 @@ class ErasureExtensionRequest(BaseModel):
             "Names no one. Kept on the request, not in the audit trail."
         ),
     )
-    due: date = Field(
+    due: IsoDate = Field(
         ...,
         description=(
             "The new date the answer is due: after the current one, and at most "
@@ -227,7 +228,7 @@ class AccountErasureRequest(BaseModel):
     """The person's own request to delete their account
     (``POST /api/auth/account/erasure``)."""
 
-    confirm: bool = Field(..., description="Must be true to proceed")
+    confirm: StrictBool = Field(..., description="Must be true to proceed")
     step_up: MFAStepUpRequest | None = Field(
         default=None,
         description=(

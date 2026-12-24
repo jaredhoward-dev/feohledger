@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictBool, model_validator
 
 from app.schemas.currency import CurrencyCode
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
@@ -37,7 +37,7 @@ class VATRequest(BaseModel):
     currency: CurrencyCode
     supplier_country: str = Field(..., min_length=2, max_length=2)
     buyer_country: str | None = Field(None, min_length=2, max_length=2)
-    buyer_vat_registered: bool = False
+    buyer_vat_registered: StrictBool = False
     rate_category: str | None = None  # "reduced" | "zero" | ... ; None = standard
 
     @model_validator(mode="after")
@@ -68,7 +68,7 @@ class GSTRequest(BaseModel):
     currency: CurrencyCode
     country: str = Field(..., min_length=2, max_length=2)
     rate_category: str | None = None
-    interstate: bool = False  # India IGST vs CGST/SGST
+    interstate: StrictBool = False  # India IGST vs CGST/SGST
     # Canada provincial component. Digits mirror `intl_tax_records.tax_rate`.
     province_rate: Decimal | None = Field(None, ge=0, max_digits=7, decimal_places=4)
 

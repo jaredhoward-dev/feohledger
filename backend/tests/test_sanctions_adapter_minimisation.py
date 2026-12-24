@@ -55,14 +55,20 @@ FORBIDDEN = (
     "SE",
 )
 
+# A "no hits" answer in all three providers' shapes at once: the response is
+# not what this file is about, but one an adapter can't read is refused.
+NO_HITS = {
+    "content": {"data": {"hits": [], "total_hits": 0}},
+    "data": {"attributes": {"matches": []}},
+    "results": [],
+}
+
 
 def _capture(adapter) -> dict:
     """Run one screening against a mocked transport and return the sent body."""
     response = MagicMock()
     response.raise_for_status = MagicMock()
-    # Every `_parse` tolerates an empty payload; the response is not what this
-    # file is about.
-    response.json = MagicMock(return_value={})
+    response.json = MagicMock(return_value=NO_HITS)
 
     with patch("httpx.AsyncClient") as cm:
         client = cm.return_value.__aenter__.return_value
@@ -146,7 +152,7 @@ def test_a_vendor_with_no_bank_country_sends_no_country_at_all(adapter_factory):
     adapter = adapter_factory()
     response = MagicMock()
     response.raise_for_status = MagicMock()
-    response.json = MagicMock(return_value={})
+    response.json = MagicMock(return_value=NO_HITS)
 
     with patch("httpx.AsyncClient") as cm:
         client = cm.return_value.__aenter__.return_value

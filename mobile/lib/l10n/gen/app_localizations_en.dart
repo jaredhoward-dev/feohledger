@@ -1630,7 +1630,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mfaEnforcedNotice =>
-      'Your organization requires two-factor authentication. Verify with an email code now, then finish setting up an authenticator app in the web app.';
+      'A workspace you belong to requires two-factor authentication. Verify with an email code now, then finish setting up an authenticator app in the web app.';
 
   @override
   String get mfaCode => 'Code';
@@ -4256,6 +4256,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String exceptionDescriptionComplianceReviewRequiredUnlisted(String provider) {
     return 'Vendor screening via $provider requires review (see the screening record)';
+  }
+
+  @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return 'Sanctions screening got no usable answer from $provider';
   }
 
   @override

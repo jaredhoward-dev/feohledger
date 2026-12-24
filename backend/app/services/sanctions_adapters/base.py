@@ -55,6 +55,32 @@ class ScreeningResult:
         return "adverse_media" in self.categories
 
 
+class UnrecognisedScreeningResponse(RuntimeError):
+    """The provider answered, but not in the shape its adapter reads.
+
+    Raised instead of reading "no hits found" out of a reply that never said
+    so. It travels like any other provider failure: no `clear` is recorded and
+    the payment gate holds (`compliance_screening_failed`). The message names
+    the missing field only, never a value from the reply (invariant #7).
+    """
+
+
+def screening_hits(payload: object, *path: str) -> list[dict]:
+    """The provider's list of hits at `path`; an empty list is a real "none".
+
+    A missing or null container, or anything but a list of objects, is a reply
+    we do not understand, not a clear screen, so it raises.
+    """
+    node = payload
+    for key in path:
+        node = node.get(key) if isinstance(node, dict) else None
+    if not isinstance(node, list) or not all(isinstance(hit, dict) for hit in node):
+        raise UnrecognisedScreeningResponse(
+            f"screening response has no list of hits at `{'.'.join(path)}`"
+        )
+    return node
+
+
 class SanctionsAdapter(Protocol):
     """Minimum contract every sanctions / PEP provider must satisfy."""
 

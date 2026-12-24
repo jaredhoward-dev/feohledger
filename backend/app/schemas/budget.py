@@ -8,7 +8,6 @@ JSON-write time — the same wire shape the old ``float(...)`` produced.
 Never ``float`` on a column or in an in-memory total.
 """
 
-from datetime import date
 from decimal import Decimal
 
 from pydantic import BaseModel, Field, model_validator
@@ -16,6 +15,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.api.pagination import PageMeta
 from app.models.procurement import BudgetDimension
 from app.schemas.currency import CurrencyCode, OptionalCurrencyCode
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, refuse_excess_places
 
 # ---------------------------------------------------------------------------
@@ -28,8 +28,8 @@ class BudgetBase(BaseModel):
     dimension: BudgetDimension = BudgetDimension.department
     dimension_value: str = Field(..., max_length=150)
     period: str | None = Field(default=None, max_length=20)
-    period_start: date | None = None
-    period_end: date | None = None
+    period_start: IsoDate | None = None
+    period_end: IsoDate | None = None
     # Up to three places at the field, held to the budget's own currency below
     # (create) or by the PATCH handler (decisions §836). An allocation is never
     # negative — `0` already expresses a frozen budget.
@@ -54,8 +54,8 @@ class BudgetUpdate(BaseModel):
     dimension: BudgetDimension | None = None
     dimension_value: str | None = Field(default=None, max_length=150)
     period: str | None = Field(default=None, max_length=20)
-    period_start: date | None = None
-    period_end: date | None = None
+    period_start: IsoDate | None = None
+    period_end: IsoDate | None = None
     amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     currency: OptionalCurrencyCode = None
     notes: str | None = None

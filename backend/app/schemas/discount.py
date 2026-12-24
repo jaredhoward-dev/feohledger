@@ -8,7 +8,6 @@ the wire); tier/ROI percents stay ``Decimal`` for exactness. See
 
 from __future__ import annotations
 
-from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
@@ -16,6 +15,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.currency import OptionalCurrencyCode
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalExactMoneyInput, OptionalMoneyAmount
 from app.schemas.percent import OptionalPercentNumber, PercentNumber
 
@@ -88,8 +88,8 @@ class DiscountOfferCreate(BaseModel):
     # §655, §836): a KWD base keeps its fils, a USD third place is a 422.
     base_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     currency: OptionalCurrencyCode = None
-    valid_from: date | None = None
-    valid_until: date | None = None
+    valid_from: IsoDate | None = None
+    valid_until: IsoDate | None = None
     notes: str | None = Field(default=None, max_length=500)
 
 
@@ -316,7 +316,7 @@ class BulkNegotiationRequest(BaseModel):
 
     vendor_id: UUID
     tiers: list[DiscountTier] = Field(..., min_length=1)
-    valid_until: date | None = None
+    valid_until: IsoDate | None = None
     notes: str | None = Field(default=None, max_length=500)
 
 

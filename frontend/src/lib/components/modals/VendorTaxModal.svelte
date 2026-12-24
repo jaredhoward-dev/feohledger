@@ -35,7 +35,8 @@
 		year,
 		currency,
 		onclose,
-		onupdated
+		onupdated,
+		onusdfigures
 	}: {
 		row: Vendor1099Row;
 		year: number;
@@ -44,6 +45,9 @@
 		/** Fired after any successful mutation so the caller can patch the row
 		 *  in the report table without a full re-fetch. */
 		onupdated: (patch: Partial<Vendor1099Row>) => void;
+		/** Open the vendor's US-dollar figures (decisions §910). Absent for a
+		 *  reader who may not record one. */
+		onusdfigures?: () => void;
 	} = $props();
 
 	// The API returns the TIN masked (`***1234`). Sending that exact mask back is
@@ -207,6 +211,11 @@
 		{m('tax.vendorModal.ytdLine', { year })}
 		<strong><Money amount={row.ytd_paid} {currency} /></strong>
 		<HelpTip term="form-1099" />
+		{#if onusdfigures}
+			<button type="button" class="btn-outline usd-figures" onclick={onusdfigures}>
+				{m('tax.usdFigures.open')}
+			</button>
+		{/if}
 	</p>
 
 	<form onsubmit={(e) => { e.preventDefault(); saveFields(); }}>
@@ -358,6 +367,12 @@
 	.btn-outline:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
+	}
+
+	.usd-figures {
+		margin-left: 8px;
+		padding: 4px 10px;
+		font-size: 0.78rem;
 	}
 
 	.ytd-line {

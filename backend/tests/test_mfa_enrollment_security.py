@@ -415,7 +415,7 @@ async def test_disable_mfa_refused_when_org_requires_mfa():
         with pytest.raises(HTTPException) as exc:
             await disable_mfa(body=MFADisableRequest(password="correct"), user=user, db=db)
     assert exc.value.status_code == 400
-    assert "second factor is required for this account" in exc.value.detail
+    assert exc.value.detail["code"] == "second_factor_still_required"
     # Disable rejected → state intact.
     assert user.mfa_enabled is True
 

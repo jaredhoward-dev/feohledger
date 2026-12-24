@@ -17,7 +17,7 @@ import asyncio
 import io
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -256,8 +256,8 @@ async def _spooled_response(
 @router.get("/export")
 async def export_audit_trail(
     invoice_id: uuid.UUID | None = Query(None),
-    start: date | None = Query(None),
-    end: date | None = Query(None),
+    start: IsoDate | None = Query(None),
+    end: IsoDate | None = Query(None),
     entity_type: str | None = Query(None),
     export_format: str = Query("json", alias="format", pattern="^(json|csv|pdf)$"),
     db: AsyncSession = Depends(get_tenant_db),

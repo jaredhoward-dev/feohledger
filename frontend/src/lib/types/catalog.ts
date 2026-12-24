@@ -9,6 +9,7 @@
 // `unit_price` a `Decimal`, and `json.loads` turns a fractional JSON number
 // into a float before any validator can intervene.
 
+import type { ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import type { BadgeTone } from '#lib/components/ui/badgeTone.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
 import type { MoneyAmount, MoneyString } from '#lib/utils/money.ts';
@@ -231,10 +232,37 @@ export interface PunchoutSession {
 	/** `null` until the supplier returns a cart: a pending session states no
 	 *  currency (decisions §650; migration 0161). */
 	currency: string | null;
+	/** Why the last cart the supplier sent was not accepted, while the session
+	 *  still waits for one. The supplier's site is told nothing, so this is the
+	 *  only place the buyer can learn it. */
+	cart_refusal: ActionRefusal;
 	returned_at: string | null;
 	converted_requisition_id: string | null;
 	created_at: string;
 	updated_at: string;
+}
+
+/** How long a session waits before the panel says what to check. */
+export const PUNCHOUT_CART_OVERDUE_MS = 3 * 60 * 1000;
+
+/**
+ * Whether a session has waited long enough, with nothing accepted or refused,
+ * that the panel should say what to check.
+ *
+ * A returned cart that is not verified (a bad or missing signature, a cookie
+ * that does not match) is dropped with nothing written to the session: an
+ * unverified sender may not mark a buyer's session (decisions §913). So the
+ * only honest signal is the session's own age. `nowMs` is passed in because the
+ * panel measures at the moment the buyer checks, not on a timer.
+ */
+export function punchoutCartOverdue(
+	session: Pick<PunchoutSession, 'status' | 'cart_refusal' | 'created_at'>,
+	nowMs: number
+): boolean {
+	if (session.status !== 'pending' || session.cart_refusal) return false;
+	const started = Date.parse(session.created_at);
+	if (Number.isNaN(started)) return false;
+	return nowMs - started >= PUNCHOUT_CART_OVERDUE_MS;
 }
 
 export interface PunchoutConvertResponse {

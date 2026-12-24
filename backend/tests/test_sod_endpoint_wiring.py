@@ -281,6 +281,10 @@ CASES = [
     ("/api/payments/execution-mode", "GET", _EXECUTE_OR_VOID),
     ("/api/payments/record-outside", "POST", _RECORD_EXTERNAL),
     ("/api/payments/runs/{run_id}/record-outside", "POST", _RECORD_EXTERNAL),
+    # Recording the US-dollar figure of a completed payment for the 1099
+    # (decisions §901) states a fact about a payment already made, for the
+    # books: the record-external duty. Nothing moves, so not `payment.execute`.
+    ("/api/payments/{payment_id}/usd-reported-amount", "PUT", _RECORD_EXTERNAL),
     # The exception queue's one-click record of an ERP-reported payment
     # (decisions §319) — a record outside FeohLedger, like the two above.
     ("/api/exceptions/{exception_id}/record-erp-payment", "POST", _RECORD_EXTERNAL),

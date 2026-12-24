@@ -26,6 +26,7 @@ from app.services.erp_adapters.base import (
     InvoicePayload,
     LineItemPayload,
     ListingGap,
+    read_listing_pages,
 )
 from app.services.erp_adapters.dispatcher import get_erp_adapter
 from app.services.erp_adapters.sage_accounting import SageAccountingAdapter
@@ -1228,3 +1229,291 @@ def test_one_bill_in_two_windows_is_counted_once(token):
         )
         found = _find(_payload(prior_invoice_dates=[EARLIER]))
     assert found is not None and found.document_id == "pi-old"
+
+
+# -- streamed chart and vendor listings (decisions §902) ----------------------
+
+
+class FakeSage:
+    """``GET /contacts`` and ``/ledger_accounts`` paged by ``page`` /
+    ``items_per_page`` in Sage's ``$total`` / ``$next`` / ``$items`` envelope."""
+
+    def __init__(self, contacts=(), ledgers=()):
+        self.rows = {"contacts": list(contacts), "ledger_accounts": list(ledgers)}
+        self.calls: list[tuple[str, dict]] = []
+        #: call number (1-based) -> a response, or an exception to raise.
+        self.forced: dict[int, object] = {}
+
+    async def get(self, url, params=None, headers=None):
+        path = url.rsplit("/", 1)[-1]
+        self.calls.append((path, dict(params)))
+        forced = self.forced.get(len(self.calls))
+        if isinstance(forced, Exception):
+            raise forced
+        if forced is not None:
+            return forced
+        rows = self.rows[path]
+        if path == "ledger_accounts":
+            wanted = params["show_included_in_chart"] == "true"
+            rows = [r for r in rows if r["included_in_chart"] is wanted]
+        size, page = params["items_per_page"], params["page"]
+        start = (page - 1) * size
+        more = start + size < len(rows)
+        return _resp(
+            200,
+            {
+                "$total": len(rows),
+                "$page": page,
+                "$next": f"/{path}?page={page + 1}&items_per_page={size}" if more else None,
+                "$back": None,
+                "$itemsPerPage": size,
+                "$items": rows[start : start + size],
+            },
+        )
+
+    def pages(self, path: str) -> list[tuple]:
+        return [
+            (params.get("show_included_in_chart"), params["page"])
+            for called, params in self.calls
+            if called == path
+        ]
+
+
+def _contacts(n: int, start: int = 1) -> list[dict]:
+    return [{"id": f"c{i}", "name": f"Supplier {i}"} for i in range(start, start + n)]
+
+
+def _ledgers(n: int, start: int = 1, in_chart: bool = True) -> list[dict]:
+    return [
+        {"id": f"l{i}", "nominal_code": 10_000 + i, "included_in_chart": in_chart}
+        for i in range(start, start + n)
+    ]
+
+
+_FETCH = {"contacts": "list_vendor_page", "ledger_accounts": "list_gl_account_page"}
+
+
+def _with(fake: FakeSage, call):
+    with patch("httpx.AsyncClient") as cm:
+        _client(cm).get = AsyncMock(side_effect=fake.get)
+        return _run(call())
+
+
+def _walk(fake: FakeSage, path: str, on_page=None):
+    fetch = getattr(_adapter(), _FETCH[path])
+    return _with(
+        fake,
+        lambda: read_listing_pages(
+            fetch, provider="Sage Accounting", collection=path, on_partial_page=on_page
+        ),
+    )
+
+
+def test_streamed_vendor_walk_equals_the_one_shot_listing(token):
+    fake = FakeSage(contacts=_contacts(450))
+    walked = _walk(fake, "contacts")
+    assert fake.pages("contacts") == [(None, 1), (None, 2), (None, 3)]
+    assert all(params["items_per_page"] == 200 for _, params in fake.calls)
+    one_shot = _with(fake, _adapter().list_vendors)
+    assert walked == one_shot and len(walked) == 450
+
+
+def test_streamed_chart_walk_reads_both_passes_and_equals_the_one_shot_listing(token):
+    """Only the end of the out-of-chart pass ends the walk."""
+    fake = FakeSage(ledgers=_ledgers(450) + _ledgers(250, start=1000, in_chart=False))
+    walked = _walk(fake, "ledger_accounts")
+    assert fake.pages("ledger_accounts") == [
+        ("true", 1),
+        ("true", 2),
+        ("true", 3),
+        ("false", 1),
+        ("false", 2),
+    ]
+    one_shot = _with(fake, _adapter().list_gl_accounts)
+    assert walked == one_shot and len(walked) == 700
+    assert [a.active for a in walked].count(False) == 250
+
+
+def test_the_chart_cursor_names_the_pass(token):
+    fake = FakeSage(ledgers=_ledgers(250) + _ledgers(1, start=1000, in_chart=False))
+    adapter = _adapter()
+    first = _with(fake, lambda: adapter.list_gl_account_page(None))
+    assert first.next_cursor == "true:2:250" and len(first.rows) == 200
+    second = _with(fake, lambda: adapter.list_gl_account_page(first.next_cursor))
+    assert second.next_cursor == "false:1:0" and len(second.rows) == 50
+    last = _with(fake, lambda: adapter.list_gl_account_page(second.next_cursor))
+    assert last.next_cursor is None
+    assert [(a.erp_account_id, a.active) for a in last.rows] == [("l1000", False)]
+
+
+def test_a_walk_past_the_one_shot_bound_completes(token):
+    fake = FakeSage(contacts=_contacts(SYNC_LISTING_MAX_ROWS + 1))
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _with(fake, _adapter().list_vendors)
+    assert exc.value.gap is ListingGap.truncated
+    assert len(_walk(fake, "contacts")) == SYNC_LISTING_MAX_ROWS + 1
+
+
+@pytest.mark.parametrize("path", ["contacts", "ledger_accounts"])
+def test_an_empty_collection_is_an_empty_walk(token, path):
+    assert _walk(FakeSage(), path) == []
+
+
+def test_a_full_last_page_ends_on_its_total(token):
+    fake = FakeSage(contacts=_contacts(400))
+    assert len(_walk(fake, "contacts")) == 400
+    assert fake.pages("contacts") == [(None, 1), (None, 2)]
+
+
+@pytest.mark.parametrize("path", ["contacts", "ledger_accounts"])
+def test_a_row_deleted_mid_walk_fails_the_walk_rather_than_skip_a_live_row(token, path):
+    """Page-number paging: deleting row 5 after page one slides row 201 onto
+    page one, which is never asked for again. The total falls, so the walk
+    fails and the sync unlinks nothing."""
+    fake = FakeSage(contacts=_contacts(450), ledgers=_ledgers(450))
+
+    async def delete_a_read_row(_page):
+        del fake.rows[path][4]
+
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _walk(fake, path, on_page=delete_a_read_row)
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 1
+    assert len(fake.calls) == 2
+
+
+def test_a_row_created_after_the_rows_read_is_read(token):
+    fake = FakeSage(contacts=_contacts(250))
+    created = iter([_contacts(1, start=999)[0]])
+
+    async def create(_page):
+        fake.rows["contacts"].extend(created)
+
+    walked = _walk(fake, "contacts", on_page=create)
+    assert len(walked) == 251 and walked[-1].erp_vendor_id == "c999"
+
+
+def test_a_row_created_ahead_of_the_rows_read_repeats_one_and_skips_no_older_row(token):
+    """The row pushed over the page boundary is read twice (both syncs key a
+    pull by id). The new row sits on a page already read: no link can point
+    at it yet, and the next sync reads it."""
+    fake = FakeSage(contacts=_contacts(250))
+    created = iter([_contacts(1, start=999)[0]])
+
+    async def create(_page):
+        for row in created:
+            fake.rows["contacts"].insert(0, row)
+
+    walked = _walk(fake, "contacts", on_page=create)
+    ids = [v.erp_vendor_id for v in walked]
+    assert len(ids) == 251 and ids.count("c200") == 2
+    assert set(ids) == {f"c{i}" for i in range(1, 251)}
+
+
+@pytest.mark.parametrize("path", ["contacts", "ledger_accounts"])
+def test_a_first_page_with_no_next_is_the_whole_collection_without_a_total(token, path):
+    """One request holds it all, the end the one-shot listing reads."""
+    fake = FakeSage()
+    rows = _contacts(3) if path == "contacts" else _ledgers(3)
+    body = {"$next": None, "$items": rows}
+    fake.forced = {1: _resp(200, body), 2: _resp(200, {"$next": None, "$items": []})}
+    assert len(_walk(fake, path)) == 3
+
+
+@pytest.mark.parametrize("path", ["contacts", "ledger_accounts"])
+def test_a_first_page_with_no_next_and_a_larger_total_is_a_failed_read(token, path):
+    """A first page cut short (200 rows of a counted 450, no `$next`) is not
+    the whole collection: the absence rules must not run on it."""
+    fake = FakeSage()
+    rows = _contacts(200) if path == "contacts" else _ledgers(200)
+    fake.forced = {1: _resp(200, {"$total": 450, "$next": None, "$items": rows})}
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _walk(fake, path)
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 0
+
+
+def _second_pages() -> list:
+    more = "/contacts?page=3"
+    return [
+        _resp(503, {}),
+        _resp(429, {}),
+        httpx.Response(200, content=b"not json"),
+        httpx.Response(200, content=b""),
+        _resp(200, {"$total": 450, "$next": more}),
+        _resp(200, {"$total": 450, "$next": more, "$items": {"id": "c201"}}),
+        _resp(200, {"$total": 450, "$next": more, "$items": ["x"] * 200}),
+        # No total, or one that is not a whole number.
+        _resp(200, {"$next": more, "$items": _contacts(200, 201)}),
+        _resp(200, {"$next": None, "$items": _contacts(50, 201)}),
+        _resp(200, {"$total": "450", "$next": more, "$items": _contacts(200, 201)}),
+        _resp(200, {"$total": True, "$next": None, "$items": _contacts(1, 201)}),
+        _resp(200, {"$total": 450.0, "$next": more, "$items": _contacts(200, 201)}),
+        # The total fell: a row went before this page.
+        _resp(200, {"$total": 449, "$next": more, "$items": _contacts(200, 201)}),
+        # Short before the total, with and without a next page.
+        _resp(200, {"$total": 450, "$next": more, "$items": _contacts(50, 201)}),
+        _resp(200, {"$total": 450, "$next": None, "$items": _contacts(50, 201)}),
+        _resp(200, {"$total": 450, "$next": None, "$items": []}),
+        # More rows than counted.
+        _resp(200, {"$total": 450, "$next": None, "$items": _contacts(260, 201)}),
+        # $next contradicts the count: a full page the total says is not the
+        # last with no next, and a last page that names one.
+        _resp(200, {"$total": 450, "$next": None, "$items": _contacts(200, 201)}),
+        _resp(200, {"$total": 400, "$next": more, "$items": _contacts(200, 201)}),
+        httpx.ConnectError("down"),
+    ]
+
+
+@pytest.mark.parametrize("index", range(len(_second_pages())))
+@pytest.mark.parametrize("path", ["contacts", "ledger_accounts"])
+def test_an_unusable_later_page_is_a_failed_read_never_an_end(token, path, index):
+    fake = FakeSage()
+    first = _contacts(200) if path == "contacts" else _ledgers(200)
+    fake.forced = {
+        1: _resp(200, {"$total": 450, "$next": "/x?page=2", "$items": first}),
+        2: _second_pages()[index],
+    }
+    applied: list[int] = []
+
+    async def on_page(rows):
+        applied.append(len(rows))
+
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _walk(fake, path, on_page=on_page)
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert exc.value.pages_applied == 1 and applied == [200]
+    assert len(fake.calls) == 2
+
+
+def test_an_unusable_out_of_chart_page_fails_the_chart_walk(token):
+    """The in-chart pass alone is not the chart."""
+    fake = FakeSage(ledgers=_ledgers(3))
+    fake.forced = {2: _resp(503, {})}
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _walk(fake, "ledger_accounts")
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert fake.pages("ledger_accounts") == [("true", 1), ("false", 1)]
+
+
+@pytest.mark.parametrize(
+    "cursor", ["", "1:450", "2", "2:200", "3:400", "2:-1", "02:450", "2:0450", "a:b", "2:450 "]
+)
+def test_a_vendor_cursor_never_issued_sends_nothing(token, cursor):
+    fake = FakeSage(contacts=_contacts(450))
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _with(fake, lambda: _adapter().list_vendor_page(cursor))
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    ["", "2:450", "true:1:0", "false:1:5", "true:2:200", "TRUE:2:450", "maybe:2:450", "false:2"],
+)
+def test_a_chart_cursor_never_issued_sends_nothing(token, cursor):
+    fake = FakeSage(ledgers=_ledgers(450))
+    with pytest.raises(ErpListingIncomplete) as exc:
+        _with(fake, lambda: _adapter().list_gl_account_page(cursor))
+    assert exc.value.gap is ListingGap.fetch_failed
+    assert fake.calls == []

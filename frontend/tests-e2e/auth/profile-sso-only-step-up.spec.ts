@@ -273,6 +273,76 @@ test.describe('/profile — step-up refusals in the reader’s language', () => 
 		await expect(toast).not.toContainText('single sign-on, so only');
 	});
 
+	test('a factor another workspace requires: the refusal is stated and the form goes away', async ({
+		page
+	}) => {
+		// This workspace asks for no second factor (`mfa_required_by_org` is
+		// false), so the page offers the removal; the server knows the account
+		// is required to keep it and says so after the step-up (decisions §906).
+		await stubFactors(page, { passwordClosed: true, totp: true, passkeys: 0 });
+		await refuseCoded(page, 'POST', '/api/auth/mfa/disable', {
+			code: 'second_factor_still_required',
+			message: "A workspace you belong to requires a second factor, so this one can't be removed.",
+			params: {}
+		});
+
+		await page.goto('/profile?section=mfa');
+		const code = page.getByLabel(
+			'Aktuellen Code aus der Authenticator-App eingeben, um MFA zu deaktivieren'
+		);
+		await code.fill('123456');
+		const disable = page.getByRole('button', { name: 'Zwei-Faktor deaktivieren' });
+		await disable.click();
+
+		const sentence =
+			'Ein Arbeitsbereich, dem Sie angehören, verlangt MFA. Dieser Faktor kann daher nicht entfernt werden.';
+		// The note replaces the form whose button was pressed: focus moves onto
+		// it (that is what reads it) and nothing is toasted as well.
+		const note = page.getByTestId('profile-factor-removal-held');
+		await expect(note).toHaveText(sentence);
+		await expect(note).toBeFocused();
+		await expect(page.locator('.toast.error')).toHaveCount(0);
+		await expect(disable).toHaveCount(0);
+		await expect(code).toHaveCount(0);
+
+		// The authenticator's rule says nothing about passkeys: that card
+		// carries no such note.
+		await page.goto('/profile?section=passkeys');
+		await expect(page.getByTestId('profile-last-passkey-held')).toHaveCount(0);
+	});
+
+	test('the last passkey another workspace requires: stated beside its button, which stays', async ({
+		page
+	}) => {
+		// One passkey, no authenticator: the passkey is the account's last
+		// factor, the only case the server refuses a passkey's removal in.
+		await stubFactors(page, { passwordClosed: false, totp: false, passkeys: 1 });
+		await refuseCoded(page, 'DELETE', `/api/auth/mfa/passkey/${PASSKEY.id}`, {
+			code: 'second_factor_still_required',
+			message: "A workspace you belong to requires a second factor, so this one can't be removed.",
+			params: {}
+		});
+
+		await page.goto('/profile?section=passkeys');
+		await page
+			.getByLabel('Passwort bestätigen, um einen Passkey hinzuzufügen oder zu entfernen')
+			.fill('any-password');
+		await page.getByRole('button', { name: 'Entfernen', exact: true }).click();
+		await page.getByRole('button', { name: 'Entfernen bestätigen' }).click();
+
+		const note = page.getByTestId('profile-last-passkey-held');
+		await expect(note).toHaveText(
+			'Ein Arbeitsbereich, dem Sie angehören, verlangt MFA. Dieser Faktor kann daher nicht entfernt werden.'
+		);
+		await expect(note).toHaveAttribute('role', 'alert');
+		await expect(page.locator('.toast.error')).toHaveCount(0);
+		// The button stays where it was, keeps focus, and says why it is off.
+		const remove = page.getByRole('button', { name: 'Entfernen', exact: true });
+		await expect(remove).toBeFocused();
+		await expect(remove).toBeDisabled();
+		await expect(remove).toHaveAttribute('aria-describedby', 'profile-last-passkey-held');
+	});
+
 	test('the wrong-host refusal names both hosts inside the German sentence', async ({ page }) => {
 		await stubFactors(page, { passwordClosed: true, totp: false, passkeys: 1 });
 		await refuseCoded(page, 'POST', '/api/auth/mfa/step-up/passkey', {

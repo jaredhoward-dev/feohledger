@@ -52,6 +52,7 @@ from app.models.vendor import Vendor
 from app.models.vendor_change_request import VendorChangeRequest
 from app.models.vendor_user import VendorUser
 from app.schemas.action_verdict import CodedRefusal
+from app.schemas.dates import IsoDate
 from app.schemas.money import json_money
 from app.schemas.organization import BrandConfig
 from app.schemas.portal import (
@@ -423,10 +424,10 @@ async def list_my_invoices(
         max_length=100,
         description="Case-insensitive substring match on the invoice number.",
     ),
-    date_from: date | None = Query(
+    date_from: IsoDate | None = Query(
         default=None, description="Only invoices submitted on/after this date (inclusive)."
     ),
-    date_to: date | None = Query(
+    date_to: IsoDate | None = Query(
         default=None, description="Only invoices submitted on/before this date (inclusive)."
     ),
     db: AsyncSession = Depends(get_tenant_db),
@@ -952,10 +953,10 @@ async def list_my_payments(
         max_length=100,
         description="Case-insensitive substring match on the paid invoice's number.",
     ),
-    date_from: date | None = Query(
+    date_from: IsoDate | None = Query(
         default=None, description="Only payments created on/after this date (inclusive)."
     ),
-    date_to: date | None = Query(
+    date_to: IsoDate | None = Query(
         default=None, description="Only payments created on/before this date (inclusive)."
     ),
     db: AsyncSession = Depends(get_tenant_db),

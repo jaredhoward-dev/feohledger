@@ -1865,11 +1865,16 @@ MFA_ENROLL_SIGN_IN_AGAIN_DETAIL = coded_refusal(
     "you will be asked for a code sent to your email address first.",
 )
 
-#: The account's last second factor cannot come off while a second factor is
-#: required of it (decisions §768). The same sentence whichever of the
-#: account's workspaces requires it.
-SECOND_FACTOR_REQUIRED_DETAIL = (
-    "A second factor is required for this account, so the last one can't be removed."
+#: A second factor cannot come off (TOTP at all, a passkey when it is the last
+#: factor) while one is required of the account (decisions §768). The same
+#: sentence whichever of the account's workspaces requires it, the one this
+#: session is in included: it names none (decisions §906). Raised only after
+#: the step-up, so only the person is told; `/auth/me` carries no account-wide
+#: flag for the page to read ahead of it.
+SECOND_FACTOR_STILL_REQUIRED = "second_factor_still_required"
+SECOND_FACTOR_REQUIRED_DETAIL = coded_refusal(
+    SECOND_FACTOR_STILL_REQUIRED,
+    "A workspace you belong to requires a second factor, so this one can't be removed.",
 )
 
 

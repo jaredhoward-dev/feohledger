@@ -157,6 +157,31 @@ class Payment(Base, EntityMixin, TimestampMixin):
             "rail_breakdown IS NULL OR jsonb_typeof(rail_breakdown) = 'array'",
             name="ck_payments_rail_breakdown_array",
         ),
+        # A recorded US-dollar figure is whole or absent: a positive amount
+        # with its rate source, the date its rate is of and when it was
+        # recorded, or none of the four (decisions §901, migration 0192).
+        CheckConstraint(
+            "(usd_reported_amount IS NULL AND usd_reported_rate_source IS NULL "
+            "AND usd_reported_as_of IS NULL AND usd_reported_at IS NULL) "
+            # `IS NOT NULL` first, as below: `NULL > 0` makes the CHECK NULL.
+            "OR (usd_reported_amount IS NOT NULL AND usd_reported_amount > 0 "
+            "AND usd_reported_rate_source IS NOT NULL "
+            "AND usd_reported_as_of IS NOT NULL AND usd_reported_at IS NOT NULL)",
+            name="ck_payments_usd_reported_complete",
+        ),
+        # An ERP write-back outcome is whole or absent (§909, migration 0194).
+        # `IS NOT NULL` first: a NULL outcome beside a code would otherwise
+        # make the CHECK NULL, which Postgres accepts.
+        CheckConstraint(
+            "(erp_writeback_outcome IS NULL AND erp_writeback_code IS NULL "
+            "AND erp_writeback_at IS NULL) "
+            "OR (erp_writeback_outcome IS NOT NULL AND erp_writeback_at IS NOT NULL "
+            "AND ((erp_writeback_outcome IN ('written', 'voided') "
+            "AND erp_writeback_code IS NULL) "
+            "OR (erp_writeback_outcome IN ('not_needed', 'failed') "
+            "AND erp_writeback_code IS NOT NULL)))",
+            name="ck_payments_erp_writeback_complete",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -260,6 +285,16 @@ class Payment(Base, EntityMixin, TimestampMixin):
     # the CHECK below refuses (a plain JSONB column writes `'null'::jsonb`).
     rail_breakdown: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))
 
+    # What became of this payment's write-back to the ERP (§909, migration
+    # 0194): `written` / `not_needed` / `failed` / `voided`, the coded reason of
+    # the middle two, and when it was learned. Written only by
+    # `services/erp_writeback_outcome`, and for display only: nothing that moves
+    # money, an invoice or a retry may read it. NULL is unknown, never
+    # "recorded"; nothing was backfilled.
+    erp_writeback_outcome: Mapped[str | None] = mapped_column(String(20))
+    erp_writeback_code: Mapped[str | None] = mapped_column(String(100))
+    erp_writeback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     # What the PROCESSOR said it actually settled, as reported on its webhook
     # (or re-fetched via `PaymentAdapter.fetch_settlement` for a rail whose
     # event body carries no amount). `amount` above is the AUTHORIZATION — what
@@ -298,5 +333,24 @@ class Payment(Base, EntityMixin, TimestampMixin):
     source_amount: Mapped[Decimal | None] = mapped_column(Money())
     fx_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
     fx_locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # The US-dollar figure a person RECORDED for a completed payment that moved
+    # no dollars and carries no dollar leg (decisions §901): what the 1099 counts
+    # for it, read as the last rung of
+    # `currency_conversion.payment_reporting_amount_sql`. Not the rate-locked
+    # leg above, which is what the bank debited at international prepare; this
+    # is a figure for a US tax form, with the rate's source and the date the
+    # rate is of. All four are set together or all NULL
+    # (`ck_payments_usd_reported_complete`), written only by
+    # `services/payment_usd_figure.record_usd_figure`. Migration 0192.
+    usd_reported_amount: Mapped[Decimal | None] = mapped_column(Money())
+    usd_reported_rate_source: Mapped[str | None] = mapped_column(String(200))
+    usd_reported_as_of: Mapped[date | None] = mapped_column(Date)
+    usd_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Who stated the figure now on the row: set when it is recorded and again
+    # on each correction (decisions §908, migration 0193). No FK: a
+    # control-plane id. NULL beside a figure recorded before 0193, whose
+    # recorder is on the audit row, so it is outside the CHECK above.
+    usd_reported_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     corridor: Mapped[str | None] = mapped_column(String(40))
     target_country: Mapped[str | None] = mapped_column(String(2))

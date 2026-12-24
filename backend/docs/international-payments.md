@@ -278,7 +278,10 @@ sub-checks run in order; the most-severe verdict wins:
 
 1. **Sanctions / PEP screening** via the configured
    `sanctions_adapter`. A `match` returns `refuse`; a
-   `review_required` returns `hold`. Every screening call writes an
+   `review_required` returns `hold`. A provider that raises (an outage, a
+   refused key, an unreadable reply) returns `hold` too, never `allow` and
+   never a failed payment (`vendor-risk-screening.md` § A reply the adapter
+   cannot read is not a clear screen). Every screening call writes an
    append-only `sanctions_checks` audit row (raw provider response in
    JSONB; never echoed to logs or HTTP responses — invariant #7).
 
@@ -496,6 +499,7 @@ class MyAdapter:
     def __init__(self, config: dict | None = None): ...
 
     async def get_rate(self, source: str, target: str) -> FXRate: ...
+    async def get_rate_on(self, source: str, target: str, on: date) -> FXRate: ...
     async def test_connection(self) -> bool: ...
 ```
 

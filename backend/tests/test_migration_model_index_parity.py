@@ -135,6 +135,15 @@ EXEMPT: dict[str, str] = {
         "— so the two provisioning paths agree exactly rather than 'agree "
         "except for a name'."
     ),
+    "uq_tax_1099_filing_idempotency": (
+        "Replaced, not missing. Migration 0026 built it on (organization_id, "
+        "idempotency_key) over every filing, so a 1099 batch the partner "
+        "rejected whole kept its key and could not be filed again (decisions "
+        "§911). Migration 0195 drops it and builds "
+        "uq_tax_1099_filing_key_in_force, the same columns WHERE status <> "
+        "'rejected', which Tax1099Filing declares. Declaring this one as well "
+        "would restore the defect on every freshly-provisioned tenant."
+    ),
 }
 
 
@@ -386,6 +395,42 @@ def test_the_renamed_vendor_change_index_is_the_same_index_under_the_models_name
     drop_at = upgrade.index("DROP INDEX IF EXISTS ix_vendor_change_requests_org_id")
     # Create before drop: the column is never left unindexed, not even briefly.
     assert create_at < drop_at
+
+
+def test_the_replaced_tax_filing_key_index_is_dropped_for_its_partial_twin():
+    """``uq_tax_1099_filing_idempotency``'s exemption claims migration 0195
+    replaces it with the model's ``uq_tax_1099_filing_key_in_force``. Checked:
+    same columns, unique, narrowed to filings in force, the model's index is
+    the revision's own CREATE, and the old one is dropped only after the new
+    one is built, so the key is never left unguarded."""
+    import inspect
+
+    twin = next(
+        index
+        for index in Base.metadata.tables["tax_1099_filings"].indexes
+        if index.name == "uq_tax_1099_filing_key_in_force"
+    )
+    assert [column.name for column in twin.columns] == ["organization_id", "idempotency_key"]
+    assert twin.unique
+    assert str(twin.dialect_options["postgresql"]["where"]) == "status <> 'rejected'"
+
+    replaced = MIGRATION_INDEXES["uq_tax_1099_filing_idempotency"]
+    assert replaced.unique
+    assert replaced.body.replace(" ", "") == "tax_1099_filings(organization_id,idempotency_key)"
+
+    created = MIGRATION_INDEXES["uq_tax_1099_filing_key_in_force"]
+    assert created.revision == "0195_tax_filing_key_in_force.py"
+    assert created.unique
+    assert created.body == (
+        "tax_1099_filings (organization_id, idempotency_key) WHERE status <> 'rejected'"
+    )
+
+    revision = _load_revision("0195_tax_filing_key_in_force.py")
+    assert revision.OLD_CONSTRAINT == "uq_tax_1099_filing_idempotency"
+    upgrade = inspect.getsource(revision.upgrade)
+    create_at = upgrade.index("op.execute(CREATE_INDEX)")
+    assert create_at < upgrade.index("DROP CONSTRAINT IF EXISTS {OLD_CONSTRAINT}")
+    assert create_at < upgrade.index("DROP INDEX IF EXISTS {OLD_CONSTRAINT}")
 
 
 def test_0093_ensures_but_never_drops_the_indexes_it_does_not_own():

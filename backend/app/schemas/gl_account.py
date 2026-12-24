@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.models.gl_account import GL_CODE_MAX_LENGTH
 
@@ -40,7 +40,7 @@ class GLAccountUpdate(BaseModel):
     account_type: str | None = Field(default=None, max_length=50)
     parent_code: str | None = Field(default=None, max_length=GL_CODE_MAX_LENGTH)
     #: Retirement. There is no DELETE on this router — see the route docstring.
-    is_active: bool | None = None
+    is_active: StrictBool | None = None
 
 
 class GLAccountErpLinkConfirm(BaseModel):

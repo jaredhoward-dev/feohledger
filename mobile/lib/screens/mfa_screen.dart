@@ -171,7 +171,8 @@ class _MfaScreenState extends State<MfaScreen> {
                           color: Colors.grey.shade700,
                         ),
                       ),
-                      // Org enforces MFA but the user hasn't enrolled a factor.
+                      // A workspace the account belongs to requires a second factor (not
+                      // necessarily this one, decisions §768) and none is enrolled.
                       // The mobile app can still verify by email, but setting up
                       // an authenticator app is web-only today — point them there.
                       if (widget.challenge.mustEnroll) ...[

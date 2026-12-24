@@ -17,6 +17,7 @@
 	} from '#lib/types/payment.ts';
 	import { paymentStore } from '#lib/stores/payments.svelte.ts';
 	import { appendUnique } from '#lib/utils/pagination.ts';
+	import { runRecordedCount, runRecordedMessage, type RunRecordedCounts } from '#lib/utils/runRecorded.ts';
 	import { api, ApiError } from '#lib/api.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
@@ -86,7 +87,20 @@
 				return null;
 			}
 		);
-	import { isAllowed, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
+	// The US-dollar figure dialog, opened from a History row, is a chunk of
+	// its own too, fetched on first open. A chunk that does not arrive says so
+	// and clears the target, so the row action is not left dead.
+	const usdFigureModal = () =>
+		import('#lib/components/payments/UsdFigureModal.svelte').then(
+			(mod) => mod.default,
+			() => {
+				usdFigureTarget = null;
+				toast(m('payments.usdFigure.loadFailed'), 'error');
+				return null;
+			}
+		);
+	import { usdFigureOffer } from '#lib/utils/paymentUsdFigure.ts';
+	import { isAllowed, refusalText, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
 	import {
 		acceptPaymentSettlement,
 		getExecutionMode,
@@ -137,6 +151,8 @@
 	import { page } from '$app/state';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import {
+		NEEDS_USD_FIGURE_PARAM,
+		needsUsdFigureFromUrl,
 		queueCurrencyChips,
 		queueCurrencyFromUrl,
 		runIdFromUrl,
@@ -214,6 +230,10 @@
 			? (page.url.searchParams.get('status') as PaymentStatus)
 			: 'all'
 	);
+	// `?needs_usd_figure=true` (History): only the completed payments the 1099
+	// leaves out for want of a US-dollar figure, resolved by the server with
+	// the 1099's own rule (decisions §912). `/tax` links here with it.
+	let needsUsdFigure = $state(needsUsdFigureFromUrl(page.url.searchParams));
 
 	// Only the history table's headers are read back (`sortFromUrl`).
 	// `date` is the History tab's one date column: the day a settled payment
@@ -245,6 +265,9 @@
 			if (activeStatus !== 'all' && activeTab === 'history')
 				url.searchParams.set('status', activeStatus);
 			else url.searchParams.delete('status');
+			if (needsUsdFigure && activeTab === 'history')
+				url.searchParams.set(NEEDS_USD_FIGURE_PARAM, 'true');
+			else url.searchParams.delete(NEEDS_USD_FIGURE_PARAM);
 			if (sortField && activeTab === 'history') {
 				url.searchParams.set('sort', sortField);
 				url.searchParams.set('order', sortOrder);
@@ -1521,6 +1544,25 @@
 		await refreshAfterCompliance();
 	}
 
+	// --- Record a completed payment's US-dollar figure (decisions §901) -----
+	// Per History row, for `payment.record_external`: a completed payment made
+	// in another currency has no dollar figure for the 1099 until a person
+	// states one. Whether a row offers it is the server's verdict on the row
+	// (`usd_figure_refusal`, from the permission and the rule the `PUT`
+	// applies), read through `usdFigureOffer`: hidden where the payment already
+	// states its figure or the reader may not record one, disabled with the
+	// reason for a correction in a filed tax year (decisions §912). What a read
+	// cannot know (a filing being submitted, the figure typed) the dialog
+	// still hears from the route.
+	let usdFigureTarget = $state<Payment | null>(null);
+
+	async function onUsdFigureSaved() {
+		usdFigureTarget = null;
+		toast(m('payments.usdFigure.done'), 'success');
+		// The row now carries the figure, which the dialog reads when reopened.
+		await refreshPaymentList();
+	}
+
 	// --- Run-level ERP sync-back retry ---------------------------------------
 	// `services/payment_erp_sync` is the ONLY path that flips
 	// `payment_scheduled → paid`, and it is dispatched one-shot per terminal
@@ -1540,34 +1582,16 @@
 	// the endpoint raises from): a run with at least one settled payment. The
 	// page used to offer it on every run that was not `draft` / `cancelled`,
 	// so a `failed` run, or one still `executing`, got a button that could
-	// only 409.
+	// only 409. A fully recorded run keeps it: the retry is idempotent, and the
+	// recorded line beside it is a display fact that never gates it (§583, §909).
 	function canSyncRunErp(run: RunItem): boolean {
 		return isAllowed(run.actions?.sync_erp);
 	}
 
-	/** The retry stays offered wherever the server would accept it, a fully
-	 *  recorded run included: an invoice's `paid` lands BEFORE the write-back
-	 *  to the accounting system, so nothing stored proves that write for every
-	 *  leg, and the retry is idempotent (§583, §675, §777). The row beside it
-	 *  now says what IS recorded, so a healthy run no longer reads as a
-	 *  problem — that, not the button, was the gap (#797).
-	 */
-	/** How many of the run's recordable payments reached the books, clamped. */
-	function runRecordedCount(run: RunItem): number {
-		return Math.min(run.payments_recordable ?? 0, run.payments_recorded ?? 0);
-	}
-
-	/** What the row says about its settled payments reaching the books —
-	 *  nothing when the tenant has no accounting system (`payments_recorded`
-	 *  is `null`: there is nothing to have recorded into) or when no settled
-	 *  payment is FeohLedger's to record (`payments_recordable` is 0). */
+	/** What the row says about its settled payments reaching the books. */
 	function runRecordedLabel(run: RunItem): string | null {
-		if (run.payments_recorded == null) return null;
-		const recordable = run.payments_recordable ?? 0;
-		if (recordable === 0) return null;
-		const recorded = runRecordedCount(run);
-		if (recorded === recordable) return m('payments.runs.recorded.all');
-		return m('payments.runs.recorded.some', { recorded, total: recordable });
+		const message = runRecordedMessage(run);
+		return message && m(message.key, message.params);
 	}
 
 	function openErpSync(run: RunItem) {
@@ -1620,7 +1644,7 @@
 	}
 
 	// Runs
-	interface RunItem {
+	interface RunItem extends RunRecordedCounts {
 		id: string;
 		status: string;
 		total_amount: number | null;
@@ -1641,13 +1665,6 @@
 		requires_cfo_approval?: boolean;
 		cfo_approved_at?: string | null;
 		payments_completed?: number;
-		/** `PaymentRunResponse` (decisions §777): `payments_recordable` is the
-		 *  settled payments FeohLedger itself made (one recorded as paid outside
-		 *  it is excluded); `payments_recorded` is how many of those have their
-		 *  invoice at `paid` / `done`, `null` when the tenant has no accounting
-		 *  system configured — then the row makes no claim. */
-		payments_recordable?: number;
-		payments_recorded?: number | null;
 		/** The CALLER's verdict on the row action, from
 		 *  `schemas/payment.py::PaymentRunListItem`: `actions.sync_erp` is
 		 *  `null` when `POST /runs/{id}/sync-erp` would accept, else the coded
@@ -1669,6 +1686,7 @@
 		// the filter params belong here.
 		const params: Record<string, string> = {};
 		if (activeStatus !== 'all') params.status = activeStatus;
+		if (needsUsdFigure) params[NEEDS_USD_FIGURE_PARAM] = 'true';
 		// `untrack`: `buildParams()` is also called from the tab-change `$effect`
 		// below. A plain read of `search` here would make THAT effect depend on
 		// `search` too (Svelte tracks reads transitively through called
@@ -1695,7 +1713,9 @@
 	// payments at all. "No payments match your filters." over an unfiltered
 	// first visit blamed filters nobody had set. A failed load renders
 	// `<LoadError>` instead of the table (see the template).
-	let historyFiltered = $derived(search.trim() !== '' || activeStatus !== 'all');
+	let historyFiltered = $derived(
+		search.trim() !== '' || activeStatus !== 'all' || needsUsdFigure
+	);
 
 	function retryHistory() {
 		paymentStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method; routes through api.get
@@ -1738,6 +1758,7 @@
 		syncUrl();
 		if (activeTab === 'history') {
 			activeStatus;
+			needsUsdFigure;
 			// `.catch`: fire-and-forget from an $effect — `paymentStore.errored`
 			// renders the failure, so the re-thrown rejection has no other home.
 			paymentStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method; routes through api.get
@@ -2637,6 +2658,21 @@
 				ariaLabel={m('payments.search.aria')}
 			/>
 			<FilterChips chips={historyChips} bind:active={activeStatus} />
+			<!-- The payments the 1099 is leaving out (decisions §912). Offered
+			     to whoever may record a figure, and always while it is on, so a
+			     link that set it can be cleared. -->
+			{#if needsUsdFigure || canRecordOutside()}
+				<button
+					type="button"
+					class="filter-chip"
+					class:active={needsUsdFigure}
+					aria-pressed={needsUsdFigure}
+					data-testid="needs-usd-figure-filter"
+					onclick={() => (needsUsdFigure = !needsUsdFigure)}
+				>
+					{m('payments.history.filter.needsUsdFigure')}
+				</button>
+			{/if}
 		</div>
 	{/if}
 
@@ -3168,6 +3204,9 @@
 			{/snippet}
 			{#snippet body()}
 				{#each paymentStore.all as p (p.id)}
+					<!-- How the row offers the US-dollar figure: the server's verdict
+					     (`usd_figure_refusal`, decisions §912). -->
+					{@const usdOffer = usdFigureOffer(p)}
 					<tr>
 						<td class="mono">
 							{#if p.invoice_number}
@@ -3210,6 +3249,16 @@
 										// unstated authorized currency, and it takes the same
 										// honest bare rendering rather than the org default.
 										amount: formatCurrency(p.settled_amount, p.settled_currency)
+									})}
+								</span>
+							{/if}
+							{#if p.usd_reported_amount !== null && p.usd_reported_amount !== undefined}
+								<!-- The dollar figure a person recorded for the 1099
+								     (decisions §901): always US dollars, stated beside the
+								     payment's own amount and never compared with it. -->
+								<span class="settled-line" data-testid="payment-usd-figure">
+									{m('payments.history.usdReported', {
+										amount: formatCurrency(p.usd_reported_amount, 'USD')
 									})}
 								</span>
 							{/if}
@@ -3283,6 +3332,26 @@
 									{m('payments.history.settlementAccept')}
 								</RowAction>
 							{/if}
+							{#if usdOffer.show}
+								<RowAction
+									disabled={usdOffer.refusal !== null}
+									reason={refusalText(usdOffer.refusal, m)}
+									reasonId={`usd-figure-reason-${p.id}`}
+									onclick={() => (usdFigureTarget = p)}
+									ariaLabel={m(
+										usdOffer.correcting
+											? 'payments.history.usdFigureCorrectAria'
+											: 'payments.history.usdFigureAria',
+										{ invoice: rowInvoice(p) }
+									)}
+								>
+									{m(
+										usdOffer.correcting
+											? 'payments.history.usdFigureCorrect'
+											: 'payments.history.usdFigure'
+									)}
+								</RowAction>
+							{/if}
 							{#if canVoid(p)}
 								<RowAction
 									variant="danger"
@@ -3353,10 +3422,12 @@
 							</RowLink>
 						</td>
 						<td>
-							<Badge tone={runStatusTone(run.status)} variant={run.status}>{runRowLabel(run)}</Badge>
-							{#if run.status === 'draft' && run.requires_cfo_approval && !run.cfo_approved_at}
-								<Badge tone="warning" variant="needs-cfo">{m('payments.runs.needsCfo')}</Badge>
-							{/if}
+							<div class="run-badges">
+								<Badge tone={runStatusTone(run.status)} variant={run.status}>{runRowLabel(run)}</Badge>
+								{#if run.status === 'draft' && run.requires_cfo_approval && !run.cfo_approved_at}
+									<Badge tone="warning" variant="needs-cfo">{m('payments.runs.needsCfo')}</Badge>
+								{/if}
+							</div>
 							{#if runRecordedLabel(run)}
 								<span
 									class="settled-line"
@@ -3639,6 +3710,18 @@
 				ongenerated={() => {
 					void loadCards();
 				}}
+			/>
+		{/if}
+	{/await}
+{/if}
+
+{#if usdFigureTarget}
+	{#await usdFigureModal() then UsdFigureModal}
+		{#if UsdFigureModal && usdFigureTarget}
+			<UsdFigureModal
+				payment={usdFigureTarget}
+				onclose={() => (usdFigureTarget = null)}
+				onsaved={onUsdFigureSaved}
 			/>
 		{/if}
 	{/await}
@@ -4501,6 +4584,14 @@
 		display: block;
 		font-size: 0.75rem;
 		color: var(--text-muted);
+	}
+
+	/* A draft that needs a CFO carries two badges, wider together than the
+	   fixed Status column in Spanish: they wrap, the column never grows. */
+	.run-badges {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
 	}
 
 	/* Why a payment failed or is held: a coded, localised line under its

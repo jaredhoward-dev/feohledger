@@ -1,7 +1,7 @@
 """Pydantic schemas for workflow action endpoints."""
 
 import uuid
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -18,6 +18,7 @@ from pydantic import (
 
 from app.api.pagination import PageMeta
 from app.schemas.audit import tenant_visible_details
+from app.schemas.dates import IsoDate
 from app.services.workflow_step_types import with_canonical_types
 
 # ---------- workflow definition schemas ----------
@@ -274,7 +275,7 @@ class WorkflowDefinitionCreate(BaseModel):
 class WorkflowDefinitionUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=255)
     description: str | None = None
-    is_active: bool | None = None
+    is_active: StrictBool | None = None
     steps: list[WorkflowStepConfig] | None = None
 
 
@@ -431,7 +432,7 @@ class ApproveRequest(BaseModel):
     amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     description: str | None = None
     po_number: str | None = Field(default=None, max_length=100)
-    due_date: date | None = None
+    due_date: IsoDate | None = None
     gl_account: str | None = Field(default=None, max_length=100)
     cost_center: str | None = Field(default=None, max_length=100)
     # The `updated_at` of the invoice the approver loaded (`InvoiceResponse.

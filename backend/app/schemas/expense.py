@@ -23,7 +23,7 @@ endpoints are wired in WF1.
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictBool, model_validator
 
 from app.api.pagination import PageMeta
 from app.models.expense import (
@@ -35,6 +35,7 @@ from app.models.expense import (
 )
 from app.schemas.action_verdict import CodedRefusal
 from app.schemas.currency import CurrencyCode, CurrencyCodeOrUnset
+from app.schemas.dates import IsoDate
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_places
 
 # ---------------------------------------------------------------------------
@@ -57,7 +58,7 @@ from app.schemas.money import MoneyAmount, OptionalMoneyAmount, refuse_excess_pl
 
 
 class ExpenseBase(BaseModel):
-    expense_date: date
+    expense_date: IsoDate
     merchant: str | None = Field(default=None, max_length=255)
     category: str | None = Field(default=None, max_length=100)
     description: str | None = None
@@ -72,7 +73,7 @@ class ExpenseBase(BaseModel):
     currency: CurrencyCode = "USD"
     gl_account_id: str | None = None
     payment_method: ExpensePaymentMethod = ExpensePaymentMethod.out_of_pocket
-    reimbursable: bool = True
+    reimbursable: StrictBool = True
     # A distance, so never negative. Nothing consumes a negative one — the
     # policy engine's mileage rule skips `miles <= 0` — so an unbounded field
     # just persisted nonsense that silently disabled the rule for that line.
@@ -109,7 +110,7 @@ class ExpenseUpdate(BaseModel):
     # stored date untouched, while SENDING `null` is now a 422 — which is what
     # "you cannot clear a required column" should look like. (Pydantic v2 does
     # not validate defaults, so the sentinel never trips validation itself.)
-    expense_date: date = Field(default=None)  # type: ignore[assignment]
+    expense_date: IsoDate = Field(default=None)  # type: ignore[assignment]
     merchant: str | None = Field(default=None, max_length=255)
     category: str | None = Field(default=None, max_length=100)
     description: str | None = None
@@ -125,7 +126,7 @@ class ExpenseUpdate(BaseModel):
     currency: CurrencyCode = Field(default=None)  # type: ignore[assignment]
     gl_account_id: str | None = None
     payment_method: ExpensePaymentMethod = Field(default=None)  # type: ignore[assignment]
-    reimbursable: bool = Field(default=None)  # type: ignore[assignment]
+    reimbursable: StrictBool = Field(default=None)  # type: ignore[assignment]
     mileage_miles: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
     report_id: str | None = None
 
@@ -250,7 +251,7 @@ class ExpenseReportAttach(BaseModel):
     report's ``total_amount`` is recomputed from its attached expenses."""
 
     expense_ids: list[str] = Field(default_factory=list)
-    detach: bool = False
+    detach: StrictBool = False
 
 
 class ExpenseBulkGlCode(BaseModel):
@@ -365,7 +366,7 @@ class ExpenseReportListResponse(PageMeta):
 
 class ExpensePolicyBase(BaseModel):
     name: str = Field(..., max_length=255)
-    active: bool = True
+    active: StrictBool = True
     category: str | None = Field(default=None, max_length=100)
     # The currency every money threshold on this policy is denominated in.
     # None = "the org's reporting currency", resolved at evaluation time.
@@ -433,7 +434,7 @@ class ExpensePolicyUpdate(BaseModel):
     the documented way to clear a rule."""
 
     name: str = Field(default=None, max_length=255)  # type: ignore[assignment]
-    active: bool = Field(default=None)  # type: ignore[assignment]
+    active: StrictBool = Field(default=None)  # type: ignore[assignment]
     category: str | None = Field(default=None, max_length=100)
     threshold_currency: CurrencyCodeOrUnset = None
     per_diem_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)

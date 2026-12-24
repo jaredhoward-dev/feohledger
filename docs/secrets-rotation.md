@@ -30,7 +30,7 @@ This is a SOC 2 prerequisite (`docs/soc2-readiness.md` § Secrets management).
 | GitHub Actions OIDC role | AWS IAM role (no static keys) | n/a — short-lived | n/a |
 | Per-tenant SCIM bearer tokens | `Organization.settings.sso.scim_bearer_hash` (sha256) | **On request** by tenant admin via `POST /api/organization/sso/scim-token` | Read/write users on that one tenant |
 | Per-tenant OIDC client secret | `provider_credentials` block `sso` (control plane), envelope-encrypted under the app KMS key; `settings.sso` holds only a `client_secret_configured` marker; write-only, never returned | **On request** by tenant admin via `PUT /api/organization/sso` | Mint OIDC tokens for that one tenant |
-| Per-tenant ERP / payment-rail / card-issuer / commerce credentials and BYOK extraction keys (API keys, client secrets, webhook signing secrets) | `provider_credentials` (control plane), envelope-encrypted under the app KMS key; write-only, never returned | **On request** by tenant admin via `PUT /api/organization/credentials/{block}` | Act as that one tenant against its ERP, processor, card issuer, commerce platform or extraction provider |
+| Per-tenant ERP / payment-rail / card-issuer / commerce credentials, BYOK extraction keys and single-key service keys (API keys, client secrets, webhook signing secrets) | `provider_credentials` (control plane), envelope-encrypted under the app KMS key; write-only, never returned | **On request** by tenant admin via `PUT /api/organization/credentials/{block}` | Act as that one tenant against its ERP, processor, card issuer, commerce platform or extraction provider |
 | App KMS key (`FEOH_CREDENTIAL_KMS_KEY_ID` — wraps the provider-credential data keys; also RDS/S3/SQS at rest) | AWS KMS (`infra/kms.tf`) | **365 days (auto)** | Unwrap every tenant's sealed provider credentials (with database read access) |
 | Per-tenant chat webhook URL (Slack / Teams) | `Organization.settings.chat_notifications.webhook_url` | **On request** by tenant admin via `PUT /api/organization/chat-notifications/webhook` | Post arbitrary content into that tenant's approval channel — a phishing surface aimed at the people who approve payments |
 
@@ -191,6 +191,18 @@ unchanged uses the stored key). Saving the block with a different provider or
 environment drops the stored keys (audited), so switching provider means typing
 the new provider's key in the same save.
 
+**The single-key services** (sanctions screening, company data, exchange rates,
+PEPPOL, punch-out; decisions §659) are on **Organization → Provider keys**, saved
+and removed the same way. A field appears only once the block names a provider
+that uses a key. The panel does not set the provider: that is still `PATCH
+/api/organization` (`settings.compliance.sanctions.provider`,
+`settings.fx.provider`, …), and changing it, or the block's `base_url` /
+`gateway_url`, drops the stored key. **Set the provider first, then enter the
+key.** The punch-out secret is entered together with its supplier host
+(decisions §895). There is no "Test Connection" for these. Supplier financing
+and quality inspections have no finished provider, so a key left there can only
+be removed.
+
 **The KMS key itself** rotates automatically every year (`enable_key_rotation`
 in `infra/kms.tf`); AWS keeps prior key material for `Decrypt`, so stored rows
 keep opening and nothing needs re-sealing. Moving to a *different* key (a new
@@ -208,7 +220,7 @@ drops a rail's keys. A seal failure (KMS unreachable) stays an uncoded `503`: it
 is retried, never answered by removing keys.
 
 On the coded refusal, the block's panel on `/organization` (Payments, Virtual
-cards, AI extraction, ERP, Commerce) shows the admin a **Clear stored
+cards, AI extraction, ERP, Commerce, Provider keys) shows the admin a **Clear stored
 credentials** prompt (`components/organization/CredentialResetPrompt.svelte`).
 Its confirm says that every stored secret of the block is removed and must be
 entered again, and it then calls `DELETE

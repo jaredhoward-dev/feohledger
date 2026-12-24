@@ -6,7 +6,11 @@
 	import { api, ApiError } from '#lib/api.ts';
 	import NewPasswordFields from '#lib/components/auth/NewPasswordFields.svelte';
 	import PasswordInput from '#lib/components/auth/PasswordInput.svelte';
-	import { authErrorMessage } from '#lib/api/authRefusals.ts';
+	import {
+		authErrorMessage,
+		isSecondFactorStillRequired,
+		lastPasskeyRemovalHeld
+	} from '#lib/api/authRefusals.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import SettingsRail from '#lib/components/ui/SettingsRail.svelte';
@@ -310,6 +314,7 @@
 			await auth.fetchUser();
 			enrollment = null;
 			verifyCode = '';
+			resetFactorRemovalRefusals();
 			toast(m('profile.mfa.enabledToast'), 'success');
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('profile.mfa.verifyFailed'), 'error');
@@ -335,6 +340,26 @@
 		disableProofKind === 'code' ? isCompleteCode(disableProof) : Boolean(disableProof),
 	);
 
+	// A second factor is required of the ACCOUNT wherever any of its
+	// workspaces requires one, and `mfa_required_by_org` is only this
+	// workspace's own setting. The server says the rest only when it refuses a
+	// removal, after the step-up (decisions §906). Its rule differs by factor
+	// (`backend/app/api/auth.py`, `SECOND_FACTOR_STILL_REQUIRED`):
+	//  - the authenticator app cannot be turned off at all while a second
+	//    factor is required, even when a passkey remains;
+	//  - a passkey is refused only when it is the LAST factor (no
+	//    authenticator, no other passkey).
+	// So each card keeps its own answer, and both are forgotten when the set
+	// of factors changes (an enrolment, a reloaded passkey list): what the
+	// server refused was the account as it stood then.
+	let authenticatorRemovalRefused = $state(false);
+	let passkeyRemovalRefused = $state(false);
+	let authenticatorHeldNote = $state<HTMLElement | null>(null);
+	function resetFactorRemovalRefusals() {
+		authenticatorRemovalRefused = false;
+		passkeyRemovalRefused = false;
+	}
+
 	async function disable(
 		getProof: () => StepUpProof | Promise<StepUpProof> = () =>
 			typedStepUpProof(disableProofKind, disableProof),
@@ -346,7 +371,17 @@
 			disableProof = '';
 			toast(m('profile.mfa.disabledToast'), 'success');
 		} catch (err) {
-			toast(authErrorMessage(err, m, 'profile.mfa.disableFailed'), 'error');
+			if (isSecondFactorStillRequired(err)) {
+				// The note replaces the form whose button was just pressed, so
+				// focus moves onto it: that is what reads it, and it is the one
+				// signal (no toast; `docs/ui-patterns.md` § Inline form feedback).
+				authenticatorRemovalRefused = true;
+				disableProof = '';
+				await tick();
+				authenticatorHeldNote?.focus();
+			} else {
+				toast(authErrorMessage(err, m, 'profile.mfa.disableFailed'), 'error');
+			}
 		} finally {
 			loading = false;
 		}
@@ -395,6 +430,7 @@
 		try {
 			passkeys = await auth.listPasskeys();
 			passkeysError = false;
+			passkeyRemovalRefused = false;
 		} catch {
 			// Keep the list unknown (`null`), never an empty array. An empty array
 			// is a *claim* — "this account has no passkeys" — and the step-up
@@ -513,9 +549,25 @@
 			await loadPasskeys();
 			toast(m('profile.passkeys.removed'), 'success');
 		} catch (err) {
-			toast(authErrorMessage(err, m, 'profile.passkeys.removeFailed'), 'error');
+			if (isSecondFactorStillRequired(err)) {
+				// Stated beside the passkey's own button, which stays (and keeps
+				// focus); not toasted as well.
+				passkeyRemovalRefused = true;
+			} else {
+				toast(authErrorMessage(err, m, 'profile.passkeys.removeFailed'), 'error');
+			}
 		}
 	}
+
+	/** The account's one passkey is its last factor and the server has refused
+	 * to remove it: see `lastPasskeyRemovalHeld`. */
+	const lastPasskeyHeld = $derived(
+		lastPasskeyRemovalHeld(
+			passkeyRemovalRefused,
+			passkeys ? passkeys.length : null,
+			Boolean(auth.user?.mfa_enabled),
+		),
+	);
 
 	// --- Active sessions ----------------------------------------------------
 	// This workspace's sessions only: a session belongs to one membership, so
@@ -899,6 +951,15 @@
 						</div>
 						{#if auth.user?.mfa_required_by_org}
 							<p class="hint">{m('profile.mfa.requiredNoDisable')}</p>
+						{:else if authenticatorRemovalRefused}
+							<p
+								class="hint held-note"
+								tabindex="-1"
+								bind:this={authenticatorHeldNote}
+								data-testid="profile-factor-removal-held"
+							>
+								{m('authRefusal.secondFactorStillRequired')}
+							</p>
 						{:else}
 							<form
 								onsubmit={(e) => {
@@ -1052,7 +1113,12 @@
 											type="button"
 											class="danger small"
 											disabled={!canStepUp}
+											aria-disabled={lastPasskeyHeld ? 'true' : undefined}
+											aria-describedby={lastPasskeyHeld ? 'profile-last-passkey-held' : undefined}
 											onclick={() => {
+												// Held: the button stays focusable so the
+												// person keeps their place, and does nothing.
+												if (lastPasskeyHeld) return;
 												if (armedPasskeyId === pk.id) {
 													removePasskey(pk.id);
 												} else {
@@ -1067,6 +1133,16 @@
 									</li>
 								{/each}
 							</ul>
+							{#if lastPasskeyHeld}
+								<p
+									class="warn"
+									role="alert"
+									id="profile-last-passkey-held"
+									data-testid="profile-last-passkey-held"
+								>
+									{m('authRefusal.secondFactorStillRequired')}
+								</p>
+							{/if}
 						{:else if passkeysError}
 							<LoadError
 								message={m('profile.passkeys.loadFailed')}
@@ -1327,6 +1403,14 @@
 		margin: 0 0 16px;
 	}
 
+	.held-note:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	button[aria-disabled='true'] {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
 	.warn {
 		color: var(--warning-on-tint);
 		font-size: 0.85rem;

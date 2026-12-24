@@ -377,7 +377,8 @@
 				{ slug: 'extraction', labelKey: 'org.section.extraction' },
 				{ slug: 'email-intake', labelKey: 'org.section.emailIntake' },
 				{ slug: 'chat', labelKey: 'org.section.chat' },
-				{ slug: 'data-sync', labelKey: 'org.section.dataSync' }
+				{ slug: 'data-sync', labelKey: 'org.section.dataSync' },
+				{ slug: 'provider-keys', labelKey: 'org.section.adapterKeys' }
 			]
 		},
 		{
@@ -2242,6 +2243,19 @@
 					     route's budgeted static weight (web-bundle-budget.yml). -->
 					{#await import('#lib/components/organization/CommerceConnectionPanel.svelte') then { default: Panel }}
 						<Panel {readOnly} {userLoaded} />
+					{/await}
+				{/if}
+
+				{#if section === 'provider-keys'}
+					<!-- Lazy, like the panels around it. It marks a paused block itself. -->
+					{#await import('#lib/components/organization/AdapterKeysPanel.svelte') then { default: Panel }}
+						<Panel
+							settings={org?.settings}
+							{readOnly}
+							{userLoaded}
+							initialStatus={creds}
+							onstatus={(status) => (creds = status)}
+						/>
 					{/await}
 				{/if}
 

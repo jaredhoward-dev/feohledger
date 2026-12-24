@@ -1,7 +1,7 @@
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.api.pagination import PageMeta
 from app.schemas.action_verdict import CodedRefusal
@@ -198,7 +198,7 @@ class VendorBase(BaseModel):
     address: str | None = Field(default=None, max_length=500)
     tax_id: str | None = Field(default=None, max_length=50)
     payment_terms: str | None = Field(default=None, max_length=100)
-    accepts_virtual_cards: bool = False
+    accepts_virtual_cards: StrictBool = False
     bank_details: VendorBankDetails | None = None
 
     # `tax_id` is returned masked (`***<last4>`) in VendorResponse, so a form
@@ -221,7 +221,7 @@ class VendorUpdate(BaseModel):
     address: str | None = None
     tax_id: str | None = None
     payment_terms: str | None = None
-    accepts_virtual_cards: bool | None = None
+    accepts_virtual_cards: StrictBool | None = None
     # One of the four statuses a vendor can hold; anything else is a 422. Which
     # MOVES a PATCH may make is `api/vendors.patch_status_refusal`'s call: it
     # deactivates and reopens for verification, never verifies or rejects.

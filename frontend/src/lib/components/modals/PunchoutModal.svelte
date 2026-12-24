@@ -1,12 +1,17 @@
 <script lang="ts">
 	import type { Catalog, PunchoutSession } from '#lib/types/catalog.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
-	import { punchoutStatusLabelKey, punchoutStatusTone } from '#lib/types/catalog.ts';
+	import {
+		punchoutCartOverdue,
+		punchoutStatusLabelKey,
+		punchoutStatusTone
+	} from '#lib/types/catalog.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Money from '#lib/components/ui/Money.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
+	import { refusalText } from '#lib/api/actionVerdicts.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import {
 		startPunchout,
@@ -32,6 +37,13 @@
 	let starting = $state(false);
 	let refreshing = $state(false);
 	let converting = $state(false);
+	// When the buyer last checked for the cart. A return that is not verified
+	// writes nothing to the session (decisions §913), so once the session has
+	// waited the panel says what to check, measured at that check.
+	let checkedAt = $state<number | null>(null);
+	const overdue = $derived(
+		session !== null && checkedAt !== null && punchoutCartOverdue(session, checkedAt)
+	);
 
 	// The session status is a message key, not an English literal — an
 	// unrecognised value from the API renders raw rather than blank.
@@ -78,7 +90,10 @@
 		refreshing = true;
 		try {
 			session = await getPunchoutSession(session.id);
-			if (session.status !== 'returned' && session.status !== 'converted') {
+			checkedAt = Date.now();
+			// A refused cart is stated in the panel; "no cart yet" would be untrue.
+			// So is the note for a session that has waited.
+			if (!session.cart_refusal && !returned && !converted && !overdue) {
 				toast(m('catalogs.punchout.toast.noCartYet'), 'info');
 			}
 		} catch (err) {
@@ -130,6 +145,18 @@
 					{statusLabel(session.status)}
 				</Badge>
 			</div>
+
+			{#if session.cart_refusal}
+				<p class="cart-refusal" role="alert" data-testid="punchout-cart-refusal">
+					{refusalText(session.cart_refusal, m)}
+				</p>
+			{/if}
+
+			{#if overdue}
+				<p class="cart-overdue" role="status" data-testid="punchout-cart-overdue">
+					{m('catalogs.punchout.cartNotArrived')}
+				</p>
+			{/if}
 
 			{#if startUrl && !converted}
 				<p class="muted">
@@ -203,6 +230,16 @@
 		color: var(--text-muted);
 		font-size: 0.86rem;
 		margin: 0;
+	}
+	.cart-refusal {
+		margin: 0;
+		font-size: 0.86rem;
+		color: var(--danger);
+	}
+	.cart-overdue {
+		margin: 0;
+		font-size: 0.86rem;
+		color: var(--text);
 	}
 	.status-row {
 		display: flex;

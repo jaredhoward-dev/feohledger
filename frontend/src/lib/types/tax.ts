@@ -78,6 +78,62 @@ export interface Vendor1099Row {
 	 * 2026). `over_threshold` is exactly "this list is non-empty".
 	 */
 	required_forms: string[];
+	/**
+	 * What changed after the year's 1099s were filed, read from the stored
+	 * filings (decisions §905). The backend's verdicts; optional so a response
+	 * from before them parses. Unmarked does not mean "in order": a filing that
+	 * kept no amount for a form is never compared.
+	 */
+	changed_since_filing?: boolean;
+	/** Forms (`'1099-NEC'` / `'1099-MISC'`) this vendor would be filed on now
+	 *  that a filed batch for that form left out. */
+	forms_owed_after_filing?: string[];
+	filed_amount_differences?: FiledAmountDifference[];
+}
+
+/** One filed form whose stored amount is not what would be filed now. Both
+ *  string-Decimal in US dollars; `current_amount` is `"0"` when the vendor
+ *  would no longer be filed on that form. */
+export interface FiledAmountDifference {
+	form_type: string;
+	filed_amount: string;
+	current_amount: string;
+}
+
+/** One entry of `GET /api/tax/vendors/{id}/usd-figures?year=`: a completed
+ *  payment that states no US-dollar figure of its own, with the figure a
+ *  person recorded for it, if any (decisions §901, §910). */
+export interface VendorUsdFigure {
+	payment_id: string;
+	invoice_id: string;
+	invoice_number: string | null;
+	/** String-Decimal in `currency`; null when the invoice names none (show the
+	 *  bare figure, never a default). */
+	amount: string;
+	currency: string | null;
+	completed_at: string;
+	reference: string | null;
+	usd_reported_amount: string | null;
+	usd_reported_rate_source: string | null;
+	usd_reported_as_of: string | null;
+	/** Where the recorded figure counts, by the report's own rail rule: the part
+	 *  the 1099 reports and the part the card processor does. Both null until a
+	 *  figure is recorded. */
+	usd_on_1099: string | null;
+	usd_paid_by_card: string | null;
+}
+
+export interface VendorUsdFiguresResponse {
+	vendor_id: string;
+	year: number;
+	/** Listed payments with no recorded figure. */
+	missing_count: number;
+	/** Payments the vendor's 1099 row counts that belong to an entity other
+	 *  than the selected one, so are not listed. */
+	other_entity_missing_count: number;
+	/** The same, for payments that already have a recorded figure. */
+	other_entity_recorded_count: number;
+	payments: VendorUsdFigure[];
 }
 
 /** One 1099 box's share of a vendor's reportable total. Money is a
@@ -165,6 +221,11 @@ export interface Filing1099Response {
 	/** Per-box split behind each filed form. Empty for a filing made before
 	 *  per-box allocation shipped — stored records are never back-filled. */
 	box_breakdown: Filing1099BoxBreakdown[];
+	/** 1 for a first send; N for the send that follows N−1 batches the partner
+	 *  rejected whole under the same key (decisions §911). */
+	attempt: number;
+	/** The rejected filing this one follows, or `null` on a first send. */
+	replaces_filing_id: string | null;
 }
 
 /** The per-box detail behind one filed form. PII-free: vendor id, box codes
@@ -193,6 +254,14 @@ export interface Report1099 {
 	vendor_count_over_threshold_without_w9: number;
 	/** Rows with `needs_classification` — counted in no reportable figure. */
 	vendor_count_needs_classification?: number;
+	/** A filing exists for the year in any status but `rejected`. This and the
+	 *  three counts are optional so a response from before them parses. */
+	filing_in_force?: boolean;
+	/** Rows with `changed_since_filing`; the next two count its two causes, and
+	 *  one vendor can be in both. */
+	vendor_count_changed_since_filing?: number;
+	vendor_count_form_owed_after_filing?: number;
+	vendor_count_filed_amount_differs?: number;
 	/** Sum of YTD paid across eligible-over-threshold vendors — string-Decimal. */
 	total_reportable: string;
 	/** @deprecated Back-compat alias of `total_reportable` (same value). */

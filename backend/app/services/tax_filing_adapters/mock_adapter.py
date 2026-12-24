@@ -11,6 +11,13 @@ confirmation number, so the API layer can persist "this batch was filed,
 here's the confirmation" and a retry is a no-op rather than a double-file.
 
 It carries no TIN into logs or the result — only counts + confirmation.
+
+A rejection is explicit, as it must be for a real partner (decisions §911):
+the mock answers ``rejected`` only when it turned away every form it was sent,
+or when told to reject the batch (``config["simulate"] == "reject_batch"``).
+``config["simulate"] == "async_ack"`` models a partner that takes the batch,
+returns a confirmation number and no per-form results yet: ``pending``, in
+force. An empty batch is refused outright; it is never "rejected".
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ import hashlib
 from app.services.tax_filing_adapters.base import (
     BATCH_ACCEPTED,
     BATCH_PARTIAL,
+    BATCH_PENDING,
     BATCH_REJECTED,
     FilingBatchResult,
     FilingFormPayload,
@@ -27,6 +35,9 @@ from app.services.tax_filing_adapters.base import (
 )
 from app.services.tax_filing_adapters.dispatcher import register_tax_filing_adapter
 from app.services.tin_validation_adapters.format_rules import check_format
+
+SIMULATE_REJECT_BATCH = "reject_batch"
+SIMULATE_ASYNC_ACK = "async_ack"
 
 
 def _confirmation_number(idempotency_key: str, tax_year: int) -> str:
@@ -49,7 +60,36 @@ class MockTaxFilingAdapter:
         forms: list[FilingFormPayload],
         idempotency_key: str,
     ) -> FilingBatchResult:
+        if not forms:
+            # Nothing was sent, so nothing was rejected: an empty reply must
+            # not read as the explicit rejection that frees the key.
+            raise ValueError("a 1099 batch with no forms is not sent to the partner")
         confirmation = _confirmation_number(idempotency_key, tax_year)
+        simulate = self.config.get("simulate")
+        if simulate == SIMULATE_REJECT_BATCH:
+            return FilingBatchResult(
+                status=BATCH_REJECTED,
+                provider=self.provider_name,
+                confirmation_number=None,
+                tax_year=tax_year,
+                submitted_count=len(forms),
+                accepted_count=0,
+                rejected_count=len(forms),
+                forms=[],
+                reason_code="batch_rejected",
+            )
+        if simulate == SIMULATE_ASYNC_ACK:
+            return FilingBatchResult(
+                status=BATCH_PENDING,
+                provider=self.provider_name,
+                confirmation_number=confirmation,
+                tax_year=tax_year,
+                submitted_count=len(forms),
+                accepted_count=0,
+                rejected_count=0,
+                forms=[],
+                reason_code="outcome_not_final",
+            )
 
         results: list[FilingFormResult] = []
         for f in forms:
@@ -65,7 +105,8 @@ class MockTaxFilingAdapter:
 
         accepted = sum(1 for r in results if r.accepted)
         rejected = len(results) - accepted
-        if not results or accepted == 0:
+        if accepted == 0:
+            # Every form sent was turned away, each with its reason: explicit.
             status = BATCH_REJECTED
         elif rejected == 0:
             status = BATCH_ACCEPTED
@@ -82,7 +123,7 @@ class MockTaxFilingAdapter:
             accepted_count=accepted,
             rejected_count=rejected,
             forms=results,
-            reason_code=None if accepted else "no_filable_forms",
+            reason_code=None if accepted else "all_forms_rejected",
         )
 
     @staticmethod

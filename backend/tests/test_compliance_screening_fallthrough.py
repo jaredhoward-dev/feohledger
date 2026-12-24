@@ -62,6 +62,7 @@ from app.services.sanctions_adapters import (
     UnknownSanctionsProviderError,
     get_sanctions_adapter,
 )
+from app.services.sanctions_adapters.base import UnrecognisedScreeningResponse
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 
 # --------------------------------------------------------------------------- #
@@ -507,6 +508,41 @@ async def test_the_unknown_provider_and_unreadable_result_paths_agree():
     assert unreadable.verdict == unknown_provider.verdict == "hold"
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RuntimeError("Zebra Trading DOB 1970-01-01"),
+        UnrecognisedScreeningResponse("no list of hits at `content.data`"),
+        TimeoutError(),
+    ],
+    ids=["provider-error", "unreadable-reply", "timeout"],
+)
+async def test_a_screen_that_fails_holds_the_payment(failure, caplog):
+    """The third way of not getting an answer. Raised, it failed the payment as
+    `unexpected_error` (which no retry picks up) and stopped a card batch."""
+    db = _mock_db()
+    adapter = MagicMock(provider_name="complyadvantage")
+    adapter.screen_vendor = AsyncMock(side_effect=failure)
+    decision = await check_payment_compliance(
+        db,
+        vendor=_vendor(),
+        payment_amount=Decimal("100.00"),
+        payment_currency="USD",
+        payment_method="ach",
+        org_settings={},
+        organization_id=uuid.uuid4(),
+        sanctions_adapter=adapter,
+    )
+    assert decision.verdict == "hold"
+    assert [(f["code"], f["params"]) for f in decision.findings] == [
+        ("exception.compliance_screening_failed", {"provider": "complyadvantage"})
+    ]
+    assert decision.screening_result is None
+    db.add.assert_not_called()
+    # The provider's own text can carry the vendor's details.
+    assert "Zebra" not in caplog.text + " ".join(decision.reasons)
+
+
 # --------------------------------------------------------------------------- #
 # Category taxonomy still reaches the decision + the row
 # --------------------------------------------------------------------------- #
@@ -710,6 +746,43 @@ async def test_an_unreadable_screen_holds_the_payment_before_the_rail(realdb):
         i["invoice_id"] == str(invoice_id) and i["exception_type"] == "payment_compliance_hold"
         for i in listed.json()["items"]
     )
+
+
+async def test_a_screen_that_raises_holds_the_payment_before_the_rail(realdb):
+    """A provider outage mid-run: the payment waits for review, the rail is
+    never asked, and the run does not fail with it."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    invoice_id = await _seed_approved_invoice(mk, org_id, number="CSF-003", amount="500.00")
+    rail = _rail_spy()
+    screen = MagicMock(provider_name="complyadvantage")
+    screen.screen_vendor = AsyncMock(side_effect=TimeoutError())
+
+    with (
+        patch.object(compliance_service, "get_sanctions_adapter", return_value=screen),
+        patch("app.api.payments.get_payment_adapter", return_value=rail),
+    ):
+        async with realdb.client(key=TENANT, role="admin") as admin_client:
+            async with realdb.client(key=TENANT, role="ap_manager") as mgr_client:
+                await _create_and_execute_run(admin_client, mgr_client, invoice_id)
+
+    screen.screen_vendor.assert_awaited()
+    rail.create_payment.assert_not_called()
+    async with mk() as s:
+        payment = (
+            await s.execute(select(Payment).where(Payment.invoice_id == invoice_id))
+        ).scalar_one()
+        assert payment.status == "pending_compliance"
+        assert payment.submitted_at is None
+        hold = (
+            await s.execute(
+                select(APException).where(
+                    APException.invoice_id == invoice_id,
+                    APException.exception_type == "payment_compliance_hold",
+                )
+            )
+        ).scalar_one()
+        assert hold.status == "open"
 
 
 async def test_releasing_a_still_unreadable_hold_re_runs_the_gate_and_stays_held(realdb):

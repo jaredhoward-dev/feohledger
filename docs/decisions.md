@@ -49313,3 +49313,569 @@ alerts on GitHub: a dismissal has no expiry and nothing checks its reason.
 upgraded and the entry removed (`docs/followups.md`). The key is `ignoreUntil`:
 osv-scanner 2.7.1 calls it deprecated for `effectiveUntil`, and CI pins 2.7.0,
 so change it together with that pin.
+
+## 901. A completed payment's US-dollar figure is recorded by a person, on its own columns, and only the 1099 reads it (closes the §655 follow-up (c))
+
+**Problem.** Since §655 a 1099 counts only a payment with a dollar figure on record, and both filing doors refuse while a 1099-eligible vendor holds one without. The resolver (`currency_conversion.payment_reporting_amount_sql`) had two rungs: `source_amount` when `source_currency` is USD, and the payment's own `amount` when its invoice is in USD. `source_amount` is written only at international prepare, so a CAD-home tenant that paid a US contractor in CAD had a completed payment no rung could state, no way to give it a figure, and a year's e-file refused. Converting on the read is what §35 forbids: a filed total would move with the rate.
+
+**Decision.** A person records the figure, once, with where its rate came from; the 1099 reads it as a third rung.
+
+- **Its own columns, not `source_amount`.** `payments` gets `usd_reported_amount` (`Money()`, `numeric(18, 3)`), `usd_reported_rate_source` (text, 200), `usd_reported_as_of` (the date the rate is of) and `usd_reported_at` (migration 0192, tenant; nullable, no backfill). `ck_payments_usd_reported_complete` keeps the four all NULL or all set with a positive amount. `source_amount` / `source_currency` / `fx_rate` keep their one meaning, the leg the bank debited at a rate locked when the payment was sent; settlement checks, the home-currency rollups and the bank reconciliation read them as cash, and a figure typed in months later is not cash.
+- **Who recorded it is on the audit row, not the payment.** `Payment` holds no user id today, and a new one is a personal-data column the export and erasure paths would each have to learn. The append-only audit row already names the actor and outlives a correction.
+- **Third rung, last, dollars only.** `payment_reporting_amount_sql` takes an optional `payment_usd_reported_amount`. The rung applies only when the caller passes it and the reporting currency is USD, and only when neither earlier rung resolves, so no payment that already resolved reads differently. `is_recorded_usd` says the figure came from it.
+- **Only the 1099 passes it.** The other callers of the resolver (dashboard, CFO analytics, cash flow, payments summary, compliance thresholds, vendor risk) do not, even for a tenant whose reporting currency is USD. They state what left the bank; this is a figure for a US tax form, at a rate the person chose from those the form's instructions allow. `tests/test_payment_usd_figure.py` pins the one reader and the one writer by source.
+- **The route.** `PUT /api/payments/{id}/usd-reported-amount`, body `{usd_amount, rate_source, rate_as_of}`, in `services/payment_usd_figure.py`. The payment is locked `FOR UPDATE`. Refusals are coded: 409 `payment_usd_figure_not_completed` (only `completed`, with a `completed_at`, which is what places it in a tax year); 409 `payment_usd_figure_established` (`params.basis`: a dollar leg or a dollar invoice already states it, and a second answer beside it would never be read); 422 `payment_usd_figure_as_of_future`; 422 `payment_usd_figure_as_of_out_of_range` (`params.earliest`, `params.latest`): the rate is of the payment's tax year or the week before the payment, so not earlier than 1 January of that year or seven days before completion, whichever is earlier, and not later than 31 December of the year after (a yearly average is published after the year ends). The amount is an exact decimal string, positive, whole cents, under 10^13, checked for size before it is rounded.
+- **Permission: `payment.record_external`.** The existing duty of stating, for the books, what a payment already made amounts to; admin, ap_manager and cfo hold it by default. Not `payment.execute` (nothing moves) and not a new permission (the catalog reads every permission as a splittable sensitive duty, and no tenant has asked to split this one).
+- **No segregation rule.** Whoever executed or recorded the payment may record its figure. The figure moves no money and cannot release a payment or an approval; the smallest tenants have one person who pays and files, and a refusal would leave them unable to file at all. The control is the audit row: actor, figure, stated source, rate date.
+- **Repeat and correction.** The same figure, source and date again is a no-op: 200, no second audit row. A different one is a correction: `payment.usd_figure_corrected`, with the amount, source, rate date and time it replaced under `previous`. The first is `payment.usd_figure_recorded`. Both carry the payment's own amount and currency, the tax year and whether a filing existed.
+- **After a filing, a correction is refused; a first figure is not.** Once a `tax_1099_filings` row exists for the payment's tax year (UTC year of `completed_at`, the aggregate's rule) in any status but `rejected`, a correction answers 409 `payment_usd_figure_year_filed`. `pending` counts: a batch in flight was built on the figure. The forms went out on the recorded figure, and changing it belongs on a corrected return, which is not built. A first figure is accepted, and the audit row records that a filing existed. Usually no filed form counted the payment, because the batch is refused while an eligible vendor holds one without a figure. That does not always hold: a payment recorded outside FeohLedger after the filing can carry a `paid_on` inside the filed year (`external_payment` sets `completed_at` from it), and a vendor can be made eligible afterwards. For those a first figure can carry a vendor over the threshold with no form filed, and the only trace is `tax_year_had_filing: true` on the audit row. Nothing flags that vendor yet; the same is true of any back-dated payment, in dollars included (`docs/followups.md`).
+- **A filing and a figure are ordered by one advisory lock per (workspace, tax year)** (`payment_usd_figure.tax_year_lock_sql`). The writer's read of `tax_1099_filings` could not see a filing's uncommitted `pending` claim, so a correction could commit between the report being built and the filing committing. `POST /api/tax/1099/file` now takes the lock exclusively, waiting, before it builds its report and holds it until its transaction ends, which spans the partner call as that transaction already did; a second filing for the same year waits for the first. The writer takes it shared and without waiting, after its payment row lock and before the filing check: two figures do not block each other, and during a filing the writer answers 409 `payment_usd_figure_filing_in_progress` at once, never waiting on the partner with a row locked. The filing locks no payment row, so the two cannot deadlock.
+- **A payment split across rails (§396) counted at a recorded figure** has parts in the invoice's currency and a total in dollars. Its card part is the same proportion of the dollar figure, rounded to the cent once; the reportable part is the remainder, so the two sum to the figure.
+- **An invoice with no known currency (§473) may be given a figure.** Neither rung resolves it, and its currency cannot be set once it has a payment row in any status (the edit form refuses, `paid_invoice_freeze.refuse_recode_with_payments`, §849; a re-read is not applied, §853), so refusing would hold the year for good. The audit row records the currency as unknown.
+
+**Rejected.**
+- Writing the figure into `source_amount` / `source_currency`: every reader of the locked leg would take a typed-in figure for cash debited, and a correction would rewrite what looks like a bank record.
+- Fetching a rate for `completed_at` on the server: a rate source is a choice the filer makes (spot on the day, or a yearly average), a provider's historical rate can be restated, and §35 already refused conversion without a locked rate.
+- Storing a rate and deriving the amount: the form takes an amount; a stored rate times a three-place amount invites a rounding argument the figure itself does not have.
+- Letting the dollar-reporting rollups read the figure: a spend tile would then mix cash at locked rates with tax figures at chosen ones.
+- A new `tax.record_usd_figure` permission: one more sensitive permission for the grant guards to reason about, with no duty to split it from.
+- Refusing the payment's executor: strands the one-person workspace and protects nothing that moves.
+- Allowing a correction after a filing with a louder audit row: the product would then show a 1099 total that differs from what was filed, with no corrected return to carry the difference.
+- Refusing a first figure after a filing: the vendor's payment would stay uncounted with no way to bring it into a later corrected filing.
+- Having the writer wait for the lock: it holds a payment row lock, and a filing holds the lock across its partner call.
+- A row lock on a per-year filing row instead of an advisory lock: no such row exists before the first filing of a year.
+
+**Still owed.** The web screen; a flag on a vendor who crosses the threshold in a year already filed; a plausibility check or second person on the figure (all three in `docs/followups.md`); corrected returns (1099 corrections) are not built, which is why a post-filing correction is refused rather than routed.
+
+## 902. Sage Accounting pages its chart and vendor syncs by `page`, each page proven against Sage's `$total` (narrows the §615 follow-up (c))
+
+**Problem.** Sage Accounting (the global v3.1 adapter) still served its whole bounded listing as one page, so a supplier list or chart past `SYNC_LISTING_MAX_ROWS` (10,000) raised `ErpListingIncomplete` `truncated` and the sync answered 502 every time (§896 named it as the one listing adapter left). Removing the bound alone would not do: v3.1 pages by `page` / `items_per_page`, and a row deleted between two requests moves every later row up one, so the live row that slides onto a page already read is never read, which the syncs read as a dead link (§284, §287).
+
+**Decision.** The adapter overrides `list_vendor_page` and `list_gl_account_page`, so the syncs walk it through `read_listing_pages` (§610), 200 rows a page (Sage's maximum `items_per_page`, as the adapter already asked). v3.1 offers no key to page by: `GET /contacts` and `GET /ledger_accounts` take no sort and no filter on the id (Sage's published v3.1 Swagger as vendored in https://github.com/nook-io/python-sage/blob/HEAD/openapi.json, parameters re-read 2026-12-23; `ledger_accounts` has only `sort_order_from_user_setting`, which is a user's display order). So the walk proves it read everything, as Blackbaud's offset walk does (§896).
+
+- **The cursor is `<next page>:<$total last reported>`.** Every page but the last is full; a later `$total` below the cursor's means a row went before the page and one may have slid past it; the last page must end exactly at its `$total`, and more rows than counted is refused too. `$next`, which the one-shot listing has always ended on, must agree with the count: a page the count says is the last that names a next page, or one the count says is not the last with none, is refused.
+- **A first page with no `$next` needs no count.** It is the whole collection in one request, where nothing can shift, and it is the end the one-shot listing already reads. So a business whose list fits one page syncs exactly as before, whatever `$total` holds; the count binds only a walk of more than one page.
+- **The chart is two passes.** `list_gl_accounts` reads `ledger_accounts` once per `show_included_in_chart` value (§284); the paged walk reads every in-chart page, then every out-of-chart page, each pass proven on its own, and the cursor names the pass (`true:<page>:<total>`, then `false:1:0`, then `false:<page>:<total>`). Only the end of the second pass ends the walk. A ledger Sage answers under both values comes twice, and the chart sync joins by id as the one-shot listing does.
+- `fetch_failed`, never an empty last page: a non-200 (a 429 included), a transport error, a body that does not parse, no `$items` list of objects, and on a walk of more than one page no whole-number `$total`, a total that fell, a short page before the total, more rows than counted, or a `$next` that contradicts the count. A cursor the adapter never issued (not canonical digits, a page below 2, a page at or past its own total, a pass that is not `true` / `false`) is refused before any request.
+- **A row created mid-walk** raises the count. Created after the rows read, it is read. Created among them, it pushes a row already read onto the next page, where that row is read twice (both syncs key a pull by id; the vendor sync's `pulled_names` counts that one row's name twice, so the name reads as not unique for this run and its by-name rules wait for the next), and the new row is first read by the next sync; nothing links to it yet, so nothing is unlinked.
+- **One change still passes,** as in §870 and §896: a deletion hidden by as many creations ahead of it in Sage's order, and a live row can then be missed.
+- The payload mapping is shared with the one-shot listings (`_vendor_payloads`, `_ledger_payloads`), so a page maps exactly as the whole listing does. The one-shot `list_vendors` / `list_gl_accounts` are unchanged, bound and all. `SYNC_STREAM_MAX_PAGES` bounds a walk at 200,000 rows.
+- fake-erp is unchanged: its Sage collections answer everything on page one with no `$next`, which the page methods read as the whole collection.
+
+**Rejected.**
+- Page-number paging without a proof: the skipped row on a mid-walk delete.
+- Paging by a key: v3.1 has no sort or id filter on either list. `updated_or_created_since` narrows by time, not by key, and gives no order.
+- Trusting `$next` alone to end a multi-page walk: it says nothing about a row that went.
+- Requiring `$total` on a one-page listing: nothing can shift inside one response, and it would turn every working sync into a 502 were our reading of `$total` wrong.
+- Falling back to the unproven one-shot walk when `$total` is missing: that is the gap this closes, served silently.
+- Deduplicating a repeated row inside the adapter: a cursor walk holds no state between pages, and both syncs already key a pull by id.
+- Giving the one-shot listings the same proof: their callers and tests read `$next` alone, and the syncs no longer use them.
+
+**Where it is pinned.** `backend/tests/test_erp_sage_accounting_adapter.py`: the vendor walk equals the one-shot listing over three pages of 200; the chart walk reads both passes (three pages, then two) and equals the one-shot listing; the chart cursor names the pass; 10,001 suppliers walked where the one-shot listing is `truncated`; an empty collection for both; a full last page ending on its total; a row deleted mid-walk failing both walks with one page applied; a row created after the rows read is read; a row created among them repeats one row and skips no older one; a first page with no `$next` and no `$total` is whole for both; twenty unusable second pages for both page methods, each `fetch_failed` with the first page applied; an unusable out-of-chart page failing the chart walk; ten vendor cursors and eight chart cursors never issued sending nothing.
+
+Docs: `backend/docs/erp-integration.md` (§ Sage Business Cloud Accounting, the `list_vendor_page` / `list_gl_account_page` row) and `docs/followups.md`, where the §615 follow-up (c) drops its Sage Accounting item, lists the adapter among those that page, and gains the `$total` confirmation below.
+
+**Not verified:** nothing has run against a real Sage business, and fake-erp's e2e was not run. `$total` is not in the Swagger, which describes a list response as a bare array of the resource; the adapter has read the `$items` / `$next` envelope since it was built, and the contact fields were verified against a live UK business (§481), but `$total` as "the rows matching the request's filters" is our reading of Sage's pagination guide, which developer.sage.com does not serve to automated reads, so it was not re-read on 2026-12-23. Were `$total` absent or a different count, a list over 200 rows fails `fetch_failed` (the coded 502) and no link is lost; a list that fits one page is unaffected. That 200 is the largest `items_per_page` Sage honours is the adapter's existing reading; a lower cap would show as a short page before the total and fail the same way. Sage's row order between requests is undocumented, which is why the count proof is there.
+
+## 903. The `page` maximum on `/api/v1/invoices` is announced after all, dated by its release
+
+**Context.** §664 gave `page` on `GET /api/v1/invoices` a maximum of
+1,000,000 (`pagination.MAX_PAGE`) and held that it needed no changelog entry
+because "no request that worked before is refused". That was wrong for one
+range: a `page` above the bound whose offset still fit in int64 used to answer
+`200` with an empty `data` list and now answers `422`. Only the far larger
+numbers were the `500` §664 set out to remove. A client that finds the end of
+the list by asking for a very high page changed from an empty answer to an
+error, and `public-api-diff` (§685) reports a new `maximum` as an ERR.
+
+**Decision.** `PUBLIC_API_CHANGES` gains `2026-12-06-invoice-list-page-maximum`,
+titled as breaking, saying what a larger `page` now receives, what it received
+before, and to stop on a null `next_cursor` or an empty `data`. It says plainly
+that the change was not announced when it shipped. The bound itself stays: it
+is what keeps an unbounded integer out of the OFFSET. The entry carries the
+date of the first release holding the bound (v0.10.0, 2026-12-06; the commit
+merged on 2026-12-04), not the day the code was written, since that is the day
+an integrator's request first changed. It covers one route: the published spec
+has no other operation with a `page` parameter, and
+`tests/test_public_api_changelog.py` reads both the number and that fact from
+the spec, so a changed bound or a second paged v1 route fails there.
+`PublicApiChange` gets no `breaking` field: one entry does not justify a new
+key in `info.x-changelog`, so the title carries the word.
+
+*Rejected.* Leaving it unannounced as an operator call (the follow-up's other
+option): the contract's own policy calls a narrowed bound breaking. Lifting
+the bound on v1 only: it restores the `500`. Rewording the 2026-12-03 cursor
+entry, which says `page`'s answers "have not changed": that was true of the
+release it describes, and a dated note is not edited afterwards.
+
+## 904. The sign-in enrolment notice says "A workspace you belong to requires", on every workspace's page (narrows the §768 follow-up)
+
+**Context.** Since §768 a second factor is required of an account wherever
+any workspace it belongs to requires one, and the sign-in challenge answers
+`must_enroll: true` on every one of that account's workspaces' pages. The
+notice shown with it (web `auth.mfa.enrollNotice`, the phone's
+`mfaEnforcedNotice`) still said "Your organization requires", which is false
+on the page of a workspace that does not require it, and sends the person to
+the wrong admin with their question.
+
+**Decision.** Both notices read "A workspace you belong to requires …" in
+all six locales, on every page, the requiring workspace's own included.
+
+- **No specific wording where it happens to be true.** `must_enroll` is the
+  account's answer (`account_requires_second_factor`), and the challenge
+  response carries nothing saying whether this page's workspace is one of
+  those that ask. Telling the two cases apart needs a field whose absence, on
+  a `must_enroll` challenge, says "another workspace of yours requires it":
+  that is a fact about a workspace the page is not in, which §768 decided no
+  response names. The neutral sentence is true in both cases.
+- **The profile page keeps "Your organization requires MFA"**
+  (`profile.mfa.requiredNoDisable`, `profile.mfa.requiredEnroll`). Those
+  lines are shown on `mfa_required_by_org`, which is this workspace's own
+  setting, read by a session already in it, so the sentence is true whenever
+  it appears.
+
+**Rejected.** A `required_here` flag on the challenge (the leak above, for
+one word of copy). Dropping the reason and saying only "Set up an
+authenticator app after verifying" (the person is being made to do
+something, and is owed that it is a requirement and not a suggestion).
+
+**Left as it is.** The profile page shows nothing, and offers to turn the
+last factor off, when the requirement comes only from another workspace; the
+server refuses the removal with its own message. That is the rest of the
+§768 follow-up's ground, not this one's.
+
+## 905. The 1099 report marks what changed after the year was filed, read from the stored filings (narrows the §901 follow-up)
+
+**Problem.** A payment can land in a tax year after that year's batch went out: one recorded outside FeohLedger with a back-dated paid date, or a first recorded US-dollar figure on a payment that had none (§901 allows the first figure after a filing on purpose). Either can take a vendor over a threshold, or move a filed vendor's total. The report showed the new total and nothing said a form was owed or a filed one was short; for a recorded figure the only trace was `tax_year_had_filing: true` on its audit row, and a back-dated payment left none.
+
+**Decision.** `GET /api/tax/1099-report` reads the year's stored filings on every request and marks its rows (`services/tax_1099_filed_state.py`). No write path, no migration, no change to what a filing does.
+
+- **What a filing keeps.** `tax_1099_filings.result.forms` has one entry per form sent: `vendor_id`, `form_type`, the partner's per-form `accepted`. That is the vendor set, and the only record of which form a batch was for: the row has no form-type column. `result.box_breakdown` has each vendor's `form_total` (a decimal string) on filings made since the per-box split. That is the filed amount.
+- **In force** is §901's rule, `payment_usd_figure._year_has_filing`: any status but `rejected`. Within a batch a form counts as filed only when its own `accepted` is true, so a vendor turned away in a `partial` batch is still owed a form.
+- **`forms_owed_after_filing`** (row, list of form types): the vendor would be filed on the form today, a batch for that form is in force, and no accepted form names the vendor. "Would be filed today" is the filing door's own three tests in one function, `filable_amount`: 1099-eligible, a box on the form at its threshold (`row_requires_form`), a positive form total.
+- **`filed_amount_differences`** (row, `[{form_type, filed_amount, current_amount}]`): the stored amount is not exactly what would be filed today. Decimal equality, no tolerance; `900.00` and `900.000` are equal. A filed vendor who would no longer be filed compares against zero.
+- **`changed_since_filing`** (row) is either list non-empty. The summary carries `filing_in_force`, `vendor_count_changed_since_filing` (each vendor once), `vendor_count_form_owed_after_filing` and `vendor_count_filed_amount_differs`. The counts span every row, eligible or not: a filed vendor since marked ineligible still differs.
+- **Per form, not per year.** A NEC filing in force does not make a vendor who needs a MISC "left out": that batch has not been run. A form is owed only where a batch for that form is proven by a stored form entry.
+- **Several filings of one form** (different idempotency keys): the latest accepted form for the vendor is what was filed, ordered by `submitted_at`. It is the last thing the partner was told.
+- **Nothing guessed.** A filing with no stored amount (made before the per-box split, or an unreadable `form_total`) marks the vendor as filed and never as differing. A filing that sent no forms names no form and marks nothing. The mock partner answers an empty batch `rejected`, so that case arises only with a partner that accepts one.
+- **The repeat `file` under a used key is unchanged.** It answers the stored result with `already_filed: true` before any report is built, so it names neither the owed vendor nor the moved amount. The report is where both are stated; the stored answer stays what was filed.
+- **The marks are set in the endpoint,** by `mark_report` after `build_1099_report`. The filing door and the PDF door build the same report and do not need the extra read; the dashboard does not carry the marks.
+
+**Rejected.**
+- Flagging at write time (when a figure or a back-dated payment lands): two write paths today and any later one would each have to remember, and nothing would mark a state that already exists. A read is true however the state arose.
+- Opening an exception per vendor: a payment-queue object for a tax-form state, with a lifecycle (resolve, dismiss) that has no honest meaning until corrected returns exist.
+- Marking any over-threshold vendor absent from any filing of the year: reports a vendor as left out of a batch that was never run for its form.
+- Reading a filing's form from its idempotency key (the default is `org:year:form`): a caller may supply any key, so it is an inference, not a record.
+- A tolerance on the amount comparison: the form takes cents, and a difference of a cent is a different form.
+- Adding the marks to the `already_filed` answer: it would turn the stored result of a filing into a live report and change what an idempotent replay returns.
+- A `form_type` column and per-form amount rows on the filing now: a migration for a read that the stored `result` already answers in every case but an empty batch; recorded as the durable fix in `docs/followups.md`.
+
+**Left open** (`docs/followups.md`). The `/tax` page does not show the marks. There are no corrected or late-original returns: the difference cannot be filed, and filing the owed vendor under a new idempotency key re-sends every vendor on that form. The filing row still has no form-type column.
+
+**Guards.** `tests/test_tax_1099_filed_state.py` (pure); `tests/test_tax.py::test_1099_report_marks_what_changed_after_the_year_was_filed`, `::test_1099_report_reads_nothing_from_a_rejected_or_other_year_filing`.
+
+## 906. Removing a factor an account is required to keep is a coded refusal, and the profile page learns it from that answer, not from `/auth/me` (closes what §904 left as it is)
+
+**Context.** Since §768 a second factor is required of an account wherever
+any workspace it belongs to requires one. The profile page keys its "Your
+organization requires MFA" lines, and the hiding of "Disable MFA", on
+`mfa_required_by_org`, which is this workspace's own setting (§904). On the
+page of a workspace that asks for none, for an account another workspace
+requires one of, the page showed nothing and offered to turn the
+authenticator off or remove the last passkey. The server refused both
+(`POST /api/auth/mfa/disable`, `DELETE /api/auth/mfa/passkey/{id}`), after
+the step-up, with a `400` whose `detail` was a plain English string: "A
+second factor is required for this account, so the last one can't be
+removed." So a reader in any other language got English in a toast, and the
+form stayed there to be tried again.
+
+**Decision.**
+
+- **The refusal is coded.** Both routes answer
+  `400 second_factor_still_required` through `coded_refusal`, with the
+  message "A workspace you belong to requires a second factor, so this one
+  can't be removed." and no params. It is the same sentence whichever
+  workspace requires it, the session's own included (§904's wording, for
+  §904's reason). "This one", not "the last one": turning TOTP off is
+  refused while a requirement stands even when a passkey remains, so "last"
+  was not always true. The status stays `400`.
+- **No account-wide flag on `GET /api/auth/me`.** The page keeps offering the
+  removal where this workspace does not require a factor, and learns
+  otherwise from the refusal, one answer per factor because the server's
+  rule differs by factor. A refused authenticator removal replaces the
+  Two-factor card's disable form with the localized sentence and moves focus
+  onto it. A refused passkey removal states the sentence beside that
+  passkey's Remove button, which stays, disabled and described by it, only
+  while the account still has exactly one passkey and no authenticator
+  (`isSecondFactorStillRequired`, `lastPasskeyRemovalHeld`,
+  `api/authRefusals.ts`). Neither is toasted as well; both are forgotten
+  when the set of factors changes or the page is loaded again. Where this
+  workspace requires it, nothing changes: the page already says so and
+  offers no form.
+- **The sentence is stated by `api/authRefusals.ts`**
+  (`authRefusal.secondFactorStillRequired`, six locales), the table the
+  profile page's other step-up refusals already read.
+
+**Why no flag.** Both removal routes check the requirement after the
+step-up on purpose, "so only the person is told" (§768). A boolean on
+`/auth/me` tells every holder of the session's token, before any proof,
+that some workspace of the account requires a second factor. Restricting it
+to a session the account itself established (§717's line) narrows that but
+does not close it: a stolen own-proof token is the case the step-up exists
+for, and it would read the flag for free. It would also leave the gap open
+for a session a workspace's identity provider opened, which must not be
+told, so the refusal path has to exist and be localized either way; the
+flag would buy one fewer click for some sessions at the cost of a second
+rule about who may see it. What the sign-in tells an account (`must_enroll`)
+is told once, to someone who has just proved the password; `/auth/me` is
+read on every page load.
+
+**Rejected.** The flag for own-proof sessions only (above). Showing the
+neutral notice on every profile page of a multi-workspace account ("a
+workspace you belong to may require…"): it is a guess, and it would hide a
+removal that is allowed. Keying the notice on `must_enroll` remembered from
+sign-in: it is only sent to an account with no factor, which has nothing to
+remove.
+
+**Accepted.** On such a page the person meets the rule only by trying, and
+proves themselves first. The page forgets on reload and offers the form
+again; the server's answer does not change. The phone has no screen that
+removes a factor, so it has no such gap; its coded-refusal table does not
+state the new code and would show the server's English if it ever met it.
+
+## 907. A payment's US-dollar figure is recorded from its History row on `/payments`, offered by what the payload can prove (narrows the §901 follow-up (c))
+
+**Context.** §901 gave a completed payment made in another currency a
+recorded US-dollar figure (`PUT /api/payments/{id}/usd-reported-amount`,
+`payment.record_external`) and no screen. The `/tax` page counts the payments
+the 1099 leaves out, per vendor and in total; it has no list of them, and no
+endpoint returns one.
+
+**Decision.** The action is a row action, **USD figure**, on the History tab
+of `/payments`, opening `components/payments/UsdFigureModal.svelte` (its own
+chunk, fetched on first open).
+
+- **On the payment, not on `/tax`.** The figure is a fact about one payment,
+  and History is where a completed payment already carries its other
+  after-the-fact actions (remittance, accept settlement, void). `/tax` has
+  only a count to hang a form on, so it gets a link to the completed History
+  list when the count is not zero.
+- **Offered to `payment.record_external` on a row that is `completed` and
+  whose `currency` is not `USD`** (`utils/paymentUsdFigure.ts::
+  canRecordUsdFigure`). Those are the two halves of the server's gate the
+  payload states. The third, a dollar leg locked at international prepare
+  (`source_amount`), is not on the payload, so such a row is offered the
+  action and the server's `payment_usd_figure_established` is shown in the
+  dialog. A payment whose currency is unknown has no dollar figure either and
+  is offered.
+- **One dialog records and corrects.** When the row carries a figure the
+  dialog shows it (amount, source, rate date) and opens on those values; the
+  submit then reads "Save correction". The row shows a recorded figure under
+  its amount ("For the 1099: $2,190.00"), always in US dollars.
+- **The payment's own amount is shown, never compared.** The dialog states
+  what was paid and when beside the form. It computes no rate and no
+  plausibility band: the server converts nothing (§35) and the client does
+  no arithmetic on money.
+- **The amount is sent as the text typed**, checked for dollars and cents
+  (at most 13 integer digits, greater than zero) and never passed through a
+  float. The rate date is limited to the reader's today; the window around
+  the payment is the server's to state (`payment_usd_figure_as_of_out_of_range`).
+
+**Rejected.** A per-vendor list of payments needing a figure opened from the
+`/tax` row (needs a filter or a verdict the API does not have; tracked in
+`docs/followups.md`). Hiding the action once a figure is recorded (a
+correction is the same route and the same duty). Withholding the action when
+the client cannot rule out a dollar leg (it never can, so nobody could record
+a figure). A separate label for the correcting row action (one more string
+in six locales for a state the dialog already states).
+
+**Follow-up (c).** The payments that need a figure cannot be listed or
+filtered, and the phone's payment model does not carry the four fields
+(`docs/followups.md`). The plausibility check §901 left open named this
+screen as a trigger; the screen adds none.
+
+## 908. A stated US-dollar figure is checked against the FX provider's rate for its date, and the payment keeps who stated it (narrows the §901 follow-up (c), migration 0193)
+
+**Problem.** §901 took a payment's dollar figure as stated. $10.00 typed for EUR 10,000 was accepted and kept a vendor under the 1099 threshold. Who stated it was only on the audit row, which `FEOH_AUDIT_MODE=lambda` writes off the request.
+
+**Decision.** `PUT /api/payments/{id}/usd-reported-amount` compares the figure with the payment's own amount at the workspace's FX provider's rate for the rate date, and asks the person to confirm one that is far off.
+
+- **Advice, not a conversion (§35).** Outside the band the answer is 409 `payment_usd_figure_implausible` with `expected_amount`, `rate` and `rate_as_of`, until the body carries `acknowledge_implausible: true` (a JSON boolean, default false). What is stored is always the person's figure; the provider's is on the audit row only.
+- **The band is 10% of the provider's figure either way, both ends included, and never less than a cent.** An honest figure differs because its rate came from another source, or is a yearly average set beside one day's rate; for most currencies in most years that is a few percent. What the check is for moves a figure further: a slipped decimal is ten times off, an amount left in its own currency is off by the rate itself, and a rate applied upside down is off by its square (at 1.08 dollars to the euro, 14%, which a wider band such as 25% would pass). The cost of a wrong refusal is one confirmation. **The owner has not confirmed the number**; it is one constant, `PLAUSIBLE_SHARE`.
+- **What it misses.** A figure within 10% that is still wrong, including an amount left in a currency worth 0.91 to 1.11 dollars. A currency that moves fast in a year is asked about even when the yearly average is right.
+- **The rate is of the date, or there is no comparison.** `FXAdapter` gains `get_rate_on(source, target, on)`, which raises `FXRateDateUnavailable` when the provider cannot speak for the day. Open Exchange Rates reads `historical/<day>.json` (today: `latest.json`, as its docs advise). The `mock`'s table is of no day, so it answers only for days given in `mock_rates_by_date`. An answer dated more than a day from the one asked for is not used.
+- **No rate never blocks.** Provider down, currency not carried, unknown provider, no currency on the invoice, or the default `mock`: the figure is recorded as before and the audit row carries `plausibility: {compared: false}`. A workspace with no FX provider configured therefore has no check.
+- **Nothing is held across the call.** The route reads the payment without a lock, answers the refusals that need no rate, ends its transaction, asks the provider, then locks the payment and judges everything again on the locked row, the expected figure included. The tax-year lock (§901) is taken after the call, as before.
+- **Order.** The check runs last: a figure refused because the year is filed is not first sent back to be confirmed. The same figure again stays a no-op and needs no second confirmation.
+- **Who stated it is on the row.** `payments.usd_reported_by_user_id` (uuid, nullable, no FK: a control-plane id) is set with the figure and again on a correction, whose audit row names the previous recorder. This reverses §901's "not the payment": erasure keeps actor ids on every record (`backend/docs/privacy.md`) and the person's export carries their audit rows, so the column asks nothing new of either. Not backfilled: a figure recorded before 0193 keeps NULL, so the column is outside `ck_payments_usd_reported_complete`.
+- **The audit row** also says whether the figure was recorded over the check (`acknowledged_implausible`, true only when it was outside the band) and the expected figure, rate, rate date and provider.
+
+**Rejected.**
+- Refusing outright outside the band: a right figure in a volatile year could then never be recorded, and the year's e-file would stay blocked.
+- Falling back to today's rate when the day's is missing: it compares the figure with something else and says so nowhere.
+- Refusing when no rate is available: an outage at a rate provider would stop a filing.
+- Storing the expected figure on the payment: a second dollar amount beside the recorded one that a later reader could count.
+- Skipping the provider call for a repeat of the recorded figure: a correction landing between the two reads would then be overwritten with no comparison made.
+- A second approver: the owner's call, left open in `docs/followups.md`.
+
+**Where it is pinned.** `tests/test_payment_usd_figure_plausibility.py` (band edges, the route, the audit row, the recorder, no lock held during the call and the row judged again), `tests/test_fx_adapters.py` (the dated read), `tests/test_migration_0193_payment_usd_reported_by.py`. **Not verified:** Open Exchange Rates' historical endpoint was read in its docs (2026-12-23), never called.
+
+## 909. Each payment stores what became of its ERP write-back, and a run counts that (amends §777, migration 0194)
+
+**Context.** §777 counted a payment as recorded when its invoice was `paid` and
+no open `erp_reconciliation` flag of three kinds stood on it. Absence of a flag
+is weak evidence: an unconfirmed write (`erp_payment_writeback_unconfirmed`,
+§588) was not one of the kinds, a flag a person dismissed read as success, and
+so did a write whose outcome was never recorded.
+
+**Decision.** `payments` gets `erp_writeback_outcome` (`written`, `not_needed`,
+`failed`, `voided`), `erp_writeback_code` and `erp_writeback_at`, written only by
+`services/erp_writeback_outcome`. A run counts `written`.
+
+- **Display only.** Nothing that pays, transitions or retries reads it (§675's
+  first cut refused a needed retry on such an indicator); a test pins the
+  readers.
+- **NULL is unknown.** Nothing is backfilled, and unknown is counted apart
+  (`payments_record_unknown`): "2 of 4 payments recorded, 1 not known". A run
+  where none is known makes no claim, so a run settled before this release loses
+  its "Recorded in accounting system" line until "Retry recording" asks the ERP.
+- **What replaces what.** A success replaces anything. A failure does not
+  replace `written` unless it is the ERP's news about that very payment:
+  `bill_payment_voided`, or `bill_not_in_erp` / `payment_exceeds_balance`, which
+  an adapter answers only after it looked for our payment on the bill and found
+  none. Those two apply only while `erp_writeback_at` is what it was before the
+  ERP was asked. A leg that sent nothing never replaces what an attempt found.
+- **`recordable` stays a live test** of the bill and the connected company, not
+  the stored `not_needed`: a payment settled while the ERP was disconnected is
+  due again once it is back.
+- **A void** stores `voided` only when the ERP void finishes; until then the row
+  says `written`, because the ERP still shows the payment. No run counts a
+  voided payment. The void compares `erp_writeback_at` with what it read before
+  asking the ERP, so it cannot mark a write that landed meanwhile (§581).
+- **Its own transaction**, one guarded `UPDATE` committed before the invoice and
+  workflow locks are taken: no lock across an ERP call, and never the payment
+  after the invoice (§800). If the later bookkeeping fails, its pending-write
+  record has the sweep ask again (§584).
+
+**Rejected.** Writing it in the bookkeeping transaction (the payment lock after
+the invoice's, held across SQS in `lambda` audit mode). Backfilling from
+`payment.erp_posted` audit rows (nothing says the payment is still there).
+
+**Left as it is.** A payment someone deletes in the ERP is learned at the next
+retry, not when it happens.
+
+## 910. A vendor's payments that need a US-dollar figure are listed from its `/tax` row, by the 1099's own rule and within the selected entity (narrows the §907 follow-up (c))
+
+**Context.** §907 records a payment's US-dollar figure from its History row on
+`/payments`. The `/tax` page counts a vendor's payments with none ("No USD
+figure") but could not say which they are, and the History list cannot be
+filtered to them.
+
+**Decision.** `GET /api/tax/vendors/{id}/usd-figures?year=` (admin,
+`ap_manager`, `cfo`) lists one vendor's completed payments of the year that
+state no US-dollar figure of their own, each with the figure recorded for it,
+if any. `/tax` opens it from the vendor's row, and each payment opens §907's
+form: there is one form for this figure.
+
+- **The list reads the 1099's rule, not a copy.** It calls
+  `payment_reporting_amount_sql` in US dollars without the recorded figure, so
+  it holds exactly the payments the first two rungs cannot state. Those with
+  no recorded figure are the row's `unconverted_payment_count` (tested). The
+  others stay listed so a figure can be corrected, until a filing is in force.
+- **Entity scope.** The report spans every entity; the `PUT` that records a
+  figure takes only the selected one's payments. So the list keeps to the
+  selected entity and returns how many it left out: with no figure
+  (`other_entity_missing_count`) and with one (`other_entity_recorded_count`).
+  A vendor of another entity is 404, and the page says to switch entity.
+- **A figure says where it counts, by the report's rail rule.** A card payment
+  is on no 1099. `payment_1099_shares_sql` is the report's own split, now read
+  by both, so each figure carries `usd_on_1099` and `usd_paid_by_card`.
+
+**Rejected.** Listing every entity's payments: it would offer forms that answer
+404. Widening the `PUT` to every entity: a write should not ignore the
+selected one. Leaving other entities' payments out silently: the row's count
+and the list would disagree with no reason given.
+
+**Left open.** History has no filter for these payments, and its rows are
+still offered by §907's rule (`docs/followups.md`).
+
+**Guards.** `tests/test_tax.py::test_the_usd_figure_list_*`, `::test_a_listed_figure_*`;
+`tests/test_entity_scope_by_id_sweep.py`; `tests-e2e/tax/usd-figures.spec.ts`.
+
+## 911. A 1099 batch the partner rejected whole does not hold its idempotency key (closes the §905-era follow-up)
+
+**Problem.** `POST /api/tax/1099/file` answered `already_filed` for any stored filing under its key, and `uq_tax_1099_filing_idempotency` made `(organization_id, idempotency_key)` unique over every status. A batch the partner rejected whole (status `rejected`: credentials, schema, or with the mock partner a batch with no form in it) therefore kept its key. The default key is `org:year:form` and `/tax` sends none of its own, so that workspace could not file the form for the year again: every send was answered with the stored rejection. The report (§905) and the dollar-figure correction rule (§901) already read a `rejected` filing as not in force, so the door disagreed with both.
+
+**Decision.** A filing holds its idempotency key while it is in force: any status but `rejected`, the one rule §901 and §905 use.
+
+- **The key is unique among filings in force.** Migration 0195 (tenant) replaces the constraint with the partial unique index `uq_tax_1099_filing_key_in_force` on `(organization_id, idempotency_key) WHERE status <> 'rejected'`, declared on `models.tax_filing.Tax1099Filing`. No row changes; any data the old constraint allowed satisfies the index. The index is built before the constraint is dropped, in one transaction.
+- **The rejected row is kept,** unchanged: it is the record of what was sent and refused. A new attempt is a new row. Nothing is updated in place and nothing deleted.
+- **The same request files again.** Nobody invents a key. The door reads the filing in force for the key (`_filing_in_force_for_key`); a rejected one is not read there.
+- **Pending, accepted and partial are idempotent exactly as before.** The claim is still the `pending` row flushed before the partner call, the database still refuses a second row beside it, and a repeat is answered from the store without reaching the partner. `partial` filed some forms, so it is in force; its turned-away vendors are the report's `forms_owed_after_filing`.
+- **The answer says which attempt it is.** `attempt` (rejected filings under the key, plus one) and `replaces_filing_id` (the latest rejected one, or null), on a fresh answer and on an `already_filed` one alike. Additive fields; `already_filed` keeps its meaning. They are counted from the kept rows, under the lock, not stored: the rows are the record, and a stored number could only disagree with them.
+- **The audit row.** Every send still writes one `tax_1099.filed` row; its details now carry `attempt` and `replaces_filing_id`, so a re-send is told from a first send and names the rejection it follows. A repeat answered from the store writes none, as before.
+- **The partner gets a reference of its own for each later attempt:** the key, then `<key>:attempt-2`, `<key>:attempt-3` (`tax_1099_filed_state.partner_submission_key`). A partner that dedupes on the submission reference would answer a re-send under the same reference with the rejection it already gave. Deterministic, so the reference of any attempt is told from its place among the key's rows.
+- **Concurrency.** The attempts are counted under the (workspace, tax year) advisory lock the door already takes (§901). After the lock the door re-reads the key: an identical send that was filed meanwhile answers `already_filed`; one that was rejected whole meanwhile gets this request a 409 and no partner call. A re-send is made by a request that could have seen the rejection, never by one already in flight (a double click must not turn one refused batch into two sends).
+- **What counts as rejected (amended after an independent money-path review, same round).** `rejected` frees the key for another send, so it means one thing: the partner explicitly refused the whole batch and nothing in its reply says otherwise. The first version of this entry inherited the adapters' rule (any reply with no accepted form is `rejected`, and its confirmation number is dropped), which would have read a batch the partner had taken and not yet answered as re-sendable, and the next click would have sent the same forms to the IRS under a new reference.
+  - *`tax1099` adapter* (`_result`): `rejected` only when the 2xx reply carries no confirmation number, no form is accepted or still open, and either the batch-level `status` is `rejected` or every form sent has its own `rejected`. An empty reply, fewer results than forms, a per-form word other than `accepted` / `rejected` (`received`, `queued`, …) or a reply that contradicts itself is `pending`. The confirmation number is kept whatever the status. **This mapping is unconfirmed against the live partner**: the adapter is a skeleton, and the reply shape it reads is the one it was written to.
+  - *`mock` adapter*: `rejected` only when it turned away every form it was sent, or when told to (`simulate: "reject_batch"`). `simulate: "async_ack"` models the confirmation-number-and-no-results reply (`pending`). An empty batch raises instead of being "rejected"; that rule is how the first tests missed this.
+  - *The API checks the verdict again* (`tax_filing_adapters.base.status_to_store`): a result with a confirmation number, an accepted form or a form still open is never stored `rejected`, and a status word the code does not define is stored `pending`.
+  - *A committed `pending` is new.* Until now `pending` was only the uncommitted claim. Every reader already treats it as in force: `_year_has_filing` and `load_filed_state` (any status but `rejected`), so a dollar-figure correction is refused for the year and the report says `filing_in_force`; the door answers it `already_filed`. A form in it with no answer yet is read as filed, not owed (`filed_state_from_filings`), so nobody is told to file it again. **Nothing moves a stored `pending` filing forward**: there is no poll and no partner webhook. It holds its key until someone reconciles it with the partner by hand (`docs/followups.md`). That is the fail-closed side: a stuck key is recoverable, a duplicate return is not.
+- **An empty batch is not sent.** With no vendor at a threshold on the form the door answers 409 `tax_1099_nothing_to_file` (`params.tax_year`, `params.form_type`): no filing row, no audit row, no partner call. It is raised after the report is built (so after the tax-year lock, which the report must be read under, §901) and after the refusals that explain why a vendor is missing (no dollar figure, no TIN, no partner), and before the claim. Otherwise each click stored another rejected attempt.
+- **Each attempt records what was refused.** `result.reason_code` (the batch-level code) and `result.partner_reference` (the reference that attempt carried) on the row, and the same two in the `tax_1099.filed` audit details, for accepted attempts too. Codes only.
+- **A key is one tax year's.** A caller's key that already has a filing for another tax year, in any status, is refused: 409 `tax_1099_key_used_for_another_year` (`params.tax_year`, `params.filed_tax_year`). The lock is per (workspace, tax year) and the index is per key, so a shared key could be answered with the other year's filing or raced beside it. The key lookups are scoped by year as well. Refused rather than scoped alone: with the index on the key, a second year's row could never be inserted beside a filing in force, so scoping alone would end in a misleading conflict. The default key carries its year and cannot collide.
+
+**Rejected.**
+- An attempt-number column with the key unique on `(organization_id, idempotency_key, attempt)`: a NOT NULL column on a tenant table to store what the rows already say, and uniqueness that no longer states the rule (it would allow two filings in force under one key with different numbers).
+- Deleting or overwriting the rejected row on re-send: it destroys the only record that a batch was sent and refused.
+- Having the page send a fresh key after a rejection: every other caller of the API keeps the defect, and a person-invented key is what the default key exists to avoid.
+- Releasing the key only for the default key, as the follow-up worded it: a caller's own key is used up by a rejection in exactly the same way.
+- Treating `partial` as not in force: some forms were filed, and a whole re-send would file them twice.
+- Sending the unchanged key to the partner on a re-send: correct only for a partner that forgets rejected references, which is not ours to assume.
+- Letting the waiting request send automatically after a concurrent rejection: two partner calls from one user action, the second made without anyone having read the first verdict.
+
+**Left open** (`docs/followups.md`). A stored `pending` filing is never reconciled with the partner, and `/tax` shows a filing's counts but not its status. The `tax1099` reply mapping is unconfirmed against the live partner. A caller's key reused for the other form of the same year is still answered with the first form's filing (unchanged by this entry). Corrected and late-original returns, and a filing's form type and amounts as columns instead of `result` (the §905 entry), are unchanged. `/tax` does not show `attempt`; it has no need to, since the answer's `status` is what it reports.
+
+**Guards.** `tests/test_tax_filing_adapters.py` (the reply mapping and `status_to_store`, HTTP mocked, no database); `tests/test_tax.py::test_a_batch_the_partner_took_without_a_verdict_holds_its_key`, `::test_a_rejection_that_carries_a_confirmation_number_is_stored_in_force`, `::test_a_batch_with_no_form_in_it_is_refused_and_leaves_nothing`, `::test_an_idempotency_key_used_for_one_tax_year_cannot_file_another`; `tests/test_tax.py::test_a_batch_rejected_whole_is_sent_again_by_the_same_request`, `::test_a_resend_after_a_rejection_carries_its_own_partner_reference`, `::test_a_filing_in_force_holds_its_key_and_a_rejected_one_does_not`; `tests/test_tax_1099_filing_concurrency.py::test_a_send_in_flight_does_not_follow_a_concurrent_rejection_with_its_own`; `tests/test_tax_1099_filed_state.py` (the reference and the model's index, no database); `tests/test_migration_0195_tax_filing_key_in_force.py`.
+
+## 912. A History row says whether its US-dollar figure may be recorded, and History filters to the payments the 1099 leaves out
+
+**Context.** The payments History tab offered "USD figure" on every completed
+payment not in US dollars (`canRecordUsdFigure`, a rule restated in the page).
+The payload does not carry the dollar leg, so a payment that had one was
+offered the action and refused with `payment_usd_figure_established`, and a
+correction in a tax year already filed was refused with
+`payment_usd_figure_year_filed`, both after three fields were typed. Nothing
+filtered History to the payments the 1099 leaves out; `/tax` pointed at
+`?status=completed`, every completed payment (follow-up from §910).
+
+**Decision.**
+
+1. **One rule, two readers.** `payment_usd_figure.usd_figure_write_refusal(payment,
+   invoice, filed_years=)` is `usd_figure_refusal` (completed; no dollar leg;
+   not a dollar invoice) and then "no correction in a year with a filing in
+   force". `record_usd_figure` calls it on the locked row; `GET /api/payments`
+   calls it per row for `usd_figure_refusal`, after the route's permission
+   (`payment.record_external`), in the shape the row's other verdicts have
+   (`{code, message, params}` or `null`, required on `PaymentListItem`).
+2. **No per-row query, no lock.** "The year has a filing in force" is a fact of
+   (workspace, tax year). `years_with_filing` answers it for a set of years in
+   one query; the list asks once per page, and only for the years of rows that
+   carry a recorded figure, the only rows the rule can refuse. The writer asks
+   through the same function for its one year.
+3. **What the verdict does not say.** A filing being submitted this moment is
+   known only by trying the advisory lock (§901), which a list must not take,
+   so `payment_usd_figure_filing_in_progress` stays the route's answer, as do
+   the rate date's window and the plausibility question (§908), which depend
+   on what is typed. One ordering difference: the writer treats the same
+   figure sent again as a no-op before it reads the filing, so that repeat
+   succeeds in a filed year where the verdict refuses a correction. The page
+   never sends it: the action is disabled.
+4. **The page.** `usdFigureOffer` reads the verdict: absent means offer nothing
+   (fail closed, like the row's other actions); a role refusal, a payment not
+   completed and one that already states its dollars hide the action, since
+   there is nothing for the reader to do; any other refusal (today, a filed
+   year) keeps it on the row, disabled, with the localized sentence, because
+   the figure it would correct is shown on that row. With a figure recorded
+   the action reads "Correct USD figure". No new refusal code.
+5. **The filter.** `GET /api/payments?needs_usd_figure=true` (and `/counts`,
+   through the shared builder) keeps the completed payments for which the
+   1099's resolver states no dollars: `tax_1099.payment_needs_usd_figure_sql`,
+   the negation of the one `payment_1099_figure_sql()` call the aggregate's
+   `countable` reads, so the list and `unconverted_payment_count` cannot name
+   different payments. A payment whose invoice is gone is not listed, as the
+   report does not count it. `vendor_id` narrows the list by the invoice's
+   vendor. On the page it is a toggle chip kept in the URL
+   (`?needs_usd_figure=true`), and `/tax`'s pointer links to it.
+
+**Rejected.**
+
+- *Putting `source_amount` on the payload and keeping the rule in the page.* A
+  second copy of the gate, and it still could not know a filed year.
+- *A per-row `EXISTS` on the filings table.* One query per page serves.
+- *Scoping the filter to a tax year.* A missing figure blocks whichever year
+  the payment falls in; the row shows its date, and `/tax` narrows by vendor
+  and year (§910).
+- *Hiding a correction in a filed year.* The recorded figure is on the row;
+  an action that vanished would not say why it can no longer be changed.
+
+**Not covered.** The filter is workspace-wide like the report, while the list
+is entity-scoped: with an entity selected it lists that entity's payments. The
+phone shows neither the figure nor the verdict (`docs/followups.md`).
+
+**Tests.** `tests/test_payment_usd_figure.py` (the rule, that the verdict and
+the writer call it, that the filter is the 1099's predicate, the OpenAPI
+shape); `tests/test_payment_action_verdicts.py` (verdict against what the
+`PUT` answers, per role and scenario; the filter and `/counts`);
+`paymentUsdFigure.test.ts`, `paymentsUrl.test.ts`;
+`tests-e2e/payments/usd-figure-verdict.spec.ts`.
+
+## 913. A punch-out cart that is not verified writes nothing to the session; the buyer is told what to check from the session's own age (narrows the 2026-12-23 punch-out follow-up (c))
+
+**Context.** A signed return refused for its content is stated on the session
+(`cart_refusal`, read from a `punchout.cart_refused` audit row). A return that
+could not be verified still told the buyer nothing: the public route
+(`POST /api/catalogs/punchout/return/{slug}`) answers its silent 204 and the
+panel keeps saying "Awaiting cart". The cases, from the code: a body over the
+cap; a bad or missing signature; an unknown tenant slug; a body with no
+BuyerCookie and none in the query string; a query cookie that differs from the
+body's; a cookie that matches no session; a session that is not pending. The
+signature is checked first, with a platform-wide secret, before the tenant or
+the session is looked up.
+
+**Decision.** Nothing is recorded on the session for any of these. The panel
+tells the buyer what to check, from data it already has. When the buyer
+presses Refresh on a session that is still `pending`, has no `cart_refusal`
+and started at least three minutes earlier (`punchoutCartOverdue`,
+`frontend/src/lib/types/catalog.ts`), `PunchoutModal` shows a note in place of
+the "no cart yet" toast: no cart has reached the workspace; if one was sent it
+was not accepted as the supplier's; ask an administrator to check the return
+address and signing secret agreed with the supplier
+(`catalogs.punchout.cartNotArrived`, six locales, in the main catalogue: it is the panel's own sentence, not a code the server sends, so it is not in `codedRefusals.ts`, whose every code the backend must emit). It is a `role="status"` note,
+because it says what to check and does not claim a delivery happened. A stated
+refusal or an accepted cart replaces it. On the server, every exit of the route
+now goes through `_dropped(reason)` or `_silent_204()`, so the response is one
+object on every path, and `_dropped` writes one WARNING,
+`punchout_return_dropped reason=<code>`, with a code from the closed set
+`RETURN_DROP_REASONS`. That line carries no tenant, cookie or payload and is
+what the operator counts by reason. The response is unchanged for every path.
+
+**Why no write.** The only thing that ties an unsigned delivery to a session is
+the BuyerCookie. It is not a credential: it rides in the return URL handed to
+the supplier, it is in the start response and the session read (every employee
+role), and the buyer's browser carries it. A note written for whoever can name
+it would give that caller, with no secret, four things they do not have today:
+a line in a workspace's append-only audit trail, attributed to the buyer; a
+message on a buyer's live session saying their supplier is misconfigured when
+it is not; a row lock on that session, taken as often as they post, in front
+of the genuine cart; and a tenant lookup plus a tenant connection per request,
+where an unsigned request now costs no query at all. The last also makes the
+response time depend on whether the slug and the cookie exist, which the
+silent 204 exists to hide. Bounding the note (one per session, cleared by a
+verified cart) limits the audit rows but not the lock, the lookup, the timing
+or the false statement. The cases that pass the signature (unknown tenant,
+unknown cookie, mismatch, not pending) name no session waiting on that cart,
+so there is nowhere to state them.
+
+**Rejected.** A non-terminal, rate-bounded "unverified cart received" note on
+the session, for the reasons above; it would also need either a new column (a
+tenant migration) or another audit action written by an unauthenticated
+caller. A per-tenant return secret so a bad signature could be tied to a
+tenant: it changes what suppliers are given and still does not make the
+sender trusted. Showing the note on a timer without the buyer asking: the
+panel does not poll, and a note that appears while the buyer is still
+shopping is wrong more often than right. Three minutes is a floor under a
+deliberate check, not a deadline.
+
+**Left open.** Nothing counts the log line or alarms on it, and an
+administrator cannot test that a supplier's returns arrive signed
+(`docs/followups.md`, the entry narrowed, not closed).
+
+**Guards.** `tests/test_punchout.py::test_every_exit_of_the_return_route_is_the_one_silent_answer`,
+`::test_a_dropped_return_is_counted_by_reason_and_answers_like_an_accepted_one`,
+`::test_an_unsigned_return_reaches_no_database_whatever_cookie_it_names`,
+`::test_an_oversized_return_reaches_no_database`,
+`::test_every_rejection_answers_exactly_like_an_accepted_cart`,
+`::test_unsigned_returns_naming_a_live_session_leave_it_untouched`;
+`frontend/src/lib/types/catalog.test.ts` (`punchoutCartOverdue`);
+`tests-e2e/catalogs/punchout-currency.spec.ts`.

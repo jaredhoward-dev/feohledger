@@ -281,6 +281,17 @@ describe('codedRefusalText', () => {
 		['workspace_close_actor_not_admin', 'refusal.workspaceCloseActorNotAdmin'],
 		['credential_block_unopenable', 'refusal.credentialBlockUnopenable'],
 		['card_webhook_secret_format', 'refusal.cardWebhookSecretFormat'],
+		['catalog_not_punchout', 'refusal.punchoutNotPunchout'],
+		['no_punchout_url', 'refusal.punchoutNoUrl'],
+		['punchout_not_configured', 'refusal.punchoutNotConfigured'],
+		['punchout_provider_not_configured', 'refusal.punchoutProviderUnavailable'],
+		['punchout_secret_host_unbound', 'refusal.punchoutSecretHostUnbound'],
+		['punchout_secret_host_mismatch', 'refusal.punchoutSecretHostMismatch'],
+		['invalid_cart_currency', 'refusal.punchoutCartCurrency'],
+		['mixed_cart_currency', 'refusal.punchoutCartMixed'],
+		['invalid_cart_line', 'refusal.punchoutCartLine'],
+		['unreadable_cart', 'refusal.punchoutCartUnreadable'],
+		['punchout_cart_not_returned', 'refusal.punchoutCartNotReturned'],
 		['signup_slug_held', 'refusal.signupSlugHeld'],
 		['expense_report_not_owner', 'refusal.expenseReportNotOwner'],
 		['expense_report_self_reject', 'refusal.expenseReportSelfReject'],
@@ -1917,6 +1928,179 @@ describe('a merge refused while a duplicate holds approved unpaid invoices (deci
 		for (const code of codes) {
 			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
 		}
+	});
+});
+
+describe.each([
+	['PUNCHOUT_START_MESSAGES', 'punchout_start_refusal_detail', 6, 'punchout_secret_host_mismatch'],
+	['PUNCHOUT_CART_MESSAGES', 'punchout_cart_refusal_detail', 5, 'punchout_cart_not_returned']
+])('the punch-out refusals in `api/refusals.py` %s', (name, detailFn, count, viaConstant) => {
+	// The route passes `coded_refusal` a run-time code, which the registry-wide
+	// reverse pin cannot see, so the family is read from its own table.
+	const source = readFileSync(
+		new URL('../../../../backend/app/api/refusals.py', import.meta.url).pathname,
+		'utf8'
+	);
+	const table = source.slice(
+		source.indexOf(`${name}: dict[str, str] = {`),
+		source.indexOf(`def ${detailFn}`)
+	);
+	const constant = (id: string) =>
+		new RegExp(`^${id} = "([a-z_]+)"$`, 'm').exec(source)?.[1] ?? id;
+	const codes = [...table.matchAll(/^ {4}(?:"([a-z_]+)"|([A-Z_]+)): /gm)].map(
+		(x) => x[1] ?? constant(x[2])
+	);
+
+	it('states every code the backend defines — the reverse of the literal pin', () => {
+		expect(codes).toHaveLength(count);
+		expect(codes).toContain(viaConstant);
+		for (const code of codes) {
+			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
+		}
+	});
+
+	it.each([
+		['en', en],
+		['de', de],
+		['fr', fr],
+		['es', es],
+		['pt-BR', ptBR],
+		['ja', ja]
+	] as const)('states each one in %s, each differently, through the transport', (locale, cat) => {
+		const t = translator(cat, locale);
+		const said = codes.map((code) =>
+			localizeApiDetail({ code, message: 'The server sentence.', params: {} }, t)
+		);
+		for (const text of said) expect(text).toMatch(/\S/);
+		expect(said).not.toContain('The server sentence.');
+		expect(new Set(said).size).toBe(codes.length);
+		if (locale !== 'en') {
+			const english = codes.map((code) => codedRefusalText(code, {}, translator(en, 'en')));
+			for (const text of said) expect(english).not.toContain(text);
+		}
+	});
+});
+
+describe('recording a payment’s US-dollar figure (`services/payment_usd_figure.py`, decisions §901)', () => {
+	// The route answers `ActionRefusal(coded=True).http()`, whose `coded_refusal`
+	// call takes a run-time code the registry-wide reverse pin cannot see, so
+	// the family is read from the service's own constants.
+	const source = readFileSync(
+		new URL('../../../../backend/app/services/payment_usd_figure.py', import.meta.url).pathname,
+		'utf8'
+	);
+	const codes = [...source.matchAll(/^USD_FIGURE_[A-Z_]+ = "([a-z_]+)"$/gm)].map((x) => x[1]);
+	const LOCALES = [
+		['en', en],
+		['de', de],
+		['fr', fr],
+		['es', es],
+		['pt-BR', ptBR],
+		['ja', ja]
+	] as const;
+	/** What each code carries, as `record_usd_figure` sends it. */
+	const PARAMS: Record<string, Record<string, unknown>> = {
+		payment_usd_figure_not_completed: {},
+		payment_usd_figure_established: { basis: 'source_amount' },
+		payment_usd_figure_as_of_future: {},
+		payment_usd_figure_as_of_out_of_range: { earliest: '2026-01-01', latest: '2027-12-31' },
+		payment_usd_figure_year_filed: { tax_year: 2026 },
+		payment_usd_figure_filing_in_progress: { tax_year: 2026 },
+		payment_usd_figure_implausible: {
+			expected_amount: '2190.00',
+			rate: '0.7312',
+			rate_as_of: '2026-07-01'
+		}
+	};
+
+	it('states every code the service defines — the reverse of the literal pin', () => {
+		expect(codes).toHaveLength(7);
+		expect(codes.slice().sort()).toEqual(Object.keys(PARAMS).sort());
+		for (const code of codes) {
+			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
+		}
+		// Every `_refusal(` in the service names one of those constants: a code
+		// added as a literal would not be read above.
+		const called = [...source.matchAll(/return _refusal\(\s*([^,\s)]+)/g)].map((x) => x[1]);
+		expect(called).toHaveLength(8);
+		for (const arg of called) expect(arg).toMatch(/^USD_FIGURE_[A-Z_]+$/);
+	});
+
+	it.each(LOCALES)('states each one in %s, each differently, with nothing raw', (locale, cat) => {
+		const t = translator(cat, locale);
+		const said = codes.map((code) =>
+			localizeApiDetail({ code, message: 'The server sentence.', params: PARAMS[code] }, t)
+		);
+		for (const text of said) {
+			expect(text).toMatch(/\S/);
+			expect(text).not.toMatch(/refusal\.|[{}]|\d{4}-\d\d|2,026|2\.026/);
+		}
+		expect(said).not.toContain('The server sentence.');
+		expect(new Set(said).size).toBe(codes.length);
+		expect(said[codes.indexOf('payment_usd_figure_year_filed')]).toContain('2026');
+		expect(
+			said[codes.indexOf('payment_usd_figure_as_of_out_of_range')]?.match(/202[67]/g)
+		).toHaveLength(2);
+		if (locale !== 'en') {
+			const english = codes.map((code) =>
+				codedRefusalText(code, PARAMS[code], translator(en, 'en'))
+			);
+			for (const text of said) expect(english).not.toContain(text);
+		}
+	});
+
+	it('names the expected dollars, the rate and its date, or leaves it to the server', () => {
+		const say = (params: Record<string, unknown>) =>
+			codedRefusalText('payment_usd_figure_implausible', params, translator(en, 'en'));
+		const whole = PARAMS.payment_usd_figure_implausible;
+		const said = say(whole);
+		expect(said).toContain('$2,190.00');
+		expect(said).toContain('0.7312');
+		expect(said).toContain('Jul 1, 2026');
+		for (const missing of Object.keys(whole)) {
+			expect(say({ ...whole, [missing]: undefined }), missing).toBeNull();
+		}
+	});
+
+	it.each(LOCALES)('says which figure the payment already has in %s, by `basis`', (locale, cat) => {
+		const t = translator(cat, locale);
+		const say = (params: Record<string, unknown>) =>
+			codedRefusalText('payment_usd_figure_established', params, t);
+		const messages = cat as Record<string, string>;
+		expect(say({ basis: 'source_amount' })).toBe(
+			messages['refusal.usdFigureEstablished.sourceAmount']
+		);
+		expect(say({ basis: 'invoice_currency' })).toBe(
+			messages['refusal.usdFigureEstablished.invoiceCurrency']
+		);
+		// A basis a newer backend adds, or none, still gets a whole sentence.
+		expect(say({ basis: 'something_new' })).toBe(messages['refusal.usdFigureEstablished']);
+		expect(say({})).toBe(messages['refusal.usdFigureEstablished']);
+		expect(
+			new Set([say({ basis: 'source_amount' }), say({ basis: 'invoice_currency' }), say({})]).size
+		).toBe(3);
+	});
+
+	it('knows both bases the service sends', () => {
+		const bases = [...source.matchAll(/basis="([a-z_]+)"/g)].map((x) => x[1]).sort();
+		expect(bases).toEqual(['invoice_currency', 'source_amount']);
+	});
+
+	it('falls back to the server’s sentence when a date or the year is missing or malformed', () => {
+		expect(
+			codedRefusalText('payment_usd_figure_as_of_out_of_range', { earliest: '2026-01-01' }, enT)
+		).toBeNull();
+		expect(
+			codedRefusalText(
+				'payment_usd_figure_as_of_out_of_range',
+				{ earliest: 'soon', latest: '2027-12-31' },
+				enT
+			)
+		).toBeNull();
+		expect(codedRefusalText('payment_usd_figure_year_filed', {}, enT)).toBeNull();
+		expect(
+			codedRefusalText('payment_usd_figure_filing_in_progress', { tax_year: '2026' }, enT)
+		).toBeNull();
 	});
 });
 

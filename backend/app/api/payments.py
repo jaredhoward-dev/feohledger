@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy import case, exists, false, func, literal, not_, or_, select, true
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,6 +56,8 @@ from app.models.payment import (
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.models.virtual_card import CardRebate, VirtualCard
+from app.schemas.dates import IsoDate
+from app.schemas.money import ExactMoneyInput
 from app.schemas.payment import (
     RECORD_ONLY_PAYMENT_METHODS,
     PaymentCreate,
@@ -191,6 +193,15 @@ from app.services.payment_settlement_record import (
     open_settlement_mismatch_exception,
     record_completion,
 )
+from app.services.payment_usd_figure import (
+    UsdFigure,
+    dated_usd_rate,
+    record_usd_figure,
+    tax_year_of,
+    usd_figure_input_refusal,
+    usd_figure_write_refusal,
+    years_with_filing,
+)
 from app.services.provider_credentials import (
     block_settings,
     org_adapter_config,
@@ -199,6 +210,7 @@ from app.services.provider_credentials import (
     strip_secrets,
 )
 from app.services.segregation_holds import KIND_OPEN_PAYMENT_RUNS
+from app.services.tax_1099 import payment_needs_usd_figure_sql
 from app.services.webhook_unseal_budget import record_unverified_unseal, unseal_budget_open
 from app.services.workflow_engine import (
     PAYMENT_VOID_ACTION,
@@ -511,6 +523,8 @@ def _payment_list_filters(
     search: str | None,
     amount_min: Decimal | None,
     amount_max: Decimal | None,
+    vendor_id: uuid.UUID | None = None,
+    needs_usd_figure: bool = False,
     invoice_joined: bool = False,
 ):
     """Apply the payment-list population filters to ``query``.
@@ -551,9 +565,18 @@ def _payment_list_filters(
         query = query.where(Payment.amount >= snap_lower_bound(amount_min, Payment.amount))
     if amount_max is not None:
         query = query.where(Payment.amount <= snap_upper_bound(amount_max, Payment.amount))
+    # Every leg that reads the invoice shares ONE join, added once.
+    if (search or vendor_id is not None or needs_usd_figure) and not invoice_joined:
+        query = query.outerjoin(Invoice, Payment.invoice_id == Invoice.id)
+    if vendor_id is not None:
+        query = query.where(Invoice.vendor_id == vendor_id)
+    if needs_usd_figure:
+        # The payments the 1099 leaves out for want of a US-dollar figure, by
+        # the 1099's own predicate (`tax_1099.payment_needs_usd_figure_sql`,
+        # decisions §912). The report reads a payment through its invoice, so
+        # one whose invoice is gone is not among them.
+        query = query.where(Invoice.id.is_not(None), payment_needs_usd_figure_sql())
     if search:
-        if not invoice_joined:
-            query = query.outerjoin(Invoice, Payment.invoice_id == Invoice.id)
         query = query.where(
             ilike_contains(Invoice.vendor_name, search)
             | ilike_contains(Invoice.invoice_number, search)
@@ -580,8 +603,9 @@ def payment_row_verdicts(
     *,
     run_initiated_by: uuid.UUID | None,
     payment_config: dict | None,
+    filed_years: set[int],
 ) -> dict:
-    """What the History row's four actions would answer ``user``, each the
+    """What the History row's five actions would answer ``user``, each the
     endpoint's permission (``holds_any_permission``, the predicate
     ``require_permission`` enforces) then the gate it raises from:
 
@@ -595,7 +619,14 @@ def payment_row_verdicts(
       ``payment.void`` + the same hold gate;
     * ``accept_settlement_refusal`` — ``POST /{id}/settlement/accept``:
       ``payment.execute`` + ``payment_controls.settlement_accept_refusal`` over
-      ``invoice``, the invoice the payment pays (``None`` when it is gone).
+      ``invoice``, the invoice the payment pays (``None`` when it is gone);
+    * ``usd_figure_refusal`` — ``PUT /{id}/usd-reported-amount``:
+      ``payment.record_external`` +
+      ``payment_usd_figure.usd_figure_write_refusal``, the rule the writer
+      applies on the locked row, over ``filed_years`` (the tax years with a
+      1099 filing in force, fetched once for the page). It covers what a read
+      can know: a filing being submitted this moment, and the figure's own
+      date and plausibility, are still the route's to answer (decisions §912).
 
     Release also refuses on a record-only tenant (``payments_record_only``) —
     org configuration the page reads once from ``GET /execution-mode``, not a
@@ -613,6 +644,10 @@ def payment_row_verdicts(
             holds_any_permission(user, {PERM_PAYMENT_EXECUTE}),
             settlement_accept_refusal(payment, invoice),
         ),
+        "usd_figure_refusal": _verdict(
+            holds_any_permission(user, {PERM_PAYMENT_RECORD_EXTERNAL}),
+            usd_figure_write_refusal(payment, invoice, filed_years=filed_years),
+        ),
     }
 
 
@@ -625,6 +660,11 @@ async def list_payments(
     search: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    # The payments of one vendor (through the invoice each pays).
+    vendor_id: uuid.UUID | None = None,
+    # Only the completed payments the 1099 leaves out for want of a US-dollar
+    # figure (decisions §912).
+    needs_usd_figure: bool = False,
     sort: SortParams = Depends(sort_params),
     db: AsyncSession = Depends(get_tenant_db),
     # `payment.execute` OR `payment.void`: the History-tab list a custom-role
@@ -649,6 +689,8 @@ async def list_payments(
         "search": search,
         "amount_min": amount_min,
         "amount_max": amount_max,
+        "vendor_id": vendor_id,
+        "needs_usd_figure": needs_usd_figure,
     }
     query = _payment_list_filters(
         select(Payment, Invoice, VirtualCard)
@@ -695,20 +737,33 @@ async def list_payments(
         else {}
     )
     payment_config = (org.settings or {}).get("payments")
+    # The tax years on this page with a 1099 filing in force, for the
+    # US-dollar-figure verdict: one query for the page, and only for the years
+    # of payments that carry a recorded figure (the only rows it can refuse).
+    filed_years = await years_with_filing(
+        db,
+        org.id,
+        {
+            tax_year_of(p)
+            for p, _, _ in rows
+            if p.usd_reported_amount is not None and p.completed_at is not None
+        },
+    )
 
     return PaymentListResponse(
         items=[
             PaymentListItem(
                 **PaymentResponse.from_db(p, inv, card).model_dump(),
-                # What void / release / dismiss / accept-settlement would
-                # answer the caller: each endpoint's permission, then the gate
-                # it raises from.
+                # What void / release / dismiss / accept-settlement / the
+                # US-dollar figure would answer the caller: each endpoint's
+                # permission, then the gate it raises from.
                 **payment_row_verdicts(
                     p,
                     inv,
                     user,
                     run_initiated_by=run_initiators.get(p.payment_run_id),
                     payment_config=payment_config,
+                    filed_years=filed_years,
                 ),
             )
             for p, inv, card in rows
@@ -2021,6 +2076,8 @@ async def payment_status_counts(
     search: str | None = None,
     amount_min: Decimal | None = None,
     amount_max: Decimal | None = None,
+    vendor_id: uuid.UUID | None = None,
+    needs_usd_figure: bool = False,
     db: AsyncSession = Depends(get_tenant_db),
     # Exactly the list's gate, not the older role set. A custom-role holder of
     # only one of the two permissions could read the History list and got a 403
@@ -2055,6 +2112,8 @@ async def payment_status_counts(
         search=search,
         amount_min=amount_min,
         amount_max=amount_max,
+        vendor_id=vendor_id,
+        needs_usd_figure=needs_usd_figure,
     ).group_by(Payment.status)
     rows = (await db.execute(query)).all()
     by_status = {str(s): int(n) for s, n in rows}
@@ -3741,6 +3800,111 @@ async def accept_settlement(
     return PaymentResponse.from_db(payment, invoice)
 
 
+class RecordUsdFigureRequest(BaseModel):
+    """The US-dollar figure of a completed payment that carries none
+    (decisions §901): the amount, where its rate came from, the rate's date."""
+
+    # Exact from the wire (a string, or a whole JSON integer), never a float.
+    # Bounded to its column, `payments.usd_reported_amount` (`Money()`), so a
+    # figure the column cannot hold is a 422 and never reaches the database;
+    # in dollars and cents, 13 integer digits like every money input.
+    usd_amount: ExactMoneyInput = Field(..., gt=0, max_digits=15, decimal_places=2)
+    rate_source: str = Field(..., min_length=1, max_length=200)
+    # A calendar date only, as the schema says (`schemas/dates.IsoDate`).
+    rate_as_of: IsoDate
+    # "The figure is right": records one the FX provider's rate for the date
+    # makes look wrong (decisions §908). A JSON boolean only.
+    acknowledge_implausible: StrictBool = False
+
+    @field_validator("usd_amount")
+    @classmethod
+    def _positive_whole_cents(cls, value: Decimal) -> Decimal:
+        # Finite and bounded FIRST: `quantize` raises `InvalidOperation` (not
+        # a `ValueError`, so a 500) on NaN, an infinity or a figure such as
+        # 1e30 whose cents do not fit the context's precision.
+        if not value.is_finite() or value <= 0:
+            raise ValueError("The US-dollar figure must be greater than zero.")
+        if value >= Decimal("1e13"):
+            raise ValueError("The US-dollar figure is too large.")
+        if value != value.quantize(Decimal("0.01")):
+            raise ValueError("The US-dollar figure is in dollars and cents.")
+        return value
+
+    @field_validator("rate_source")
+    @classmethod
+    def _source_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Say where the rate came from.")
+        return value
+
+
+@router.put("/{payment_id}/usd-reported-amount", response_model=PaymentResponse)
+async def record_payment_usd_figure(
+    payment_id: uuid.UUID,
+    body: RecordUsdFigureRequest,
+    db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
+    # Stating, for the books, what a payment already made amounts to: the duty
+    # `payment.record_external` names, and the same holders (admin, ap_manager,
+    # cfo by default). Not `payment.execute`: nothing moves.
+    user: User = Depends(require_permission(PERM_PAYMENT_RECORD_EXTERNAL)),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """Record, or correct, the US-dollar figure of a completed payment made in
+    another currency with no dollar leg, so the 1099 can count it.
+
+    The 1099 leaves such a payment out and refuses the year's e-file while an
+    eligible vendor holds one (decisions §655); this is the way through. The
+    caller states the figure, the source of its rate and the date the rate is
+    of; the figure recorded is always theirs (§35). One far from what the
+    workspace's FX provider's rate for that date gives is refused, 409
+    `payment_usd_figure_implausible`, until sent again with
+    `acknowledge_implausible: true` (§908). `PUT`: the same figure
+    again is a no-op with no second audit row, a different one is a correction
+    audited with the figure it replaced, and a correction is refused once 1099s
+    for the payment's tax year have been filed. Rules and refusal codes:
+    `services/payment_usd_figure` (decisions §901).
+
+    Whoever executed or recorded the payment may record its figure: the figure
+    moves no money, small workspaces have one person who pays and files, and
+    the control is the audit row naming them and their source.
+    """
+    figure = UsdFigure(amount=body.usd_amount, rate_source=body.rate_source, as_of=body.rate_as_of)
+    # First without a lock, to learn the currency and answer what needs no rate.
+    payment = await _get_scoped_payment(db, payment_id, entity_id)
+    invoice = await db.get(Invoice, payment.invoice_id)
+    refusal = usd_figure_input_refusal(payment, invoice, figure, now=datetime.now(UTC))
+    if refusal is not None:
+        raise refusal.http()
+    currency = payable_currency_code(invoice.currency) if invoice is not None else None
+    # Nothing is held while the FX provider answers: no row, no advisory lock,
+    # no open transaction. The rollback also expires what was read, so the
+    # locked read below judges the row as it is then.
+    await db.rollback()
+    rate = await dated_usd_rate(org, currency, figure.as_of)
+
+    payment = await _get_scoped_payment(db, payment_id, entity_id, for_update=True)
+    # Read, not locked: the figure depends only on the invoice's currency,
+    # which cannot change while the invoice has a payment.
+    invoice = await db.get(Invoice, payment.invoice_id)
+    refusal = await record_usd_figure(
+        db,
+        payment=payment,
+        invoice=invoice,
+        figure=figure,
+        organization_id=org.id,
+        actor_id=user.id,
+        rate=rate,
+        acknowledge_implausible=body.acknowledge_implausible,
+    )
+    if refusal is not None:
+        raise refusal.http()
+    await db.commit()
+    await db.refresh(payment)
+    return PaymentResponse.from_db(payment, invoice)
+
+
 @router.post("", response_model=PaymentResponse, status_code=status.HTTP_201_CREATED)
 async def create_payment(
     body: PaymentCreate,
@@ -4233,44 +4397,32 @@ async def _active_run_payment_statuses(
 
 async def _run_recorded_counts(
     db: AsyncSession, run_ids: list[uuid.UUID], *, realm: str
-) -> dict[uuid.UUID, tuple[int, int]]:
-    """Per run, ``(recorded, recordable)`` — in ONE grouped query — for a
-    tenant whose accounting-system adapter writes payments back (the caller
-    has established that; decisions §777, amending §675).
+) -> dict[uuid.UUID, tuple[int, int, int]]:
+    """Per run, ``(recorded, recordable, unknown)`` — in ONE grouped query — for
+    a tenant whose accounting-system adapter writes payments back (the caller
+    has established that; §909, replacing §777's reading of failure flags).
 
     ``recordable``: the run's ACTIVE settled (`completed`) payments FeohLedger
     itself made whose invoice has a bill in the connected company to attach
     the payment to — the same test ``erp_payment_writeback.bill_for_writeback``
     applies (an `erp_reference` that is not `UNKNOWN`, posted in ``realm``).
-    A payment recorded as paid OUTSIDE FeohLedger (`provider ==
-    EXTERNAL_PAYMENT_PROVIDER`) is excluded: the sync-back never pushes it.
-    A direct-schedule invoice with no bill is excluded: there is nothing in
-    the books for the payment to reach.
+    Asked live, not read off a stored `not_needed`: a payment settled while the
+    ERP was disconnected is due again once it is back. A payment recorded as
+    paid OUTSIDE FeohLedger is excluded: the sync-back never pushes it.
 
-    ``recorded``: those whose invoice is `paid` / `done` AND carries no open or
-    escalated `erp_reconciliation` flag of the three kinds the write-back
-    leaves behind when it did NOT reach the books — refused or failed
-    (`erp_payment_writeback_failed`), the sync leg itself failed
-    (`erp_sync_back_failed`), or deferred behind a suspended credential
-    (`erp_payment_writeback_deferred`). `paid` alone is not evidence: it is
-    committed before the write-back is attempted (§675); the absence of the
-    flag the write-back raises on failure is the stored signal that it did.
+    ``recorded``: those whose write-back stored `written`. A voided payment is
+    not `completed`, so a run never claims one, whatever the ERP void did.
+
+    ``unknown``: those with no outcome stored although the invoice is `paid` /
+    `done` (settled before migration 0194, or being written now). An invoice
+    not yet `paid` is no unknown: its write-back has not started.
     Same superseded-attempt exclusion as ``_active_run_payment_statuses``.
     """
     from app.models.workflow import WorkflowInstance
+    from app.services.erp_writeback_outcome import WRITTEN
     from app.services.external_payment import EXTERNAL_PAYMENT_PROVIDER
-    from app.services.invoice_warning_catalog import ERP_UNNAMED_SUFFIX, EXCEPTION_PREFIX
-    from app.services.payment_erp_sync import ERP_SYNC_FAILURE_EXCEPTION_TYPE
 
-    # Stored as `description_code`: the catalogue's `exception.` namespace, and
-    # the `_unnamed` twin a tenant whose ERP has no product name gets.
-    not_in_books_codes = tuple(
-        EXCEPTION_PREFIX + name + suffix
-        for name in NOT_IN_BOOKS_FLAG_CODES
-        for suffix in ("", ERP_UNNAMED_SUFFIX)
-    )
-
-    counts: dict[uuid.UUID, tuple[int, int]] = {rid: (0, 0) for rid in run_ids}
+    counts: dict[uuid.UUID, tuple[int, int, int]] = {rid: (0, 0, 0) for rid in run_ids}
     if not run_ids:
         return counts
     superseded_q = select(Payment.retry_of_payment_id).where(
@@ -4287,46 +4439,29 @@ async def _run_recorded_counts(
             WorkflowInstance.state_data["erp_realm"].as_string() == realm,
         )
     )
-    not_in_books = exists(
-        select(1).where(
-            APException.invoice_id == Invoice.id,
-            APException.exception_type == ERP_SYNC_FAILURE_EXCEPTION_TYPE,
-            APException.status.in_(("open", "escalated")),
-            APException.description_code.in_(not_in_books_codes),
-        )
-    )
-    recordable_count = func.count().filter(has_bill)
-    recorded_count = func.count().filter(
-        has_bill,
-        Invoice.status.in_([s.value for s in SETTLED_STATUSES]),
-        not_(not_in_books),
-    )
     rows = await db.execute(
-        select(Payment.payment_run_id, recorded_count, recordable_count)
+        select(
+            Payment.payment_run_id,
+            func.count().filter(Payment.erp_writeback_outcome == WRITTEN),
+            func.count(),
+            func.count().filter(
+                Payment.erp_writeback_outcome.is_(None),
+                Invoice.status.in_([s.value for s in SETTLED_STATUSES]),
+            ),
+        )
         .join(Invoice, Payment.invoice_id == Invoice.id)
         .where(
             Payment.payment_run_id.in_(run_ids),
             Payment.id.notin_(superseded_q),
             Payment.status == PaymentStatus.completed.value,
             or_(Payment.provider.is_(None), Payment.provider != EXTERNAL_PAYMENT_PROVIDER),
+            has_bill,
         )
         .group_by(Payment.payment_run_id)
     )
-    for pay_run_id, recorded, recordable in rows.all():
-        counts[pay_run_id] = (int(recorded), int(recordable))
+    for pay_run_id, recorded, recordable, unknown in rows.all():
+        counts[pay_run_id] = (int(recorded), int(recordable), int(unknown))
     return counts
-
-
-# The `erp_reconciliation` flags (bare catalogue names) that say a settled
-# payment did NOT reach the accounting system although its invoice reads
-# `paid` (decisions §675, §777): the write-back refused or failed, the sync
-# leg failed, or the write-back is deferred behind a suspended credential.
-# `_run_recorded_counts` reads them as stored `description_code`s.
-NOT_IN_BOOKS_FLAG_CODES: tuple[str, ...] = (
-    "erp_payment_writeback_failed",
-    "erp_sync_back_failed",
-    "erp_payment_writeback_deferred",
-)
 
 
 async def _accounting_system_realm(org: Organization) -> str | None:
@@ -4417,7 +4552,7 @@ async def list_payment_runs(
     # Whether "recorded in accounting system" can be true of anything here —
     # an adapter that writes payments back, a connected company, a live
     # credential (`_accounting_system_realm`). Otherwise `payments_recorded`
-    # is reported as unknown (`None`), never as a count (decisions §675, §777).
+    # is reported as `None`, no claim, never as a count (decisions §675, §909).
     realm = await _accounting_system_realm(org)
     recorded = await _run_recorded_counts(db, run_ids, realm=realm) if realm is not None else {}
 
@@ -4448,7 +4583,8 @@ async def list_payment_runs(
                     pending=rollup.pending,
                     held=rollup.held,
                     recorded=recorded[run.id][0] if run.id in recorded else None,
-                    recordable=recorded.get(run.id, (0, 0))[1],
+                    recordable=recorded.get(run.id, (0, 0, 0))[1],
+                    record_unknown=recorded.get(run.id, (0, 0, 0))[2],
                     currency=currencies.get(run.id),
                 ).model_dump(),
                 # What `POST /runs/{id}/sync-erp` would answer the caller: its
@@ -4768,6 +4904,10 @@ async def get_payment_run(
             "invoice_amount": str(inv.amount)
             if inv is not None and inv.amount is not None
             else None,
+            # What became of its write-back to the ERP and, where it was not
+            # written, the coded reason (§909). `None`: not known.
+            "erp_writeback_outcome": p.erp_writeback_outcome,
+            "erp_writeback_code": p.erp_writeback_code,
         }
         for p, inv in rows
     ]
@@ -4779,6 +4919,13 @@ async def get_payment_run(
     rollup = rollup_payment_statuses(p.status for p in active)
     effective_status = derive_run_status(run.status, rollup)
     retryable_failures = count_retryable_failures(active)
+    # The list row's own figures, so the dialog and the row cannot disagree.
+    realm = await _accounting_system_realm(org)
+    recorded, recordable, record_unknown = (
+        (await _run_recorded_counts(db, [run.id], realm=realm))[run.id]
+        if realm is not None
+        else (None, 0, 0)
+    )
 
     return {
         "id": str(run.id),
@@ -4813,6 +4960,9 @@ async def get_payment_run(
         "payments_in_flight": rollup.in_flight,
         "payments_pending": rollup.pending,
         "payments_held": rollup.held,
+        "payments_recordable": recordable,
+        "payments_recorded": recorded,
+        "payments_record_unknown": record_unknown,
         # Failures `/runs/{id}/retry-failed` will ACTUALLY re-attempt — what
         # the retry button gates on. A failure we can't prove never reached the
         # processor (`is_retry_safe`) is excluded: the endpoint would only skip
@@ -6177,7 +6327,7 @@ async def get_run_remittance(
 @router.get("/runs/{run_id}/nacha")
 async def export_run_nacha(
     run_id: uuid.UUID,
-    effective_date: date | None = Query(None),
+    effective_date: IsoDate | None = Query(None),
     sec_code: Literal["CCD", "PPD"] = Query("CCD"),
     regenerate: bool = Query(False),
     db: AsyncSession = Depends(get_tenant_db),

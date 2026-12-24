@@ -2542,7 +2542,7 @@ abstract class AppLocalizations {
   /// No description provided for @mfaEnforcedNotice.
   ///
   /// In en, this message translates to:
-  /// **'Your organization requires two-factor authentication. Verify with an email code now, then finish setting up an authenticator app in the web app.'**
+  /// **'A workspace you belong to requires two-factor authentication. Verify with an email code now, then finish setting up an authenticator app in the web app.'**
   String get mfaEnforcedNotice;
 
   /// No description provided for @mfaCode.
@@ -6166,6 +6166,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Vendor screening via {provider} requires review (see the screening record)'**
   String exceptionDescriptionComplianceReviewRequiredUnlisted(String provider);
+
+  /// No description provided for @exceptionDescriptionComplianceScreeningFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Sanctions screening got no usable answer from {provider}'**
+  String exceptionDescriptionComplianceScreeningFailed(String provider);
 
   /// No description provided for @exceptionDescriptionComplianceUnrecognisedResult.
   ///

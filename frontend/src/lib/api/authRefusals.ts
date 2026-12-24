@@ -34,6 +34,10 @@ type Translate = (key: MessageKey, params?: Record<string, string | number>) => 
 const KEYS: Record<string, MessageKey> = {
 	step_up_failed: 'authRefusal.stepUpFailed',
 	step_up_sso_only: 'authRefusal.stepUpSsoOnly',
+	// A factor's removal while a second factor is required of the account by
+	// any workspace it belongs to (`api/auth.py::SECOND_FACTOR_STILL_REQUIRED`,
+	// decisions §906). Names no workspace, this one included.
+	second_factor_still_required: 'authRefusal.secondFactorStillRequired',
 	passkey_wrong_host: 'authRefusal.passkeyWrongHost',
 	passkey_not_registered: 'authRefusal.passkeyNotRegistered',
 	portal_step_up_failed: 'authRefusal.portalStepUpFailed',
@@ -77,6 +81,39 @@ export function authRefusalText(refusal: CodedRefusal, t: Translate): string | n
 		return t(key, { hosts: formatList(hosts), host });
 	}
 	return t(key);
+}
+
+/** The backend's code for a refused factor removal (`SECOND_FACTOR_STILL_REQUIRED`). */
+export const SECOND_FACTOR_STILL_REQUIRED = 'second_factor_still_required';
+
+/**
+ * Whether the server refused to remove a factor because a second factor is
+ * required of the account. It says so only after the step-up, and `/auth/me`
+ * carries no account-wide flag (decisions §906), so this answer is how the
+ * profile page learns to stop offering the removal.
+ */
+export function isSecondFactorStillRequired(err: unknown): boolean {
+	return isApiErrorLike(err) && (err as { code?: unknown }).code === SECOND_FACTOR_STILL_REQUIRED;
+}
+
+/**
+ * Whether the profile page should still say a passkey cannot be removed, after
+ * the server refused one with `second_factor_still_required`.
+ *
+ * The server's rule differs by factor (`api/auth.py`, decisions §768, §906):
+ * the authenticator app cannot be turned off at all while a second factor is
+ * required of the account, even when a passkey remains; a passkey is refused
+ * only when it is the LAST factor (no authenticator, no other passkey). So a
+ * refused passkey removal keeps holding only while that is still the account's
+ * shape: exactly one passkey and no authenticator. An unknown list (`null`,
+ * a failed load) claims nothing.
+ */
+export function lastPasskeyRemovalHeld(
+	refused: boolean,
+	passkeyCount: number | null,
+	authenticatorEnrolled: boolean
+): boolean {
+	return refused && passkeyCount === 1 && !authenticatorEnrolled;
 }
 
 /**

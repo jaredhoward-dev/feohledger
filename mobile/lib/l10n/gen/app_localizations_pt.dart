@@ -1639,7 +1639,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get mfaEnforcedNotice =>
-      'Sua organização exige autenticação de dois fatores. Verifique agora com um código por e-mail e depois conclua a configuração de um aplicativo autenticador no aplicativo web.';
+      'Um espaço de trabalho do qual você faz parte exige autenticação de dois fatores. Verifique agora com um código por e-mail e depois conclua a configuração de um aplicativo autenticador no aplicativo web.';
 
   @override
   String get mfaCode => 'Código';
@@ -4281,6 +4281,11 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String exceptionDescriptionComplianceReviewRequiredUnlisted(String provider) {
     return 'A verificação do fornecedor via $provider exige revisão (consulte o registro da verificação)';
+  }
+
+  @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return 'A verificação de sanções não recebeu uma resposta utilizável de $provider';
   }
 
   @override
@@ -7884,7 +7889,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get mfaEnforcedNotice =>
-      'Sua organização exige autenticação de dois fatores. Verifique agora com um código por e-mail e depois conclua a configuração de um aplicativo autenticador no aplicativo web.';
+      'Um espaço de trabalho do qual você faz parte exige autenticação de dois fatores. Verifique agora com um código por e-mail e depois conclua a configuração de um aplicativo autenticador no aplicativo web.';
 
   @override
   String get mfaCode => 'Código';
@@ -10525,6 +10530,11 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String exceptionDescriptionComplianceReviewRequiredUnlisted(String provider) {
     return 'A verificação do fornecedor via $provider exige revisão (consulte o registro da verificação)';
+  }
+
+  @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return 'A verificação de sanções não recebeu uma resposta utilizável de $provider';
   }
 
   @override

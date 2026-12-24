@@ -89,6 +89,7 @@ import {
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
 	SIGNUP_EMAIL_HAS_WORKSPACE,
+	USD_FIGURE_IMPLAUSIBLE,
 	WORKSPACE_NAME_INVALID
 } from '#lib/api/refusalCodes.ts';
 
@@ -102,6 +103,7 @@ export {
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
 	SIGNUP_EMAIL_HAS_WORKSPACE,
+	USD_FIGURE_IMPLAUSIBLE,
 	WORKSPACE_NAME_INVALID
 };
 
@@ -561,6 +563,22 @@ const datesNamed =
 			dates[name] = shown;
 		}
 		return t(key, dates);
+	};
+
+/** The figure a payment already has, by `params.basis` (`services/payment_usd_figure`). */
+const USD_FIGURE_BASIS_KEYS: Record<string, MessageKey> = {
+	source_amount: 'refusal.usdFigureEstablished.sourceAmount',
+	invoice_currency: 'refusal.usdFigureEstablished.invoiceCurrency'
+};
+
+/** A refusal that names a tax year (`params.tax_year`, an integer), ungrouped. */
+const taxYearNamed =
+	(key: MessageKey): Builder =>
+	(params, t) => {
+		const year = params.tax_year;
+		return typeof year === 'number' && Number.isInteger(year) && year > 0
+			? t(key, { year: String(year) })
+			: null;
 	};
 
 const BUILDERS: Record<string, Builder> = {
@@ -1057,6 +1075,40 @@ const BUILDERS: Record<string, Builder> = {
 		return ok(vendorCount) && ok(paymentCount)
 			? t('refusal.tax1099BatchUnconverted', { vendorCount, paymentCount })
 			: null;
+	},
+	// Recording a completed payment's US-dollar figure for the 1099
+	// (`PUT /payments/{id}/usd-reported-amount`, `services/payment_usd_figure`,
+	// decisions §901). `basis` says which figure the payment already has; one
+	// this build does not know still gets the sentence that names neither.
+	// `api/tax.py` — the filing door (decisions §911).
+	tax_1099_nothing_to_file: fixed('refusal.tax1099NothingToFile'),
+	tax_1099_key_used_for_another_year: fixed('refusal.tax1099KeyUsedForAnotherYear'),
+	payment_usd_figure_not_completed: fixed('refusal.usdFigureNotCompleted'),
+	payment_usd_figure_established: (p, t) =>
+		t(USD_FIGURE_BASIS_KEYS[str(p, 'basis') ?? ''] ?? 'refusal.usdFigureEstablished'),
+	payment_usd_figure_as_of_future: fixed('refusal.usdFigureAsOfFuture'),
+	payment_usd_figure_as_of_out_of_range: datesNamed(
+		'refusal.usdFigureAsOfOutOfRange',
+		'earliest',
+		'latest'
+	),
+	payment_usd_figure_year_filed: taxYearNamed('refusal.usdFigureYearFiled'),
+	payment_usd_figure_filing_in_progress: taxYearNamed('refusal.usdFigureFilingInProgress'),
+	// The dialog branches on this one to offer the confirm (decisions §908).
+	[USD_FIGURE_IMPLAUSIBLE]: (p, t) => {
+		const amount = moneyStr(p, 'expected_amount');
+		const rate = moneyStr(p, 'rate');
+		const day = str(p, 'rate_as_of');
+		const date = day === null ? '' : formatDate(day, '');
+		if (amount === null || rate === null || !date) return null;
+		return t('refusal.usdFigureImplausible', {
+			expected: formatMoney(amount, { currency: 'USD' }),
+			// A rate, not money: its decimals as sent, in the reader's separators.
+			rate: new Intl.NumberFormat(getActiveFormatLocale(), {
+				maximumFractionDigits: 10
+			}).format(Number(rate)),
+			date
+		});
 	},
 	// `services/exception_lifecycle.py` — the SAME codes `/bulk/resolve`
 	// reports per skipped row, so the two doors agree on the names.
@@ -1778,6 +1830,23 @@ const BUILDERS: Record<string, Builder> = {
 	workspace_close_incomplete: fixed('refusal.workspaceCloseIncomplete'),
 	// A credential block whose stored value will not open (decisions §464).
 	credential_block_unopenable: fixed('refusal.credentialBlockUnopenable'),
+	// Why a punch-out session could not start (`POST /catalogs/{id}/punchout/start`,
+	// `api/refusals.py` PUNCHOUT_START_MESSAGES, decisions §895). No params: neither
+	// host refusal names the host or the URL.
+	catalog_not_punchout: fixed('refusal.punchoutNotPunchout'),
+	no_punchout_url: fixed('refusal.punchoutNoUrl'),
+	punchout_not_configured: fixed('refusal.punchoutNotConfigured'),
+	punchout_provider_not_configured: fixed('refusal.punchoutProviderUnavailable'),
+	punchout_secret_host_unbound: fixed('refusal.punchoutSecretHostUnbound'),
+	punchout_secret_host_mismatch: fixed('refusal.punchoutSecretHostMismatch'),
+	// Why a returned cart was not accepted (the session's `cart_refusal`) or can't
+	// be converted (`api/refusals.py` PUNCHOUT_CART_MESSAGES). No params: nothing
+	// from the supplier's payload is repeated.
+	invalid_cart_currency: fixed('refusal.punchoutCartCurrency'),
+	mixed_cart_currency: fixed('refusal.punchoutCartMixed'),
+	invalid_cart_line: fixed('refusal.punchoutCartLine'),
+	unreadable_cart: fixed('refusal.punchoutCartUnreadable'),
+	punchout_cart_not_returned: fixed('refusal.punchoutCartNotReturned'),
 	// A Lithic card webhook secret without its `whsec_` prefix (decisions §562).
 	card_webhook_secret_format: fixed('refusal.cardWebhookSecretFormat'),
 	// A CSV invoice row whose number is the same payable as another once

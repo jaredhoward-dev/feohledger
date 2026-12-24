@@ -288,6 +288,7 @@ async def test_vendor_by_id_routes_are_entity_scoped(realdb):
                 ("POST", "/api/tax/vendors/{id}/w9", vid, {"files": PDF}),
                 ("POST", "/api/tax/vendors/{id}/tin-verify", vid, {"json": {}}),
                 ("GET", "/api/tax/vendors/{id}/1099", vid, {"params": {"year": 2026}}),
+                ("GET", "/api/tax/vendors/{id}/usd-figures", vid, {"params": {"year": 2026}}),
                 ("GET", "/api/vendors/{id}/risk", vid),
                 ("POST", "/api/vendors/{id}/risk/recompute", vid),
                 ("DELETE", "/api/vendors/{id}", vid),

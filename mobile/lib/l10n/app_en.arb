@@ -1209,7 +1209,7 @@
   "mfaHeading": "Verify it's you",
   "mfaPromptEmail": "Enter the 6-digit code we emailed you.",
   "mfaPromptTotp": "Enter the 6-digit code from your authenticator app.",
-  "mfaEnforcedNotice": "Your organization requires two-factor authentication. Verify with an email code now, then finish setting up an authenticator app in the web app.",
+  "mfaEnforcedNotice": "A workspace you belong to requires two-factor authentication. Verify with an email code now, then finish setting up an authenticator app in the web app.",
   "mfaCode": "Code",
   "mfaCodeRequired": "Required",
   "mfaCodeTooShort": "Enter at least 6 digits",
@@ -3812,6 +3812,14 @@
   },
   "exceptionDescriptionComplianceReviewRequiredUnlisted": "Vendor screening via {provider} requires review (see the screening record)",
   "@exceptionDescriptionComplianceReviewRequiredUnlisted": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "exceptionDescriptionComplianceScreeningFailed": "Sanctions screening got no usable answer from {provider}",
+  "@exceptionDescriptionComplianceScreeningFailed": {
     "placeholders": {
       "provider": {
         "type": "String"

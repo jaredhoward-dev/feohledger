@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { en } from './locales/en';
-import { EN_FALLBACK, PRELOADED_SLICES, SLICE_LOADERS, SLICE_NAMES, SLICE_PREFIXES, sliceOf } from './catalogues';
+import { PRELOADED_SLICES, SLICE_LOADERS, SLICE_NAMES, SLICE_PREFIXES, sliceOf } from './catalogues';
 import { EN_SLICES } from './allMessages';
 import type { SliceName } from './messages';
 
@@ -232,25 +232,20 @@ describe('catalogue slices', () => {
 			for (const key of Object.keys(EN_SLICES[s])) expect(sliceOf(key), `${key} is in ${s}`).toBe(s);
 	});
 
-	it('keep English out of the entry chunk except where a static fallback is needed', async () => {
-		// The route-scoped slices are awaited by their route before it renders, so
-		// their English is a lazy chunk like every other locale's; help's English
-		// is the static fallback a HelpTip shows while its chunk loads.
-		expect(Object.keys(EN_FALLBACK)).toEqual(['help']);
+	it('load every locale through its loader, English included', async () => {
 		for (const s of SLICE_NAMES) expect(await SLICE_LOADERS[s].en(), s).toEqual(EN_SLICES[s]);
 	});
 
 	it('are never imported statically by the app', () => {
-		// One value import of a route-scoped slice (or of allMessages.ts, which
+		// One value import of a slice (or of allMessages.ts, which
 		// holds them all) would pull it back into a shared chunk, undoing the split
 		// without failing anything else.
-		const lazy = SLICE_NAMES.filter((s) => !(s in EN_FALLBACK));
 		const offenders = Object.entries(SOURCES)
 			.filter(([file]) => file !== '/src/lib/i18n/allMessages.ts')
 			.flatMap(([file, text]) =>
 				[...text.matchAll(/^\s*import\s+(?!type\b)[^;]*?from\s*['"]([^'"]+)['"]/gm)]
 					.map((m) => m[1])
-					.filter((spec) => /allMessages/.test(spec) || lazy.some((s) => spec.includes(`locales/${s}/`)))
+					.filter((spec) => /allMessages/.test(spec) || SLICE_NAMES.some((s) => spec.includes(`locales/${s}/`)))
 					.map((spec) => `${file} imports ${spec}`)
 			);
 		expect(offenders).toEqual([]);

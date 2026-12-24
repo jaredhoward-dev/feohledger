@@ -65,6 +65,7 @@ const TRANSLATED = [
 	'/src/lib/components/modals/RunDetailModal.svelte',
 	'/src/lib/components/modals/VendorConsolidationModal.svelte',
 	'/src/lib/components/modals/VendorModal.svelte',
+	'/src/lib/components/organization/AdapterKeysPanel.svelte',
 	'/src/lib/components/organization/ErpCompanyPicker.svelte',
 	// The Report Builder and its editors (decisions §360). Catalog field and
 	// source names render by catalog key (`types/reports.ts`), never the

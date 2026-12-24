@@ -368,6 +368,11 @@ _TENANT_MUTATORS_WITHOUT_DIRECT_AUDIT: dict[tuple[str, str], str] = {
     ("app.api.payments", "create_payment_run"): (
         "audits via services/payment_runs.create_payment_run_for_invoices"
     ),
+    ("app.api.payments", "record_payment_usd_figure"): (
+        "audits via services/payment_usd_figure.record_usd_figure "
+        "(`payment.usd_figure_recorded` / `payment.usd_figure_corrected`, in the "
+        "same transaction as the figure; a repeat of the same figure writes nothing)"
+    ),
     ("app.api.payments", "record_payment_outside"): (
         "audits via services/external_payment.record_invoice_paid_outside "
         "(`payment.recorded_outside`, plus the invoice transitions)"

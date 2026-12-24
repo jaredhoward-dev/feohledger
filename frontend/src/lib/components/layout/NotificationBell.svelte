@@ -2,16 +2,21 @@
 	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { notificationStore } from '#lib/stores/notifications.svelte.ts';
-	import { timeAgo } from '#lib/utils/time.ts';
-	import { EVENT_LABEL_KEYS } from '#lib/types/notification.ts';
-	import { notificationHref } from '#lib/utils/notificationHref.ts';
 	import type { Notification } from '#lib/types/notification.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
+	import type BellRows from './NotificationBellRows.svelte';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 
 	let { collapsed = false }: { collapsed?: boolean } = $props();
 
 	const headingId = 'bell-popover-title';
+
+	// The rows (their labels, destinations and styles) are fetched with the
+	// first opening, not with every page: the bell itself only needs the count.
+	let Rows = $state.raw<typeof BellRows | null>(null);
+	async function loadRows() {
+		Rows ??= (await import('./NotificationBellRows.svelte')).default;
+	}
 
 	let open = $state(false);
 	let loading = $state(false);
@@ -26,16 +31,12 @@
 	// Newest first; the popover is a peek, not the archive — cap at 6.
 	let recent = $derived(notificationStore.items.slice(0, 6));
 
-	function eventLabel(type: string): string {
-		const key = EVENT_LABEL_KEYS[type as keyof typeof EVENT_LABEL_KEYS];
-		return key ? m(key) : type;
-	}
-
 	async function load() {
 		loading = true;
 		errored = false;
 		try {
-			await notificationStore.fetchList();
+			// Either failing is a list that cannot be shown: one error, one Retry.
+			await Promise.all([notificationStore.fetchList(), loadRows()]);
 		} catch {
 			errored = true;
 		} finally {
@@ -125,17 +126,6 @@
 	</div>
 {/snippet}
 
-{#snippet itemContent(n: Notification)}
-	<span class="bell-dot" class:on={!n.read_at} aria-hidden="true"></span>
-	<span class="bell-item-text">
-		<span class="bell-item-title">{n.title}</span>
-		{#if n.body}<span class="bell-item-body">{n.body}</span>{/if}
-		<span class="bell-item-meta">
-			{eventLabel(n.event_type)} · {timeAgo(n.created_at)}
-		</span>
-	</span>
-{/snippet}
-
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="bell-wrapper" class:collapsed onfocusout={onWrapperFocusOut}>
 	{#if open}
@@ -151,9 +141,9 @@
 				</button>
 			</div>
 			<div class="bell-list">
-				{#if loading && recent.length === 0}
+				{#if loading && (recent.length === 0 || !Rows)}
 					<LoadingState />
-				{:else if errored && recent.length === 0}
+				{:else if errored && (recent.length === 0 || !Rows)}
 					{@render loadError()}
 				{:else if recent.length === 0}
 					<p class="bell-empty">{m('notifications.empty.all')}</p>
@@ -161,30 +151,7 @@
 					<!-- A failed refresh over rows from an earlier load: the rows
 					     stay, but they are not current, and the popover says so. -->
 					{#if errored}{@render loadError()}{/if}
-					{#each recent as n (n.id)}
-						{@const href = notificationHref(n)}
-						{#if href}
-							<button class="bell-item" class:unread={!n.read_at} onclick={() => openItem(n, href)}>
-								{@render itemContent(n)}
-							</button>
-						{:else}
-							<!-- Nowhere to go: plain text, not a control that only
-							     pretends to open something (lib/utils/notificationHref.ts). -->
-							<div class="bell-item static" class:unread={!n.read_at} data-testid="bell-item-static">
-								{@render itemContent(n)}
-								{#if !n.read_at}
-									<button
-										type="button"
-										class="bell-item-mark"
-										aria-label={m('notifications.markReadAria', { title: n.title })}
-										onclick={() => markOne(n)}
-									>
-										{m('notifications.markRead')}
-									</button>
-								{/if}
-							</div>
-						{/if}
-					{/each}
+					{#if Rows}<Rows items={recent} onopen={openItem} onmark={markOne} />{/if}
 				{/if}
 			</div>
 			<a class="bell-viewall" href="/notifications" onclick={() => (open = false)}>
@@ -365,96 +332,6 @@
 		text-align: center;
 		color: var(--text-muted);
 		font-size: 0.84rem;
-	}
-
-	.bell-item {
-		display: flex;
-		align-items: flex-start;
-		gap: 8px;
-		width: 100%;
-		padding: 10px 12px;
-		border: none;
-		border-bottom: 1px solid var(--border);
-		background: none;
-		text-align: left;
-		cursor: pointer;
-		font-family: inherit;
-	}
-
-	.bell-item:last-child {
-		border-bottom: none;
-	}
-
-	.bell-item:hover:not(.static) {
-		background: color-mix(in srgb, var(--accent) 8%, transparent);
-	}
-
-	.bell-item.static {
-		cursor: default;
-	}
-
-	.bell-item.unread {
-		background: color-mix(in srgb, var(--accent) 5%, transparent);
-	}
-
-	.bell-item-mark {
-		margin-left: auto;
-		flex-shrink: 0;
-		min-height: 24px;
-		padding: 2px 8px;
-		border: 1px solid var(--border);
-		border-radius: 6px;
-		background: var(--surface);
-		color: var(--text);
-		font: inherit;
-		font-size: 0.72rem;
-		white-space: nowrap;
-		cursor: pointer;
-	}
-
-	.bell-item-mark:hover {
-		border-color: var(--accent);
-	}
-
-	.bell-dot {
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		margin-top: 5px;
-		flex-shrink: 0;
-		background: transparent;
-	}
-
-	.bell-dot.on {
-		background: var(--accent);
-	}
-
-	.bell-item-text {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
-	}
-
-	.bell-item-title {
-		font-size: 0.84rem;
-		font-weight: 600;
-		color: var(--text);
-	}
-
-	.bell-item-body {
-		font-size: 0.78rem;
-		color: var(--text-muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.bell-item-meta {
-		font-size: 0.68rem;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: var(--text-muted);
 	}
 
 	.bell-viewall {

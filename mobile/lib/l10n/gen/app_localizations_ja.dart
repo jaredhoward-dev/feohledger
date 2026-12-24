@@ -1514,7 +1514,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get mfaEnforcedNotice =>
-      '組織で二要素認証が必須となっています。今はメールコードで認証し、後でWebアプリで認証アプリの設定を完了してください。';
+      '所属するワークスペースのいずれかで二要素認証が必須となっています。今はメールコードで認証し、後でWebアプリで認証アプリの設定を完了してください。';
 
   @override
   String get mfaCode => 'コード';
@@ -4084,6 +4084,11 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String exceptionDescriptionComplianceReviewRequiredUnlisted(String provider) {
     return '$provider による仕入先スクリーニングで確認が必要です（スクリーニング記録を参照）';
+  }
+
+  @override
+  String exceptionDescriptionComplianceScreeningFailed(String provider) {
+    return '制裁スクリーニングで $provider から有効な回答を得られませんでした';
   }
 
   @override

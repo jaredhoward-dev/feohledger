@@ -6,6 +6,7 @@ allow other bases. We treat USD as the pivot regardless to keep the
 contract identical between tiers.
 
 API: https://docs.openexchangerates.org/reference/latest-json
+     https://docs.openexchangerates.org/reference/historical-json
 
 Auth is via `?app_id=<key>` on every request. There is no rate-limit
 header to honor — quota is enforced by the provider as 429s.
@@ -14,13 +15,14 @@ header to honor — quota is enforced by the provider as 429s.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import httpx
 
-from app.services.fx_adapters.base import FXRate, quantize_rate
+from app.services.fx_adapters.base import FXRate, FXRateDateUnavailable, quantize_rate
 from app.services.fx_adapters.dispatcher import register_fx_adapter
+from app.utils.dates import utc_today
 
 logger = logging.getLogger(__name__)
 
@@ -62,10 +64,41 @@ class OpenExchangeRatesAdapter:
             response.raise_for_status()
             body = response.json()
 
-        rates: dict[str, float] = body.get("rates") or {}
         as_of_unix = body.get("timestamp")
         as_of = datetime.fromtimestamp(as_of_unix, tz=UTC) if as_of_unix else datetime.now(UTC)
+        return self._cross_rate(body, src, tgt, as_of)
 
+    async def get_rate_on(self, source: str, target: str, on: date) -> FXRate:
+        """The last rate published on the UTC day `on` (`historical/<day>.json`).
+
+        No `symbols` parameter: on this endpoint the provider documents it as
+        paid-plan only, and the whole table is one small response. The
+        provider documents today's file as the latest rates and says to ask
+        `latest.json` for them, so today does.
+        """
+        today = utc_today()
+        if on > today:
+            raise FXRateDateUnavailable(f"No rate is published yet for {on.isoformat()}")
+        if on == today:
+            return await self.get_rate(source, target)
+        if not self.app_id:
+            raise RuntimeError("openexchangerates adapter requires `api_key` in fx config")
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            response = await client.get(
+                f"{_BASE_URL}/historical/{on.isoformat()}.json",
+                params={"app_id": self.app_id, "prettyprint": "false"},
+            )
+            response.raise_for_status()
+            body = response.json()
+        as_of_unix = body.get("timestamp")
+        if not as_of_unix:
+            # Never assumed to be the day asked for.
+            raise FXRateDateUnavailable("openexchangerates did not date its rates")
+        as_of = datetime.fromtimestamp(as_of_unix, tz=UTC)
+        return self._cross_rate(body, source.upper(), target.upper(), as_of)
+
+    def _cross_rate(self, body: dict, src: str, tgt: str, as_of: datetime) -> FXRate:
+        rates: dict[str, float] = body.get("rates") or {}
         usd_to_src = _quantize(rates.get(src))
         usd_to_tgt = _quantize(rates.get(tgt))
         if usd_to_src is None or usd_to_tgt is None:

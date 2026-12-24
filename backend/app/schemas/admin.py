@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from app.api.pagination import PageMeta
@@ -146,7 +146,7 @@ class ResetUserPasswordResponse(AdminUserResponse):
 class UpdateUserRequest(BaseModel):
     full_name: str | None = Field(default=None, max_length=255)
     email: str | None = Field(default=None, max_length=320)
-    is_active: bool | None = None
+    is_active: StrictBool | None = None
     role_names: list[str] | None = None
     #: A second-factor proof, required only when `role_names` ADDS a
     #: name-gated system role, or a custom role holding a catalog permission,

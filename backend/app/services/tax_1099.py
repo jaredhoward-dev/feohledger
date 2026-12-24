@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import and_, case, extract, func, select, true
+from sqlalchemy import ColumnElement, and_, case, extract, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice import Invoice
@@ -527,6 +527,22 @@ def _box_summary(rows: Sequence[VendorReportRow], total_reportable: Decimal) -> 
     }
 
 
+@dataclass(frozen=True)
+class FiledAmountDifference:
+    """One filed form whose stored amount is not what would be filed now."""
+
+    form_type: str
+    filed_amount: Decimal
+    current_amount: Decimal
+
+    def to_dict(self) -> dict:
+        return {
+            "form_type": self.form_type,
+            "filed_amount": str(self.filed_amount),
+            "current_amount": str(self.current_amount),
+        }
+
+
 @dataclass
 class VendorReportRow:
     vendor_id: uuid.UUID
@@ -573,6 +589,18 @@ class VendorReportRow:
     # box measured against its own per-year threshold. ``over_threshold`` is
     # exactly "this tuple is non-empty" for every aggregated row.
     required_forms: tuple[str, ...] = ()
+    # Set by ``tax_1099_filed_state.mark_report`` from the year's stored
+    # filings, and only by it (decisions §905). Forms this payee would be
+    # filed on today that a filing in force for that form did not carry:
+    # a form is owed.
+    forms_owed_after_filing: tuple[str, ...] = ()
+    # Filed forms whose stored amount is not what would be filed today.
+    filed_amount_differences: tuple[FiledAmountDifference, ...] = ()
+
+    @property
+    def changed_since_filing(self) -> bool:
+        """The payee's state is not what the year's filing in force says."""
+        return bool(self.forms_owed_after_filing or self.filed_amount_differences)
 
     @property
     def needs_classification(self) -> bool:
@@ -631,6 +659,9 @@ class VendorReportRow:
             "unmapped_payment_count": self.unmapped_payment_count,
             "box_unallocated": str(self.box_unallocated),
             "required_forms": list(self.required_forms),
+            "changed_since_filing": self.changed_since_filing,
+            "forms_owed_after_filing": list(self.forms_owed_after_filing),
+            "filed_amount_differences": [d.to_dict() for d in self.filed_amount_differences],
         }
 
 
@@ -671,6 +702,10 @@ class Report1099:
     # (``currency_conversion.payment_reporting_amount_sql``), and counts the
     # rest on ``unconverted_payment_count`` instead.
     currency: str = FORM_1099_CURRENCY
+    # A filing in any status but ``rejected`` exists for ``year``. False until
+    # ``tax_1099_filed_state.mark_report`` has read the stored filings, which
+    # the report endpoint does on every read (decisions §905).
+    filing_in_force: bool = False
 
     def __post_init__(self) -> None:
         if self.threshold_usd is None:
@@ -705,6 +740,19 @@ class Report1099:
             "total_reportable_usd": total_reportable,
             "total_card_excluded": _total_card_excluded(self.rows),
             "unconverted_payment_count": _total_unconverted_payments(self.rows),
+            # The year's filing in force against the rows as they stand now
+            # (decisions §905). Every vendor row is counted, eligible or not:
+            # a filed vendor since marked ineligible still differs.
+            "filing_in_force": self.filing_in_force,
+            "vendor_count_changed_since_filing": sum(
+                1 for r in self.rows if r.changed_since_filing
+            ),
+            "vendor_count_form_owed_after_filing": sum(
+                1 for r in self.rows if r.forms_owed_after_filing
+            ),
+            "vendor_count_filed_amount_differs": sum(
+                1 for r in self.rows if r.filed_amount_differences
+            ),
             # Per-box split of exactly the boxes `total_reportable` covers.
             **_box_summary(eligible_over, total_reportable_dec),
         }
@@ -715,6 +763,108 @@ class Report1099:
             "generated_at": self.generated_at.isoformat(),
             "rows": [r.to_dict() for r in self.rows],
         }
+
+
+@dataclass(frozen=True)
+class Payment1099Shares:
+    """How the 1099 counts one ``Payment`` (joined to its ``Invoice``), as SQL:
+    the part it reports and the part the card settlement entity does. The two
+    amounts sum to the payment's US-dollar figure and mean nothing where
+    ``countable`` is false. A query using them joins ``lateral`` (``ON true``).
+    """
+
+    countable: ColumnElement[bool]
+    reportable_share: ColumnElement
+    card_share: ColumnElement
+    has_reportable_share: ColumnElement[bool]
+    has_card_share: ColumnElement[bool]
+    lateral: object
+
+
+def payment_1099_figure_sql():
+    """One ``Payment``'s US-dollar figure as the 1099 reads it (joined to its
+    ``Invoice``): the dollar leg, the amount of a dollar invoice, or the figure
+    a person recorded (decisions §901; this is that rung's one reader). Where
+    ``is_expressible`` is false the payment is left out of the box amount and
+    counted on ``unconverted_payment_count``."""
+    return payment_reporting_amount_sql(
+        reporting_currency=FORM_1099_CURRENCY,
+        payment_amount=Payment.amount,
+        payment_source_amount=Payment.source_amount,
+        payment_source_currency=Payment.source_currency,
+        invoice_currency=Invoice.currency,
+        payment_usd_reported_amount=Payment.usd_reported_amount,
+    )
+
+
+def payment_needs_usd_figure_sql() -> ColumnElement[bool]:
+    """A completed payment the 1099 leaves out for want of a US-dollar figure:
+    what ``unconverted_payment_count`` counts, as a predicate over ``Payment``
+    joined to ``Invoice``. Read by the History list's ``needs_usd_figure``
+    filter (decisions §912). Any tax year, any vendor: the caller narrows. A
+    completed payment with no completion time falls in no tax year, so the
+    1099 never counts it and a figure cannot be recorded for it: it is not
+    listed."""
+    return and_(
+        Payment.status == "completed",
+        Payment.completed_at.is_not(None),
+        ~payment_1099_figure_sql().is_expressible,
+    )
+
+
+def payment_1099_shares_sql() -> Payment1099Shares:
+    """The one rail rule of the 1099, read by the report's aggregate and by a
+    vendor's list of recorded figures (decisions §910)."""
+    is_card = card_payment_method_clause(Payment.method)
+    reported = payment_1099_figure_sql()
+    countable = reported.is_expressible
+    # One payment made on several rails (an ERP bill paid by cheque and card)
+    # carries its breakdown (decisions §396), and is split by it: the card
+    # parts go to `card_paid`, the rest to `ytd_paid`. Only when every part is a
+    # positive whole-cent amount and they sum EXACTLY to the payment (the
+    # writer already refused anything else; this re-checks it on every read),
+    # and the reported figure is the payment's own amount, in the currency the
+    # parts are in. Otherwise the payment counts as
+    # its `method` says, which for a split one is NULL: reportable, whole.
+    rails = rail_breakdown_sums_sql(Payment.rail_breakdown)
+    #
+    # A split payment counted at a RECORDED dollar figure (decisions §901) has
+    # parts in the invoice's currency and a total in dollars, so its card part
+    # is the same proportion of the dollar figure, rounded to the cent once;
+    # the reportable part is the remainder, so the two still sum to the figure.
+    # The rounding is Postgres `round(numeric, 2)`: half away from zero, so
+    # exactly half a cent goes to the card part (50.005 -> 50.01), never
+    # banker's rounding.
+    splits = rails.applies_to(Payment.amount)
+    split_own = and_(splits, reported.is_payment_amount)
+    split_recorded = and_(splits, reported.is_recorded_usd)
+    card_share = case(
+        (split_own, rails.card_amount),
+        (split_recorded, func.round(reported.amount * rails.card_amount / Payment.amount, 2)),
+        (is_card, reported.amount),
+        else_=Decimal("0"),
+    )
+    reportable_share = reported.amount - card_share
+    # The counts follow the amounts: a prorated part that rounds to $0.00 adds
+    # nothing to its side's total, so it is not counted as a payment there.
+    has_card_share = case(
+        (split_own, rails.card_amount > 0),
+        (split_recorded, card_share > 0),
+        else_=is_card,
+    )
+    has_reportable_share = case(
+        (split_own, rails.card_amount < rails.total_amount),
+        (split_recorded, reportable_share > 0),
+        else_=~is_card,
+    )
+    return Payment1099Shares(
+        countable=countable,
+        reportable_share=reportable_share,
+        card_share=card_share,
+        has_reportable_share=has_reportable_share,
+        has_card_share=has_card_share,
+        lateral=rails.lateral,
+    )
 
 
 async def build_1099_report(
@@ -746,8 +896,9 @@ async def build_1099_report(
     value. ``currency_conversion.payment_reporting_amount_sql`` resolves each
     payment's outflow into USD — the rate-locked ``source_amount`` when the
     payment carries a USD leg, otherwise ``amount`` when the invoice is already
-    in USD — and a payment
-    neither rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
+    in USD, otherwise the dollar figure a person recorded for it
+    (``services/payment_usd_figure``, decisions §901) — and a payment
+    no rung can establish is left OUT of ``ytd_paid`` / ``card_paid`` and
     counted on ``unconverted_payment_count`` instead. Nothing is converted at
     read time; a rate fetched on a read would make a filed historical total
     move under the reader.
@@ -765,31 +916,12 @@ async def build_1099_report(
     # skip — so the Decimal("0") coalesce fallback (never int 0, which can
     # promote the aggregate off Numeric and mis-classify a vendor sitting
     # exactly at the $600 threshold) still governs the empty case.
-    is_card = card_payment_method_clause(Payment.method)
-    reported = payment_reporting_amount_sql(
-        reporting_currency=FORM_1099_CURRENCY,
-        payment_amount=Payment.amount,
-        payment_source_amount=Payment.source_amount,
-        payment_source_currency=Payment.source_currency,
-        invoice_currency=Invoice.currency,
-    )
-    countable = reported.is_expressible
-    # One payment made on several rails (an ERP bill paid by cheque and card)
-    # carries its breakdown (decisions §396), and is split by it: the card
-    # parts go to `card_paid`, the rest to `ytd_paid`. Only when every part is a
-    # positive whole-cent amount and they sum EXACTLY to the payment (the
-    # writer already refused anything else; this re-checks it on every read),
-    # and the reported figure is the payment's own amount, in the currency the
-    # parts are in. Otherwise the payment counts as
-    # its `method` says, which for a split one is NULL: reportable, whole.
-    rails = rail_breakdown_sums_sql(Payment.rail_breakdown)
-    split = and_(rails.applies_to(Payment.amount), reported.is_payment_amount)
-    card_share = case((split, rails.card_amount), (is_card, reported.amount), else_=Decimal("0"))
-    reportable_share = reported.amount - card_share
-    has_card_share = case((split, rails.card_amount > 0), else_=is_card)
-    has_reportable_share = case((split, rails.card_amount < rails.total_amount), else_=~is_card)
-    reportable = and_(has_reportable_share, countable)
-    on_card = and_(has_card_share, countable)
+    shares = payment_1099_shares_sql()
+    countable = shares.countable
+    card_share = shares.card_share
+    reportable_share = shares.reportable_share
+    reportable = and_(shares.has_reportable_share, countable)
+    on_card = and_(shares.has_card_share, countable)
     # The paying invoice's GL coding is the box driver. Grouping by it as well
     # as by vendor keeps this ONE query: the per-vendor figures are recovered
     # by adding the buckets back up, which is exact (same Decimals), while the
@@ -831,7 +963,7 @@ async def build_1099_report(
             # filing — or the reverse — on a non-UTC server session.
             & (extract("year", func.timezone("UTC", Payment.completed_at)) == year),
         )
-        .outerjoin(rails.lateral, true())
+        .outerjoin(shares.lateral, true())
         .where(Vendor.organization_id == organization_id)
         .group_by(
             Vendor.id,

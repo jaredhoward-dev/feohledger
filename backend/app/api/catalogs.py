@@ -38,7 +38,12 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.pagination import PaginationParams, pagination_params
-from app.api.refusals import punchout_start_refusal_detail, refuse_places_after_edit
+from app.api.refusals import (
+    PUNCHOUT_CART_NOT_RETURNED,
+    punchout_cart_refusal_detail,
+    punchout_start_refusal_detail,
+    refuse_places_after_edit,
+)
 from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -68,15 +73,17 @@ from app.schemas.catalog import (
 )
 from app.services.audit_dispatch import dispatch_audit
 from app.services.catalog_service import (
+    CART_REFUSED_ACTION,
     apply_returned_cart,
     build_guided_buying_suggestion,
     build_requisition_lines_from_cart,
+    last_cart_refusal,
     resolve_punchout_adapter,
     start_punchout_session,
 )
 from app.services.gl_chart import resolve_gl_account_id
 from app.services.provider_credentials import normalize_host, settings_with_adapter_secrets
-from app.services.punchout_adapters import PunchoutError
+from app.services.punchout_adapters import PunchoutCart, PunchoutError
 from app.services.requisition_service import next_requisition_number, recompute_total
 from app.services.vendor_matching import get_vendor_in_scope
 from app.services.webhook_security import extract_signature_header, verify_hmac_sha256
@@ -390,7 +397,9 @@ async def guided_buying(
 # ---------------------------------------------------------------------------
 
 
-def _punchout_session_to_response(s: PunchoutSession) -> PunchoutSessionResponse:
+def _punchout_session_to_response(
+    s: PunchoutSession, *, refusal_code: str | None
+) -> PunchoutSessionResponse:
     items: list[dict] = []
     for raw in s.cart_items or []:
         raw_price = raw.get("unit_price")
@@ -417,6 +426,7 @@ def _punchout_session_to_response(s: PunchoutSession) -> PunchoutSessionResponse
         cart_items=items,
         cart_total=s.cart_total,
         currency=s.currency,
+        cart_refusal=punchout_cart_refusal_detail(refusal_code) if refusal_code else None,
         returned_at=s.returned_at.isoformat() if s.returned_at else None,
         converted_requisition_id=(
             str(s.converted_requisition_id) if s.converted_requisition_id else None
@@ -528,10 +538,10 @@ async def get_punchout_session(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     """View a punch-out session — start state, and the returned cart once the
-    supplier has posted it back."""
-    return _punchout_session_to_response(
-        await _get_punchout_session_or_404(db, session_id, entity_id)
-    )
+    supplier has posted it back, or why the last one posted was refused
+    (``cart_refusal``), which the supplier's own response never says."""
+    session = await _get_punchout_session_or_404(db, session_id, entity_id)
+    return _punchout_session_to_response(session, refusal_code=await last_cart_refusal(db, session))
 
 
 @router.post("/punchout/sessions/{session_id}/convert", response_model=PunchoutConvertResponse)
@@ -572,7 +582,7 @@ async def convert_punchout_session(
     if session.status != PunchoutSessionStatus.returned:
         raise HTTPException(
             status_code=422,
-            detail=f"Cannot convert a punch-out session in status '{session.status}'.",
+            detail=punchout_cart_refusal_detail(PUNCHOUT_CART_NOT_RETURNED),
         )
     # A requisition's currency drives its approval cap and the budget it
     # draws on, so it is never invented: a returned cart always names one
@@ -581,7 +591,7 @@ async def convert_punchout_session(
     if not session.currency:
         raise HTTPException(
             status_code=422,
-            detail="Cannot convert a punch-out session whose cart states no currency.",
+            detail=punchout_cart_refusal_detail("invalid_cart_currency"),
         )
 
     # Count existing requisitions for the convenience number (entity-agnostic).
@@ -903,7 +913,50 @@ async def create_item(
 #   - the BuyerCookie correlates the cart to exactly one pending session, and
 #   - EVERY rejection path returns 204 silently (a 4xx would enumerate tenants /
 #     cookies / the signing secret). No supplier secret / cart value is logged.
+#   - a verified cart refused for a pending session is recorded on the audit
+#     trail, and the buyer reads why on the session (`cart_refusal`).
+#   - a delivery that is not verified, or names no pending session, writes
+#     nothing to the workspace: it is counted by reason in the log (`_dropped`),
+#     and the panel tells a buyer who has waited what to check (decisions §913).
 # ===========================================================================
+
+
+# Why a returned cart was dropped. A closed vocabulary of our own codes: the one
+# log line `_dropped` writes is what the operator counts by reason (decisions
+# §913). Nothing here reaches the sender or the session.
+RETURN_DROP_REASONS = frozenset(
+    {
+        "oversized_body",
+        "bad_signature",
+        "unknown_tenant",
+        "no_buyer_cookie",
+        "buyer_cookie_mismatch",
+        "unknown_session",
+        "session_not_pending",
+        "cart_refused",
+    }
+)
+RETURN_DROPPED_LOG = "punchout_return_dropped reason=%s"
+
+
+def _silent_204() -> Response:
+    """The one answer this public route gives: accepted or dropped, to anyone."""
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _dropped(reason: str) -> Response:
+    """Drop a returned cart: count it for the operator, answer the silent 204.
+
+    The reason is one of ``RETURN_DROP_REASONS`` and goes to the log only. A
+    delivery that failed the signature, or named no session of ours, writes
+    nothing to any workspace (decisions §913): the buyer's panel says what to
+    check from the session's own age, not from anything an unverified sender
+    could set.
+    """
+    if reason not in RETURN_DROP_REASONS:
+        raise ValueError(f"unknown punch-out return drop reason: {reason}")
+    logger.warning(RETURN_DROPPED_LOG, reason)
+    return _silent_204()
 
 
 def _verify_return_signature(body: bytes, signature: str | None) -> bool:
@@ -938,7 +991,7 @@ async def punchout_cart_return(
     max_bytes = settings.punchout_return_max_bytes
     body = await read_body_capped(request, max_bytes, label="Punch-out return")
     if body is None:
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return _dropped("oversized_body")
     headers = dict(request.headers)
 
     # 2. Verify the shared-secret HMAC over the raw bytes (the gate).
@@ -946,19 +999,19 @@ async def punchout_cart_return(
         headers, "X-Punchout-Signature", "X-Signature", "X-Webhook-Signature"
     )
     if not _verify_return_signature(body, signature):
-        logger.warning("Punch-out return signature rejected")
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return _dropped("bad_signature")
 
     # 3. Resolve the tenant from the URL path. Never reveal which slugs exist.
     org = (
         await ctrl_db.execute(select(Organization).where(Organization.slug == tenant_slug))
     ).scalar_one_or_none()
     if org is None:
-        logger.warning("Punch-out return: unknown tenant")
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return _dropped("unknown_tenant")
 
     # 4. Parse the cart via the tenant's configured adapter. None = unparseable
-    #    or missing BuyerCookie → can't correlate → refuse silently.
+    #    or missing BuyerCookie. The return URL's own cookie then says which
+    #    session the buyer is waiting on, so the refusal can be recorded there;
+    #    without it we can't correlate → refuse silently.
     #    A provider we have no adapter for is refused rather than resolved to
     #    `mock`, whose `parse_order_message` reads a permissive dev envelope
     #    (`decisions.md` §29). Drop the cart the way every other rejection here
@@ -966,24 +1019,24 @@ async def punchout_cart_return(
     #    inbound webhook there is no retrying Access Point to ask again: the
     #    supplier posts this once from the buyer's browser, so a 5xx would only
     #    surface a stack trace to a probing supplier without recovering the cart.
+    cart: PunchoutCart | None = None
+    unusable = "unreadable_cart"
     try:
         # Parsing a cart needs no supplier credential, so the sealed shared
         # secret is not opened for this public, unauthenticated route.
-        adapter = resolve_punchout_adapter(org.settings)
+        cart = resolve_punchout_adapter(org.settings).parse_order_message(headers, body)
     except PunchoutError as exc:
-        logger.warning("Punch-out return rejected: %s", exc.code)
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-    cart = adapter.parse_order_message(headers, body)
-    if cart is None or not cart.buyer_cookie:
-        logger.warning("Punch-out return: unparseable cart or missing buyer cookie")
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        unusable = exc.code
+    if cart is not None and not cart.buyer_cookie:
+        cart = None
+    session_cookie = cart.buyer_cookie if cart is not None else buyer_cookie
+    if not session_cookie:
+        return _dropped("no_buyer_cookie")
 
     # The cookie may also ride in the query string (cXML BrowserFormPost echoes
     # the return URL); a mismatch between the two is a rejection.
-    if buyer_cookie and buyer_cookie != cart.buyer_cookie:
-        logger.warning("Punch-out return: buyer cookie mismatch")
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    if buyer_cookie and buyer_cookie != session_cookie:
+        return _dropped("buyer_cookie_mismatch")
 
     # 5. Short-lived tenant session (same shape as peppol_receive) — match the
     #    session by BuyerCookie, store the cart, audit. All on the tenant DB.
@@ -1000,28 +1053,49 @@ async def punchout_cart_return(
             session = (
                 await tenant_db.execute(
                     select(PunchoutSession)
-                    .where(PunchoutSession.buyer_cookie == cart.buyer_cookie)
+                    .where(PunchoutSession.buyer_cookie == session_cookie)
                     .with_for_update(of=PunchoutSession)
                 )
             ).scalar_one_or_none()
             if session is None:
-                logger.warning("Punch-out return: no matching session")
-                return Response(status_code=status.HTTP_204_NO_CONTENT)
+                return _dropped("unknown_session")
             # Only a pending session accepts a cart — a returned/converted one is
             # a redelivery; drop it silently (the cart is already stored).
             if session.status != PunchoutSessionStatus.pending:
-                logger.warning("Punch-out return: session not pending (redelivery)")
-                return Response(status_code=status.HTTP_204_NO_CONTENT)
+                return _dropped("session_not_pending")
 
             try:
+                if cart is None:
+                    raise PunchoutError(unusable)
                 apply_returned_cart(session, cart)
             except PunchoutError as exc:
-                # A mixed-currency cart (unsummable), an unstorable currency
-                # code, or a line a requisition could not hold
-                # (`invalid_cart_line`, decisions §650). PII-free reason code
-                # only — never the supplier payload.
+                # A cart we could not read, a mixed-currency one (unsummable), an
+                # unstorable currency code, or a line a requisition could not
+                # hold (`invalid_cart_line`, decisions §650). The supplier is
+                # told nothing; the buyer reads the reason on the session, which
+                # stays pending so a corrected cart is still accepted. PII-free
+                # reason code only — never the supplier payload.
                 logger.warning("Punch-out return: cart refused (%s)", exc.code)
-                return Response(status_code=status.HTTP_204_NO_CONTENT)
+                # Best effort: a refusal the buyer cannot be shown still answers
+                # 204 here, like every other rejection on this public route.
+                try:
+                    await dispatch_audit(
+                        tenant_db,
+                        correlation_id=uuid.uuid4(),
+                        organization_id=org.id,
+                        actor_id=session.requested_by_user_id,
+                        action=CART_REFUSED_ACTION,
+                        entity_type="punchout_session",
+                        entity_id=session.id,
+                        details={"provider": session.provider, "reason": exc.code},
+                    )
+                    await tenant_db.commit()
+                except Exception as audit_exc:  # noqa: BLE001
+                    logger.warning(
+                        "Punch-out return: could not record the refusal (%s)",
+                        audit_exc.__class__.__name__,
+                    )
+                return _dropped("cart_refused")
             await dispatch_audit(
                 tenant_db,
                 correlation_id=uuid.uuid4(),
@@ -1041,4 +1115,4 @@ async def punchout_cart_return(
     finally:
         await tenant_engine.dispose()
 
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return _silent_204()

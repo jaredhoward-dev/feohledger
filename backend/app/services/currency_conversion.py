@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import ColumnElement, and_, case, func, not_, or_, select
+from sqlalchemy import ColumnElement, and_, case, false, func, not_, or_, select
 
 from app.config import settings
 from app.models.virtual_card import VirtualCard
@@ -516,6 +516,11 @@ class PaymentReportingAmountSql:
     #: decisions §396) may apply them only then; any other figure would need a
     #: rate, and none is fetched on a read.
     is_payment_amount: ColumnElement[bool]
+    #: The figure is the US-dollar figure a person recorded for the payment
+    #: (rung 3, decisions §901): stated in dollars while the payment's own
+    #: amount, and any rail parts, are in the invoice's currency. Always false
+    #: when the caller passed no recorded figure or reports in another currency.
+    is_recorded_usd: ColumnElement[bool]
 
 
 def card_currency_sql(reporting_currency: str) -> ColumnElement[str]:
@@ -550,6 +555,11 @@ def card_currency_sql(reporting_currency: str) -> ColumnElement[str]:
     return func.upper(func.coalesce(VirtualCard.currency, reporting_currency))
 
 
+#: The one currency a recorded reporting figure is ever stated in: the
+#: ``payments.usd_reported_*`` columns hold US dollars by name (decisions §901).
+RECORDED_FIGURE_CURRENCY = "USD"
+
+
 def payment_reporting_amount_sql(
     *,
     reporting_currency: str,
@@ -557,6 +567,7 @@ def payment_reporting_amount_sql(
     payment_source_amount: ColumnElement,
     payment_source_currency: ColumnElement,
     invoice_currency: ColumnElement,
+    payment_usd_reported_amount: ColumnElement | None = None,
 ) -> PaymentReportingAmountSql:
     """Resolve a ``Payment`` row's outflow into the org's reporting currency.
 
@@ -577,6 +588,23 @@ def payment_reporting_amount_sql(
        the ordinary domestic case, and the only rung a single-currency tenant
        ever reaches, so its numbers are unchanged.
 
+    A third rung exists for one consumer only, and only in US dollars:
+
+    3. ``payment_usd_reported_amount`` when the caller passes it AND the
+       reporting currency is USD: the dollar figure a person recorded for a
+       completed payment neither rung above can state (decisions §901), with
+       its rate source and date on the row and its author on the audit trail.
+       It is last, so a payment the first two rungs resolve reads exactly as
+       before whatever is recorded on it (the writer refuses to record one
+       there anyway). The 1099 aggregate (``tax_1099``) is the only caller
+       that passes it. The home-currency rollups (dashboard, CFO analytics,
+       cash flow, payments summary, compliance, vendor risk) deliberately do
+       not, even for a tenant that reports in dollars: they state cash that
+       left the bank at a rate locked when it left, and this is a figure a
+       person worked out afterwards for a tax form. A caller reporting in any
+       other currency gets no third rung even if it passes the column, since
+       the figure is in dollars.
+
     Otherwise the figure is **not establishable** and both outputs say so.
     Deliberately no third rung that falls back to face value: unlike a spend
     dashboard (``reporting_amount_for_row``, which does fall back and flags
@@ -596,17 +624,21 @@ def payment_reporting_amount_sql(
     # An invoice with no known currency is NOT the reporting currency
     # (decisions §473): its payment amount is in a currency nobody recorded.
     invoice_leg = func.coalesce(invoice_currency_key_sql(invoice_currency) == tgt, False)
+    rungs = [(home_leg, payment_source_amount), (invoice_leg, payment_amount)]
+    if payment_usd_reported_amount is None or tgt != RECORDED_FIGURE_CURRENCY:
+        # No third rung at all: the column is not even named in the SQL.
+        recorded_leg = false()
+    else:
+        recorded_leg = and_(~home_leg, ~invoice_leg, payment_usd_reported_amount.isnot(None))
+        rungs.append((recorded_leg, payment_usd_reported_amount))
     return PaymentReportingAmountSql(
-        amount=case(
-            (home_leg, payment_source_amount),
-            (invoice_leg, payment_amount),
-            else_=None,
-        ),
-        is_expressible=or_(home_leg, invoice_leg),
+        amount=case(*rungs, else_=None),
+        is_expressible=or_(home_leg, invoice_leg, recorded_leg),
         is_payment_amount=and_(
             invoice_leg,
             or_(~home_leg, payment_source_amount == payment_amount),
         ),
+        is_recorded_usd=recorded_leg,
     )
 
 

@@ -51,6 +51,7 @@ from app.services.provider_credentials import (
     CredentialPathError,
     StoredCredentialUnopenableError,
     credential_status,
+    live_default_providers,
     reset_block,
     sealed_paths,
     update_secrets,
@@ -83,12 +84,18 @@ class ProviderCredentialStatus(BaseModel):
     #: of its independent admins confirms them. A save by any other admin
     #: keeps its block listed here.
     paused_blocks: list[str] = []
+    #: What an adapter block uses when the workspace's settings name no provider
+    #: (`FEOH_PEPPOL_PROVIDER` and the like), where that is not `mock`. Its key
+    #: is live then, so the settings page must not call it unused. Names only.
+    default_providers: dict[str, str] = {}
 
 
 async def _status_out(db: AsyncSession, org_id) -> ProviderCredentialStatus:
     paused = await config_suspension.suspended_keys(db, org_id, config_suspension.KIND_CREDENTIAL)
     return ProviderCredentialStatus(
-        **await credential_status(db, org_id), paused_blocks=sorted(paused)
+        **await credential_status(db, org_id),
+        paused_blocks=sorted(paused),
+        default_providers=live_default_providers(),
     )
 
 

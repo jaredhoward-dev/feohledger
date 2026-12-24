@@ -65,7 +65,7 @@ from app.db_engine import create_async_engine
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.payment import Payment
-from app.services import config_suspension
+from app.services import config_suspension, erp_writeback_outcome
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_adapters.base import reports_status_back
 from app.services.erp_status_sync import live_erp_report_of_kind
@@ -341,7 +341,15 @@ async def _sync_one_leg(
     ``payment_scheduled → paid`` transition must not be discarded because a
     later leg failed. There is no cross-leg invariant to keep atomic — each
     payment discharges its own invoice.
+
+    What became of the write-back is stored on the payment
+    (``erp_writeback_outcome``, §909), for display only: nothing here reads it.
+    A payment that has not settled, or whose invoice is not ``paid`` yet, keeps
+    NULL — its write-back is still to come.
     """
+    # Would this leg write to the ERP? Read by the failure handler below, so a
+    # tenant with nothing to write to is never told a write-back failed.
+    writeback_due = erp_error is not None
     try:
         payment = await db.get(Payment, payment_id)
         if payment is None:  # pragma: no cover — deleted between select and get
@@ -364,6 +372,9 @@ async def _sync_one_leg(
         from app.services.external_payment import EXTERNAL_PAYMENT_PROVIDER
 
         if payment.provider == EXTERNAL_PAYMENT_PROVIDER:
+            await erp_writeback_outcome.record_not_needed(
+                db, payment_id, erp_writeback_outcome.RECORDED_OUTSIDE
+            )
             return _SKIPPED, False
 
         # Resolve the ERP adapter for THIS leg, before taking the invoice lock.
@@ -389,7 +400,9 @@ async def _sync_one_leg(
         if erp_config is not None:
             from app.services.erp_adapters import get_erp_adapter
 
+            writeback_due = True
             adapter = get_erp_adapter(erp_config)
+            writeback_due = reports_status_back(adapter)
 
         # Row-lock the invoice before deciding whether to transition it —
         # backend/CLAUDE.md § Conventions: every status transition takes the row
@@ -497,12 +510,15 @@ async def _sync_one_leg(
         # of this pass (the `/sync-erp` retry) never writes it twice. A refusal
         # is recorded and flagged by the write-back itself and never undoes the
         # transition: the money moved.
-        if (
-            adapter is not None
-            and reports_status_back(adapter)
-            and invoice is not None
-            and invoice.status.value == "paid"
-        ):
+        if not writeback_due:
+            await erp_writeback_outcome.record_not_needed(
+                db,
+                payment_id,
+                erp_writeback_outcome.NO_ERP
+                if adapter is None
+                else erp_writeback_outcome.ERP_TAKES_NO_PAYMENTS,
+            )
+        elif invoice is not None and invoice.status.value == "paid":
             from app.models.workflow import WorkflowInstance
             from app.services.erp_payment_writeback import write_back_payment
 
@@ -535,6 +551,10 @@ async def _sync_one_leg(
             exc.__class__.__name__,
         )
         await db.rollback()
+        if writeback_due:
+            await erp_writeback_outcome.record_unsent(
+                db, payment_id, erp_writeback_outcome.SYNC_BACK_FAILED
+            )
         await _flag_sync_failure(
             db,
             payment_id=payment_id,
