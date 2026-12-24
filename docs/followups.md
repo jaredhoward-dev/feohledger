@@ -438,6 +438,10 @@ nobody re-reads outlives the thing it describes.
       an existing provider receives" reaches a provider that receives no personal
       data (Open Exchange Rates now also gets a rate date, corrected in § 3 with no
       notice and no change-log row).
+      DPA § 11 already promises breach notices to "the security or privacy
+      contact you have designated in your tenant"; the panel names sub-processor
+      notices only, so decide whether it should name breaches too (the breach
+      runbook now says to use it).
       **Durable fix, once approved.** In `/legal/dpa` § 8 item 1, replace from "It
       goes to your administrators because" to the end of the item with: "It goes to
       your administrators because they are the contact the Service holds for you.

@@ -108,7 +108,7 @@
 			maxlength="254"
 			autocomplete="off"
 			bind:value={email}
-			disabled={saving}
+			readonly={saving}
 			aria-invalid={error ? 'true' : undefined}
 			aria-describedby={error ? `${uid}-error ${uid}-hint` : `${uid}-hint`}
 			data-testid="privacy-contact-email"
