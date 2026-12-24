@@ -402,6 +402,8 @@ STEP_UP_OPERATION_CONFIG_DISCARD = "config_discard"
 # (decisions §731, §733). Both take the ACCOUNT step-up.
 STEP_UP_OPERATION_ACCOUNT_EXPORT = "account_export"
 STEP_UP_OPERATION_ACCOUNT_ERASURE = "account_erasure"
+# Changing the account's own address (`api/account_email`, decisions §952).
+STEP_UP_OPERATION_ACCOUNT_EMAIL_CHANGE = "account_email_change"
 STEP_UP_OPERATIONS = (
     "totp_enroll",
     "totp_disable",
@@ -435,6 +437,7 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_CONFIG_DISCARD,
     STEP_UP_OPERATION_ACCOUNT_EXPORT,
     STEP_UP_OPERATION_ACCOUNT_ERASURE,
+    STEP_UP_OPERATION_ACCOUNT_EMAIL_CHANGE,
 )
 # The subset `require_sensitive_step_up` (and `require_account_step_up`)
 # gates. A passkey assertion for one of
@@ -473,6 +476,7 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_CONFIG_DISCARD,
         STEP_UP_OPERATION_ACCOUNT_EXPORT,
         STEP_UP_OPERATION_ACCOUNT_ERASURE,
+        STEP_UP_OPERATION_ACCOUNT_EMAIL_CHANGE,
     }
 )
 
@@ -501,7 +505,7 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|workspace_owner_claim_cosign|ownership_dispute_file|ownership_dispute_decide"
             "|workspace_owner_account|workspace_owner_confirm"
             "|admin_independence_confirm|config_reconfirm|config_discard"
-            "|account_export|account_erasure)$"
+            "|account_export|account_erasure|account_email_change)$"
         ),
     )
 

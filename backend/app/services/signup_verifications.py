@@ -72,9 +72,13 @@ async def forget_address(db: AsyncSession, address: str) -> int:
 
 async def purge_expired_once(now: datetime | None = None) -> VerificationPurgeResult:
     """Delete the verifications that expired more than :data:`PURGE_AFTER` ago."""
+    from app.services import email_change  # it uses `forget_address` above
+
     cutoff = (now or datetime.now(UTC)) - PURGE_AFTER
     async with control_session_factory() as db:
         purged = await _delete_unlocked(db, EmailVerification.expires_at < cutoff)
+        # The other table of addresses typed and never confirmed (§952).
+        await email_change.purge_expired(db, now=cutoff)
         await db.commit()
     if purged:
         logger.info("[signup-verifications] purged %d expired verification(s)", purged)

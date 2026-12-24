@@ -1329,6 +1329,14 @@ async def _issue_and_send_reset(
     except Exception:  # noqa: BLE001
         logger.exception("Forgot-password token not minted (user=%s)", user_id)
         return
+    # The person may have changed their address since the request read it. Asked
+    # after the mint: a change that commits later than this ends the link
+    # itself (`services/email_change.end_mailed_links`, decisions §952).
+    async with control_session_factory() as db:
+        current = (await db.execute(select(User.email).where(User.id == user_id))).scalar()
+    if current is None or normalize_email(current) != normalize_email(to):
+        logger.info("Password reset not mailed: the address changed (user=%s)", user_id)
+        return
     reset_url = _password_reset_url(org, token, platform_host=platform_host)
     if reset_url is None:
         logger.warning(

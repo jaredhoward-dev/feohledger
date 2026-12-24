@@ -17,6 +17,7 @@ from app.models.contract import Contract, ContractLineItem, ContractStatus, Cont
 from app.models.credit_memo import CreditMemo
 from app.models.data_subject_request import DataSubjectRequest
 from app.models.discount import DiscountOffer
+from app.models.email_change import EmailChangeRequest
 from app.models.entity import Entity
 from app.models.exception import Exception as APException
 from app.models.expense import (
@@ -160,6 +161,7 @@ __all__ = [
     "CreditMemo",
     "DataSubjectRequest",
     "DiscountOffer",
+    "EmailChangeRequest",
     "EmailVerification",
     "Entity",
     "APException",

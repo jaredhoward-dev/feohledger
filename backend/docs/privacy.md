@@ -1171,6 +1171,7 @@ spool file like the complete DSAR bundle and never stored:
     "assistant_usage": [{ "period", "input_tokens", "output_tokens", "turns", "workspace" }],
     "ownership_disputes": [ /* as in a workspace's export, plus "workspace" */ ],
     "ownership_claims": [ /* as in a workspace's export, plus "workspace" */ ]
+    // `account` also has `email_changed_at` and a waiting `email_change_pending`.
     // Not listed: a signup verification that has not been purged yet.
   },
   "record_counts": { "passkeys": 1, "workspaces": 2 /* … */ }

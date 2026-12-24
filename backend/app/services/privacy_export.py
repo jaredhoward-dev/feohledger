@@ -91,6 +91,7 @@ from app.models.data_subject_request import (
     SUBJECT_VENDOR_USER,
     DataSubjectRequest,
 )
+from app.models.email_change import EmailChangeRequest
 from app.models.expense import Expense, ExpenseReport
 from app.models.invoice import Invoice
 from app.models.legal_acceptance import LegalAcceptance
@@ -1338,6 +1339,13 @@ async def build_account_export(
         .scalars()
         .all()
     )
+    email_change_pending = (
+        await control_db.execute(
+            select(EmailChangeRequest.new_email).where(
+                EmailChangeRequest.user_id == user_id, EmailChangeRequest.expires_at > now
+            )
+        )
+    ).scalar_one_or_none()
     disputes = (
         (
             await control_db.execute(
@@ -1382,6 +1390,9 @@ async def build_account_export(
         "account": {
             "id": str(user.id),
             "email": user.email,
+            "email_changed_at": _jsonable(user.email_changed_at),
+            # The address they asked to change to and have not confirmed.
+            "email_change_pending": email_change_pending,
             "full_name": user.full_name,
             "locale": user.locale,
             "is_active": user.is_active,

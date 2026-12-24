@@ -120,6 +120,11 @@ class User(Base, TimestampMixin):
     #: tombstone address it also leaves is a shape any address could have.
     erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    #: When the person last changed their own address (decisions §952): an
+    #: approval link mailed before then is in a mailbox that is no longer
+    #: theirs to answer from, and is refused (``api/email_actions``).
+    email_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     # MFA — TOTP shared secret + enrollment metadata. `mfa_secret` holds the
     # SEALED base32 TOTP seed; it's populated during enrollment and only
     # treated as "active" once `mfa_enabled` flips true (after the user

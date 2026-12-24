@@ -7,6 +7,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.api import (
     access_reviews,
+    account_email,
     account_privacy,
     adaptive_workflows,
     admin,
@@ -827,6 +828,7 @@ app.include_router(invitations.router, prefix="/api")
 app.include_router(memberships.router, prefix="/api")
 # The person's own account export and account deletion (decisions §731, §733).
 app.include_router(account_privacy.router, prefix="/api")
+app.include_router(account_email.router, prefix="/api")
 # The workspace owner's transfer and admin recovery (decisions §703, Owner model).
 app.include_router(workspace_owner.router, prefix="/api")
 # Platform support's ownership-dispute screen (decisions §709).

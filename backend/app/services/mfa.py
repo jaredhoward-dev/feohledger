@@ -403,6 +403,13 @@ async def issue_email_otp(user_id: uuid.UUID) -> str:
     return code
 
 
+async def clear_email_otp(user_id: uuid.UUID) -> None:
+    """Drop the account's outstanding emailed code: its mailbox changed
+    (``services/email_change``, decisions §952)."""
+    r = await get_redis()
+    await r.delete(_email_otp_key(user_id))
+
+
 async def _claim_otp(r, key: str) -> bool:
     """Single-use claim on a matched email OTP: whoever's DELETE removes the key
     wins, and only that caller is told the code verified.
