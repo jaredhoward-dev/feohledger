@@ -329,6 +329,12 @@ export const messages = {
 		'Der Screening-Verlauf konnte nicht geladen werden.',
 	'vendors.screening.queue.history.empty': 'Noch kein Screening-Verlauf vorhanden.',
 	'vendors.screening.queue.history.score': 'Wert {score}',
+	'vendors.screening.history.merged':
+		'Prüfung von {name}, mit diesem Lieferanten zusammengeführt',
+	'vendors.screening.history.mergedDeleted':
+		'Prüfung eines zusammengeführten, inzwischen gelöschten Lieferanten',
+	'vendors.screening.history.unknown':
+		'Nach einer Zusammenführung ist nicht bekannt, welcher Lieferant hier geprüft wurde',
 	'vendors.screening.queue.close': 'Schließen',
 	'vendors.screening.queue.toast.loadFailed':
 		'Die Screening-Prüfwarteschlange konnte nicht geladen werden',

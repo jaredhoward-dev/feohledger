@@ -47,6 +47,7 @@
 	} from '#lib/api/enrichment.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
+	import { screenedVendorNote } from '#lib/utils/screenedVendorNote.ts';
 	import { isAllowed, refusalText, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
 	import { tick } from 'svelte';
 
@@ -722,6 +723,7 @@
 			<ul class="timeline">
 				{#each history as check (check.id)}
 					{@const screened = asScreeningStatus(check.result)}
+					{@const note = screenedVendorNote(check, m)}
 					<li class="timeline-item">
 						<span class="timeline-when">{fmt(check.checked_at)}</span>
 						<span class="timeline-body">
@@ -736,6 +738,9 @@
 							{/if}
 							{#if check.risk_score}
 								<span class="muted">{m('vendors.modal.scoreLabel', { score: check.risk_score })}</span>
+							{/if}
+							{#if note}
+								<span class="muted">{note}</span>
 							{/if}
 						</span>
 					</li>

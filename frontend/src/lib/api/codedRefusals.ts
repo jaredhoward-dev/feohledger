@@ -1844,6 +1844,8 @@ const BUILDERS: Record<string, Builder> = {
 	// `params.change_types` names the contested types for the API reader; the
 	// sentence does not need them.
 	vendor_merge_pending_change_conflict: fixed('refusal.vendorMergePendingChangeConflict'),
+	// A duplicate's own sanctions hit nobody has decided (decisions §946).
+	vendor_merge_unresolved_screen: fixed('refusal.vendorMergeUnresolvedScreen'),
 	// Its `params.realms` names the ERP companies in conflict, for the API
 	// reader; the sentence does not need them (decisions §373).
 	vendor_merge_erp_link_conflict: fixed('refusal.vendorMergeErpLinkConflict'),

@@ -1908,6 +1908,7 @@ describe('the vendor merge refusals (`services/vendor_merge.py`)', () => {
 		['vendor_merge_invalid_id', 'refusal.vendorMergeInvalidId'],
 		['vendor_merge_cross_entity', 'refusal.vendorMergeCrossEntity'],
 		['vendor_merge_blocked_duplicate', 'refusal.vendorMergeBlockedDuplicate'],
+		['vendor_merge_unresolved_screen', 'refusal.vendorMergeUnresolvedScreen'],
 		['vendor_merge_erp_link_conflict', 'refusal.vendorMergeErpLinkConflict']
 	];
 
