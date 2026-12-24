@@ -46,7 +46,7 @@ const sections: GuideSection[] = [
 					'{ui:org.section.extraction}: choose how invoice data is read from uploaded files, either the platform’s AI (charged per extraction) or your own provider key.',
 					'{ui:org.section.emailIntake}: create your organization’s [[email-intake]] address. Vendors email invoices to it and each attachment becomes an invoice. Treat it like a password: if it leaks, click {ui:org.emailIntake.rotate}, and give vendors the new address, because mail to the old one is dropped.',
 					'{ui:org.section.chat}: post approval events to a Slack or Microsoft Teams channel.',
-					'{ui:org.section.adapterKeys}: enter, replace or remove the key of an outside service, such as {ui:org.adapterKeys.block.sanctions} or {ui:org.adapterKeys.block.fx}. A key can be entered only once a provider is turned on, which FeohLedger support does. A saved key is never shown again, and saving one asks for your second factor. For {ui:org.adapterKeys.block.punchout}, enter the secret together with the supplier’s host: it is sent only there.'
+					'{ui:org.section.adapterKeys}: enter, replace or remove the key of an outside service, such as {ui:org.adapterKeys.block.sanctions} or {ui:org.adapterKeys.block.fx}. For company data, exchange rates, PEPPOL and supplier catalogs, choose the provider there first and save it, then enter its key. Changing the provider or its address removes the stored key. Sanctions screening is turned on by FeohLedger support. A saved key is never shown again, and saving one asks for your second factor. For {ui:org.adapterKeys.block.punchout}, enter the secret together with the supplier’s host: it is sent only there.'
 				]
 			}
 		]

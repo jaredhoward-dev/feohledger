@@ -10,6 +10,7 @@
 import { api } from '#lib/api.ts';
 import { withSensitiveStepUp } from '#lib/stores/sensitiveStepUp.svelte.ts';
 import type {
+	AdapterProviders,
 	CredentialBlock,
 	ProviderCredentialStatus,
 	ProviderCredentialUpdate
@@ -38,3 +39,16 @@ export const updateProviderCredentials = (block: CredentialBlock, body: Provider
  */
 export const resetProviderCredentials = (block: CredentialBlock) =>
 	api.delete<ProviderCredentialStatus>(`${BASE}/${block}`);
+
+const PROVIDERS = '/api/organization/adapter-providers';
+
+/** Which provider each single-key adapter block uses
+ *  (`backend/app/api/organization_adapter_providers.py`, decisions §936). */
+export const getAdapterProviders = () => api.get<AdapterProviders>(PROVIDERS);
+
+/** Change a block's provider or the fields beside it: only the keys sent, null
+ *  clears one. A new provider or host drops the block's stored key. */
+export const updateAdapterProvider = (
+	block: CredentialBlock,
+	body: Record<string, string | null>
+) => api.put<AdapterProviders>(`${PROVIDERS}/${block}`, body);

@@ -351,6 +351,10 @@ export const messages = {
 	'refusal.commerceSyncNotRetryable': "再試行できるのは、失敗した送信か、SKU またはロケーション未割り当てでスキップされた送信のみです。",
 	'refusal.commerceSyncNotFound': "在庫同期が見つかりません。",
 	'refusal.commerceUnknownEntity': "割り当てた子会社が存在しません。",
+	'refusal.adapterProviderUnknown': "FeohLedger はそのプロバイダーとの連携に対応していません。",
+	'refusal.adapterHostInvalid': "https:// で始まる公開ウェブアドレスを、ユーザー名、クエリ、フラグメントを含めずに入力してください。",
+	'refusal.adapterHostRequired': "PEPPOL アクセスポイントのアドレスを入力してください。",
+	'refusal.adapterSenderInvalid': "PEPPOL 送信者のスキーム（数字のみ、例: 0088）と ID を一緒に入力してください。",
 	'refusal.commerceUnknownProvider': "そのコマースプラットフォームには対応していません。",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

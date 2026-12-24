@@ -351,6 +351,10 @@ export const messages = {
 	'refusal.commerceSyncNotRetryable': "Solo se puede reintentar un envío fallido, o uno omitido por un SKU o una ubicación sin asignar.",
 	'refusal.commerceSyncNotFound': "No se encontró la sincronización de inventario.",
 	'refusal.commerceUnknownEntity': "Una filial asignada no existe.",
+	'refusal.adapterProviderUnknown': "FeohLedger no tiene integración para ese proveedor.",
+	'refusal.adapterHostInvalid': "Introduzca una dirección web pública que empiece por https://, sin nombre de usuario, consulta ni fragmento.",
+	'refusal.adapterHostRequired': "Introduzca la dirección de su punto de acceso PEPPOL.",
+	'refusal.adapterSenderInvalid': "Introduzca juntos el esquema del emisor PEPPOL (solo dígitos, por ejemplo 0088) y su ID.",
 	'refusal.commerceUnknownProvider': "Esa plataforma de comercio no es compatible.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
