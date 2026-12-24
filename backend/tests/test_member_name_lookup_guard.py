@@ -202,6 +202,19 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         ),
         "erase_user": (3, PRIVACY, "the subject, as a member of the asking workspace, locked"),
     },
+    "app/services/report_leavers.py": {
+        "owe": (
+            1,
+            MEMBERS,
+            "the address of a person whose membership is ending here, to take off this "
+            "workspace's reports; kept in the outbox until that is done, never shown",
+        ),
+        "without_members": (
+            1,
+            MEMBERS,
+            "which of these addresses an active member of this workspace holds",
+        ),
+    },
     "app/services/privacy_export.py": {
         "resolve_subject_id": (2, PRIVACY, "the subject, as a member of the asking workspace"),
     },
