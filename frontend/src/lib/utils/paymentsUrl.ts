@@ -1,6 +1,7 @@
 /**
  * The `/payments` query parameters that are not plain strings: the `?run=`
- * deep link and the queue's `?currency=` filter. Pure, so the parsing and the
+ * deep link, the queue's `?currency=` filter and History's
+ * `?needs_usd_figure=` filter. Pure, so the parsing and the
  * chip roster are unit-tested apart from the 5,000-line page.
  */
 
@@ -14,6 +15,18 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function runIdFromUrl(params: Pick<URLSearchParams, 'get'>): string | null {
 	const raw = params.get('run')?.trim() ?? '';
 	return UUID_RE.test(raw) ? raw.toLowerCase() : null;
+}
+
+/**
+ * History's "no USD figure" filter (`?needs_usd_figure=true`): the completed
+ * payments the 1099 leaves out for want of a US-dollar figure, resolved by
+ * the server (`GET /api/payments?needs_usd_figure=true`, decisions §913).
+ * Only the exact value `true` turns it on; `/tax` links here with it.
+ */
+export const NEEDS_USD_FIGURE_PARAM = 'needs_usd_figure';
+
+export function needsUsdFigureFromUrl(params: Pick<URLSearchParams, 'get'>): boolean {
+	return params.get(NEEDS_USD_FIGURE_PARAM) === 'true';
 }
 
 /**

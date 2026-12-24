@@ -36,6 +36,9 @@ function payment(overrides: Record<string, unknown> = {}) {
 		usd_reported_rate_source: null,
 		usd_reported_as_of: null,
 		usd_reported_at: null,
+		// The server's verdict on recording a figure for this reader: `null`
+		// offers the action (decisions §913; `usd-figure-verdict.spec.ts`).
+		usd_figure_refusal: null,
 		...overrides
 	};
 }
@@ -306,7 +309,16 @@ test.describe('/payments: a completed payment’s US-dollar figure', () => {
 	test('a payment in US dollars is not offered the action', async ({
 		page
 	}) => {
-		await mockHistory(page, () => payment({ currency: 'USD' }));
+		await mockHistory(page, () =>
+			payment({
+				currency: 'USD',
+				usd_figure_refusal: {
+					code: 'payment_usd_figure_established',
+					message: 'This payment was made in US dollars, so its own amount is the figure.',
+					params: { basis: 'invoice_currency' }
+				}
+			})
+		);
 		await openHistory(page);
 		await expect(page.getByRole('button', { name: 'Remittance' })).toBeVisible();
 		await expect(usdAction(page)).toHaveCount(0);
@@ -317,7 +329,14 @@ test.describe('/payments: a completed payment’s US-dollar figure', () => {
 		tenantClerk
 	}) => {
 		await signInAndWait(page, tenantClerk);
-		await mockHistory(page, () => payment());
+		await mockHistory(page, () =>
+			payment({
+				usd_figure_refusal: {
+					code: 'role_not_permitted',
+					message: 'Your role does not permit this action.'
+				}
+			})
+		);
 		await openHistory(page);
 		await expect(page.getByText('E2E-USD-001').first()).toBeVisible();
 		await expect(usdAction(page)).toHaveCount(0);

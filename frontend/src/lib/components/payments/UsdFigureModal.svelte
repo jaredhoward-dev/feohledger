@@ -13,7 +13,8 @@
 	 * and the form opens on it: saving is then a correction.
 	 *
 	 * Who sees the action and for which rows is the caller's
-	 * (`utils/paymentUsdFigure.ts::canRecordUsdFigure` on /payments). A refusal
+	 * (`utils/paymentUsdFigure.ts::usdFigureOffer` on /payments, from the row's
+	 * server verdict). A refusal
 	 * (`payment_usd_figure_*`: a dollar leg already on the payment, a rate date
 	 * outside its window, a year already filed) is stated in place, localized by
 	 * the API client, and the dialog stays open so nothing typed is lost.

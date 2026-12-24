@@ -2,31 +2,61 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	USD_FIGURE_SOURCE_MAX,
-	canRecordUsdFigure,
+	usdFigureOffer,
 	hasRecordedUsdFigure,
 	usdFigureBody,
 	usdFigureConfirmBody
 } from './paymentUsdFigure';
 
-describe('canRecordUsdFigure', () => {
-	it('offers a completed payment in another currency', () => {
-		expect(canRecordUsdFigure({ status: 'completed', currency: 'CAD' })).toBe(true);
+describe('usdFigureOffer', () => {
+	const refusal = (code: string) => ({ code, message: 'server sentence' });
+
+	it('offers a row the server accepts, as a first figure or a correction', () => {
+		expect(usdFigureOffer({ usd_figure_refusal: null, usd_reported_amount: null })).toEqual({
+			show: true,
+			correcting: false,
+			refusal: null
+		});
+		expect(usdFigureOffer({ usd_figure_refusal: null, usd_reported_amount: '2190.00' })).toEqual({
+			show: true,
+			correcting: true,
+			refusal: null
+		});
 	});
 
-	it('offers a completed payment whose currency is unknown', () => {
-		expect(canRecordUsdFigure({ status: 'completed', currency: null })).toBe(true);
-		expect(canRecordUsdFigure({ status: 'completed' })).toBe(true);
+	it('offers nothing when no verdict arrived (fail closed)', () => {
+		expect(usdFigureOffer({ usd_reported_amount: null })).toEqual({ show: false });
+		expect(usdFigureOffer({ usd_reported_amount: '2190.00' })).toEqual({ show: false });
 	});
 
-	it('does not offer a payment in US dollars, however the code is cased', () => {
-		expect(canRecordUsdFigure({ status: 'completed', currency: 'USD' })).toBe(false);
-		expect(canRecordUsdFigure({ status: 'completed', currency: ' usd ' })).toBe(false);
-	});
-
-	it('does not offer a payment that has not completed', () => {
-		for (const status of ['pending', 'processing', 'failed', 'cancelled'] as const) {
-			expect(canRecordUsdFigure({ status, currency: 'CAD' })).toBe(false);
+	it('hides the action where it does not apply to the row or the reader', () => {
+		for (const code of [
+			'role_not_permitted',
+			'payment_usd_figure_not_completed',
+			'payment_usd_figure_established'
+		]) {
+			expect(
+				usdFigureOffer({ usd_figure_refusal: refusal(code), usd_reported_amount: null })
+			).toEqual({ show: false });
 		}
+	});
+
+	it('keeps a correction in a filed year on the row, refused with its reason', () => {
+		const filed = { ...refusal('payment_usd_figure_year_filed'), params: { tax_year: 2026 } };
+		expect(usdFigureOffer({ usd_figure_refusal: filed, usd_reported_amount: '2190.00' })).toEqual({
+			show: true,
+			correcting: true,
+			refusal: filed
+		});
+	});
+
+	it('shows a refusal this build does not know rather than hiding it', () => {
+		const later = refusal('payment_usd_figure_some_later_rule');
+		expect(usdFigureOffer({ usd_figure_refusal: later, usd_reported_amount: null })).toEqual({
+			show: true,
+			correcting: false,
+			refusal: later
+		});
 	});
 });
 

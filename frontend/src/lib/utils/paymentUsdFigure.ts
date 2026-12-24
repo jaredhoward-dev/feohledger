@@ -1,9 +1,10 @@
 /**
  * Recording a completed payment's US-dollar figure for the 1099
- * (`PUT /api/payments/{id}/usd-reported-amount`, decisions §901): which
- * History rows offer the action, and the request body built from the dialog's
- * three fields. Pure, so both are unit-tested without a page.
+ * (`PUT /api/payments/{id}/usd-reported-amount`, decisions §901): how a
+ * History row offers the action (from the server's verdict, §913), and the
+ * request body built from the dialog's three fields. Pure, so both are unit-tested without a page.
  */
+import { ROLE_NOT_PERMITTED, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import type { PaymentUsdFigureBody } from '#lib/api/payments.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
 import type { Payment } from '#lib/types/payment.ts';
@@ -12,18 +13,43 @@ import type { Payment } from '#lib/types/payment.ts';
 export const USD_FIGURE_SOURCE_MAX = 200;
 
 /**
- * Whether a payment row offers "USD figure". The server's gate
- * (`payment_usd_figure.usd_figure_refusal`) takes a `completed` payment whose
- * invoice is not in US dollars and that has no dollar leg locked at
- * international prepare. The payment payload states the first two; the dollar
- * leg (`source_amount`) is not on it, so a row with one is still offered and
- * the server answers 409 `payment_usd_figure_established`, localized in the
- * dialog. A payment whose currency is unknown (`null`) has no dollar figure
- * either and is offered. Permission is the caller's check.
+ * The refusals that mean the action does not apply to this row at all, so it
+ * is not shown: the reader's role, a payment that has not completed, and one
+ * that already states its dollar figure (a dollar leg, or a dollar invoice).
+ * Any other refusal is about a figure the reader can see on the row (a
+ * correction in a filed tax year), so the action stays, disabled, with the
+ * reason (frontend/docs/ui-patterns.md § Whether to offer an action).
  */
-export function canRecordUsdFigure(p: Pick<Payment, 'status' | 'currency'>): boolean {
-	if (p.status !== 'completed') return false;
-	return (p.currency ?? '').trim().toUpperCase() !== 'USD';
+const NOT_APPLICABLE = new Set([
+	ROLE_NOT_PERMITTED,
+	'payment_usd_figure_not_completed',
+	'payment_usd_figure_established'
+]);
+
+export type UsdFigureOffer =
+	| { show: false }
+	| {
+			show: true;
+			/** A figure is recorded: the action corrects it. */
+			correcting: boolean;
+			/** `null` when the action may be pressed, else why not. */
+			refusal: ActionRefusal;
+	  };
+
+/**
+ * How a History row offers the US-dollar figure, from the server's verdict on
+ * the row (`usd_figure_refusal`: the permission, then
+ * `payment_usd_figure.usd_figure_write_refusal`, the rule the `PUT` applies;
+ * decisions §913). Never the rule restated: a row without the verdict offers
+ * nothing (fail closed, like the row's other actions).
+ */
+export function usdFigureOffer(
+	p: Pick<Payment, 'usd_figure_refusal' | 'usd_reported_amount'>
+): UsdFigureOffer {
+	const refusal = p.usd_figure_refusal;
+	if (refusal === undefined) return { show: false };
+	if (refusal !== null && NOT_APPLICABLE.has(refusal.code)) return { show: false };
+	return { show: true, correcting: hasRecordedUsdFigure(p), refusal };
 }
 
 /** Whether the payment already carries a recorded figure (the dialog then
