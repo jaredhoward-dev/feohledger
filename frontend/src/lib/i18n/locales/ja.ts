@@ -2772,6 +2772,14 @@ export const messages = {
 	'catalogs.punchout.toast.converted': '購買依頼 {number} を作成しました',
 	'catalogs.punchout.toast.alreadyConverted': '購買依頼 {number} はすでに作成されています',
 	'catalogs.punchout.toast.convertFailed': '変換に失敗しました',
+	'catalogs.punchout.resume.heading': '開いたままのセッション',
+	'catalogs.punchout.resume.started': '開始: {date}',
+	'catalogs.punchout.resume.cartLines': 'カートの明細数: {count}',
+	'catalogs.punchout.resume.open': '再開',
+	'catalogs.punchout.resume.openAria': '{date} に開始したセッションを再開',
+	'catalogs.punchout.resume.opening': '開いています…',
+	'catalogs.punchout.resume.loadFailed': '開いたままのセッションを読み込めませんでした。',
+	'catalogs.punchout.toast.resumeFailed': 'セッションを開けませんでした',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': '予算',

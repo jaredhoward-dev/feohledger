@@ -249,6 +249,31 @@ export interface PunchoutSession {
 	updated_at: string;
 }
 
+/** One of the caller's own open sessions on a catalog: the panel's way back
+ *  to a session it no longer holds (decisions §939). A summary only; opening
+ *  one reads the whole `PunchoutSession`. */
+export interface PunchoutSessionSummary {
+	id: string;
+	catalog_id: string;
+	status: string;
+	cart_line_count: number;
+	cart_total: MoneyAmount;
+	currency: string | null;
+	created_at: string;
+	returned_at: string | null;
+}
+
+/**
+ * The sessions the panel offers to resume: the ones a buyer can still act on.
+ * The server lists only these; a status this build does not know is left out
+ * all the same, since the panel would have nothing to offer on it.
+ */
+export function resumablePunchoutSessions(
+	sessions: PunchoutSessionSummary[]
+): PunchoutSessionSummary[] {
+	return sessions.filter((s) => s.status === 'pending' || s.status === 'returned');
+}
+
 export interface PunchoutConvertResponse {
 	session_id: string;
 	requisition_id: string;

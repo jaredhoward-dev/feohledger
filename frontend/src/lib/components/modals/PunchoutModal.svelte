@@ -1,12 +1,15 @@
 <script lang="ts">
-	import type { Catalog, PunchoutSession } from '#lib/types/catalog.ts';
+	import { onMount } from 'svelte';
+	import type { Catalog, PunchoutSession, PunchoutSessionSummary } from '#lib/types/catalog.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import {
 		punchoutStatusLabelKey,
-		punchoutStatusTone
+		punchoutStatusTone,
+		resumablePunchoutSessions
 	} from '#lib/types/catalog.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Money from '#lib/components/ui/Money.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
@@ -16,8 +19,10 @@
 	import {
 		startPunchout,
 		getPunchoutSession,
-		convertPunchoutSession
+		convertPunchoutSession,
+		listOpenPunchoutSessions
 	} from '#lib/api/catalogs.ts';
+	import PunchoutResumeList from './PunchoutResumeList.svelte';
 
 	let {
 		catalog,
@@ -37,6 +42,36 @@
 	let starting = $state(false);
 	let refreshing = $state(false);
 	let converting = $state(false);
+
+	// The panel holds only a session it started or was handed, so on opening it
+	// asks for the ones this buyer left open on the catalog and offers a way
+	// back into each (decisions §939). A returned cart is converted from there.
+	let openSessions = $state<PunchoutSessionSummary[]>([]);
+	let openSessionsFailed = $state(false);
+	let openingId = $state<string | null>(null);
+
+	async function loadOpenSessions() {
+		openSessionsFailed = false;
+		try {
+			openSessions = resumablePunchoutSessions(await listOpenPunchoutSessions(catalog.id));
+		} catch {
+			openSessionsFailed = true;
+		}
+	}
+	onMount(loadOpenSessions);
+
+	// The same read a started session gets, so a session that has waited says
+	// so on opening and the one timed re-read below covers it too (§916).
+	async function resume(sessionId: string) {
+		openingId = sessionId;
+		try {
+			session = await getPunchoutSession(sessionId);
+		} catch (err) {
+			toast(err instanceof Error ? err.message : m('catalogs.punchout.toast.resumeFailed'), 'error');
+		} finally {
+			openingId = null;
+		}
+	}
 
 	// A return that is not verified writes nothing to the session (decisions
 	// §913), so once the session has waited the panel says what to check. The
@@ -153,11 +188,20 @@
 				<HelpTip term="punch-out" />
 			</p>
 			{#if canAct}
-				<button class="btn-primary" onclick={start} disabled={starting}>
+				<button class="btn-primary" onclick={start} disabled={starting || openingId !== null}>
 					{starting ? m('catalogs.punchout.starting') : m('catalogs.punchout.start')}
 				</button>
 			{:else}
 				<p class="muted">{m('catalogs.punchout.noRole')}</p>
+			{/if}
+			{#if openSessionsFailed}
+				<LoadError
+					message={m('catalogs.punchout.resume.loadFailed')}
+					onretry={loadOpenSessions}
+					testId="punchout-resume-error"
+				/>
+			{:else if openSessions.length > 0}
+				<PunchoutResumeList sessions={openSessions} {openingId} onresume={resume} />
 			{/if}
 		{:else}
 			<!-- The live region is here before the note is, so the note is

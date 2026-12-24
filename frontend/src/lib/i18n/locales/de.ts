@@ -2811,6 +2811,14 @@ export const messages = {
 	'catalogs.punchout.toast.converted': 'Bestellanforderung {number} erstellt',
 	'catalogs.punchout.toast.alreadyConverted': 'Bestellanforderung {number} bereits erstellt',
 	'catalogs.punchout.toast.convertFailed': 'Umwandlung fehlgeschlagen',
+	'catalogs.punchout.resume.heading': 'Offene Sitzungen',
+	'catalogs.punchout.resume.started': 'Gestartet am {date}',
+	'catalogs.punchout.resume.cartLines': 'Positionen im Warenkorb: {count}',
+	'catalogs.punchout.resume.open': 'Fortsetzen',
+	'catalogs.punchout.resume.openAria': 'Die am {date} gestartete Sitzung fortsetzen',
+	'catalogs.punchout.resume.opening': 'Wird geöffnet…',
+	'catalogs.punchout.resume.loadFailed': 'Ihre offenen Sitzungen konnten nicht geladen werden.',
+	'catalogs.punchout.toast.resumeFailed': 'Die Sitzung konnte nicht geöffnet werden',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',
