@@ -225,7 +225,7 @@ _LOOPBACK_ORIGINS = [
     "http://localhost:7777",
     "http://acme.localhost:7777",
     "http://localhost:7801",  # a worktree's E2E_WEB_ORIGIN
-    "http://dayone.feoh.localhost:7777",
+    "http://dayone.localhost:7777",
 ]
 
 
