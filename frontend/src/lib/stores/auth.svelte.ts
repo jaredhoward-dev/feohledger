@@ -53,6 +53,7 @@ export type StepUpOperation =
 	| 'ownership_dispute_decide'
 	| 'workspace_owner_account'
 	| 'workspace_owner_confirm'
+	| 'workspace_member_rehome'
 	| 'admin_independence_confirm'
 	| 'config_reconfirm'
 	| 'config_discard';

@@ -68,6 +68,10 @@ export interface AdminUser {
 	/** Money roles held until the owner or an independent admin confirms this
 	 *  person: a partner's team member who added them left (decisions §703). */
 	held_roles?: string[];
+	/** The signed-in owner may make this person the workspace's own: a
+	 *  partner brought them in and they no longer work for it (decisions
+	 *  §949). */
+	can_rehome?: boolean;
 }
 
 /**

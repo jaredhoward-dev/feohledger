@@ -399,6 +399,8 @@ STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM = "workspace_owner_confirm"
 # Marking a partner-onboarded admin as the client's own, and re-confirming a
 # setting suspended when a partner's staffer left (decisions §703).
 STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM = "admin_independence_confirm"
+# The owner making a partner's former staffer the workspace's own (§949).
+STEP_UP_OPERATION_WORKSPACE_MEMBER_REHOME = "workspace_member_rehome"
 STEP_UP_OPERATION_CONFIG_RECONFIRM = "config_reconfirm"
 STEP_UP_OPERATION_CONFIG_DISCARD = "config_discard"
 # The person's own account-level requests (`api/account_privacy`): downloading
@@ -434,6 +436,7 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE,
     STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
+    STEP_UP_OPERATION_WORKSPACE_MEMBER_REHOME,
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
     STEP_UP_OPERATION_CONFIG_RECONFIRM,
     STEP_UP_OPERATION_CONFIG_DISCARD,
@@ -472,6 +475,7 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE,
         STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
         STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
+        STEP_UP_OPERATION_WORKSPACE_MEMBER_REHOME,
         STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
         STEP_UP_OPERATION_CONFIG_RECONFIRM,
         STEP_UP_OPERATION_CONFIG_DISCARD,
@@ -504,6 +508,7 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|workspace_owner_claim_cancel|workspace_owner_claim_back"
             "|workspace_owner_claim_cosign|ownership_dispute_file|ownership_dispute_decide"
             "|workspace_owner_account|workspace_owner_confirm"
+            "|workspace_member_rehome"
             "|admin_independence_confirm|config_reconfirm|config_discard"
             "|account_export|account_erasure)$"
         ),

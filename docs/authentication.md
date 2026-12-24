@@ -1760,6 +1760,8 @@ and claiming ownership of a workspace whose owner has left
 (`POST /api/organization/owner/claim`, `workspace_owner_claim`), and the
 owner cancelling such a claim (`POST /api/organization/owner/claim/cancel`,
 `workspace_owner_claim_cancel`)
+and making a partner's former staffer the workspace's own
+(`POST /api/organization/owner/rehome`, `workspace_member_rehome`, decisions §949)
 are the account's own acts, and the session asking may have been signed in by
 one workspace's identity provider. So `api/auth.require_account_step_up` asks
 for **both** proofs the account has, not either: the password when the account
@@ -1772,7 +1774,7 @@ refused `sensitive_step_up_no_factor`. A missing proof is `403` with the coded
 is the usual `400` (`step_up_failed`, or `step_up_sso_only`), throttled and
 audited `auth.mfa.step_up.failure`. The proof kinds that verified
 (`password`, `totp`, `passkey`) are named on the action's audit row as
-`step_up`. The three operations are in `SENSITIVE_STEP_UP_OPERATIONS`, so a
+`step_up`. These operations are in `SENSITIVE_STEP_UP_OPERATIONS`, so a
 passkey there must be user-verified: for an account with no password it is the
 only proof. Decisions §703 (Owner model).
 

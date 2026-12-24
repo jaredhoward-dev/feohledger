@@ -517,7 +517,8 @@ the partner and were made admin by someone who was independent at the time
 (through an IdP: whoever configured SSO or minted the SCIM token, as they
 stood then). An admin made admin by a dependent admin is dependent too, however
 far removed from the partner. A partner's own staffer never counts, and cannot
-be confirmed (`409 partner_member_not_confirmable`). Admin grants from before
+be confirmed (`409 partner_member_not_confirmable`), until the owner re-homes
+them (below). Admin grants from before
 this was recorded count as independent only in a workspace no partner ever
 touched; elsewhere they are dependent, and the roster says "Not yet
 confirmed as one of your own admins" with what confirming does
@@ -530,6 +531,30 @@ step-up, audited `user.independence_confirmed`). A dependent admin is refused
 `403 independent_admin_required`. The owner may restore their own admin access
 whenever no independent admin is left, even while partner-granted admins
 remain.
+
+**A partner's former staffer the client keeps** (decisions §949,
+`services/partner_rehoming`). When someone who joined through a partner leaves
+it and stays on with the client, the workspace's owner makes them its own:
+"Make them our own" on their row of the Users page (`can_rehome` on `GET
+/api/admin/users`, true only for the owner and only when it would be allowed),
+or `POST /api/organization/owner/rehome` (`{"user_id", "step_up"}`), with the
+account step-up, audited `user.rehomed_from_partner`. From then they count as
+any member the client added; an admin still needs the confirmation above, and
+settings suspended because of them stay suspended. Refused:
+
+- anyone but the owner (`403 workspace_owner_only`), and an owner who has not
+  confirmed the workspace is theirs or whose own access is a partner's (`403
+  rehome_owner_unconfirmed`);
+- while the person still works for the partner that manages the workspace: an
+  active member there, or active through it in another of its clients (`409
+  rehome_partner_not_ended`). A workspace no partner manages has no such limit,
+  even if the person still works for the firm, so the owner decides;
+- while a backed ownership claim is open (`409 rehome_ownership_claimed`), and
+  for someone who is not a partner's (`409 rehome_not_partner_member`).
+
+It ends by itself, for good, when the person joins the managing partner again
+or the workspace is linked to a partner they work for. The owner can then do it
+again once they have left.
 
 When a partner staffer leaves the partner or the partner detaches the
 workspace, the settings that staffer, or anyone dependent, last wrote there

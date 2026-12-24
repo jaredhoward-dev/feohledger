@@ -45,22 +45,41 @@ Columns
 At most one live invitation per address per workspace (the partial unique
 index); inviting again revokes the earlier one first.
 
+* ``rehomed_at``: a PARTNER invitation whose person the workspace's owner has
+  since made the workspace's own (``services/partner_rehoming``, decisions
+  §949): they no longer count as the partner's. Cleared, by the listeners at
+  the foot of this module, when they and the workspace's partner come together
+  again.
+
 Foreign keys: ``organization_id`` cascades (an invitation is part of the
 workspace; ``tenant_deletion`` also sweeps it explicitly, the order being the
 check there), ``invited_by_id`` and ``accepted_user_id`` are set NULL when
 the account goes (they are records, not dependencies).
 
-Mirrored exactly by migrations 0171 and 0198 (``tests/test_schema_build_parity.py``).
+Mirrored exactly by migrations 0171, 0198 and 0204 (``tests/test_schema_build_parity.py``).
 """
 
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, func, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    event,
+    func,
+    inspect,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
+from app.models.membership import Membership
+from app.models.organization import Organization
 
 INVITATION_VIA_ADMIN = "admin"
 INVITATION_VIA_PARTNER = "partner"
@@ -130,6 +149,10 @@ class MembershipInvitation(Base):
     # after which the partner may invite them back; "workspace" (the child's
     # own admin, SCIM or IdP removed them), after which only the child may.
     membership_ended_by: Mapped[str | None] = mapped_column(String(20))
+    # When the workspace's confirmed owner made this person the workspace's own
+    # (decisions §949). While set, `admin_independence.partner_path_user_ids`
+    # leaves them out. Cleared by the listeners below, never by a reader.
+    rehomed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -150,4 +173,68 @@ class MembershipInvitation(Base):
     # address (``services/workspace_owner``).
     makes_owner: Mapped[bool] = mapped_column(
         nullable=False, default=False, server_default=text("false")
+    )
+
+
+# --- A re-homed person and the partner come together again (decisions §949) ---
+#
+# Either side can close the gap: the person joins (or is reactivated in) the
+# workspace that manages this one, or the workspace is linked to a partner they
+# work for. Both end the re-homing for good: leaving the partner again does not
+# restore it, only the owner's act does. On the mappers, not at the call sites,
+# because a dozen paths join or reactivate a member (admin, SCIM, SSO, an
+# invitation) and the row is what they share. AFTER the row is written: a
+# re-homing holds that row or the account until it commits, so by the time
+# these run they see what it wrote.
+
+
+def _rejoined(membership: Membership) -> bool:
+    history = inspect(membership).attrs.is_active.history
+    return membership.is_active is not False and history.has_changes()
+
+
+def _end_rehoming_of_member(connection, membership: Membership) -> None:
+    table = MembershipInvitation.__table__
+    managed = select(Organization.id).where(
+        Organization.parent_org_id == membership.organization_id
+    )
+    connection.execute(
+        table.update()
+        .where(
+            table.c.accepted_user_id == membership.user_id,
+            table.c.rehomed_at.is_not(None),
+            table.c.organization_id.in_(managed),
+        )
+        .values(rehomed_at=None)
+    )
+
+
+@event.listens_for(Membership, "after_insert")
+def _member_joined(_mapper, connection, membership: Membership) -> None:
+    if membership.is_active is not False:
+        _end_rehoming_of_member(connection, membership)
+
+
+@event.listens_for(Membership, "after_update")
+def _member_rejoined(_mapper, connection, membership: Membership) -> None:
+    if _rejoined(membership):
+        _end_rehoming_of_member(connection, membership)
+
+
+@event.listens_for(Organization, "after_update")
+def _workspace_adopted(_mapper, connection, org: Organization) -> None:
+    if org.parent_org_id is None or not inspect(org).attrs.parent_org_id.history.has_changes():
+        return
+    table = MembershipInvitation.__table__
+    staff = select(Membership.user_id).where(
+        Membership.organization_id == org.parent_org_id, Membership.is_active.is_(True)
+    )
+    connection.execute(
+        table.update()
+        .where(
+            table.c.organization_id == org.id,
+            table.c.rehomed_at.is_not(None),
+            table.c.accepted_user_id.in_(staff),
+        )
+        .values(rehomed_at=None)
     )

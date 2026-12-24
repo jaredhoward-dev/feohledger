@@ -101,6 +101,10 @@ class AdminUserResponse(BaseModel):
     #: Money roles held until the owner or an independent admin confirms this
     #: person: a partner's leaver added them (decisions §703). Empty when none.
     held_roles: list[str] = []
+    #: The caller owns the workspace and may make this person its own
+    #: (``POST /api/organization/owner/rehome``, decisions §949): a partner
+    #: brought them in, and they no longer work for it.
+    can_rehome: bool = False
 
     model_config = {"from_attributes": True}
 

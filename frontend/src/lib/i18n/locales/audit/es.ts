@@ -492,6 +492,7 @@ export const messages = {
 	'audit.action.workspace.admin_recovered': "El propietario restableció su acceso de administrador",
 	'audit.action.config.reconfirmed': "Ajuste suspendido confirmado de nuevo",
 	'audit.action.user.independence_confirmed': "Administrador confirmado como propio del espacio de trabajo",
+	'audit.action.user.rehomed_from_partner': "Antiguo miembro del equipo de un socio incorporado como propio",
 	'audit.action.config.discarded': "Ajuste suspendido descartado",
 	'audit.action.partner.owner_invitation_resent': "Enlace nuevo enviado al propietario del cliente",
 	'audit.action.partner.owner_invitation_resend_held': "Reenvío al propietario del cliente retenido: enlace aún reciente",

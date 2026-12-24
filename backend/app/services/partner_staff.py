@@ -41,7 +41,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -364,6 +364,8 @@ async def restore_partner_path(
             MembershipInvitation.via == INVITATION_VIA_PARTNER,
             MembershipInvitation.accepted_user_id.in_(ids),
             MembershipInvitation.membership_ended_by == ENDED_BY_WORKSPACE,
+            # Someone the owner re-homed is the workspace's own (§949).
+            MembershipInvitation.rehomed_at.is_(None),
         )
         .values(membership_ended_at=None, membership_ended_by=None)
     )
@@ -387,7 +389,13 @@ async def mark_ended_by_workspace(
             MembershipInvitation.organization_id == organization_id,
             MembershipInvitation.via == INVITATION_VIA_PARTNER,
             MembershipInvitation.accepted_user_id.in_(ids),
-            MembershipInvitation.membership_ended_at.is_(None),
+            # A re-homed person's is stamped ended already, by the partner; the
+            # workspace ending them now is what a later invitation from the
+            # partner must meet (§949).
+            or_(
+                MembershipInvitation.membership_ended_at.is_(None),
+                MembershipInvitation.rehomed_at.is_not(None),
+            ),
         )
         .values(membership_ended_at=func.now(), membership_ended_by=ENDED_BY_WORKSPACE)
     )
