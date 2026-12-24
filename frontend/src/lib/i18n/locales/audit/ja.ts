@@ -163,6 +163,7 @@ export const messages = {
 	'audit.action.invoice.approval_escalated': "承認をエスカレーション",
 	'audit.action.invoice.approval_handed_over': "承認をワークスペースのオーナーに引き継ぎ",
 	'audit.action.invoice.approval_recalled': "承認を取り消し",
+	'audit.action.invoice.approval_steps_replaced': "承認ステップを置き換え",
 	'audit.action.invoice.approval_step': "承認ステップに署名",
 	'audit.action.invoice.approved': "請求書を承認",
 	'audit.action.invoice.assigned_for_review': "請求書をレビューに割り当て",

@@ -561,4 +561,55 @@ test.describe('invoice modal — Submit and Retry ERP follow the server verdict'
 		// The last row in the list has no next: only the plain decisions.
 		await expect(modal.getByTestId('approve-and-next')).toHaveCount(0);
 	});
+
+	test("an admin replaces an invoice's unreadable approval steps (§945)", async ({ page }) => {
+		const number = `${PREFIX}-STEPS-${Date.now()}`;
+		const id = await createInReview(page, number);
+		const verdictOf = () =>
+			page.waitForResponse(
+				(r) => r.url().endsWith(`/api/invoices/${id}/review-actions`) && r.status() === 200
+			);
+		const modal = page.locator('div.modal[role="dialog"]').first();
+
+		// Steps that can be read: nothing is offered.
+		let verdict = verdictOf();
+		await page.goto(`/invoices?id=${id}`);
+		await verdict;
+		await expect(modal.getByTestId('approve-refusal')).toBeVisible();
+		await expect(modal.getByTestId('replace-steps')).toHaveCount(0);
+
+		// A copy frozen before imports were checked is the fixture.
+		tenantPsql(
+			`UPDATE workflow_instances SET steps_config_snapshot =` +
+				` '{"steps":[{"number":1,"type":"approval","enabled":true,"config":{"approver_strategy":"none-such"}}]}'` +
+				` WHERE invoice_id='${id}'`
+		);
+		verdict = verdictOf();
+		await page.reload();
+		await verdict;
+		await expect(modal.getByTestId('approve-refusal')).toContainText(
+			'an admin can choose Replace Approval Steps on this invoice'
+		);
+		await modal.getByTestId('replace-steps').click();
+
+		// Cancel changes nothing; the invoice dialog stays.
+		const dialog = page.getByRole('dialog', { name: "Replace this invoice's approval steps?" });
+		await dialog.getByRole('button', { name: 'Cancel' }).click();
+		await expect(dialog).toHaveCount(0);
+		await modal.getByTestId('replace-steps').click();
+
+		const replaced = page.waitForResponse(
+			(r) =>
+				r.request().method() === 'POST' &&
+				r.url().endsWith(`/api/invoices/${id}/replace-approval-steps`)
+		);
+		await dialog.getByTestId('replace-steps-confirm').click();
+		expect((await replaced).status()).toBe(200);
+		await expect(dialog).toHaveCount(0);
+		expect(
+			tenantPsql(
+				`SELECT count(*) FROM audit_log WHERE entity_id='${id}' AND action='invoice.approval_steps_replaced'`
+			).trim()
+		).toBe('1');
+	});
 });

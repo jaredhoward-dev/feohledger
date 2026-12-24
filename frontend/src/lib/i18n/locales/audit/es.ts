@@ -163,6 +163,7 @@ export const messages = {
 	'audit.action.invoice.approval_escalated': "Aprobación escalada",
 	'audit.action.invoice.approval_handed_over': "Aprobación traspasada al propietario del espacio",
 	'audit.action.invoice.approval_recalled': "Aprobación revocada",
+	'audit.action.invoice.approval_steps_replaced': "Pasos de aprobación reemplazados",
 	'audit.action.invoice.approval_step': "Paso de aprobación firmado",
 	'audit.action.invoice.approved': "Factura aprobada",
 	'audit.action.invoice.assigned_for_review': "Factura asignada para revisión",

@@ -68,6 +68,12 @@ export type InvoiceActionVerdicts = {
 	 *  `sent_to_erp` / `posted_in_erp`, an ERP able to void it, no void already
 	 *  running (decisions §595). `erp_void_no_bill` hides the control. */
 	void_erp: ActionRefusal;
+	/** `POST /replace-approval-steps` ("Replace Approval Steps") —
+	 *  `services/approval_steps_repair`: an admin, and an active workflow that
+	 *  can take over. Present only on an invoice in review that nobody can
+	 *  approve because its own steps can't be read (decisions §945); absent,
+	 *  nothing is offered. */
+	replace_steps?: ActionRefusal;
 };
 
 /** `invoice_not_completable` — `/complete` from a status it does not advance
@@ -114,6 +120,15 @@ export function getReviewActions(invoiceId: string): Promise<InvoiceActionVerdic
  */
 export function recallApproval(invoiceId: string, reason: string): Promise<Invoice> {
 	return api.post<Invoice>(`/api/invoices/${invoiceId}/recall-approval`, { reason });
+}
+
+/**
+ * Replace an invoice's unreadable approval steps with the active workflow's
+ * (`POST /api/invoices/{id}/replace-approval-steps`, decisions §945). Offered
+ * from the `replace_steps` verdict only.
+ */
+export function replaceApprovalSteps(invoiceId: string): Promise<Invoice> {
+	return api.post<Invoice>(`/api/invoices/${invoiceId}/replace-approval-steps`);
 }
 
 /** What `POST /void-erp` answers: 201 on a void, 200 `replayed` on a repeat. */

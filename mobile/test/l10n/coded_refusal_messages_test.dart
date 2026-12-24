@@ -275,6 +275,38 @@ void main() {
       ),
     );
     expect(
+      localizeCodedRefusal(
+        de,
+        refusal('workflow_approval_invalid', {
+          'step': 2,
+          'level': null,
+          'field': 'approver_ids',
+          'way_out': 'replace_steps',
+        }),
+      ),
+      de.codedRefusalWorkflowApprovalReplaceSteps(
+        de.codedRefusalWorkflowApprovalInvalid(2, 'approver_ids'),
+      ),
+    );
+    expect(
+      localizeCodedRefusal(
+        de,
+        refusal('approval_max_amount_misconfigured', {
+          'way_out': 'replace_steps',
+        }),
+      ),
+      de.codedRefusalWorkflowApprovalReplaceSteps(
+        de.codedRefusalApprovalMaxUnusable,
+      ),
+    );
+    expect(
+      localizeCodedRefusal(
+        de,
+        refusal('approval_max_amount_misconfigured', {'way_out': null}),
+      ),
+      de.codedRefusalApprovalMaxMisconfigured,
+    );
+    expect(
       localizeCodedRefusal(de, refusal('workflow_approval_invalid')),
       isNull,
     );

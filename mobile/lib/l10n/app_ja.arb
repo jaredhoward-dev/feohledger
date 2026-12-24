@@ -189,6 +189,8 @@
   "codedRefusalApprovalWaitForEscalation": "「{level}」はまだ承認しないでください。このレベルの別の承認者の枠は、レベルがエスカレーションされるまで埋められず、エスカレーション後にあなたの承認が必要になります。1人が同じレベルを承認できるのは1回だけなので、今承認すると承認者が足りなくなります。レベルがエスカレーションされるまで待ってから承認してください。",
   "codedRefusalWorkflowApprovalInvalid": "ステップ {step}: 「{field}」の値が正しくありません。",
   "codedRefusalWorkflowApprovalLevelInvalid": "ステップ {step}、承認レベル {level}: 「{field}」の値が正しくありません。",
+  "codedRefusalWorkflowApprovalReplaceSteps": "{problem}この請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、管理者がウェブサイトでこの請求書を開き、「承認ステップを置き換える」を選択してください。",
+  "codedRefusalApprovalMaxUnusable": "承認ステップの請求書上限額が使用できない値です。",
   "codedRefusalWorkflowApprovalEnterAgain": "{problem}この請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、請求書を削除して登録し直してください。",
   "codedRefusalApprovalNotNamedApprover": "このステップの承認者として認められていません。",
   "codedRefusalApprovalMaxExceeded": "請求額 {amount} が上限額 {limit} を超えています。",

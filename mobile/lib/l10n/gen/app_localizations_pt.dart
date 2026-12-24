@@ -777,6 +777,15 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalReplaceSteps(String problem) {
+    return '$problem Esta fatura mantém as etapas com que foi introduzida, pelo que corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, um administrador pode abrir esta fatura no site e escolher “Substituir etapas de aprovação”.';
+  }
+
+  @override
+  String get codedRefusalApprovalMaxUnusable =>
+      'A etapa de aprovação tem um valor máximo de fatura inutilizável.';
+
+  @override
   String codedRefusalWorkflowApprovalEnterAgain(String problem) {
     return '$problem Esta fatura mantém as etapas com que foi introduzida, pelo que corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, elimine a fatura e introduza-a novamente.';
   }
@@ -7050,6 +7059,15 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   ) {
     return 'Etapa $step, nível de aprovação $level: o valor de “$field” não é válido.';
   }
+
+  @override
+  String codedRefusalWorkflowApprovalReplaceSteps(String problem) {
+    return '$problem Esta fatura mantém as etapas com que foi inserida, então corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, um administrador pode abrir esta fatura no site e escolher “Substituir etapas de aprovação”.';
+  }
+
+  @override
+  String get codedRefusalApprovalMaxUnusable =>
+      'A etapa de aprovação tem um valor máximo de fatura inutilizável.';
 
   @override
   String codedRefusalWorkflowApprovalEnterAgain(String problem) {

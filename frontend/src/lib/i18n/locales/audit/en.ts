@@ -166,6 +166,7 @@ export const enAudit = {
 	'audit.action.invoice.approval_escalated': "Approval escalated",
 	'audit.action.invoice.approval_handed_over': "Approval handed to the workspace's owner",
 	'audit.action.invoice.approval_recalled': "Approval recalled",
+	'audit.action.invoice.approval_steps_replaced': "Approval steps replaced",
 	'audit.action.invoice.approval_step': "Approval step signed",
 	'audit.action.invoice.approved': "Invoice approved",
 	'audit.action.invoice.assigned_for_review': "Invoice assigned for review",
