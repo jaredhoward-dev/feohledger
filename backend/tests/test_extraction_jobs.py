@@ -886,3 +886,18 @@ async def test_a_sweep_tick_does_nothing_in_lambda_mode(realdb, monkeypatch):
     monkeypatch.setattr(settings, "extraction_mode", "lambda")
     result = await extraction_queue_sweep.offer_waiting_jobs_once()
     assert (result.tenants_scanned, result.jobs_offered) == (0, 0)
+
+
+async def test_a_broken_reads_fallback_leaves_a_later_read_alone(realdb):
+    """Its error handler broke too, and meanwhile the invoice was sent to be
+    read again: failing it now would throw the later read's answer away."""
+    invoice_id = await _queued(realdb)
+    first = (await _invoice(realdb, invoice_id)).pending_since
+    later = first + timedelta(minutes=5)
+    await _set_status(realdb, invoice_id, InvoiceStatus.pending, pending_since=later)
+    for since, ends in ((first, InvoiceStatus.pending), (later, InvoiceStatus.failed)):
+        async with realdb.sessionmaker("a")() as s:
+            await extraction_dispatch._fail_invoice_safely(
+                s, invoice_id, None, "boom", pending_since=since
+            )
+        assert (await _invoice(realdb, invoice_id)).status == ends

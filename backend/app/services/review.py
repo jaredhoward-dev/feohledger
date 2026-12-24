@@ -2015,6 +2015,7 @@ async def _recall_approver_refusal(
     its approval step cannot be read, which the approval would refuse whoever
     asks (decisions §885), or an approver it names is gone (§873)."""
     from app.services.approval_chain import refuse_unapprovable_step
+    from app.services.approval_steps_repair import replaced_config_in_force
     from app.services.workflow_approvers import nobody_left_to_approve
 
     approval_config = await resolve_approval_config(db, invoice, instance)
@@ -2023,6 +2024,10 @@ async def _recall_approver_refusal(
     except UnreadableApprovalStep as exc:
         refusal = await _unreadable_refusal(db, invoice, instance, exc, org_settings=org_settings)
         return refusal.detail
+    # The next approval would put these back first (decisions §945).
+    kept = replaced_config_in_force(invoice, instance, org_settings=org_settings)
+    if kept is not None:
+        approval_config = kept
     reason = await nobody_left_to_approve(
         db,
         invoice,

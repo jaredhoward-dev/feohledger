@@ -447,6 +447,24 @@ def steps_were_replaced(instance) -> bool:
     return isinstance(state, dict) and isinstance(state.get(REPLACED_STEPS_KEY), dict)
 
 
+def replaced_config_in_force(
+    invoice: Invoice, instance, *, org_settings: dict | None
+) -> dict | None:
+    """The approval config of the steps a replacement took off ``invoice``, when
+    an approval under them would no longer be refused; ``None`` otherwise."""
+    from app.services.approval_chain import UnreadableApprovalStep, refuse_unapprovable_step
+    from app.services.workflow_step_types import step_config
+
+    if not steps_were_replaced(instance):
+        return None
+    approval_config = step_config(instance.state_data[REPLACED_STEPS_KEY]["steps"], "approval")
+    try:
+        refuse_unapprovable_step(invoice, approval_config, org_settings=org_settings)
+    except UnreadableApprovalStep:
+        return None
+    return approval_config
+
+
 async def restore_replaced_steps(
     db: AsyncSession,
     invoice: Invoice,
@@ -459,40 +477,31 @@ async def restore_replaced_steps(
     when, as it now stands, an approval under them would no longer be refused.
     True when they were.
 
-    Asked by every door that edits the invoice, by Submit for review, and by the
-    approve door for a change that came another way. The caller holds the
+    Asked by every door that edits the invoice, by an AI read before it moves the
+    invoice on, by Submit for review, and by the approve door for a change that
+    came another way. The caller holds the
     invoice's row lock, which a replacement takes too. Signatures given under
     the replacement do not carry over, and its Approve links stop working. An
     invoice approved under the replacement keeps it.
     """
-    from app.models.invoice import InvoiceStatus
+    from app.models.invoice_status import PRE_APPROVAL_STATUSES
     from app.services.approval_chain import (
-        UnreadableApprovalStep,
         clear_chain_state,
         discard_signed_chain,
         init_chain_for_invoice,
-        refuse_unapprovable_step,
     )
     from app.services.approval_chain_conflict import surface_segregation_conflict
     from app.services.audit_dispatch import dispatch_audit
     from app.services.review import awaiting_review
     from app.services.review_notifications import notify_awaiting_approvers
     from app.services.workflow_engine import advance_workflow
-    from app.services.workflow_step_types import step_config
 
-    if not steps_were_replaced(instance) or invoice.status not in (
-        InvoiceStatus.new,
-        InvoiceStatus.pending,
-        InvoiceStatus.ready_for_review,
-        InvoiceStatus.rejected,
-    ):
+    if invoice.status not in PRE_APPROVAL_STATUSES:
+        return False
+    approval_config = replaced_config_in_force(invoice, instance, org_settings=org_settings)
+    if approval_config is None:
         return False
     old = instance.state_data[REPLACED_STEPS_KEY]
-    approval_config = step_config(old["steps"], "approval")
-    try:
-        refuse_unapprovable_step(invoice, approval_config, org_settings=org_settings)
-    except UnreadableApprovalStep:
-        return False
 
     await db.execute(
         select(WorkflowInstance.id).where(WorkflowInstance.id == instance.id).with_for_update()

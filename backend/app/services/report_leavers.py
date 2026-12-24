@@ -330,7 +330,10 @@ async def _move_contact(
     if "contact" in details:
         return details["contact"]
     contact = None
-    if details["previous"] != present:
+    # As on the reports: an address another member now has is theirs.
+    if details["previous"] != present and await without_members(
+        control_db, organization_id, [details["previous"]]
+    ):
         contact = await replace_contact(
             control_db,
             organization_id=organization_id,

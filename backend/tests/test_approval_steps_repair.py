@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -537,6 +539,79 @@ async def test_a_figure_changed_by_no_edit_door_is_judged_at_the_approval(realdb
     refused = await _approve(realdb, "ap_manager", invoice_id)
     assert refused.json()["detail"]["code"] == "approval_not_named_approver"
     assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200
+
+
+async def test_a_new_read_puts_the_old_steps_back_before_review(realdb, monkeypatch):
+    """The page and the notices are taken from the steps, so they must be the
+    ones the approval will be judged on: the CFO is offered Approve, and the
+    manager only the replacement named is not."""
+    from app.config import settings
+    from app.services import extraction, storage
+    from app.services.extraction_adapters.base import ExtractedField, ExtractionResult
+
+    manager = str(realdb.info("a").users["ap_manager"])
+    await _active(realdb, _steps(_chain(_lvl(manager))))
+    invoice_id = await _invoice(realdb, amount="10001.00", approval_config=_banded(realdb))
+    assert (await _replace(realdb, invoice_id)).status_code == 200
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(f"/api/invoices/{invoice_id}/reject", json={"reason": "Wrong total"})
+    assert resp.status_code == 200, resp.text
+
+    class Model:
+        provider_name = "claude_vision"
+
+        async def extract(self, **_kwargs):
+            return ExtractionResult(
+                success=True,
+                overall_confidence=0.99,
+                vendor_name=ExtractedField("Read Again Ltd", 0.99),
+                invoice_number=ExtractedField(f"R-{uuid.uuid4().hex[:8]}", 0.99),
+                amount=ExtractedField("500.00", 0.99),
+                line_items=[],
+                provider="claude_vision",
+            )
+
+    monkeypatch.setattr(settings, "extraction_provider", "claude_vision")
+    monkeypatch.setattr(
+        storage,
+        "_get_object",
+        AsyncMock(return_value=(b"%PDF-1.4 scanned, no text layer", "application/pdf")),
+    )
+    monkeypatch.setattr(
+        "app.services.extraction_adapters.get_extraction_adapter", lambda _config: Model()
+    )
+    async with realdb.sessionmaker("a")() as s:
+        invoice = await s.get(Invoice, invoice_id)
+        invoice.status = InvoiceStatus.pending
+        invoice.pending_since = datetime.now(UTC)
+        invoice.file_key = f"invoices/{invoice_id}.pdf"
+        await s.commit()
+        await extraction.run_extraction(s, invoice, actor_id=None, org_settings={})
+
+    invoice, instance = await _rows(realdb, invoice_id)
+    assert (invoice.status, invoice.amount) == (InvoiceStatus.ready_for_review, Decimal(500))
+    [step] = instance.steps_config_snapshot["steps"]
+    assert step["config"] == _banded(realdb)
+    assert (await _verdict(realdb, "cfo", invoice_id))["approve"] is None
+    refused = (await _verdict(realdb, "ap_manager", invoice_id))["approve"]
+    assert refused["code"] == "approval_not_named_approver"
+    assert (await _approve(realdb, "cfo", invoice_id)).status_code == 200
+
+
+async def test_a_recall_is_judged_on_the_steps_the_next_approval_puts_back(realdb):
+    """Approved under the replacement, then changed so the old steps apply: they
+    name someone who is gone, and a recall would leave nobody to approve it."""
+    await _active(realdb, _steps(_chain(_lvl())))
+    gone = _chain(_lvl(str(uuid.uuid4())), {"min_amount": 10000, "parallel_mode": "ALL"})
+    invoice_id = await _invoice(realdb, amount="10001.00", approval_config=gone)
+    assert (await _replace(realdb, invoice_id)).status_code == 200
+    assert (await _approve(realdb, "ap_manager", invoice_id)).status_code == 200
+    assert (await _verdict(realdb, "cfo", invoice_id))["recall_approval"] is None
+    async with realdb.sessionmaker("a")() as s:
+        (await s.get(Invoice, invoice_id)).amount = Decimal(500)
+        await s.commit()
+    refused = (await _verdict(realdb, "cfo", invoice_id))["recall_approval"]
+    assert refused["code"] == "invoice_recall_no_approver"
 
 
 async def test_two_admins_at_once_replace_once(realdb):

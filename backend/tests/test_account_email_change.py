@@ -767,6 +767,34 @@ async def test_the_address_follows_in_reports_and_the_privacy_contact(
     assert len(owed) == 2 and all(o.delivered_at and o.details == {} for o in owed)
 
 
+async def test_an_address_another_member_took_over_stays_the_privacy_contact(
+    realdb, person, contact_in_a
+):
+    """The mailbox is that member's now, on the reports and as the contact."""
+    old, uid = person["email"], uuid.uuid4()
+    async with realdb.control_sessionmaker()() as s:
+        (await s.get(User, person["user_id"])).email = person["new"]
+        await s.flush()
+        s.info.clear()  # the move is still owed
+        await s.commit()
+        other = User(
+            id=uid,
+            email=old,
+            full_name="Next Holder",
+            is_active=True,
+            organization_id=contact_in_a,
+        )
+        s.add(other)
+        await s.flush()
+        await add_member(s, other)
+        await s.commit()
+    (row,) = [
+        o for o in await _moves(realdb, person["user_id"]) if o.organization_id == contact_in_a
+    ]
+    await audit_outbox.deliver_now([row.id])
+    assert await _contact(realdb, contact_in_a) == old
+
+
 async def test_a_workspace_the_person_has_left_is_not_given_the_new_address(realdb, person, outbox):
     await _set_membership(realdb, person["membership_b"], active=False)
     await drain_post_commit()

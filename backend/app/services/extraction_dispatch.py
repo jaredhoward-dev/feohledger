@@ -18,6 +18,7 @@ import queue
 import threading
 import uuid
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import boto3
@@ -513,6 +514,7 @@ async def _read_invoice(
                 job.actor_id,
                 str(exc),
                 reason_code=extraction_failure_reason(exc),
+                pending_since=job.pending_since,
             )
 
 
@@ -523,8 +525,10 @@ async def _fail_invoice_safely(
     error: str,
     *,
     reason_code: str = "unknown",
+    pending_since: datetime | None = None,
 ) -> None:
-    """Best-effort transition to 'failed' if the invoice is still in 'pending'.
+    """Best-effort transition to 'failed' if the invoice is still in 'pending',
+    and, given ``pending_since``, still waits for this read and not a later one.
 
     Called as a fallback when ``run_extraction``'s own error handler raised.
     Swallows all exceptions so it never disrupts the caller's cleanup path.
@@ -535,9 +539,13 @@ async def _fail_invoice_safely(
         from app.models.invoice import Invoice, InvoiceStatus
         from app.services.workflow_engine import transition_invoice
 
-        result = await db.execute(select(Invoice).where(Invoice.id == invoice_id))
+        result = await db.execute(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
         inv = result.scalar_one_or_none()
-        if inv and inv.status == InvoiceStatus.pending:
+        if (
+            inv
+            and inv.status == InvoiceStatus.pending
+            and (pending_since is None or inv.pending_since == pending_since)
+        ):
             await transition_invoice(
                 db,
                 inv,

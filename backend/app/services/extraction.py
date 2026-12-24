@@ -1536,6 +1536,15 @@ async def run_extraction(
         auto_approved = False
 
         instance = await get_workflow_instance(db, invoice.id)
+        if instance is not None:
+            # The figures just read decide which approval steps the invoice
+            # meets. Before the move to review, so the page and the notices name
+            # the people who can sign it (decisions §945).
+            from app.services.approval_steps_repair import restore_replaced_steps
+
+            await restore_replaced_steps(
+                db, invoice, instance, actor_id=actor_id, org_settings=org_settings
+            )
         if instance and instance.steps_config_snapshot:
             ext_cfg = get_step_config(instance.steps_config_snapshot, "extraction")
             approval_cfg = get_step_config(instance.steps_config_snapshot, "approval")
