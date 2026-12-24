@@ -431,6 +431,21 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String paymentsUsdReported(String amount) {
+    return 'Valor em dólares americanos para o 1099: $amount';
+  }
+
+  @override
+  String paymentsUsdRateSource(String source) {
+    return 'Fonte da taxa: $source';
+  }
+
+  @override
+  String paymentsUsdRateDate(String date) {
+    return 'Data da taxa: $date';
+  }
+
+  @override
   String get paymentStatusPending => 'Pendente';
 
   @override
@@ -6678,6 +6693,21 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String paymentsLoadErrorPrefix(String error) {
     return 'Não foi possível carregar os pagamentos: $error';
+  }
+
+  @override
+  String paymentsUsdReported(String amount) {
+    return 'Valor em dólares americanos para o 1099: $amount';
+  }
+
+  @override
+  String paymentsUsdRateSource(String source) {
+    return 'Fonte da taxa: $source';
+  }
+
+  @override
+  String paymentsUsdRateDate(String date) {
+    return 'Data da taxa: $date';
   }
 
   @override

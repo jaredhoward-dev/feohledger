@@ -6,6 +6,7 @@ import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/l10n/load_error_messages.dart';
 import 'package:feohledger_mobile/models/payment.dart';
 import 'package:feohledger_mobile/stores/payment_store.dart';
+import 'package:feohledger_mobile/utils/dates.dart';
 import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 
@@ -66,14 +67,20 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     // Why it failed or is held — the server's CODE, localized, never the
     // free-text reason (backend decisions §669).
     final reason = paymentFailureLabel(l, p.failureCode);
+    final usdFigure = _usdFigureLines(l, p);
     final detail = '${paymentMethodLabel(l, p.method)} • $reference';
+    final noteStyle = TextStyle(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      fontSize: 12,
+    );
     // One merged announcement for the whole payment row.
     return Semantics(
       label:
           '$amount, '
           '${paymentMethodLabel(l, p.method)}, $reference, '
           '${paymentStatusLabel(l, p.status)}'
-          '${reason == null ? '' : ', $reason'}',
+          '${reason == null ? '' : ', $reason'}'
+          '${usdFigure.map((line) => ', $line').join()}',
       excludeSemantics: true,
       child: ListTile(
         leading: _methodIcon(p.method),
@@ -81,26 +88,44 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
           amount,
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
-        subtitle: reason == null
+        subtitle: reason == null && usdFigure.isEmpty
             ? Text(detail)
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(detail),
-                  Text(
-                    reason,
-                    key: const ValueKey('payment-failure-reason'),
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 12,
+                  if (reason != null)
+                    Text(
+                      reason,
+                      key: const ValueKey('payment-failure-reason'),
+                      style: noteStyle,
                     ),
-                  ),
+                  for (final line in usdFigure) Text(line, style: noteStyle),
                 ],
               ),
-        isThreeLine: reason != null,
+        isThreeLine: reason != null || usdFigure.isNotEmpty,
         trailing: _statusChip(l, p.status),
       ),
     );
+  }
+
+  /// The US-dollar figure recorded for the 1099 on a completed payment made in
+  /// another currency, with the rate's source and date as the person stated
+  /// them (backend decisions §901, §915). Empty when none is recorded, and on a
+  /// payment that did not complete or was voided: the 1099 counts neither.
+  List<String> _usdFigureLines(AppLocalizations l, Payment p) {
+    final figure = p.usdReportedAmountDisplay;
+    if (p.status != PaymentStatus.completed || figure == null) return const [];
+    final source = p.usdReportedRateSource;
+    final asOf = p.usdReportedAsOf;
+    // A date with no time: parsed as local midnight, it keeps its day.
+    final day = asOf == null ? null : DateTime.tryParse(asOf);
+    return [
+      // Dollars by definition of the field, whatever the payment moved.
+      l.paymentsUsdReported(formatMoneyString(figure, currency: 'USD')),
+      if (source != null) l.paymentsUsdRateSource(source),
+      if (day != null) l.paymentsUsdRateDate(formatDate(day)),
+    ];
   }
 
   Widget _methodIcon(PaymentMethod method) {

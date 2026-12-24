@@ -430,6 +430,21 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String paymentsUsdReported(String amount) {
+    return 'Importe en dólares estadounidenses para el 1099: $amount';
+  }
+
+  @override
+  String paymentsUsdRateSource(String source) {
+    return 'Fuente del tipo de cambio: $source';
+  }
+
+  @override
+  String paymentsUsdRateDate(String date) {
+    return 'Fecha del tipo de cambio: $date';
+  }
+
+  @override
   String get paymentStatusPending => 'Pendiente';
 
   @override

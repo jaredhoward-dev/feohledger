@@ -411,6 +411,21 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String paymentsUsdReported(String amount) {
+    return '1099 用の米ドル額: $amount';
+  }
+
+  @override
+  String paymentsUsdRateSource(String source) {
+    return 'レートの出典: $source';
+  }
+
+  @override
+  String paymentsUsdRateDate(String date) {
+    return 'レートの日付: $date';
+  }
+
+  @override
   String get paymentStatusPending => '保留中';
 
   @override

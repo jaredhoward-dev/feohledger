@@ -227,6 +227,33 @@
       }
     }
   },
+  "paymentsUsdReported": "US-dollar figure for the 1099: {amount}",
+  "@paymentsUsdReported": {
+    "description": "Payments history row: the US-dollar figure a person recorded for the US 1099 tax form on a payment made in another currency. The amount arrives already formatted in dollars. Keep the words US dollars: the row's own amount can carry a bare $ in another dollar currency.",
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "paymentsUsdRateSource": "Rate source: {source}",
+  "@paymentsUsdRateSource": {
+    "description": "Under paymentsUsdReported: where the exchange rate came from, as the person who recorded it typed it.",
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "paymentsUsdRateDate": "Rate date: {date}",
+  "@paymentsUsdRateDate": {
+    "description": "Under paymentsUsdReported: the calendar date the exchange rate is of, already localized.",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
   "paymentStatusPending": "Pending",
   "paymentStatusProcessing": "Processing",
   "paymentStatusCompleted": "Completed",
