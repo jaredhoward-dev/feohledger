@@ -350,6 +350,10 @@ export const messages = {
 	'refusal.commerceSyncNotRetryable': "Nur eine fehlgeschlagene Übertragung oder eine wegen fehlender Artikel- oder Standortzuordnung übersprungene kann erneut versucht werden.",
 	'refusal.commerceSyncNotFound': "Bestandsabgleich nicht gefunden.",
 	'refusal.commerceUnknownEntity': "Eine zugeordnete Tochtergesellschaft existiert nicht.",
+	'refusal.adapterProviderUnknown': "FeohLedger hat keine Integration für diesen Anbieter.",
+	'refusal.adapterHostInvalid': "Geben Sie eine öffentliche Webadresse ein, die mit https:// beginnt und weder Benutzernamen noch Abfrage oder Fragment enthält.",
+	'refusal.adapterHostRequired': "Geben Sie die Adresse Ihres PEPPOL-Access-Points ein.",
+	'refusal.adapterSenderInvalid': "Geben Sie das Schema des PEPPOL-Absenders (nur Ziffern, zum Beispiel 0088) und seine ID zusammen ein.",
 	'refusal.commerceUnknownProvider': "Diese Commerce-Plattform wird nicht unterstützt.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

@@ -1741,6 +1741,12 @@ const BUILDERS: Record<string, Builder> = {
 	commerce_sync_not_found: fixed('refusal.commerceSyncNotFound'),
 	commerce_unknown_entity: fixed('refusal.commerceUnknownEntity'),
 	commerce_unknown_provider: fixed('refusal.commerceUnknownProvider'),
+	// Which provider an adapter block uses, and its host
+	// (`api/organization_adapter_providers.py`, decisions §936).
+	adapter_provider_unknown: fixed('refusal.adapterProviderUnknown'),
+	adapter_host_invalid: fixed('refusal.adapterHostInvalid'),
+	adapter_host_required: fixed('refusal.adapterHostRequired'),
+	adapter_sender_invalid: fixed('refusal.adapterSenderInvalid'),
 	// One address, one account, one workspace (decisions §291). An SSO / SAML
 	// sign-in whose IdP asserted an address held in another workspace — stated
 	// on the callback page, deliberately with no link (`api/refusals.py`) — and

@@ -11,6 +11,8 @@ import type { ProviderCredentialStatus } from '#lib/types/providerCredentials.ts
  * are pytest's; which providers are offered is
  * `lib/components/organization/adapterKeys.test.ts`.
  *
+ * The provider itself is chosen on the page too (decisions §936).
+ *
  * Every value is fake and nothing here calls a provider.
  */
 
@@ -92,6 +94,55 @@ test.describe('/organization provider keys', () => {
 			await save.click();
 			await removed;
 			await expect(page.getByTestId('adapter-keys-fx-secret-clear')).toHaveCount(0);
+			expect((await stored(page)).fx).toEqual([]);
+		} finally {
+			await reset(page, 'fx');
+		}
+	});
+
+	test('a provider is chosen, keyed, and turned off, which removes its key', async ({ page }) => {
+		await reset(page, 'fx');
+		try {
+			await page.goto('/organization?section=provider-keys');
+			const picker = page.getByTestId('adapter-provider-fx');
+			const save = page.getByTestId('adapter-provider-fx-save');
+			const drop = page.getByTestId('adapter-provider-fx-drop');
+			const secret = page.getByTestId('adapter-keys-fx-secret');
+			const providerSaved = () =>
+				page.waitForResponse(
+					(r) =>
+						r.url().endsWith('/api/organization/adapter-providers/fx') &&
+						r.request().method() === 'PUT' &&
+						r.status() === 200
+				);
+
+			await expect(picker).toHaveValue('');
+			await expect(secret).toHaveCount(0);
+
+			await picker.selectOption('openexchangerates');
+			const on = providerSaved();
+			await save.click();
+			await on;
+			// The key field arrives with the provider that uses it.
+			await secret.fill(FX_KEY);
+			const put = saved(page, 'fx', 'PUT');
+			await page.getByTestId('adapter-keys-fx-save').click();
+			await put;
+			expect((await stored(page)).fx).toEqual(['api_key']);
+
+			// Said before the save is pressed, and gone if the choice is undone.
+			await expect(drop).toHaveText('');
+			await picker.selectOption('');
+			await expect(drop).toContainText('removes the stored key');
+			await picker.selectOption('openexchangerates');
+			await expect(drop).toHaveText('');
+
+			await picker.selectOption('');
+			const off = providerSaved();
+			await save.click();
+			await off;
+			await expect(secret).toHaveCount(0);
+			await expect(page.getByTestId('adapter-keys-fx-remove')).toHaveCount(0);
 			expect((await stored(page)).fx).toEqual([]);
 		} finally {
 			await reset(page, 'fx');

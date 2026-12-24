@@ -348,6 +348,10 @@ export const enRefusal = {
 	'refusal.commerceSyncNotRetryable': "Only a failed push, or one skipped for an unmapped SKU or location, can be retried.",
 	'refusal.commerceSyncNotFound': "Inventory sync not found.",
 	'refusal.commerceUnknownEntity': "A mapped subsidiary does not exist.",
+	'refusal.adapterProviderUnknown': "FeohLedger has no integration for that provider.",
+	'refusal.adapterHostInvalid': "Enter a public web address that starts with https://, with no user name, query or fragment.",
+	'refusal.adapterHostRequired': "Enter the address of your PEPPOL access point.",
+	'refusal.adapterSenderInvalid': "Enter the PEPPOL sender's scheme (digits only, such as 0088) and its ID together.",
 	'refusal.commerceUnknownProvider': "That commerce platform is not supported.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
