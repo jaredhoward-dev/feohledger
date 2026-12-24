@@ -72,9 +72,10 @@ async function openHistory(page: import('@playwright/test').Page) {
 }
 
 // By accessible name: the row action's `aria-label` starts with its visible
-// label (WCAG 2.5.3).
+// label (WCAG 2.5.3). The name's "— invoice" part keeps the "No USD figure"
+// filter chip above the table out of the match.
 const usdAction = (page: import('@playwright/test').Page) =>
-	page.getByRole('button', { name: 'USD figure' });
+	page.getByRole('button', { name: /USD figure — invoice/ });
 
 test.describe('/payments: a completed payment’s US-dollar figure', () => {
 	test('records the figure as typed and shows it on the row', async ({ page }) => {

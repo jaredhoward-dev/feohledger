@@ -125,7 +125,7 @@ test.describe('/payments: the US-dollar figure follows the row verdict', () => {
 		);
 		await page.goto('/payments?tab=history');
 		await expect(page.getByRole('button', { name: 'Remittance' })).toBeVisible();
-		await expect(page.getByRole('button', { name: /USD figure/ })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: /USD figure — invoice/ })).toHaveCount(0);
 	});
 
 	test('a row without a verdict offers nothing', async ({ page }) => {
@@ -135,7 +135,7 @@ test.describe('/payments: the US-dollar figure follows the row verdict', () => {
 		});
 		await page.goto('/payments?tab=history');
 		await expect(page.getByRole('button', { name: 'Remittance' })).toBeVisible();
-		await expect(page.getByRole('button', { name: /USD figure/ })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: /USD figure — invoice/ })).toHaveCount(0);
 	});
 });
 
