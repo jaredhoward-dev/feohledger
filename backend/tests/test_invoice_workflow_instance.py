@@ -583,6 +583,29 @@ async def test_the_page_and_the_door_agree_for_everyone_else_on_a_keyed_bill(rea
     assert (signed.status_code, signed.json()["status"]) == (200, "approved")
 
 
+async def test_the_keyer_the_trail_names_cannot_be_assigned_to_review_it(realdb):
+    """Routing reads the set the approval will: the picker leaves the keyer
+    out and assigning them is refused (decisions §680, §955)."""
+    await _active(realdb, _steps(realdb, approver_strategy="manual"))
+    invoice_id = await _stored(realdb)
+    await _trail(realdb, invoice_id, *_TRAILS["edit"])
+    users = realdb.info("a").users
+    async with realdb.client(key="a", role="admin") as c:
+        picker = await c.get(
+            "/api/invoices/assignable-reviewers", params={"invoice_id": str(invoice_id)}
+        )
+        assert picker.status_code == 200, picker.text
+        offered = {row["id"] for row in picker.json()}
+        assert str(users["ap_manager"]) not in offered
+        assert str(users["cfo"]) in offered
+        refused = await c.post(
+            f"/api/invoices/{invoice_id}/assign", json={"user_id": str(users["ap_manager"])}
+        )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "review_assignee_segregated"
+    assert await _instances(realdb, invoice_id) == []
+
+
 async def test_the_queue_reads_the_trail_once_for_a_page(realdb, monkeypatch):
     """No query per row: the keyers of every instance-less invoice on the page
     are read together (decisions §955)."""

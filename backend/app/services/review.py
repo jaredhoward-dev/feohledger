@@ -2247,7 +2247,9 @@ async def segregated_from_approving(db: AsyncSession, invoice: Invoice) -> froze
     cannot disagree with approving:
 
     * segregation of duties — the implicated actors (uploader ∪
-      ``segregation_actor_ids``, ``approval_chain.implicated_actors``), whoever
+      ``segregation_actor_ids``, ``approval_chain.implicated_actors``; with no
+      workflow instance yet, also the audit trail's hand keyers the approval
+      would stamp, decisions §955), whoever
       hand-recorded a live goods receipt on its PO, and whoever hand-recorded a
       manual quality inspection of those goods. Empty when the approval step
       opts out (``require_segregation: false``), as every segregation check
@@ -2283,6 +2285,12 @@ async def segregated_from_approving(db: AsyncSession, invoice: Invoice) -> froze
     approval_config = await resolve_approval_config(db, invoice, instance)
     if approval_config.get("require_segregation", True) is not False:
         refused |= implicated_actors(invoice)
+        if instance is None:
+            # The trail's hand keyers, whom the approval stamps first (§955).
+            from app.services.workflow_engine import recorded_keyers_by_invoice
+
+            keyers = await recorded_keyers_by_invoice(db, [invoice])
+            refused |= {str(x) for x in keyers.get(invoice.id, ())}
         refused |= {str(x) for x in await receipt_recorders(db, invoice)}
         refused |= {str(x) for x in await inspection_recorders(db, invoice)}
     return frozenset(refused)
