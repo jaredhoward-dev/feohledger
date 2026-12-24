@@ -1245,6 +1245,12 @@ const BUILDERS: Record<string, Builder> = {
 					levels: formatList(p.levels, 'and')
 				})
 			: null,
+	// A warning too (`open_levels_past_cfo_limit`, decisions §940): the level
+	// names nobody, reaches past the CFO limit, and the workspace has no CFO.
+	workflow_level_open_without_cfo: (p, t) =>
+		typeof p.step === 'number' && typeof p.level === 'number'
+			? t('refusal.workflowLevelOpenWithoutCfo', { step: p.step, level: p.level })
+			: null,
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {
 		const status = str(p, 'status');
