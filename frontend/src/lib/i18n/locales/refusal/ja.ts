@@ -208,6 +208,8 @@ export const messages = {
 	'refusal.tax1099VendorUnconverted': "この取引先への完了済み支払いのうち {count, plural, other {#件}} に米ドル額が記録されていないため、1099 が過少になります。各支払いに米ドル額が記録されるまで申告できません。",
 	'refusal.tax1099VendorMissingTin': "申告対象の取引先 {vendorCount, plural, other {#社}} に TIN が登録されていないため、IRS が 1099 を照合できません。TIN を追加してから申告してください。",
 	'refusal.tax1099BatchUnconverted': "何も申告されていません: 1099 対象の取引先 {vendorCount, plural, other {#社}} に、米ドル額が記録されていない完了済み支払いが {paymentCount, plural, other {#件}} あり、1099 が過少になります。各支払いに米ドル額が記録されるまで申告できません。",
+	'refusal.tax1099NothingToFile': "何も提出されていません。この年度とフォームで提出する1099のある仕入先がありません。",
+	'refusal.tax1099KeyUsedForAnotherYear': "この提出キーは別の課税年度で使用済みです。この年度には新しいキーを使用してください。",
 	'refusal.usdFigureNotCompleted': "米ドル額を記録できるのは、支払いが完了してからです。",
 	'refusal.usdFigureEstablished': "この支払いには既に米ドル額があります。記録は不要です。",
 	'refusal.usdFigureEstablished.sourceAmount': "この支払いには既に米ドル額があります(送金時に引き落とされた金額)。記録は不要です。",

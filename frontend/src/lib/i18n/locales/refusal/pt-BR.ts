@@ -208,6 +208,8 @@ export const messages = {
 	'refusal.tax1099VendorUnconverted': "{count, plural, one {# pagamento concluído a este fornecedor não tem} other {# pagamentos concluídos a este fornecedor não têm}} valor em dólares americanos registrado, então o 1099 dele ficaria subdeclarado. Ele só pode ser enviado quando cada um tiver um valor em dólares registrado.",
 	'refusal.tax1099VendorMissingTin': "{vendorCount, plural, one {# fornecedor a enviar não tem} other {# fornecedores a enviar não têm}} TIN registrado, então o IRS não conseguiria associar {vendorCount, plural, one {o 1099 dele} other {os 1099 deles}}. Adicione o TIN e depois envie.",
 	'refusal.tax1099BatchUnconverted': "Nada foi enviado: {vendorCount, plural, one {# fornecedor sujeito ao 1099 tem} other {# fornecedores sujeitos ao 1099 têm}} {paymentCount, plural, one {# pagamento concluído} other {# pagamentos concluídos}} sem valor em dólares americanos registrado, então os 1099 ficariam subdeclarados. Eles só podem ser enviados quando cada um tiver um.",
+	'refusal.tax1099NothingToFile': "Nada foi enviado: nenhum fornecedor tem um 1099 a enviar para este ano e formulário.",
+	'refusal.tax1099KeyUsedForAnotherYear': "Esta chave de envio já foi usada em outro ano fiscal. Use uma nova chave para este ano.",
 	'refusal.usdFigureNotCompleted': "Um valor em dólares americanos só pode ser registrado depois que o pagamento for concluído.",
 	'refusal.usdFigureEstablished': "Este pagamento já tem um valor em dólares americanos. Não há nada a registrar.",
 	'refusal.usdFigureEstablished.sourceAmount': "Este pagamento já tem seu valor em dólares americanos: o valor debitado no envio. Não há nada a registrar.",

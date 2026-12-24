@@ -1080,6 +1080,9 @@ const BUILDERS: Record<string, Builder> = {
 	// (`PUT /payments/{id}/usd-reported-amount`, `services/payment_usd_figure`,
 	// decisions §901). `basis` says which figure the payment already has; one
 	// this build does not know still gets the sentence that names neither.
+	// `api/tax.py` — the filing door (decisions §911).
+	tax_1099_nothing_to_file: fixed('refusal.tax1099NothingToFile'),
+	tax_1099_key_used_for_another_year: fixed('refusal.tax1099KeyUsedForAnotherYear'),
 	payment_usd_figure_not_completed: fixed('refusal.usdFigureNotCompleted'),
 	payment_usd_figure_established: (p, t) =>
 		t(USD_FIGURE_BASIS_KEYS[str(p, 'basis') ?? ''] ?? 'refusal.usdFigureEstablished'),

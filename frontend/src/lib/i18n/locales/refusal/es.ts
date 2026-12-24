@@ -208,6 +208,8 @@ export const messages = {
 	'refusal.tax1099VendorUnconverted': "{count, plural, one {# pago completado a este proveedor no tiene} other {# pagos completados a este proveedor no tienen}} importe en dólares estadounidenses registrado, por lo que su 1099 quedaría subestimado. No se puede presentar hasta que cada uno tenga un importe en dólares registrado.",
 	'refusal.tax1099VendorMissingTin': "{vendorCount, plural, one {# proveedor a presentar no tiene} other {# proveedores a presentar no tienen}} TIN registrado, por lo que el IRS no podría vincular {vendorCount, plural, one {su 1099} other {sus 1099}}. Añada el TIN y luego presente.",
 	'refusal.tax1099BatchUnconverted': "No se presentó nada: {vendorCount, plural, one {# proveedor sujeto al 1099 tiene} other {# proveedores sujetos al 1099 tienen}} {paymentCount, plural, one {# pago completado} other {# pagos completados}} sin importe en dólares estadounidenses registrado, por lo que sus 1099 quedarían subestimados. No se pueden presentar hasta que cada uno tenga uno.",
+	'refusal.tax1099NothingToFile': "No se presentó nada: ningún proveedor tiene un 1099 que presentar para este año y formulario.",
+	'refusal.tax1099KeyUsedForAnotherYear': "Esta clave de presentación ya se usó para otro ejercicio fiscal. Use una clave nueva para este año.",
 	'refusal.usdFigureNotCompleted': "Un importe en dólares estadounidenses solo se puede registrar cuando el pago se ha completado.",
 	'refusal.usdFigureEstablished': "Este pago ya tiene un importe en dólares estadounidenses. No hay nada que registrar.",
 	'refusal.usdFigureEstablished.sourceAmount': "Este pago ya tiene su importe en dólares estadounidenses: el importe cargado al enviarlo. No hay nada que registrar.",

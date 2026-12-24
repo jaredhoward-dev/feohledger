@@ -208,6 +208,8 @@ export const messages = {
 	'refusal.tax1099VendorUnconverted': "{count, plural, one {# paiement effectué à ce fournisseur n’a} other {# paiements effectués à ce fournisseur n’ont}} aucun montant en dollars US enregistré : son 1099 serait sous-évalué. Il ne peut pas être déclaré tant que chacun n’a pas de montant en dollars enregistré.",
 	'refusal.tax1099VendorMissingTin': "{vendorCount, plural, one {# fournisseur à déclarer n’a} other {# fournisseurs à déclarer n’ont}} aucun NIF enregistré : l’IRS ne pourrait pas rattacher {vendorCount, plural, one {son 1099} other {leurs 1099}}. Ajoutez le NIF, puis déclarez.",
 	'refusal.tax1099BatchUnconverted': "Rien n’a été déclaré : {vendorCount, plural, one {# fournisseur soumis au 1099 a} other {# fournisseurs soumis au 1099 ont}} {paymentCount, plural, one {# paiement effectué} other {# paiements effectués}} sans montant en dollars US enregistré, leurs 1099 seraient donc sous-évalués. Ils ne peuvent pas être déclarés tant que chacun n’en a pas.",
+	'refusal.tax1099NothingToFile': "Rien n’a été déposé : aucun fournisseur n’a de 1099 à déposer pour cette année et ce formulaire.",
+	'refusal.tax1099KeyUsedForAnotherYear': "Cette clé de dépôt a déjà servi pour une autre année fiscale. Utilisez une nouvelle clé pour cette année.",
 	'refusal.usdFigureNotCompleted': "Un montant en dollars US ne peut être enregistré qu’une fois le paiement effectué.",
 	'refusal.usdFigureEstablished': "Ce paiement a déjà un montant en dollars US. Rien à enregistrer.",
 	'refusal.usdFigureEstablished.sourceAmount': "Ce paiement a déjà son montant en dollars US : le montant débité à l’envoi. Rien à enregistrer.",

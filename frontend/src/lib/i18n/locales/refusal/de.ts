@@ -208,6 +208,8 @@ export const messages = {
 	'refusal.tax1099VendorUnconverted': "{count, plural, one {# abgeschlossene Zahlung an diesen Lieferanten hat} other {# abgeschlossene Zahlungen an diesen Lieferanten haben}} keinen erfassten US-Dollar-Betrag, sodass sein 1099 zu niedrig wäre. Er kann erst eingereicht werden, wenn für jede ein US-Dollar-Betrag erfasst ist.",
 	'refusal.tax1099VendorMissingTin': "{vendorCount, plural, one {# einzureichender Lieferant hat} other {# einzureichende Lieferanten haben}} keine TIN hinterlegt, sodass der IRS {vendorCount, plural, one {sein 1099} other {ihre 1099}} nicht zuordnen könnte. Ergänzen Sie die TIN und reichen Sie dann ein.",
 	'refusal.tax1099BatchUnconverted': "Nichts wurde eingereicht: {vendorCount, plural, one {# 1099-pflichtiger Lieferant hat} other {# 1099-pflichtige Lieferanten haben}} {paymentCount, plural, one {# abgeschlossene Zahlung} other {# abgeschlossene Zahlungen}} ohne erfassten US-Dollar-Betrag, sodass ihre 1099 zu niedrig wären. Sie können erst eingereicht werden, wenn jede einen hat.",
+	'refusal.tax1099NothingToFile': "Es wurde nichts eingereicht: Für dieses Jahr und Formular hat kein Lieferant ein einzureichendes 1099.",
+	'refusal.tax1099KeyUsedForAnotherYear': "Dieser Einreichungsschlüssel wurde bereits für ein anderes Steuerjahr verwendet. Verwenden Sie für dieses Jahr einen neuen Schlüssel.",
 	'refusal.usdFigureNotCompleted': "Ein US-Dollar-Betrag kann erst erfasst werden, wenn die Zahlung abgeschlossen ist.",
 	'refusal.usdFigureEstablished': "Diese Zahlung hat bereits einen US-Dollar-Betrag. Es ist nichts zu erfassen.",
 	'refusal.usdFigureEstablished.sourceAmount': "Diese Zahlung hat bereits ihren US-Dollar-Betrag: den beim Senden abgebuchten Betrag. Es ist nichts zu erfassen.",
