@@ -167,6 +167,11 @@ alerts topic (`infra/README.md` § Sweep alerts, `docs/decisions.md` §604). On
 this architecture the ECS task definition's `awslogs` log configuration would point
 at the same group, and the filters and alarms would carry over unchanged.
 
+**Punch-out return alarms.** The same log group counts supplier carts the
+public return address dropped, one metric per reason, and emails the alerts
+topic on the reasons someone must fix (`infra/punchout_returns.tf`,
+`infra/README.md` § Punch-out return alarms, `docs/decisions.md` §935).
+
 **Frontend missing-asset alarm.** A publish that leaves hashed chunks out
 shows up as 404s under `/_app/`. The distribution's access logs go to S3 and,
 trimmed to the path, status and a few fields to diagnose with (no client IP,
