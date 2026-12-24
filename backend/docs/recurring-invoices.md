@@ -145,32 +145,35 @@ race answered `201` for the sweep's invoice. Queued behind the sweep, it reads
 the committed period and answers the idempotent `200`
 (`test_generate_now_queues_behind_the_sweep_on_the_template_row`).
 
-### The anomaly model is asked before the lock
+### Outside answers are asked before the lock
 
 With the opt-in LLM anomaly rule on (`fraud_rules.llm_anomaly_enabled`), a
 generated invoice's check calls an outside model, which can take 30 seconds. It
 used to run inside `refresh_warnings`, under the template's row lock. Now the
 sweep, `generate-now` and a back-filling `resume` all do this
-(`docs/decisions.md` §886):
+(`docs/decisions.md` §886). A template in a currency other than the reporting
+currency needs an exchange rate, which is read ahead the same way (§934):
 
 1. Read the template and the vendor's approved history unlocked, then end the
-   transaction (`ask_anomaly_ahead`). Nothing is locked and no tenant
-   connection is held while the model answers.
+   transaction (`ask_ahead`). Nothing is locked and no tenant
+   connection is held while the model or the FX provider answers.
 2. Lock the template, generate, and read the same facts again. The answer is
    used only if all of them are unchanged: the vendor, the invoice's number,
-   date and figures, and the approved history the model was shown.
-3. If anything changed, roll back and ask again, `ANOMALY_ASK_ATTEMPTS` (3)
+   date and figures, and the approved history the model was shown. A rate is
+   used only for the currency pair it was read for.
+3. If anything changed, roll back and ask again, `OUTSIDE_ASK_ATTEMPTS` (3)
    times in all. After that nothing is generated and it is recorded as a failed
    generation: the period stays due for the next tick, and a person gets the
    coded 503 `recurring_generation_failed`.
 
 The finding commits with the invoice, so there is never a generated invoice
 whose answer is still to come, and a process that dies while waiting has written
-nothing. A model error or timeout means no finding, as everywhere else. Racing
+nothing. A model error or timeout means no finding, as everywhere else, and a
+rate that cannot be read leaves the reporting fields unset. Racing
 generations may each ask; the lock and the unique index still allow one invoice.
-`generate_one` refuses to run with the rule on and no answer
-(`AnomalyAnswerOutdated`), so a new caller cannot call the model under its lock.
-With the rule off, none of this runs.
+`generate_one` refuses to run without an answer it needs
+(`OutsideAnswerOutdated`), so a new caller cannot make either call under its
+lock. With the rule off and no rate needed, nothing is asked.
 
 **The sweep never moves money.** It only creates an `Invoice` in the queue; the
 CFO-gated payment run is what funds it, exactly as for a manually-uploaded bill.

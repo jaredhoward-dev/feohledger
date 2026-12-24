@@ -194,6 +194,7 @@ export const messages = {
 	'refusal.contractPoCapUnmeasurable': "この契約の上限を測定できません。発注書がすべて契約通貨で作成されているわけではありません。",
 	'refusal.contractPoNumberTaken': "この契約から番号 {number} の発注書がすでに作成されています。",
 	'refusal.recurringGenerationFailed': "{period} の請求書を生成できませんでした。何も作成されていません。失敗はテンプレートに記録されています。",
+	'refusal.invoiceChecksUnsettled': "この請求書のチェックに必要なデータが変わり続けたため、チェックを完了できませんでした。何も保存されていません。もう一度お試しください。",
 	'refusal.contractPoRequestKeyReused': "発注書 {number} は、この入力フォームから異なる値ですでに作成されています。別の発注書を作成するには、新しい発注書フォームを開いてください。",
 	'refusal.expenseReportLocked': "このレポートはステータスが{status}の間は合計金額がロックされているため、明細を変更できません。",
 	'refusal.expenseFxSourceMissing': "為替レートのソースが設定されていないため、この明細をレポートの通貨に換算できません。",

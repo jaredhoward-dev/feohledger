@@ -158,7 +158,7 @@ async def convert_amount(
     amount: Decimal,
     source_currency: str,
     reporting_currency: str,
-    fx_adapter: FXAdapter | None,
+    fx_adapter: FXAdapter | ReportingRate | None,
 ) -> ConvertedAmount:
     """Convert `amount` from `source_currency` into `reporting_currency`.
 
@@ -256,11 +256,60 @@ def _lock_is_self_consistent(invoice, *, target_currency: str) -> bool:
     return expected == _quantize_money(Decimal(str(invoice.reporting_amount)), target_currency)
 
 
+def _locked_rate_in_force(invoice, *, src: str, tgt: str) -> Decimal | None:
+    """The rate the row is locked at, when that lock is into ``tgt`` and still
+    describes the row's currency pair; ``None`` when a rate must be fetched."""
+    if (
+        getattr(invoice, "reporting_amount", None) is None
+        or getattr(invoice, "reporting_currency", None) is None
+        or invoice.reporting_currency.upper() != tgt
+    ):
+        return None
+    rate = invoice.reporting_fx_rate
+    if rate is None or rate <= 0:
+        return None
+    rate = Decimal(str(rate))
+    return rate if _lock_pair_matches(invoice, src=src, target_currency=tgt, rate=rate) else None
+
+
+#: ``(source, target)``, upper-case ISO codes.
+type RatePair = tuple[str, str]
+
+
+def reporting_rate_pair(invoice, *, reporting_currency: str) -> RatePair | None:
+    """The pair :func:`materialize_reporting_amount` would ask a provider about
+    for ``invoice`` as it stands, or ``None`` when it needs no rate: no amount,
+    no known currency, the reporting currency itself, or a lock still in force.
+    The amount is not part of it: a rate is applied to whatever amount the row
+    holds when it is locked."""
+    if invoice.amount is None:
+        return None
+    src, tgt = _row_currency(invoice.currency), reporting_currency.upper()
+    if src is None or src == tgt or _locked_rate_in_force(invoice, src=src, tgt=tgt) is not None:
+        return None
+    return src, tgt
+
+
+@dataclass(frozen=True)
+class ReportingRate:
+    """The provider's answer for ``pair``, fetched before the invoice was
+    locked. ``fx`` is ``None`` when it could not be read."""
+
+    pair: RatePair
+    fx: FXRate | None
+
+    async def get_rate(self, source: str, target: str) -> FXRate:
+        """Stands in for the adapter in :func:`convert_amount`. Calls nothing."""
+        if self.fx is None or (source, target) != self.pair:
+            raise ValueError(f"no FX rate in hand to convert {source}->{target}")
+        return self.fx
+
+
 async def materialize_reporting_amount(
     invoice,
     *,
     reporting_currency: str,
-    fx_adapter: FXAdapter,
+    fx_adapter: FXAdapter | ReportingRate | None,
     force: bool = False,
 ) -> bool:
     """Lock the reporting-currency conversion onto an Invoice row.
@@ -311,27 +360,14 @@ async def materialize_reporting_amount(
             setattr(invoice, f, None)
         return True
 
-    never_locked = (
-        invoice.reporting_amount is None
-        or invoice.reporting_currency is None
-        or invoice.reporting_currency.upper() != tgt
-    )
-
-    if not force and not never_locked:
+    rate = None if force else _locked_rate_in_force(invoice, src=src, tgt=tgt)
+    if rate is not None:
         if _lock_is_self_consistent(invoice, target_currency=tgt):
             return False
-        rate = invoice.reporting_fx_rate
-        # Re-scale in place when the persisted rate still describes this row's
-        # currency pair — only the amount moved.
-        if (
-            rate is not None
-            and rate > 0
-            and _lock_pair_matches(invoice, src=src, target_currency=tgt, rate=Decimal(str(rate)))
-        ):
-            invoice.reporting_amount = _quantize_money(
-                Decimal(str(invoice.amount)) * Decimal(str(rate)), tgt
-            )
-            return True
+        # The persisted rate still describes this row's currency pair, so only
+        # the amount moved: re-scale in place.
+        invoice.reporting_amount = _quantize_money(Decimal(str(invoice.amount)) * rate, tgt)
+        return True
 
     converted = await convert_amount(
         amount=invoice.amount,

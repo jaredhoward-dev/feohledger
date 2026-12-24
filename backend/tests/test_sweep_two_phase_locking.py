@@ -257,6 +257,11 @@ def _template(*, status="active", next_run_on):
         name="Rent",
         amount=Decimal("2500.00"),
         vendor_name="Landlord Ltd",
+        # Read by the unlocked look at what the bill needs from outside (§934).
+        vendor_id=None,
+        currency="USD",
+        description=None,
+        po_number=None,
         meta={},
     )
 

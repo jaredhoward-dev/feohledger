@@ -32,6 +32,7 @@ from app.services.invoice_warning_catalog import (
     warning,
 )
 from app.services.matching_rules import resolve_match_rule, strictest_rule_for_any_commodity
+from app.services.outside_answers import OutsideAnswerOutdated, OutsideAnswers, RateAnswerOutdated
 from app.services.po_matching import (
     CURRENCY_DIFFERENT,
     CURRENCY_SAME,
@@ -424,7 +425,7 @@ async def refresh_warnings(
     org_settings: dict | None = None,
     erp_po_sync: dict | None = None,
     match_po_on_new: bool = False,
-    anomaly_answer: AnomalyAnswer | None = None,
+    ahead: OutsideAnswers | None = None,
 ) -> list[dict]:
     """Recompute warnings for a single invoice and persist them on the row.
 
@@ -446,11 +447,12 @@ async def refresh_warnings(
     amount floor decides on a matched invoice and the reviewer sees the match
     (decisions §425).
 
-    ``anomaly_answer`` is the LLM anomaly rule's answer, asked before the
-    caller took its row lock (:func:`ask_anomaly`, decisions §886). With one,
-    the model is never called here: the answer is applied, or
-    :class:`AnomalyAnswerOutdated` is raised when it was given about other
-    facts. Without one, the rule asks the model inline.
+    ``ahead`` holds what the checks need from outside (a reporting-currency
+    rate, the LLM anomaly rule's answer), asked before the caller took its row
+    lock (``services/outside_answers``, decisions §886, §934). With one, nothing
+    outside is called here: an answer is applied, or
+    ``outside_answers.OutsideAnswerOutdated`` is raised when one is missing or
+    was given about other facts. Without one, both are asked inline.
 
     Every category this function computes is rebuilt from scratch below —
     but `invoice.warnings` can already carry entries this function doesn't
@@ -733,9 +735,7 @@ async def refresh_warnings(
             # explanation rides the warning message so the reviewer
             # sees *why* — vital for AI-derived flags to be actionable.
             if cfg["llm_anomaly_enabled"]:
-                await _llm_anomaly_check(
-                    db, invoice, vendor, warnings, org_settings, answer=anomaly_answer
-                )
+                await _llm_anomaly_check(db, invoice, vendor, warnings, org_settings, ahead=ahead)
 
     # Missing data (no amount after extraction)
     has_missing = any(w["type"] == "missing_field" for w in warnings)
@@ -834,7 +834,7 @@ async def refresh_warnings(
     # The rate is snapshotted on the row (see currency_conversion) and never
     # recomputed for an already-locked row, so historical totals stay stable.
     # Best-effort: an FX failure must never block saving an invoice.
-    await _refresh_reporting_amount(invoice, org_settings)
+    await _refresh_reporting_amount(invoice, org_settings, ahead=ahead)
 
     # Persist
     invoice.warnings = warnings or None
@@ -1399,35 +1399,45 @@ async def _withdraw_unsupported_rows(
             )
 
 
-async def _refresh_reporting_amount(invoice: Invoice, org_settings: dict | None) -> None:
+async def _refresh_reporting_amount(
+    invoice: Invoice, org_settings: dict | None, *, ahead: OutsideAnswers | None = None
+) -> None:
     """Materialize `invoice.reporting_*` for the org's reporting currency.
 
     Imported lazily so the warning engine doesn't pull the FX stack on every
     import. Swallows FX/adapter errors (logged) — a missing rate leaves the
     reporting fields NULL and the rollup falls back to face value for that one
-    row rather than failing the whole save."""
+    row rather than failing the whole save. With ``ahead``, no provider is
+    called: a needed rate nobody asked for raises ``RateAnswerOutdated``."""
     if invoice.amount is None:
         return
+    from app.services.currency_conversion import (
+        materialize_reporting_amount,
+        reporting_rate_pair,
+        resolve_reporting_currency,
+    )
+    from app.services.outside_answers import fetch_reporting_rate
+
     try:
-        from app.services.currency_conversion import (
-            materialize_reporting_amount,
-            resolve_reporting_currency,
-        )
-        from app.services.fx_adapters import get_fx_adapter
-
         reporting_currency = resolve_reporting_currency(org_settings)
-        from app.services.provider_credentials import adapter_config
-
-        # The provider's key is sealed (decisions §659); a `mock` FX block
-        # (the default) costs no control-plane read.
-        fx_adapter = get_fx_adapter(
-            await adapter_config(invoice.organization_id, "fx", (org_settings or {}).get("fx"))
-        )
+        pair = reporting_rate_pair(invoice, reporting_currency=reporting_currency)
+        rate = None
+        if pair is not None:
+            if ahead is None:
+                rate = await fetch_reporting_rate(
+                    pair, org_settings=org_settings, organization_id=invoice.organization_id
+                )
+            elif ahead.rate is not None and ahead.rate.pair == pair:
+                rate = ahead.rate
+            else:
+                raise RateAnswerOutdated
+            if rate.fx is None:
+                return
         await materialize_reporting_amount(
-            invoice,
-            reporting_currency=reporting_currency,
-            fx_adapter=fx_adapter,
+            invoice, reporting_currency=reporting_currency, fx_adapter=rate
         )
+    except RateAnswerOutdated:
+        raise
     except Exception:  # noqa: BLE001 — best-effort; never break the save path
         logger.warning("reporting-currency materialization failed for invoice; left NULL")
 
@@ -3852,10 +3862,9 @@ class AnomalyAnswer:
     result: AnomalyResult | None
 
 
-class AnomalyAnswerOutdated(Exception):
-    """The answer in hand is not about the bill as it now stands, or the rule is
-    on and nobody asked. The caller rolls back, which releases its locks, and
-    asks again; the model is never called from under them."""
+class AnomalyAnswerOutdated(OutsideAnswerOutdated):
+    """The model's answer in hand is not about the bill as it now stands, or the
+    rule is on and nobody asked."""
 
 
 async def anomaly_facts(db: AsyncSession, invoice, vendor) -> AnomalyFacts:
@@ -3917,22 +3926,30 @@ async def _llm_anomaly_check(
     warnings: list[dict],
     org_settings: dict | None,
     *,
-    answer: AnomalyAnswer | None = None,
+    ahead: OutsideAnswers | None = None,
 ) -> None:
     """Compare the invoice with the vendor's last approved ones through the
     model, and append a warning + exception when it is flagged.
 
-    With an ``answer`` asked ahead, the facts are read again here and must be
-    exactly the ones it was given about; see :func:`refresh_warnings`. The
+    With ``ahead``, the model is not called: the facts are read again here and
+    must be exactly the ones the answer was given about, unless
+    ``outside_answers.settle`` compared them in this transaction already. The
     prompt and LLM I/O are in `services.llm_fraud_detection`.
     """
-    facts = await anomaly_facts(db, invoice, vendor)
-    if answer is None:
-        answer = await ask_anomaly(
-            facts, org_settings=org_settings, organization_id=invoice.organization_id
-        )
-    elif answer.facts != facts:
-        raise AnomalyAnswerOutdated
+    if ahead is not None and ahead.settled:
+        answer = ahead.anomaly
+        if answer is None:  # nothing to compare the bill with
+            return
+    else:
+        facts = await anomaly_facts(db, invoice, vendor)
+        if ahead is None:
+            answer = await ask_anomaly(
+                facts, org_settings=org_settings, organization_id=invoice.organization_id
+            )
+        elif ahead.anomaly is None or ahead.anomaly.facts != facts:
+            raise AnomalyAnswerOutdated
+        else:
+            answer = ahead.anomaly
     result = answer.result
     if result is not None and result.is_anomaly and result.reason:
         flag = warning("llm_anomaly", "warning", reason=result.reason)
