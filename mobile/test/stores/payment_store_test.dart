@@ -172,6 +172,252 @@ void main() {
     expect(store.fromCache, isFalse);
   });
 
+  // ── Server paging (decisions §965) ──────────────────────────────────────
+  group('paging', () {
+    /// A server holding [ids], answering `page` / `page_size` with the
+    /// canonical envelope. [queries] records what each read asked for.
+    MockClient server(
+      List<String> Function() ids, {
+      List<Map<String, String>>? queries,
+    }) =>
+        MockClient((req) async {
+          if (req.method != 'GET') {
+            return http.Response(
+              jsonEncode(_payment('x')),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          queries?.add(req.url.queryParameters);
+          final page = int.parse(req.url.queryParameters['page'] ?? '1');
+          final size = int.parse(req.url.queryParameters['page_size'] ?? '20');
+          final all = ids();
+          final rows = all.skip((page - 1) * size).take(size);
+          return http.Response(
+            jsonEncode({
+              'items': [for (final id in rows) _payment(id)],
+              'total': all.length,
+              'page': page,
+              'page_size': size,
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+
+    List<String> numbered(int count) => [for (var i = 0; i < count; i++) '$i'];
+
+    test('the count is the server\'s total, and loadMore appends the next page',
+        () async {
+      final queries = <Map<String, String>>[];
+      ApiClient().debugConfigure(
+        client: server(() => numbered(45), queries: queries),
+      );
+
+      await store.fetch();
+
+      expect(store.payments, hasLength(20));
+      expect(store.total, 45);
+      expect(store.hasMore, isTrue);
+
+      await store.loadMore();
+
+      expect(store.payments, hasLength(40));
+      expect(store.payments.map((p) => p.id), numbered(40));
+      expect(store.total, 45);
+      expect(store.hasMore, isTrue);
+      expect(queries.map((q) => q['page']), ['1', '2']);
+
+      await store.loadMore();
+
+      expect(store.payments.map((p) => p.id), numbered(45));
+      expect(store.hasMore, isFalse);
+      // Nothing left: a further call reads nothing.
+      await store.loadMore();
+      expect(queries, hasLength(3));
+    });
+
+    test('every page of the filtered list carries the filter', () async {
+      final queries = <Map<String, String>>[];
+      ApiClient().debugConfigure(
+        client: server(() => numbered(23), queries: queries),
+      );
+
+      await store.setNeedsUsdFigure(true);
+      await store.loadMore();
+
+      expect(store.payments, hasLength(23));
+      expect(store.total, 23);
+      expect(queries, hasLength(2));
+      expect(queries[1]['page'], '2');
+      expect(
+        queries.every((q) => q['needs_usd_figure'] == 'true'),
+        isTrue,
+      );
+    });
+
+    test('recording a figure re-reads from page 1: no row skipped or repeated',
+        () async {
+      var ids = numbered(45);
+      final queries = <Map<String, String>>[];
+      ApiClient().debugConfigure(
+        client: server(() => ids, queries: queries),
+      );
+      await store.setNeedsUsdFigure(true);
+      await store.loadMore();
+      expect(store.payments, hasLength(40));
+
+      // The figure lands: payment 3 no longer needs one, so every later row
+      // moves up a place on the server.
+      ids = ids.where((id) => id != '3').toList();
+      queries.clear();
+      final outcome = await store.recordUsdFigure(
+        '3',
+        const UsdFigureBody(
+          usdAmount: '10.00',
+          rateSource: 'Bank daily rate',
+          rateAsOf: '2026-07-01',
+        ),
+      );
+
+      expect(outcome.ok, isTrue);
+      expect(queries.single['page'], '1');
+      expect(store.total, 44);
+      expect(store.payments, hasLength(20));
+      expect(store.payments.any((p) => p.id == '3'), isFalse);
+
+      await store.loadMore();
+      await store.loadMore();
+
+      // Every payment still outstanding, once each.
+      expect(store.payments.map((p) => p.id), ids);
+      expect(store.hasMore, isFalse);
+    });
+
+    test('a row a later page repeats is kept once', () async {
+      var ids = numbered(30);
+      ApiClient().debugConfigure(client: server(() => ids));
+      await store.fetch();
+
+      // Someone else's payment arrives at the head between the two reads,
+      // pushing row 19 onto page 2.
+      ids = ['new', ...ids];
+      await store.loadMore();
+
+      final loaded = store.payments.map((p) => p.id).toList();
+      expect(loaded.toSet(), hasLength(loaded.length));
+      expect(loaded.where((id) => id == '19'), hasLength(1));
+    });
+
+    test('a failed next page is a loadMoreError over the rows already loaded',
+        () async {
+      var offline = false;
+      final live = server(() => numbered(45));
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (offline) throw Exception('offline');
+          return live.send(req).then(http.Response.fromStream);
+        }),
+      );
+      await store.fetch();
+
+      offline = true;
+      await store.loadMore();
+
+      expect(store.payments, hasLength(20));
+      expect(store.loadMoreError, isNotNull);
+      expect(store.loadError, isNull);
+      expect(store.loadingMore, isFalse);
+      expect(store.hasMore, isTrue);
+
+      // Trying again reads the same page.
+      offline = false;
+      await store.loadMore();
+      expect(store.payments, hasLength(40));
+      expect(store.loadMoreError, isNull);
+    });
+
+    test('a page still loading when the filter changes is discarded', () async {
+      final slow = Completer<http.Response>();
+      final live = server(() => numbered(45));
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.url.queryParameters['page'] == '2') return slow.future;
+          if (req.url.queryParameters['needs_usd_figure'] == 'true') {
+            return _list([_payment('needs')]);
+          }
+          return live.send(req).then(http.Response.fromStream);
+        }),
+      );
+      await store.fetch();
+
+      final more = store.loadMore();
+      await store.setNeedsUsdFigure(true);
+      slow.complete(_list([_payment('late')]));
+      await more;
+
+      expect(store.payments.map((p) => p.id), ['needs']);
+      expect(store.total, 1);
+      expect(store.loadingMore, isFalse);
+    });
+
+    test('no next page is read while a fetch is in flight', () async {
+      final slow = Completer<http.Response>();
+      var gets = 0;
+      final live = server(() => numbered(45));
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          gets++;
+          if (gets == 2) return slow.future;
+          return live.send(req).then(http.Response.fromStream);
+        }),
+      );
+      await store.fetch();
+
+      final refresh = store.fetch();
+      await store.loadMore();
+      expect(gets, 2);
+
+      slow.complete(_list([_payment('a')]));
+      await refresh;
+      expect(store.payments.single.id, 'a');
+    });
+
+    test('a saved copy is the first page only, and offers no next page',
+        () async {
+      var offline = false;
+      final live = server(() => numbered(45));
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (offline) throw Exception('offline');
+          return live.send(req).then(http.Response.fromStream);
+        }),
+      );
+      await store.fetch();
+      await store.loadMore();
+
+      offline = true;
+      await store.fetch();
+
+      expect(store.fromCache, isTrue);
+      expect(store.payments, hasLength(20));
+      expect(store.total, 20);
+      expect(store.hasMore, isFalse);
+    });
+
+    test('reset drops the paging state', () async {
+      ApiClient().debugConfigure(client: server(() => numbered(45)));
+      await store.fetch();
+      await store.loadMore();
+
+      store.reset();
+
+      expect(store.payments, isEmpty);
+      expect(store.total, 0);
+      expect(store.hasMore, isFalse);
+    });
+  });
+
   // ── The US-dollar figure for the 1099 (decisions §942) ──────────────────
   group('US-dollar figure', () {
     const body = UsdFigureBody(

@@ -741,7 +741,9 @@ class CashFlowApi {
 class PaymentApi {
   static final _api = ApiClient();
 
-  static Future<List<Payment>> list({
+  /// One page of payments with the server's `total` for the whole filter, so
+  /// History pages through it (`PagedFetch`) and counts from the server.
+  static Future<PagedResult<Payment>> list({
     String? status,
     bool needsUsdFigure = false,
     int page = 1,
@@ -760,10 +762,8 @@ class PaymentApi {
     // US-dollar figure: the server's own predicate (backend decisions §912).
     if (needsUsdFigure) params['needs_usd_figure'] = 'true';
 
-    final items = await _api.getList('/payments', params);
-    return items
-        .map((e) => Payment.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final result = await _api.getPage('/payments', params);
+    return result.map((e) => Payment.fromJson(e as Map<String, dynamic>));
   }
 
   /// Record, or correct, a completed payment's US-dollar figure for the 1099
