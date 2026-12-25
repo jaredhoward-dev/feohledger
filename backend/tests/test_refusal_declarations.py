@@ -137,7 +137,6 @@ BASELINE: dict[str, str] = {
     "POST /api/invoices/{invoice_id}/reset-extraction": "409",
     "POST /api/invoices/{invoice_id}/route-intercompany": "400 404 409",
     "POST /api/invoices/{invoice_id}/unlink-contract": "404",
-    "POST /api/notifications/{notification_id}/read": "404",
     "POST /api/organization/close": "400 409",
     "POST /api/organization/erp/oauth/status-sync": "409",
     "POST /api/organization/owner/claim/back-domain": "409",
