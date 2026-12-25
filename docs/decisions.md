@@ -51270,3 +51270,84 @@ Docs: `backend/docs/api-surface.md`.
 **Where it is pinned.** `backend/tests/test_session_management.py`: the predicate per method, and the revocation against a Redis stand-in (ends a bare password, an unrecorded method and a password device session in this workspace; spares the caller's, a `password+mfa`, an OIDC and a SAML session, and the same person's session in another workspace). `backend/tests/test_organization_mfa_enforcement.py`: the off → on save asks every member of this workspace and no other, spares only the caller's own session, writes one audit row with the count; a re-save and a save with the platform switch off end nothing; a revocation failure leaves the requirement stored and marks the row incomplete.
 
 Docs: `docs/authentication.md` § Org enforcement and the audit table.
+
+## 964. A sender name outside ASCII reaches SES as RFC 2047 encoded words (closes the §937 follow-up (c) on SES sender names; follows §937)
+
+**Problem.** The `ses` adapter passed the composed From value (`Müller <no-reply@…>`) to `SendEmail` as its `Source`, as typed. SES does not support SMTPUTF8: its API reference says the `Source` string must be 7-bit ASCII and that Unicode characters in the "friendly from" name must be written in MIME encoded-word syntax. So a workspace whose product name is `Müller`, or is written in another script, could have every mail refused or its sender shown garbled. The same held for a configured from-address that already carries such a name. SMTP was never affected: the `email` library encodes the header.
+
+**Decision.**
+
+1. **The adapter encodes, not the composer.** `branding.brand_email_from` still returns the header as a person reads it, which is what the `console` adapter prints and what `smtp` hands to `email` to encode. `ses_adapter.ses_source` turns that value into what SES's parameter accepts. It is the one place the adapter builds a sender.
+2. **An ASCII value is returned as it is, byte for byte.** That includes the quoted names of §937 (`"Acme, Inc" <…>`) and a configured `Name <address>`.
+3. **Otherwise the display name alone is encoded and the address is left as written.** The name is read with `email.utils.parseaddr`, so a quoted name is unquoted first, and the encoded words carry its comma or brackets.
+4. **UTF-8, base64, at most 75 characters a word, one space between words, no line break.** A word is cut between characters, never inside one. `email.header.Header` was not used: it emits words of 76 and 78 characters for a long name, over RFC 2047's limit, and folds with a newline, which has no place in an API parameter.
+5. **§937's split of `=?` still holds.** The name is filtered before it is encoded, and a reader decodes an encoded word once, so a name typed as an encoded word reads back as the split text.
+6. **An address outside ASCII is passed on unchanged for SES to refuse.** SES accepts no encoding of the local part, and Punycode for a domain is a choice about the operator's verified sending identity, not one to guess per send. The from-address is operator configuration, not tenant input.
+
+**What was checked.** The adapter makes one API call, SES v1 `send_email`, and `Source` is the only sender field it sets: no `ReplyToAddresses`, no `ReturnPath`, no raw-message path and no SES v2 client anywhere under `app/`. The subject and both bodies already go with `Charset: UTF-8`. No other adapter in `email_adapters/` hands a display name to an HTTP API (`console` prints, `smtp` builds a MIME message). The requirement was read from AWS's `SendEmail` API reference, `Source` parameter.
+
+**Consequences.** A sender name in mail sent through SES now reads as typed in any script. A recipient's client decodes it; a brand in ASCII sees no change. **Not run against SES:** the one real send from the SES sandbox that the follow-up asked for is an operator step (it needs the account's credentials and a verified identity) and is still owed. Send one message with a product name such as `Müller` and read the From line in the inbox.
+
+**Rejected.**
+- *Encoding in `brand_email_from`.* It would put encoded words into the console adapter's output and double-encode under `smtp`, and a from-address configured with a name never passes through the brand's half of that function.
+- *Transliterating or dropping the characters.* `Muller` is not the customer's name.
+- *`SendRawEmail` with a MIME message built by `email`.* It changes the call, the IAM action and how the configuration set and tags of §880 are passed, to fix one parameter.
+- *Refusing a product name outside ASCII when it is saved.* It turns away real brands for one provider's wire format.
+
+**Where it is pinned.** `backend/tests/test_ses_adapter_pii.py`: the `Source` of the call for an ASCII brand, a quoted one and a configured name (unchanged); for names outside ASCII, short and long, that it is ASCII, has no line break, ends with the address as written, is made of well-formed words of at most 75 characters and decodes to the name every other adapter shows; the exact word for `Müller`; a configured name; a name typed as an encoded word; an address outside ASCII left alone.
+
+Docs: `docs/white-label.md` § Emails.
+
+## 965. The phone's payment history is paged, and counts from the server's total (follows §942; works the follow-up on History reading one page of 20)
+
+**Problem.** `PaymentStore.fetch` read `GET /api/payments` at the default page and kept only the rows. History showed 20 payments and stopped, with no way to the 21st. Under the "No USD figure" filter (§942) that was worse than short: each figure recorded dropped its row and the re-read brought the next one in, so the list stayed at 20 and the count on screen was never the count outstanding.
+
+**Decision.**
+
+1. **`PaymentStore` is a `PagedFetch<Payment>` store, as `InvoiceStore` is.** `PaymentApi.list` returns the envelope (`PagedResult`: `items` and the server's `total`, read by `ApiClient.getPage`), `fetch` reads page 1, `loadMore` appends the next, and a row a later page repeats is kept once (`pageItemKey` is the payment id). No list plumbing of its own: the paging state, the stale-page guard and the de-duplication are `utils/paged_fetch.dart`'s.
+2. **The filter is the server's on every page.** `fetchPage` sends `needs_usd_figure=true` with each page while the chip is on, so the pages are pages of the 1099's own predicate and never a client-side filter over whatever is loaded.
+3. **The count is the server's `total` for the current filter.** The screen passes it to `AsyncListBody`, whose footer reads "Showing 20 of 57", then "Showing all 57". Under the filter that total is how many completed payments still lack a figure, however many are loaded. The shared footer and its existing strings are used as they are; no new string.
+4. **Recording a figure re-reads from page 1.** Under the filter the recorded row leaves the list and every later row moves up one place, so the pages already appended no longer line up with the server's: reading "the next page" from there would skip a row. A fresh first page costs the reader their place in a long list and cannot skip or repeat one. This is what every `InvoiceStore` action does.
+5. **No next page while a fetch is in flight, and a page that lands after a new fetch is discarded.** `loadMore` is a no-op while `loading`; a filter change or a refresh moves the request sequence on, so a page of the old list cannot be appended to the new one.
+6. **Offline is the first page.** The saved copy is page 1 of each list (its own cache key per filter, §942), shown with its own length and no "Load more": a saved copy has no server total to page against.
+7. **A failed next page is not a failed refresh.** It is `loadMoreError`, stated in the footer over rows that stay live, with "Load more" still there to try again; `loadError` and the "couldn't refresh" banner are the first page's alone.
+
+**Rejected.**
+- *Asking for a larger page (100, the server's cap).* It moves the cliff, and the count would still be the rows held.
+- *Removing the recorded row locally and keeping the pages loaded.* The row's place in the unfiltered list is unchanged but its verdict and figure are the server's to state, and under the filter the local list and the server's pages would disagree by one from then on, so the next page would skip a payment.
+- *Re-reading every page already loaded after a figure is recorded.* Several requests for a list whose head is what the reader acts on next; the invoices list does not do it either.
+- *A count line above the list.* A second statement of the footer's number, and a new string in every locale; the shared footer already announces it as a live region.
+- *Caching every loaded page offline.* The invoices list keeps page 1 only; a longer saved copy would need its own invalidation when a row leaves the filtered list.
+
+**Backend.** Unchanged. `GET /api/payments` already pages (`page`, `page_size`, `total`; `app/api/pagination.py`).
+
+**Where it is pinned.** `mobile/test/stores/payment_store_test.dart` § paging: the server's total and appended pages, the filter on every page, a recorded figure re-reading from page 1 with every outstanding payment then reached once, a repeated row kept once, a failed next page, a page discarded by a filter change, no next page during a fetch, the saved copy unpaged. `mobile/test/screens/payments_screen_test.dart`: "Showing 20 of 23" under the filter, "Load more" to "Showing all 23", and a failed next page stated under rows that stay.
+
+Docs: `mobile/docs/feature-status.md` (Payment history list), `mobile/docs/project-structure.md`.
+
+## 966. A file's audit rows go to the queue together: one tenant lookup and ten rows to a request (closes the §943 follow-up (c) "in `lambda` audit mode an import sends one queue message per assigned row while it holds those locks"; follows §609, §943)
+
+**Problem.** With `FEOH_AUDIT_MODE=lambda`, `dispatch_audit` looks up the tenant's database name on the control plane and makes one `SendMessage` round trip, per row. A CSV import called it in two loops: once per imported invoice (`invoice.imported_csv`), and once per invoice assigned to a running experiment (`invoice.experiment_assigned`). The second loop runs under the workflow definition's share lock and the experiment's row lock (§943), so a file of N assigned rows held both for N lookups and N round trips. The experiment loop also sent before the experiment's `assignments` map had been written: the map was only set on the object, and reached the database when the savepoint was released, after every message had gone.
+
+**Decision.**
+
+1. **One call takes many rows of one workspace.** `audit_dispatch.dispatch_audit_batch(db, organization_id=…, events=[AuditEvent(…)])`. In `local` mode it adds each row to the caller's session through the same `log_action`, in order, as the loop did. In `lambda` mode it looks the database name up once and sends the rows with `SendMessageBatch`, at most ten to a request, the groups one after another in one worker thread (`_send_batch_to_sqs`, handed to `asyncio.to_thread`).
+2. **A row's message is the single send's.** Both paths build it in `_sqs_message`: the body and `MessageGroupId`, nothing else. A batch entry adds only `Id`, which pairs a reply entry with its request and is not stored. FIFO keeps a batch's entries in the order listed, so a file's rows keep their order in the tenant's group, and the closure's drain marker (§609) still lands behind them.
+3. **A row SQS does not accept raises.** `SendMessageBatch` answers 200 and names refused entries in `Failed`. Any such entry, or one the reply names in neither list, raises `AuditBatchSendError` before the next group is sent. That is what `send_message` raising gives the single send: the caller fails, and no row is dropped quietly. The error carries counts and SQS's codes, not a row's content.
+4. **A group is also cut by size.** Ten entries or 256 KiB of bodies, whichever comes first. A body over the limit on its own is sent alone, so SQS answers for it as it would for the single send.
+5. **Both import loops use it.** The file's `invoice.imported_csv` rows go in one call after the flush that gives the invoices their ids, where the loop was. The experiment runtime sends its `invoice.experiment_assigned` rows in one call inside the same savepoint.
+6. **The experiment's map is written before its rows are sent.** `assign_experiment_variants` now flushes after setting `assignments` and before the audit call. A write of the map that fails sends nothing. It is the same `UPDATE`, issued a step earlier in the same savepoint; the count of statements under the lock is unchanged.
+
+**Rejected.**
+- *Retrying a refused entry here.* The single send does not retry beyond boto3's own retries of the request, and a retry of one entry after later ones were accepted reorders the tenant's group.
+- *Sending the remaining groups after a failure, then raising.* More rows would be queued for a caller that is about to fail.
+- *A `MessageDeduplicationId` per row.* The single send sets none; adding one to the batch alone would make the two paths differ.
+- *Sending after the commit (`services/post_commit`) or through an outbox row.* It is the only way a rolled-back import leaves no message, but it changes what every `lambda`-mode audit send means: today a change whose audit send fails does not commit. Post-commit would let the change commit and lose the row on a crash; an outbox written in the tenant's transaction keeps both, and is a table on every tenant and a sweep. It belongs to all audited writes, not to the import.
+- *Batching the import's `vendor.imported_csv` rows too.* They are written one at a time as each vendor is created, before the locks. The item was the two per-invoice loops.
+
+**Consequences.**
+- Under the workflow's and the experiment's locks, `lambda` mode costs one control-plane lookup and one queue request per ten assigned rows, where it was one of each per row. A file of up to ten assigned rows is one request.
+- "Assigned" messages for invoices that were not assigned can still be left behind in two cases: a group that fails after an earlier group of the same file was accepted (the engine then freezes the live steps for every row, §943), and a failure later in the import's transaction, after the sends. The first needs more than ten assigned rows. The readout reads `assignments`, not the trail, so no figure is wrong. The same holds for the `invoice.imported_csv` messages of an import that then fails, as it does for any single send made before a commit that does not happen.
+- `SendMessageBatch` is authorized by `sqs:SendMessage`; the API's role needs nothing new.
+
+**Not verified.** `lambda` audit mode was exercised against a fake SQS client only: no queue, LocalStack or Lambda was run, and nothing was timed. That SQS preserves the order of a batch's entries within a FIFO message group, and that the batch call needs no IAM action of its own, are AWS's documented behaviour, not something observed here.
