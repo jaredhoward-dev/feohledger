@@ -8845,6 +8845,162 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This figure is far from what the exchange rate for that date gives. Check the amount, or save it anyway if it is right.'**
   String get codedRefusalUsdFigureImplausibleNoFigures;
+
+  /// Settings → the account's address section (backend decisions §952, decisions §974): its heading.
+  ///
+  /// In en, this message translates to:
+  /// **'Email address'**
+  String get accountEmailHeading;
+
+  /// No description provided for @accountEmailHint.
+  ///
+  /// In en, this message translates to:
+  /// **'You sign in with this address in every workspace. To change it, confirm from the new address first.'**
+  String get accountEmailHint;
+
+  /// No description provided for @accountEmailChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Change address'**
+  String get accountEmailChange;
+
+  /// No description provided for @accountEmailAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Use a different address'**
+  String get accountEmailAgain;
+
+  /// No description provided for @accountEmailCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel the change'**
+  String get accountEmailCancel;
+
+  /// No description provided for @accountEmailCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'The change was cancelled'**
+  String get accountEmailCancelled;
+
+  /// No description provided for @accountEmailCancelFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The change couldn’t be cancelled. Try again.'**
+  String get accountEmailCancelFailed;
+
+  /// The waiting address change: the address the link was mailed to and the localized date and time the link stops working.
+  ///
+  /// In en, this message translates to:
+  /// **'We sent an email to {email}. Your address changes when you confirm from there, before {expires}.'**
+  String accountEmailPending(String email, String expires);
+
+  /// No description provided for @accountEmailLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your address settings couldn’t be loaded.'**
+  String get accountEmailLoadFailed;
+
+  /// Why this session may not change the address: it was opened by a workspace's identity provider (`account_proof_required`).
+  ///
+  /// In en, this message translates to:
+  /// **'To change your address, sign in with your own password, and your second factor if you have one.'**
+  String get accountEmailNeedsProof;
+
+  /// Why the address cannot be changed (`email_change_managed`). Names no workspace.
+  ///
+  /// In en, this message translates to:
+  /// **'Your address can’t be changed here. A workspace you belong to, or belonged to, finds you by it through single sign-on or its directory. Ask its administrator.'**
+  String get accountEmailManaged;
+
+  /// Why the address cannot be changed (`email_change_ownership_open`).
+  ///
+  /// In en, this message translates to:
+  /// **'Your address can’t be changed while an ownership claim, dispute or invitation that involves you is open.'**
+  String get accountEmailOwnershipOpen;
+
+  /// No description provided for @accountEmailDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Change your email address'**
+  String get accountEmailDialogTitle;
+
+  /// No description provided for @accountEmailDialogBody.
+  ///
+  /// In en, this message translates to:
+  /// **'We’ll email a link to the new address and tell your present one. Nothing changes until you open the link and confirm.'**
+  String get accountEmailDialogBody;
+
+  /// No description provided for @accountEmailNewLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'New email address'**
+  String get accountEmailNewLabel;
+
+  /// No description provided for @accountEmailSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send link'**
+  String get accountEmailSend;
+
+  /// No description provided for @accountEmailSending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending…'**
+  String get accountEmailSending;
+
+  /// No description provided for @accountEmailAddressInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid email address.'**
+  String get accountEmailAddressInvalid;
+
+  /// No description provided for @accountEmailSameAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'That is already your account’s address.'**
+  String get accountEmailSameAddress;
+
+  /// No description provided for @accountEmailUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Your address couldn’t be changed just now, so nothing changed. Try again.'**
+  String get accountEmailUnavailable;
+
+  /// No description provided for @accountEmailStepUpPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'To confirm it’s you, enter your password.'**
+  String get accountEmailStepUpPassword;
+
+  /// The account step-up on the phone: password and authenticator code. Passkeys are web-only.
+  ///
+  /// In en, this message translates to:
+  /// **'To confirm it’s you, enter your password and a current code from your authenticator app. If your only second factor is a passkey, change your address in the web app.'**
+  String get accountEmailStepUpBoth;
+
+  /// The account step-up on the phone for an account with no usable password: authenticator code only. Passkeys are web-only.
+  ///
+  /// In en, this message translates to:
+  /// **'To confirm it’s you, enter a current code from your authenticator app. If your only second factor is a passkey, change your address in the web app.'**
+  String get accountEmailStepUpCode;
+
+  /// A wrong password or code at the account step-up (`step_up_failed`).
+  ///
+  /// In en, this message translates to:
+  /// **'That password or code wasn’t accepted. Check it and try again.'**
+  String get accountEmailStepUpFailed;
+
+  /// No description provided for @accountEmailRateLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many attempts. Wait a while and try again.'**
+  String get accountEmailRateLimited;
+
+  /// The limiter's 429 (`rate_limited`), its wait rounded up to whole minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many attempts. Wait {minutes, plural, one {{minutes} minute} other {{minutes} minutes}} and try again.'**
+  String accountEmailRateLimitedMinutes(int minutes);
 }
 
 class _AppLocalizationsDelegate

@@ -6429,4 +6429,106 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get codedRefusalUsdFigureImplausibleNoFigures =>
       'Ce montant est loin de ce que donne le taux de change à cette date. Vérifiez le montant ou enregistrez-le quand même s’il est correct.';
+
+  @override
+  String get accountEmailHeading => 'Adresse e-mail';
+
+  @override
+  String get accountEmailHint =>
+      'Vous vous connectez avec cette adresse dans tous vos espaces de travail. Pour la changer, confirmez d’abord depuis la nouvelle adresse.';
+
+  @override
+  String get accountEmailChange => 'Changer d’adresse';
+
+  @override
+  String get accountEmailAgain => 'Utiliser une autre adresse';
+
+  @override
+  String get accountEmailCancel => 'Annuler le changement';
+
+  @override
+  String get accountEmailCancelled => 'Le changement a été annulé';
+
+  @override
+  String get accountEmailCancelFailed =>
+      'Le changement n’a pas pu être annulé. Réessayez.';
+
+  @override
+  String accountEmailPending(String email, String expires) {
+    return 'Nous avons envoyé un e-mail à $email. Votre adresse changera lorsque vous confirmerez depuis cette boîte, avant le $expires.';
+  }
+
+  @override
+  String get accountEmailLoadFailed =>
+      'Les réglages de votre adresse n’ont pas pu être chargés.';
+
+  @override
+  String get accountEmailNeedsProof =>
+      'Pour changer votre adresse, connectez-vous avec votre propre mot de passe, et votre second facteur si vous en avez un.';
+
+  @override
+  String get accountEmailManaged =>
+      'Votre adresse ne peut pas être changée ici. Un espace de travail dont vous faites ou avez fait partie vous reconnaît par elle, via l’authentification unique ou son annuaire. Adressez-vous à son administrateur.';
+
+  @override
+  String get accountEmailOwnershipOpen =>
+      'Votre adresse ne peut pas être changée tant qu’une revendication, un litige ou une invitation de propriété vous concernant est en cours.';
+
+  @override
+  String get accountEmailDialogTitle => 'Changer votre adresse e-mail';
+
+  @override
+  String get accountEmailDialogBody =>
+      'Nous enverrons un lien à la nouvelle adresse et préviendrons l’adresse actuelle. Rien ne change tant que vous n’avez pas ouvert le lien et confirmé.';
+
+  @override
+  String get accountEmailNewLabel => 'Nouvelle adresse e-mail';
+
+  @override
+  String get accountEmailSend => 'Envoyer le lien';
+
+  @override
+  String get accountEmailSending => 'Envoi…';
+
+  @override
+  String get accountEmailAddressInvalid =>
+      'Saisissez une adresse e-mail valide.';
+
+  @override
+  String get accountEmailSameAddress => 'C’est déjà l’adresse de votre compte.';
+
+  @override
+  String get accountEmailUnavailable =>
+      'Votre adresse n’a pas pu être changée pour le moment ; rien n’a été modifié. Réessayez.';
+
+  @override
+  String get accountEmailStepUpPassword =>
+      'Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe.';
+
+  @override
+  String get accountEmailStepUpBoth =>
+      'Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe et un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, changez votre adresse dans l’application web.';
+
+  @override
+  String get accountEmailStepUpCode =>
+      'Pour confirmer qu’il s’agit bien de vous, saisissez un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, changez votre adresse dans l’application web.';
+
+  @override
+  String get accountEmailStepUpFailed =>
+      'Ce mot de passe ou ce code n’a pas été accepté. Vérifiez-le et réessayez.';
+
+  @override
+  String get accountEmailRateLimited =>
+      'Trop de tentatives. Patientez un moment avant de réessayer.';
+
+  @override
+  String accountEmailRateLimitedMinutes(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutes',
+      one: '$minutes minute',
+    );
+    return 'Trop de tentatives. Patientez $_temp0 avant de réessayer.';
+  }
 }

@@ -6134,5 +6134,71 @@
   "codedRefusalUsdFigureImplausibleNoFigures": "This figure is far from what the exchange rate for that date gives. Check the amount, or save it anyway if it is right.",
   "@codedRefusalUsdFigureImplausibleNoFigures": {
     "description": "The same question when the server's rate, date or expected figure cannot be stated."
+  },
+  "accountEmailHeading": "Email address",
+  "@accountEmailHeading": {
+    "description": "Settings → the account's address section (backend decisions §952, decisions §974): its heading."
+  },
+  "accountEmailHint": "You sign in with this address in every workspace. To change it, confirm from the new address first.",
+  "accountEmailChange": "Change address",
+  "accountEmailAgain": "Use a different address",
+  "accountEmailCancel": "Cancel the change",
+  "accountEmailCancelled": "The change was cancelled",
+  "accountEmailCancelFailed": "The change couldn’t be cancelled. Try again.",
+  "accountEmailPending": "We sent an email to {email}. Your address changes when you confirm from there, before {expires}.",
+  "@accountEmailPending": {
+    "description": "The waiting address change: the address the link was mailed to and the localized date and time the link stops working.",
+    "placeholders": {
+      "email": {
+        "type": "String"
+      },
+      "expires": {
+        "type": "String"
+      }
+    }
+  },
+  "accountEmailLoadFailed": "Your address settings couldn’t be loaded.",
+  "accountEmailNeedsProof": "To change your address, sign in with your own password, and your second factor if you have one.",
+  "@accountEmailNeedsProof": {
+    "description": "Why this session may not change the address: it was opened by a workspace's identity provider (`account_proof_required`)."
+  },
+  "accountEmailManaged": "Your address can’t be changed here. A workspace you belong to, or belonged to, finds you by it through single sign-on or its directory. Ask its administrator.",
+  "@accountEmailManaged": {
+    "description": "Why the address cannot be changed (`email_change_managed`). Names no workspace."
+  },
+  "accountEmailOwnershipOpen": "Your address can’t be changed while an ownership claim, dispute or invitation that involves you is open.",
+  "@accountEmailOwnershipOpen": {
+    "description": "Why the address cannot be changed (`email_change_ownership_open`)."
+  },
+  "accountEmailDialogTitle": "Change your email address",
+  "accountEmailDialogBody": "We’ll email a link to the new address and tell your present one. Nothing changes until you open the link and confirm.",
+  "accountEmailNewLabel": "New email address",
+  "accountEmailSend": "Send link",
+  "accountEmailSending": "Sending…",
+  "accountEmailAddressInvalid": "Enter a valid email address.",
+  "accountEmailSameAddress": "That is already your account’s address.",
+  "accountEmailUnavailable": "Your address couldn’t be changed just now, so nothing changed. Try again.",
+  "accountEmailStepUpPassword": "To confirm it’s you, enter your password.",
+  "accountEmailStepUpBoth": "To confirm it’s you, enter your password and a current code from your authenticator app. If your only second factor is a passkey, change your address in the web app.",
+  "@accountEmailStepUpBoth": {
+    "description": "The account step-up on the phone: password and authenticator code. Passkeys are web-only."
+  },
+  "accountEmailStepUpCode": "To confirm it’s you, enter a current code from your authenticator app. If your only second factor is a passkey, change your address in the web app.",
+  "@accountEmailStepUpCode": {
+    "description": "The account step-up on the phone for an account with no usable password: authenticator code only. Passkeys are web-only."
+  },
+  "accountEmailStepUpFailed": "That password or code wasn’t accepted. Check it and try again.",
+  "@accountEmailStepUpFailed": {
+    "description": "A wrong password or code at the account step-up (`step_up_failed`)."
+  },
+  "accountEmailRateLimited": "Too many attempts. Wait a while and try again.",
+  "accountEmailRateLimitedMinutes": "Too many attempts. Wait {minutes, plural, one {{minutes} minute} other {{minutes} minutes}} and try again.",
+  "@accountEmailRateLimitedMinutes": {
+    "description": "The limiter's 429 (`rate_limited`), its wait rounded up to whole minutes.",
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
   }
 }
