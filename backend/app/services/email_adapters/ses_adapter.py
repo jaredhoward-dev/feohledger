@@ -76,11 +76,13 @@ def _ascii_domain(domain: str, party: str) -> str:
 
     The codec is the standard library's ``idna``, which implements IDNA 2003;
     the ``idna`` package (IDNA 2008) is not a dependency of this backend. The
-    two agree on every label this lets through, because the cases where they
-    differ are refused instead of converted: the four deviation characters,
+    cases where the two would name a different domain are refused instead of
+    converted: the four deviation characters,
     which 2003 maps to another domain, and any code point Unicode 3.2 did not
     assign, which 2003 passes on unmapped (no case folding, no checks). A label
     the codec rejects (empty, or over 63 octets once encoded) is refused too.
+    Nothing else of IDNA 2008 is checked: a symbol it disallows is still
+    converted, and SES refuses the result.
     An ASCII label is returned as written.
     """
     if any(ch in _IDNA_DEVIATIONS or stringprep.in_table_a1(ch) for ch in domain):
