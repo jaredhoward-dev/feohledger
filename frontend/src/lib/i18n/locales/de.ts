@@ -2482,6 +2482,14 @@ export const messages = {
 	'catalogs.punchout.resume.opening': 'Wird geöffnet…',
 	'catalogs.punchout.resume.loadFailed': 'Ihre offenen Sitzungen konnten nicht geladen werden.',
 	'catalogs.punchout.toast.resumeFailed': 'Die Sitzung konnte nicht geöffnet werden',
+	'catalogs.punchout.resume.discard': 'Verwerfen',
+	'catalogs.punchout.resume.discardAria': 'Die am {date} gestartete Sitzung verwerfen',
+	'catalogs.punchout.resume.discardConfirm': 'Diese Sitzung verwerfen?',
+	'catalogs.punchout.resume.discardConfirmCart': 'Diese Sitzung und ihren Warenkorb verwerfen?',
+	'catalogs.punchout.resume.discardKeep': 'Behalten',
+	'catalogs.punchout.resume.discarding': 'Wird verworfen…',
+	'catalogs.punchout.toast.discarded': 'Sitzung verworfen',
+	'catalogs.punchout.toast.discardFailed': 'Die Sitzung konnte nicht verworfen werden',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

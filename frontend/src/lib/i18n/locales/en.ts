@@ -2639,6 +2639,14 @@ export const en = {
 	'catalogs.punchout.resume.opening': 'Opening…',
 	'catalogs.punchout.resume.loadFailed': 'Could not load the sessions you left open.',
 	'catalogs.punchout.toast.resumeFailed': 'Could not open the session',
+	'catalogs.punchout.resume.discard': 'Discard',
+	'catalogs.punchout.resume.discardAria': 'Discard the session started {date}',
+	'catalogs.punchout.resume.discardConfirm': 'Discard this session?',
+	'catalogs.punchout.resume.discardConfirmCart': 'Discard this session and its cart?',
+	'catalogs.punchout.resume.discardKeep': 'Keep',
+	'catalogs.punchout.resume.discarding': 'Discarding…',
+	'catalogs.punchout.toast.discarded': 'Session discarded',
+	'catalogs.punchout.toast.discardFailed': 'Could not discard the session',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

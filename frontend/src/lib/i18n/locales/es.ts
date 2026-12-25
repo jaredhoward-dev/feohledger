@@ -2482,6 +2482,14 @@ export const messages = {
 	'catalogs.punchout.resume.opening': 'Abriendo…',
 	'catalogs.punchout.resume.loadFailed': 'No se pudieron cargar las sesiones que dejó abiertas.',
 	'catalogs.punchout.toast.resumeFailed': 'No se pudo abrir la sesión',
+	'catalogs.punchout.resume.discard': 'Descartar',
+	'catalogs.punchout.resume.discardAria': 'Descartar la sesión iniciada el {date}',
+	'catalogs.punchout.resume.discardConfirm': '¿Descartar esta sesión?',
+	'catalogs.punchout.resume.discardConfirmCart': '¿Descartar esta sesión y su carrito?',
+	'catalogs.punchout.resume.discardKeep': 'Conservar',
+	'catalogs.punchout.resume.discarding': 'Descartando…',
+	'catalogs.punchout.toast.discarded': 'Sesión descartada',
+	'catalogs.punchout.toast.discardFailed': 'No se pudo descartar la sesión',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Presupuestos',

@@ -7,20 +7,37 @@
 	import { formatDate } from '#lib/utils/time.ts';
 
 	// The buyer's own open sessions on one catalog, each with a way back into it
-	// (decisions §939). `PunchoutModal` owns the reads; this only lists and asks.
+	// (decisions §939) and a way to close it (§970). `PunchoutModal` owns the
+	// reads, the writes and which row is being asked about; this only lists and
+	// asks. A discard is asked twice, in the row: it cannot be undone, and on a
+	// returned session it gives up a cart.
 	let {
 		sessions,
 		openingId = null,
+		confirmingId = null,
+		discardingId = null,
 		busy = false,
-		onresume
+		onresume,
+		onaskdiscard,
+		onkeep,
+		ondiscard
 	}: {
 		sessions: PunchoutSessionSummary[];
 		/** The session being opened, if any: its button says so, the rest wait. */
 		openingId?: string | null;
-		/** The panel is starting a new session: resuming one now would race it. */
+		/** The session whose discard is waiting for a second press, if any. */
+		confirmingId?: string | null;
+		/** The session being discarded, if any: its button says so, the rest wait. */
+		discardingId?: string | null;
+		/** The panel is starting a new session: acting on one now would race it. */
 		busy?: boolean;
 		onresume: (sessionId: string) => void;
+		onaskdiscard: (sessionId: string) => void;
+		onkeep: () => void;
+		ondiscard: (sessionId: string) => void;
 	} = $props();
+
+	const waiting = $derived(busy || openingId !== null || discardingId !== null);
 
 	const headingId = $props.id();
 
@@ -58,17 +75,53 @@
 						</span>
 					{/if}
 				</div>
-				<button
-					type="button"
-					class="btn-secondary"
-					aria-label={m('catalogs.punchout.resume.openAria', { date: started })}
-					disabled={busy || openingId !== null}
-					onclick={() => onresume(s.id)}
-				>
-					{openingId === s.id
-						? m('catalogs.punchout.resume.opening')
-						: m('catalogs.punchout.resume.open')}
-				</button>
+				{#if confirmingId === s.id || discardingId === s.id}
+					<div class="actions" role="group" data-testid="punchout-discard-confirm">
+						<span class="ask">
+							{s.status === 'returned'
+								? m('catalogs.punchout.resume.discardConfirmCart')
+								: m('catalogs.punchout.resume.discardConfirm')}
+						</span>
+						<button
+							type="button"
+							class="btn-danger"
+							aria-label={m('catalogs.punchout.resume.discardAria', { date: started })}
+							disabled={waiting}
+							onclick={() => ondiscard(s.id)}
+						>
+							{discardingId === s.id
+								? m('catalogs.punchout.resume.discarding')
+								: m('catalogs.punchout.resume.discard')}
+						</button>
+						<button type="button" class="btn-secondary" disabled={waiting} onclick={onkeep}>
+							{m('catalogs.punchout.resume.discardKeep')}
+						</button>
+					</div>
+				{:else}
+					<div class="actions">
+						<button
+							type="button"
+							class="btn-secondary"
+							aria-label={m('catalogs.punchout.resume.openAria', { date: started })}
+							disabled={waiting}
+							onclick={() => onresume(s.id)}
+						>
+							{openingId === s.id
+								? m('catalogs.punchout.resume.opening')
+								: m('catalogs.punchout.resume.open')}
+						</button>
+						<button
+							type="button"
+							class="btn-secondary"
+							aria-label={m('catalogs.punchout.resume.discardAria', { date: started })}
+							disabled={waiting}
+							data-testid="punchout-discard"
+							onclick={() => onaskdiscard(s.id)}
+						>
+							{m('catalogs.punchout.resume.discard')}
+						</button>
+					</div>
+				{/if}
 			</li>
 		{/each}
 	</ul>
@@ -103,5 +156,15 @@
 	}
 	.cart {
 		color: var(--text-muted);
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 6px 8px;
+	}
+	.ask {
+		font-size: 0.86rem;
 	}
 </style>

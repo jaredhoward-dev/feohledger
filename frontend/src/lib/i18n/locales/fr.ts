@@ -2483,6 +2483,14 @@ export const messages = {
 	'catalogs.punchout.resume.opening': 'Ouverture…',
 	'catalogs.punchout.resume.loadFailed': 'Impossible de charger les sessions restées ouvertes.',
 	'catalogs.punchout.toast.resumeFailed': 'Impossible d’ouvrir la session',
+	'catalogs.punchout.resume.discard': 'Abandonner',
+	'catalogs.punchout.resume.discardAria': 'Abandonner la session démarrée le {date}',
+	'catalogs.punchout.resume.discardConfirm': 'Abandonner cette session ?',
+	'catalogs.punchout.resume.discardConfirmCart': 'Abandonner cette session et son panier ?',
+	'catalogs.punchout.resume.discardKeep': 'Conserver',
+	'catalogs.punchout.resume.discarding': 'Abandon…',
+	'catalogs.punchout.toast.discarded': 'Session abandonnée',
+	'catalogs.punchout.toast.discardFailed': 'Impossible d’abandonner la session',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

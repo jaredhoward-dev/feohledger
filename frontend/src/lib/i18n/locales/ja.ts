@@ -2448,6 +2448,14 @@ export const messages = {
 	'catalogs.punchout.resume.opening': '開いています…',
 	'catalogs.punchout.resume.loadFailed': '開いたままのセッションを読み込めませんでした。',
 	'catalogs.punchout.toast.resumeFailed': 'セッションを開けませんでした',
+	'catalogs.punchout.resume.discard': '破棄',
+	'catalogs.punchout.resume.discardAria': '{date} に開始したセッションを破棄',
+	'catalogs.punchout.resume.discardConfirm': 'このセッションを破棄しますか?',
+	'catalogs.punchout.resume.discardConfirmCart': 'このセッションとカートを破棄しますか?',
+	'catalogs.punchout.resume.discardKeep': '残す',
+	'catalogs.punchout.resume.discarding': '破棄しています…',
+	'catalogs.punchout.toast.discarded': 'セッションを破棄しました',
+	'catalogs.punchout.toast.discardFailed': 'セッションを破棄できませんでした',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': '予算',
