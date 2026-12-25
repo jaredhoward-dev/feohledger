@@ -176,11 +176,11 @@ void main() {
   group('paging', () {
     /// A server holding [ids], answering `page` / `page_size` with the
     /// canonical envelope. [queries] records what each read asked for.
-    MockClient server(
+    Future<http.Response> Function(http.Request) handler(
       List<String> Function() ids, {
       List<Map<String, String>>? queries,
     }) =>
-        MockClient((req) async {
+        (req) async {
           if (req.method != 'GET') {
             return http.Response(
               jsonEncode(_payment('x')),
@@ -203,7 +203,13 @@ void main() {
             200,
             headers: {'content-type': 'application/json'},
           );
-        });
+        };
+
+    MockClient server(
+      List<String> Function() ids, {
+      List<Map<String, String>>? queries,
+    }) =>
+        MockClient(handler(ids, queries: queries));
 
     List<String> numbered(int count) => [for (var i = 0; i < count; i++) '$i'];
 
@@ -312,11 +318,11 @@ void main() {
     test('a failed next page is a loadMoreError over the rows already loaded',
         () async {
       var offline = false;
-      final live = server(() => numbered(45));
+      final live = handler(() => numbered(45));
       ApiClient().debugConfigure(
         client: MockClient((req) async {
           if (offline) throw Exception('offline');
-          return live.send(req).then(http.Response.fromStream);
+          return live(req);
         }),
       );
       await store.fetch();
@@ -339,14 +345,14 @@ void main() {
 
     test('a page still loading when the filter changes is discarded', () async {
       final slow = Completer<http.Response>();
-      final live = server(() => numbered(45));
+      final live = handler(() => numbered(45));
       ApiClient().debugConfigure(
         client: MockClient((req) async {
           if (req.url.queryParameters['page'] == '2') return slow.future;
           if (req.url.queryParameters['needs_usd_figure'] == 'true') {
             return _list([_payment('needs')]);
           }
-          return live.send(req).then(http.Response.fromStream);
+          return live(req);
         }),
       );
       await store.fetch();
@@ -363,20 +369,28 @@ void main() {
 
     test('no next page is read while a fetch is in flight', () async {
       final slow = Completer<http.Response>();
+      final refreshAsked = Completer<void>();
       var gets = 0;
-      final live = server(() => numbered(45));
+      final live = handler(() => numbered(45));
       ApiClient().debugConfigure(
         client: MockClient((req) async {
           gets++;
-          if (gets == 2) return slow.future;
-          return live.send(req).then(http.Response.fromStream);
+          if (gets == 2) {
+            refreshAsked.complete();
+            return slow.future;
+          }
+          return live(req);
         }),
       );
       await store.fetch();
 
       final refresh = store.fetch();
       await store.loadMore();
+      await refreshAsked.future;
+      await store.loadMore();
+      // The refresh's own read, and no page 2 beside it.
       expect(gets, 2);
+      expect(store.loadingMore, isFalse);
 
       slow.complete(_list([_payment('a')]));
       await refresh;
@@ -386,11 +400,11 @@ void main() {
     test('a saved copy is the first page only, and offers no next page',
         () async {
       var offline = false;
-      final live = server(() => numbered(45));
+      final live = handler(() => numbered(45));
       ApiClient().debugConfigure(
         client: MockClient((req) async {
           if (offline) throw Exception('offline');
-          return live.send(req).then(http.Response.fromStream);
+          return live(req);
         }),
       );
       await store.fetch();
