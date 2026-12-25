@@ -2,6 +2,7 @@ import type {
 	Catalog,
 	CatalogListResponse,
 	PunchoutSession,
+	PunchoutSessionSummary,
 	PunchoutStartResponse
 } from '#lib/types/catalog.ts';
 
@@ -79,8 +80,13 @@ const returned: PunchoutSession = {
 	returned_at: '2026-01-01T00:05:00Z'
 };
 
-/** Start a mocked punch-out from `/catalogs`; `current` answers each session read. */
-async function startPunchout(page: Page, current: () => PunchoutSession): Promise<Locator> {
+/** Open the mocked punch-out panel from `/catalogs`. `current` answers each
+ *  session read; `open` is the buyer's own open sessions the panel lists. */
+async function openPanel(
+	page: Page,
+	current: () => PunchoutSession,
+	open: PunchoutSessionSummary[] = []
+): Promise<Locator> {
 	await page.route('**/api/catalogs?**', (route) =>
 		route.fulfill({
 			status: 200,
@@ -114,13 +120,69 @@ async function startPunchout(page: Page, current: () => PunchoutSession): Promis
 			body: JSON.stringify(current())
 		})
 	);
+	await page.route(`**/api/catalogs/${CATALOG_ID}/punchout/sessions`, (route) =>
+		route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(open) })
+	);
 
 	await page.goto('/catalogs');
+	const listed = page.waitForResponse(`**/api/catalogs/${CATALOG_ID}/punchout/sessions`);
 	await page.getByRole('button', { name: 'Punch out' }).click();
-	const modal = page.getByRole('dialog', { name: /punch-out/i });
+	await listed;
+	return page.getByRole('dialog', { name: /punch-out/i });
+}
+
+/** Start a mocked punch-out from `/catalogs`; `current` answers each session read. */
+async function startPunchout(page: Page, current: () => PunchoutSession): Promise<Locator> {
+	const modal = await openPanel(page, current);
+	await expect(modal.getByTestId('punchout-resume')).toHaveCount(0);
 	await modal.getByRole('button', { name: 'Start punch-out' }).click();
 	return modal;
 }
+
+/** The row the open-session list gives for a session (decisions §939). */
+function summary(session: PunchoutSession): PunchoutSessionSummary {
+	return {
+		id: session.id,
+		catalog_id: session.catalog_id,
+		status: session.status,
+		cart_line_count: session.cart_items.length,
+		cart_total: session.cart_total,
+		currency: session.currency,
+		created_at: session.created_at,
+		returned_at: session.returned_at
+	};
+}
+
+test('a buyer who closed the panel resumes a returned cart and can convert it', async ({
+	page
+}) => {
+	const modal = await openPanel(page, () => returned, [summary(returned)]);
+
+	const row = modal.getByTestId('punchout-resume-row');
+	await expect(row).toHaveCount(1);
+	await expect(row).toContainText(en['catalogs.punchout.status.returned']);
+	await expect(row).toContainText('10.00');
+	await expect(modal.getByRole('button', { name: 'Start punch-out' })).toBeVisible();
+
+	await row.getByRole('button', { name: /^Resume the session started / }).click();
+
+	// The session's own view: its cart, and the way to turn it into a requisition.
+	await expect(modal.getByText('Cart total')).toBeVisible();
+	await expect(modal).toContainText('€');
+	await expect(modal.getByRole('button', { name: 'Convert to requisition' })).toBeVisible();
+	await expect(modal.getByTestId('punchout-resume')).toHaveCount(0);
+});
+
+test('a resumed session that has waited says so on opening', async ({ page }) => {
+	const overdue: PunchoutSession = { ...pending, cart_overdue: true };
+	const modal = await openPanel(page, () => overdue, [summary(pending)]);
+
+	await modal.getByRole('button', { name: /^Resume the session started / }).click();
+
+	await expect(modal.getByTestId('punchout-cart-overdue')).toHaveText(
+		en['catalogs.punchout.cartNotArrived']
+	);
+});
 
 test('a pending punch-out session shows no currency; a returned cart shows its own', async ({
 	page

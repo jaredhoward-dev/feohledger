@@ -56,7 +56,7 @@ from app.services.invoice_warnings import (
 from app.services.numeric_bounds import fits_money
 from app.services.vendor_matching import scope_vendor_candidates
 from app.services.vendor_tax_id import resolve_masked_tax_id
-from app.services.workflow_engine import create_workflow_instance, definition_to_freeze
+from app.services.workflow_engine import create_workflow_instances, definition_to_freeze
 from app.utils.currency_code import normalize_iso_currency
 from app.utils.dates import parse_ambiguous_date
 
@@ -1079,17 +1079,21 @@ async def import_invoices_csv(
             continue
         await refresh_warnings(db, invoice, org_settings=org_settings)
     # Every invoice carries its workflow, as on the other create paths
-    # (decisions §891). Last, because the definition stays share-locked until
-    # the import commits, which holds up an edit to that workflow.
-    definition = await definition_to_freeze(db, organization_id, entity_id) if created else None
-    for invoice in created:
-        settled = getattr(invoice.status, "value", invoice.status) in _HISTORICAL_INVOICE_STATUSES
-        instance = await create_workflow_instance(
-            db, invoice, experiment=not settled, definition=definition
-        )
-        if settled:
-            # History: it went through nobody's steps here, and has none left.
-            instance.state = "completed"
+    # (decisions §891). Last, and all the rows together: the definition stays
+    # share-locked until the import commits, which holds up an edit to that
+    # workflow, and a running experiment's row is locked for as long, which
+    # holds up every other invoice created under it. Under those locks the
+    # file costs one read and one write of the experiment and one flush of the
+    # instances, whatever its length (decisions §943).
+    if created:
+        # History: it went through nobody's steps here, and has none left.
+        settled = [
+            invoice
+            for invoice in created
+            if getattr(invoice.status, "value", invoice.status) in _HISTORICAL_INVOICE_STATUSES
+        ]
+        definition = await definition_to_freeze(db, organization_id, entity_id)
+        await create_workflow_instances(db, created, definition=definition, settled=settled)
     return result
 
 

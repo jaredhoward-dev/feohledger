@@ -93,14 +93,17 @@ Every engine 409 is a coded refusal (`api/refusals.coded_refusal`), so a client 
 
 Every path that creates an `Invoice` calls
 `workflow_engine.create_workflow_instance` in the same transaction (decisions
-§891); `tests/test_invoice_workflow_instance.py` fails on one that does not.
+§891), or `create_workflow_instances` when it creates many together, as the
+CSV import does for a file's rows (decisions §943);
+`tests/test_invoice_workflow_instance.py` fails on one that does neither.
 The instance is where a chain's levels, the review round that approval links
 bind and an ERP push's claim are recorded.
 
 An invoice stored without one, before that held for every path, gets it from the
 first write that needs it, through `ensure_workflow_instance`: `/complete`, an
 approval, a rejection, a resubmit, a recall, an ERP push, a failed read taken
-over by hand. It freezes the active
+over by hand, and, for an invoice waiting in review, the next escalation sweep
+(decisions §941, below). It freezes the active
 workflow of the invoice's entity, outside any A/B experiment, under the
 invoice's row lock. Until then every reader is answered from that same active
 workflow (`review.resolve_approval_config`) and writes nothing, so the page's
@@ -116,6 +119,30 @@ auto-approve both leave it to a person, whichever write created the instance.
 Creating it also reads the audit trail once for who keyed the bill by hand while
 it was a draft, and adds them to `segregation_actor_ids`; `keyed_by_hand()` reads
 the same trail wherever the instance carries no marker.
+
+**The escalation sweep creates it for an invoice in review** (decisions §941).
+Only under a workflow whose approval step is a chain: without one nothing can
+be passed on, and the invoice gets its instance from its first approval.
+The sweep selects instances, so a chain level's waiting time was not counted on
+such an invoice until its first approval, and an overdue approval was not passed
+on. Each sweep now starts by reading the invoices at `ready_for_review` with no
+instance (`approval_escalation._give_instances_to_reviews`) and giving each to
+`ensure_workflow_instance`, one invoice per transaction under its row lock, the
+status read again under it; they are then swept like any other, in the same
+tick. Beside a first approval, whichever holds the row creates the instance and
+the other finds it. The instance is kept whether or not anything is overdue, so
+a later sweep does not read the invoice again. An entity with no active workflow
+is asked once per sweep and its invoices are passed over, with nothing locked or
+written. An invoice outside review is not touched: no level is waiting on it.
+
+**The approval step such an instance opens is dated to when the invoice entered
+review**, not to the write that created it, since that step's `created_at` is
+level 0's clock. `workflow_engine._entered_review_at` takes the audit trail's
+latest move to `ready_for_review`; where the trail holds none, the invoice row's
+`updated_at`, which is never earlier than the move (the move wrote the row, and a
+later write only moves it forward), so a level can be passed on late on it and
+never early. A first sweep therefore passes on only what the record says is
+overdue. Pinned by `tests/test_approval_escalation_reviews_without_instance.py`.
 
 ## Stage 1: Upload & Extraction
 
@@ -340,7 +367,14 @@ changes one amount on steps already in force.
 Levels that clash on some invoices only are saved. A single workflow's response
 then carries `approval_warnings`, each `{code, message, params}` with the code
 `workflow_levels_may_share_approvers`; the list sends `null`, because it does not
-work them out. Which levels can meet is found by asking
+work them out. The same list carries `workflow_level_open_without_cfo`
+(`params.step`, `params.level`; decisions §940) for a level that names nobody
+and can apply above its step's `require_cfo_above`, while nobody active in the
+workspace holds the CFO role: invoices above the limit would wait there. A level
+whose `max_amount` is at or below the limit is not warned about. It is the one
+warning that depends on the day, so it is worked out on every read of the
+workflow and goes once a CFO is active; the workspace is asked only when the
+steps have such a level (`open_levels_past_cfo_limit`). Which levels can meet is found by asking
 `resolve_applicable_levels` about an amount from every range the bands make, from
 zero up, with each value the routing rules mention. So bands that do not overlap
 and rules that cannot both hold (`department` is IT, `department` is HR) are not
@@ -348,8 +382,9 @@ warned about. Who can sign what is `approval_chain`'s own answer
 (`_ways_to_clear`, `_share_out`). Past 500 such cases the conditions are not
 worked through and levels that could clash are warned about; levels are not
 judged together past 50 levels or 100 signatures. Not judged at all: whether the
-people named are still members (§873), segregation of duties, the CFO gate, and
-an invoice with no exchange rate, to which every band applies.
+people named are still members (§873), segregation of duties, the CFO gate
+(but for the level open to everyone above), and an invoice with no exchange
+rate, to which every band applies.
 
 Reading a workflow and approving an invoice never ask any of this: one stored
 before the rule loads, exports, can be renamed or switched off through the API,
@@ -571,6 +606,19 @@ invoice, and the segregation text otherwise. The two kinds are separate rows,
 each deduplicated against its own kind. It is reported with
 `require_segregation: false` as well. Who may approve does not change.
 
+**A level that names nobody is short of a CFO when the workspace has none**
+(decisions §940). Such a level is open to everyone who may approve, so past the
+limit it is open to the workspace's CFOs. `cfo_shortfalls` counts it as open to
+one, unless nobody active in the workspace holds the `cfo` role and may approve
+(`approval_chain.workspace_has_active_cfo`, the reading `active_cfos` makes of a
+named person, asked of every member: a CFO whose membership or account is
+switched off counts as none). The level is then reported at the same moments,
+under the same description code, while it still waits for a signature; a level
+at or below the limit, or already signed, is not. `find_conflicts` asks only
+when the gate applies and the chain has such a level. The report closes by a
+person, as every row of this type: once somebody active holds the role, the
+level is open to them and the invoice moves with no further step.
+
 **A signature a later level needs is refused** (decisions §885). One person
 signs one level of a chain, and only a recall takes a signature back. So
 `advance_approval_chain` refuses an approver (403 `approval_seat_needed_later`,
@@ -679,7 +727,8 @@ snapshot's approval strategy is `chain` and whose invoice is
 routing), clocking level 0 from when the invoice entered review — the open
 `approval` step's `created_at`, else the instance's. The chain is only persisted
 if an escalation actually fires; otherwise the transaction rolls back and the
-lazy path is untouched.
+lazy path is untouched. An invoice in review with no instance at all is given
+one first (§ Every invoice carries its workflow, decisions §941).
 
 Routing is still decided at the **first approval**, on the post-correction
 invoice. A sweep-initialised chain carries `routing` (the indices of the

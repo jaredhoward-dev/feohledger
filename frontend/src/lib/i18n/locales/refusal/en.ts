@@ -146,6 +146,7 @@ export const enRefusal = {
 	'refusal.workflowLevelApproversShort': "Step {step}, approval level {level} asks for {required} approvals, more than it has approvers ({people}, counting who it escalates to). Add approvers or ask for fewer approvals.",
 	'refusal.workflowLevelsShareApprovers': "Step {step}: approval levels {levels} need more different people than they name. One person can approve only one level. Add approvers to these levels.",
 	'refusal.workflowLevelsMayShareApprovers': "Step {step}: approval levels {levels} can apply to the same invoice and then need more different people than they name. One person can approve only one level, so such an invoice could not be approved. Add approvers to these levels.",
+	'refusal.workflowLevelOpenWithoutCfo': "Step {step}, approval level {level} names no approver, so anyone who can approve may sign it. Above this step's CFO limit only a CFO's approval counts, and nobody active in this workspace is a CFO, so invoices above the limit would wait at this level. Give someone the CFO role, or change the limit.",
 	'refusal.experimentNotStartable': "Only a draft experiment can be started (this one is {status}).",
 	'refusal.workflowSuggestionNotDismissable': "A suggestion that is {status} cannot be dismissed.",
 	'refusal.organizationHomeCurrencyInvalid': "The home currency must be a three-letter currency code such as USD or EUR.",

@@ -277,6 +277,7 @@ book the requisition, its approval cap and its budget draw in an invented one.
 | Endpoint | Auth | Notes |
 |----------|------|-------|
 | `POST /catalogs/{id}/punchout/start` | admin / ap_manager / **ap_clerk** | Buyers shop, so a clerk may start. 422 coded refusal (`detail = {code, message, params}`, `api/refusals.punchout_start_refusal_detail`): `catalog_not_punchout` / `no_punchout_url` / `punchout_not_configured` / `punchout_provider_not_configured` / `punchout_secret_host_unbound` / `punchout_secret_host_mismatch` (decisions §895) — fails closed. The web app states each in the reader's language (`frontend/src/lib/api/codedRefusals.ts`). |
+| `GET /catalogs/{id}/punchout/sessions` | admin / ap_manager / ap_clerk / cfo | The caller's **own** open (`pending` / `returned`) sessions on the catalog, as summaries: the panel's way back to a session it no longer holds (below, decisions §939). |
 | `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart, or `cart_refusal`: why the last cart was not accepted, or `cart_overdue`: it has waited too long for one (below). |
 | `POST /catalogs/punchout/sessions/{id}/convert` | admin / ap_manager / ap_clerk | Returned cart → requisition. **Idempotent + row-locked** (`SELECT … FOR UPDATE` on the session; a session already carrying `converted_requisition_id` returns its existing requisition with `created=false`). Reuses `requisition_service` primitives (`line_total` / `recompute_total` / `next_requisition_number`) — never duplicated. |
 | `POST /catalogs/punchout/return/{slug}` | **PUBLIC-by-design** | The supplier cart return. No JWT. A refused cart (`invalid_cart_currency` / `invalid_cart_line` / `mixed_cart_currency`) is a silent 204 here; the buyer reads why on the session (below). |
@@ -284,6 +285,39 @@ book the requisition, its approval cap and its budget draw in an invented one.
 Every state-changing op writes a `dispatch_audit` row
 (`punchout.session_started` / `punchout.cart_returned` / `punchout.cart_refused` /
 `punchout.session_converted`).
+
+### Getting back to a session the buyer left
+
+Decisions §939. `PunchoutModal` holds a session only while it is open, so a
+buyer who closed it, or reloaded `/catalogs`, used to have no way back: a cart
+the supplier had already returned could be converted through the API and not
+from the app.
+
+- **`GET /catalogs/{id}/punchout/sessions`** lists the sessions the caller
+  started on that catalog that are still `pending` or `returned`
+  (`PunchoutSessionSummary`: `id`, `catalog_id`, `status`, `cart_line_count`,
+  `cart_total`, `currency`, `created_at`, `returned_at`). It is never another
+  buyer's session, whatever the caller's role: the filter is
+  `requested_by_user_id` = the signed-in user. The catalog is resolved in the
+  caller's entity scope first (an out-of-scope or unknown catalog is the same
+  404 as everywhere else here), and the sessions are scoped the same way.
+- **A summary, not the session.** The BuyerCookie, the start URL that carries
+  it, the cart lines, `cart_refusal` and the overdue figures stay on the
+  session read. The panel makes that read when the buyer picks a row, so a
+  resumed session is shown exactly as a started one is, the overdue note
+  (§916) included, with no second path to keep in step.
+- **Returned carts first, then the newest, cut at 20**
+  (`api/catalogs.OPEN_PUNCHOUT_SESSIONS_LIMIT`). Nothing closes a session a
+  buyer walked away from, so one buyer can leave many `pending` rows; the order
+  keeps a cart that is waiting to be converted from being pushed off the list
+  by them.
+- **In the panel.** On opening, `PunchoutModal` asks for the list and, when it
+  is not empty, shows it under Start as "Sessions you left open"
+  (`PunchoutResumeList`): status, when it was started, and for a returned cart
+  its line count and total, each with a Resume button. A list that cannot be
+  loaded is stated with a Retry (`LoadError`); Start is unaffected. A `cfo`
+  may call the endpoint, as for the session read, and gets an empty list since
+  a `cfo` cannot start a session.
 
 ### The public cart-return endpoint (security)
 
@@ -464,6 +498,10 @@ session's `cart_items`), so the cart reads as the requisition line will.
   in-contract vendors / matching items).
 - `CatalogModal` (`frontend/src/lib/components/modals/CatalogModal.svelte`) —
   create/detail; in edit mode lists, adds, and removes catalog items inline.
+- `PunchoutModal` (`frontend/src/lib/components/modals/PunchoutModal.svelte`) —
+  start a session, watch for the cart, convert it; lists the buyer's own open
+  sessions through `PunchoutResumeList.svelte` beside it (§ Getting back to a
+  session the buyer left).
 - API helpers: `frontend/src/lib/api/catalogs.ts`; types:
   `frontend/src/lib/types/catalog.ts`.
 
@@ -480,4 +518,9 @@ secret-gated cart return (BuyerCookie + HMAC match stores the exact-`Decimal`
 cart; bad signature / unknown cookie / cookie mismatch → silent 204, no state
 change), convert (returned cart → requisition, exact total, idempotent + row-
 locked replay; pending session 422), RBAC (CFO read-only can't start/convert but
-can read), and tenant isolation.
+can read), and tenant isolation. The open-session list (decisions §939): own
+sessions only, `pending` / `returned` only with returned first, one catalog's
+only, the summary's exact keys (no BuyerCookie), the cap, every role, 401
+unauthenticated and 404 across tenants; its entity scope is in
+`tests/test_procurement_entity_scope.py`. The panel's side is
+`frontend/src/lib/types/catalog.test.ts`.

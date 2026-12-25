@@ -10,6 +10,11 @@ and is idempotent (no-op once a level has been escalated to a given user
 set), so the sweeper is safe to run on a tight interval and across
 overlapping replicas.
 
+An invoice in review that was stored without a workflow instance (only those
+stored before decisions §891) has nothing for that to be recorded on, so each
+sweep first gives every such invoice its instance, through
+``workflow_engine.ensure_workflow_instance`` (decisions §941).
+
 Pure async — runs as a long-lived asyncio task started in `main.lifespan`.
 Cancelling the task (server shutdown) is handled cleanly. Also exposed as
 a CLI: `python scripts/sweep_approval_escalations.py`.
@@ -30,7 +35,7 @@ from app.database import _make_tenant_url, control_session_factory
 from app.db_engine import create_async_engine
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
-from app.models.workflow import WorkflowInstance, WorkflowStep
+from app.models.workflow import WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.services.approval_chain import (
     CHAIN_SNAPSHOT_MARKERS,
     CHAIN_STATE_KEY,
@@ -47,6 +52,11 @@ from app.services.approval_chain import (
 )
 from app.services.audit_dispatch import dispatch_audit
 from app.services.sweep_health import SWEEP_APPROVAL_ESCALATION, run_sweep_loop
+from app.services.workflow_engine import (
+    ensure_workflow_instance,
+    resolve_active_workflow_definition,
+)
+from app.services.workflow_step_types import steps_of
 
 logger = logging.getLogger(__name__)
 
@@ -310,6 +320,114 @@ async def escalate_once(*, now: datetime | None = None) -> EscalateResult:
     return result
 
 
+def _has_chain_step(definition: WorkflowDefinition | None) -> bool:
+    """Whether ``definition`` has an approval step run as a chain: the Python
+    reading of ``approval_chain.CHAIN_SNAPSHOT_MARKERS``, which is what the
+    sweep's own candidate query asks of a frozen snapshot."""
+    if definition is None:
+        return False
+    return any(
+        isinstance(step.get("config"), dict) and step["config"].get("approver_strategy") == "chain"
+        for step in steps_of(definition.steps_config, "approval")
+    )
+
+
+async def _give_instances_to_reviews(db: AsyncSession, db_name: str, *, page_size: int) -> int:
+    """Give every invoice in review that has no workflow instance its instance,
+    so the sweep below sees it. Returns how many raised.
+
+    Only an invoice stored before every path created one can be in this state
+    (decisions §891), and until now it stayed invisible here until its first
+    approval: the level's waiting time was not counted, and an overdue approval
+    was not passed on (decisions §941).
+
+    ``workflow_engine.ensure_workflow_instance`` is the one owner of creating an
+    instance late, and this calls nothing else. It opens the approval step as of
+    when the invoice entered review, so the clock ``_review_entered_at`` reads
+    is the recorded one and a first sweep passes on only what is overdue.
+
+    **Beside a first approval.** Every door that creates the instance takes the
+    invoice's row lock first and looks again under it; so does this, one invoice
+    per transaction, in id order. Whichever holds the lock creates the instance
+    and the other finds it. The status is read again under the lock too: an
+    invoice approved or rejected since the page was read is left alone.
+
+    **No active workflow, or one with no approval chain,** and nothing is
+    written: with no workflow there is nothing to freeze, and without a chain
+    the pages below never read the instance, so freezing it here would only stop
+    a later edit of the workflow reaching the invoice. Such an invoice gets its
+    instance from its first approval, as before. The answer is read once per
+    entity per sweep, before any lock is taken.
+
+    Under a chain the instance is committed whether or not anything is overdue,
+    so the next sweep's page no longer holds the invoice.
+    """
+    failed = 0
+    has_workflow: dict[uuid.UUID | None, bool] = {}
+    after: uuid.UUID | None = None
+    while True:
+        query = (
+            select(Invoice.id, Invoice.organization_id, Invoice.entity_id)
+            .where(
+                Invoice.status == InvoiceStatus.ready_for_review,
+                ~select(WorkflowInstance.id)
+                .where(WorkflowInstance.invoice_id == Invoice.id)
+                .exists(),
+            )
+            .order_by(Invoice.id.asc())
+            .limit(page_size)
+        )
+        if after is not None:
+            query = query.where(Invoice.id > after)
+        rows = (await db.execute(query)).all()
+        if not rows:
+            break
+        after = rows[-1][0]
+
+        for invoice_id, organization_id, entity_id in rows:
+            try:
+                if entity_id not in has_workflow:
+                    has_workflow[entity_id] = _has_chain_step(
+                        await resolve_active_workflow_definition(db, organization_id, entity_id)
+                    )
+                    # The read opened a transaction; nothing in it is worth keeping.
+                    await db.rollback()
+                if not has_workflow[entity_id]:
+                    continue
+                invoice = (
+                    await db.execute(
+                        select(Invoice)
+                        .where(Invoice.id == invoice_id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalar_one_or_none()
+                if (
+                    invoice is None
+                    or invoice.status is not InvoiceStatus.ready_for_review
+                    or await ensure_workflow_instance(db, invoice) is None
+                ):
+                    # Moved on under the lock, or its workflow was switched off
+                    # since the answer above: nothing to keep.
+                    await db.rollback()
+                    continue
+                await db.commit()
+            except Exception as exc:  # noqa: BLE001 — one invoice must not halt the tenant
+                # Class only, never the message (PII-out-of-logs).
+                logger.warning(
+                    "[approval-escalation] invoice=%s could not be given its workflow in %s: %s",
+                    invoice_id,
+                    db_name,
+                    exc.__class__.__name__,
+                )
+                await db.rollback()
+                failed += 1
+
+        if len(rows) < page_size:
+            break
+    return failed
+
+
 async def _escalate_tenant(
     db_name: str,
     now: datetime,
@@ -320,6 +438,10 @@ async def _escalate_tenant(
     """Mutate every active instance whose current chain level is overdue.
 
     Returns ``(escalated, failed_instances)``.
+
+    First gives each invoice in review that has no workflow instance its
+    instance (:func:`_give_instances_to_reviews`), so the pages below hold it in
+    the same tick; an invoice that raised there counts as a failed instance.
 
     Reads only `state="active"` rows carrying an ``approval_levels`` chain —
     completed/abandoned instances don't move money, and one with no chain can
@@ -355,6 +477,7 @@ async def _escalate_tenant(
 
     try:
         async with factory() as db:
+            failed_instances += await _give_instances_to_reviews(db, db_name, page_size=page_size)
             after: uuid.UUID | None = None
             while True:
                 chain_state = WorkflowInstance.state_data[CHAIN_STATE_KEY].astext

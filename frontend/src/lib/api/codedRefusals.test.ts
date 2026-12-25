@@ -775,6 +775,20 @@ describe('codedRefusalText', () => {
 		}
 	});
 
+	it('warns about a level open to everyone past the CFO limit, in all six locales (§940)', () => {
+		const code = 'workflow_level_open_without_cfo';
+		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+			const text = codedRefusalText(
+				code,
+				{ step: 7, level: 3 },
+				translator(catalogue as typeof en, loc)
+			);
+			for (const part of ['7', '3', 'CFO']) expect(text, loc).toContain(part);
+			expect(text, loc).not.toContain('{');
+		}
+		expect(codedRefusalText(code, { step: 7 }, enT)).toBeNull();
+	});
+
 	it("names an expense report's status by its label, and refuses without one", () => {
 		expect(codedRefusalText('expense_report_not_draft', { status: 'submitted' }, enT)).toContain(
 			EN_ALL['expenses.reports.status.submitted']

@@ -214,7 +214,7 @@ The mobile app talks to the same FastAPI backend as the web frontend:
   stranding the user on `HomeScreen` with the nav collapsed to clerk-level
   tabs and every tab erroring, with no explanation and no way out but guessing
   to open Settings → Sign Out (now More → You → Settings).
-  (`get`/`getList`/`post`/`patch`/`delete`/`getBytes`/`postBytes`), and the
+  (`get`/`getList`/`post`/`put`/`patch`/`delete`/`getBytes`/`postBytes`), and the
   teardown is **awaited before the error is thrown**, so an offline-fallback
   `catch` can't read the cache of the session being torn down
 
@@ -239,7 +239,7 @@ The mobile app talks to the same FastAPI backend as the web frontend:
 | Contracts | `GET /api/contracts` (`status` / `contract_type` / `search` / paginated) — read open to admin/ap_manager/ap_clerk/cfo |
 | Contract Detail | `GET /api/contracts/{id}` (fields + spend summary + line items), `POST /api/contracts/{id}/activate`, `POST /api/contracts/{id}/terminate`, `POST /api/contracts/{id}/cancel` (mutations admin/ap_manager). Document upload / repository / renew / create-PO stay web-only |
 | Notifications | `GET /api/notifications` (`unread_only` filter — envelope carries `items` + total `unread`), `GET /api/notifications/unread-count` (badge), `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` |
-| Payments | `GET /api/payments` (`failure_code` stated, never `failure_reason`; `pending_compliance`, `submitted` and `voided` are each their own status, never read as `pending`) |
+| Payments | `GET /api/payments` (`failure_code` stated, never `failure_reason`; `pending_compliance`, `submitted` and `voided` are each their own status, never read as `pending`); `?needs_usd_figure=true` behind the "No USD figure" chip (`payment.record_external`); each row's `usd_figure_refusal` verdict offers "Record USD figure" → `PUT /api/payments/{id}/usd-reported-amount` (`usd_amount` as a string, `rate_source`, `rate_as_of`; `acknowledge_implausible: true` only after the person confirms a `payment_usd_figure_implausible` refusal; decisions §942) |
 | Vendors | `GET /api/vendors` (status/search filters), `POST /api/vendors/{id}/verify`, `POST /api/vendors/{id}/reject`, `POST /api/vendors/sync-erp` (mutations admin/ap_manager) |
 | Pay (queue) | `GET /api/payments/queue`, `GET /api/payments/summary`, `GET /api/payments/runs/`, `POST /api/payments/runs` (create draft), `POST /api/payments/runs/{id}/execute`, `POST /api/payments/runs/{id}/cancel` (admin/ap_manager/cfo), `POST /api/payments/runs/{id}/approve` (CFO sign-off — **cfo role only**, mirroring the backend `require_roles(ROLE_CFO)`); record-only mode: `GET /api/payments/execution-mode` (Execute offered only on `processor`, fail closed), `POST /api/payments/record-outside` (row, from its `record_outside_refusal`; pre-filled from its `erp_reported_payment`, and a standing ERP split via `POST /api/exceptions/{id}/record-erp-payment`), `GET /api/payments/runs/{id}` + `POST /api/payments/runs/{id}/record-outside` (run, from `actions.record_outside`) — `payment.record_external`, both modes |
 | Quality Inspections | `GET /api/inspections` (`result` / `gr_id` filters, paginated — reads are role-open), `GET /api/inspections/{id}`, `POST /api/inspections` (record — admin/ap_manager), plus `GET /api/goods-receipts` for the record form's receipt picker. `POST /inspections/sync` (QMS pull) is deliberately web-only |

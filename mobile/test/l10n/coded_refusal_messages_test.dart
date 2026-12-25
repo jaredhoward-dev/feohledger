@@ -1130,4 +1130,104 @@ void main() {
       ),
     );
   });
+
+  // Recording a payment's US-dollar figure for the 1099
+  // (`services/payment_usd_figure`, backend decisions §901, §908): the form's
+  // refusals and the History row's verdict.
+  group('US-dollar figure refusals', () {
+    test('every code is stated, in the reader\'s language', () {
+      final cases = <String, Map<String, dynamic>>{
+        'payment_usd_figure_not_completed': {},
+        'payment_usd_figure_established': {'basis': 'source_amount'},
+        'payment_usd_figure_as_of_future': {},
+        'payment_usd_figure_as_of_out_of_range': {
+          'earliest': '2026-01-01',
+          'latest': '2027-12-31',
+        },
+        'payment_usd_figure_year_filed': {'tax_year': 2026},
+        'payment_usd_figure_filing_in_progress': {'tax_year': 2026},
+        'payment_usd_figure_implausible': {
+          'expected_amount': '10843.00',
+          'rate': '1.0843',
+          'rate_as_of': '2026-07-01',
+        },
+      };
+      for (final entry in cases.entries) {
+        expect(codedRefusalCodes, contains(entry.key));
+        final english = localizeCodedRefusal(
+          en,
+          refusal(entry.key, entry.value),
+        );
+        final german = localizeCodedRefusal(
+          de,
+          refusal(entry.key, entry.value),
+        );
+        expect(english, isNotNull, reason: entry.key);
+        expect(english, isNot('server english'));
+        expect(german, isNot(english), reason: entry.key);
+      }
+    });
+
+    test('an established figure is named by its basis', () {
+      String? of(Map<String, dynamic> params) => localizeCodedRefusal(
+        en,
+        refusal('payment_usd_figure_established', params),
+      );
+      expect(
+        of({'basis': 'source_amount'}),
+        en.codedRefusalUsdFigureEstablishedSourceAmount,
+      );
+      expect(
+        of({'basis': 'invoice_currency'}),
+        en.codedRefusalUsdFigureEstablishedInvoiceCurrency,
+      );
+      // A basis this build does not know names neither.
+      expect(of({'basis': 'newer'}), en.codedRefusalUsdFigureEstablished);
+    });
+
+    test('the implausible question states the expected figure in dollars, the '
+        'rate as sent and the day', () {
+      final text = localizeCodedRefusal(
+        en,
+        refusal('payment_usd_figure_implausible', {
+          'expected_amount': '10843.00',
+          'rate': '1.0843',
+          'rate_as_of': '2026-07-01',
+        }),
+      );
+      expect(text, contains(r'$10,843.00'));
+      expect(text, contains('1.0843'));
+      expect(text, contains('2026'));
+    });
+
+    test('with a figure missing it still asks, without a blank', () {
+      expect(
+        localizeCodedRefusal(
+          en,
+          refusal('payment_usd_figure_implausible', {'rate': '1.0843'}),
+        ),
+        en.codedRefusalUsdFigureImplausibleNoFigures,
+      );
+    });
+
+    test('a window or a year that is malformed states nothing', () {
+      expect(
+        localizeCodedRefusal(
+          en,
+          refusal('payment_usd_figure_as_of_out_of_range', {
+            'earliest': 'soon',
+            'latest': '2027-12-31',
+          }),
+        ),
+        isNull,
+      );
+      expect(
+        localizeCodedRefusal(
+          en,
+          refusal('payment_usd_figure_year_filed', {'tax_year': '2026'}),
+        ),
+        isNull,
+      );
+    });
+  });
 }
