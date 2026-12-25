@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import ROLE_ADMIN, ROLE_CFO, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.config import settings
 from app.database import get_control_db
@@ -469,7 +470,11 @@ class PlanChangePreviewResponse(BaseModel):
     clears_scheduled_change: bool = False
 
 
-@router.post("/change-plan/preview", response_model=PlanChangePreviewResponse)
+@router.post(
+    "/change-plan/preview",
+    response_model=PlanChangePreviewResponse,
+    responses=refusal_responses({404: "Plan change not available."}),
+)
 async def preview_subscription_plan_change(
     body: PlanChangePreviewRequest,
     org: Organization = Depends(get_tenant),
@@ -550,7 +555,11 @@ class PlanChangeResponse(BaseModel):
     effective_at: datetime | None = None
 
 
-@router.post("/change-plan", response_model=PlanChangeResponse)
+@router.post(
+    "/change-plan",
+    response_model=PlanChangeResponse,
+    responses=refusal_responses({404: "Plan change not available."}),
+)
 async def change_subscription_plan(
     body: PlanChangeRequest,
     org: Organization = Depends(get_tenant),
@@ -620,7 +629,11 @@ class KeepPlanResponse(BaseModel):
     plan_code: str
 
 
-@router.post("/scheduled-change/cancel", response_model=KeepPlanResponse)
+@router.post(
+    "/scheduled-change/cancel",
+    response_model=KeepPlanResponse,
+    responses=refusal_responses({404: "Plan change not available."}),
+)
 async def cancel_scheduled_plan_change(
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_CFO)),

@@ -11,6 +11,8 @@ A door that starts a read makes two calls: `queue_extraction` before it commits
 the invoice, `dispatch_extraction` after.
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -54,7 +56,7 @@ class ExtractionOptions:
     land_in_draft: bool = False
 
     @classmethod
-    def from_payload(cls, payload: dict | None) -> "ExtractionOptions":
+    def from_payload(cls, payload: dict | None) -> ExtractionOptions:
         """Decode a job row's options or an SQS body. An absent key is ``False``."""
         data = payload or {}
         return cls(

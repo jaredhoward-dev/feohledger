@@ -31,6 +31,7 @@ from app.api.deps import (
     ROLE_CFO,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.config import settings
 from app.database import get_control_db
 from app.models.invoice import Invoice
@@ -253,7 +254,12 @@ async def _spooled_response(
     return StreamingResponse(_drain_spool(spool), **response_kwargs)
 
 
-@router.get("/export")
+@router.get(
+    "/export",
+    responses=refusal_responses(
+        {400: "Give an invoice_id or a valid date range, not both.", 404: "No such invoice."}
+    ),
+)
 async def export_audit_trail(
     invoice_id: uuid.UUID | None = Query(None),
     start: IsoDate | None = Query(None),
@@ -480,7 +486,9 @@ async def export_audit_trail(
     )
 
 
-@router.get("/verify-signatures")
+@router.get(
+    "/verify-signatures", responses=refusal_responses({400: "Give a valid start and/or end date."})
+)
 async def verify_signatures_for_period(
     start: IsoDate | None = Query(None),
     end: IsoDate | None = Query(None),
@@ -621,7 +629,7 @@ async def verify_signatures_for_period(
     }
 
 
-@router.get("/invoice/{invoice_id}")
+@router.get("/invoice/{invoice_id}", responses=refusal_responses({404: "No such invoice."}))
 async def get_invoice_audit_trail(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -669,7 +677,10 @@ async def get_invoice_audit_trail(
     return export
 
 
-@router.get("/invoice/{invoice_id}/verify-signatures")
+@router.get(
+    "/invoice/{invoice_id}/verify-signatures",
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def verify_invoice_signatures(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

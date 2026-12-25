@@ -77,6 +77,57 @@ void main() {
         isNot(notificationEventLabel(en, event)));
   });
 
+  test('the partner, erasure-deferral and approval-handover notices have '
+      'their own names, translated', () {
+    // Backend decisions §679, §866, §868. They used to read as the generic
+    // "Notification" on the phone while the web named them.
+    expect(notificationEventLabel(en, 'partner_linked'),
+        'A partner now manages this workspace');
+    expect(notificationEventLabel(en, 'erasure_deferred'),
+        "A person's erasure is waiting on open records");
+    expect(notificationEventLabel(en, 'approvals_handed_over'),
+        'Workflow approvals handed to the owner');
+    for (final event in [
+      'partner_linked',
+      'erasure_deferred',
+      'approvals_handed_over',
+    ]) {
+      expect(notificationEventLabel(ja, event),
+          isNot(notificationEventLabel(en, event)),
+          reason: event);
+    }
+  });
+
+  test('every backend notification event has its own name, never the '
+      'generic one', () {
+    // Read `NOTIFICATION_EVENT_TYPES` off the backend source, as the failure
+    // code guard below does, so an event added there without a phone label
+    // fails here, naming it.
+    final source =
+        File('../backend/app/models/notification.py').readAsStringSync();
+    final constants = <String, String>{
+      for (final m in RegExp(r'^(EVENT_[A-Z_]+) = "([a-z_]+)"', multiLine: true)
+          .allMatches(source))
+        m.group(1)!: m.group(2)!,
+    };
+    final block = RegExp(r'NOTIFICATION_EVENT_TYPES = \(([^)]*)\)')
+        .firstMatch(source)!
+        .group(1)!;
+    final events = RegExp(r'EVENT_[A-Z_]+')
+        .allMatches(block)
+        .map((m) => constants[m.group(0)!]!)
+        .toList();
+    expect(events, isNotEmpty);
+    final generic = notificationEventLabel(en, 'brand_new_event');
+    final names = <String>{};
+    for (final event in events) {
+      final label = notificationEventLabel(en, event);
+      expect(label, isNot(generic), reason: '$event has no phone label');
+      expect(names.add(label), isTrue, reason: '$event repeats a name');
+      expect(notificationEventLabel(ja, event), isNot(label), reason: event);
+    }
+  });
+
   test('a payment failure code is stated, an unknown one as "other", none as '
       'nothing', () {
     expect(paymentFailureLabel(en, null), isNull);

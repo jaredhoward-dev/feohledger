@@ -24,6 +24,7 @@ from app.api.deps import (
     ROLE_CFO,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import MAX_OFFSET
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
@@ -97,7 +98,11 @@ def _message_out(m: ConversationMessage, held_roles: set[str]) -> MessageOut:
     )
 
 
-@router.post("/chat", response_model=ChatResponse)
+@router.post(
+    "/chat",
+    response_model=ChatResponse,
+    responses=refusal_responses({409: "The caller is no longer a member of this workspace."}),
+)
 async def chat(
     body: ChatRequest,
     tenant_db: AsyncSession = Depends(get_tenant_db),
@@ -232,7 +237,11 @@ async def list_conversations(
     return ConversationListResponse(items=items, total=int(total))
 
 
-@router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
+@router.get(
+    "/conversations/{conversation_id}",
+    response_model=ConversationDetail,
+    responses=refusal_responses({404: "No such conversation."}),
+)
 async def get_conversation(
     conversation_id: uuid.UUID,
     tenant_db: AsyncSession = Depends(get_tenant_db),

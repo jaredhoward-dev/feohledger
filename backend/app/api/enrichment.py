@@ -36,6 +36,7 @@ from app.api.deps import (
     require_permission,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.permissions import PERM_VENDOR_MANAGE
 from app.api.refusals import coded_refusal
 from app.models.exception import Exception as APException
@@ -164,6 +165,7 @@ def _enrichment_settings(org: Organization) -> dict:
 @router.get(
     "/invoices/{invoice_id}/suggestions",
     response_model=EnrichmentSuggestionsResponse,
+    responses=refusal_responses({404: "No such invoice."}),
 )
 async def invoice_suggestions(
     invoice_id: uuid.UUID,
@@ -500,7 +502,11 @@ async def _ontime_due_date_proxy_input(
     return {"gr_count": gr_count, "on_time_count": on_time_count, "source": "due_date_proxy"}
 
 
-@router.get("/vendors/{vendor_id}/score", response_model=VendorScoreResponse)
+@router.get(
+    "/vendors/{vendor_id}/score",
+    response_model=VendorScoreResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def vendor_score(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -827,6 +833,7 @@ def _build_suggestions(vendor: Vendor, firmo) -> list[dict]:  # noqa: ANN001
 @router.post(
     "/vendors/{vendor_id}/enrich",
     response_model=VendorEnrichmentResponse,
+    responses=refusal_responses({404: "No such vendor."}),
 )
 async def enrich_vendor(
     vendor_id: uuid.UUID,
@@ -924,6 +931,7 @@ async def enrich_vendor(
 @router.post(
     "/vendors/{vendor_id}/apply",
     response_model=VendorEnrichmentApplyResponse,
+    responses=refusal_responses({404: "No such vendor."}),
 )
 async def apply_vendor_enrichment(
     vendor_id: uuid.UUID,

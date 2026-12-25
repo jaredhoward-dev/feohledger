@@ -123,6 +123,7 @@ from app.services.privacy_export import (
 )
 from app.services.scheduled_reports import ReportBeingSent
 from app.services.segregation_holds import HeldByOpenRecords
+from app.services.unattributed_change_requests import history_record_counts
 from app.tenant import get_tenant, get_tenant_db
 from app.utils.spooled_export import drain_spool, spool_body
 
@@ -671,7 +672,9 @@ async def _erase_and_record(
         status=req_status,
         requested_by=user.id,
         completed_at=now,
-        record_counts=result.record_counts,
+        record_counts=history_record_counts(
+            result.record_counts, result.unattributed_change_requests
+        ),
         fields_redacted=result.fields_redacted,
         note=note,
     )
