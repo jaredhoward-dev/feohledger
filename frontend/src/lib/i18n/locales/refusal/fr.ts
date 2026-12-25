@@ -203,6 +203,7 @@ export const messages = {
 	'refusal.contractPoCapUnmeasurable': "Le plafond à ne pas dépasser de ce contrat ne peut pas être mesuré : ses bons de commande ne sont pas tous dans la devise du contrat.",
 	'refusal.contractPoNumberTaken': "Un bon de commande numéroté {number} a déjà été créé à partir de ce contrat.",
 	'refusal.recurringGenerationFailed': "La facture de {period} n'a pas pu être générée. Rien n'a été créé ; l'échec est consigné sur le modèle.",
+	'refusal.invoiceChecksUnsettled': "Les contrôles de cette facture n'ont pas pu être terminés, car les données dont ils dépendent changeaient sans cesse. Rien n'a été enregistré. Veuillez réessayer.",
 	'refusal.contractPoRequestKeyReused': "Le bon de commande {number} a déjà été créé depuis ce formulaire avec d'autres montants. Ouvrez un nouveau formulaire de bon de commande pour en créer un autre.",
 	'refusal.expenseReportLocked': "Le total de cette note de frais est verrouillé (statut : {status}) : ses lignes ne peuvent pas être modifiées.",
 	'refusal.expenseFxSourceMissing': "Aucune source de taux de change n’est configurée : cette ligne ne peut pas être convertie dans la devise de la note de frais.",
@@ -362,6 +363,10 @@ export const messages = {
 	'refusal.commerceSyncNotRetryable': "Seule une transmission en échec, ou ignorée faute de référence ou d’emplacement associé, peut être réessayée.",
 	'refusal.commerceSyncNotFound': "Synchronisation de stock introuvable.",
 	'refusal.commerceUnknownEntity': "Une filiale associée n’existe pas.",
+	'refusal.adapterProviderUnknown': "FeohLedger n'a pas d'intégration pour ce fournisseur.",
+	'refusal.adapterHostInvalid': "Saisissez une adresse web publique commençant par https://, sans nom d'utilisateur, requête ni fragment.",
+	'refusal.adapterHostRequired': "Saisissez l'adresse de votre point d'accès PEPPOL.",
+	'refusal.adapterSenderInvalid': "Saisissez ensemble le schéma de l'émetteur PEPPOL (chiffres uniquement, par exemple 0088) et son identifiant.",
 	'refusal.commerceUnknownProvider': "Cette plateforme commerce n’est pas prise en charge.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

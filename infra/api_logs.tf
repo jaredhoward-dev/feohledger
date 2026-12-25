@@ -34,7 +34,8 @@
 # Cost, at list price (re-check the CloudWatch pricing page before relying on
 # it): ingestion $0.50/GB. The API writes roughly one access line every 10 s
 # for its own healthcheck plus one per request, a few hundred MB a month at
-# today's traffic, so well under $1, plus three standard alarms ($0.30).
+# today's traffic, so well under $1, plus three standard alarms ($0.30). The
+# punch-out return metrics read this group too (punchout_returns.tf).
 
 locals {
   api_log_group_name = "/${var.project}/${var.environment}/api"
@@ -115,7 +116,7 @@ resource "aws_cloudwatch_metric_alarm" "sweep_alert" {
 # not stay quiet.
 resource "aws_cloudwatch_metric_alarm" "api_log_silent" {
   alarm_name          = "${var.project}-${var.environment}-api-log-silent"
-  alarm_description   = "No API log line has reached ${local.api_log_group_name} for 15 minutes, so the sweep alerts cannot fire. Check that the api container is running and that the VM's deploy carries the awslogs driver (deploy/compose.prod.yml); `docker compose logs api` on the VM still reads the local copy. infra/README.md § Sweep alerts."
+  alarm_description   = "No API log line has reached ${local.api_log_group_name} for 15 minutes, so the alarms read from it (sweeps, punch-out returns) cannot fire. Check that the api container is running and that the VM's deploy carries the awslogs driver (deploy/compose.prod.yml); `docker compose logs api` on the VM still reads the local copy. infra/README.md § Sweep alerts."
   namespace           = "AWS/Logs"
   metric_name         = "IncomingLogEvents"
   dimensions          = { LogGroupName = aws_cloudwatch_log_group.api.name }

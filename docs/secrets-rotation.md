@@ -194,11 +194,11 @@ the new provider's key in the same save.
 **The single-key services** (sanctions screening, company data, exchange rates,
 PEPPOL, punch-out; decisions §659) are on **Organization → Provider keys**, saved
 and removed the same way. A field appears only once the block names a provider
-that uses a key. The panel does not set the provider: that is still `PATCH
-/api/organization` (`settings.compliance.sanctions.provider`,
-`settings.fx.provider`, …), and changing it, or the block's `base_url` /
-`gateway_url`, drops the stored key. **Set the provider first, then enter the
-key.** The punch-out secret is entered together with its supplier host
+that uses a key. An admin sets the provider on the same panel (decisions §936),
+except for sanctions screening, whose provider is still `PATCH
+/api/organization` (`settings.compliance.sanctions.provider`). Changing it, or
+the block's `base_url` / `gateway_url`, drops the stored key. **Set the provider
+first, then enter the key.** The punch-out secret is entered together with its supplier host
 (decisions §895). There is no "Test Connection" for these. Supplier financing
 and quality inspections have no finished provider, so a key left there can only
 be removed.

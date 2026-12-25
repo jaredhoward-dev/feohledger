@@ -203,6 +203,7 @@ export const messages = {
 	'refusal.contractPoCapUnmeasurable': "Das Höchstlimit dieses Vertrags lässt sich nicht messen: Nicht alle seine Bestellungen lauten auf die Vertragswährung.",
 	'refusal.contractPoNumberTaken': "Aus diesem Vertrag wurde bereits eine Bestellung mit der Nummer {number} erstellt.",
 	'refusal.recurringGenerationFailed': "Die Rechnung für {period} konnte nicht erstellt werden. Es wurde nichts angelegt; der Fehler ist an der Vorlage vermerkt.",
+	'refusal.invoiceChecksUnsettled': "Die Prüfungen dieser Rechnung konnten nicht abgeschlossen werden, weil sich die zugrunde liegenden Daten immer wieder geändert haben. Es wurde nichts gespeichert. Bitte versuchen Sie es erneut.",
 	'refusal.contractPoRequestKeyReused': "Die Bestellung {number} wurde bereits aus diesem Formular mit anderen Werten erstellt. Öffnen Sie ein neues Bestellformular, um eine weitere zu erstellen.",
 	'refusal.expenseReportLocked': "Der Gesamtbetrag dieser Abrechnung ist gesperrt, solange ihr Status {status} ist. Ihre Positionen können nicht geändert werden.",
 	'refusal.expenseFxSourceMissing': "Es ist keine Wechselkursquelle konfiguriert, daher kann diese Position nicht in die Währung der Abrechnung umgerechnet werden.",
@@ -362,6 +363,10 @@ export const messages = {
 	'refusal.commerceSyncNotRetryable': "Nur eine fehlgeschlagene Übertragung oder eine wegen fehlender Artikel- oder Standortzuordnung übersprungene kann erneut versucht werden.",
 	'refusal.commerceSyncNotFound': "Bestandsabgleich nicht gefunden.",
 	'refusal.commerceUnknownEntity': "Eine zugeordnete Tochtergesellschaft existiert nicht.",
+	'refusal.adapterProviderUnknown': "FeohLedger hat keine Integration für diesen Anbieter.",
+	'refusal.adapterHostInvalid': "Geben Sie eine öffentliche Webadresse ein, die mit https:// beginnt und weder Benutzernamen noch Abfrage oder Fragment enthält.",
+	'refusal.adapterHostRequired': "Geben Sie die Adresse Ihres PEPPOL-Access-Points ein.",
+	'refusal.adapterSenderInvalid': "Geben Sie das Schema des PEPPOL-Absenders (nur Ziffern, zum Beispiel 0088) und seine ID zusammen ein.",
 	'refusal.commerceUnknownProvider': "Diese Commerce-Plattform wird nicht unterstützt.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

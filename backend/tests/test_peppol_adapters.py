@@ -220,6 +220,17 @@ async def test_gateway_api_key_from_settings_when_config_omits_it(monkeypatch):
     assert adapter.gateway_url == "https://gw.example"
 
 
+def test_the_deployment_key_is_used_with_the_deployment_gateway_only(monkeypatch):
+    """A workspace that names its own gateway supplies that gateway's key."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "peppol_gateway_url", "https://gw.example")
+    monkeypatch.setattr(settings, "peppol_gateway_api_key", "deployment-key")
+    own = {"provider": "as4_gateway", "gateway_url": "https://own.example"}
+    assert AS4GatewayAdapter(own).api_key == ""
+    assert AS4GatewayAdapter({**own, "api_key": "own-key"}).api_key == "own-key"
+
+
 @pytest.mark.asyncio
 async def test_gateway_send_success_with_stubbed_http():
     captured: dict = {}

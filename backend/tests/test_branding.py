@@ -21,6 +21,7 @@ Coverage:
 
 from __future__ import annotations
 
+import asyncio
 import fnmatch
 import io
 import pathlib
@@ -49,6 +50,7 @@ from app.services.branding import (
     brand_email_footer_text,
     brand_email_from,
     brand_email_html_header,
+    brand_name_in_mail,
     get_brand_context,
     platform_email_mark_url,
     platform_mark_bytes,
@@ -696,6 +698,128 @@ def test_brand_email_from_sanitizes_display_name():
     assert '"' not in out
     assert "\n" not in out and "\r" not in out
     assert out.endswith("<x@y.com>")
+
+
+def _named(product_name: str) -> BrandContext:
+    return get_brand_context({"brand": {"product_name": product_name}})
+
+
+@pytest.mark.parametrize(
+    ("typed", "shown"),
+    [
+        # As typed: ordinary names, in any script, and the platform's own.
+        *[
+            (name, name)
+            for name in (
+                PLATFORM_PRODUCT_NAME,
+                "Acme Pay",
+                "Smith & Co. Ltd",
+                "J.P. Example",
+                "Acme Pay 2.5",
+                "Müller™ Zahlungen",
+                "支払サービス",
+                "Платежи",
+                "Acme, Inc.",
+                'The "Pay" Co',
+                "Ｐａｙ",
+            )
+        ],
+        # A brand that is a domain is still the brand to read.
+        ("Acme.io", "Acme[.]io"),
+        ("www.acme.com", "www[.]acme[.]com"),
+        ("https://acme.com/pay", "https[://]acme[.]com/pay"),
+        ("pay@acme.com", "pay@acme[.]com"),
+        # Another script, one script passing for another, and dot look-alikes.
+        ("пример.рф", "пример[.]рф"),
+        ("\u0430cme.com", "\u0430cme[.]com"),
+        ("acme\u3002io", "acme[.]io"),
+        ("acme\uff0eio", "acme[.]io"),
+        ("𝐚𝐜𝐦𝐞.𝐢𝐨", "𝐚𝐜𝐦𝐞[.]𝐢𝐨"),
+        ("10.0.0.1/login", "10[.]0[.]0[.]1/login"),
+        # One line, no hidden characters, no markup, nothing joined by removal.
+        ("Acme\r\nBcc: x@acme.com", "Acme Bcc: x@acme[.]com"),
+        ("Acme\u2028Pay\u202e", "Acme Pay"),
+        ("<b>Acme</b>", "bAcme/b"),
+        ("acme.<io", "acme[.]io"),
+        ("<>", PLATFORM_PRODUCT_NAME),
+    ],
+)
+def test_the_product_name_in_mail_reads_as_the_brand_and_makes_no_link(typed, shown):
+    brand = _named(typed)
+    assert brand_name_in_mail(brand) == shown
+    # The app, PDFs and exports read this field: as typed.
+    assert brand.product_name == typed
+
+
+@pytest.mark.parametrize(
+    ("typed", "display_name"),
+    [
+        (PLATFORM_PRODUCT_NAME, PLATFORM_PRODUCT_NAME),
+        ("Smith & Co. Ltd", "Smith & Co. Ltd"),
+        ("Acme.io", "Acme[.]io"),
+        ("Acme, Inc.", "Acme, Inc."),
+        ("Acme (UK)", "Acme (UK)"),
+        ("a\\b.io", "a\\b[.]io"),
+        ('acme".io', "acme[.]io"),
+        # A second sender, a second header, and an encoded word that would
+        # decode to a link.
+        ("pay@acme.com, Acme", "pay@acme[.]com, Acme"),
+        ("Acme <pay@acme.com>, x", "Acme pay@acme[.]com, x"),
+        ("Acme\r\nBcc: x@acme.com", "Acme Bcc: x@acme[.]com"),
+        ("=?utf-8?q?acme=2Ecom?=", "= ?utf-8?q?acme=2Ecom?="),
+        ('="?utf-8?q?acme=2Ecom?=', "= ?utf-8?q?acme=2Ecom?="),
+    ],
+)
+def test_the_from_header_is_one_sender_whatever_the_product_name_is(typed, display_name):
+    from email.message import EmailMessage as MimeMessage
+
+    mime = MimeMessage()
+    mime["From"] = brand_email_from(_named(typed), "no-reply@platform.com")
+    assert [(a.display_name, a.addr_spec) for a in mime["From"].addresses] == [
+        (display_name, "no-reply@platform.com")
+    ]
+    assert mime.keys() == ["From"]
+
+
+def test_a_plain_product_name_is_not_quoted_in_the_from_header():
+    for name in ("Acme Pay", "Smith & Co. Ltd", "Müller™"):
+        assert brand_email_from(_named(name), "x@y.com") == f"{name} <x@y.com>"
+
+
+@pytest.mark.parametrize("logo", ["", "https://cdn.example.test/logo.png"])
+@pytest.mark.parametrize("locale", [None, "de", "fr", "es", "pt", "ja"])
+def test_no_part_of_a_mail_carries_the_product_name_as_a_link(locale, logo, monkeypatch, caplog):
+    """The whole message, as each adapter hands it over: the From name, the
+    title, header, footer and default button of the HTML, and the text."""
+    import logging
+
+    from app.services.email_adapters import EmailMessage
+    from app.services.email_adapters.console_adapter import ConsoleAdapter
+    from app.services.email_adapters.smtp_adapter import SmtpAdapter
+
+    monkeypatch.setattr(settings, "public_url", APP_ORIGIN)
+    msg = EmailMessage(
+        to="vendor@x.com",
+        subject="Invoice paid",
+        body_text="Hello\n\n  https://app.test/x",
+        links=("https://app.test/x",),
+        locale=locale,
+        brand=get_brand_context(
+            {"brand": {"product_name": "acme-login.example", "logo_url": logo}}
+        ),
+    )
+    config = {"from_address": "no-reply@platform.com"}
+    mime = SmtpAdapter(config)._build(msg)
+    html = mime.get_body(preferencelist=("html",)).get_content()
+    text = mime.get_body(preferencelist=("plain",)).get_content()
+    # Title, header, button and footer.
+    assert html.count("acme-login[.]example") == 4
+    assert mime["From"].addresses[0].display_name == "acme-login[.]example"
+    with caplog.at_level(logging.INFO):
+        asyncio.run(ConsoleAdapter(config).send(msg))
+    assert '"acme-login[.]example" <no-reply@platform.com>' in caplog.text
+    for part in (html, text, str(mime["From"]), str(mime["Subject"]), caplog.text):
+        assert "acme-login.example" not in part
 
 
 def test_brand_email_html_header_carries_name_and_accent():

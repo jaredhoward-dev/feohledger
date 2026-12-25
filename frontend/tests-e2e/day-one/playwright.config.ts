@@ -1,7 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
-import { API_BASE, PLATFORM_DOMAINS, WEB_ORIGIN, WEB_PORT, tenantOrigin } from '../fixtures/env';
-import { readTenant } from './fixtures';
+import { API_ORIGIN, PLATFORM_DOMAIN, TENANT_ORIGIN, WEB_PORT } from './fixtures';
 
 /**
  * The day-one suite (#575): one customer's first day on an install that a
@@ -19,8 +18,7 @@ import { readTenant } from './fixtures';
  * Run it: `scripts/day-one/stack.sh all`, then `pnpm test:day-one` from the
  * repo root. See `tests-e2e/README.md` § The day-one suite.
  */
-const PORT_ARG = WEB_PORT ? ` --port ${WEB_PORT}` : '';
-const HOST_ARG = ' --host 127.0.0.1';
+const SERVE_ARGS = ` --port ${WEB_PORT} --strictPort --host 127.0.0.1`;
 
 export default defineConfig({
 	testDir: '.',
@@ -37,18 +35,21 @@ export default defineConfig({
 	webServer: {
 		command:
 			process.env.FEOH_E2E_USE_PREVIEW === 'true'
-				? `pnpm exec vite preview${PORT_ARG}${HOST_ARG}`
-				: `pnpm exec vite dev${PORT_ARG}${HOST_ARG}`,
-		url: WEB_ORIGIN,
-		reuseExistingServer: !process.env.CI,
+				? `pnpm exec vite preview${SERVE_ARGS}`
+				: `pnpm exec vite dev${SERVE_ARGS}`,
+		url: `http://127.0.0.1:${WEB_PORT}`,
+		// Never an everyday dev server that happens to hold the port: its build
+		// calls the API by another name, and the QuickBooks connect would fail
+		// far from the cause. A held port is an error here.
+		reuseExistingServer: false,
 		timeout: 60_000,
 		stdout: 'ignore',
 		stderr: 'pipe',
-		env: { PUBLIC_API_URL: API_BASE, PUBLIC_PLATFORM_DOMAINS: PLATFORM_DOMAINS }
+		env: { PUBLIC_API_URL: API_ORIGIN, PUBLIC_PLATFORM_DOMAINS: PLATFORM_DOMAIN }
 	},
 
 	use: {
-		baseURL: tenantOrigin(readTenant()?.slug ?? 'dayone'),
+		baseURL: TENANT_ORIGIN,
 		trace: 'retain-on-failure',
 		screenshot: 'only-on-failure',
 		video: 'retain-on-failure',

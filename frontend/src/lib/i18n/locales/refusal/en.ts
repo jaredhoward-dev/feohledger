@@ -200,6 +200,7 @@ export const enRefusal = {
 	'refusal.contractPoCapUnmeasurable': "This contract's not-to-exceed limit can't be measured: its purchase orders are not all in the contract's currency.",
 	'refusal.contractPoNumberTaken': "A purchase order numbered {number} was already created from this contract.",
 	'refusal.recurringGenerationFailed': "The invoice for {period} could not be generated. Nothing was created; the failure is recorded on the template.",
+	'refusal.invoiceChecksUnsettled': "This invoice's checks could not be completed because what they depend on kept changing. Nothing was saved. Please try again.",
 	'refusal.contractPoRequestKeyReused': "Purchase order {number} was already created from this form with different figures. Open a new purchase order form to create another.",
 	'refusal.expenseReportLocked': "This report's total is locked while it is {status}, so its lines can't be changed.",
 	'refusal.expenseFxSourceMissing': "No exchange-rate source is configured, so this line can't be converted into the report's currency.",
@@ -360,6 +361,10 @@ export const enRefusal = {
 	'refusal.commerceSyncNotRetryable': "Only a failed push, or one skipped for an unmapped SKU or location, can be retried.",
 	'refusal.commerceSyncNotFound': "Inventory sync not found.",
 	'refusal.commerceUnknownEntity': "A mapped subsidiary does not exist.",
+	'refusal.adapterProviderUnknown': "FeohLedger has no integration for that provider.",
+	'refusal.adapterHostInvalid': "Enter a public web address that starts with https://, with no user name, query or fragment.",
+	'refusal.adapterHostRequired': "Enter the address of your PEPPOL access point.",
+	'refusal.adapterSenderInvalid': "Enter the PEPPOL sender's scheme (digits only, such as 0088) and its ID together.",
 	'refusal.commerceUnknownProvider': "That commerce platform is not supported.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

@@ -203,6 +203,7 @@ export const messages = {
 	'refusal.contractPoCapUnmeasurable': "O limite máximo deste contrato não pode ser medido: nem todos os seus pedidos de compra estão na moeda do contrato.",
 	'refusal.contractPoNumberTaken': "Um pedido de compra com o número {number} já foi criado a partir deste contrato.",
 	'refusal.recurringGenerationFailed': "Não foi possível gerar a fatura de {period}. Nada foi criado; a falha está registrada no modelo.",
+	'refusal.invoiceChecksUnsettled': "Não foi possível concluir as verificações desta fatura porque os dados de que elas dependem continuaram mudando. Nada foi salvo. Tente novamente.",
 	'refusal.contractPoRequestKeyReused': "O pedido de compra {number} já foi criado a partir deste formulário com outros valores. Abra um novo formulário de pedido de compra para criar outro.",
 	'refusal.expenseReportLocked': "O total deste relatório está bloqueado enquanto seu status for {status}, então suas linhas não podem ser alteradas.",
 	'refusal.expenseFxSourceMissing': "Nenhuma fonte de câmbio está configurada, então esta linha não pode ser convertida para a moeda do relatório.",
@@ -362,6 +363,10 @@ export const messages = {
 	'refusal.commerceSyncNotRetryable': "Só é possível tentar novamente um envio que falhou, ou um ignorado por SKU ou local não mapeado.",
 	'refusal.commerceSyncNotFound': "Sincronização de estoque não encontrada.",
 	'refusal.commerceUnknownEntity': "Uma subsidiária mapeada não existe.",
+	'refusal.adapterProviderUnknown': "O FeohLedger não tem integração para esse provedor.",
+	'refusal.adapterHostInvalid': "Insira um endereço web público que comece com https://, sem nome de usuário, consulta ou fragmento.",
+	'refusal.adapterHostRequired': "Insira o endereço do seu ponto de acesso PEPPOL.",
+	'refusal.adapterSenderInvalid': "Insira juntos o esquema do remetente PEPPOL (somente dígitos, por exemplo 0088) e o ID dele.",
 	'refusal.commerceUnknownProvider': "Essa plataforma de comércio não é compatível.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

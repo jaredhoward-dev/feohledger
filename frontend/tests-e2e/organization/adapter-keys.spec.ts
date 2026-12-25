@@ -1,4 +1,5 @@
 import { API_BASE, authedTenantHeaders, expect, test } from '../fixtures/helpers';
+import { expectNoA11yViolations } from '../a11y/axe-helper';
 import type { ProviderCredentialStatus } from '#lib/types/providerCredentials.ts';
 
 /**
@@ -10,6 +11,8 @@ import type { ProviderCredentialStatus } from '#lib/types/providerCredentials.ts
  * together, and a key no provider uses can still be removed. The server rules
  * are pytest's; which providers are offered is
  * `lib/components/organization/adapterKeys.test.ts`.
+ *
+ * The provider itself is chosen on the page too (decisions §936).
  *
  * Every value is fake and nothing here calls a provider.
  */
@@ -44,12 +47,12 @@ async function stored(page: Page): Promise<ProviderCredentialStatus> {
 
 /** Drop the block's key and put its provider back to the built-in mock. Not for
  *  `qms`: any `settings.qms` block opts the tenant into the inspection sync. */
-async function reset(page: Page, block: 'fx' | 'punchout'): Promise<void> {
+async function reset(page: Page, block: 'fx' | 'punchout' | 'peppol'): Promise<void> {
 	await removeKey(page, block);
 	await patchSettings(page, { [block]: { provider: 'mock' } });
 }
 
-async function removeKey(page: Page, block: 'fx' | 'punchout' | 'qms'): Promise<void> {
+async function removeKey(page: Page, block: 'fx' | 'punchout' | 'peppol' | 'qms'): Promise<void> {
 	const resp = await page.request.delete(`${API_BASE}/api/organization/credentials/${block}`, {
 		headers: await authedTenantHeaders(page)
 	});
@@ -95,6 +98,113 @@ test.describe('/organization provider keys', () => {
 			expect((await stored(page)).fx).toEqual([]);
 		} finally {
 			await reset(page, 'fx');
+		}
+	});
+
+	test('a provider is chosen, keyed, and turned off, which removes its key', async ({ page }) => {
+		await reset(page, 'fx');
+		try {
+			await page.goto('/organization?section=provider-keys');
+			const picker = page.getByTestId('adapter-provider-fx');
+			const save = page.getByTestId('adapter-provider-fx-save');
+			const drop = page.getByTestId('adapter-provider-fx-drop');
+			const secret = page.getByTestId('adapter-keys-fx-secret');
+			const providerSaved = () =>
+				page.waitForResponse(
+					(r) =>
+						r.url().endsWith('/api/organization/adapter-providers/fx') &&
+						r.request().method() === 'PUT' &&
+						r.status() === 200
+				);
+
+			await expect(picker).toHaveValue('');
+			await expect(secret).toHaveCount(0);
+
+			await picker.selectOption('openexchangerates');
+			const on = providerSaved();
+			await save.click();
+			await on;
+			// The key field arrives with the provider that uses it.
+			await secret.fill(FX_KEY);
+			const put = saved(page, 'fx', 'PUT');
+			await page.getByTestId('adapter-keys-fx-save').click();
+			await put;
+			expect((await stored(page)).fx).toEqual(['api_key']);
+
+			// Said before the save is pressed, and gone if the choice is undone.
+			await expect(drop).toHaveText('');
+			await picker.selectOption('');
+			await expect(drop).toContainText('removes the stored key');
+			await picker.selectOption('openexchangerates');
+			await expect(drop).toHaveText('');
+
+			await picker.selectOption('');
+			const off = providerSaved();
+			await save.click();
+			await off;
+			await expect(secret).toHaveCount(0);
+			await expect(page.getByTestId('adapter-keys-fx-remove')).toHaveCount(0);
+			expect((await stored(page)).fx).toEqual([]);
+		} finally {
+			await reset(page, 'fx');
+		}
+	});
+
+	test('a refusal is beside its field, and a key waits for the provider', async ({ page }) => {
+		await reset(page, 'peppol');
+		try {
+			await page.goto('/organization?section=provider-keys');
+			const picker = page.getByTestId('adapter-provider-peppol');
+			const url = page.getByTestId('adapter-provider-peppol-gateway_url');
+			const scheme = page.getByTestId('adapter-provider-peppol-sender_scheme');
+			const save = page.getByTestId('adapter-provider-peppol-save');
+			const note = page.getByTestId('adapter-provider-peppol-drop');
+			const secret = page.getByTestId('adapter-keys-peppol-secret');
+
+			await save.click();
+			await expect(page.getByTestId('adapter-provider-peppol-error')).toContainText('not changed');
+
+			await picker.selectOption('as4_gateway');
+			await expect(note).toContainText('Save the provider first');
+			await expect(secret).toHaveCount(0);
+
+			await url.fill('https://ap.example.com/?key=1');
+			await save.click();
+			await expect(url).toHaveAttribute('aria-invalid', 'true');
+			await expect(url).toBeFocused();
+			await expect(url).toHaveAccessibleDescription(/web address/);
+			await expect(scheme).not.toHaveAttribute('aria-invalid');
+
+			await url.fill('http://localhost:9');
+			await expect(url).not.toHaveAttribute('aria-invalid');
+			await scheme.fill('9930');
+			await save.click();
+			await expect(scheme).toBeFocused();
+			await expect(scheme).toHaveAttribute('aria-invalid', 'true');
+			// With an error and the note showing, at phone width.
+			await page.setViewportSize({ width: 390, height: 844 });
+			await expectNoA11yViolations(page);
+			await page.setViewportSize({ width: 1280, height: 720 });
+
+			// A choice not saved yet outlives a look at another section.
+			await page.goto('/organization?section=provider-keys');
+			await picker.selectOption('as4_gateway');
+			await url.fill('http://localhost:9');
+			await page.getByRole('link', { name: 'Company Profile' }).click();
+			await expect(url).toHaveCount(0);
+			await page.goBack();
+			await expect(url).toHaveValue('http://localhost:9');
+
+			await save.click();
+			await expect(secret).toBeVisible();
+			await expect(note).toHaveText('');
+			// A new address takes the key field away again until it is saved.
+			await url.fill('http://localhost:10');
+			await expect(secret).toHaveCount(0);
+			await url.fill('http://localhost:9');
+			await expect(secret).toBeVisible();
+		} finally {
+			await reset(page, 'peppol');
 		}
 	});
 

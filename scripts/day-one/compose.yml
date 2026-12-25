@@ -6,7 +6,8 @@
 # The images are backend/docker-compose.yml's — that file is the only place a
 # ref is written (docs/decisions.md §203). What this file changes:
 #
-#   - ports: alternates (55432 / 56379 / 59000 / 51025 / 58025 / 54566), so the
+#   - ports: alternates (55432 / 56379 / 59000 / 51025 / 58025 / 54566 /
+#     52112), so the
 #     stack can run beside a developer's everyday `pnpm db:up` stack, which
 #     holds the defaults. Each is overridable through the DAY_ONE_* variable.
 #   - volumes: none. Postgres starts EMPTY on every run — no init-tenants.sql,
@@ -47,3 +48,11 @@ services:
       - "127.0.0.1:${DAY_ONE_AWS_PORT:-54566}:4566"
     volumes: !override
       - ./localstack/init/ready.d:/etc/localstack/init/ready.d:ro
+
+  # QuickBooks, played by the recorded sandbox company (decisions §938). Its app
+  # registration holds one redirect URI, the one stack.sh's API sends.
+  fake-erp:
+    ports: !override
+      - "127.0.0.1:${DAY_ONE_FAKE_ERP_PORT:-52112}:8080"
+    environment:
+      FAKE_ERP_OAUTH_REDIRECT_URIS: "http://api.feoh.localhost:${DAY_ONE_API_PORT:-8000}/api/erp/oauth/callback"

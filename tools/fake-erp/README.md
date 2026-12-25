@@ -574,7 +574,8 @@ and follows exactly that chain for each of the three.
 
 The QuickBooks `realmId` is `fake-realm-1` unless the browser at authorize
 carries a `fake_qbo_realm` cookie on the fake's origin naming another
-(`fake-realm-<letters, digits, hyphens>`, else 400): the same company, reached
+(`fake-realm-<letters, digits, hyphens>`, or `fake-sandbox-realm` for the
+recorded sandbox company below; else 400): the same company, reached
 under a realm id of its own, as picking a company on Intuit's consent screen
 would. FeohLedger connects a company to one workspace only (`already_linked`),
 so a run that signs up its own workspace (the customer journey) takes its own
@@ -633,7 +634,10 @@ and `frontend/tests-e2e/erp/quickbooks-online-sandbox.spec.ts`. Never edit its
   company picker on Intuit's consent screen). The 302 carries realm
   `fake-sandbox-realm`, and the tokens issued for it work on that realm only —
   the default company (`fake-realm-1`) is untouched, so its specs and this one
-  never see each other's data. Any other `fake_company` value is a 400.
+  never see each other's data. Any other `fake_company` value is a 400. A
+  person who clicks Connect in the browser cannot edit that URL, so a
+  `fake_qbo_realm` cookie holding `fake-sandbox-realm` picks this company too;
+  the day-one journey does that (decisions §938).
 - **Query semantics**: `select * from Account|Vendor` returns ACTIVE records
   only, as QuickBooks does — `where Active IN (true,false)` or
   `where Active = false` reaches the inactive ones (Bank Charges, Id 8; Squeaky
@@ -643,6 +647,10 @@ and `frontend/tests-e2e/erp/quickbooks-online-sandbox.spec.ts`. Never edit its
 - **Bills**: create (with `requestid` replay), read, `operation=delete`. The
   vendor and every line account must be an existing, ACTIVE record of the
   company, else 400 Fault `2500` "Invalid Reference Id".
+- **Paid by a person**: `POST /__qbo/pay-bill` (above) pays a bill of this
+  company too. `GET …/billpayment/{id}` and `GET …/cdc` then answer as the
+  default company's do, from the same `qbo_records.py` shapes. There is no
+  BillPayment create here (the write-back is specced on the default company).
 - **Tokens**: access tokens expire after their `expires_in` and are then
   refused 401 Fault `3200`; refresh tokens rotate (a spent one is
   `invalid_grant`); `POST /qbo/oauth2/revoke` (JSON or form `token`) ends the
