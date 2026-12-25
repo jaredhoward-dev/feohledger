@@ -94,7 +94,10 @@ class DataSubjectRequest(Base, EntityMixin, TimestampMixin):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Non-identifying processing metadata: e.g. {"records_redacted": 3,
-    # "related_invoices": 12}. NEVER any field value — names / counts only.
+    # "related_invoices": 12}. NEVER any field value — names / counts only,
+    # with a deferral's counts nested under `held_by`, and a merged duplicate's
+    # erasure keeping `unattributed_change_requests`, a list of opaque ids and
+    # codes (decisions §964).
     record_counts: Mapped[dict | None] = mapped_column(JSONB)
     # Free-text note from the operator (e.g. legal basis); kept short + PII-free
     # by convention, never auto-populated from subject data.
