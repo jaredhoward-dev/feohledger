@@ -11,6 +11,7 @@
 	import StepUpPrompt from '#lib/components/ui/StepUpPrompt.svelte';
 	import ErasureExtensionModal from '#lib/components/admin/ErasureExtensionModal.svelte';
 	import OverrideReasonModal from '#lib/components/admin/OverrideReasonModal.svelte';
+	import UnattributedChangeRequests from '#lib/components/admin/UnattributedChangeRequests.svelte';
 	import LinkedMessage from '#lib/components/ui/LinkedMessage.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import {
@@ -24,7 +25,6 @@
 	import { authErrorMessage } from '#lib/api/authRefusals.ts';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
-	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { PERM_VENDOR_BANK_CHANGE_APPROVE } from '#lib/types/admin.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
@@ -118,19 +118,12 @@
 	// A merged duplicate's erasure left these on the vendor it went into
 	// (decisions §954): shown until the next erasure, for a person to check.
 	let unattributed = $state<UnattributedChangeRequest[]>([]);
-	// Each line opens the change requests at that request's own status, and
-	// carries the start of its id: two requests of one type are otherwise the
-	// same line, and the list opens on Pending alone.
-	const CHANGE_REQUEST_STATUSES = ['pending', 'approved', 'rejected'];
-	function unattributedHref(req: UnattributedChangeRequest): string {
-		const status = CHANGE_REQUEST_STATUSES.includes(req.status) ? req.status : 'all';
-		return `/vendors/change-requests?status=${status}`;
+	// The history row keeps the same list (decisions §964); a row written
+	// before it keeps only the count.
+	function historyUnattributedCount(r: DataSubjectRequestSummary): number {
+		const n = r.record_counts?.change_requests_origin_unknown;
+		return typeof n === 'number' ? n : 0;
 	}
-	const UNATTRIBUTED_TYPE_KEYS: Record<string, MessageKey> = {
-		bank_details: 'admin.privacy.unattributed.type.bankDetails',
-		tax_id: 'admin.privacy.unattributed.type.taxId',
-		email: 'admin.privacy.unattributed.type.email'
-	};
 	let dsarCopied = $state(false);
 
 	// ── Unmasked banking (vendor_contact only) ───────────────────────────
@@ -560,25 +553,7 @@
 				</button>
 			</div>
 		</form>
-		{#if unattributed.length > 0}
-			<section class="unattributed-notice" role="status" data-testid="erasure-unattributed">
-				<h3>{m('admin.privacy.unattributed.title')}</h3>
-				<p>{m('admin.privacy.unattributed.body', { count: unattributed.length })}</p>
-				<ul>
-					{#each unattributed as req (req.request_id)}
-						<li data-request-id={req.request_id}>
-							<a href={unattributedHref(req)}>
-								{UNATTRIBUTED_TYPE_KEYS[req.change_type]
-									? m(UNATTRIBUTED_TYPE_KEYS[req.change_type])
-									: req.change_type}
-							</a>
-							<code>{req.request_id.slice(0, 8)}</code>
-						</li>
-					{/each}
-				</ul>
-				<p><a href="/vendors/change-requests">{m('admin.privacy.unattributed.link')}</a></p>
-			</section>
-		{/if}
+		<UnattributedChangeRequests requests={unattributed} live testId="erasure-unattributed" />
 	</div>
 
 	<h2 class="section-heading">{m('admin.privacy.history.title')}</h2>
@@ -616,10 +591,19 @@
 							</div>
 						</td>
 						<td>
-							{#if r.status === 'completed'}
-								<Badge tone="success">{m('admin.privacy.status.completed')}</Badge>
-							{:else if r.status === 'noop'}
-								<Badge tone="muted">{m('admin.privacy.status.noop')}</Badge>
+							{#if r.status === 'completed' || r.status === 'noop'}
+								{#if r.status === 'completed'}
+									<Badge tone="success">{m('admin.privacy.status.completed')}</Badge>
+								{:else}
+									<Badge tone="muted">{m('admin.privacy.status.noop')}</Badge>
+								{/if}
+								{#if r.request_type === 'erasure'}
+									<UnattributedChangeRequests
+										requests={r.unattributed_change_requests ?? null}
+										count={historyUnattributedCount(r)}
+										testId="erasure-history-unattributed"
+									/>
+								{/if}
 							{:else if r.status === 'superseded'}
 								<Badge tone="muted">{m('admin.privacy.status.superseded')}</Badge>
 							{:else if r.status === 'deferred'}
@@ -1151,32 +1135,6 @@
 
 	.justification-label {
 		margin-top: 0.75rem;
-	}
-
-	/* Change requests a merged duplicate's erasure could not attribute (§954):
-	   the same warning tint + on-tint pair as the cut-short export below. */
-	.unattributed-notice {
-		margin: 0.75rem 0 0;
-		padding: 0.5rem 0.75rem;
-		border-radius: 4px;
-		background: var(--warning-tint);
-		color: var(--warning-on-tint);
-		font-size: 0.85rem;
-	}
-
-	.unattributed-notice h3 {
-		margin: 0 0 0.25rem;
-		font-size: 0.9rem;
-	}
-
-	.unattributed-notice p,
-	.unattributed-notice ul {
-		margin: 0.25rem 0;
-	}
-
-	.unattributed-notice a {
-		color: inherit;
-		text-decoration: underline;
 	}
 
 	/* An inline export that was cut short. Warning tint + its on-tint text, the
