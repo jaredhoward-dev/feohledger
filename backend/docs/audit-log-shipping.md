@@ -155,8 +155,11 @@ recalled.
 
 A caller with many rows for one workspace uses
 `dispatch_audit_batch(db, organization_id=…, events=[AuditEvent(…), …])`
-(decisions §966). A CSV import does, for its `invoice.imported_csv` rows and
-for the `invoice.experiment_assigned` rows of a running experiment
+(decisions §966). A CSV import does, for its `invoice.imported_csv` rows, for
+the `vendor.imported_csv` rows of the vendors it creates (a vendor file's, and
+the stubs an invoice file mints, which go in the same call ahead of that
+file's invoice rows; decisions §967) and for the `invoice.experiment_assigned`
+rows of a running experiment
 (`workflow_experiments_runtime.assign_experiment_variants`).
 
 - **`local` mode is unchanged:** each row is added to the session through the

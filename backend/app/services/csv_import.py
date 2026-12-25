@@ -46,7 +46,7 @@ from app.models.invoice import Invoice, InvoiceStatus
 from app.models.invoice_status import SETTLED_STATUSES
 from app.models.vendor import Vendor
 from app.schemas.vendor import is_masked_tax_id
-from app.services.audit_dispatch import AuditEvent, dispatch_audit, dispatch_audit_batch
+from app.services.audit_dispatch import AuditEvent, dispatch_audit_batch
 from app.services.gl_chart import load_invoice_chart
 from app.services.invoice_warnings import (
     find_normalized_number_match,
@@ -693,31 +693,28 @@ async def import_vendors_csv(
     # for the batch rather than one per row keeps the round trips where they
     # were.
     await db.flush()
-    for vendor in created:
-        await _audit_vendor_imported(
-            db, vendor=vendor, organization_id=organization_id, actor_id=actor_id
-        )
+    # One call for the file, as for an invoice file's rows: in `lambda` audit
+    # mode one lookup of the tenant's database and a queue send per ten
+    # vendors, not one of each per vendor (decisions §966, §967).
+    await dispatch_audit_batch(
+        db,
+        organization_id=organization_id,
+        events=[_vendor_imported_event(vendor, actor_id=actor_id) for vendor in created],
+    )
     return result
 
 
-async def _audit_vendor_imported(
-    db: AsyncSession,
-    *,
-    vendor: Vendor,
-    organization_id: uuid.UUID,
-    actor_id: uuid.UUID | None,
-) -> None:
-    """Append-only record that this payee row was created by a CSV import.
+def _vendor_imported_event(vendor: Vendor, *, actor_id: uuid.UUID | None) -> AuditEvent:
+    """The append-only record that this payee row was created by a CSV import.
+    Built once the vendor is flushed: ``Vendor.id`` is filled by the INSERT.
 
     PII-free: name and code — the same two fields ``api/vendors.py``'s
     ``vendor.created`` row records — and nothing else. The CSV may carry
     ``tax_id``, ``email``, ``phone`` and ``address``; none of them reach the
     trail.
     """
-    await dispatch_audit(
-        db,
+    return AuditEvent(
         correlation_id=uuid.uuid4(),
-        organization_id=organization_id,
         actor_id=actor_id,
         action="vendor.imported_csv",
         entity_type="vendor",
@@ -812,6 +809,9 @@ async def import_invoices_csv(
         [(row.get("gl_account") or "").strip() for row in rows],
     )
 
+    # The `vendor.imported_csv` event of each stub a row mints, in the file's
+    # order, sent with the invoice rows below.
+    minted_vendors: list[AuditEvent] = []
     for i, row in enumerate(rows, start=2):
         invoice_number = (row.get("invoice_number") or "").strip()
         vendor_name = (row.get("vendor_name") or "").strip()
@@ -907,6 +907,7 @@ async def import_invoices_csv(
             vendor_code=vendor_code,
             entity_id=entity_id,
             actor_id=actor_id,
+            minted=minted_vendors,
         )
         if vendor_refusal is not None:
             vendor_refusal.row = i
@@ -1050,33 +1051,38 @@ async def import_invoices_csv(
     await db.flush()
     # One call for the file: in `lambda` audit mode that is one lookup of the
     # tenant's database and a queue send per ten rows, not one of each per row
-    # (decisions §966).
+    # (decisions §966). The stubs' rows go first, as they did when each was
+    # sent while its row was read (§967); a stub is audited even when its
+    # invoice row was then refused, since the vendor stays created.
     await dispatch_audit_batch(
         db,
         organization_id=organization_id,
         events=[
-            AuditEvent(
-                # `correlation_id`, not a fresh uuid: `GET /api/audit/invoice/{id}`
-                # and `GET /api/invoices/{id}/audit-log` both resolve an invoice's
-                # trail by joining on `Invoice.correlation_id`, so a row keyed any
-                # other way is invisible on the very invoice it describes.
-                correlation_id=invoice.correlation_id,
-                actor_id=actor_id,
-                action="invoice.imported_csv",
-                entity_type="invoice",
-                entity_id=invoice.id,
-                # `status` is recorded because it is the whole risk of this
-                # path — an import can land a row directly at `paid`/`done`, a
-                # state the workflow engine would have required an approval
-                # (and an approval signature) to reach.
-                details={
-                    "invoice_number": invoice.invoice_number,
-                    "status": getattr(invoice.status, "value", invoice.status),
-                    "vendor_id": str(invoice.vendor_id),
-                    "source": IMPORT_PROVENANCE_SOURCE,
-                },
-            )
-            for invoice in created
+            *minted_vendors,
+            *(
+                AuditEvent(
+                    # `correlation_id`, not a fresh uuid: `GET /api/audit/invoice/{id}`
+                    # and `GET /api/invoices/{id}/audit-log` both resolve an invoice's
+                    # trail by joining on `Invoice.correlation_id`, so a row keyed any
+                    # other way is invisible on the very invoice it describes.
+                    correlation_id=invoice.correlation_id,
+                    actor_id=actor_id,
+                    action="invoice.imported_csv",
+                    entity_type="invoice",
+                    entity_id=invoice.id,
+                    # `status` is recorded because it is the whole risk of this
+                    # path — an import can land a row directly at `paid`/`done`, a
+                    # state the workflow engine would have required an approval
+                    # (and an approval signature) to reach.
+                    details={
+                        "invoice_number": invoice.invoice_number,
+                        "status": getattr(invoice.status, "value", invoice.status),
+                        "vendor_id": str(invoice.vendor_id),
+                        "source": IMPORT_PROVENANCE_SOURCE,
+                    },
+                )
+                for invoice in created
+            ),
         ],
     )
     # After the flush, so every row of the batch is visible to every other
@@ -1113,10 +1119,14 @@ async def _resolve_or_create_vendor(
     vendor_code: str | None,
     entity_id: uuid.UUID | None = None,
     actor_id: uuid.UUID | None = None,
+    minted: list[AuditEvent],
 ) -> tuple[Vendor | None, ImportRowError | None]:
     """The payee an invoice row names: by ``vendor_code``, else by name, else
     a new ``unverified`` stub. Returns ``(vendor, None)`` or ``(None, error)``;
     the error's ``row`` is 0 and the caller sets it.
+
+    A stub's ``vendor.imported_csv`` audit event is appended to ``minted``,
+    which the caller must hand to ``dispatch_audit_batch`` before it returns.
 
     ``vendor_code`` resolves only when exactly one vendor in scope claims it
     (:func:`_vendors_claiming_code`) and claims it as its code. Two claimants —
@@ -1162,9 +1172,8 @@ async def _resolve_or_create_vendor(
     # An invoice import that names an unknown supplier MINTS a payee row. It is
     # a vendor create like any other and audits like one — otherwise the only
     # trace of a new payee entering the tenant is the invoice that referenced it.
-    await _audit_vendor_imported(
-        db, vendor=vendor, organization_id=organization_id, actor_id=actor_id
-    )
+    # The caller sends the file's rows together (decisions §967).
+    minted.append(_vendor_imported_event(vendor, actor_id=actor_id))
     return vendor, None
 
 
