@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**156 open: 111 (c) · 14 (a) · 31 (b)** — re-derived from the file, never carried
+**161 open: 116 (c) · 14 (a) · 31 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -361,6 +361,64 @@ nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
 
+### Surfaced by the round of 2026-12-25 (PR #913, decisions §970–§974)
+
+- [ ] **(c) No browser test discards a punch-out session.** The discard (decisions §970) is covered by pytest (route, service, sweep) and by a server-rendered component test of each row state; nothing presses Discard, then the confirming Discard, in a browser and watches the row leave. The two-step question is state held in `PunchoutModal`, which only an e2e spec exercises end to end. **Durable fix:** a case in `frontend/tests-e2e/catalogs/punchout-currency.spec.ts` beside the resume cases: start two sessions, discard one (Keep first, then Discard), assert the row is gone and the other remains, and that a reload does not bring it back. **Trigger:** the next change to `PunchoutResumeList.svelte` or `PunchoutModal.svelte`.
+- [ ] **(c) The help centre does not mention the list of sessions left open, or Discard.** `frontend/src/lib/help/guides/sections/raise-requisition.ts` describes Start, Refresh and Convert only; it said nothing of the list when §939 added it, and §970 adds Discard and the one-day expiry of a session with no cart. A buyer who finds an Expired session has no page that says why. **Durable fix:** a step (six locales) naming `{ui:catalogs.punchout.resume.heading}`, `{ui:catalogs.punchout.resume.open}` and `{ui:catalogs.punchout.resume.discard}`, and a sentence that a session with no cart is closed after a day. **Trigger:** the first tenant with a live (`cxml`) punch-out supplier.
+- [ ] **(c) A session open in the panel is not told when it expires.** The panel re-reads a waiting session once, at the overdue threshold (§916). A buyer who leaves the panel open past `FEOH_PUNCHOUT_SESSION_EXPIRY_HOURS` still sees "Awaiting cart" until they press Refresh, which then shows Expired with no sentence saying a new Start is needed. **Durable fix:** a short note under the status badge for an `expired` (and a `cancelled`) session, with Start offered in place of Refresh. **Trigger:** with the help-centre entry above.
+- [ ] **(c) Two levels that each name nobody are counted one at a time against the workspace's CFOs.** `approval_chain._open_level_shortfall` (decisions §971) counts each open level against the free CFOs by itself. Past the CFO limit, a chain with two such levels and one CFO who may sign shows neither as short; the second is reported only after the CFO signs the first. Found by reading, not run. **Durable fix:** share the free CFOs out over the open levels together, as `later_level_needing` does for named ones (`_share_out`). **Trigger:** an invoice reported this late, or the next change to `cfo_shortfalls`.
+- [ ] **(c) A no-CFO row stays open after a CFO is appointed whom the invoice refuses.** `approval_chain_conflict.surface_segregation_conflict` opens the `exception.approval_chain_open_level_cfos_refused` row beside a live `exception.approval_chain_open_level_no_cfo` one (decisions §971); each kind is deduplicated against itself and nothing closes the first, whose advice has been followed. Rows of this type have always closed by a person only (§606). **Durable fix:** when a row of one open-level kind is opened, resolve a live row of the other kind on the same invoice, with an audit row. **Trigger:** a person asking why both are in the queue.
+- [ ] **(c) Rows opened before §971 for a level naming nobody keep the delegate sentence.** They carry `exception.approval_chain_cfo_shortfall`; the dedupe key matches today's, so no corrected row replaces them. **Durable fix:** none planned; a data migration would have to work out which stored rows were for open levels, which the row does not record. **Trigger:** only if such a row is asked about before it closes.
+- [ ] **(c) The escalation sweep freezes a workflow onto an invoice it will never pass on, when the workflow's chain is not its governing approval step.** `approval_escalation._has_chain_step` asks whether any approval step of the active workflow is a chain (the Python form of `CHAIN_SNAPSHOT_MARKERS`), while `_prepare_for_escalation` reads the first approval step through `review.resolve_approval_config`, and steps that mix names read as undecided. So under a workflow whose second approval step is a chain, or whose approval steps mix names, `_give_instances_to_reviews` gives each instance-less invoice in review an instance and the sweep then does nothing with it. §941 point 7 meant such an invoice to be passed over, so a later edit of the workflow still reaches it. Nothing is approved or refused wrongly (decisions §972 point 5). Found by reading, not run. **Durable fix:** have `_has_chain_step` ask the governing step, as `review._runs_as_chain` does of `_approval_step_of`, and keep the SQL markers as the wider pre-filter they are. **Trigger:** the next change to `approval_escalation._give_instances_to_reviews` or `_has_chain_step`.
+- [ ] **(c) A password link or emailed sign-in code sent to the old address
+      outlives an administrator's or a directory's change of it.** The rename
+      is stamped now (decisions §973), which ends the approve / reject links,
+      but `PATCH /api/admin/users/{id}` and SCIM `PUT` / `PATCH` do not call
+      `email_change.end_mailed_links`, so a set-password or reset link already
+      in the old mailbox, or an emailed sign-in code, still works until it
+      expires. Found by reading, not run. **Durable fix:** end them in the
+      same request as the rename (before the commit, as the person's own
+      change does, so an unreachable store changes nothing), and decide in the
+      same change whether the member's sessions end too. **Trigger:** the
+      next change to `api/admin.py`'s user update or `api/scim.py`'s rename,
+      or a report of a sign-in from a former mailbox.
+- [ ] **(c) The Users page tells an administrator where to change their own
+      address only in the edit dialog.** The server's refusal
+      (`own_email_change_elsewhere`, decisions §973) is covered by pytest and
+      the dialog's read-only field and profile link by no browser test: the
+      round added no Playwright spec. **Durable fix:** a spec in
+      `frontend/tests-e2e/admin/` that opens the caller's own row, finds the
+      address read-only with the hint, and follows the link to the profile's
+      address card. **Trigger:** the next change to `UsersPanel.svelte`'s edit
+      dialog.
+- [ ] **(c) The mailed address-change link does not open in the phone app.**
+      §974 put the ask, the waiting request and Cancel on the phone's Settings,
+      but the link mailed to the new address still opens
+      `/profile/confirm-email` in the browser, which asks for a web sign-in as
+      the same account. A person who only uses the app has to sign in on the
+      web to finish. **Durable fix:** serve the platform association files from
+      the platform host (`/.well-known/assetlinks.json` with the release
+      signing certificate's fingerprint, and `apple-app-site-association` with
+      the team and bundle id), add the Android intent filter
+      (`android:autoVerify`) and the iOS associated-domains entitlement for
+      `/profile/confirm-email` only, and a phone confirm screen that shows the
+      change and calls `POST /api/auth/account/email/confirm` on a button
+      press (never on open, §952 item 2), handling `email_change_invalid`,
+      `email_changed_not_signed_out` and a signed-out or different-account
+      session the way the web page does (`utils/emailChange.ts::confirmFailure`).
+      A custom-domain workspace is not affected: the account's mail links to
+      the platform's own host (§703). **Trigger:** the next change that hosts
+      files under `/.well-known/` on the platform host, or the first person
+      who cannot finish a change from the phone.
+- [ ] **(c) The phone has no account step-up dialog of its own.** §974 built
+      the password-plus-code fields inside the address dialog
+      (`mobile/lib/widgets/email_address_card.dart`), the only phone surface
+      that calls a `require_account_step_up` route today. **Durable fix:**
+      extract the proof fields, the `needs` handling and the wrong-proof
+      sentence into a shared widget (the phone's `AccountStepUpDialog`) and
+      move the `accountEmailStepUp*` strings to neutral keys. **Trigger:** the
+      second phone screen that calls an account step-up route (guard rail 9).
+
 ### Punch-out: what a buyer is told when a cart is refused (2026-12-23)
 
 - [ ] **(c) An administrator cannot test that a supplier's punch-out returns arrive signed.**
@@ -376,17 +434,6 @@ nobody re-reads outlives the thing it describes.
 ### Surfaced by the round of 2026-12-24 (PR #907, decisions §939–§943)
 
 - [ ] **(c) A review step opened late can be dated to an earlier round of review when the latest round's audit row is missing.** `workflow_engine._entered_review_at` (decisions §941) takes the trail's latest move to `ready_for_review` before the row's `updated_at`. Where audit rows are written by a queue worker (`FEOH_AUDIT_MODE=lambda`) and the newest one has not landed or was dead-lettered, an older round's row is read, the step is dated too early, and the first sweep can pass the approval on early. Found by reading, not run. **Durable fix:** take the later of the trail's entry and a time the invoice row itself records for entering review (a column stamped by the transition). **Trigger:** the first deployment with `FEOH_AUDIT_MODE=lambda`, or the next change to `_entered_review_at`.
-- [ ] **(c) Nothing closes a punch-out session a buyer walked away from.**
-      `PunchoutSessionStatus` has `expired` and `cancelled`, and no code writes
-      either: every Start leaves a `pending` row for good. Since §939 the panel
-      lists a buyer's own open sessions, cut at 20 with returned carts first, so
-      the abandoned ones are now visible noise, and a returned cart the buyer
-      does not want stays offered. **Durable fix:** a "discard" action on a
-      listed session (`pending` / `returned` → `cancelled`, audited, own
-      sessions only), and a sweep that moves a `pending` session past a set age
-      to `expired`; the return route already drops a cart for a session that is
-      not pending. **Trigger:** the first tenant with a live (`cxml`) punch-out
-      supplier, or a buyer reaching the cap.
 - [ ] **(c) The session read and convert do not check who started the
       session.** Any buyer role in the entity can read (BuyerCookie included)
       and convert a session by id; the new list is own-sessions only, so ids are
@@ -401,28 +448,6 @@ nobody re-reads outlives the thing it describes.
       describes starting one only. **Durable fix:** one sentence naming the
       "Sessions you left open" list, in every locale the guide ships in.
       **Trigger:** the next edit to that guide.
-- [ ] **(c) The exception for an open level in a workspace with no CFO offers a
-      way out that does not fit.** The row uses
-      `exception.approval_chain_cfo_shortfall` (decisions §922, §940), whose
-      sentence says an approver named on the level can make a CFO their
-      out-of-office delegate. A level that names nobody has no such approver,
-      and the workspace has no CFO to name. **Durable fix:** a sentence of its
-      own in `invoice_warning_catalog` for this case ("give someone the CFO
-      role; the invoice then moves"), regenerated into the web and phone
-      catalogues in six locales, chosen in
-      `approval_chain_conflict.conflict_finding`. **Trigger:** the first such
-      row a person asks about, or the next change to the catalogue's
-      approval-chain sentences.
-- [ ] **(c) An open level is not reported when the workspace's only CFOs cannot
-      sign this invoice.** `cfo_shortfalls` counts a level naming nobody as
-      short only when nobody active holds the CFO role (decisions §940). When
-      the one CFO entered the invoice, or has signed another level of the
-      chain, the level is as stuck and nothing is opened. **Durable fix:** hand
-      `cfo_shortfalls` the workspace's active CFOs and count the level against
-      those segregation does not refuse and who have not signed elsewhere, with
-      the level's required count. **Trigger:** an invoice stuck this way, or
-      the next change to `approval_chain`'s shortfall check.
-- [ ] **(c) An approval can still be given before an escalation it should wait for, on an invoice the sweep has not reached yet.** `review._escalation_will_come` answers "no" when the invoice has no workflow instance, so the §922 refusal (`approval_wait_for_escalation`) is not made. Since §941 the sweep does reach such an invoice, at its next tick, so the answer is wrong for at most one sweep interval (10 minutes by default) after §941 is deployed, and only for invoices stored before §891. Found by reading, not run. **Durable fix:** with no instance, answer from the active workflow's own steps, as `review.resolve_approval_config` reads them. **Trigger:** the next change to `refuse_before_escalation` or `_escalation_will_come`.
 - [ ] **(c) Level 0's waiting time starts again at the first approval when the sweep had not started the chain.** `review.approve_invoice` starts a chain through `init_chain_for_invoice` with no `entered_at`, so the level is dated to that approval, not to the open approval step the sweep reads (`approval_escalation._review_entered_at`). It matters only on a first level that needs more than one signature and has `escalation_hours`: the rest of the level is passed on that many hours after the first signature, not after the invoice entered review. Every invoice, not only those of §941. Found by reading, not run; it may be intended, and no decision says so. **Durable fix:** pass the step's time at the first approval too, or record that the first signature restarts the clock. **Trigger:** the next change to how a chain is started in `review.py`.
 - [ ] **(c) The phone's payment history reads one page of 20, so the "No USD
       figure" filter shows at most the first 20 payments that need a figure.**
@@ -503,23 +528,6 @@ nobody re-reads outlives the thing it describes.
       has an acceptance version, so nobody is asked to accept again.
       **Trigger:** the release that ships §950, or before the DPA is countersigned
       by a customer with a DPO, whichever is first.
-- [ ] **(c) The phone app cannot change the account's address.** §952 built it
-      for the web only: the profile screen shows the address with no way to
-      change it, and the mailed link opens the web page, which asks for a web
-      sign-in. **Durable fix:** the ask, the waiting request and Cancel on the
-      phone's profile over `/api/auth/account/email`, and
-      `/profile/confirm-email` as an app link. **Trigger:** the next change to
-      the phone's profile screen, or the first person who asks.
-- [ ] **(c) An administrator's or SCIM's change of a member's address is held to
-      less than the person's own.** `PATCH /api/admin/users/{id}` and SCIM move
-      a sole account's address (an owner's own included) with no confirmation
-      from the new mailbox and no `users.email_changed_at`, so approve / reject
-      links already mailed to the old address work until they expire.
-      **Durable fix:** stamp the column on every path that writes
-      `users.email`, and send an administrator changing their OWN address to
-      the §952 route. **Trigger:** the next change to `api/admin.py`'s user
-      update, or a report of an approval made from a former mailbox.
-
 - [ ] **(c) Re-sending an invitation made before the person changed their
       address sends nothing usable.** The invitation names the old address, and
       accepting it needs the present one (§952). A partner's re-send mails the

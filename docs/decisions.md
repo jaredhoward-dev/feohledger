@@ -51270,3 +51270,165 @@ Docs: `backend/docs/api-surface.md`.
 **Where it is pinned.** `backend/tests/test_session_management.py`: the predicate per method, and the revocation against a Redis stand-in (ends a bare password, an unrecorded method and a password device session in this workspace; spares the caller's, a `password+mfa`, an OIDC and a SAML session, and the same person's session in another workspace). `backend/tests/test_organization_mfa_enforcement.py`: the off → on save asks every member of this workspace and no other, spares only the caller's own session, writes one audit row with the count; a re-save and a save with the platform switch off end nothing; a revocation failure leaves the requirement stored and marks the row incomplete.
 
 Docs: `docs/authentication.md` § Org enforcement and the audit table.
+
+## 970. A punch-out session nobody converted is closed: the buyer discards their own, and a session with no cart expires after a day (closes the punch-out follow-up (c) of the round of 2026-12-24; follows §913, §916, §939)
+
+**Problem.** `PunchoutSessionStatus` has `expired` and `cancelled`, and no code wrote either. Every Start left a `pending` row for good. Since §939 the panel lists a buyer's own open sessions, cut at 20 with returned carts first, so the abandoned ones were visible noise, and a returned cart the buyer did not want stayed offered. A `pending` row's BuyerCookie also stayed, for good, a key the public return route would accept a cart under.
+
+**Decision.**
+
+1. **`POST /api/catalogs/punchout/sessions/{id}/discard` moves the caller's own `pending` or `returned` session to `cancelled`.** The roles are those that may start a session (admin, ap_manager, ap_clerk). Own means `requested_by_user_id` is the signed-in user, as on the list: an admin cannot discard a clerk's session. The state change is `catalog_service.discard_session`.
+2. **Another buyer's session is a 404, the one an unknown id gets.** The list shows nobody another buyer's sessions, and the discard does not confirm one exists. The entity scope is applied first, as on every session route.
+3. **Idempotent.** A session already `cancelled` answers the same 200 with the same summary and writes nothing. The route answers a `PunchoutSessionSummary`, the list's own row shape, so it carries no BuyerCookie.
+4. **A `converted` or `expired` session is a 409 with a coded refusal,** `punchout_session_not_open`, one code for both: either way there is nothing left to discard, and the buyer's next step (read the list again) is the same. Declared on the route with its 404 (§960), and stated in six locales.
+5. **Row-locked.** The discard reads the session `FOR UPDATE`, the lock the return route and convert take. A cart cannot land on, and a requisition cannot come from, a session being discarded; whichever commits first decides.
+6. **Audited.** `punchout.session_cancelled`, actor the buyer, with `catalog_id`, `provider`, `from_status` and `cart_line_count`. A replay writes no second row.
+7. **A discarded returned session keeps its cart on the row.** It is the record of what was given up. Nothing reads the cart of a session that is not `returned`: convert refuses it (422 `punchout_cart_not_returned`) and the list leaves it out.
+8. **A sweep expires a `pending` session started more than 24 hours ago.** `services/punchout_session_expiry`, sweep `punchout-session-expiry`, registered in `sweep_health` and started in `main.lifespan` like the others. Per workspace, `catalog_service.expire_abandoned_sessions` moves each such row to `expired` with a `punchout.session_expired` audit row (no actor: the system), in batches of 200, each its own transaction, rows held by another transaction skipped until the next tick. Age is `created_at` against the database's own clock, the one that stamped it (§916).
+9. **On by default, hourly.** `FEOH_PUNCHOUT_SESSION_EXPIRY_ENABLED` (`true`), `FEOH_PUNCHOUT_SESSION_EXPIRY_INTERVAL_SECONDS` (`3600`, minimum 60), `FEOH_PUNCHOUT_SESSION_EXPIRY_HOURS` (`24`, minimum 1). It reads and writes our own databases and calls nothing outside, so it follows the outbox drain and the erasure-deferral sweep, not the sweeps that email or call a provider.
+10. **A `returned` session never expires.** It holds a cart the supplier handed over and the buyer has not decided on, and the supplier may be holding the quote. Nothing waits on it, it leads the buyer's list, and the buyer can now discard it. Expiring it would throw shopping away without anyone choosing to.
+11. **A closed session takes no cart.** The return route already accepted a cart for a `pending` session only and dropped any other as `session_not_pending` (§913). That was confirmed and is now pinned for `cancelled` and `expired`, so both closures also end the BuyerCookie as a key.
+12. **In the panel, each row of "Sessions you left open" has Discard beside Resume.** Discard asks again in the row ("Discard this session?", or "Discard this session and its cart?" for a returned one) with Discard and Keep. On success the row leaves the list. A refusal is shown and the list is read again, since it means the list was stale. `PunchoutModal` holds which row is being asked about; `PunchoutResumeList` only lists and asks.
+
+**Choices made.**
+- *24 hours.* Long enough for a buyer who starts in the morning and checks out in the afternoon, and well past the point a supplier's own shopping session has timed out, after which no cart can come back. The minimum is one hour, far above the three minutes after which the panel tells a buyer what to check (§916), so a session is never expired while the panel is still counting down.
+- *Age from `created_at`, not from the last refused cart.* A session whose cart was refused stays `pending` so a corrected cart is accepted (§913); it still expires a day after it started. Reading the audit trail per row to restart the clock would add a query per session for a case a new Start answers.
+- *The cap of 20 on the list stays.* With expiry a buyer would need twenty abandoned Starts on one catalog inside a day to reach it, and each can now be discarded.
+- *No schema change.* Both statuses were already in the enum (a non-native, 20-character string column), and the audit rows carry who and when. No migration.
+
+**Rejected.**
+- *Deleting the row instead of closing it.* The start and any refusal are audited against the session's id; a deleted row leaves audit rows pointing at nothing, and a cart arriving late would be counted as `unknown_session` instead of `session_not_pending`.
+- *Letting a manager or admin discard anyone's session.* A shared queue is a different feature (§939 rejected listing it for the same reason), and a returned cart discarded by someone other than its buyer loses that buyer's shopping.
+- *Clearing the cart on discard.* It saves nothing that matters and removes the record of what was discarded.
+- *Expiring `returned` sessions after a longer age.* See 10. If returned carts are ever found to pile up, the answer is to tell the buyer, not to remove them silently.
+- *Answering a discard of an `expired` session with 200.* The buyer asked for `cancelled` and the session is not; saying so, with the list read again, is the honest answer, and it only happens when the sweep ran between the list and the press.
+- *A browser `confirm()` or a second modal for the question.* The question is asked in the row, where the session it is about is in view; a modal over a modal is the pattern the app avoids.
+- *A sweep off by default.* Off, the defect this closes stays in every deployment that does not find the flag.
+
+**Cost.** The first tick after deploy expires every `pending` session older than a day that the workspace ever accumulated, one audit row each, in batches. Each workspace costs one short connection an hour. A buyer who leaves the supplier's tab open for more than a day and then checks out loses that cart: the return is dropped as `session_not_pending` and counted (§935), and the session read shows Expired.
+
+**Where it is pinned.** `backend/tests/test_punchout.py`: the discard of a pending and of a returned session with the audit row's exact details; the replay; own sessions only (404 for another buyer and for an admin, 403 for a `cfo`, 401, 404 across tenants and for an unknown id); 409 for a converted and for an expired session; a cart sent to a cancelled or an expired session is dropped and writes nothing; `discard_session` by status; the sweep at the age boundary with `returned`, `cancelled` and recent sessions left alone, its audit row, a second run, a backlog larger than a batch, the age read from the setting, one unreachable workspace; the sweep registered and on by default. `backend/tests/test_procurement_entity_scope.py`: the route is a 404 from another entity. `frontend/src/lib/components/modals/PunchoutResumeList.test.ts`: what a row offers at rest, when asked, and while discarding; the strings in six locales; the panel's handler. `frontend/src/lib/api/codedRefusals.test.ts`: the refusal's sentence.
+
+Docs: `backend/docs/procurement-catalogs.md` (§ Closing a session nobody converted), `backend/docs/api-surface.md`, `backend/docs/background-sweeps.md`, `backend/docs/services-map.md`, `docs/environment.md`.
+
+**Not verified.** The backend and web tests were written without a local environment to run them in and first ran in CI. The translations have had no native reader.
+
+## 971. A level open to everyone is counted against the CFOs who can sign this invoice, and says how to mend it (follows §922, §940)
+
+**Problem.** §940 reported a level that names nobody only when nobody active in the workspace held the CFO role, and under §922's sentence. Two things were wrong. The sentence's way out (an approver named on the level makes a CFO their out-of-office delegate, or the level names a CFO and the invoice is entered again) does not fit a level with no named approver. And when the workspace's only CFO entered the invoice, had signed another level of its chain, or was the one person a later level needed, the level was as stuck and nothing was opened: each manager was refused with `approval_cfo_required`, the CFO with their own refusal, and no row said why.
+
+**Decision.**
+
+1. **The level is counted against people.** `approval_chain.cfo_shortfalls` takes `workspace_cfos` in place of `no_cfo`: the workspace's active CFOs (`workspace_active_cfos`, the reading `workspace_has_active_cfo` already made, returned as ids). Not handed in, a level naming nobody counts as open to one, as before §940.
+2. **Less those the approval path refuses there.** From the CFOs it takes out `ineligible` (`escalation_ineligible`, the set `find_conflicts` already builds: the uploader and `segregation_actor_ids`, receipt and inspection recorders, nobody when the step opted out of segregation), everyone who has signed or been signed for on any level of the chain (`signed_seats`, the cross-level rule), and anyone a later level cannot do without (`later_level_needing`, asked as `_can_clear` asks it of a named approver). No rule is restated.
+3. **Against what the level still needs.** One signature for an `all` level with nobody named; `required` less the seats filled for an `any` level. Fewer free CFOs than that, and the level is short. A level already satisfied, or whose mode cannot be read, is not reported (§940's choices, kept).
+4. **The entry says why.** `open_level` is `no_cfo` when the workspace has none and `cfos_refused` when it has and too few can sign here.
+5. **A sentence for each.** `exception.approval_chain_open_level_no_cfo` ("Give someone the CFO role; they can then approve it and the invoice moves on") and `exception.approval_chain_open_level_cfos_refused` ("Give the CFO role to someone else who can"). Neither mentions a delegate or entering the invoice again. Both are in the web and phone catalogues in six locales.
+6. **Chosen in one place.** `approval_chain_conflict.sentence_of` names the sentence for a conflict; `conflict_finding` builds it and `surface_segregation_conflict` opens one row per sentence, each deduplicated against its own kind, where it looped over two kinds.
+7. **The dedupe key keeps old rows.** `conflict_set_key` adds a marker only for `cfos_refused`. A row written under §940 for a workspace with no CFO has the key the same strand has today, so the sweep does not open a second row beside it or reopen one a person closed. A level whose CFOs are refused after such a row closed is a different key: the way out changed, so it is news.
+8. **Nothing about who may approve changes.** Only `find_conflicts` reads the new count. The CFO who entered the invoice is refused as before, and no seat or requirement is dropped.
+
+**Choices made.**
+- When the first reading (nobody refused) already finds the level short, that entry wins, as for named levels: a workspace with no CFO gets the no-CFO sentence whoever entered the invoice.
+- The refused-CFOs sentence says "signs another level" so that it covers a CFO who has signed elsewhere and one a later level needs.
+- An `any` level whose count cannot be read is counted as waiting for one signature, so it is reported only while no CFO at all is free to sign it (§940 reported it with no CFO; unchanged there).
+- A reason `sentence_of` does not know gets §922's sentence, never none.
+- `workspace_has_active_cfo` stays for the workflow's own warning (§940), now over `workspace_active_cfos`.
+
+**Left as is.**
+- A row opened under §940 keeps §922's sentence; nothing rewrites stored rows.
+- Two levels that each name nobody are each counted alone. With one free CFO both look open; the second is reported once the first is signed. Named levels are shared out together (`later_level_needing`); open ones are not.
+- An escalation on a level that names nobody is not counted as a rescue beyond the CFOs it would bring, who are already in the count.
+- A live no-CFO row is not closed when a CFO is appointed whom this invoice refuses; the refused-CFOs row opens beside it and a person closes the first.
+- The workflow's saved-time warning (§940) still asks only whether the workspace has a CFO at all; it knows no invoice.
+
+**Rejected.**
+- *One sentence for both cases.* "Give someone the CFO role" is wrong advice when the workspace has a CFO: the reader would look at the roster, find one, and not know why the invoice waits.
+- *Let the CFO who entered the invoice sign an open level when no other CFO exists.* That weakens segregation to make a report go away.
+- *Mark the no-CFO case in the dedupe key too.* Every §940 row would be reopened once by the next sweep, with an audit row and a webhook each.
+
+**Tests.** `tests/test_open_level_without_cfo.py` (the count against the workspace's CFOs, segregation, cross-level signatures, a later level's need, the required count, the sentence per kind, the dedupe key, and the sweep opening the refused-CFOs row while the CFO and a manager are still refused) and `tests/test_invoice_warning_catalog.py` (every sentence `sentence_of` can choose is in the catalogue and both clients).
+
+## 972. An invoice still without its workflow is told to wait for its level's escalation too (closes the §941 follow-up (c); follows §922, §941)
+
+**Problem.** §922 refuses a signature that its own level's escalation needs (`approval_wait_for_escalation`), and only when the escalation will come. `review._escalation_will_come` answered "no" for an invoice with no workflow instance, which was true when it was written: the sweep selected instances. Since §941 the sweep's next tick gives an invoice in review its instance and sweeps it in the same tick. So for the minutes before that tick (one sweep interval, 10 by default), on an invoice stored before §891, the person the escalation rested on could still sign another seat of the level, and the level then stopped with only the conflict report to say so.
+
+**Decision.**
+
+1. **With no instance, the active workflow's approval step answers.** `_escalation_will_come` now takes the invoice and the approval config its caller already resolved through `review.resolve_approval_config`. With no instance that config is the approval step of the active workflow of the invoice's entity, outside any experiment: the steps `workflow_engine.ensure_workflow_instance` freezes, whichever of the sweep or an approval creates the instance.
+2. **Only while the invoice is in review.** The sweep gives an instance to an invoice at `ready_for_review` and no other (§941), so outside review the answer stays "no".
+3. **An invoice with its instance is answered as before**, from its own frozen steps and its state, never from the config handed in. An instance with nothing frozen still answers "no", although the resolved config would then be the live definition's.
+4. **One reading of the steps.** Whether a step runs as a chain is asked in one place (`review._runs_as_chain`) of what `_approval_step_of` returns, for a snapshot and for the active workflow alike. It is also the reading the sweep makes before it passes anything on (`approval_escalation._prepare_for_escalation` calls `resolve_approval_config`), so the refusal promises an escalation exactly where the sweep performs one.
+5. **The sweep's own first question is not shared, on purpose.** `approval_escalation._has_chain_step` decides whether to freeze an instance at all, and is the Python form of the JSONB markers its candidate query uses: any approval step that is a chain, under any name. That is wider than the first approval step, which is the one that governs. Wherever the governing step is a chain the wider test is true too, so every invoice this decision tells to wait does get its instance. The reverse case (a second approval step that is a chain, or steps mixing names) gets an instance the sweep then passes nothing on from, and nobody is told to wait there.
+6. **The other conditions of §922 are unchanged**: the sweep is switched on, and the approval carries no correction to a figure or a routing input. Both halves of the refusal itself (`approval_chain.refuse_before_escalation`) are untouched.
+7. **The refusal still leaves nothing behind.** The approval creates the instance before it is judged and the refusal rolls it back (§891); the verdict judges a scratch copy and writes nothing. The sweep creates the instance at its next tick, dated to when the invoice entered review (§941), and the person approves after the escalation.
+
+Nobody can approve who could not before. The change only refuses, and only a signature that §922 already refuses on every invoice with its instance.
+
+**Rejected.**
+- *Giving the refusal the instance the approval has just created.* It holds the same steps, but the function is also asked by the verdict, which creates none, and "the row as it was before this approval" is what a refusal leaves behind.
+- *Reading the active definition again inside `_escalation_will_come`.* A second query and a second reading of steps the caller has resolved once and threads to every gate.
+- *Calling the sweep's `_has_chain_step`.* It answers whether to freeze an instance, not whether an escalation follows (point 5), and would tell somebody to wait for one that never comes.
+- *Answering "yes" for an instance with nothing frozen.* The sweep's candidate query does not find such an instance until its chain has state, and the answer for an invoice with an instance was not to change.
+- *Waiting out the window.* It closes by itself one sweep interval after §941 is deployed, but only if the sweep is on by then and has run; a workspace that switches the sweep on later opens it again for every such invoice still in review.
+
+**Where it is pinned.** `backend/tests/test_approval_wait_for_escalation.py`: the function for an instance (unchanged cases, and its frozen steps winning over the config handed in) and for none (chain, no chain, no active workflow, every status outside review, a correction, the sweep off); through the API on real Postgres, an invoice without an instance is refused at the door and in the verdict with nothing written, gets its instance from the sweep and is approved after the escalation; the same level with no escalation set, and the same invoice with the sweep off, are approved.
+
+Docs: `backend/docs/workflow-design.md`.
+
+**Not verified.** The tests were written and not run locally (no backend environment in the worktree); CI runs them. No production database was read, so how many invoices are still without an instance is not known.
+
+## 973. An account's address has one writer, which stamps every change, and nobody changes their own address through the admin route (follows §952; closes the follow-up on an administrator's or SCIM's change of a member's address)
+
+**Problem.** §952 made approve / reject links carry `iat` and refused any minted at or before `users.email_changed_at`. Only the person's own confirmed change set that column. `PATCH /api/admin/users/{id}` and SCIM `PUT` / `PATCH` also move a sole account's address and left it NULL, so a link already mailed to the old address went on approving until it expired. The admin route also let an administrator, and with the account step-up the owner, move their OWN address with no word from the new mailbox, which is the takeover §952 exists to prevent.
+
+**Decision.**
+
+1. **One writer.** `services/account_address.set_account_email(account, address, at=None)` is the only function under `app/` that assigns a `User`'s `email` or `email_changed_at`. It compares the stored form (trimmed, lower-cased, `utils/emails.normalize_email`) and stamps only a real change: the same address resent, or resent in another case, changes nothing and ends no link. A directory re-pushes `userName` on every sync, so stamping on presence would end every member's links daily. The caller keeps its own savepoint; a rollback takes the stamp back with the address.
+2. **Its callers** are the four paths that move an address: the admin update, SCIM `PUT`, SCIM `PATCH`, and `email_change.confirm` (which passes its own clock). Single sign-on does not rewrite an address: it matches by it, and just-in-time provisioning only creates accounts.
+3. **A guard that reads the source, not a database.** `tests/test_account_address_writer.py` finds every assignment to an attribute named `email` under `app/`, by AST and again by tokens, and fails on one that is neither the writer nor declared with its reason. It matches on the attribute's name, not a resolved type: a false positive costs one declared line, a false negative is the hole. It also fails on `email_changed_at` assigned anywhere else, on `update(User).values(email=...)` and `setattr(x, "email", ...)`, and when the writer's callers differ from the declared four. Declared: the erasure's redaction of the account (nobody moved mailbox, and the account ends with it), and seven writes to other objects (a vendor's contact address, a supplier-portal user, an invitation, parsed e-invoice parties, an exception's attribute).
+4. **One's own address is refused on the admin route** with `409 own_email_change_elsewhere`, for every administrator and the owner alike, before the address is looked up, so the answer says nothing about who holds it. The person's own route (§952) takes the step-up and the confirmation. The Users page shows the caller's own address read-only with a link to the profile; the refusal's sentence is in the registry and all six locales for any other client.
+5. **The step-up operation `workspace_owner_account` is retired.** Its only use was the owner's own change on that route. The owner step-up dialog and its strings go with it.
+6. **An administrator's change of ANOTHER member's address works as before, now stamped.** So does a directory's. The existing refusals stand: an account with any other membership (§762), the owner's by anyone else (§703), a claim party's (§709).
+
+**What an administrator's or a directory's rename still does not do.** It ends the approve / reject links and nothing else: not the person's sessions, password links, emailed sign-in code or invitation links, and it asks the new mailbox nothing. The workspace is the sole holder of such an account and already controls it (it can reset the password and end the sessions), so this is the workspace acting on its own member, not a takeover. The password links are recorded as a follow-up.
+
+**Rejected.**
+- *Stamping in each caller.* That is how two of four were missed.
+- *A column default or an ORM event on `User.email`.* An attribute event fires on erasure and on a same-value reassignment, and hides the rule from a reader of the route; a database trigger would need a migration on the control plane and would stamp the erasure too.
+- *Keeping the owner's step-up path on the admin route.* A password and a second factor prove the session, not the new mailbox; a mistyped address would lock the owner out of the workspace they own.
+- *Refusing an administrator who is managed by a directory differently.* §952 already refuses that account on its own route (`email_change_managed`), and the directory renames it.
+- *Resolving types in the guard* so the seven non-account writes need no declaration. Every resolution rule is a way to miss a site.
+
+**Published contract.** Nothing under `/api/v1` changed. `PATCH /api/admin/users/{id}` already answered 409s and stays in the refusal-declaration baseline (§960) as it was.
+
+**Where it is pinned.** `backend/tests/test_account_address_writer.py` (source walk and the writer itself), `backend/tests/test_admin_user_management.py` (a rename stamps and refuses an earlier link; one's own address is refused), `backend/tests/test_scim_user_uniqueness.py` (PUT and PATCH stamp a rename and only a rename), `backend/tests/test_email_actions.py` (an approval link mailed before an administrator's change is refused at the door, and acts once the stamp predates it), `backend/tests/test_workspace_owner.py` (the owner is answered like any administrator), `frontend/src/lib/api/codedRefusals.test.ts`.
+
+Docs: `docs/authentication.md` § Changing the account's address, `docs/user-management.md`, `backend/docs/api-surface.md`, `backend/docs/api-reference.md`.
+
+## 974. The phone asks for, shows and cancels a change of the account's address; confirming stays on the web (follows §952; narrows the follow-up on the phone's address change)
+
+**Problem.** §952 built the address change for the web only. The phone's Settings showed the address with nothing to press, so a person who lives in the app had to find the web profile to start a change, and had no way to see or stop one that was waiting.
+
+**Decision.**
+
+1. **Settings → Email address, over the same three routes.** `mobile/lib/widgets/email_address_card.dart` and `AccountEmailStore` call `GET`, `POST` and `DELETE /api/auth/account/email` and nothing else. `GET` decides what the section offers: the button only on `can_change`, and otherwise the reason as a sentence (`account_proof_required`, `email_change_managed`, `email_change_ownership_open`; a reason the build does not know reads as the managed one, as on the web). Nobody types an address to be refused.
+2. **The ask is one dialog with the account step-up in it.** The new address, then the proofs `require_account_step_up` wants. The first guess comes from `/me` (`has_password`, `password_sign_in_closed`, `mfa_enabled`, now on the phone's `User`), and a `403 account_step_up_required` replaces it with the server's `needs`: the fields change and the hint above them says what is asked, without a second copy of it as an error. Only the proofs asked for are sent, never an empty field.
+3. **A code, never a passkey.** The phone has no passkey ceremony (§678's prompt takes a code only). An account whose only second factor is a passkey is told to change its address in the web app, in the hint, before it types anything.
+4. **The waiting request shows its address and the time its link stops working.** The web says "within 1 hour", which is only true at the moment of asking; the phone reads `expires_at` and prints it in the reader's locale. *Use a different address* asks again (the next request replaces the standing one, §952) and *Cancel the change* needs no step-up, as on the server.
+5. **Every coded refusal is a sentence in the reader's language** (`mobile/lib/l10n/email_change_messages.dart`): the two refusals of the typed address on its own field; the three locks with the same sentence the status uses; `email_change_unavailable`; a wrong password or code as one sentence for `step_up_failed`, `sensitive_step_up_failed` and `step_up_sso_only`, because the server's own names a passkey the phone cannot offer; `sensitive_step_up_no_factor`; and the limiter's `rate_limited` with its wait rounded up to whole minutes. A refusal with no code falls back to `describeApiError`, never an exception's text.
+6. **A lock met on asking becomes the status.** The account can become managed, or an ownership question can open, between the read and the ask. The store then holds `can_change: false` with that reason, so the section stops offering what was just refused, and keeps any waiting request so it can still be cancelled.
+7. **The answer still says nothing about the new address.** The phone shows the server's 202 as a waiting request for every address, and adds no check of its own.
+8. **Not cached offline, and reset with the session.** It is the account's sign-in identity; a stale "you may ask" would offer a button the server refuses. `SessionManager.resetStores` lists the store.
+
+**Not built: the confirmation.** The mailed link still opens `/profile/confirm-email` in the browser, which asks for a web sign-in as the same account. Opening it in the app needs the platform association files (`/.well-known/assetlinks.json`, `apple-app-site-association`) served from the platform host, the intent filter and associated-domains entitlement, and a confirm screen calling `POST /api/auth/account/email/confirm`; the hosting is outside `mobile/`. The waiting sentence does not mention the browser, because the web's does not either. Tracked in `docs/followups.md`.
+
+**Rejected.**
+- *A probe request with no proof to learn what the server wants.* Each ask spends one of the account's five an hour (§952 item 9), wrong proofs included. Reading `/me` gets the common cases right on the first send.
+- *Reusing the second-factor prompt and its retry loop (`runWithStepUp`).* That gate takes a code only and is asked after the fact; this one can need the password and a code together, and the address belongs in the same dialog.
+- *Mapping the codes in `coded_refusal_messages.dart`.* That registry is the approval and exception surfaces' and another open change edits it; the address change's sentences sit beside its locked-state sentences in a file of their own.
+- *Showing "within 1 hour" as the web does.* The phone is reopened hours later; the stored expiry is the true figure.
+
+**Cost.** A passkey-only second factor is discovered on the first send, which spends one ask. 26 strings in each of the six catalogues.
+
+**Where it is pinned.** `mobile/test/stores/account_email_store_test.dart` (the read, the request bodies, a lock becoming the status, cancel, reset), `mobile/test/widgets/email_address_card_test.dart` (each state of the section, the two-step ask, a refused address on its field, a wrong proof, a lock met on asking), `mobile/test/l10n/email_change_messages_test.dart` (every `email_change_*` code the backend module defines for these routes is stated, read from `backend/app/api/account_email.py`), and two cases in `mobile/test/screens/settings_screen_test.dart`.
