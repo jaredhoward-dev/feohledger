@@ -1021,7 +1021,10 @@ never goes through `notify_event`, because per-user preferences must not be able
 to switch off a notice the DPA promises. It calls `get_email_adapter()` directly,
 once per active system-`admin` of each organisation, in English (the language of
 the DPA, decisions §174), with no tenant brand (the platform is the processor
-giving notice). Idempotency is the control-plane `subprocessor_notices` ledger,
+giving notice). An organisation's privacy contact
+(`PUT /api/organization/privacy-contact`, decisions §950) is written to as well,
+after the admins and never instead of them; its copy says why the address
+receives it and who can remove it. Idempotency is the control-plane `subprocessor_notices` ledger,
 not a preference or a Redis key. The source is a change-log entry, not an app
 event: see `docs/sub-processors.md` § Maintenance for how to add one.
 

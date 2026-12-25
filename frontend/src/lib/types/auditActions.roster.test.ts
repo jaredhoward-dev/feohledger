@@ -54,6 +54,9 @@ const NOT_AUDIT_ACTIONS = new Set([
 	'vendor.manage',
 	'vendor.sanctions.adjudicate',
 	'user.manage',
+	// A job in the outbox, never written to the trail (services/report_leavers.py).
+	'scheduled_report.member_left',
+	'scheduled_report.member_address_changed',
 	// Rate-limit bucket name (auth.py).
 	'auth.forgot_password',
 	// `trigger=` reasons for the card-cancel sweep (vendors.py, vendor_screening.py).

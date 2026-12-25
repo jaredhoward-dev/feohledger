@@ -13,7 +13,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'You can change your own name here. Your email address and your roles are shown but only an administrator can change them.'
+				text: 'You can change your own name here, and your email address: we send a link to the new address, and nothing changes until you open it and confirm. If the page says your address or name is managed for you, ask your administrator. Only an administrator can change your roles.'
 			}
 		]
 	},

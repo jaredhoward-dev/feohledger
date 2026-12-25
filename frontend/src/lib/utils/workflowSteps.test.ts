@@ -9,6 +9,7 @@ import {
 	patchedLevel,
 	renumberSteps,
 	stepToMend,
+	unenforcedGates,
 	storedList,
 	withHiddenValuesReset,
 	withoutApprover,
@@ -263,5 +264,36 @@ describe('a chain level the server would refuse (decisions §921)', () => {
 		expect(found(level({}), {})).toBeNull();
 		// Not in use, so nothing on the screen to correct.
 		expect(chainProblem([chain([level({ approver_ids: null })], 'manual')])).toBeNull();
+	});
+});
+
+describe('approvals nobody would be asked for (decisions §944)', () => {
+	const other = (number: number, type: WorkflowStep['type']): WorkflowStep => ({
+		...step(number, type),
+		type,
+	});
+
+	it('names every approval step after the first, switched off or not', () => {
+		const steps = [
+			other(1, 'extraction'),
+			{ ...step(2, 'A'), enabled: false },
+			step(3, 'B'),
+			step(4, 'C'),
+		];
+		const second = (index: number) => ({
+			index,
+			code: 'workflow_second_approval_step',
+			params: { step: index + 1, first: 2 },
+		});
+		expect(unenforcedGates(steps)).toEqual([second(2), second(3)]);
+		expect(unenforcedGates(steps.slice(0, 2))).toEqual([]);
+	});
+
+	it('names a parallel step, with or without an approval step', () => {
+		const found = [
+			{ index: 0, code: 'workflow_parallel_approval_step', params: { step: 1 } },
+		];
+		expect(unenforcedGates([other(1, 'parallel')])).toEqual(found);
+		expect(unenforcedGates([other(1, 'parallel'), step(2, 'A')])).toEqual(found);
 	});
 });

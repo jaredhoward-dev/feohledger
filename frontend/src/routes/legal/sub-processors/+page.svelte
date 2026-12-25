@@ -673,7 +673,7 @@
 				<tr>
 					<th scope="row">Open Exchange Rates</th>
 					<td>Fetching a currency conversion rate.</td>
-					<td>The currency pair. No personal data of any kind is sent.</td>
+					<td>A currency pair, or a rate date. No personal data of any kind is sent.</td>
 					<td>United States</td>
 				</tr>
 			</tbody>

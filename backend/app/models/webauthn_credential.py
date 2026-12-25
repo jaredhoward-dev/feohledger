@@ -78,4 +78,6 @@ class WebAuthnCredential(Base, TimestampMixin):
     # comma-joined authenticator transports (usb, nfc, ble, internal, hybrid),
     # hinted back to the browser so re-auth surfaces the right authenticator.
     transports: Mapped[str | None] = mapped_column(String(120))
+    # The account's: the last use in ANY workspace. Told only to the person's own
+    # session; a workspace's is on `WebAuthnCredentialWorkspace` (decisions §951).
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

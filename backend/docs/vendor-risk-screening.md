@@ -32,6 +32,32 @@ screen, with `check_type` (`initial` | `periodic` | `manual` | `pre_payment`),
 (the list NAME), and `raw_response` (JSONB; raw provider match details live
 **only** here, never in logs / HTTP bodies — invariant #7).
 
+### Whose screening a check is
+
+`vendor_id` is the vendor a check is ON, and a vendor merge rewrites it.
+`screened_vendor_id` (migration 0202, decisions §946) is the vendor the provider
+was asked about: the insert writes it and nothing rewrites it. Every reader of
+"this vendor's latest screen" goes through `services/screened_vendor`: the review
+queue, adjudicate and revoke, and the risk score. `GET
+/api/vendors/{id}/screening-history` keeps the whole trail, on both vendors, and
+labels each row `screened`: `this`, `merged` (with `screened_vendor_name`) or
+`unknown`.
+
+- **NULL means stored before 0202.** Where no merge into its vendor has happened
+  since (`services/merge_history`), the check cannot have moved and is that
+  vendor's. A merge records exactly those before it moves anything.
+- **Otherwise its origin is unknown, and is never guessed.** While the newest
+  candidate is such a check, the queue shows no screen and adjudicating answers
+  409 `sanctions_adjudication_no_screen`: screen the vendor again. The risk
+  score then reads the vendor's own `screening_status`.
+- **A duplicate's own unresolved hit refuses the merge**, 409
+  `vendor_merge_unresolved_screen`: a hold is read from the invoice's vendor, so
+  re-pointing the invoices would end it unjudged.
+- **Deleting the canonical** first hands the moved checks back to the vendors
+  they screened, while those exist.
+
+The live pre-payment screen reads none of this: it screens the vendor being paid.
+
 ### Hit categories (and adverse media)
 
 A provider reports not just a verdict but **what kind of hit** it was. The

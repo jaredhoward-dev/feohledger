@@ -107,6 +107,10 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # user_id, the same placement as User.mfa_secret. Control-plane only,
         # never fanned to tenant DBs.
         "webauthn_credentials",
+        # Each workspace's last use of each passkey (see app/models/
+        # webauthn_credential_workspace.py). Keyed by credential + membership.
+        # Control-plane only.
+        "webauthn_credential_workspaces",
         # Sealed ERP / payment-rail / card-issuer credentials (see app/models/
         # provider_credential.py for why they sit beside `organizations`).
         # Control-plane only, never fanned to tenant DBs.
@@ -134,6 +138,9 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # Admins' claims on a workspace's ownership (see app/models/
         # owner_claim.py, #614 Phase 3). Keyed by org id. Control-plane only.
         "owner_claims",
+        # An account's waiting change of address (see app/models/
+        # email_change.py, decisions §952). Control-plane only.
+        "email_change_requests",
         # Co-signatures on those claims, and ownership disputes put to
         # platform support with their documents (decisions §709). Keyed by
         # org id. Control-plane only.

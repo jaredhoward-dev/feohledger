@@ -92,6 +92,7 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
         NOT_A_SET,
         "a supplier-portal login, not an employee account",
     ),
+    ("sanctions_checks", "screened_vendor_id"): (NOT_A_SET, "a vendor"),
     ("vendor_change_requests", "applied_to_vendor_id"): (NOT_A_SET, "a vendor"),
     ("vendor_change_requests", "raised_for_vendor_id"): (NOT_A_SET, "a vendor"),
     ("vendor_users", "provisioned_by_user_id"): (HELD, holds.KIND_OPEN_PORTAL_LOGINS),
@@ -145,6 +146,11 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("virtual_cards", "deleted_invoice_id"): (NOT_A_SET, "an invoice"),
     ("vendor_user_legal_acceptances", "vendor_user_id"): (NOT_A_SET, "a supplier-portal login"),
     ("extraction_usage", "invoice_id"): (NOT_A_SET, "an invoice"),
+    ("extraction_jobs", "actor_id"): (
+        NOT_A_SET,
+        "who asked for a read not finished yet; the rules read the invoice's own columns",
+    ),
+    ("extraction_jobs", "lease_token"): (NOT_A_SET, "a worker's claim"),
     ("intl_tax_records", "invoice_id"): (NOT_A_SET, "an invoice"),
     ("processed_webhook_events", "invoice_id"): (NOT_A_SET, "an invoice"),
     ("pending_object_deletions", "owner_id"): (NOT_A_SET, "the record a stored object belonged to"),
@@ -209,6 +215,10 @@ REFUSAL_CODES: dict[str, str] = {
     "external_payment_segregation": holds.KIND_OPEN_INVOICES,
     # Not a refusal: why extraction did not auto-approve (the same set again).
     "segregation_actors": holds.KIND_OPEN_INVOICES,
+    # Not a refusal either: the key the exception queue's opt-out is reviewed
+    # under (`services/control_review`, decisions §948).
+    "exception_segregation": holds.KIND_OPEN_EXCEPTIONS,
+    "run_segregation": holds.KIND_OPEN_PAYMENT_RUNS,
     "requisition_approval_segregation": holds.KIND_OPEN_REQUISITIONS,
     "expense_report_approval_segregation": holds.KIND_OPEN_EXPENSES,
     "expense_preapproval_segregation": holds.KIND_OPEN_EXPENSE_PREAPPROVALS,

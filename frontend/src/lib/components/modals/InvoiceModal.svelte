@@ -81,6 +81,7 @@
 	import RefusalNote from '#lib/components/ui/RefusalNote.svelte';
 	import { assignedElsewhere } from '#lib/utils/reviewAssignment.ts';
 	import { invoiceChangeFieldLabel, invoiceChangeValue } from '#lib/utils/invoiceChangeLabels.ts';
+	import LazyDialog from '#lib/components/ui/LazyDialog.svelte';
 	import RecallApprovalModal from '#lib/components/modals/RecallApprovalModal.svelte';
 	import VoidErpBillModal from '#lib/components/modals/VoidErpBillModal.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
@@ -1000,6 +1001,13 @@
 	);
 	let recallRefusal = $derived(recallOffered ? (recallVerdict ?? null) : null);
 	let showRecallDialog = $state(false);
+
+	// `POST /{id}/replace-approval-steps` (decisions §945): the verdict is there
+	// only while the invoice's own steps are what stops its approval.
+	let replaceStepsVerdict = $derived(verdicts?.replace_steps);
+	let replaceStepsOffered = $derived(isOffered(replaceStepsVerdict));
+	let showReplaceStepsDialog = $state(false);
+	const replaceStepsModal = () => import('#lib/components/modals/ReplaceApprovalStepsModal.svelte');
 	// `POST /{id}/void-erp` ("Void Bill in ERP", decisions §595): only while the
 	// invoice holds a bill in the ERP — `erp_void_no_bill` hides it — and
 	// disabled with the reason otherwise (a draft-only ERP, a void already
@@ -1791,6 +1799,15 @@
 	// or a line edit not yet saved. Only where it could have been saved at all.
 	let headerDirty = $derived(fieldsEditable && headerSnapshot() !== headerBaseline);
 	let hasUnsavedEdits = $derived(headerDirty || (lineItemsDirty && canEditLines));
+	// The action closes this dialog and starts the approval over on the figures
+	// the server holds, so unsaved edits are saved (or undone) first.
+	let replaceStepsRefusal = $derived(
+		replaceStepsVerdict
+			? refusalText(replaceStepsVerdict, m)
+			: replaceStepsOffered && hasUnsavedEdits
+				? m('invoices.modal.replaceSteps.saveFirst')
+				: null
+	);
 
 	/** Close, Esc, the backdrop and Cancel: ask before discarding edits, in
 	 *  the app's one unsaved-changes dialog. The workflow actions close through
@@ -3797,7 +3814,7 @@
 				{/if}
 
 					<div class="footer-right">
-						{#if (canSubmit && (submitRefusal || awaitingApprover)) || (resubmitOffered && resubmitRefusal) || (recallOffered && recallRefusal)}
+						{#if (canSubmit && (submitRefusal || awaitingApprover)) || (resubmitOffered && resubmitRefusal) || (recallOffered && recallRefusal) || (replaceStepsOffered && replaceStepsRefusal)}
 							<!-- Why a footer action is refused, on its own line ABOVE the
 							     buttons (ui/RefusalNote, ui-patterns § Showing the reason);
 							     each refused button names its note in aria-describedby. -->
@@ -3824,6 +3841,9 @@
 									     verdict: a bill the ERP may hold, a rail paying it, a
 									     PEPPOL transmission or an inter-company pair. -->
 									<RefusalNote id="recall-refusal" reason={refusalText(recallRefusal, m)} testid="recall-refusal" />
+								{/if}
+								{#if replaceStepsOffered && replaceStepsRefusal}
+									<RefusalNote id="replace-steps-refusal" reason={replaceStepsRefusal} testid="replace-steps-refusal" />
 								{/if}
 							</div>
 						{/if}
@@ -3917,6 +3937,18 @@
 								{m('invoices.modal.recall.open')}
 							</button>
 						{/if}
+						{#if replaceStepsOffered}
+							<button
+								type="button"
+								class="btn-secondary"
+								data-testid="replace-steps"
+								disabled={saving || !isAllowed(replaceStepsVerdict) || replaceStepsRefusal !== null}
+								aria-describedby={replaceStepsRefusal ? 'replace-steps-refusal' : undefined}
+								onclick={() => (showReplaceStepsDialog = true)}
+							>
+								{m('invoices.modal.replaceSteps.open')}
+							</button>
+						{/if}
 					</div>
 				</footer>
 			</form>
@@ -3936,6 +3968,26 @@
 			onclose();
 		}}
 	/>
+{/if}
+
+{#if showReplaceStepsDialog}
+	<!-- A sibling of the invoice dialog, like the recall's. -->
+	<LazyDialog
+		load={replaceStepsModal}
+		title={m('invoices.modal.replaceSteps.open')}
+		onclose={() => (showReplaceStepsDialog = false)}
+	>
+		{#snippet children(ReplaceApprovalStepsModal)}
+			<ReplaceApprovalStepsModal
+				invoiceId={invoice.id}
+				onclose={() => (showReplaceStepsDialog = false)}
+				onreplaced={() => {
+					showReplaceStepsDialog = false;
+					onclose();
+				}}
+			/>
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 {#if showVoidErpDialog && invoice.erp_document_id}

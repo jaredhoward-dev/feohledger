@@ -7,6 +7,10 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
+from app.services.approval_chain import cfo_gate_applies
+from app.services.workflow_step_types import step_config
 from app.services.workflow_templates import get_template, list_templates
 
 # ---------------------------------------------------------------------------
@@ -36,10 +40,13 @@ def test_get_template_unknown_returns_none():
     assert get_template("does-not-exist") is None
 
 
-def test_high_value_template_uses_condition_step():
-    t = get_template("high_value_cfo_routing")
-    types = [s["type"] for s in t["steps_config"]["steps"]]
-    assert "condition" in types
+def test_the_two_approval_templates_ask_for_what_they_describe():
+    """In a form the approval enforces: one step each (decisions §944)."""
+    cfo = step_config(get_template("high_value_cfo_routing")["steps_config"], "approval")
+    assert not cfo_gate_applies(cfo["require_cfo_above"], Decimal("10000"))
+    assert cfo_gate_applies(cfo["require_cfo_above"], Decimal("10000.01"))
+    two = step_config(get_template("parallel_approvers")["steps_config"], "approval")
+    assert [level["name"] for level in two["approval_chain"]] == ["Finance", "Department head"]
 
 
 # ---------------------------------------------------------------------------

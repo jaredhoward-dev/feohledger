@@ -179,6 +179,47 @@ test.describe('/vendors/screening modal identity', () => {
 		}
 	});
 
+	test("after a merge the reviewer is shown the vendor's own screen, and the merged one is named", async ({
+		page
+	}) => {
+		const stamp = Date.now();
+		const nameKept = `Screen-Merge Kept ${stamp}`;
+		const nameGone = `Screen-Merge Gone ${stamp}`;
+		const kept = await createVendor(page, nameKept);
+		const gone = await createVendor(page, nameGone);
+		try {
+			flagForReview(kept.id, 'MERGE_LIST_KEPT');
+			// The duplicate's `clear` is the newer check of the two.
+			const screen = await page.request.post(`${API_BASE}/api/vendors/${gone.id}/screen`, {
+				headers: H
+			});
+			expect(screen.status()).toBe(200);
+			const merge = await page.request.post(
+				`${API_BASE}/api/enrichment/vendors/consolidation/merge`,
+				{
+					headers: H,
+					data: { canonical_vendor_id: kept.id, duplicate_vendor_ids: [gone.id] }
+				}
+			);
+			expect(merge.status()).toBe(200);
+
+			await page.goto('/vendors/screening');
+			await page
+				.getByRole('textbox', { name: 'Search screening review queue' })
+				.fill(String(stamp));
+			const row = page.locator('table tbody tr', { hasText: nameKept });
+			await expect(row).toContainText('MERGE_LIST_KEPT', { timeout: 15_000 });
+			await row.locator('.row-link').click();
+			await expect(page.getByTestId('screening-history')).toContainText(
+				`Screening of ${nameGone}, merged into this vendor`,
+				{ timeout: 15_000 }
+			);
+		} finally {
+			deleteVendorCascade(gone.id);
+			deleteVendorCascade(kept.id);
+		}
+	});
+
 	test('a FAILED history fetch says "could not load", never "no screening history yet"', async ({
 		page
 	}) => {

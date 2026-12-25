@@ -422,7 +422,13 @@ async def test_reap_tenant_transitions_stuck_invoice_as_system_action():
     transition = AsyncMock()
     cutoff = datetime.now(UTC) - timedelta(seconds=600)
 
-    with _reaper_harness([inv], transition) as h:
+    with (
+        _reaper_harness([inv], transition) as h,
+        # A mocked session cannot answer it; `test_extraction_jobs.py` does.
+        patch.object(
+            extraction_reaper.extraction_jobs, "queue_holds", AsyncMock(return_value=False)
+        ),
+    ):
         reaped, row_failures = await extraction_reaper._reap_tenant(
             "feoh_acme", cutoff, threshold_seconds=600
         )

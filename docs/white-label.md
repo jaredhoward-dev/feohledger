@@ -982,6 +982,13 @@ re-counts under its lock. A detach concerns one child, so its
 `partner.members_ended` row is still written first and a failure refuses it
 (503).
 
+**Payment controls the partner's people set stay in force.** A detach or an
+offboarding suspends the access-bearing settings they wrote, and lists the
+payment controls they wrote (`controls_to_review` on `partner.members_ended`)
+for the child's owner or an independent admin to confirm
+([`user-management.md`](user-management.md), "Controls are reviewed, not
+suspended", decisions §948).
+
 **When a child is left without an admin of its own** (a detach, or a staffer's
 offboarding below), every page of the child shows a notice naming its owner,
 who can restore their admin access, and the partner; the owner, the child's

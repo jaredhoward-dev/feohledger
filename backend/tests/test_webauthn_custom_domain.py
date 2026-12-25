@@ -131,7 +131,7 @@ class _FakeRedis:
 
 
 @pytest.fixture(autouse=True)
-def fake_redis(monkeypatch):
+def fake_redis(monkeypatch, no_passkey_workspace_rows):
     from app.services import webauthn, webauthn_rp
 
     monkeypatch.setattr(webauthn_rp.settings, "webauthn_rp_id", RP_ID)

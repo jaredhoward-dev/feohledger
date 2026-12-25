@@ -41,13 +41,17 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.api_key import ApiKey
 from app.models.membership import Membership
-from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
+from app.models.membership_invitation import (
+    INVITATION_VIA_PARTNER,
+    MembershipInvitation,
+    live_partner_tie,
+)
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services.admin_independence import admin_in_force
@@ -86,12 +90,10 @@ def _partner_joined(partner_id: uuid.UUID):
         MembershipInvitation.organization_id, MembershipInvitation.accepted_user_id
     ).where(
         MembershipInvitation.partner_org_id == partner_id,
-        MembershipInvitation.via == INVITATION_VIA_PARTNER,
-        MembershipInvitation.accepted_at.is_not(None),
-        MembershipInvitation.accepted_user_id.is_not(None),
         # Not one whose membership was already ended: if the workspace later
-        # reactivated that person, they are its own member now.
-        MembershipInvitation.membership_ended_at.is_(None),
+        # reactivated that person, they are its own member now. Nor one its
+        # owner re-homed (§949).
+        live_partner_tie(),
     )
 
 
@@ -353,10 +355,18 @@ async def restore_partner_path(
     """The workspace reactivated these people: a membership a partner
     invitation created is partner-held again, so the partner's offboarding
     still ends it. A deactivate-then-reactivate never takes someone out of
-    the partner's control (fraudster re-review N6)."""
+    the partner's control (fraudster re-review N6). Someone the owner re-homed
+    stays the workspace's own: `rehomed_at` is what says so (§949)."""
     ids = list(user_ids)
     if not ids:
         return
+    # The workspace's row before the invitation's, as a detach takes them: the
+    # reactivation needs it next (``models/membership_invitation``).
+    await db.execute(
+        select(Organization.id)
+        .where(Organization.id == organization_id)
+        .with_for_update(read=True, key_share=True)
+    )
     await db.execute(
         update(MembershipInvitation)
         .where(
@@ -387,7 +397,13 @@ async def mark_ended_by_workspace(
             MembershipInvitation.organization_id == organization_id,
             MembershipInvitation.via == INVITATION_VIA_PARTNER,
             MembershipInvitation.accepted_user_id.in_(ids),
-            MembershipInvitation.membership_ended_at.is_(None),
+            # A re-homed person's may carry the partner's stamp from before;
+            # the workspace ending them now is what a later invitation from
+            # the partner must meet (§949).
+            or_(
+                MembershipInvitation.membership_ended_at.is_(None),
+                MembershipInvitation.rehomed_at.is_not(None),
+            ),
         )
         .values(membership_ended_at=func.now(), membership_ended_by=ENDED_BY_WORKSPACE)
     )
@@ -435,9 +451,12 @@ async def withdraw_pending_partner_invitations(
     partner_id: uuid.UUID,
     child_id: uuid.UUID | None = None,
     emails: Iterable[str] | None = None,
+    user_ids: Iterable[uuid.UUID] = (),
 ) -> int:
     """Withdraw the partner's pending invitations (into one child, or of some
-    people), returning how many."""
+    people), returning how many. People are matched by their account as well as
+    their address: one invited before they changed it (§952) is still named by
+    the old one."""
     from app.utils.emails import normalize_email
 
     stmt = (
@@ -454,9 +473,15 @@ async def withdraw_pending_partner_invitations(
         stmt = stmt.where(MembershipInvitation.organization_id == child_id)
     if emails is not None:
         lowered = [normalize_email(e) for e in emails]
-        if not lowered:
+        invited = list(user_ids)
+        if not lowered and not invited:
             return 0
-        stmt = stmt.where(func.lower(MembershipInvitation.email).in_(lowered))
+        stmt = stmt.where(
+            or_(
+                func.lower(MembershipInvitation.email).in_(lowered),
+                MembershipInvitation.invited_user_id.in_(invited),
+            )
+        )
     return (await db.execute(stmt)).rowcount or 0
 
 
@@ -487,7 +512,7 @@ async def record_ended(
     sweep (`services/audit_outbox`); the other children's rows are written
     and the offboarding goes ahead. One client's trail being down must not
     keep a firm's leaver in every client (decisions §703)."""
-    from app.services import audit_outbox, config_suspension
+    from app.services import audit_outbox, config_suspension, control_review
     from app.services.admin_independence import dependent_admin_user_ids, has_independent_admin
     from app.services.audit_dispatch import record_auth_audit_or_raise
 
@@ -533,6 +558,16 @@ async def record_ended(
             # keeps writing after the leaver is gone (§703).
             "suspended": await config_suspension.suspend_dependent_writes(
                 db, org_id=child_id, leaver_ids=staff, reason=reason
+            ),
+            # The payment controls among them: still in force, listed for the
+            # owner or an independent admin to confirm (§948).
+            "controls_to_review": await control_review.flag_for_review(
+                db,
+                org_id=child_id,
+                leaver_ids=staff,
+                dependents_too=True,
+                reason=reason,
+                event="partner.members_ended",
             ),
         }
         # Everyone the leavers added here, whatever their role, and the money
@@ -871,7 +906,9 @@ async def offboard_partner_staff(
     emails = list(
         (await db.execute(select(User.email).where(User.id.in_(user_ids)))).scalars().all()
     )
-    await withdraw_pending_partner_invitations(db, partner_id=partner_id, emails=emails)
+    await withdraw_pending_partner_invitations(
+        db, partner_id=partner_id, emails=emails, user_ids=user_ids
+    )
     ending = await partner_path_memberships(db, partner_id=partner_id, user_ids=user_ids)
     if not ending:
         return []

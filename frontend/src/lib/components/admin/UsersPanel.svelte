@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import type { AdminUser } from '#lib/types/admin.ts';
@@ -17,6 +18,7 @@
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import LazyDialog from '#lib/components/ui/LazyDialog.svelte';
 	import AccountStepUpDialog from '#lib/components/ui/AccountStepUpDialog.svelte';
 	import {
 		getOwnerClaim,
@@ -276,6 +278,29 @@
 		}
 	}
 	let transferTarget = $state<AdminUser | null>(null);
+
+	// A partner's former team member the owner may make the workspace's own
+	// (decisions §949): the server says who (`can_rehome`).
+	let rehomeTarget = $state<AdminUser | null>(null);
+	const rehomeDialog = () => import('#lib/components/admin/RehomeMemberDialog.svelte');
+	async function rehomed() {
+		const id = rehomeTarget?.id;
+		rehomeTarget = null;
+		// What the row now offers (confirming an admin) is the server's to say.
+		try {
+			await adminStore.fetchUsers({ search });
+		} catch {
+			return;
+		}
+		// The reread took away the button the closing dialog gave focus back to.
+		// Unless the person has moved on, the row they acted on keeps their place.
+		await tick();
+		if (document.activeElement && document.activeElement !== document.body) return;
+		(
+			document.querySelector<HTMLElement>(`tr[data-user-id="${id}"] .row-link`) ??
+			document.getElementById('main-content')
+		)?.focus();
+	}
 
 	// Ownership claim (decisions §703, §709): an admin who is not the owner
 	// claims ownership of a workspace whose owner has left; the owner is
@@ -770,6 +795,7 @@
 		{#each adminStore.users as user (user.id)}
 			<tr
 				class="clickable"
+				data-user-id={user.id}
 				class:row-muted={!user.is_active}
 				class:inactive={!user.is_active}
 				class:row-selected={selectedIds.has(user.id)}
@@ -838,6 +864,9 @@
 					{#if user.via_partner}
 						<span class="sub-note" data-testid="user-via-partner">{m('admin.users.viaPartner', { partner: user.via_partner })}</span>
 					{/if}
+					{#if user.can_rehome}
+						<span class="sub-note" data-testid="user-can-rehome">{m('admin.users.rehome.note')}</span>
+					{/if}
 					{#if dependentAdmin(user) && user.independence_unrecorded}
 						<!-- Nothing records who made them admin (a grant from before
 						     that was recorded): never "added by a partner" (§703). -->
@@ -864,7 +893,19 @@
 					>{formatDate(user.created_at)}</td
 				>
 				<td class="actions">
-					{#if callerCanConfirm && needsConfirm(user)}
+					{#if user.can_rehome}
+						<!-- Before "Confirm": nobody a partner brought in can be
+						     confirmed until this is done. -->
+						<RowAction
+							onclick={(e) => {
+								e.stopPropagation();
+								rehomeTarget = user;
+							}}
+							ariaLabel={m('common.rowActionAria', { action: m('admin.users.rehome.action'), name: user.full_name || user.email })}
+						>
+							{m('admin.users.rehome.action')}
+						</RowAction>
+					{:else if callerCanConfirm && needsConfirm(user)}
 						<RowAction
 							busy={confirmingId === user.id}
 							disabled={confirmingId !== null && confirmingId !== user.id}
@@ -1246,6 +1287,24 @@
 		{m('admin.users.ownerEmail.body', { email: ownerEmailChange?.changes.email ?? '' })}
 	</p>
 </AccountStepUpDialog>
+
+{#if rehomeTarget}
+	<LazyDialog
+		load={rehomeDialog}
+		title={m('admin.users.rehome.title', { name: rehomeTarget.full_name })}
+		onclose={() => (rehomeTarget = null)}
+	>
+		{#snippet children(RehomeMemberDialog)}
+			{#if rehomeTarget}
+				<RehomeMemberDialog
+					member={rehomeTarget}
+					ondone={rehomed}
+					oncancel={() => (rehomeTarget = null)}
+				/>
+			{/if}
+		{/snippet}
+	</LazyDialog>
+{/if}
 
 <!-- Transfer ownership: the owner confirms with their account step-up -->
 <AccountStepUpDialog

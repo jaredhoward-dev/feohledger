@@ -113,6 +113,7 @@ from app.models.data_subject_request import (
     SUBJECT_VENDOR_CONTACT,
     SUBJECT_VENDOR_USER,
 )
+from app.models.email_change import EmailChangeRequest
 from app.models.membership import Membership
 from app.models.membership_invitation import MembershipInvitation
 from app.models.notification import Notification
@@ -131,6 +132,7 @@ from app.services.memberships import (
     membership_in,
     remove_membership,
 )
+from app.services.privacy_contact import forget_contact
 from app.services.privacy_documents import (
     DELETE,
     KIND_CHAT_ATTACHMENT,
@@ -139,9 +141,11 @@ from app.services.privacy_documents import (
     collect_subject_documents,
     delete_subject_documents,
 )
+from app.services.report_leavers import settle_in_erasure, without_members
 from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 from app.services.scheduled_reports import remove_recipients
+from app.services.screened_vendor import on_or_screened
 from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
 from app.services.signup_verifications import forget_address
 from app.services.workspace_locks import hold_workspaces
@@ -190,6 +194,8 @@ class ErasureResult:
         self.conversations_deleted: int = 0
         # Scheduled reports whose recipient list named the subject.
         self.report_recipient_entries_removed: int = 0
+        # The workspace's privacy contact was the subject's address (§950).
+        self.privacy_contact_removed: bool = False
         # Pending vendor change requests the erasure closed, as
         # ``(request_id, vendor_id, change_type)``. The route writes one
         # ``vendor.<change_type>_change_rejected`` audit row per entry — the
@@ -377,14 +383,15 @@ async def _redact_sanctions_payloads(
     ``checked_at``) is KEPT — screening is a legal obligation and the payment
     gate and auditors read it (GDPR Art. 17(3)(b)) — and so are the
     :data:`_SCREEN_KEYS_KEPT` keys. The rest of ``raw_response`` is the
-    provider's match detail about natural persons and goes. This is the only
-    UPDATE ``sanctions_checks`` has (``models/sanctions_check``).
+    provider's match detail about natural persons and goes. Only this and a
+    vendor merge update ``sanctions_checks`` (``models/sanctions_check``).
     """
     rows = (
         (
             await tenant_db.execute(
                 select(SanctionsCheck).where(
-                    SanctionsCheck.vendor_id == vendor_id,
+                    # A merge moves them, so also the ones that screened it.
+                    on_or_screened(vendor_id),
                     SanctionsCheck.organization_id == organization_id,
                 )
             )
@@ -1033,7 +1040,7 @@ async def _erase_user_tenant_content(
     nobody else can open one, and the figures in them are copies of records
     the workspace keeps. Their address on its scheduled reports is not here:
     that step can refuse, so each caller runs it before its first irreversible
-    one (:func:`_take_off_reports`).
+    one (:func:`_take_off_address_lists`).
     """
     # The messages go by the foreign key's ON DELETE CASCADE.
     result.conversations_deleted = int(
@@ -1078,26 +1085,52 @@ async def _erase_user_tenant_content(
     result.chat_names_cleared = len(msgs)
 
 
-async def _take_off_reports(
+async def _take_off_address_lists(
+    control_db: AsyncSession,
     tenant_db: AsyncSession | None,
     *,
+    subject_id: uuid.UUID,
     organization_id: uuid.UUID,
     addresses: Collection[str],
     actor_id: uuid.UUID | None,
     result: ErasureResult,
 ) -> None:
     """Take ``addresses`` (what this workspace knows the person by) off its
-    scheduled reports' recipient lists (decisions §888).
+    scheduled reports' recipient lists (decisions §888), with any address an
+    ended membership or a changed address still owes them (§947, §952), and
+    clear its privacy contact
+    when it is one of them (§950). Nothing is queued for later.
 
     Raises ``scheduled_reports.ReportBeingSent`` when one of them is being
     sent, so it runs before anything is deleted from storage, any session is
     ended or another workspace's hand-over is committed: the caller rolls both
     sessions back and the whole erasure is asked for again. It is never
-    reported done with the address still listed.
+    reported done with the address still listed. The privacy contact is on the
+    organization row, which is locked before any tenant row, so it goes first.
     """
+    owed: set[str] = set()
+    if tenant_db is not None:
+        owed = await without_members(
+            control_db,
+            organization_id,
+            await settle_in_erasure(
+                control_db, organization_id=organization_id, user_id=subject_id
+            ),
+        )
+    gone = {*addresses, *owed}
+    result.privacy_contact_removed = await forget_contact(
+        control_db,
+        tenant_db,
+        organization_id=organization_id,
+        addresses=gone,
+        actor_id=actor_id,
+    )
     if tenant_db is not None:
         result.report_recipient_entries_removed = await remove_recipients(
-            tenant_db, organization_id=organization_id, addresses=addresses, actor_id=actor_id
+            tenant_db,
+            organization_id=organization_id,
+            addresses=gone,
+            actor_id=actor_id,
         )
 
 
@@ -1158,8 +1191,10 @@ async def _erase_former_member(
                 )
             ).scalars()
         )
-    await _take_off_reports(
+    await _take_off_address_lists(
+        control_db,
         tenant_db,
+        subject_id=subject_id,
         organization_id=organization_id,
         addresses=addresses,
         actor_id=actor_id,
@@ -1212,6 +1247,7 @@ async def _erase_former_member(
         or result.chat_names_cleared
         or result.conversations_deleted
         or result.report_recipient_entries_removed
+        or result.privacy_contact_removed
         or result.assistant_usage_rows_deleted
         or invitations
     )
@@ -1516,8 +1552,10 @@ async def erase_user(
         # refuse.
         to_hand_over = await refuse_while_open_records_hold(control_db, organization_id, subject_id)
     if membership_only:
-        await _take_off_reports(
+        await _take_off_address_lists(
+            control_db,
             tenant_db,
+            subject_id=subject_id,
             organization_id=organization_id,
             addresses=[user.email],
             actor_id=actor_id,
@@ -1576,8 +1614,10 @@ async def erase_user(
     # is an active member, so nothing should reach this line owning one.
     await refuse_if_owns_any(control_db, user.id)
     # Before the hand-over, which commits in other workspaces.
-    await _take_off_reports(
+    await _take_off_address_lists(
+        control_db,
         tenant_db,
+        subject_id=subject_id,
         organization_id=organization_id,
         addresses=[] if tombstoned else [user.email],
         actor_id=actor_id,
@@ -1761,6 +1801,19 @@ async def erase_user(
     for invitation in accepted_elsewhere:
         invitation.email = _redacted_email(subject_id)
         invitation.full_name = REDACTED
+    # What they configured here while dependent is suspended, and the payment
+    # controls they set are flagged, as when the membership is what goes
+    # (`partner_staff.mark_ended_by_workspace`): erasing the writer is no review
+    # of what they wrote (§703, §948). After the invitations, that function's
+    # order, under this workspace's row, held above. A workspace that had
+    # already ended them did this then.
+    from app.services.config_suspension import suspend_writes_of
+
+    await suspend_writes_of(control_db, org_id=organization_id, user_ids=[subject_id])
+    # A change of address they asked for and never confirmed (§952). Not counted.
+    await control_db.execute(
+        sa_delete(EmailChangeRequest).where(EmailChangeRequest.user_id == subject_id)
+    )
     # What they typed to sign up: address, name, company and IP. Not counted.
     if not tombstoned:
         await forget_address(control_db, user.email)
@@ -1818,6 +1871,8 @@ def _user_record_counts(result: ErasureResult, *, users: int) -> dict[str, int]:
         counts["assistant_conversations_deleted"] = result.conversations_deleted
     if result.report_recipient_entries_removed:
         counts["report_recipient_entries_removed"] = result.report_recipient_entries_removed
+    if result.privacy_contact_removed:
+        counts["privacy_contact_removed"] = 1
     return _with_document_counts(counts, result)
 
 

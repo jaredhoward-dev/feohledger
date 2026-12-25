@@ -7,7 +7,9 @@
 	// through the root step-up prompt), or discards it instead (`…/discard`).
 	// Each choice opens a dialog naming the setting, what it points at, who
 	// last changed it and why it was paused. `/me` is reread after each so the
-	// banner's count follows.
+	// banner's count follows. A payment control such a person set is listed for
+	// review instead (decisions §948): it stays in force, is confirmed the same
+	// way and is never discarded here.
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
@@ -19,6 +21,7 @@
 		discardSuspendedConfig,
 		listSuspendedConfig,
 		reconfirmSuspendedConfig,
+		type ControlRail,
 		type SuspendedConfigItem,
 		type SuspendedConfigKind,
 		type SuspendedConfigList
@@ -26,8 +29,9 @@
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
 	import { apiErrorMessage } from '#lib/utils/apiError.ts';
+	import { formatMoney } from '#lib/utils/money.ts';
 	import { formatDate } from '#lib/utils/time.ts';
-	import { m } from '#lib/i18n/store.svelte.ts';
+	import { currentLocale, m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import { onMount } from 'svelte';
 
@@ -36,10 +40,111 @@
 		credential: 'org.suspendedConfig.kind.credential',
 		webhook: 'org.suspendedConfig.kind.webhook',
 		custom_domain: 'org.suspendedConfig.kind.customDomain',
-		email_intake: 'org.suspendedConfig.kind.emailIntake'
+		email_intake: 'org.suspendedConfig.kind.emailIntake',
+		control: 'org.suspendedConfig.kind.control'
 	};
 
-	const DISCARD_BODY: Record<SuspendedConfigKind, MessageKey> = {
+	/** A control's name by its key, or by the part before the row's id. */
+	const CONTROL_LABEL: Record<string, MessageKey> = {
+		cfo_approval_above: 'org.suspendedConfig.control.cfoApproval',
+		exception_segregation: 'org.suspendedConfig.control.exceptionSegregation',
+		run_segregation: 'org.suspendedConfig.control.runSegregation',
+		payment_rail: 'org.suspendedConfig.control.paymentRail',
+		originating_account: 'org.suspendedConfig.control.originatingAccount',
+		bank_change_check: 'org.fraud.bankChange',
+		bank_change_role: 'org.suspendedConfig.control.bankChangeRole',
+		workflow: 'org.suspendedConfig.control.workflow',
+		experiment: 'org.suspendedConfig.control.experiment'
+	};
+
+	const controlName = (item: SuspendedConfigItem) => item.item_key.split(':')[0];
+
+	function settingLabel(item: SuspendedConfigItem): MessageKey {
+		return (item.kind === 'control' && CONTROL_LABEL[controlName(item)]) || KIND_LABEL[item.kind];
+	}
+
+	/** Where a control with no value of its own to show is read. */
+	function controlHref(item: SuspendedConfigItem): string | null {
+		if (item.kind !== 'control') return null;
+		const [name, id] = item.item_key.split(':');
+		if (name === 'workflow') return `/workflows/${id}`;
+		return name === 'experiment' ? '/experiments' : null;
+	}
+
+	function controlValue(item: SuspendedConfigItem): string {
+		if (item.target === 'on') return m('org.suspendedConfig.control.on');
+		if (item.target === 'off') return m('org.suspendedConfig.control.off');
+		if (item.amount) return formatMoney(item.amount, { currency: item.currency ?? null });
+		if (item.rails?.length) return item.rails.map(railText).join('; ');
+		return item.target ?? m('org.suspendedConfig.control.notSet');
+	}
+
+	/** Provider names are proper nouns: the same in every language. */
+	const PROVIDER_NAME: Record<string, string> = {
+		modern_treasury: 'Modern Treasury',
+		stripe_treasury: 'Stripe Treasury',
+		increase: 'Increase',
+		column: 'Column',
+		dwolla: 'Dwolla',
+		checkeeper: 'Checkeeper',
+		lithic: 'Lithic',
+		nium: 'Nium'
+	};
+	const regionNames = $derived(new Intl.DisplayNames([currentLocale()], { type: 'region' }));
+
+	function regionName(code: string): string {
+		try {
+			return regionNames.of(code) ?? code;
+		} catch {
+			return code; // stored text that is no country code
+		}
+	}
+
+	/** One rail in words: who sends it, in which environment, and how. */
+	function railText(rail: ControlRail): string {
+		const provider = !rail.provider
+			? m('org.suspendedConfig.control.providerUnset')
+			: rail.provider === 'mock'
+				? m('org.payments.providerMock')
+				: (PROVIDER_NAME[rail.provider] ?? rail.provider);
+		const facts = [
+			rail.provider_auto ? m('org.cards.providerAuto', { provider }) : provider,
+			m(rail.environment === 'sandbox' ? 'org.cards.sandboxTesting' : 'org.cards.production')
+		];
+		if (rail.mode) {
+			facts.push(
+				m(
+					rail.mode === 'record_only'
+						? 'org.suspendedConfig.control.modeRecordOnly'
+						: 'org.suspendedConfig.control.modeProcessor'
+				)
+			);
+		}
+		if (rail.program) {
+			facts.push(m(rail.program === 'byok' ? 'org.cards.programByok' : 'org.cards.programPlatform'));
+		}
+		if (rail.region) facts.push(regionName(rail.region));
+		return m('org.suspendedConfig.control.rail', {
+			rail: m(rail.rail === 'cards' ? 'org.section.cardsSaved' : 'org.section.paymentsSaved'),
+			facts: facts.join(' · ')
+		});
+	}
+
+	/** The opt-outs that are treated as on until they are confirmed. */
+	const HELD_ON: Record<string, { note: MessageKey; confirm: MessageKey }> = {
+		exception_segregation: {
+			note: 'org.suspendedConfig.control.heldOn',
+			confirm: 'org.suspendedConfig.control.heldOnConfirm'
+		},
+		run_segregation: {
+			note: 'org.suspendedConfig.control.runHeldOn',
+			confirm: 'org.suspendedConfig.control.runHeldOnConfirm'
+		}
+	};
+	const heldOn = (item: SuspendedConfigItem) =>
+		item.flagged === true && item.target === 'off' ? HELD_ON[item.item_key] : undefined;
+
+	const DISCARD_BODY: Partial<Record<SuspendedConfigKind, MessageKey>> = {
 		sso: 'org.suspendedConfig.discardBody.sso',
 		credential: 'org.suspendedConfig.discardBody.credential',
 		webhook: 'org.suspendedConfig.discardBody.webhook',
@@ -63,12 +168,14 @@
 	/** The item a dialog is open for, and which choice it asks about. */
 	let pending = $state<{ item: SuspendedConfigItem; action: 'confirm' | 'discard' } | null>(null);
 	const owner = $derived(data ? person(data.owner_name, data.owner_email) : null);
-	/** Paused items first, then the live ones that only need confirming. */
+	/** Paused items first, then the controls to review, then the live ones
+	 *  that only need confirming. */
 	const groups = $derived(
 		data
 			? [
-					{ suspended: true, items: data.items.filter((i) => i.suspended) },
-					{ suspended: false, items: data.items.filter((i) => !i.suspended) }
+					{ state: 'suspended', items: data.items.filter((i) => i.suspended) },
+					{ state: 'flagged', items: data.items.filter((i) => !i.suspended && i.flagged) },
+					{ state: 'unconfirmed', items: data.items.filter((i) => !i.suspended && !i.flagged) }
 				].filter((g) => g.items.length > 0)
 			: []
 	);
@@ -121,7 +228,7 @@
 				: p.item.suspended
 					? 'org.suspendedConfig.confirmTitle'
 					: 'org.suspendedConfig.adoptTitle';
-		return m(key, { setting: m(KIND_LABEL[p.item.kind]) });
+		return m(key, { setting: m(settingLabel(p.item)) });
 	}
 
 	onMount(load);
@@ -155,8 +262,13 @@
 						: m('org.suspendedConfig.cannotConfirm')}
 				</p>
 			{/if}
-			{#each groups as group (group.suspended)}
-				{#if !group.suspended}
+			{#each groups as group (group.state)}
+				{#if group.state === 'flagged'}
+					<h2 class="group" data-testid="suspended-config-flagged">
+						{m('org.suspendedConfig.reviewHeading')}
+					</h2>
+					<p class="hint">{m('org.suspendedConfig.reviewIntro')}</p>
+				{:else if group.state === 'unconfirmed'}
 					<h2 class="group" data-testid="suspended-config-unconfirmed">
 						{m('org.suspendedConfig.unconfirmedHeading')}
 					</h2>
@@ -164,13 +276,29 @@
 				{/if}
 				<ul class="items">
 					{#each group.items as item (item.id)}
+						{@const held = heldOn(item)}
 						<li data-testid="suspended-config-item" data-kind={item.kind}>
 							<div>
-								<strong>{m(KIND_LABEL[item.kind])}</strong>
+								<strong>{m(settingLabel(item))}</strong>
 								{#if item.label}<span class="label">{item.label}</span>{/if}
-								{#if item.target}
+								{#if controlHref(item)}
+									<div class="sub">
+										<a href={controlHref(item)} data-testid="suspended-config-open">
+											{m('org.suspendedConfig.control.open')}
+										</a>
+									</div>
+								{:else if item.kind === 'control'}
+									<div class="sub target" data-testid="suspended-config-target">
+										{m('org.suspendedConfig.control.value', { value: controlValue(item) })}
+									</div>
+								{:else if item.target}
 									<div class="sub target" data-testid="suspended-config-target">
 										{m('org.suspendedConfig.target', { target: item.target })}
+									</div>
+								{/if}
+								{#if held}
+									<div class="sub" data-testid="suspended-config-held-on">
+										{m(held.note)}
 									</div>
 								{/if}
 								{#if person(item.written_by_name, item.written_by_email)}
@@ -232,8 +360,11 @@
 		<div data-testid="suspended-config-dialog" data-action={pending.action}>
 			<dl class="facts">
 				<dt>{m('org.suspendedConfig.fact.setting')}</dt>
-				<dd>{m(KIND_LABEL[item.kind])}{#if item.label && item.label !== item.target} ({item.label}){/if}</dd>
-				{#if item.target}
+				<dd>{m(settingLabel(item))}{#if item.label && item.label !== item.target} ({item.label}){/if}</dd>
+				{#if item.kind === 'control' && !controlHref(item)}
+					<dt>{m('org.suspendedConfig.control.fact')}</dt>
+					<dd class="target" data-testid="suspended-config-dialog-target">{controlValue(item)}</dd>
+				{:else if item.target}
 					<dt>{m('org.suspendedConfig.fact.target')}</dt>
 					<dd class="target" data-testid="suspended-config-dialog-target">{item.target}</dd>
 				{/if}
@@ -242,8 +373,10 @@
 					{person(item.written_by_name, item.written_by_email) ??
 						m('org.suspendedConfig.fact.writerUnknown')}
 				</dd>
-				{#if item.suspended}
-					<dt>{m('org.suspendedConfig.fact.reason')}</dt>
+				{#if item.suspended || item.flagged}
+					<dt>
+						{m(item.suspended ? 'org.suspendedConfig.fact.reason' : 'org.suspendedConfig.control.reason')}
+					</dt>
 					<dd data-testid="suspended-config-dialog-reason">
 						{m(REASON[item.reason ?? ''] ?? 'org.suspendedConfig.reason.other')}
 					</dd>
@@ -251,7 +384,11 @@
 			</dl>
 			{#if pending.action === 'confirm'}
 				<p class="modal-hint">
-					{m(item.suspended ? 'org.suspendedConfig.confirmBody' : 'org.suspendedConfig.adoptBody')}
+					{m(
+						item.suspended
+							? 'org.suspendedConfig.confirmBody'
+							: (heldOn(item)?.confirm ?? 'org.suspendedConfig.adoptBody')
+					)}
 				</p>
 				{#if item.kind === 'sso'}
 					<p class="warning" role="alert" data-testid="suspended-config-sso-warning">
@@ -265,7 +402,7 @@
 				{/if}
 			{:else}
 				<p class="modal-hint" data-testid="suspended-config-discard-body">
-					{m(DISCARD_BODY[item.kind])}
+					{m(DISCARD_BODY[item.kind] ?? 'org.suspendedConfig.discard')}
 				</p>
 			{/if}
 			<div class="modal-footer">

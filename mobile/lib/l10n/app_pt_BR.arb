@@ -189,6 +189,8 @@
   "codedRefusalApprovalWaitForEscalation": "Não aprove “{level}” ainda. O lugar de outro aprovador neste nível só poderá ser preenchido quando o nível for escalonado, e o escalonamento precisará da sua aprovação. Cada pessoa só pode aprovar um nível uma vez; se você aprovar agora, restarão poucos aprovadores. Espere o nível ser escalonado e aprove depois.",
   "codedRefusalWorkflowApprovalInvalid": "Etapa {step}: o valor de “{field}” não é válido.",
   "codedRefusalWorkflowApprovalLevelInvalid": "Etapa {step}, nível de aprovação {level}: o valor de “{field}” não é válido.",
+  "codedRefusalWorkflowApprovalReplaceSteps": "{problem} Esta fatura mantém as etapas com que foi inserida, então corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, um administrador pode abrir esta fatura no site e escolher “Substituir etapas de aprovação”.",
+  "codedRefusalApprovalMaxUnusable": "A etapa de aprovação tem um valor máximo de fatura inutilizável.",
   "codedRefusalWorkflowApprovalEnterAgain": "{problem} Esta fatura mantém as etapas com que foi inserida, então corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, exclua a fatura e insira-a novamente.",
   "codedRefusalApprovalNotNamedApprover": "Você não é um aprovador autorizado para esta etapa.",
   "codedRefusalApprovalMaxExceeded": "O valor da fatura {amount} excede o máximo permitido de {limit}.",

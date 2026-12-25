@@ -559,7 +559,7 @@ def test_the_older_single_approver_does_not_excuse_an_unreadable_list():
 
 
 async def _assert_refused_everywhere(
-    realdb, invoice_id, field, level, *, step=1, way_out="reenter"
+    realdb, invoice_id, field, level, *, step=1, way_out="replace_steps"
 ):
     verdict = await _verdict(realdb, "ap_manager", invoice_id)
     assert verdict["approve"]["code"] == WORKFLOW_APPROVAL_INVALID, verdict
@@ -910,7 +910,7 @@ async def test_the_way_out_the_refusal_names_is_the_one_there_is(realdb):
 
 
 @pytest.mark.asyncio
-async def test_an_invoice_without_steps_of_its_own_is_not_told_to_be_entered_again(realdb):
+async def test_an_invoice_without_steps_of_its_own_is_told_no_way_out(realdb):
     """The active workflow governs it, so correcting that is enough. The
     approval, which would freeze the steps first, says the same as the page."""
     steps = {"steps": [{"number": 1, "type": "approval", "enabled": True, "config": UNREADABLE}]}

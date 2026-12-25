@@ -99,6 +99,7 @@ async def find_semantic_duplicates(
     exclude_invoice_id: uuid.UUID | None = None,
     threshold: float | None = None,
     entity_id: uuid.UUID | None = None,
+    vector: list[float] | None = None,
 ) -> list[DuplicateMatch]:
     """Find invoices whose stored embedding is near-identical to the query.
 
@@ -106,6 +107,9 @@ async def find_semantic_duplicates(
     the same invoice billed to two subsidiaries is a real duplicate. ``entity_id``
     is the *checking* invoice's entity: it does not filter, it classifies, so
     each match can be reported with or without its identifying fields.
+
+    ``vector`` is the text's own (`rag.embed_query`). A caller holding a row lock
+    passes it, so nothing is asked of the embedding provider under the lock.
 
     Returns [] when:
       - RAG is disabled
@@ -117,10 +121,10 @@ async def find_semantic_duplicates(
 
     threshold = threshold if threshold is not None else settings.duplicate_similarity_threshold
 
-    adapter = get_embedding_adapter()
-    query = await adapter.embed(invoice_text)
+    if vector is None:
+        vector = (await get_embedding_adapter().embed(invoice_text)).vector
 
-    distance_col = InvoiceEmbedding.embedding.cosine_distance(query.vector).label("distance")
+    distance_col = InvoiceEmbedding.embedding.cosine_distance(vector).label("distance")
     # Outer-join the invoice purely for its `entity_id` — the classification
     # input. LEFT so an embedding whose invoice row is gone still surfaces as a
     # match (it is evidence of a duplicate either way) rather than vanishing.

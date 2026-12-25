@@ -56,8 +56,13 @@ from app.schemas.workflow import (
 )
 from app.services import paid_invoice_freeze
 from app.services import review as review_svc
+from app.services.approval_steps_repair import (
+    replace_steps_verdicts,
+    restore_replaced_steps,
+    steps_were_replaced,
+)
 from app.services.erp_send import schedule_auto_send, start_erp_send
-from app.services.extraction_dispatch import dispatch_extraction
+from app.services.extraction_dispatch import dispatch_extraction, queue_extraction
 from app.services.invoice_warnings import (
     po_match_hold_refusal,
     refresh_document_duplicate,
@@ -74,6 +79,7 @@ from app.services.workflow_engine import (
     ensure_workflow_instance,
     get_invoice_for_update,
     get_step_config,
+    get_workflow_instance,
     is_step_enabled,
     open_review_step,
     transition_invoice,
@@ -372,10 +378,6 @@ async def upload_invoice(
                 details={"filename": file.filename, "content_type": file.content_type},
             )
             await create_workflow_step(db, instance, "upload")
-            await db.commit()
-            await db.refresh(invoice)
-
-            print(f"[upload] Dispatching extraction for invoice {invoice.id}")
             # An entry-only caller's upload never auto-approves: the
             # unattended confidence / amount gates would otherwise approve a
             # document they chose with no second person involved
@@ -383,13 +385,13 @@ async def upload_invoice(
             # entry window, so they can correct the read and submit it
             # (decisions §667).
             entry_only = is_entry_only(user)
-            await dispatch_extraction(
-                invoice.id,
-                org_id,
-                user.id,
-                suppress_auto_approve=entry_only,
-                land_in_draft=entry_only,
-            )
+            read_options = {"suppress_auto_approve": entry_only, "land_in_draft": entry_only}
+            await queue_extraction(db, invoice, user.id, **read_options)
+            await db.commit()
+            await db.refresh(invoice)
+
+            print(f"[upload] Dispatching extraction for invoice {invoice.id}")
+            await dispatch_extraction(invoice.id, org_id, user.id, **read_options)
             print(f"[upload] Extraction dispatched for invoice {invoice.id}")
 
             # Log that extraction was dispatched
@@ -485,23 +487,17 @@ async def trigger_extraction(
         action_name="invoice.extraction_triggered",
         details={"manual": True},
     )
-    await db.commit()
-    await db.refresh(invoice)
-
-    # Dispatch extraction
-    from app.services.extraction_dispatch import dispatch_extraction
+    from app.services.extraction_dispatch import dispatch_extraction, queue_extraction
 
     # Same as upload: a clerk may have just attached or swapped the document,
     # so their extraction never auto-approves, and it lands back in draft for
     # them to check and submit (decisions §667).
     entry_only = is_entry_only(user)
-    await dispatch_extraction(
-        invoice.id,
-        org_id,
-        user.id,
-        suppress_auto_approve=entry_only,
-        land_in_draft=entry_only,
-    )
+    read_options = {"suppress_auto_approve": entry_only, "land_in_draft": entry_only}
+    await queue_extraction(db, invoice, user.id, **read_options)
+    await db.commit()
+    await db.refresh(invoice)
+    await dispatch_extraction(invoice.id, org_id, user.id, **read_options)
 
     return {
         "id": str(invoice.id),
@@ -646,7 +642,9 @@ async def review_actions(
     ``erp_bill_confirm_refusal``, what ``GET /erp-bill-confirmation`` and ``POST
     /confirm-erp-bill`` answer before they call the ERP (§587), and
     ``erp_bill_void.invoice_void_refusal`` what ``POST /void-erp`` answers
-    before it calls the ERP (§595). The modal offers
+    before it calls the ERP (§595), and, only on an invoice in review whose own
+    steps can't be read, ``replace_steps``, what ``POST
+    /replace-approval-steps`` answers (§945). The modal offers
     an action exactly when its verdict is ``null`` and states the refusal
     otherwise, so it never restates a rule.
 
@@ -701,6 +699,9 @@ async def review_actions(
         "void_erp": ebv.invoice_void_refusal(
             invoice, user, void_scope=ebv.bill_void_scope(org.settings)
         ),
+        # `POST /replace-approval-steps` (decisions §945): present only while the
+        # invoice's own steps are what stops its approval.
+        **await replace_steps_verdicts(db, invoice, actor=user, org_settings=org.settings),
     }
 
 
@@ -1440,6 +1441,15 @@ async def complete_invoice(
     refused = complete_status_refusal(invoice)
     if refused is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refused)
+    # A re-read in draft can take the invoice back under the steps an admin
+    # replaced (decisions §945); an edit already has (`PATCH`).
+    await restore_replaced_steps(
+        db,
+        invoice,
+        await get_workflow_instance(db, invoice.id),
+        actor_id=user.id,
+        org_settings=org.settings,
+    )
     # Read before anything below stamps the row: the floor sets `approved_by`
     # ahead of its transition. A once-approved invoice goes to a person
     # whatever the workflow says (decisions §379).
@@ -1572,6 +1582,8 @@ async def complete_invoice(
             # write (decisions §891): what happened to it before then is
             # recorded nowhere this could read, so a person signs it.
             and not created_late(instance)
+            # Nor under steps an admin replaced its own with (decisions §945).
+            and not steps_were_replaced(instance)
             and not violates_segregation(invoice, user.id, approval_config)
             and not violates_receiving_segregation(
                 user.id, await receipt_recorders(db, invoice), approval_config

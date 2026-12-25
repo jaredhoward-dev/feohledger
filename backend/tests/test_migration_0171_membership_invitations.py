@@ -21,6 +21,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from tests.test_migration_0169_memberships import _load as _load_revision
+from tests.test_migration_0169_memberships import _revisions_after
+
 REVISION = Path(__file__).resolve().parents[1] / "alembic/versions/0171_membership_invitations.py"
 
 pytestmark = pytest.mark.asyncio
@@ -69,6 +72,14 @@ async def _restore_owners(engine, owners: dict) -> None:
                 text("UPDATE organizations SET owner_membership_id = :o WHERE id = :id"),
                 {"o": owner, "id": org_id},
             )
+
+
+async def _bring_forward(engine) -> None:
+    """Run every later revision (each idempotent, and gated to its own kind of
+    database): a downgrade here drops the table with the columns they added,
+    which the rest of the shard, through the models, still reads."""
+    for later in _revisions_after(REVISION):
+        await _run(engine, _load_revision(later).upgrade)
 
 
 async def test_0171_builds_the_table_its_index_and_keys_and_downgrades(realdb):
@@ -164,6 +175,7 @@ async def test_0171_builds_the_table_its_index_and_keys_and_downgrades(realdb):
         assert not await _exists(engine)
     finally:
         await _run(engine, mig.upgrade)
+        await _bring_forward(engine)
         await _restore_owners(engine, owners)
         await engine.dispose()
 
@@ -251,6 +263,7 @@ async def test_0171_backfills_each_workspace_owner_to_its_earliest_active_admin(
                 {"u": b.users["admin"], "o": b.org_id},
             )
             await conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": second_admin})
+        await _bring_forward(engine)
         await _restore_owners(engine, owners)
         await engine.dispose()
 
@@ -287,6 +300,7 @@ async def test_0171_leaves_a_partner_created_workspace_without_an_owner(realdb):
                 text("UPDATE organizations SET provisioned_by_org_id = NULL WHERE id = :o"),
                 {"o": b.org_id},
             )
+        await _bring_forward(engine)
         await _restore_owners(engine, owners)
         await engine.dispose()
 

@@ -45,6 +45,7 @@ export type StepUpOperation =
 	| 'membership_leave'
 	| 'account_export'
 	| 'account_erasure'
+	| 'account_email_change'
 	| 'workspace_owner_claim'
 	| 'workspace_owner_claim_cancel'
 	| 'workspace_owner_claim_back'
@@ -53,6 +54,7 @@ export type StepUpOperation =
 	| 'ownership_dispute_decide'
 	| 'workspace_owner_account'
 	| 'workspace_owner_confirm'
+	| 'workspace_member_rehome'
 	| 'admin_independence_confirm'
 	| 'config_reconfirm'
 	| 'config_discard';
@@ -161,6 +163,9 @@ interface User {
 	// wrote them left (decisions §703). `layout/SuspendedConfigNotice` shows
 	// it. Absent reads as none.
 	suspended_config_count?: number;
+	// For admins: payment controls such a person set, still in force and
+	// waiting to be confirmed (decisions §948). The same notice shows it.
+	config_review_count?: number;
 	// For admins, while the ERP credential is suspended: payments paid here
 	// still waiting to be written to the ERP (decisions §703). The same
 	// notice says those bills stay open there. Absent reads as none.

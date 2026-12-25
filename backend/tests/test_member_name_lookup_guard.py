@@ -68,6 +68,11 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "list_users": (2, MEMBERS, "the roster: members of the caller's workspace"),
     },
     "app/api/auth.py": {
+        "_issue_and_send_reset": (
+            1,
+            SELF,
+            "whether the account still has the address its reset link is about to go to",
+        ),
         "check_reset_token": (1, SELF, "the holder of a reset link"),
         "passkey_authenticate_finish": (1, SELF, "the account a passkey assertion names"),
         "request_email_otp": (1, SELF, "the account of a pending second-factor challenge"),
@@ -167,6 +172,10 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             "the partner's staffer who acted, named to that partner's other admins",
         ),
     },
+    "app/services/partner_rehoming.py": {
+        "check": (1, MEMBERS, "whether an active member's account is in force; no name is read"),
+        "hold": (1, LOCK, "the caller's and the member's account rows before a re-homing"),
+    },
     "app/services/partner_staff.py": {
         "_active_admins": (1, MEMBERS, "a client workspace's admins"),
         "_admin_membership_ids": (1, MEMBERS, "which of the given memberships hold admin"),
@@ -178,6 +187,9 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             MEMBERS,
             "addresses of the partner's own staff, to withdraw the partner's invitations of them",
         ),
+    },
+    "app/services/email_change.py": {
+        "confirm": (1, LOCK, "the account whose own session is changing its address"),
     },
     "app/services/erasure_deferral_notices.py": {
         "email_erasure_extended": (
@@ -201,6 +213,31 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             "which of a former member's invited addresses a member here has now",
         ),
         "erase_user": (3, PRIVACY, "the subject, as a member of the asking workspace, locked"),
+    },
+    "app/services/report_leavers.py": {
+        "_address_in_force": (
+            2,
+            MEMBERS,
+            "the present address of a member in force here, to list in place of the old one; "
+            "nothing for someone who has left",
+        ),
+        "_owe_move": (
+            1,
+            MEMBERS,
+            "the address an account is about to stop having, to move it in the workspaces "
+            "that have the person; kept in the outbox until that is done, never shown",
+        ),
+        "owe": (
+            1,
+            MEMBERS,
+            "the address of a person whose membership is ending here, to take off this "
+            "workspace's reports; kept in the outbox until that is done, never shown",
+        ),
+        "without_members": (
+            1,
+            MEMBERS,
+            "which of these addresses an active member of this workspace holds",
+        ),
     },
     "app/services/privacy_export.py": {
         "resolve_subject_id": (2, PRIVACY, "the subject, as a member of the asking workspace"),

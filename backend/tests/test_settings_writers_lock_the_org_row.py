@@ -34,6 +34,8 @@ CALLER_LOCKS = {
     "set_scim_hash",
     # config_suspension: the suspended-settings discard (decisions §703).
     "discard_item",
+    # control_review: the flagged opt-out's marker (decisions §948).
+    "set_segregation_marker",
 }
 
 LOCK_MARKERS = ("lock_organization(", "with_for_update(")

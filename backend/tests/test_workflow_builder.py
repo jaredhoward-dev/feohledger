@@ -381,12 +381,9 @@ def test_validate_builder_steps_accepts_a_valid_workflow():
         },
         {
             "number": 3,
-            "type": "parallel",
-            "name": "Dual approve",
-            "config": {
-                "branches": [{"name": "A", "approver_ids": ["x"]}],
-                "join": "all",
-            },
+            "type": "approval",
+            "name": "Approve",
+            "config": {},
         },
     ]
     assert validate_builder_steps(steps) == []

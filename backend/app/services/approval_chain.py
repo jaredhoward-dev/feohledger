@@ -144,7 +144,9 @@ def add_implicated_actor(invoice: Invoice, actor_id: uuid.UUID) -> None:
     The callers are the acts that make someone a preparer of a payable's
     figures once it exists: an entry-only caller changing an invoice they did
     not upload (``api/invoice_entry.stamp_entry_editor``), a recall of its
-    approval (``services/review.recall_approval``, decisions §374), and anyone
+    approval (``services/review.recall_approval``, decisions §374), an admin
+    replacing its unreadable steps (``services/approval_steps_repair``, §945),
+    and anyone
     keying a failed read while it is a draft, whatever their role
     (``workflow_engine.record_hand_keying``, §697). A no-op when
     :func:`implicated_actors` already names them.

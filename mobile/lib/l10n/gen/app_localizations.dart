@@ -1258,6 +1258,18 @@ abstract class AppLocalizations {
     String field,
   );
 
+  /// Coded refusals `workflow_approval_invalid` and `approval_max_amount_misconfigured` with way_out `replace_steps` (backend decisions §945): an admin can replace the invoice's own copy of the steps, on the website only. {problem} is a full sentence. The action's name is the web's `invoices.modal.replaceSteps.open`.
+  ///
+  /// In en, this message translates to:
+  /// **'{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn\'t change them. Once the workflow is right, an admin can open this invoice on the website and choose Replace Approval Steps.'**
+  String codedRefusalWorkflowApprovalReplaceSteps(String problem);
+
+  /// Coded refusal `approval_max_amount_misconfigured` when the invoice's own copy of the steps holds the amount; the {problem} of codedRefusalWorkflowApprovalReplaceSteps or codedRefusalWorkflowApprovalEnterAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'The approval step has an unusable maximum invoice amount.'**
+  String get codedRefusalApprovalMaxUnusable;
+
   /// Coded refusal `workflow_approval_invalid` with way_out `reenter` (backend decisions §885): the value is in the invoice's own copy of the steps. {problem} is codedRefusalWorkflowApprovalInvalid or its Level variant, a full sentence.
   ///
   /// In en, this message translates to:

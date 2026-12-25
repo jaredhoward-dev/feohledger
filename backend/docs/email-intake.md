@@ -519,8 +519,9 @@ failure is `dispatch_extraction`, which under `FEOH_EXTRACTION_MODE=lambda` is
 a real boto3 SQS round trip; it is logged by exception class name and
 swallowed, and the route acks rather than asking for a redelivery.
 
-Nothing is lost by swallowing it: the invoice sits at `pending`, the
-`extraction_reaper` sweep ages it to `failed` with an `extraction_timeout`
+Nothing is lost by swallowing it. In local mode the read's job committed with the
+invoice, and the `extraction-queue` sweep runs it (decisions §953). In lambda mode
+the invoice sits at `pending`, the `extraction_reaper` sweep ages it to `failed` with an `extraction_timeout`
 warning, and a reviewer re-runs extraction from the invoice. A duplicate
 payable, by contrast, is a money-path defect with no automatic remedy. This is
 the same line `api/payments.py`'s processor webhook draws — its post-commit ERP

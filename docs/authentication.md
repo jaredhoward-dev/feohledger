@@ -471,6 +471,64 @@ After a self-service grant the SPA re-reads `/me`, so the row appears at once.
 
 `PATCH /api/auth/me` — self-service endpoint for updating name, email language and password (the password requires the current password).
 
+### Changing the account's address
+
+`api/account_email.py` over `services/email_change.py` ([decisions.md](decisions.md) §952).
+The person asks on their profile page and confirms from the new mailbox.
+
+1. **Ask** (`POST /auth/account/email {new_email, step_up}`, 202). Takes the
+   account's own session (`403 account_proof_required` otherwise) and the
+   account step-up `account_email_change`. One request stands per account and
+   the next replaces it. The token is stored as a SHA-256, works once, and
+   lives 1 hour. The present address is told, with the new one masked.
+2. **Confirm** (`POST /auth/account/email/confirm {token}`) from
+   `/profile/confirm-email`, signed in as the same account. Opening the link
+   changes nothing (mail scanners open links); the person presses Confirm. The
+   token without the session, or the session without the token, does nothing.
+
+**The answer never says whether the new address has an account.** Nothing looks
+it up before the response. If it has one, its holder gets a mail with no link,
+and nobody can confirm. An address taken between the two steps is refused by
+`uq_users_email_lower` with the same `410 email_change_invalid` as an expired
+or used link.
+
+**Refused**, at both steps, and stated by `GET /auth/account/email` before the
+person types anything:
+
+| Code | When |
+|---|---|
+| `email_change_managed` | a workspace the person belongs to, or belonged to, has single sign-on or SCIM configured. Both match people by address, so its next sign-in would create a second account under the old one |
+| `email_change_ownership_open` | an ownership claim or dispute involving the person is open, or an invitation to own a workspace waits for them |
+
+**What ends with the change:** every other session in every workspace, password
+links, the emailed sign-in code, the links of invitations the person has not
+accepted (the inviting admin sends a new one), a pending signup under the old
+address, and approve / reject links mailed before it (`users.email_changed_at`
+against the link's `iat`). The session that confirmed stays. A store that
+cannot be reached to end the links answers `503 email_change_unavailable` with
+nothing changed.
+
+**The trail:** `auth.account.email_change_requested` and `_cancelled` in the
+workspace where it was asked, without the address; `auth.account.email_changed`
+in every workspace with the person, through the outbox. A workspace whose
+membership has ended is told that the address changed and not what to. No row
+names another workspace.
+
+**When it cannot finish.** The change is committed first, then the other
+sessions and the links minted meanwhile end. A failure there answers `503
+email_changed_not_signed_out`: the address was changed, and the person should
+sign out everywhere.
+
+**What follows the person:** in each workspace that has them in force, the
+scheduled reports that list the old address and the privacy contact, through
+the outbox (`services/report_leavers`), for an administrator's or SCIM's change
+too.
+
+**What keeps the old address:** a workspace's billing contact, and the label an
+authenticator app or passkey was saved under. The phone has no screen for this.
+Tests: `backend/tests/test_account_email_change.py`,
+`frontend/tests-e2e/auth/account-email.spec.ts`.
+
 ### Account-level changes are made from the person's own session
 
 The name and the email language are fields of the **account**
@@ -539,10 +597,11 @@ the person:
 | Completing an enrolment | `POST /auth/mfa/enroll/verify`, `POST /auth/mfa/passkey/register/verify` | the candidate secret or challenge the gated start call minted |
 | Sign out of every workspace | `POST /auth/sessions/revoke-others {"scope": "account"}` | the account's own session |
 | The list of the person's workspaces, their own export and erasure | `GET /auth/memberships`, `/account/privacy/*` | the account's own session |
+| The account's address | `/auth/account/email` | the account's own session and the step-up to ask; the same account's own session and the link mailed to the new address to confirm, see [below](#changing-the-accounts-address) |
 | Leaving a workspace, transferring ownership, owner recovery | § The account step-up | the account step-up |
 | Terms and Privacy acceptance | `POST /auth/legal-acceptance` | any signed-in session |
 
-There is no route that renames a passkey or changes the account's address.
+There is no route that renames a passkey.
 Acceptance is deliberately open to every session: it is how a person who signs
 in only through an identity provider clears the re-prompt, the record is
 append-only, keeps its first `accepted_at`, and names the workspace it was made
@@ -1259,7 +1318,7 @@ Action names:
 | TOTP enrollment completed (`/mfa/enroll/verify`) | `auth.mfa.enrolled` (employee) · `portal.mfa.enrolled` (supplier portal) — PII-free, records `{factor: "totp", replaced: <bool>}`. `replaced` says whether it displaced a live authenticator |
 | TOTP turned off (`/mfa/disable`) | `auth.mfa.disabled` (employee) · `portal.mfa.disabled` (supplier portal) — PII-free, records `{factor: "totp"}` |
 | Passkey registered (`/mfa/passkey/register/verify`) | `auth.mfa.passkey.registered` — PII-free, records `{factor: "passkey", credential, name, rp_id}`. `credential` is the API-visible passkey id (`webauthn_credentials.id`), never the authenticator's credential handle or its public key |
-| Passkey removed (`DELETE /mfa/passkey/{id}`) | `auth.mfa.passkey.removed` — same shape, so the removal row joins to the registration row on `credential` |
+| Passkey removed (`DELETE /mfa/passkey/{id}`) | `auth.mfa.passkey.removed` — `{factor: "passkey", credential, name}`, so the removal row joins to the registration row on `credential`. `name` is left out when the passkey was not registered in this workspace, or was before migration 0205: a label typed in another workspace is not this trail's to keep (decisions §951) |
 | Supplier-portal Privacy Policy acknowledged (a set-password redemption that carried it; `POST /portal/auth/legal-acknowledgement` on a first acknowledgement — a repeat writes nothing) | `portal.legal.accepted` — `{versions: {privacy}, source: "set_password" \| "reprompt", ip}`; actor and entity are the vendor user. Best-effort, dispatched after the acknowledgement commits. The tenant `vendor_user_legal_acceptances` row is the record; this is the trail entry (decisions §499, §500). `scripts/seed.py`'s fixture acknowledgements (source `seed`) write the record only, no audit row |
 | Supplier-portal reset link requested (`POST /portal/auth/forgot-password`) | `portal.password_reset.requested` — the portal twin of `auth.password_reset.requested`: `actor_id` null, `{ip}` only, `entity_id` the vendor user; written only for an existing, active account in the requesting tenant. The redemption is the existing `portal.password.changed` `{via: "set_password_link"}` |
 | Failed supplier-portal password login | `portal.login.failure` — records `{ip, reason}` (`bad_password` \| `no_password` \| `inactive`) and identifies the account by `entity_id`, never by address (a supplier contact's email is third-party PII we don't restate on every guess). Queued off the response path, like its employee twin |
@@ -1760,6 +1819,8 @@ and claiming ownership of a workspace whose owner has left
 (`POST /api/organization/owner/claim`, `workspace_owner_claim`), and the
 owner cancelling such a claim (`POST /api/organization/owner/claim/cancel`,
 `workspace_owner_claim_cancel`)
+and making a partner's former staffer the workspace's own
+(`POST /api/organization/owner/rehome`, `workspace_member_rehome`, decisions §949)
 are the account's own acts, and the session asking may have been signed in by
 one workspace's identity provider. So `api/auth.require_account_step_up` asks
 for **both** proofs the account has, not either: the password when the account
@@ -1772,7 +1833,7 @@ refused `sensitive_step_up_no_factor`. A missing proof is `403` with the coded
 is the usual `400` (`step_up_failed`, or `step_up_sso_only`), throttled and
 audited `auth.mfa.step_up.failure`. The proof kinds that verified
 (`password`, `totp`, `passkey`) are named on the action's audit row as
-`step_up`. The three operations are in `SENSITIVE_STEP_UP_OPERATIONS`, so a
+`step_up`. These operations are in `SENSITIVE_STEP_UP_OPERATIONS`, so a
 passkey there must be user-verified: for an account with no password it is the
 only proof. Decisions §703 (Owner model).
 
@@ -2724,8 +2785,9 @@ one; decisions §885), `approval_wait_for_escalation` (the escalation of this ve
 level, `params.level`, needs this approver, who may sign it only once; decisions
 §922), `workflow_approval_invalid` (409: the invoice's stored
 approval step holds a value no approval can be decided on, with
-`params.way_out: "reenter"` when it is in the invoice's own frozen steps, so the
-invoice has to be entered again; the recall answers it too; decisions §885), and
+`params.way_out` when it is in the invoice's own frozen steps: `replace_steps`
+while an admin can replace them, whoever does joining the segregation set
+(§945), else `reenter`; the recall answers it too; decisions §885), and
 the money gates in
 `services/review._enforce_approval_thresholds` — `approval_cfo_required`,
 `approval_max_amount_exceeded` and `approval_max_amount_misconfigured`, whose
@@ -3516,7 +3578,29 @@ The rule reads only how the session signed in, never what other workspaces the
 account has, so the narrowed answer says nothing about them either. The web
 passkey panel works from the list as it is given: the rows it shows are the
 ones it could ask the browser for. The phone has no passkey list.
+
+Every workspace on a platform subdomain shares one relying party, so a passkey
+registered under it is in each of their lists. Of a passkey it is shown, a
+session that is not the account's own is told **only what its own workspace
+knows** (`api/auth._credential_to_response`, decisions §951):
+
+| field | the account's own session | any other session |
+|---|---|---|
+| `last_used_at` | the last use anywhere | the last use in this workspace (sign-in or step-up), or null |
+| `name` | the label | the label if the passkey was registered in this workspace, otherwise `Passkey`, which is what one nobody named is called |
+| `created_at` | when it was registered | null, on every row |
+
+Rows come in the order of their random ids, for the list and for the
+credentials a step-up offers, so the order says nothing about use either.
+`services/passkey_workspaces` owns the record (`webauthn_credential_workspaces`,
+one row per passkey and membership). A use is written after the assertion's own
+commit and is best-effort: a write the database refuses is logged and the
+sign-in goes on. The clone check reads the account's `sign_count`, as before.
+Uses and registrations from before migration 0205 belong to no known workspace,
+so a workspace's session shows neither a last use nor a label for them.
+
 Tests: `backend/tests/test_passkey_list_scope.py`,
+`backend/tests/test_passkey_workspaces.py`,
 `backend/tests/test_webauthn_custom_domain.py`.
 
 #### Purpose binding — why a step-up assertion is not a login
@@ -3641,6 +3725,7 @@ Both surfaces funnel through one helper each (`api/auth._audit_mfa_event`, `api/
 | Pending (unverified) enrollment secret | Redis (`mfa:pending_enroll:<user_id>`, `mfa:vendor_pending_enroll:<id>`) | The candidate from an in-flight enrollment. Kept off the account row so starting an enrollment can't disturb the factor already in force; TTL `FEOH_MFA_ENROLL_PENDING_TTL_SECONDS`, consumed on verify. |
 | `User.mfa_enabled`, `mfa_enrolled_at` | control-plane DB | Drives login-flow decisions. |
 | `WebAuthnCredential` rows (credential id, COSE public key, sign counter, `rp_id`) | control-plane DB (`webauthn_credentials`, migrations 0063 + 0091) | One row per registered passkey, keyed by `user_id` (control-plane, never tenant-fanned). Not secret in the password sense; never logged. `rp_id` records the registrable domain the credential is bound to — see "Passkeys on a custom domain". |
+| `WebAuthnCredentialWorkspace` rows (last use, whether it was registered here) | control-plane DB (`webauthn_credential_workspaces`, migration 0205) | One row per passkey and membership (decisions §951); goes with either. |
 | `Organization.settings.mfa.required` | control-plane DB (JSONB) | Org-wide policy; lives next to other settings. |
 | Email-OTP hash | Redis (`mfa:email_otp:<user_id>`) | Short-lived, single-use, no need to persist. |
 | WebAuthn ceremony challenge | Redis (`webauthn:{reg,auth}_challenge:<user_id>`) | Short-lived, single-use; the verify call rejects an attacker-chosen challenge. |
@@ -4031,6 +4116,7 @@ It describes the **endpoints**, and in two places the nav is deliberately narrow
 | `/invoices/import-csv` | — | admin · ap_manager · ap_clerk (clerk: open AP rows only; historical `done` / `paid` rows are admin · ap_manager) |
 | `/invoices` delete / `bulk/delete` | — | admin · ap_manager · cfo |
 | `/invoices/{id}/approve`, `/reject`, `/recall-approval` | — | `invoice.approve` (admin · ap_manager · cfo by default) |
+| `/invoices/{id}/replace-approval-steps` | — | admin |
 | `/invoices/{id}/send-to-erp`, `/retry-erp` | — | admin · ap_manager · cfo |
 | `/payments/*` (incl. runs create + execute) | admin · ap_manager · cfo | admin · ap_manager · cfo |
 | `/cards` (list / dashboard / generate / cancel / details / rebates) | admin · ap_manager · cfo | admin · ap_manager · cfo |

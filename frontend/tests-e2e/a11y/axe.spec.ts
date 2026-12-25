@@ -88,6 +88,7 @@ const ORG_PANELS: [slug: string, heading: string][] = [
 	['line-total-check', 'Line-total check'],
 	['exception-agents', 'Exception agents'],
 	['residency', 'Data Residency'],
+	['privacy-contact', 'Privacy contact'],
 	['plan', 'Plan'],
 	['partner-access', 'Partner access'],
 	['partner-link', 'Join a partner'],
@@ -198,6 +199,7 @@ test.describe('accessibility — authenticated app (WCAG 2.2 AA)', () => {
 	// wait for the loaded form (its save button) and scan that.
 	for (const [slug, testId] of [
 		['close-materiality', 'close-materiality'],
+		['privacy-contact', 'privacy-contact'],
 		['line-total-check', 'line-total'],
 		['exception-agents', 'agent-autonomy']
 	] as const) {
@@ -210,6 +212,25 @@ test.describe('accessibility — authenticated app (WCAG 2.2 AA)', () => {
 			await expectNoA11yViolations(page);
 		});
 	}
+
+	// The page a mailed address-change link opens (decisions §952), with the
+	// change waiting: its read is stubbed, and nothing is confirmed.
+	test('confirm a new address (/profile/confirm-email) has no axe violations', async ({ page }) => {
+		await page.route(
+			(url) => url.pathname === '/api/auth/account/email',
+			(route) =>
+				route.fulfill({
+					json: {
+						can_change: true,
+						reason: null,
+						pending: { new_email: 'ada@new.example', expires_at: '2099-01-01T00:00:00+00:00' }
+					}
+				})
+		);
+		await page.goto('/profile/confirm-email?token=mailed-token');
+		await expect(page.getByTestId('confirm-email-btn')).toBeVisible();
+		await expectNoA11yViolations(page);
+	});
 
 	// Profile → Out of office, loaded and with a refused submit's field errors
 	// showing — at desktop width and at the 390px phone width. The worker admin
@@ -240,6 +261,53 @@ test.describe('accessibility — authenticated app (WCAG 2.2 AA)', () => {
 			await expectNoA11yViolations(page);
 			await panel.getByTestId('delegation-save').click();
 			await expect(panel.getByLabel('Delegate')).toHaveAttribute('aria-invalid', 'true');
+			await expectNoA11yViolations(page);
+		});
+	}
+
+	// The suspended-settings page's group of payment controls to review, and the
+	// confirm dialog over it (decisions §948), at a phone and a laptop width. The
+	// list is answered here: only an offboarding makes one.
+	for (const width of [390, 1280]) {
+		test(`payment controls to review at ${width}px, and the confirm dialog, have no axe violations`, async ({
+			page
+		}) => {
+			const control = {
+				kind: 'control',
+				label: null,
+				target: 'off',
+				written_by_id: '00000000-0000-4000-8000-000000000002',
+				written_by_name: 'Pat Staffer',
+				written_by_email: 'pat@firm.example',
+				suspended_at: null,
+				suspended: false,
+				flagged: true,
+				reason: 'partner_staff_removed'
+			};
+			const items = [
+				{ item_key: 'cfo_approval_above', target: null, amount: '5000', currency: 'USD' },
+				{ item_key: 'run_segregation' },
+				{ item_key: 'workflow:00000000-0000-4000-8000-000000000003', label: 'AP', target: null },
+				{
+					item_key: 'payment_rail',
+					target: null,
+					rails: [
+						{ rail: 'payments', provider: 'increase', environment: 'live', mode: 'processor' }
+					]
+				}
+			].map((item, i) => ({ ...control, id: `00000000-0000-4000-8000-00000000001${i}`, ...item }));
+			await page.route(
+				(url) => url.pathname === '/api/organization/suspended-config',
+				(route) =>
+					route.fulfill({ json: { items, can_confirm: true, owner_name: null, owner_email: null } })
+			);
+			await page.setViewportSize({ width, height: 844 });
+			await page.goto('/organization/suspended-config');
+			await expect(page.getByTestId('suspended-config-flagged')).toBeVisible();
+			await expect(page.getByTestId('suspended-config-item')).toHaveCount(items.length);
+			await expectNoA11yViolations(page);
+			await page.getByRole('button', { name: 'Confirm', exact: true }).nth(1).click();
+			await expect(page.getByTestId('suspended-config-dialog')).toBeVisible();
 			await expectNoA11yViolations(page);
 		});
 	}

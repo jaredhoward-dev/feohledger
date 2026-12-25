@@ -197,6 +197,8 @@
 	// Account editing
 	let fullName = $state('');
 	let savingProfile = $state(false);
+	/** Counts Retry presses on the lazily loaded address card. */
+	let emailCardAttempt = $state(0);
 	let currentPassword = $state('');
 	let newPassword = $state('');
 	let confirmPassword = $state('');
@@ -858,6 +860,18 @@
 						{/if}
 					</form>
 				</section>
+				<!-- Changing the account's own address (decisions §952). -->
+				{#key emailCardAttempt}
+					{#await import('#lib/components/profile/EmailAddressCard.svelte') then { default: EmailAddressCard }}
+						<EmailAddressCard />
+					{:catch}
+						<LoadError
+							message={m('workspaces.address.loadFailed')}
+							onretry={() => (emailCardAttempt += 1)}
+							testId="email-address-card-failed"
+						/>
+					{/await}
+				{/key}
 				<!-- Every workspace the account belongs to, then leaving THIS one
 				     beneath it. Further account-level cards go after these two. -->
 				<WorkspacesCard />

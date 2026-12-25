@@ -504,7 +504,9 @@ shaping in `api/workflow_experiments.py`.
 either arm names someone who is not an active member of the workspace
 (`docs/decisions.md` §873): from then on new invoices freeze those steps.
 It answers 409 `workflow_approval_invalid` when an arm stored before the check
-holds a value the schema refuses (§883).
+holds a value the schema refuses (§883), and `workflow_second_approval_step` or
+`workflow_parallel_approval_step` when one shows an approval nobody would be
+asked for (§944).
 
 **Once `assignments` is non-empty, the arms are frozen and the row is not
 disposable.** `PATCH` refuses `config_a` / `config_b` / `split_a_pct` (409) and

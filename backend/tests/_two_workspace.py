@@ -118,7 +118,11 @@ def _row_for(
             values[column.name] = COLUMN_OVERRIDES[key]
             continue
         ctype = column.type
-        if column.primary_key and len(table.primary_key.columns) == 1:
+        if (
+            column.primary_key
+            and len(table.primary_key.columns) == 1
+            and not column.foreign_keys  # a key borrowed from its parent row
+        ):
             continue  # the caller's (a UUID) or the sequence's (an integer)
         if column.foreign_keys:
             target = next(iter(column.foreign_keys)).column
@@ -213,14 +217,20 @@ async def seed_marked_tenant(realdb, key: str, marker: str, *, user_id: uuid.UUI
             values, marked = built
             pk = list(table.primary_key.columns)
             if len(pk) == 1 and isinstance(pk[0].type, sa.UUID):
-                values[pk[0].name] = seeded.ids[table.name]
+                values.setdefault(pk[0].name, seeded.ids[table.name])
             try:
                 async with s.begin_nested():
                     await s.execute(table.insert().values(**values))
             except sa.exc.DBAPIError as exc:
                 seeded.unseeded[table.name] = str(exc.orig).splitlines()[0][:200]
                 continue
-            written[table.name] = seeded.ids[table.name]
+            # A key that is also a foreign key was filled from its parent, so the
+            # id to store is the row's own and not the one drawn above.
+            written[table.name] = (
+                values.get(pk[0].name, seeded.ids[table.name])
+                if len(pk) == 1
+                else seeded.ids[table.name]
+            )
             seeded.marked[table.name] = marked
         await s.commit()
     seeded.ids = written

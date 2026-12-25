@@ -126,6 +126,8 @@ class ActionToken:
     #: The pair id shared by the Approve + Reject tokens of one message, or
     #: ``None`` for a token minted on its own.
     pair_id: str | None = None
+    #: When it was minted; ``None`` on a token from before the claim existed.
+    issued_at: int | None = None
 
     @property
     def consume_key(self) -> str:
@@ -281,6 +283,7 @@ def build_action_token(
         "f": facts,
         "ch": channel,
         "exp": int(exp) if exp is not None else int(issued) + ttl_hours * 3600,
+        "iat": int(issued),
         "jti": secrets.token_urlsafe(9),
     }
     if pair_id:
@@ -350,6 +353,7 @@ def verify_action_token(
             facts=str(data["f"]),
             channel=channel,
             pair_id=str(pair_id) if pair_id else None,
+            issued_at=int(data["iat"]) if data.get("iat") is not None else None,
         )
     except (KeyError, ValueError, TypeError, json.JSONDecodeError):
         return None

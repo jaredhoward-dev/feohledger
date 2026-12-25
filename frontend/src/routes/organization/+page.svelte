@@ -405,7 +405,9 @@
 				// Their own audited writers (decisions §502).
 				{ slug: 'line-total-check', labelKey: 'org.section.lineTotal' },
 				{ slug: 'exception-agents', labelKey: 'org.section.agentAutonomy' },
-				{ slug: 'residency', labelKey: 'org.section.dataResidency' }
+				{ slug: 'residency', labelKey: 'org.section.dataResidency' },
+				// Its own audited writer (decisions §950).
+				{ slug: 'privacy-contact', labelKey: 'org.section.privacyContact' }
 			]
 		},
 		{
@@ -2373,6 +2375,12 @@
 
 				{#if section === 'close-materiality'}
 					{#await import('#lib/components/organization/CloseMaterialityPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} {userLoaded} />
+					{/await}
+				{/if}
+
+				{#if section === 'privacy-contact'}
+					{#await import('#lib/components/organization/PrivacyContactPanel.svelte') then { default: Panel }}
 						<Panel {readOnly} {userLoaded} />
 					{/await}
 				{/if}

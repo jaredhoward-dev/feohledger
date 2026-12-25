@@ -321,6 +321,12 @@ export const messages = {
 	'vendors.screening.queue.history.error': 'スクリーニング履歴を読み込めませんでした。',
 	'vendors.screening.queue.history.empty': 'スクリーニング履歴はまだありません。',
 	'vendors.screening.queue.history.score': 'スコア {score}',
+	'vendors.screening.history.merged':
+		'この取引先に統合された{name}のスクリーニング',
+	'vendors.screening.history.mergedDeleted':
+		'統合後に削除された取引先のスクリーニング',
+	'vendors.screening.history.unknown':
+		'統合により、どの取引先のスクリーニングか不明です',
 	'vendors.screening.queue.close': '閉じる',
 	'vendors.screening.queue.toast.loadFailed': 'スクリーニング審査キューを読み込めませんでした',
 	'vendors.screening.queue.toast.blocked': '支払いをブロックしました',

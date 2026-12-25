@@ -11,7 +11,7 @@ import {
 
 /**
  * /organization → Line-total check and Exception agents (decisions §502), and
- * the close-readiness threshold (decisions §919).
+ * the close-readiness threshold (decisions §919), and the privacy contact (§950).
  *
  * Each panel reads and writes one key through its own audited endpoint
  * (`backend/app/api/organization_controls.py`); the server-side audit row,
@@ -27,6 +27,7 @@ import {
 const LINE_TOTAL = '/api/organization/line-total-check';
 const AUTONOMY = '/api/organization/exception-agents/autonomy';
 const CLOSE_MATERIALITY = '/api/organization/close-materiality';
+const PRIVACY_CONTACT = '/api/organization/privacy-contact';
 
 async function resetControls(page: Page): Promise<void> {
 	const headers = await authedTenantHeaders(page);
@@ -45,6 +46,11 @@ async function resetControls(page: Page): Promise<void> {
 		data: { materiality: null }
 	});
 	expect(c.ok()).toBe(true);
+	const d = await page.request.put(`${API_BASE}${PRIVACY_CONTACT}`, {
+		headers,
+		data: { email: null }
+	});
+	expect(d.ok()).toBe(true);
 }
 
 function savedResponse(page: Page, path: string) {
@@ -164,6 +170,44 @@ test.describe('/organization — single-setting panels', () => {
 		await expect(panel.getByTestId('close-materiality-clear')).toBeVisible();
 	});
 
+	test('privacy contact: an address saves, a reload shows it, and it can be removed', async ({
+		page
+	}) => {
+		await page.goto('/organization?section=privacy-contact');
+		const panel = page.getByTestId('privacy-contact-panel');
+		const email = panel.getByLabel('Email address');
+		const save = panel.getByTestId('privacy-contact-save');
+		const remove = panel.getByTestId('privacy-contact-remove');
+
+		await expect(email).toHaveValue('');
+		await expect(save).toBeDisabled();
+		await expect(remove).toHaveCount(0);
+
+		// The browser's own check admits an address with no dot; the server's
+		// refusal is stated on the field.
+		await email.fill('dpo@localhost');
+		await save.click();
+		await expect(panel.getByText('Enter a valid email address.')).toBeVisible();
+		await expect(email).toHaveAttribute('aria-invalid', 'true');
+
+		await email.fill('dpo@customer.example');
+		let saved = savedResponse(page, PRIVACY_CONTACT);
+		await save.click();
+		expect((await saved).status()).toBe(200);
+		await expect(remove).toBeVisible();
+
+		await page.reload();
+		await expect(email).toHaveValue('dpo@customer.example');
+		await expect(save).toBeDisabled();
+
+		saved = savedResponse(page, PRIVACY_CONTACT);
+		await remove.click();
+		expect((await saved).status()).toBe(200);
+		await expect(remove).toHaveCount(0);
+		await expect(email).toHaveValue('');
+		await expect(email).toBeFocused();
+	});
+
 	test('saving Fraud Detection leaves the line-total check as the panel set it', async ({
 		page
 	}) => {
@@ -186,7 +230,8 @@ test.describe('/organization — single-setting panels', () => {
 	for (const [section, testId, path] of [
 		['line-total-check', 'line-total', LINE_TOTAL],
 		['exception-agents', 'agent-autonomy', AUTONOMY],
-		['close-materiality', 'close-materiality', CLOSE_MATERIALITY]
+		['close-materiality', 'close-materiality', CLOSE_MATERIALITY],
+		['privacy-contact', 'privacy-contact', PRIVACY_CONTACT]
 	] as const) {
 		test(`a failed ${section} read shows the error with Retry, and Retry loads it`, async ({
 			page
@@ -224,7 +269,8 @@ test.describe('/organization — single-setting panels', () => {
 	for (const [section, testId, path] of [
 		['line-total-check', 'line-total', LINE_TOTAL],
 		['exception-agents', 'agent-autonomy', AUTONOMY],
-		['close-materiality', 'close-materiality', CLOSE_MATERIALITY]
+		['close-materiality', 'close-materiality', CLOSE_MATERIALITY],
+		['privacy-contact', 'privacy-contact', PRIVACY_CONTACT]
 	] as const) {
 		test(`a non-admin sees the ${section} notice and the page asks the server nothing`, async ({
 			page,

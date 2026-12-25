@@ -163,6 +163,11 @@ async def remove_membership(
         (await db.execute(clear_delegations_naming_stmt(left_org, user.id))).scalars().all()
     )
     queue_delegate_ended_audits(db, left_org, user.id, delegators)
+    # Their address leaves this workspace's scheduled reports too (§947): the
+    # Core delete below is the one ending no flush sees.
+    from app.services.report_leavers import owe
+
+    await db.run_sync(owe, left_org, user.id)
     await db.execute(delete(UserRole).where(UserRole.membership_id == membership.id))
     await db.execute(delete(Membership).where(Membership.id == membership.id))
     if user.organization_id == left_org:

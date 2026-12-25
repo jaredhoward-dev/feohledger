@@ -45,6 +45,7 @@ from app.services.payment_controls import (
     CFO_REASON_AMOUNT_NOT_EXPRESSIBLE,
     CFO_REASON_THRESHOLD_UNPARSEABLE,
     cfo_approval_decision,
+    payment_gate_config,
 )
 from app.tenant import apply_entity_scope
 from app.utils.minor_units import quantize_money
@@ -1565,7 +1566,7 @@ async def create_payment_run_for_invoices(
     # 10,000 gate. Fail-closed on an unparseable threshold and on an amount we
     # can't express in that currency; `services/payment_controls` owns both
     # rules so this path and the standalone `POST /api/payments` can't drift.
-    pmt_cfg = (org.settings or {}).get("payments") or {}
+    pmt_cfg = payment_gate_config(org.settings)
     cfo = cfo_approval_decision(
         payment_config=pmt_cfg,
         reporting_amount=reporting_total,

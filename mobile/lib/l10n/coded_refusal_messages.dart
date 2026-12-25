@@ -48,6 +48,16 @@ String? _str(Map params, String key) {
   return v is String && v.trim().isNotEmpty ? v : null;
 }
 
+/// [problem], and what to do when the invoice's own copy of the steps holds it
+/// (`params.way_out`, backend decisions §885, §945); null when correcting the
+/// workflow is enough.
+String? _withWayOut(AppLocalizations l, Map params, String problem) =>
+    switch (params['way_out']) {
+      'replace_steps' => l.codedRefusalWorkflowApprovalReplaceSteps(problem),
+      'reenter' => l.codedRefusalWorkflowApprovalEnterAgain(problem),
+      _ => null,
+    };
+
 String? _currency(Map params, String key) {
   final v = _str(params, key);
   return v != null && _currencyCode.hasMatch(v) ? v.toUpperCase() : null;
@@ -547,14 +557,12 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       final problem = level is int
           ? l.codedRefusalWorkflowApprovalLevelInvalid(step, level, field)
           : l.codedRefusalWorkflowApprovalInvalid(step, field);
-      // The invoice keeps its own copy of the steps.
-      return params['way_out'] == 'reenter'
-          ? l.codedRefusalWorkflowApprovalEnterAgain(problem)
-          : problem;
+      return _withWayOut(l, params, problem) ?? problem;
     case 'approval_not_named_approver':
       return l.codedRefusalApprovalNotNamedApprover;
     case 'approval_max_amount_misconfigured':
-      return l.codedRefusalApprovalMaxMisconfigured;
+      return _withWayOut(l, params, l.codedRefusalApprovalMaxUnusable) ??
+          l.codedRefusalApprovalMaxMisconfigured;
     case 'approval_max_amount_exceeded':
       return _approvalGate(l, params, cfo: false);
     case 'approval_cfo_required':

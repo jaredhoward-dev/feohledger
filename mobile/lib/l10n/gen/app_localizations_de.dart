@@ -777,6 +777,15 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalReplaceSteps(String problem) {
+    return '$problem Diese Rechnung behält die Schritte, mit denen sie erfasst wurde. Eine Korrektur des Workflows ändert sie nicht. Sobald der Workflow stimmt, kann ein Admin diese Rechnung auf der Website öffnen und „Genehmigungsschritte ersetzen“ wählen.';
+  }
+
+  @override
+  String get codedRefusalApprovalMaxUnusable =>
+      'Der Freigabeschritt hat einen unbrauchbaren maximalen Rechnungsbetrag.';
+
+  @override
   String codedRefusalWorkflowApprovalEnterAgain(String problem) {
     return '$problem Diese Rechnung behält die Schritte, mit denen sie erfasst wurde. Eine Korrektur des Workflows ändert sie nicht. Sobald der Workflow stimmt, löschen Sie die Rechnung und erfassen Sie sie neu.';
   }

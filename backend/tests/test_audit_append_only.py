@@ -414,6 +414,10 @@ _TENANT_MUTATORS_WITHOUT_DIRECT_AUDIT: dict[tuple[str, str], str] = {
         "(`vendor.sanctions_adjudication_revoked` per row, + `vendor.screening_clearance_changed` "
         "when the stored screen was covered, decisions §477)"
     ),
+    ("app.api.approval_steps", "replace_approval_steps"): (
+        "audits via services/approval_steps_repair.replace_unreadable_steps "
+        "(invoice.approval_steps_replaced, decisions §945)"
+    ),
     ("app.api.workflow", "approve_invoice"): "audits via services/review.approve_invoice",
     ("app.api.workflow", "assign_reviewer"): "audits via services/review.assign_reviewer",
     ("app.api.workflow", "reject_invoice"): "audits via services/review.reject_invoice",
