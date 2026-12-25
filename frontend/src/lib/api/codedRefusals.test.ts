@@ -292,6 +292,7 @@ describe('codedRefusalText', () => {
 		['invalid_cart_line', 'refusal.punchoutCartLine'],
 		['unreadable_cart', 'refusal.punchoutCartUnreadable'],
 		['punchout_cart_not_returned', 'refusal.punchoutCartNotReturned'],
+		['punchout_session_not_open', 'refusal.punchoutSessionNotOpen'],
 		['signup_slug_held', 'refusal.signupSlugHeld'],
 		['expense_report_not_owner', 'refusal.expenseReportNotOwner'],
 		['expense_report_self_reject', 'refusal.expenseReportSelfReject'],

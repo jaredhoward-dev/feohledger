@@ -680,6 +680,7 @@ export const messages = {
 	'refusal.punchoutCartLine': "Der Warenkorb des Lieferanten wurde nicht angenommen, weil der Preis oder die Menge eines Artikels nicht verwendbar ist, zum Beispiel negativ, zu groß, keine einfache Zahl oder mit zu vielen Nachkommastellen. Prüfen Sie den Warenkorb beim Lieferanten und senden Sie ihn erneut, oder bitten Sie den Lieferanten um Korrektur.",
 	'refusal.punchoutCartUnreadable': "Der Lieferant hat einen Warenkorb gesendet, der nicht gelesen werden konnte. Senden Sie den Warenkorb erneut. Falls das wieder passiert, bitten Sie den Lieferanten, das Format seiner Warenkörbe zu prüfen.",
 	'refusal.punchoutCartNotReturned': "Für diesen Punch-out liegt kein übermittelter Warenkorb zum Umwandeln vor. Aktualisieren Sie ihn, oder starten Sie einen neuen Punch-out.",
+	'refusal.punchoutSessionNotOpen': "Diese Punch-out-Sitzung ist bereits geschlossen, es gibt also nichts zu verwerfen. Aktualisieren Sie die Liste.",
 	'refusal.emailChangeAddressInvalid': "Geben Sie eine gültige E-Mail-Adresse ein.",
 	'refusal.emailChangeSameAddress': "Das ist bereits die Adresse Ihres Kontos.",
 	'refusal.emailChangeManaged': "Ihre Adresse kann hier nicht geändert werden. Ein Workspace, dem Sie angehören oder angehörten, erkennt Sie daran über Single Sign-On oder sein Verzeichnis. Wenden Sie sich an dessen Administrator.",

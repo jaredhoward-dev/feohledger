@@ -680,6 +680,7 @@ export const messages = {
 	'refusal.punchoutCartLine': "O carrinho do fornecedor não foi aceito porque o preço ou a quantidade de um item não pode ser usado; por exemplo, por ser um valor negativo, grande demais, não ser um número simples ou ter casas decimais demais. Confira o carrinho no site do fornecedor e envie-o novamente, ou peça ao fornecedor que o corrija.",
 	'refusal.punchoutCartUnreadable': "O fornecedor enviou um carrinho que não pôde ser lido. Envie o carrinho novamente. Se acontecer de novo, peça ao fornecedor que verifique o formato dos carrinhos que envia.",
 	'refusal.punchoutCartNotReturned': "Este punch-out não tem um carrinho retornado para converter. Atualize-o ou inicie um novo punch-out.",
+	'refusal.punchoutSessionNotOpen': "Esta sessão punch-out já está fechada, então não há nada a descartar. Atualize a lista.",
 	'refusal.emailChangeAddressInvalid': "Insira um endereço de e-mail válido.",
 	'refusal.emailChangeSameAddress': "Esse já é o endereço da sua conta.",
 	'refusal.emailChangeManaged': "Seu endereço não pode ser alterado aqui. Um espaço de trabalho ao qual você pertence ou pertenceu reconhece você por ele, por login único ou pelo diretório. Fale com o administrador.",

@@ -20,6 +20,7 @@
 		startPunchout,
 		getPunchoutSession,
 		convertPunchoutSession,
+		discardPunchoutSession,
 		listOpenPunchoutSessions
 	} from '#lib/api/catalogs.ts';
 	import PunchoutResumeList from './PunchoutResumeList.svelte';
@@ -70,6 +71,27 @@
 			toast(err instanceof Error ? err.message : m('catalogs.punchout.toast.resumeFailed'), 'error');
 		} finally {
 			openingId = null;
+		}
+	}
+
+	// A session the buyer no longer wants is discarded from its row (decisions
+	// §970): asked twice, then gone from the list. A refusal means the list is
+	// stale (converted in another tab, or expired since), so it is read again.
+	let confirmingId = $state<string | null>(null);
+	let discardingId = $state<string | null>(null);
+
+	async function discard(sessionId: string) {
+		discardingId = sessionId;
+		try {
+			await discardPunchoutSession(sessionId);
+			openSessions = openSessions.filter((s) => s.id !== sessionId);
+			toast(m('catalogs.punchout.toast.discarded'), 'success');
+		} catch (err) {
+			toast(err instanceof Error ? err.message : m('catalogs.punchout.toast.discardFailed'), 'error');
+			await loadOpenSessions();
+		} finally {
+			discardingId = null;
+			confirmingId = null;
 		}
 	}
 
@@ -201,7 +223,17 @@
 					testId="punchout-resume-error"
 				/>
 			{:else if openSessions.length > 0}
-				<PunchoutResumeList sessions={openSessions} {openingId} busy={starting} onresume={resume} />
+				<PunchoutResumeList
+					sessions={openSessions}
+					{openingId}
+					{confirmingId}
+					{discardingId}
+					busy={starting}
+					onresume={resume}
+					onaskdiscard={(id) => (confirmingId = id)}
+					onkeep={() => (confirmingId = null)}
+					ondiscard={discard}
+				/>
 			{/if}
 		{:else}
 			<!-- The live region is here before the note is, so the note is

@@ -679,6 +679,7 @@ export const enRefusal = {
 	'refusal.punchoutCartLine': "The supplier's cart was not accepted because an item's price or quantity can't be used. For example, it is negative, too large, not a plain number, or has too many decimal places. Check the cart at the supplier and send it again, or ask the supplier to correct it.",
 	'refusal.punchoutCartUnreadable': "The supplier sent a cart that could not be read. Send the cart again. If it happens again, ask the supplier to check the format of the carts they send.",
 	'refusal.punchoutCartNotReturned': "This punch-out has no returned cart to convert. Refresh it, or start a new punch-out.",
+	'refusal.punchoutSessionNotOpen': "This punch-out session is already closed, so there is nothing to discard. Refresh the list.",
 	'refusal.emailChangeAddressInvalid': "Enter a valid email address.",
 	'refusal.emailChangeSameAddress': "That is already your account's address.",
 	'refusal.emailChangeManaged': "Your address can't be changed here. A workspace you belong to, or belonged to, finds you by it through single sign-on or its directory. Ask its administrator.",

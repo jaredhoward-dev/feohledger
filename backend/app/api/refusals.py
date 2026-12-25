@@ -667,6 +667,21 @@ def punchout_cart_refusal_detail(code: str) -> dict:
     return coded_refusal(code, message or "The supplier's cart was not accepted.")
 
 
+#: A discard asked of a punch-out session that is already closed another way:
+#: converted into a requisition, or expired (`POST
+#: /api/catalogs/punchout/sessions/{id}/discard`, 409, decisions §970). One code
+#: for both: either way there is nothing left to discard.
+PUNCHOUT_SESSION_NOT_OPEN = "punchout_session_not_open"
+
+
+def punchout_session_not_open_detail() -> dict:
+    return coded_refusal(
+        PUNCHOUT_SESSION_NOT_OPEN,
+        "This punch-out session is already closed, so there is nothing to discard. "
+        "Refresh the list.",
+    )
+
+
 #: The workspace holds something a self-service closure must not destroy. A
 #: 409 whose `params.blockers` lists the stable codes
 #: (`services/workspace_closure.BLOCKERS`), so the page can say what each one
