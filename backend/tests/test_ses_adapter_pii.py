@@ -9,6 +9,10 @@ Also here, as the adapter's unit tests: the ``Source`` it hands SES
 (``docs/decisions.md`` §964). SES takes 7-bit ASCII only, so a sender name
 outside ASCII goes as RFC 2047 encoded words with the address as written, and
 an ASCII sender goes exactly as before.
+
+And the addresses themselves (§969): a domain outside ASCII goes as Punycode,
+for the recipient and the sender alike, and a local part outside ASCII is
+refused by name before SES is called, with no address in the log or the error.
 """
 
 from __future__ import annotations
@@ -24,7 +28,14 @@ from botocore.exceptions import ClientError
 
 from app.services.branding import brand_email_from, get_brand_context
 from app.services.email_adapters.base import EmailMessage
-from app.services.email_adapters.ses_adapter import SesAdapter, ses_source
+from app.services.email_adapters.ses_adapter import (
+    ADDRESS_DOMAIN_NOT_ENCODABLE,
+    ADDRESS_NOT_ASCII,
+    SesAdapter,
+    SesAddressRefused,
+    ses_address,
+    ses_source,
+)
 
 
 def _adapter(monkeypatch):
@@ -166,7 +177,177 @@ def test_a_name_that_is_itself_an_encoded_word_is_not_decoded_twice():
     assert "evil" not in name and "= ?" in name
 
 
-@pytest.mark.parametrize("value", ["müller@platform.test", "Acme <müller@platform.test>"])
-def test_an_address_outside_ascii_is_left_for_ses_to_refuse(value):
-    # No encoding SES accepts exists for the local part; nothing is guessed.
-    assert ses_source(value) == value
+# --- addresses outside ASCII (decisions §969) -------------------------------
+
+
+class _Recorder:
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    def send_email(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"MessageId": "m-1"}
+
+
+def _send(to: str, from_address: str = ADDRESS, product_name: str | None = None):
+    """(the recording client, the send's result or the exception it raised)."""
+    client = _Recorder()
+    adapter = SesAdapter.__new__(SesAdapter)
+    adapter.config = {"from_address": from_address}
+    adapter._client = client
+    brand = _named(product_name) if product_name else None
+    message = EmailMessage(to=to, subject="Hi", body_text="hi", brand=brand)
+    try:
+        return client, asyncio.run(adapter.send(message))
+    except SesAddressRefused as exc:
+        return client, exc
+
+
+@pytest.mark.parametrize(
+    ("to", "sent"),
+    [
+        ("pat@müller.example", "pat@xn--mller-kva.example"),
+        ("pat@日本語.example", "pat@xn--wgv71a119e.example"),
+        # Only the labels outside ASCII change; the rest is as written.
+        ("Pat.Smith+ap@Mail.Müller.Example", "Pat.Smith+ap@Mail.xn--mller-kva.Example"),
+        # The ideographic full stop separates labels like a dot.
+        ("pat@例え。example", "pat@xn--r8jz45g.example"),
+    ],
+)
+def test_a_recipient_domain_outside_ascii_goes_to_ses_as_punycode(to, sent):
+    client, result = _send(to)
+    assert result == "m-1"
+    (call,) = client.calls
+    assert call["Destination"] == {"ToAddresses": [sent]}
+    assert ses_address(to) == sent
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "pat@example.com",
+        "Pat.O'Neil+ap_2@Sub.Example.COM",
+        # Already Punycode: not encoded a second time.
+        "pat@xn--mller-kva.example",
+        '"odd local"@example.com',
+    ],
+)
+def test_an_ascii_address_is_sent_byte_for_byte(address):
+    client, _ = _send(address)
+    (call,) = client.calls
+    assert call["Destination"] == {"ToAddresses": [address]}
+    assert call["Source"] == ADDRESS
+    assert ses_address(address) is address
+
+
+def test_a_sender_domain_outside_ascii_goes_as_punycode_with_the_encoded_name():
+    client, _ = _send("pat@example.com", "no-reply@müller.example", "Müller")
+    (call,) = client.calls
+    source = call["Source"]
+    assert source == "=?utf-8?b?TcO8bGxlcg==?= <no-reply@xn--mller-kva.example>"
+    assert _decoded(source) == ("Müller", "no-reply@xn--mller-kva.example")
+
+
+@pytest.mark.parametrize(
+    ("from_value", "source"),
+    [
+        ("no-reply@müller.example", "no-reply@xn--mller-kva.example"),
+        ("Acme Pay <no-reply@müller.example>", "Acme Pay <no-reply@xn--mller-kva.example>"),
+        # An ASCII name the header has to quote is still quoted.
+        ('"Acme, Inc" <no-reply@müller.example>', '"Acme, Inc" <no-reply@xn--mller-kva.example>'),
+        (
+            "Zahlungen Müller <no-reply@müller.example>",
+            "=?utf-8?b?WmFobHVuZ2VuIE3DvGxsZXI=?= <no-reply@xn--mller-kva.example>",
+        ),
+    ],
+)
+def test_a_configured_sender_on_a_domain_outside_ascii(from_value, source):
+    assert ses_source(from_value) == source
+    assert source.isascii()
+
+
+@pytest.mark.parametrize(
+    ("to", "from_address", "party"),
+    [
+        ("müller@example.com", ADDRESS, "recipient"),
+        ("müller@müller.example", ADDRESS, "recipient"),
+        ("日本語@example.com", ADDRESS, "recipient"),
+        ("pat@example.com", "müller@platform.test", "sender"),
+        ("pat@example.com", "Acme <müller@platform.test>", "sender"),
+        # No address can be read from it at all.
+        ("pat@example.com", "müller", "sender"),
+    ],
+)
+def test_a_local_part_outside_ascii_is_refused_by_name_before_any_call(
+    to, from_address, party, caplog
+):
+    with caplog.at_level(logging.DEBUG):
+        client, exc = _send(to, from_address)
+
+    assert isinstance(exc, SesAddressRefused)
+    assert isinstance(exc, ValueError)
+    assert (exc.reason, exc.party) == (ADDRESS_NOT_ASCII, party)
+    assert exc.reason == "address_not_ascii"
+    assert client.calls == []
+
+    # The reason and the side are recorded; no part of either address is.
+    said = "\n".join(r.getMessage() for r in caplog.records) + "\n" + str(exc) + repr(exc)
+    assert "address_not_ascii" in said and party in said
+    for secret in ("müller", "日本語", "example.com", "platform.test", "@"):
+        assert secret not in said
+    assert exc.__cause__ is None and exc.__context__ is None
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        # IDNA 2003 (the standard library's codec) maps these to ANOTHER domain
+        # than IDNA 2008 does: fass.example, not xn--fa-hia.example.
+        "faß.example",
+        "ὀδός.example",  # final sigma
+        "a\u200db.example",
+        "a\u200cb.example",
+        # Not assigned in Unicode 3.2, so the 2003 codec passes it on unmapped.
+        "😀.example",
+        "Ⱡ.example",
+        # A label the codec cannot encode: empty, or over 63 octets.
+        "müller..example",
+        "ü" * 70 + ".example",
+    ],
+)
+def test_a_domain_the_codec_cannot_be_trusted_with_is_refused_not_guessed(domain, caplog):
+    with caplog.at_level(logging.DEBUG):
+        client, exc = _send(f"pat@{domain}")
+
+    assert isinstance(exc, SesAddressRefused)
+    assert (exc.reason, exc.party) == (ADDRESS_DOMAIN_NOT_ENCODABLE, "recipient")
+    assert client.calls == []
+    said = "\n".join(r.getMessage() for r in caplog.records) + "\n" + str(exc)
+    assert "address_domain_not_encodable" in said
+    assert domain.split(".")[0] not in said and "pat" not in said
+    # The codec's own error quotes the label; it is not chained to ours.
+    assert exc.__cause__ is None
+
+    with pytest.raises(SesAddressRefused) as sender:
+        ses_source(f"no-reply@{domain}")
+    assert (sender.value.reason, sender.value.party) == (ADDRESS_DOMAIN_NOT_ENCODABLE, "sender")
+
+
+def test_each_send_carries_one_recipient_and_is_judged_alone():
+    # EmailMessage.to is one address and the adapter sends one Destination, so
+    # "several recipients" is several sends: one refusal stops only its own.
+    client = _Recorder()
+    adapter = SesAdapter.__new__(SesAdapter)
+    adapter.config = {"from_address": ADDRESS}
+    adapter._client = client
+    refused = []
+    for to in ("a@example.com", "müller@example.com", "c@müller.example"):
+        try:
+            asyncio.run(adapter.send(EmailMessage(to=to, subject="Hi", body_text="hi")))
+        except SesAddressRefused as exc:
+            refused.append(exc.reason)
+    assert refused == [ADDRESS_NOT_ASCII]
+    assert [c["Destination"]["ToAddresses"] for c in client.calls] == [
+        ["a@example.com"],
+        ["c@xn--mller-kva.example"],
+    ]
