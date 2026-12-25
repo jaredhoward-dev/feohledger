@@ -51351,3 +51351,91 @@ Docs: `mobile/docs/feature-status.md` (Payment history list), `mobile/docs/proje
 - `SendMessageBatch` is authorized by `sqs:SendMessage`; the API's role needs nothing new.
 
 **Not verified.** `lambda` audit mode was exercised against a fake SQS client only: no queue, LocalStack or Lambda was run, and nothing was timed. That SQS preserves the order of a batch's entries within a FIFO message group, and that the batch call needs no IAM action of its own, are AWS's documented behaviour, not something observed here.
+
+## 967. An import's vendor rows go to the queue with the rest of the file (follows §966; closes the follow-up (c) on the import's vendor rows)
+
+**Problem.** §966 moved a file's `invoice.imported_csv` rows and a running experiment's assignments onto `dispatch_audit_batch` and left the `vendor.imported_csv` rows on `dispatch_audit`. With `FEOH_AUDIT_MODE=lambda` that was one lookup of the tenant's database name and one `SendMessage` per vendor created, in two places in `services/csv_import`: the vendor importer's loop after its flush, and `_resolve_or_create_vendor`, which the invoice importer calls once per row and which sent a row for each stub it minted while the file was still being read.
+
+**Decision.**
+
+1. **The vendor importer makes one batch call.** After the one flush that gives the vendors their ids, `import_vendors_csv` hands every created vendor's row to `dispatch_audit_batch` in the file's order, where the loop was. A file that creates nothing looks nothing up and sends nothing.
+2. **A stub's row is collected and sent with the file's invoice rows.** `_resolve_or_create_vendor` appends the stub's event to a list its caller owns (`minted`, a required argument, so a new caller cannot drop the row by leaving it out). `import_invoices_csv` puts those events ahead of the `invoice.imported_csv` events in its existing §966 call: one lookup for the file and one request per ten rows of both kinds together.
+3. **One builder for the row.** `_vendor_imported_event` replaces `_audit_vendor_imported`: the same action, entity, fresh correlation id and PII-free `details` (`name`, `code`, `source`). The module no longer imports `dispatch_audit`.
+4. **`local` mode writes what it wrote.** The same `AuditLog` rows through the same `log_action`, vendor rows before invoice rows in the file's order, on the import's own session, landing with its commit.
+5. **The send stays inside the transaction.** In `lambda` mode both calls are made before the import commits, and before the workflow's locks are taken, as the single sends were. A refused row raises and fails the import (§966.3).
+
+**Rejected.**
+- *A separate batch call for the stubs, ahead of the invoice rows' call.* A second lookup and a second partly filled request for the same file, with no difference in the rows or their order.
+- *Sending each stub's row when it is minted but through the batch call (a batch of one).* It keeps the timing and none of the saving.
+- *Returning the event from `_resolve_or_create_vendor` as a third tuple member.* Every caller would unpack a value that is `None` on all paths but one; the list makes the one caller's obligation explicit.
+
+**Consequences.**
+- A vendor file of N new vendors costs one control-plane lookup and ceil(N/10) queue requests in `lambda` mode, where it was N of each. An invoice file that mints V stubs and imports I invoices costs one lookup and ceil((V+I)/10) requests, where it was V+1 lookups and V + ceil(I/10) requests.
+- In `lambda` mode a stub's message now leaves after the whole file has been read and flushed, not while its line is read. An import that raises while reading the file therefore leaves no vendor messages behind, where it used to leave one for each stub minted so far. The order of a file's messages in the tenant's group is unchanged: stubs, then invoices.
+- A stub whose invoice row is refused after the stub was minted (a repeat of another row's number, say) stays created, as before, and its row is still written or sent.
+- The failure mode §966 recorded applies to these rows too: a group refused after an earlier group of the same file was accepted leaves the earlier rows queued for an import that does not commit.
+- In `local` mode, on an invoice file, the stubs' `AuditLog` objects are added to the session after the file's invoices rather than between them. They are still inserted in the same order relative to every other audit row, in the same transaction.
+
+**Not verified.** `lambda` audit mode was exercised against a fake SQS client only; no queue, LocalStack or Lambda was run and nothing was timed. The `local`-mode order was asserted on the DB-free stub session (objects added, in order), not read back from Postgres by insertion order.
+
+## 968. A saved copy of a paged list shows no count footer (follows §965; closes the follow-up (c) on the offline list footer)
+
+**Problem.** `AsyncListBody` drew its count footer whenever a list could load more and had rows. Offline, the rows are the saved copy: page 1 of the list, held with its own length as its total (`PagedList.setCached`, §965 point 6), because a saved copy has no server total. The footer therefore read "Showing all 20" over a list the server may hold 57 of. Under the payments "No USD figure" filter (§942) that told a reader offline they were looking at every payment still lacking a figure. Invoices and Approvals said the same of their saved copies.
+
+**Decision.**
+
+1. **No count footer while the rows are a saved copy.** `AsyncListBody` draws `LoadMoreFooter` only when `fromCache` is false. The widget already took `fromCache` from every screen (it drives the saved-copy banner), so the three paged screens (Invoices, Approvals, Payment history) agree without a new parameter and without a screen passing anything new.
+2. **The saved-copy banner is the whole statement.** It already says the list is a saved copy and offers Retry; nothing is added beside it. No new string in any locale.
+3. **A failed refresh over live rows keeps its footer.** There the rows and the total are the last ones the server stated (`hasError` with rows on screen, the "couldn't refresh" banner), so "Showing 20 of 57" is still the server's count as of that load, and "Load more" still reads the next page of it.
+
+**Rejected.**
+- *Saving the server's total with the saved copy and showing "20 of 57" offline.* The number would be as old as the copy with nothing on the footer to say so, and "Load more" could not be offered beside it; it also changes the cached shape of three lists.
+- *A separate offline footer ("Showing 20 saved").* A new string in every locale that repeats what the banner says.
+- *Clearing `onLoadMore` in each screen while its store is `fromCache`.* Three call sites to keep in step, and the next paged screen would have to remember; the shared widget already holds both facts.
+- *Hiding the footer on any stale state, a failed refresh included.* The rows under a failed refresh are a live load with the server's own total; removing the count and the next page there takes away something true.
+
+**Backend.** Unchanged.
+
+**Where it is pinned.** `mobile/test/widgets/async_list_body_test.dart`: the footer under live rows ("Showing all 2"; "Showing 2 of 5" with Load more), no footer and no Load more under a saved copy that carries the banner, and the footer kept under a failed refresh. `mobile/test/screens/payments_screen_test.dart`: offline, the saved copy shows the banner and no count.
+
+Docs: `mobile/docs/project-structure.md` (`async_list_body.dart`), `mobile/docs/feature-status.md` (Payment history list).
+
+**Also in this change: the payment screen's test fixtures answer as the server does.** `payments_screen_test.dart`'s `_list` fixture, one inline body in the same file and the Home screen test's payments stub answered `{"payments": [...]}` with no `total`, a shape `GET /api/payments` does not send (`PaymentListResponse`: `items`, `total`, `page`, `page_size`); they parsed only through the client's first-list fallback, so the screen's tests never read the envelope §965 counts from. They now return the envelope. The fallback itself stays in `ApiClient._handleListResponse`: every list route the phone reads through it was checked, and one still names its list otherwise, `GET /api/adaptive/suggestions` (`SuggestionListResponse`: `{"suggestions": [...]}`). The comment beside the fallback now names that route in place of an `invoices` key no route sends.
+
+## 969. An address outside ASCII reaches SES as Punycode, or is refused by name before the call (follows §964; narrows the follow-up (c) on addresses outside ASCII through SES)
+
+**Problem.** The `ses` adapter handed `Destination.ToAddresses` the recipient as written, and §964 left the address inside `Source` as written too. SES has no SMTPUTF8: a domain outside ASCII is accepted only as Punycode, and a local part outside ASCII has no accepted form. So mail to `pat@müller.example` failed although it is deliverable, and every such failure, deliverable or not, surfaced as an opaque `ClientError` whose log line (class name only, by the PII rule) said nothing about why. Nothing upstream prevents such an address: the one shape rule, `utils/emails.looks_like_email`, admits both halves outside ASCII on purpose (`tests/test_email_shape.py` pins `ap@例え.jp`).
+
+**Decision.**
+
+1. **`ses_adapter.ses_address` is the one place an address is made fit for SES**, for the recipient and, through `ses_source`, for the sender. An ASCII address is returned as it is, byte for byte (the same object), including one already in Punycode.
+2. **A domain outside ASCII goes as Punycode.** Only the labels outside ASCII change; an ASCII label and the local part stay as written.
+3. **A local part outside ASCII is refused before any call**, with `SesAddressRefused` (a `ValueError`), `reason = "address_not_ascii"` and `party` = `sender` or `recipient`. A From value outside ASCII that no address can be read from is refused the same way.
+4. **The refusal is raised from `send`, like any send SES did not accept.** `EmailAdapter.send` already "raises when it was not accepted" and every caller has its own handling for that; no new channel, nothing swallowed. One `logger.error` names the reason and the side. Neither it nor the exception's text holds any part of an address, and the codec's own error (which quotes the label) is not chained.
+5. **The codec is the standard library's `idna` (IDNA 2003), with the cases where it differs from IDNA 2008 refused instead of converted.** The `idna` package (IDNA 2008) is in the lock file only transitively, and `email-validator` is not installed; neither is a dependency of this backend, and a transitive import can vanish with an upgrade of something else. The 2003 codec differs from 2008 in two ways that matter for mail: it maps the four deviation characters (`ß`, final sigma, zero-width joiner and non-joiner) to a *different* domain (`faß.example` to `fass.example`, which may be somebody else's), and it passes a code point Unicode 3.2 did not assign through unmapped and unchecked. A domain holding either is refused as `address_domain_not_encodable`, as is a label the codec rejects (empty, or over 63 octets encoded). For everything let through, the two standards give the same name.
+6. **This replaces §964's point 6 for the domain.** §964 left a sender address outside ASCII for SES to refuse, calling Punycode "a choice about the operator's verified sending identity". SES verifies an identity on such a domain under its Punycode name and takes nothing else, so there is one form to send, not a choice. The local part is still never guessed.
+
+**What was checked.** `EmailMessage.to` is one address and the adapter sends one `Destination` per call: no Cc, Bcc, `ReplyToAddresses` or `ReturnPath`, so recipient and `Source` are the only two addresses it hands SES. Callers catch a failed send broadly (`except Exception`) and record or log what they already did. `console` prints and needs nothing. `smtp` converts nothing: `smtplib.send_message` sends an address outside ASCII in either half only to a relay that advertises SMTPUTF8 and raises `SMTPNotSupportedError` (a message with no address in it) otherwise. Read, not run against a relay.
+
+**Consequences.** Mail to an address on an internationalised domain is now delivered through SES; before, SES refused it. A send to a local part outside ASCII fails as before, but in the adapter, without a network call, and with a reason an operator can read. A domain with `ß`, a final sigma, a joiner, an emoji or a script newer than Unicode 3.2 is refused where IDNA 2008 could have sent it: the cost of not adding a dependency, and the refusal says which case it is. **Not run against SES**: the conversion is pinned against the parameters of the call, and the real send §964 still owes can cover a recipient on an IDN domain in the same sitting.
+
+**What is left: nothing refuses these addresses when they are saved.** Read, not run:
+
+- The shape rule is `utils/emails.looks_like_email` (`EMAIL_SHAPE_PATTERN`: any run of non-space, non-`@`, then dot-separated labels of the same). It admits a local part and a domain outside ASCII, deliberately, and `normalize_email` only trims and lower-cases.
+- It is what these pass through: self-service signup's admin address, the account's own email change, a partner-provisioned workspace's owner address, the vendor AP email (direct edit, staged change, ERP sync and bulk paths) and the supplier portal's contact email, the privacy contact, scheduled-report recipients, the company profile's email, the workspace-address lookup and `FEOH_SUPPORT_EMAIL`.
+- An admin-created or invited user's address is normalised and checked against the erasure's reserved domain; no shape validator was found on that schema. SCIM and SSO addresses pass `is_header_safe` only, by design (§ identity provisioning).
+- `FEOH_EMAIL_FROM` has no validator at all.
+
+So a `müller@…` login, vendor contact or report recipient saves today and every mail to it through SES now fails with `address_not_ascii`. A later change would add one predicate beside `looks_like_email` (say `is_sendable_address`: ASCII local part, domain that `ses_address` can encode) and decide, per caller, between refusing at save and warning; it would touch each caller above, the pinned admit-case in `tests/test_email_shape.py`, a boot validator for `FEOH_EMAIL_FROM` when the provider is `ses`, and the refusal codes the browser localises. It is a product decision because it turns away real addresses for one provider's limit (a deployment on an SMTPUTF8 relay can deliver them), and rows already stored need a plan too.
+
+**Rejected.**
+- *Importing the `idna` package because it happens to be installed.* It is there for the HTTP client; pinning mail delivery to another library's transitive dependency is a break waiting for an upgrade.
+- *The 2003 codec as it is.* It would deliver mail for `faß.example` to `fass.example`.
+- *Leaving the refusal to SES.* The failure is then a `ClientError` like any other, and the log cannot say why without logging the address.
+- *Returning `None` or logging and carrying on.* Callers treat a return as "sent"; a send that cannot happen must raise.
+- *Transliterating the local part.* `muller@` is another mailbox.
+- *Refusing at save in this change.* See above: many routes, one provider's limit, a product decision.
+
+**Where it is pinned.** `backend/tests/test_ses_adapter_pii.py`: a recipient domain outside ASCII in the `Destination` of the call as Punycode (Latin, CJK, mixed labels, the ideographic full stop); ASCII addresses byte for byte, already-Punycode included; a sender domain outside ASCII together with §964's encoded name, and with an ASCII, a quoted and no name; a local part outside ASCII on either side refused with the reason and the side, no call made, no part of the address in the log or the error; the deviation characters, post-3.2 code points and unencodable labels refused, not converted; one refused send not stopping the next.
+
+Docs: `docs/white-label.md` § Emails; `backend/CLAUDE.md` § Pluggable services.
