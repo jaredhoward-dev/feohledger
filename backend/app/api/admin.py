@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.auth import (
     SENSITIVE_STEP_UP_REQUIRED_DETAIL,
-    require_account_step_up,
     require_sensitive_step_up,
 )
 from app.api.deps import (
@@ -80,7 +79,6 @@ from app.schemas.auth import (
     STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
     STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
     STEP_UP_OPERATION_USER_DELETE_OVERRIDE,
-    STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
     MFAStepUpRequest,
 )
 from app.services import (
@@ -94,6 +92,7 @@ from app.services import (
     password_reset,
     workspace_owner,
 )
+from app.services.account_address import set_account_email
 from app.services.admin_lockout import (
     LAST_ADMIN_MESSAGE,
     LastAdminLockout,
@@ -1096,6 +1095,15 @@ async def _guard_owner(
 #: the reset did NOT happen, not believe it did.
 ADMIN_PASSWORD_FIELD_REMOVED = "admin_password_field_removed"
 
+#: The coded 409 for an administrator changing their OWN sign-in address
+#: through `PATCH /admin/users/{id}` (decisions §973). Their own address is
+#: changed on the Profile page, confirmed from the new mailbox (§952).
+OWN_EMAIL_CHANGE_ELSEWHERE = "own_email_change_elsewhere"
+OWN_EMAIL_CHANGE_ELSEWHERE_MESSAGE = (
+    "Change your own email address from your profile. "
+    "You confirm it from the new address before it takes effect."
+)
+
 #: The coded 422 an invite or a role edit answers when it leaves the person
 #: with no role. An account with no role signs in to a workspace where every
 #: page refuses it, so the invite form and the role editors require one and
@@ -1564,28 +1572,27 @@ async def update_user(
     email_changes = body.email is not None and normalize_email(body.email) != normalize_email(
         target.email
     )
-    if (
-        email_changes
-        and target.id != current_user.id
-        and await workspace_owner.is_claim_party(db, org_id, target.id)
-    ):
+    if email_changes and target.id == current_user.id:
+        # Nobody changes their OWN address here, the owner included: this
+        # route asks the new mailbox nothing, and an administrator's session is
+        # the one worth most to whoever has borrowed it. The person's own route
+        # (`POST /auth/account/email-change`, decisions §952) takes the step-up
+        # and a confirmation from the new address. Refused before any lookup of
+        # the address, so the answer says nothing about who holds it.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(OWN_EMAIL_CHANGE_ELSEWHERE, OWN_EMAIL_CHANGE_ELSEWHERE_MESSAGE),
+        )
+    if email_changes and await workspace_owner.is_claim_party(db, org_id, target.id):
         # A backed claim's claimant and co-signers too (decisions §709).
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=workspace_owner.ClaimPartyProtected().detail(),
         )
     if email_changes and await workspace_owner.is_owner(db, org_id, target.id):
-        if target.id != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=workspace_owner.account_protected_detail(),
-            )
-        await require_account_step_up(
-            current_user,
-            body.step_up,
-            db=db,
-            operation=STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
-            host=host,
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.account_protected_detail(),
         )
 
     # The new role set is looked up and authorized, and a gated role the
@@ -1747,7 +1754,9 @@ async def update_user(
     try:
         async with db.begin_nested():
             if target_email_new is not None:
-                target.email = target_email_new
+                # Stamped with the change, which ends the approve / reject
+                # links already mailed to the old address (decisions §973).
+                set_account_email(target, target_email_new)
             await db.flush()
     except IntegrityError:
         if "email" in changed_fields:

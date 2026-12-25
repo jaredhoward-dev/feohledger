@@ -47,6 +47,7 @@ from app.schemas.scim import (
     SCIMUserCreate,
 )
 from app.services import email_budget, partner_staff, scim_groups, workspace_owner
+from app.services.account_address import set_account_email
 from app.services.admin_lockout import (
     LastAdminLockout,
     guard_against_last_admin_lockout,
@@ -770,7 +771,9 @@ async def replace_user(
     # would fail there and poison the session rather than the savepoint.
     try:
         async with db.begin_nested():
-            user.email = email
+            # Stamped when it is a change, which ends the approve / reject
+            # links mailed to the old address (decisions §973).
+            set_account_email(user, email)
             await db.flush()
     except IntegrityError:
         # `user_id`, not `user.id`: the savepoint's rollback expired `user`,
@@ -880,7 +883,7 @@ async def patch_user(
     try:
         async with db.begin_nested():
             if new_email is not None:
-                user.email = new_email
+                set_account_email(user, new_email)
             await db.flush()
     except IntegrityError:
         if new_email is not None:
