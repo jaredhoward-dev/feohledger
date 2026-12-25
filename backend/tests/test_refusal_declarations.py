@@ -119,7 +119,6 @@ BASELINE: dict[str, str] = {
     "PATCH /api/analytics/scheduled-reports/{schedule_id}": "409",
     "PATCH /api/auth/me": "400",
     "PATCH /api/expenses/{expense_id}": "400",
-    "PATCH /api/invoices/{invoice_id}": "409",
     "PATCH /api/portal/company": "404 409",
     "PATCH /api/portal/notification-preferences": "404",
     "PATCH /api/vendors/{vendor_id}": "404",
@@ -268,7 +267,6 @@ BASELINE: dict[str, str] = {
     "PUT /api/commerce/locations": "409",
     "PUT /api/commerce/sku-mappings": "409",
     "PUT /api/invoices/{invoice_id}/file": "400 404",
-    "PUT /api/invoices/{invoice_id}/line-items": "409",
     "PUT /api/organization/branding/custom-domains": "409",
     "PUT /api/organization/credentials/{block}": "404",
 }

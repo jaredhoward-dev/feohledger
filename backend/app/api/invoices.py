@@ -50,6 +50,7 @@ from app.api.invoice_version import (
     matches_loaded_version,
 )
 from app.api.money_filters import snap_lower_bound, snap_upper_bound
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -1530,7 +1531,10 @@ def _canonical_lines(rows) -> list[tuple[str, ...]]:
     return sorted(tuple(_val(v) for v in row) for row in rows)
 
 
-@router.put("/{invoice_id}/line-items")
+@router.put(
+    "/{invoice_id}/line-items",
+    responses=refusal_responses({409: "The invoice's lines cannot be changed as it stands."}),
+)
 async def save_invoice_line_items(
     invoice_id: uuid.UUID,
     body: list[_LineItemInput],
@@ -2110,7 +2114,13 @@ async def refuse_places_beyond_currency(
                 raise places_refusal(f"line_items.{name}", currency)
 
 
-@router.patch("/{invoice_id}", response_model=InvoiceResponse)
+@router.patch(
+    "/{invoice_id}",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {409: "The invoice cannot be edited as it stands, or it changed since it was loaded."}
+    ),
+)
 async def update_invoice(
     invoice_id: uuid.UUID,
     body: InvoiceUpdate,
