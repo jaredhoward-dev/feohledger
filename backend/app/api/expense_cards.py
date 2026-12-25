@@ -44,6 +44,7 @@ from app.api.deps import (
 )
 from app.api.expenses import _refresh_policy_violations
 from app.api.expenses import _to_response as _expense_to_response
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import role_not_permitted
 from app.models.expense import (
@@ -364,7 +365,11 @@ async def card_transaction_counts(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/import-csv", status_code=status.HTTP_200_OK)
+@router.post(
+    "/import-csv",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({400: "The CSV is not UTF-8 encoded."}),
+)
 async def import_card_csv(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db),
@@ -458,7 +463,17 @@ async def match_suggestions(
     ]
 
 
-@router.post("/{txn_id}/match", response_model=CorporateCardTransactionResponse)
+@router.post(
+    "/{txn_id}/match",
+    response_model=CorporateCardTransactionResponse,
+    responses=refusal_responses(
+        {
+            400: "Malformed expense_id.",
+            404: "No such card transaction or expense.",
+            409: "Either side is already matched.",
+        }
+    ),
+)
 async def match_card_transaction(
     txn_id: uuid.UUID,
     body: CorporateCardMatchRequest,

@@ -119,8 +119,6 @@ BASELINE: dict[str, str] = {
     "POST /api/auth/saml/acs": "400",
     "POST /api/auth/saml/exchange": "400",
     "POST /api/auth/sso/callback": "400",
-    "POST /api/corporate-card-transactions/import-csv": "400",
-    "POST /api/corporate-card-transactions/{txn_id}/match": "400",
     "POST /api/expense-reports/{report_id}/expenses": "400",
     "POST /api/invoices/bulk-recode-gl": "400",
     "POST /api/invoices/bulk/export": "404",
