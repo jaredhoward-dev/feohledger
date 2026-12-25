@@ -29,8 +29,16 @@ from app.models.recurring_invoice import (
     RecurringInvoiceTemplate,
 )
 from app.models.vendor import Vendor
-from app.services import claude_client, invoice_warnings
+from app.services import (
+    claude_client,
+    exception_lifecycle,
+    fx_adapters,
+    invoice_warnings,
+    outside_answers,
+)
 from app.services import recurring_invoices as svc
+from app.services.fx_adapters import FXRate
+from app.services.outside_answers import OUTSIDE_ASK_ATTEMPTS
 from app.services.payment_gates import (
     ERP_EXPORT_BLOCKING_EXCEPTION_TYPES,
     PAYMENT_BLOCKING_EXCEPTION_TYPES,
@@ -330,13 +338,13 @@ async def test_a_template_that_keeps_changing_stays_due_for_the_next_sweep(reald
     tid, _, _ = await _setup(mk, info.org_id)
 
     async def during(n):
-        if n <= svc.ANOMALY_ASK_ATTEMPTS:
+        if n <= OUTSIDE_ASK_ATTEMPTS:
             await _set_amount(mk, tid, f"60{n}.00")
 
-    fake = _model(monkeypatch, *[CLEAN] * (svc.ANOMALY_ASK_ATTEMPTS + 1), during=during)
+    fake = _model(monkeypatch, *[CLEAN] * (OUTSIDE_ASK_ATTEMPTS + 1), during=during)
     outcome = await svc._sweep_tenant(info.db_name, SWEEP_DAY, org_settings=ON)
     assert (outcome.generated, outcome.template_failures) == (0, 1)
-    assert len(fake.calls) == svc.ANOMALY_ASK_ATTEMPTS
+    assert len(fake.calls) == OUTSIDE_ASK_ATTEMPTS
     assert await _invoices(mk, tid) == []
     async with mk() as s:
         template = await s.get(RecurringInvoiceTemplate, tid)
@@ -358,14 +366,14 @@ async def test_generate_now_answers_a_coded_refusal_when_the_template_keeps_chan
     async def during(n):
         await _set_amount(mk, tid, f"60{n}.00")
 
-    _model(monkeypatch, *[CLEAN] * svc.ANOMALY_ASK_ATTEMPTS, during=during)
+    _model(monkeypatch, *[CLEAN] * OUTSIDE_ASK_ATTEMPTS, during=during)
     async with realdb.client(key="a", role="ap_manager") as c:
         resp = await c.post(f"/api/recurring/{tid}/generate-now")
     assert resp.status_code == 503, resp.text
     detail = resp.json()["detail"]
     assert detail["code"] == "recurring_generation_failed"
     assert detail["params"]["period_key"] == svc.period_key_for(CADENCE_MONTHLY, _month_start())
-    assert detail["params"]["error_class"] == "AnomalyAnswerOutdated"
+    assert detail["params"]["error_class"] == "OutsideAnswerOutdated"
     assert await _invoices(mk, tid) == []
 
 
@@ -445,14 +453,16 @@ async def test_catch_up_asks_about_each_period_on_the_history_as_it_then_stands(
     assert march.invoice_number in _asked_about(fake, 2)
 
 
-async def test_with_the_rule_off_nothing_is_asked_or_read_ahead(realdb, monkeypatch):
+async def test_with_the_rule_off_and_no_rate_needed_nothing_is_asked(realdb, monkeypatch):
     mk, info = realdb.sessionmaker("a"), realdb.info("a")
     tid, _, _ = await _setup(mk, info.org_id, start=_month_start())
 
     async def _never(*_a, **_k):
         raise AssertionError("asked with the rule off")
 
-    monkeypatch.setattr(svc, "ask_anomaly_ahead", _never)
+    monkeypatch.setattr(invoice_warnings, "ask_anomaly", _never)
+    monkeypatch.setattr(invoice_warnings, "anomaly_facts", _never)
+    monkeypatch.setattr(outside_answers, "fetch_reporting_rate", _never)
     monkeypatch.setattr(invoice_warnings, "_llm_anomaly_check", _never)
     async with realdb.client(key="a", role="ap_manager") as c:
         resp = await c.post(f"/api/recurring/{tid}/generate-now")
@@ -479,3 +489,107 @@ async def test_other_doors_still_ask_inline_and_raise_the_finding(realdb, monkey
         invoice_id = invoice.id
     assert len(fake.calls) == 1
     assert len(await _holds(mk, invoice_id)) == 1
+
+
+# --- the exchange rate of a foreign-currency bill (decisions §934) ----------- #
+
+
+def _provider(monkeypatch, rates, *, during=None):
+    asked = []
+
+    class _Fx:
+        async def get_rate(self, source, target):
+            asked.append(source)
+            if during is not None:
+                await during(len(asked))
+            if source not in rates:
+                raise RuntimeError("provider down")
+            return FXRate(source, target, Decimal(rates[source]), datetime.now(UTC), "fake")
+
+    monkeypatch.setattr(fx_adapters, "get_fx_adapter", lambda _cfg: _Fx())
+    return asked
+
+
+async def _set_currency(mk, template_id, currency):
+    async with mk() as s:
+        (await s.get(RecurringInvoiceTemplate, template_id)).currency = currency
+        await s.commit()
+
+
+@pytest.mark.parametrize("door", ["sweep", "generate-now"])
+async def test_the_rate_is_read_with_nothing_held(realdb, monkeypatch, door):
+    mk, info = realdb.sessionmaker("a"), realdb.info("a")
+    tid, _, _ = await _setup(mk, info.org_id, start=_month_start())
+    await _set_currency(mk, tid, "EUR")
+    probed = []
+
+    async def during(_n):
+        await _assert_nothing_held(mk, tid)
+        probed.append(True)
+
+    asked = _provider(monkeypatch, {"EUR": "1.1"}, during=during)
+    if door == "sweep":
+        outcome = await svc._sweep_tenant(info.db_name, utc_today(), org_settings={})
+        assert (outcome.generated, outcome.template_failures) == (1, 0)
+    else:
+        async with realdb.client(key="a", role="ap_manager") as c:
+            resp = await c.post(f"/api/recurring/{tid}/generate-now")
+        assert resp.status_code == 201, resp.text
+    assert (asked, probed) == (["EUR"], [True])
+    [invoice] = await _invoices(mk, tid)
+    assert invoice.reporting_amount == Decimal("563.57")
+
+
+async def test_a_template_recoded_while_the_rate_is_read_is_asked_again(realdb, monkeypatch):
+    mk, info = realdb.sessionmaker("a"), realdb.info("a")
+    tid, _, _ = await _setup(mk, info.org_id)
+    await _set_currency(mk, tid, "EUR")
+
+    async def during(n):
+        if n == 1:
+            await _set_currency(mk, tid, "GBP")
+
+    asked = _provider(monkeypatch, {"EUR": "1.1", "GBP": "2"}, during=during)
+    outcome = await svc._sweep_tenant(info.db_name, SWEEP_DAY, org_settings={})
+    assert (outcome.generated, outcome.template_failures) == (1, 0)
+    assert asked == ["EUR", "GBP"]
+    [invoice] = await _invoices(mk, tid)
+    assert (invoice.currency, invoice.reporting_amount) == ("GBP", Decimal("1024.68"))
+
+
+async def test_an_attempt_rolled_back_for_its_rate_audits_nothing(realdb, monkeypatch):
+    """In `lambda` audit mode a row is sent at once, where no rollback reaches
+    it: the attempt that ends for a rate must come before the first one."""
+    mk, info = realdb.sessionmaker("a"), realdb.info("a")
+    tid, _, _ = await _setup(mk, info.org_id)
+    await _set_currency(mk, tid, "EUR")
+    await _set_amount(mk, tid, "5000.00")  # round, so generation raises a flag
+
+    async def during(n):
+        if n == 1:
+            await _set_currency(mk, tid, "GBP")
+
+    _provider(monkeypatch, {"EUR": "1.1", "GBP": "2"}, during=during)
+    raised = []
+    dispatch = exception_lifecycle.dispatch_audit
+
+    async def _dispatch(db, **kwargs):
+        raised.append(kwargs["action"])
+        return await dispatch(db, **kwargs)
+
+    monkeypatch.setattr(exception_lifecycle, "dispatch_audit", _dispatch)
+    outcome = await svc._sweep_tenant(info.db_name, SWEEP_DAY, org_settings={})
+    assert (outcome.generated, outcome.template_failures) == (1, 0)
+    assert raised == ["exception.raised"]
+
+
+async def test_a_failed_rate_still_generates_with_the_fields_null(realdb, monkeypatch):
+    mk, info = realdb.sessionmaker("a"), realdb.info("a")
+    tid, _, _ = await _setup(mk, info.org_id)
+    await _set_currency(mk, tid, "EUR")
+    asked = _provider(monkeypatch, {})
+    outcome = await svc._sweep_tenant(info.db_name, SWEEP_DAY, org_settings={})
+    assert (outcome.generated, outcome.template_failures) == (1, 0)
+    assert asked == ["EUR"]
+    [invoice] = await _invoices(mk, tid)
+    assert (invoice.reporting_amount, invoice.reporting_fx_rate) == (None, None)

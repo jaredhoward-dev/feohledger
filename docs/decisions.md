@@ -50328,6 +50328,727 @@ A self-service closure is unchanged: it already holds the same locks from its ch
 
 Docs: `backend/docs/services-map.md`, `docs/founder-runbooks/workspace-closure.md`.
 
+## 934. An invoice save asks for its exchange rate and its anomaly answer with the row unlocked (closes the §886 follow-up for the header and line-item saves, and the exchange-rate follow-up for those and recurring generation)
+
+**Problem.** `refresh_warnings` can call two outside services: the workspace's FX provider, when a foreign-currency invoice has no rate locked yet, and the opt-in anomaly model (up to 30 seconds). `PATCH /invoices/{id}` and `PUT /invoices/{id}/line-items` ran it holding the invoice's row lock. §886 moved the model call out for recurring generation only, and left its rate call where it was.
+
+**Decision.**
+
+1. **The edit is tried first, then asked about.** The facts include the edit being saved: the vendor link it resolves to, the currency, the amount. So the door runs its own code: lock, refuse, apply. `settle` then compares the invoice as it stands with the answers in hand. With nothing to ask, the save goes on in the same transaction, as before. Otherwise the attempt is rolled back, which releases the lock, the questions are asked with no lock and no tenant transaction open, and the edit runs again from the top, every refusal included (`services/outside_answers.py`).
+2. **Every refusal comes before any outside call,** because `settle` is after the last of them.
+3. **`settle` comes before the first audit row.** In `lambda` audit mode `dispatch_audit` sends the row at once, so an attempt rolled back later would leave a record of an edit that never happened. For the same reason the comparison is made once, there, and `refresh_warnings` trusts it (`OutsideAnswers.settled`) instead of comparing the approved history again after the audit row: another approval landing between the two would otherwise reject the answer too late.
+4. **An answer counts for what it was about.** The model's: the whole bill and the approved history it was shown, as in §886. The rate's: the currency pair. A new amount is converted at the rate in hand; a new invoice currency, or a lock another save made meanwhile, is seen under the lock and decides again. `reporting_rate_pair` and `materialize_reporting_amount` read one rule (`_locked_rate_in_force`), so they cannot disagree about when a rate is needed. When a rate is frozen, how it is rounded and when it is re-scaled are unchanged.
+5. **A failed rate read is an answer.** The save goes on and it is not read again for that save. A rate of zero or less counts as failed. On a first lock the reporting fields stay unset. A row locked for a currency it no longer has loses that figure (`clear_lock_for_another_currency`, on every caller): it used to stay, and the rollups counted a EUR conversion as the value of a GBP bill.
+6. **Three asks, then a coded 503 `invoice_checks_unsettled` and nothing saved.** Only the part that changed is asked again. Saving without the answer would skip a fraud check with nothing to show for it.
+7. **Recurring generation uses the same answers.** `ask_anomaly_ahead` became `ask_ahead` and reads the rate too. `generate_one` refuses to run without an answer it needs, and calls `settle` before it audits anything, as the two saves do. The sweep now reads each due template once, unlocked, before it locks it, whether or not the rule is on: that is how it learns the currency.
+
+A vendor the save creates gets a new id on each attempt, so its facts never compare equal. It also has no approved history, and with none there is nothing to ask the model.
+
+An invoice already in the reporting currency no longer builds an FX adapter at all, on any caller. A workspace whose configured provider names no adapter used to get no reporting amount even there; it now gets the amount at rate 1, as `multi-currency.md` describes.
+
+**Accepted costs.** The request's control-plane session, which only read the sign-in and the workspace, keeps its pooled connection while the questions are asked; it holds no row lock. A save that needs an answer runs its edit twice, and holds the lock for two short spells instead of one long one. Two people saving one invoice at once may each pay for a call. A provider that is down is asked again on every later save of that invoice, as before.
+
+**Rejected.**
+- *Work the edited invoice out from an unlocked copy.* It needs a second version of the edit (vendor matching, currency normalising, the date and credit rules), and two versions drift. The first attempt here holds the lock only for database work.
+- *Save first and ask after the commit.* §886's reasons hold: the invoice would be approvable while its answer is still to come.
+- *Save without the check after three asks, with a warning.* The warning would have to block like the finding it stands for, and someone would have to clear it.
+- *Fetch the rate again when only the amount moved.* The rate does not depend on the amount.
+- *Convert every caller now.* Bulk status, `/complete`, the agents and the goods-receipt loop hold other locks or loop over invoices; each needs its own reading.
+
+**Where it is pinned.** `backend/tests/test_invoice_save_outside_answers.py`, on real Postgres, both doors: the row taken `NOWAIT` from inside the provider and the model call with no other transaction open on the tenant database; one audit call; a currency change and an amount change during the ask; a failed rate; giving up; a refused edit asking nothing; a stale `expected_updated_at`; a created vendor; one attempt when nothing is needed. `backend/tests/test_recurring_anomaly_check.py`: the rate on the sweep and `generate-now`, a re-coded template, a failed rate.
+
+Docs: `backend/docs/invoice-warnings.md` § Outside calls and row locks, `multi-currency.md`, `recurring-invoices.md`, `background-sweeps.md`, `services-map.md`, `api-reference.md`.
+
+**Still open.** Every other `refresh_warnings` caller asks inline (the narrowed follow-up lists them). In `lambda` audit mode the audit send itself is still a queue call made inside the transaction, on these doors as on every audited one.
+
+## 935. Dropped punch-out returns are counted by reason in CloudWatch, and the ones someone must fix email the operator (the metric half of the §913 follow-up)
+
+**Context.** §913 made every dropped return log one line,
+`punchout_return_dropped reason=<code>`, and nothing read it. A supplier
+signing with the wrong secret loses every buyer's cart, and the operator would
+learn of it from a buyer.
+
+**Decision.** `infra/punchout_returns.tf` puts one metric filter per code in
+`RETURN_DROP_REASONS` on the API's log group (§604), publishing to
+`<project>/<env>/punchout`. The reason is in the metric's name; there are no
+dimensions, so nothing about a workspace, supplier or person leaves the log.
+Five reasons alarm, by email, with no OK email (as for the sweep alerts).
+
+Who can cause a drop decides whether it alarms. The route checks size, then the
+signature, then everything else:
+
+- `bad_signature`: any stranger can cause it, and so does a supplier with the
+  wrong secret or none. Alarms at **three in a day**. One stray request emails
+  nobody; a buyer who tries, waits and tries again does.
+- `unknown_tenant`, `no_buyer_cookie`, `buyer_cookie_mismatch`,
+  `unknown_session`: only a sender with a valid signature gets this far, so each
+  is a real supplier's lost cart, and nobody else is told. Alarm at **one**.
+- `oversized_body`: any stranger can cause it, and no real cart nears the cap.
+  Counted only.
+- `session_not_pending`: a second delivery of a cart already stored. Counted
+  only.
+- `cart_refused`: the buyer reads why on the session, and it is on the audit
+  trail. Counted only.
+
+**The window is a day**, not the sweep alerts' five minutes. Buyers shop a few
+times a day, so a broken supplier fails slowly, and three in five minutes would
+miss it. CloudWatch evaluates a one-day period every minute over a sliding
+window, so the email still goes out within minutes of the drop that crosses the
+line. It also bounds abuse: an alarm emails only on entering ALARM, so someone
+posting junk without pause sends one email. The cost is that a second supplier
+breaking while the alarm is already up sends no new email; the metric and the
+log still show it, and the README says to read the log.
+
+**A missing signature and a wrong one share a reason.** Telling them apart would
+need a new code in the handler, and the answer would not change what the
+operator does: a supplier never set up to sign loses carts exactly as one with
+the wrong secret does. The threshold carries the noise instead.
+
+**Drift.** `backend/tests/test_punchout_return_alarms.py` (no database) fails
+when the Terraform map and `RETURN_DROP_REASONS` differ, when the filter's
+phrase is not the line the route logs, or when one code contains another (a
+quoted filter term matches a substring, so both would be counted). A change to
+`infra/` alone does not run the backend suite, so `guardrails.tftest.hcl` pins
+the same eight codes, with the thresholds and the wiring.
+
+**Cost**, at list price: up to 8 custom metrics at $0.30 a month, billed only
+for the hours they receive data, and 5 alarms at $0.10: $0.50 to $2.90 a month.
+No default value is set on the filters, because a zero every minute would bill
+all eight metrics all month to say nothing.
+
+**Rejected.** One metric with a `reason` dimension: a filter can only take a
+dimension from a JSON or space-delimited pattern, which would tie it to the
+whole log format, and each value bills as its own metric anyway. An alarm on
+every reason: three of them need nobody. Counting `bad_signature` above a higher
+number, or per hour: with today's volumes a real supplier would never reach it.
+Paging: a buyer can still raise the order by hand.
+
+**Left open.** An administrator still cannot test that a supplier's returns
+arrive signed before a buyer finds out (`docs/followups.md`, narrowed).
+
+**Owner's step.** Apply the infra stack (`infra/README.md` § Punch-out return
+alarms). No deploy is needed.
+
+## 936. An adapter block's provider has its own audited writer, and sanctions is left out of it (closes most of the §659 follow-up (c))
+
+**Context.** Organization → Provider keys took the key of a single-key adapter block, but which provider the block uses, enrichment's `base_url` and PEPPOL's `gateway_url` and sender id were `PATCH /api/organization` keys with no form. A form over `PATCH` would have been unsafe: it replaces a top-level block whole, and `settings.enrichment` also holds the billing-drift thresholds. The page also could not tell a workspace that chose the built-in provider from one that chose nothing on a deployment with a live `FEOH_*_PROVIDER`.
+
+**Decision.** `api/organization_adapter_providers.py`, admin only, for `enrichment`, `fx`, `peppol` and `punchout`.
+
+- `PUT /api/organization/adapter-providers/{block}` takes the keys to change and writes only `EDITABLE_KEYS[block]`, under the organization row lock. A key left out is kept, null or blank clears it, and clearing `provider` returns the block to the deployment's default.
+- **A changed provider or host drops the sealed key**, by the same test `PATCH` uses (`destination_secrets_to_drop`, §659). It goes through `reset_block`, which does not open the row, so a key that can no longer be opened does not stop an admin moving off it. A host the save does not name goes with a changed provider, because it was the old provider's.
+- **Audit first.** `organization.provider_config_updated` records `changed`, `old_provider`, `new_provider` and the old and new host NAME (never a whole URL). A PEPPOL sender id can be a tax id, so the row names the key and not the value. A row that cannot be written is a 503 with nothing saved.
+- **A host must be public https with no user name, query or fragment.** The adapters append a path to it and send the key as a bearer token. PEPPOL keeps the localhost allowance its adapter has outside a deployment. The adapter's own pinned guard still runs on every call. The check is a DNS lookup, so it runs before the row lock, and again only if another save changed the block meanwhile. A stored value re-sent unchanged is not judged, so an old value never blocks an unrelated save.
+- **`as4_gateway` with no gateway address** is refused unless the deployment supplies one: every send would fail.
+- **A workspace that names its own PEPPOL gateway supplies its own key.** The adapter uses `FEOH_PEPPOL_GATEWAY_API_KEY` only with the deployment's own gateway address. It is the one family of the four that has both a host a workspace can set and a deployment key; punch-out already ties its deployment secret to one host.
+- `GET` reports, per block, the workspace's own choice, the provider in force and what decided it (`workspace`, `deployment`, `built_in`).
+- No second factor is asked for. The save can only remove a key, never read or move one, and `PATCH` asks for none. Entering the new key still needs one (§678).
+- No plan gate applies: no plan feature covers these four families.
+
+**The page.** `AdapterProviderForm` shows the picker. A provider that has never run against a live account says so in its own option as well as after it is chosen; one that makes no call is never listed. A live deployment default is its own option, so "None" and "the default" are two choices there and one elsewhere. A note says the stored key will be removed as soon as the form holds such a change, before the save is pressed.
+
+**A key cannot be typed for a provider that is only picked.** The key field belongs to the stored provider and host, so while the form holds a change to either, the key field and its button give way to "save the provider first". Otherwise a key typed under a newly picked provider would be sealed for the old one and sent to it.
+
+**Sanctions is left out.** Its three live adapters have never run against a live account, and a screen that answers wrongly is worse than one an operator turned on knowingly. The page shows its provider and does not set it; the route answers 404 for the block. `financing` and `qms` have no finished provider to choose.
+
+**Rejected.** Making `PATCH /api/organization` merge these blocks: every other caller relies on replacement to clear a key. Refusing the provider in `PATCH` so this is the only writer: its change is already audited and already drops the key, and scripts and the e2e seeds use it. Keeping the key when a workspace names the provider the deployment already defaulted to: the two writers would then disagree on when a key is dropped. A second confirming press: the note is on the page before the only press.
+
+**Guards.** `backend/tests/test_organization_adapter_providers.py`; `frontend/src/lib/components/organization/adapterKeys.test.ts` (reads `EDITABLE_KEYS`) and `AdapterKeysPanel.test.ts`; `tests-e2e/organization/adapter-keys.spec.ts`.
+
+## 937. A white-label product name is defanged in mail, and may still be a domain (closes the §882 follow-up (c); extends §703, §809, §881)
+
+**Problem.** `settings.brand.product_name` is typed by an admin, or by a partner for a client workspace, and every branded mail printed it as typed, suppliers' mail included. It was escaped but not filtered, so `acme-login.example` became a live link in mail sent from our address. The From header had a second gap: the name was written without quotes, so `pay@acme.com, Acme` parsed as two senders, and `Acme, Inc.` already split that way.
+
+**Decision.**
+
+1. **The name is filtered in mail, not refused when saved.** A brand can really be a domain (`Acme.io`). It reads `Acme[.]io` in mail: still the brand to a person, no longer a link to a mail client.
+2. **One chokepoint, `branding.brand_name_in_mail`.** The From name, the header, the footer, the HTML `<title>` and the default button's label ("Open Acme[.]io") all read it, in every adapter and locale. Those five are every place the name entered a mail: no subject, preheader or hand-written body names the product, a logo's `alt` is empty, and the plain-text part has only the support link. A partner's name for a client workspace is stored in the same field and takes the same path.
+3. **It keeps every word** (`email_text.product_name_for_email`, the reading a supplier's name gets), so a product called `www.acme.com` reads `www[.]acme[.]com`. A name with nothing left after the filter (`<>`) shows the platform's name.
+4. **The From name is quoted when it needs to be.** The brackets of a defanged dot do not parse in an unquoted display name, nor do `,`, `@`, `(`, `:` and the rest. Such a name is now a quoted string; any other is written as before, byte for byte. Double quotes are still dropped, and the filter runs again after that, because dropping one can join a domain (`acme".io`). `=?` is split, since a client may decode an encoded word, even inside quotes, into text the filter never saw.
+5. **The app, PDFs, CSV exports and the settings page show the name as typed.** `BrandContext.product_name` is unchanged, and the mark is still chosen from it.
+6. **The guard covers it.** `tests/test_email_names_static.py` now reads `services/branding.py` as well and fails on `product_name` printed unfiltered in an f-string, a catalogue keyword, a layout block or `EmailMessage`.
+
+**Accepted cost.** A brand with a dot between letters shows a bracket in mail and in the sender's name, and one written with angle brackets loses them. Hidden joining characters become spaces, as in every other name in mail (a joined emoji, a Persian half-space).
+
+**Rejected.**
+- *Refusing a link-like name when it is saved.* It turns away real brands, and names already stored would still go out.
+- *`name_for_email`.* It drops a `www.` address whole, which would put our name on that customer's mail, cuts at 80 characters where a brand may have 120, and rewrites characters such as `™`.
+- *Filtering in `get_brand_context`, or when `EmailMessage` is built.* The first also feeds PDFs and exports. The second hides which text was filtered and would choose the mark from a changed name.
+- *Leaving the dot plain in the From name.* Some clients print the sender's name in the message view, and two spellings of one brand in one mail look like a mistake.
+
+**Where it is pinned.** `backend/tests/test_branding.py` (names in several scripts, domains, IPv4, line breaks, markup; the parsed From header; all parts of the SMTP and console mail in six locales, with and without a logo), `backend/tests/test_email_names_static.py`.
+
+Docs: `docs/white-label.md`, `backend/docs/notifications.md`.
+
+**Not verified.** No mail client was opened, and nothing was sent through SES.
+
+## 938. The first-customer rehearsal is the day-one journey, carried through QuickBooks to a paid bill
+
+The hand walkthrough of 2026-10-22 (sign up, connect QuickBooks, sync, enter,
+approve, push, pay there, watch the status come back) found what no spec did,
+because every spec starts from seeded state. The day-one suite started from an
+empty database but stopped at the first invoice. It now goes on, in the same
+journey and on the same production-shaped API, to a bill paid in QuickBooks.
+CI runs it on every PR that can break it.
+
+**The browser's names changed, not the guard.** A deployed API binds an ERP
+connect to the browser that began it with a `SameSite=Lax; Secure` cookie, and
+relaxes that only for a loopback API outside a deployed environment. The stack
+served the app at `dayone.localhost` and the API at `localhost`: two sites, so
+the cookie would not come back and every connect would end in
+`browser_mismatch`. The app is now `dayone.feoh.localhost` and the API
+`api.feoh.localhost`, the shape production has. Rejected: booting the API
+non-deployed, or a switch that relaxes the cookie in a deployed one, because
+either turns off the guard the rehearsal should be exercising. Only Chromium
+resolves these names by itself, so everything outside the browser stays on
+`127.0.0.1`. The suite reads the names from `tenant.json`, which also ends the
+need to repeat moved ports to Playwright, and it no longer reuses a server
+already on the web port: that build would call the API by another name.
+
+**The webhook brings the payment back, not the sweep.** Production runs both.
+The sweep is the backstop and runs every six hours, so on a first day a
+customer hears through Intuit's webhook. Shortening the sweep for the test
+would rehearse a setting nobody runs. The suite signs and posts the delivery
+itself: the API listens on the host's loopback, which a container cannot reach.
+
+**The recorded sandbox company, made payable.** The journey uses the company
+recorded from Intuit's sample data because its chart (nested accounts sharing
+a name, inactive records) is what the walkthrough failed on. It could take a
+bill but not be paid. Its bills now come from `qbo_records.py`, whose shapes
+are compared with real recordings, `/__qbo/pay-bill` pays them, and
+`billpayment` and `cdc` answer. A browser that clicks Connect cannot add
+`fake_company=sandbox` to the consent URL, so the existing company cookie
+selects it. Rejected: rewriting the request in Playwright, which would no
+longer be the navigation the product makes, and using the fake's default
+company, whose handful of accounts proves little.
+
+**No shortcut stands in for a screen.** Requests the test makes itself are
+the person in QuickBooks, Intuit's webhook, and reads that wait for work done
+after a response. Each such wait is followed by a freshly loaded page that must
+show the result. The admin who keys the bill is refused as its approver and
+the invited AP Manager signs it, which is what the product tells them to do.
+
+**One part stays by hand.** A fake cannot show a change on Intuit's side, so
+`pnpm test:erp:qbo-live` is run once per release against a connected sandbox
+company, and the release docs and `/release-readiness` now say so.
+
+## 939. A buyer gets back to a punch-out session they left: the panel lists their own open sessions on the catalog (closes the punch-out follow-up of the round of 2026-12-24; follows §650, §913, §916)
+
+**Problem.** `PunchoutModal` held a session only while it was open, and only one it had started. Closing it, or reloading `/catalogs`, left a `pending` or `returned` session that no page listed or opened. A cart the supplier had already returned could be converted through the API (`GET /api/catalogs/punchout/sessions/{id}`, then `/convert`) and not from the app, so the buyer shopped again.
+
+**Decision.**
+
+1. **`GET /api/catalogs/{catalog_id}/punchout/sessions` lists the caller's own open sessions on a catalog.** Open means `pending` or `returned`, the two a buyer can still act on. Own means `requested_by_user_id` is the signed-in user, whatever their role: an admin sees no more than a clerk. The roles are those of the session read (admin, ap_manager, ap_clerk, cfo), the catalog is resolved in the caller's entity scope first (the same 404 as every other catalog route), and the sessions are scoped the same way.
+2. **Each row is a summary** (`PunchoutSessionSummary`: id, catalog, status, line count, total, currency, started, returned). The BuyerCookie, the start URL that carries it and the cart lines stay on the session read. The list is a way to a session, not a second copy of one.
+3. **Opening a row is the session read the panel already makes.** `resume` calls `getPunchoutSession` and hands the answer to the same state a started session uses. So the cart, a `cart_refusal` and the overdue note of §916 show on opening with nothing written for them, and the one timed re-read covers a resumed session too.
+4. **Returned carts first, then the newest, cut at 20** (`OPEN_PUNCHOUT_SESSIONS_LIMIT`). Nothing closes a session a buyer walked away from, so `pending` rows pile up; the order keeps a cart waiting to be converted on the list.
+5. **In the panel the list sits under Start** ("Sessions you left open", `PunchoutResumeList`), shown only when it is not empty. Start stays the lead action. A list that cannot be loaded is stated in place with a Retry and does not block Start.
+
+**Rejected.**
+- *Listing every open session in the workspace or entity to the managing roles.* The session read does not check who started a session, so this would not have widened what a manager can reach by id. But it turns one buyer's abandoned tabs into everyone's list, and a cart converted by someone other than its buyer raises the requisition in the converter's name. Own sessions answer the follow-up; a shared queue is a different feature.
+- *Remembering the session id in the browser* (`localStorage`, or a `?session=` parameter). It would not survive another device or a cleared profile, and it stores the id of a row whose read carries the BuyerCookie.
+- *Returning whole sessions from the list.* It would need `last_cart_refusal` and the clock read per row, and a second place for the overdue rules of §916 to drift.
+- *Reopening the newest session automatically.* A buyer with a returned cart and a newer abandoned start would land on the wrong one; the choice is theirs.
+- *Paging the list.* Past twenty open sessions on one catalog the buyer needs the abandoned ones closed, not a second page of them (a follow-up).
+
+**Cost.** One more request each time the panel opens. A `cfo` may call the endpoint and always gets an empty list, since a `cfo` cannot start a session; the role list was kept equal to the session read's so the two cannot disagree. Sessions started before this change are listed like any other.
+
+**Where it is pinned.** `backend/tests/test_punchout.py`: own sessions only; `pending` and `returned` only, returned first; one catalog's only; the summary's exact keys with no BuyerCookie anywhere in the body; the cap; every role, 401 unauthenticated, 404 across tenants and for an unknown catalog. `backend/tests/test_procurement_entity_scope.py`: the route is a 404 from another entity. `frontend/src/lib/types/catalog.test.ts`: the panel offers only what it can act on and opens a session through the session read. `frontend/tests-e2e/catalogs/punchout-currency.spec.ts`: a returned cart is resumed and offered for conversion; a resumed session that has waited says so on opening.
+
+Docs: `backend/docs/procurement-catalogs.md` (§ Getting back to a session the buyer left), `backend/docs/api-surface.md`.
+
+## 940. A level open to everyone is short of a CFO when the workspace has none, and the workflow says so when it is saved (completes §922; closes its follow-up)
+
+**Problem.** A level that names nobody is open to everyone who may approve. Past `require_cfo_above` only a CFO's signature counts, so the level is open to the workspace's CFOs. §922 counted it as open to somebody in every case. In a workspace where nobody active holds the CFO role, an invoice above the limit waited at such a level: each manager was refused with `approval_cfo_required`, no exception was opened, and nothing on the workflow said it would happen.
+
+**Decision.**
+
+1. **Counted as short only when there is no CFO at all.** `approval_chain.cfo_shortfalls` takes `no_cfo`. With it, a level from the current one on that names nobody and still waits for a signature is reported, with no blocked seats. Without it the count is §922's, unchanged. A named level is counted as before in both cases.
+2. **One reading of "an active CFO".** `approval_chain.workspace_has_active_cfo` is `active_cfos` asked of every member: the membership and the account are active, the roles in that workspace grant `invoice.approve`, and one of them is `cfo`. Both go through `_active_signers`. A CFO whose membership or account is switched off counts as none.
+3. **Asked only when it could change the answer.** `find_conflicts` asks when the CFO gate applies to the invoice and its chain, from the current level on, has a level naming nobody. The gate is `cfo_signature_required`, as before, so an invoice at or below the limit reports nothing.
+4. **The same exception, the same code.** The row is an `approval_chain_conflict` with `exception.approval_chain_cfo_shortfall`, opened at §922's three moments and deduplicated as §922 does.
+5. **The workflow carries a warning.** `workflow_signability.open_levels_past_cfo_limit` finds each level of a `chain` step that names nobody and can apply above the step's `require_cfo_above`. `approval_warnings(steps, has_cfo=False)` adds them as `workflow_level_open_without_cfo` (`params.step`, `params.level`). The single-workflow response of create, edit, import, restore and read carries it, and the builder shows it above the canvas with §921's warnings, in six locales.
+6. **A warning, never a refusal.** Whether the workspace has a CFO is a fact about the day (§921 judged nothing of that kind). A CFO who joins mends it with no edit to the workflow, and the limit may be meant for one who is about to.
+7. **Worked out on every read.** The warning goes when a CFO is active and comes back when the last one leaves. The workspace is asked only when the steps have such a level, so most reads make no extra query.
+
+**Choices made.**
+- A level whose `max_amount` is at or below the limit is not warned about: the gate applies above the limit, and the level stops at it. Routing rules and exchange rates are not worked through, as for §921's warnings.
+- A level whose minimum is above its maximum is left to its own refusal.
+- An `all` level that names nobody still waits for one signature, so it is reported until it has one.
+- A level whose mode cannot be read is stuck for another reason and is not reported as short of a CFO.
+- The list of workflows still sends `null` for `approval_warnings`.
+
+**Left as is.**
+- A workspace with a CFO whom segregation refuses on the invoice, or who has signed another level, is not reported for an open level. Only "nobody at all" is counted.
+- The exception's sentence is §922's. Its first way out (an approver named on the level makes a CFO their delegate) does not fit a level that names nobody. The headline is true, and the workflow's warning names the real way out: give someone the CFO role, or change the limit.
+- The phone has no workflow builder and shows no such warning.
+- Nothing is sent when the last CFO leaves. The warning is seen when the workflow is next opened, and the exception when an invoice next stops.
+
+**Rejected.**
+- *Refuse the save.* It would stop an admin setting the limit before appointing the CFO, and would refuse every edit to a stored workflow the day the last CFO left.
+- *A second definition of "CFO" for the workspace-wide question* (the role alone, without the right to approve). The gate would still refuse that person.
+- *Ask on every read of a workflow.* One control-plane query per read for a question most workflows cannot raise.
+- *A new exception sentence in this change.* It needs the invoice-warning catalogue, six web locales and the phone's messages; tracked as a follow-up.
+
+**Where it is pinned.** `backend/tests/test_open_level_without_cfo.py`: the count with and without a CFO, named levels unchanged, levels at or below the limit, a deactivated CFO, the sweep's row and its dedupe on real Postgres, and the warning on save, read and after the CFO returns. `frontend/src/lib/api/codedRefusals.test.ts`: the sentence in six locales.
+
+Docs: `backend/docs/workflow-design.md`, `backend/docs/services-map.md`.
+
+**Not verified.** The translations have had no native reader.
+
+## 941. The escalation sweep gives an invoice in review its missing workflow, dated to when it entered review (closes the §891 follow-up (c); follows §891, §922)
+
+**Problem.** The escalation sweep selects workflow instances. An invoice stored before every path created one (§891) has none until a write needs it, and while it waits in review nothing writes. So a chain level's waiting time was not counted on such an invoice until its first approval created the instance, and an approval that was overdue was not passed on to the level's escalation targets. Nothing was approved that should not have been.
+
+**Decision.**
+
+1. **Each sweep first gives every invoice at `ready_for_review` with no instance, under a workflow whose approval step is a chain, its instance** (`approval_escalation._give_instances_to_reviews`), then sweeps as before, so the invoice is in the same tick's pages.
+2. **Through the existing owner.** It calls `workflow_engine.ensure_workflow_instance` and nothing else, so the instance is the one an approval would have created: the entity's active workflow, outside any experiment, marked `created_late`, with whoever the trail shows keying the bill added to the segregation set.
+3. **The approval step is dated to when the invoice entered review.** That step's `created_at` is level 0's clock. `ensure_workflow_instance` opened it at the time of the write, which was right for an approval (the step closes at once) and wrong for a sweep: every such invoice would have looked new on the first sweep, however long it had waited. It now opens the step as of:
+   - the audit trail's latest move to `ready_for_review`, which every transition writes;
+   - where the trail holds none, the invoice row's `updated_at`. The move into review wrote the row and a later write only moves it forward, so it is never earlier than the truth. A level can be passed on late on it, never early.
+   This is in the engine, not the sweep, so the step says the same whichever write created the instance.
+4. **So a first sweep passes on only what the record says is overdue.** An invoice that entered review two days ago under a 24-hour level is passed on at once. That is the escalation it was owed, not a side effect.
+5. **The instance is kept whether or not anything is overdue.** The next sweep's page no longer holds the invoice, and the level's clock is on a stored row.
+6. **One invoice per transaction, under its row lock, status read again.** Every door that creates the instance takes the invoice's row and looks again under it (§891). The sweep takes the same lock first, in id order. Whichever holds it creates the instance; the other waits and finds it. An invoice approved or rejected since the page was read is left alone. The lock order is the doors': invoice, then definition.
+7. **An entity with no active workflow, or one whose approval step is not a chain, is asked once per sweep, before any lock.** Its invoices are passed over with nothing written, as §891 leaves them: without a chain nothing can be passed on and the sweep's pages never read the instance (`approval_chain.CHAIN_SNAPSHOT_MARKERS`), so freezing one would only stop a later edit of the workflow reaching the invoice. It gets its instance from its first approval, as before.
+8. **An invoice outside review is not touched.** No level is waiting on it. It still gets its instance from the first write that needs it.
+9. **An invoice that raises is counted as a failed instance** and the rest of the tenant is swept, as for an instance that raises.
+
+**Rejected.**
+- *Selecting invoices as well as instances in the sweep's own query, and following the chain with no instance.* The chain's levels would have nowhere to be recorded (§891).
+- *Building the instance in the sweep.* A second way of making one, which would drift from the first.
+- *Creating it only when something is overdue, and rolling back otherwise,* as the sweep does for a chain nobody has approved. Each tick would lock the invoice and the workflow, insert and undo, for every such invoice.
+- *Starting the clock at the sweep.* Simple, and it adds the level's whole escalation time to an invoice that may already have waited longer.
+- *The invoice's `created_at`, or `pending_since`.* Both precede the review: a bill uploaded a month ago and submitted this morning would be passed on at once.
+- *Only instances whose steps are a chain.* It needs the frozen steps to tell, which is the instance.
+- *A data migration.* §891 rejected it, and it would freeze history too.
+
+**Cost.** One more query per tenant per sweep, an anti-join on `workflow_instances.invoice_id` (indexed), usually empty. A chain workflow is frozen onto such an invoice at the sweep and not at its first approval, so an edit to the workflow between the two no longer reaches it. That is what holds for every invoice created with its workflow.
+
+**What changes for such an invoice.** Its instance exists from the first sweep after it enters review, so it is `created_late` from then: nothing approves it unattended, as before. Its approval step's age is the review's.
+
+**Where it is pinned.** `backend/tests/test_approval_escalation_reviews_without_instance.py`, on real Postgres: an overdue review is given its instance and passed on, with the step and level 0 dated to the trail's latest entry; one not yet overdue gets the instance and no escalation, a second sweep changes nothing, and it is passed on once its hours have run; a second sweep after an escalation changes nothing; with no trail the clock is the row's last write; no active workflow writes nothing, twice; a draft and a paid invoice are left without an instance; a sweep that starts while a door holds the invoice's row waits for it and leaves one instance.
+
+Docs: `backend/docs/workflow-design.md`.
+
+**Not verified.** No production database was read, so how many invoices this reaches is not known. With `FEOH_AUDIT_MODE=lambda` the trail is written by a queue worker; these invoices entered review before §891, so their rows have long arrived. Until the first sweep after this is deployed reaches such an invoice, `review._escalation_will_come` still answers "no" for it (no instance), so the §922 refusal does not apply there; it is in the round's follow-ups.
+
+## 942. The phone records a payment's US-dollar figure from its History row, offered by the server's verdict, and filters History to the payments that need one (closes the §915 follow-up (c))
+
+**Context.** §907 and §912 gave the web a form for a completed payment's US-dollar figure, a row verdict (`usd_figure_refusal`) and a filter (`?needs_usd_figure=true`). §915 put the recorded figure on the phone's History row, read-only. A workspace that keeps its 1099 figures from the phone could see which payment had one and could neither record one nor list the payments without.
+
+**Decision.** The phone's History (Pay tab) gets the web's filter and form, through the same route and the same permission. Nothing on the server changed.
+
+1. **The filter is a chip, "No USD figure", answered by the server.** `PaymentStore.setNeedsUsdFigure` re-reads `GET /api/payments?needs_usd_figure=true`, the 1099's own predicate (§912); the phone restates no rule. It is shown to holders of `payment.record_external`, the web's condition, and stays while it is on so it can be turned off. It sits outside the list body, which draws nothing above a spinner, an error or an empty state. The filtered list has its own offline cache key: under one key the payments that need a figure would be served offline as the whole history. It is not kept between sessions (`reset()` turns it off).
+2. **The row action comes from the verdict alone.** `Payment.usdFigureVerdict` reads `usd_figure_refusal`. No verdict (an older server) offers nothing; the role refusal, a payment not completed and one that already states its dollars hide the action; any other refusal (today, a correction in a filed year) keeps it on the row, disabled, with the localized sentence, as on the web. With a figure recorded it reads "Correct USD figure". The client also asks for the permission, so a verdict cannot offer what the reader's session does not hold. **The verdict is not written to the offline cache**: it is about one caller at one moment, so a saved copy offers nothing.
+3. **The action is a button under the row, not inside it.** The row is one merged announcement that excludes its children; a button inside it would have no name and no action for a screen reader. The button is its own node, named with the payment's reference ("Record USD figure, REF-7"). It is a semantics container: without that, Flutter merged its name and its tap into the row's announcement, which a test caught.
+4. **One dialog records and corrects** (`widgets/record_usd_figure_dialog.dart`), like the web's. It states what the payment paid, in its own currency, and compares nothing. The amount field uses `MoneyInputFormatter` for US dollars; the body is built by `utils/usd_figure_input.dart` from the text typed (dollars and cents, at most 13 integer digits, more than zero) and sent as a JSON string. No `double` is involved. The rate date is a calendar day kept as `YYYY-MM-DD` text, picked from a calendar capped at the reader's today; its window around the payment is the server's to state.
+5. **The plausibility refusal is a question the same person answers (§908).** On 409 `payment_usd_figure_implausible` the sentence is shown with the server's expected figure, rate and date, and the button becomes "Save $X anyway", which re-sends the refused body with `acknowledge_implausible: true`. The confirmation stands only while the fields still state the refused figure. The fields are locked while a call runs, so the web's "changed while it was being checked" case cannot arise and has no string. If the three figures cannot be stated the question is still asked, without them: a missing sentence would leave "Save anyway" beside a generic failure.
+6. **Every `payment_usd_figure_*` code is localized** (`coded_refusal_messages.dart`, seven codes, in each catalogue, the translations taken from the web's where the sentence is the same). A refusal the build cannot state falls back to the form's own failure sentence, never the server's English. The rate is shown with its digits as sent and the reader's decimal separator, not through a number type.
+7. **`ApiClient` gains `put`**, built like `patch` on the shared send and response handling, so a 401 and a session renewal behave as on every other verb.
+8. **After a save the list is re-read** rather than patched with the response: the row needs a fresh verdict, and under the filter it leaves the list.
+
+**Rejected.**
+- *A role check for the action.* The route is behind a permission a custom role can hold; the verdict already includes it.
+- *Tapping the row to open the form.* A row that is sometimes a button, with nothing visible saying so, and no place for a disabled state with its reason.
+- *Caching the verdict with the row.* Offline it would offer a form that cannot be sent, on another day's answer.
+- *Patching the row from the `PUT` response.* `PaymentResponse` carries no verdict, so the row would lose its action until the next refresh.
+- *A separate screen for the payments that need a figure.* The web filters History; a second list would need its own states and its own entry point.
+
+**Not done.** The web's per-vendor list on `/tax` (§910) and History's vendor filter (§915) are not on the phone. History on the phone is still one page of 20, so with the filter off an older payment that needs a figure may not be on screen; with the filter on, only the first 20 that need one are (`docs/followups.md`).
+
+**Where it is pinned.** `mobile/test/utils/usd_figure_input_test.dart` (the body, the amount as text, the confirmation); `mobile/test/stores/payment_store_test.dart` (the query, the separate cache key, the `PUT` body, the coded refusal, `reset`); `mobile/test/screens/payments_screen_test.dart` (the chip and its gate, the action per verdict, its screen-reader name, no action from a saved copy, the form's field errors, the record, the question and its confirmation, another refusal never raw); `mobile/test/l10n/coded_refusal_messages_test.dart` (each code, against the backend's literals).
+
+Docs: `mobile/CLAUDE.md`, `mobile/docs/feature-status.md`, `mobile/docs/project-structure.md`, `mobile/docs/i18n.md`.
+
+**Not verified.** No device or emulator run. The translations written for the phone alone (six sentences in five languages) have had no native reader.
+
+## 943. An import assigns its whole file to a running experiment in one write, and does the least it can under the workflow's lock (closes the §891 follow-up (c) "a large import holds the workflow, and a running experiment, until it commits"; follows §868, §891)
+
+**Problem.** Since §891 every imported row gets its workflow instance, and a `new` or `rejected` row can join a running A/B experiment. The instances were created one row at a time. For each row the import queried the experiment under `FOR UPDATE`, copied its whole `assignments` map, added one entry and wrote the map back, then inserted the instance and flushed. A file of N rows cost N locked reads and N rewrites of a map that grew with each, all between taking the workflow's share lock and the commit. Saving an edit to that workflow, and creating any other invoice under the experiment, waited for all of it.
+
+**Decision.**
+
+1. **One call assigns many invoices.** `workflow_experiments_runtime.assign_experiment_variants(db, invoices, defn)` reads the candidate experiments under their lock once, picks each invoice's arm, and writes each matched experiment's `assignments` once (`_record_assignments`, the only writer at assignment time). `maybe_assign_experiment_variant` is that call for one invoice, so the two paths cannot drift.
+2. **The arm is unchanged.** It is `assign_variant(invoice id, experiment id, split)` per invoice, as before: a stable hash with no clock and no randomness, so an invoice gets the same arm alone or in a file. The matching rule is unchanged too (most recently started running experiment on the definition whose entity is the invoice's or none). A test assigns a file's invoices again one at a time and compares the maps.
+3. **A file's instances are created together.** `workflow_engine.create_workflow_instances(db, invoices, definition=…, settled=…)` builds every instance and flushes once. The import calls it in place of a loop over `create_workflow_instance`. History rows (`done`, `paid`) are passed as `settled`: no experiment, and `completed` from the insert, as in §891, where each was inserted `active` and then updated. A file with no row entering the workflow does not query the experiment at all.
+4. **Both locks are still held to the commit, from the same point.** The definition's `FOR SHARE` (§868) and the experiment's `FOR UPDATE` are taken after vendor resolution, the duplicate and warning checks and the import's own audit rows, which is where §891 put them, and nothing follows them but the commit. What runs under them is now one read of the experiment, one `UPDATE` of it, and one flush carrying the instances and the assignment audit rows, whatever the file's length.
+5. **One audit row per assigned invoice, as before,** on the invoice's own trail (`invoice.experiment_assigned`).
+6. **A failed assignment records nobody.** The engine has always swallowed a failure here and frozen the live steps. The runtime now puts each experiment's map back before it raises, so an invoice that fell back to the live steps is not counted in an arm it never ran. For a file that means no row of it is assigned, not the rows before the failure.
+7. **The locked read replaces what the session already held** (`populate_existing`). A session that had loaded the experiment before taking its lock would otherwise add to a stale map.
+8. **The guard of §891 accepts either door.** `tests/test_invoice_workflow_instance.py` passes an `Invoice(...)` site whose function awaits `create_workflow_instance` or `create_workflow_instances`.
+
+**Why the hold is not shorter.** It cannot start later: it is already the import's last step. It cannot end sooner without giving up something earlier decisions established:
+- *Releasing the definition before the commit* (a transaction of its own for the freeze) reopens §868: an edit, or a seat handover, could land after the steps were frozen and before the invoices exist, and the rows would commit with steps naming an account that is gone.
+- *Committing the file in pieces* lets an edit land between two rows of one file, and a failure half-way leaves half an import, where today a file commits whole.
+- *Reading the experiment with no lock and merging the entries in SQL* (`assignments || :new`) would let a file's rows be assigned without waiting for another invoice's commit, but the PATCH of an experiment's arms takes that row lock to decide on what is recorded (an experiment with assignments cannot have its measured fields rewritten). An assignment landing beside it unlocked could be recorded under arms rewritten after its snapshot was frozen.
+
+**Rejected.**
+- *A spy-only test of the writer.* A flush between two calls would pass it. The test counts the `UPDATE workflow_experiments` statements on the wire: one for a twelve-row file, with one `FOR UPDATE` read.
+- *Assigning before the warnings, to batch with the invoices' own flush.* It would take both locks earlier and hold them through the duplicate checks.
+- *A table of assignments, one row per invoice.* It removes the rewritten map altogether and is the better shape at volume, but it is a migration on every tenant and a change to the readout, for a cost this decision already makes constant per file.
+
+**Consequences.**
+- A workflow edit and other invoice creation under the experiment still wait for an import, from its last step to its commit. That stretch no longer grows by a query and a rewrite per row.
+- In `lambda` audit mode each assignment's audit row is a queue send, made under the locks, one per assigned row. Local mode adds them to the same flush.
+- The map and the audit rows are written in one savepoint, so when an audit row cannot be written the rows already added for earlier invoices are taken back with the map. In `lambda` audit mode a message already queued cannot be recalled: those say "assigned" for invoices that were not. The readout reads `assignments`, not the trail, so no figure is wrong.
+
+**Not verified.** Nothing was timed: no import was measured before or after, and no experiment has run beside an import outside the tests. `lambda` audit mode was read, not run.
+
+## 944. A workflow has one approval step, and no save takes a second or a parallel one (closes the follow-up on two approval steps with the same type name; follows §883, §921)
+
+**Problem.** The engine reads one approval step: the first of its kind in the invoice's frozen steps. The builder let an admin add another, every door stored it, and nothing said that nobody would be asked for it.
+
+- The "High-value CFO routing" template was built on it: a condition, a manager step and a CFO step. An invoice of any amount was approved by one approver of any role. No code runs a condition step outside the dry run.
+- With the first step switched off and the second on, approval was off altogether.
+- The builder's `parallel` step had the same defect in a worse form. "Parallel Approval" named people per branch, and only the dry run read it. The "Parallel approvers" template promised that finance and the department head both sign, and one approver was enough.
+
+**Decision.**
+
+1. **Refused where steps are stored or put in force** (`services/workflow_gates.py`): `workflow_second_approval_step` (`params.step`, `first`) and `workflow_parallel_approval_step` (`params.step`), in all six languages. Both say to add the approvers as levels of the one approval step. 422 on create, edit and import; FastAPI's list for an experiment's arms; 409 for stored steps on a restore, a switch-on (the arms of an experiment running on the workflow included), an experiment's start and the adaptive threshold.
+2. **A switched-off step counts,** as in §921: switching it on is one click on the same steps, and the first is the one read whether it is on or off.
+3. **The step library no longer offers the parallel step.** A second approval step can still be added on the canvas, so that one can replace the other. The editor says at once that it is not enforced, and does not send the save.
+4. **The two templates ask for what they describe.** "High-value CFO routing" is one approval step with `require_cfo_above` 10,000, which the approval enforces. The amount is now "above", as that limit reads, not "at or above", and is in the workspace's reporting currency. "Parallel approvers", now called "Two approvers", is a chain of two levels, Finance and then Department head. One person signs one level, so two people are needed before anyone is named; the description says to name them. The template keys are unchanged.
+5. **Nothing stored is rewritten.** A definition holding such a step opens, with a warning above the canvas that names it, and can be renamed or switched off through the API. In the editor a save needs the step removed first. One that is active stays active. An invoice on frozen steps is approved as before, by the first approval step alone.
+6. **A dry run of a stored one says it in `warnings`.** The path still lists the step.
+
+**Rejected.**
+- *Enforcing the second step as a further gate.* Invoices in flight would start to need signatures nobody planned for, and the engine keys an invoice's open step on the kind (`WorkflowStep.step_number` is the position in the canonical list), so two of one kind need a second model of progress. A chain already has levels, with escalation, delegation and one level per person.
+- *Turning a second step into a level at save.* Two strategies, two sets of limits and a condition between them have no single translation. A guess could be the weaker one.
+- *Refusing only the second approval step.* A parallel step is the same promise, and its template was the plainer case.
+- *Refusing a workflow that is already active.* Its new invoices would have nothing to follow.
+
+**Known limits.** A stored active workflow says nothing until an admin opens it. Conditions, webhooks, emails and delays are run by nothing but the dry run either; a condition that skips approval errs towards asking, and is a follow-up. A second `erp_export` or `extraction` step is still ignored; neither is an approval.
+
+**Where it is pinned.** `backend/tests/test_workflow_gates.py`: every door, the mend, a frozen invoice, the app's own steps, and two people on the dual template. `backend/tests/test_workflow_templates.py`: the CFO amount. `workflowSteps.test.ts`, `codedRefusals.test.ts`. `tests-e2e/workflows/step-add-remove.spec.ts`, `detail.spec.ts`.
+
+Docs: `backend/docs/workflow-design.md`, `api-surface.md`, `services-map.md`, `adaptive-workflows.md`; the help guide on designing workflows.
+
+**Not verified.** The five translations have had no native reader. No stored production definition was read, so whether a workspace has such a step is not known.
+
+## 945. An admin can replace an invoice's approval steps when nobody can approve it under them (closes a follow-up of the round of 2026-12-22; follows §868, §885)
+
+**Problem.** An invoice keeps the workflow steps it was entered with. When its own approval step holds a value no approval can be decided on, correcting the workflow does not reach it, and neither does a rejection and a resubmit (§885). The only way out was to delete the invoice and enter it again, losing its comments, matches and history. The refusal for an unusable maximum amount did not even say that: it asked for the workflow to be corrected, which changed nothing.
+
+**Decision.**
+
+1. **`POST /api/invoices/{id}/replace-approval-steps`, for an admin, replaces the frozen steps with the active workflow's** and starts the approval from the first level. It has its own router (`api/approval_steps.py`) and service (`services/approval_steps_repair.py`).
+2. **It is open only while the steps are what stops the approval.** The invoice is in review, `steps_are_unreadable` holds, an approval of this invoice is refused for such a value now, and one starting afresh would be too. The first test alone was not enough: it judges every level, so an invoice that never meets the bad one, or whose started chain can still be signed, would have been offered an easier workflow. Those are refused (409 `invoice_steps_not_replaceable`), as is a repeat.
+3. **The active workflow must be able to take over**, or 409 `invoice_steps_no_replacement` with `params.reason`: `missing` (none is switched on, and none is created), `no_approval` (its approval step is absent or off, which would turn broken controls into none), `unreadable` (on any level, met or not), `no_approver` (the people left could not complete the invoice without this admin). The last matters because the action works once: afterwards the steps can be read. A step or level that names nobody takes any approver, so it is judged too: it needs an active member holding `invoice.approve`, through a custom role as well, who is neither this admin nor refused by segregation, and who is a CFO where the CFO limit applies. One person signs one level, so the levels are judged together. In a workspace with one admin and clerks the action is refused, and says to give someone approval access.
+4. **It is decided under locks:** the invoice, then its instance, then the workflow `FOR SHARE`, as a new invoice takes it (§868). The page's verdict (`replace_steps` on `GET /review-actions`) and the door ask one function.
+5. **The admin joins the invoice's segregation set.** They chose, by the workflow they switched on, who signs. Entering the invoice again would have made them its uploader, so this gives them nothing that did not. They cannot approve it, unless the workflow's step opts out of segregation, which holds for an uploader too.
+6. **No approval carries over.** The chain is cleared and its clock starts now. The review round advances, so every Approve link sent earlier stops working. Signatures already given are listed on the audit row.
+7. **`invoice.approval_steps_replaced`** holds both versions of the steps, both definition ids and the discarded signatures.
+8. **The old steps come back when they apply again.** Whether the invoice meets the bad level can depend on its amount or coding. Someone could raise a $500 invoice into a bad level that starts at $10,000, replace the steps, and lower it again, and the CFO the old steps name would no longer be needed. So the replaced steps are kept on the workflow instance, and `restore_replaced_steps` puts them back once an approval under them would not be refused. It judges the invoice, not who edited it, so two people doing the edits, or an edit made after the replacement, change nothing. It is asked by every edit that can move the routing (`PATCH`, in any status before approval; an approver's correction, where the restored steps then decide that same approval; the agents that re-point a PO), by an AI read before it moves the invoice on, by Submit for review, and by the approve door itself. The approve door alone was not enough after a read: its refusal rolls the steps back, so the page went on offering Approve to someone it refuses and not to the approver it needs. A recall is judged on the steps the next approval would put back. The approval starts over, no signature or Approve link given under the replacement counts, and `invoice.approval_steps_restored` records it.
+9. **Nothing approves an invoice by itself while it runs on replaced steps**: not the amount floor at Submit, and not an AI read (`approval_steps_replaced`). A person signs it. The segregation set does not cover this, because an admin who uploaded the invoice is not added to it. Once its own steps are back, their rules apply as if they had never been replaced.
+10. **The web asks for unsaved edits to be saved first.** The action closes the invoice dialog. The button is disabled with that reason; it does not save by itself, because a save can change whether the action is open.
+11. **The refusals point to it.** `params.way_out` is `replace_steps` while the action is open, now on `approval_max_amount_misconfigured` as well as `workflow_approval_invalid`. The web and the phone state it; the phone says it is done on the website.
+
+**Left as is.**
+- `way_out: "reenter"` stays where the action is not open: an approved invoice whose recall is refused (§885), or a started chain that can still be signed. The recall itself is unchanged.
+- The steps are the workflow's own, never an experiment's variant. An assignment the invoice already had in an experiment is not removed, so its result still counts there.
+- An open `approval_chain_conflict` row is not closed.
+- No webhook is sent. The invoice's status does not change.
+- An invoice raised into the bad level and left there is approved, at that amount, under the active workflow. That is what the action is for.
+- The kept steps are not rewritten when someone they name leaves (§868). If they come back, that approver has to be replaced by entering the invoice again. So does an admin who replaced the steps and is themselves the approver the old ones need: they stay in the segregation set.
+
+**Rejected.**
+- *Offer it whenever `steps_are_unreadable` holds.* See 2.
+- *Correct only the bad value.* Nobody can say what a value that cannot be read was meant to be.
+- *Do it by itself when the workflow is corrected.* Changing who signs an invoice in flight needs a person and an audit row that names them.
+- *Refuse the admin who changed a routing field in this round.* Two people can share the edits, and an edit can follow the replacement. The audit trail could not be relied on to say who it was either: with `audit_mode` `lambda` the row is written by a queue and may not be there yet.
+- *Refuse the edit that would bring the old steps back.* A real correction would have to be made by deleting the invoice.
+- *Ask for a written reason.* The audit row holds the old steps, which are the reason.
+- *Leave the admin out of the segregation set.* One person could switch on a workflow and then approve under it an invoice that had been held.
+
+**Where it is pinned.** `backend/tests/test_approval_steps_repair.py`, on real Postgres. `backend/tests/test_invoice_uploader_stamping.py` lists the new writer of the segregation set. `codedRefusals.test.ts`, `coded_refusal_messages_test.dart`, `tests-e2e/invoices/review-verdict.spec.ts`.
+
+Docs: `backend/docs/workflow-design.md`, `backend/docs/workflow-snapshots.md`, `backend/docs/api-surface.md`, `backend/docs/api-reference.md`, `backend/docs/services-map.md`, `docs/authentication.md`, `docs/user-management.md`, `frontend/docs/component-library.md`, `mobile/docs/i18n.md`, both `CLAUDE.md` files.
+
+**Not verified.** The translations have had no native reader.
+
+## 946. A sanctions hold is reviewed on its own vendor's screening, and a merge refuses a duplicate with an unresolved hit (closes the merged-screening follow-up; follows §477, §889, §917)
+
+**Problem.** A vendor merge moves the duplicate's `sanctions_checks` onto the canonical by rewriting `vendor_id`, and "this vendor's stored screen" was the newest check on the vendor. Suspected from reading, then reproduced end to end. After a merge with a more recently screened duplicate:
+
+- the review queue showed the duplicate's result beside the canonical's hold;
+- adjudicating stamped that result, and the stamp lifts the hold in the run gate and the ERP push. A reviewer could clear a `match` by judging another vendor's screen;
+- revoking a cleared `match` read the duplicate's `clear` and skipped the payment block and the card closing it owes;
+- the risk score lost the canonical's own hit.
+
+The live pre-payment screen was never affected: it screens the vendor being paid, and honours an adjudication only for that exact result.
+
+A second gap mattered more. The merge refused a duplicate whose payments were blocked, but a `review` never sets that block, and a `match` can be unblocked by hand. Both still hold the duplicate's payments, and that hold is read from the invoice's vendor, so a merge into a clean vendor ended it with nobody having judged it.
+
+**Decision.**
+
+1. **A check records the vendor it screened** (`sanctions_checks.screened_vendor_id`, migration 0202). The insert fills it, so no writer can forget it, and no merge rewrites it.
+2. **One reader decides which screen is a vendor's own** (`services/screened_vendor`): the queue, adjudicate, revoke and the risk score use it.
+3. **An unrecorded origin is not guessed.** A check stored before 0202 is the vendor's own only where no merge into its vendor has happened since, the test §917 uses. A merge records those before it moves anything. Otherwise it is unknown, and while it is the newest candidate the vendor has no screen to adjudicate (`sanctions_adjudication_no_screen`). A fresh screen settles it. An older check known to be the vendor's does not stand in, since the unknown one may be newer and its own.
+4. **Revoking a match always re-applies the block,** from the adjudication being revoked, whatever the trail can still say.
+5. **A duplicate with an unresolved `match` or `review` refuses the merge** (409 `vendor_merge_unresolved_screen`), whatever the canonical's state. A canonical's own hold is cleared on its own screen, so it would not keep the duplicate's.
+6. **The history keeps every row, on both vendors, and says whose each is.** Hiding the merged ones would hide evidence.
+7. **Export and erasure follow §917.** A vendor's export holds the checks that screened it, wherever they are, and counts the ones it leaves to a merged vendor. Erasure is wider: every check on the vendor or that screened it.
+8. **Deleting the canonical hands moved checks back** to the vendors they screened. The delete used to remove a duplicate's trail and, by cascade, its adjudications.
+
+**Rejected.**
+- *Stop moving the checks.* It answers new merges only: rows already moved would still read as the canonical's.
+- *Backfill the column.* Nothing on a moved row says where it came from.
+- *Match the stored hash of the screened inputs to the vendor.* It includes the name and bank change, so any edit since would make the vendor's own screen look foreign.
+- *Carry the duplicate's hold onto the canonical.* It would freeze the canonical's unrelated invoices, and clearing it would need a screen of a name the canonical does not have. The block rule already refuses for the same reason.
+
+**Cost.** After the upgrade, a flagged vendor that was merged into since its last screen must be screened again before it can be adjudicated. A merge that used to go through may now wait for a reviewer.
+
+**Where it is pinned.** `backend/tests/test_merged_vendor_screening.py`, `test_migration_0202_sanctions_screened_vendor.py`; `frontend/src/lib/utils/screenedVendorNote.test.ts`, `codedRefusals.test.ts`; `frontend/tests-e2e/vendors/screening-modal-identity.spec.ts`.
+
+Docs: `backend/docs/vendor-risk-screening.md`, `backend/docs/vendor-management.md`, `backend/docs/data-enrichment.md`, `backend/docs/privacy.md`.
+
+**Not verified.** The translations have had no native reader.
+
+## 947. Ending a membership takes the person's address off that workspace's scheduled reports (narrows the §888 follow-up)
+
+**Problem.** §888 took an erased person's address off the reports of the workspace the erasure ran in. Leaving, being removed or deactivated, SCIM and a partner's offboarding left it there, so a former employee kept receiving the workspace's figures. If they then deleted their account from somewhere else, the workspace could no longer match the address at all.
+
+**Decision.**
+
+1. **The workspace that ends the membership changes its own lists, then.** A person's own account deletion still edits no other workspace's reports: each list is that workspace's configuration, and it is the controller of it. No admin confirms the removal. Someone meant to go on receiving a report after leaving is added again on purpose.
+2. **The removal is recorded in the transaction that ends the membership, and carried out after it.** Memberships are in the control plane and reports in the tenant database, so one commit cannot cover both. One `audit_outbox` row (`scheduled_report.member_left`) holds the addresses while they are still known: the account's as stored, and any this workspace invited the person at. It is acted on straight after the commit. The `audit-outbox` sweep, on by default, does whatever that could not: a crash, a tenant database that is down, a report being sent.
+3. **Ending access is never refused by a report, and never waits for one.** A send holds its schedule's row for its whole length. The run in progress may still reach the person; the next does not. An erasure is different and stays as §888 has it: it is refused, because it must not be reported done with the address still listed.
+4. **One chokepoint.** A flush listener on the membership model sees `is_active` set false and a membership or account deleted, which is how admin, SCIM, partner and bulk paths end one. `remove_membership` deletes with a Core statement no flush sees, so it calls the helper itself. A guard test fails on any other Core or raw statement that would end a membership.
+5. **It is safe to repeat.** The outbox id is the `correlation_id` of the audit rows, written in the same tenant commit as the lists, synchronously in every audit mode. A repeat finds them and does nothing, so an address an admin put back in between stays.
+6. **An address a member in force has is left,** checked when the removal is carried out: the person is already back, or a shared mailbox has a new holder. A recipient who is not a member matches nothing.
+7. **Switching the membership back on does not restore the address.** Each changed report gets a `scheduled_report.updated` row with `reason: membership_ended`, the report's name and the person's id, and no address, so an admin can see where to add it again.
+8. **A report left with nobody is paused,** as in §888: it does not fail every run, the panel shows it paused with no recipients, and it cannot be switched on until it names someone.
+9. **An erasure queues nothing.** It takes over, and deletes, whatever an earlier ending in that workspace still owed, so no copy of the address waits after it. A row that has been carried out keeps none either.
+
+No migration.
+
+**Rejected.**
+- *Change the reports first, then commit the ending.* A report being sent would refuse or delay a removal of access, and a control plane that then failed would leave a member off their reports.
+- *Best effort after the commit, with nothing recorded.* When the account is deleted its address is gone, so one failure would strand the address for good.
+- *A table for it.* The outbox already commits with the change, retries, backs off, counts what is overdue and is swept with the workspace.
+- *Call the helper at each door.* There are about ten in five modules, and the next would be missed.
+- *Restore on reactivation.* The person may be back in another job, and it would mean keeping the address.
+
+**Where it is pinned.** `backend/tests/test_report_leavers.py`, on real Postgres: every door for a sole and a shared account, a partner's offboarding and detach, a report held open by a send, a repeat after a lost stamp, a rollback, a rename in the same write, an erasure with a removal still owed, and the statement guard.
+
+Docs: `backend/docs/privacy.md`, `backend/docs/analytics.md`, `backend/docs/background-sweeps.md`, `backend/docs/database.md`, `docs/user-management.md`, `docs/environment.md`.
+
+**Still open.** Addresses stranded before this change: see the follow-up. An address the person changed is moved since §952. The CISO has not confirmed point 1.
+
+## 948. A payment control its departed writer weakened is listed for review, and only the segregation opt-outs are held at their safe value (closes the control-weakening follow-up of the #839 reviews; follows §169, §703, §729)
+
+**Problem.** When a partner's staffer leaves a client's workspace, the access they configured there is suspended: single sign-on, provider credentials, webhooks, domains, the intake address (§703). The settings that weaken a payment control were not. A CFO threshold raised, an approval step loosened, a segregation opt-out, another payment provider, another account to pay from: each stayed live, and nothing told the client who had set it.
+
+They cannot be suspended. None has a safe value to fall back to, and switching off a payment provider stops payments. Their readers are synchronous reads of `Organization.settings` on the money path.
+
+**Decision.**
+
+1. **Each control's writer is recorded** in `workspace_config_writes`, as the new kind `control`. No migration: `kind` is a string. The keys: `cfo_approval_above`, `workflow:<id>`, `experiment:<id>`, `exception_segregation`, `run_segregation`, `payment_rail`, `originating_account`, `bank_change_check`, `bank_change_role:<id>`.
+2. **"The vendor bank-change controls" are two things.** The dual control itself has no switch. What can be weakened is the remit-to change check (`fraud_rules.bank_change_enabled`) and a custom role that grants `vendor.bank_change.approve`.
+3. **Only a change of value counts.** Values are compared as the code that enforces them reads them: an amount as a number, a switch by its own rule, an approval step through its schema, a provider list by provider and not by position. The settings page sends every field on each save, so what an unset key already means is no change. A rename records nobody.
+4. **A leaver's controls are flagged, never suspended.** Flagged is `suspended_by_event` set with `suspended_at` null, so no reader of a suspension sees one. The partner path flags what the leavers wrote and what any dependent person wrote, and lists it in `partner.members_ended` under `controls_to_review`. The workspace's own removals flag what the person wrote while dependent, in a new audit row, `config.review_flagged`. The `suspended` list and every existing suspension are unchanged.
+5. **The page says they still apply.** The Suspended settings page has a group of its own, "Still in force, to review", with each control's present value, or a link to the workflow or the experiment. The threshold is sent with its currency, and the providers in parts (provider, environment, mode, card program and region), so the page can label them in the reader's language and a switch from sandbox to live is visible. Admins get a line in the existing notice, from a count of its own (`config_review_count`). The confirm route, its step-up and who may use it are the same. There is no Discard: a wrong value is changed where it is set.
+6. **No save lifts the flag,** as with a suspension.
+7. **The two segregation opt-outs read as on while flagged:** the exception queue's (`settings.exceptions.require_segregation`) and the payment runs' (`settings.payments.require_run_segregation`). They are the controls with a safe value. The flag travels in the settings, as `settings.control_review.<key>`. The transaction that flags the row writes it and the one that confirms removes it, both under the organisation's row lock. The exception queue's has one reader, `exception_lifecycle.exception_segregation_enabled`. The payment gates take the `payments` block, not the settings, so every caller gives them `payment_controls.payment_gate_config(org.settings)`, which leaves a flagged opt-out out of the copy. So a caller sees the opt-out and its flag in one version of one row, with no query and no lock added. A caller holding settings loaded before the commit sees neither, as it would for any settings change.
+8. **The marker is a top-level key and the platform's.** A save that rewrites the `exceptions` or `payments` block cannot drop it, and `PATCH /api/organization` answers 422 to a different value.
+9. **An opt-out that is not in use is not flagged.** The control is on, so there is nothing to review.
+10. **Flagging locks the organisation, then its rows,** the order a settings save uses, with `FOR NO KEY UPDATE`. Every settings writer waits for that, and it is no stronger than the lock a removal already holds, so there is no upgrade to deadlock on.
+11. **A workflow's writer is recorded before its steps are committed.** The steps are in the tenant's database and the record is not. If the record fails the save is refused. If the tenant commit then fails, the record names somebody for a change that did not land, which costs a review. The other order would let a control change with nobody named.
+12. **Deleting a workflow never fails for its record.** The deletion commits first, in the tenant, so removing the record is best effort and logged. The page leaves out a workflow or an experiment that no longer exists, or an experiment that is concluded, and deletes its record. A record under an hour old is only left out, because of point 11: its workflow may still be saving.
+13. **An erasure counts as the workspace ending the membership.** When the erased account belonged to this workspace only, the membership row stays and the ordinary removal does not run, so the erasure suspends what the person wrote while dependent and flags their controls itself. The suspension half was missing since §703.
+14. **`PATCH /api/organization` is the only writer of the providers, the card program and the originating accounts.** A sealed credential, which has its own route, is recorded as kind `credential`. Provisioning creates a workspace with no settings, and a partner writes only a client's branding. The seed scripts write demo workspaces.
+
+**Left as is.**
+- Nothing is recorded for controls set before this: no honest writer is known. They are not listed until somebody changes them.
+- A control a dependent person wrote, whose writer has not left, is listed under "Working, not yet confirmed", like any other setting.
+- An independent admin who edits a flagged control still has to confirm it.
+
+**Rejected.**
+- *Suspend them.* There is no safe value, and a workspace would stop paying because a partner's employee changed jobs.
+- *Read the flag from `workspace_config_writes` in the reader.* It is synchronous and called from code that holds only the settings. An async lookup would add a query to each caller, and a second snapshot that can disagree with the first.
+- *Rewrite the opt-out to `true` when flagging.* The workspace's own choice would be lost, and confirming would have nothing to restore.
+- *Keep the marker inside the opt-out's own block.* The settings page replaces the block whole, so a save would lift the flag.
+- *A `flagged_at` column.* It needs a migration for what two existing columns already say.
+
+**Where it is pinned.** `backend/tests/test_control_review.py`: what counts as a change; the generic save, a workflow, an experiment and a role record their writer; an offboarding lists the controls, leaves them live and holds both opt-outs on, through saves, until an independent person confirms; a dependent admin is refused and nobody can discard; the workspace's own removal, and the erasure of an account; a rolled-back flag leaves no marker; a deletion stands when its record cannot be removed. Four guards read the source: every reader of the `exceptions` block, every caller of a payment gate, every settings writer that names one of these blocks, and every route that stores approval steps. `backend/tests/test_settings_writers_lock_the_org_row.py` covers the marker's writer.
+
+Docs: `docs/user-management.md`, `docs/white-label.md`, `backend/docs/payments.md`, `backend/docs/api-surface.md`, `frontend/docs/routes-api-map.md`.
+
+**Not verified.** The browser and accessibility tests for the new group were written but not run. The translations have had no native reader.
+
+## 949. The workspace's owner makes a partner's former staffer its own, and it ends if the two come together again (completes §703; closes its follow-up)
+
+**Problem.** Whoever joined a client workspace through a partner's invitation counts as the partner's for good (`admin_independence.partner_path_user_ids`). They are never one of the workspace's own admins, and nobody can confirm them. That is right while they work for the firm and wrong once the client hires them. Removing and adding them again, which the refusal suggested, did not help: the accepted invitation still names the account.
+
+**Decision.**
+
+1. **The owner re-homes them.** `POST /api/organization/owner/rehome`, account step-up (`workspace_member_rehome`), audited `user.rehomed_from_partner` before it commits. The mark is `membership_invitations.rehomed_at` (migration 0204), on every partner invitation that brought the person in. The mark alone takes them out of the partner's reach: `membership_invitation.live_partner_tie` is the one condition for "still the partner's" (accepted, not ended, not re-homed), and offboarding, detach, the interim-owner check, the roster's partner name and the other-clients check all read it. The re-homing does not write the "ended" stamp, because it ended nothing; a stamp written there outlived the mark and hid the person from the partner's later offboarding.
+2. **The owner-root only.** Another independent admin may confirm somebody, but not this. An owner a partner named who has not confirmed, and an interim owner, get `rehome_owner_unconfirmed`. It is also refused while a backed ownership claim is open, as a transfer is (§709).
+3. **Whether the tie has ended is read from what is true now, not from the invitation's "ended" stamp.** The stamp says how a membership ended, not where the person works: a client that deactivates and restores the partner's staffer clears it. Refused while the person is an active member of the partner that manages the workspace, or is active in another of its clients through its invitation. The second catches someone dropped from the partner's roster who still does its work.
+4. **A workspace no partner manages has no tie to check**, even if the person still works for the firm that used to. The partner can do nothing there any more, and the owner is the one to judge.
+5. **It vouches for the person, not for what a partner's people gave them.** An `admin` role granted by the partner's side keeps its source, so the ordinary confirmation (§703) is still needed, and is now possible. Suspended settings stay suspended.
+6. **It ends for good when the two come together again:** the person joins or is restored at the managing partner, or the workspace is linked to a partner they work for. Leaving again does not bring it back. From then they are the partner's in full: a membership still in force loses its "ended" stamp as well, whenever that dates from, so the partner's next offboarding or detach ends it, with its API keys and SCIM token, and suspends what they configured. If the workspace had already removed them, its stamp stays and the partner cannot invite them back. Only invitations the returning partner sent get its reach back, never a former partner's. Mapper listeners clear the mark (`models/membership_invitation`), because a dozen paths write a membership. The reader also asks whether the person is on the managing partner's staff now, so a bulk update that fires no listener cannot hide it.
+7. **Whether a partner was ever present counts re-homed people too.** An admin grant nobody recorded is trusted only where no partner ever was. Without this, re-homing the only partner-path person of a detached workspace would have made every such admin independent.
+8. **The locks:** the two accounts by id, the workspace `FOR UPDATE`, then the person's memberships. A restore at the partner writes that membership row, so the two wait for each other there. A restore at the partner and a link to it wait at the partner's workspace row: the link holds it `FOR UPDATE`, and a reactivation takes it `KEY SHARE` before its own row, as a new membership does through its foreign key. Without that, each could commit without seeing the other and the mark would stand.
+9. **If the client removes them later**, the invitation is marked ended by the workspace, so the partner cannot invite them back. Restoring them does not make them the partner's again.
+
+The roster offers it (`can_rehome`) only to the owner and only where it would be allowed.
+
+**Left as is.** The end of a re-homing writes no audit row of its own: the join, or the link to the partner, is in the trail already and the roster shows the result. Someone the client restored after the partner ended them, and whom the owner never re-homed, is still outside the partner's reach if they rejoin it (§703's rule, not changed here; they stay partner-path, so never one of the workspace's own admins).
+
+**Rejected.**
+- *Requiring the invitation's ended stamp.* It would refuse someone the client restored after they really left, and accept nobody the live check does not.
+- *Confirming an admin in the same act.* One click fewer, but the owner would be vouching for a role without being asked about it.
+- *Deleting the invitation.* It is the record that a partner was there.
+
+**Where it is pinned.** `backend/tests/test_partner_rehoming.py`: the act from offboarding to confirmation, each refusal, a restore at the partner in flight (against the act, and against a link), each way back, and that offboarding, detach and the client's removal reach the person after one and leave them alone before it. `test_migration_0204_invitation_rehomed_at.py`; `codedRefusals.test.ts`; `tests-e2e/admin/owner-hardening.spec.ts`.
+
+Docs: `docs/user-management.md`, `docs/authentication.md`, `backend/docs/api-surface.md`.
+
+**Not verified.** The translations have had no native reader.
+
+## 950. A workspace can record a privacy contact, told of sub-processor changes as well as its administrators (closes the build half of the privacy / DPO contact follow-up, issue #427; follows §321, §594)
+
+**Problem.** The sub-processor notice the DPA promises went to active administrators only, because the platform held no other contact (§321). A customer's data protection officer, who is often not an administrator, could be told only by writing to `privacy@` and being copied by hand.
+
+**Decision.**
+
+1. **One optional address, `settings.privacy_contact` = `{"email": …}`.** Its one writer is `PUT /api/organization/privacy-contact`: admin only, under the organisation row lock, audit row first (503 and nothing saved without it). The generic `PATCH /api/organization` refuses a change to the block. Only an admin can read it. The audit row names the old and new **domain**, never the address (§639).
+2. **As well as every active administrator, never instead.** This is the safer reading until counsel says otherwise: adding a recipient cannot weaken the notice, and replacing the administrators could. So the contact is written to last, and only once an administrator was reached. If none could be, the claim is released and retried as before, and the contact is not mailed on every tick. An organisation with no active administrator stays owed even with a contact on record, and an operator cannot settle it with `record --channel privacy-contact`.
+3. **An address that is also an administrator's gets one email**, the administrator's.
+4. **The ledger records and dedupes it as it does an administrator.** The unique (entry, organisation) row still decides that a notice goes out once, so changing the address between two sweeps re-sends nothing and applies to the next entry. The address is read when the notice is claimed, as columns, so a sweep that keeps one session never uses settings it read earlier. `recipients` and `failed_recipients` count the contact. `recipient_user_ids` carries the word `privacy_contact` when it was reached. The tenant's audit row carries `privacy_contact_notified`, and its `recipient_user_ids` stays user ids only. A refused contact is a partial delivery (§594), which `list` names and `--channel privacy-contact` settles.
+5. **Its copy says why it came.** The reader may have no account here, so the email says an administrator recorded the address and can remove it.
+6. **It is personal data, handled like a scheduled report's recipient (§888).** An erasure of the person whose address it is clears it in that workspace, audited, before the erasure locks anything in the tenant. The workspace's export of an employee says whether it is theirs. Closing the workspace deletes it with the organisation row. `docs/ropa.md` lists it. Someone with no account cannot be looked up by the privacy tools: an admin removes the address.
+
+**The published pages are not reworded here.** DPA § 8 and register § 9 still say there is no separate privacy contact to record. Counsel reads the new wording first; the exact text is in `docs/followups.md`. The offer to copy a notice by hand stays true meanwhile.
+
+**The Open Exchange Rates row** of the register now says "a currency pair, or a rate date" (§908 added a request for one past day's rates).
+- Accepting the Terms and Privacy Policy is tied to `CURRENT_LEGAL_VERSIONS` alone (§495), which holds neither the register nor the DPA, so this edit asks nobody to accept again.
+- No change-log entry was added. § 10 says a row without a notice changes nothing a provider receives, so a `notice=False` row would contradict the page, and a `notice=True` row emails every customer. Whether § 9 reaches a provider that receives no personal data goes to counsel with the wording above.
+
+**Rejected.**
+- *Instead of the administrators, or a choice between the two.* A mistyped or abandoned mailbox would silently become the only recipient of a contractual notice.
+- *A ledger row per recipient, or a new column.* The notice is owed to the organisation, and a migration would buy one boolean the JSON list already holds.
+- *Storing the address, or a hash of it, in the ledger.* The ledger outlives the workspace. A hash of an email address can be reversed by guessing it.
+- *Confirming the address by a link before using it.* An unconfirmed one would be skipped silently. It gets only a rare notice naming the workspace and a published change, and its copy says how to stop it.
+- *A list of addresses.* One role mailbox reaches a team.
+
+**Limits.** The `list` command says the contact was not reached whenever one is on record and the ledger does not show it, which is also so when it was recorded after the send or is an administrator's own address. Sending to it again is harmless.
+
+**Where it is pinned.** `backend/tests/test_organization_privacy_contact.py`, `backend/tests/test_subprocessor_notices.py`, `frontend/tests-e2e/organization/org-controls.spec.ts`.
+
+Docs: `backend/docs/api-surface.md`, `backend/docs/api-reference.md`, `backend/docs/privacy.md` § Privacy contact, `backend/docs/notifications.md`, `backend/docs/background-sweeps.md`, `docs/founder-runbooks/subprocessor-notice-delivery.md`, `docs/sub-processors.md`, `docs/ropa.md`.
+
+**Not verified.** The translations have had no native reader.
+
+## 951. Of a passkey, a workspace's session is told what happened in that workspace and nothing else (#614; completes §758)
+
+**Context.** Every workspace on a platform subdomain shares one relying party, so §758's rule (a session that is not the account's own is shown the passkeys this host can use) still showed such a passkey in each of the account's workspaces, with its label, its registration date and the account's last use. A last use that matches no sign-in here says the person signs in somewhere else. So does a label typed in another workspace, and a registration date from before they joined this one.
+
+**Decision.** One row per passkey and membership (`webauthn_credential_workspaces`, control plane, migration 0205): `last_used_at` in that workspace, and `registered_here`. `services/passkey_workspaces` writes it.
+
+1. **Written wherever an assertion is accepted.** Both callers of `_verify_presented_assertion` (passkey sign-in, and the step-up every sensitive action goes through) end in `_commit_passkey_use`. The workspace is the one the challenge or the session acts in.
+2. **The account's own session keeps the full picture**: `webauthn_credentials.last_used_at` is still written, and that session is shown it, the label and the registration date, as before.
+3. **Any other session is told its workspace's last use, or none.** The label is shown only if the passkey was registered in this workspace. Otherwise it is `Passkey`, the name the form gives one when the person types none, so the two cannot be told apart. The registration date is withheld on every row: missing on some, it would mark them.
+4. **Order says nothing.** The list, and the credentials a step-up offers, are read in the order of their random ids. Unordered, Postgres moves a row that was just updated, and every use updates it.
+5. **The removal audit row names the passkey by label only where it was registered.** Elsewhere it carries the id alone. The trail belongs to the workspace the person happened to be in.
+6. **A failed write is logged and nothing else.** The assertion's own effects (counter, account last use) commit first; the workspace row follows in its own transaction, under a savepoint. Its foreign keys can wait for a closure or an erasure holding the membership, so each wait is bounded at 500 ms, below Postgres's one-second deadlock check: this side gives up first and cannot make the other the victim. Only database errors are caught.
+7. **Registration is not best-effort**: its row is written with the passkey, in one transaction.
+8. **Nothing is backfilled.** No record in the control plane says where an earlier use or registration was. A workspace's session shows no last use until the passkey is used there again.
+9. **It goes with either half.** Both foreign keys cascade (removing the passkey, leaving a workspace, either erasure), and a workspace deletion names the table. A membership that is only deactivated keeps its rows, like its notification preferences. The person's own export lists them by workspace; a workspace's export of a person has no passkeys (§730), so it does not.
+
+The counter and the clone check still read the account's row, unchanged. The rule reads how the session signed in, never the account's other workspaces.
+
+**Rejected.**
+- *Not listing a passkey that was never registered or used here.* A step-up would still ask for it, and a member who registered theirs before this table existed would find an empty list.
+- *The generic label for every passkey in such a session.* Someone who only ever signs in through an identity provider could not tell their own two apart when removing one.
+- *Marking a passkey as "registered elsewhere".* That is the disclosure.
+- *Reading older registrations back from the workspace's audit trail.* A trail read on a profile page, for a label that comes back by registering the passkey again.
+- *Recording the use in the assertion's own transaction.* The sign-in would hold the passkey's row while waiting for the membership's, against a closure that takes them the other way round.
+
+**Cost.** Someone who signs in only through an identity provider sees passkeys registered before this release called `Passkey`, with no last use until the next one. The workspace can still see that a usable passkey exists which its trail has no registration for; hiding that would hide a factor the session is held to (§758). The list's `Never used` became `No recorded use`, which is true of both kinds of session. A locked membership can add up to half a second to a passkey sign-in.
+
+**Where it is pinned.** `backend/tests/test_passkey_workspaces.py` (one account in two workspaces, real ceremonies: a sign-in and a step-up counted only where they were made; what each kind of session is told; the order after a use elsewhere; a write blocked by a held membership; removal, leaving, erasure, workspace deletion, export), `test_passkey_list_scope.py`, `test_migration_0205_passkey_workspace_use.py`.
+
+Docs: `docs/authentication.md` § Passkeys, `backend/docs/{database,privacy,services-map}.md`, `docs/{ropa,multi-tenancy}.md`.
+
+## 952. A person changes their own account's address, from their own session and confirmed from the new mailbox (closes the follow-up on a shared account's address; follows §703, §717, §757, §762, §764, §768)
+
+**Problem.** The address is how an account signs in and where its password links go. A workspace admin may not change it while another workspace has the person (§703, §762), and the person had no route at all. Every partner staffer invited into a client is such an account. Whoever moves the address holds the account, so this route is worth more to an attacker than any other on the profile.
+
+**Decision.**
+
+1. **Two proofs, neither enough alone.** Asking takes the account's own session (`session_is_own_proof`, §717) and the account step-up. Confirming takes a session of the SAME account, also its own, and the token mailed to the new address. A mistyped address gives its reader nothing: they hold a token and no session. A session opened by a workspace's identity provider gets `403 account_proof_required` on every account, shared or not, so the refusal says nothing about other workspaces.
+2. **The person presses Confirm.** The link opens a page and changes nothing, because mail scanners fetch links. The token is 32 random bytes, stored as a SHA-256, single use, good for 1 hour. One request stands per account; the next replaces it.
+3. **The answer never says whether the new address has an account.** The request does not look it up. The lookup happens in the detached mail task: a free address gets the link, a taken one a mail to its holder with no link and nothing about who asked. The unique index `uq_users_email_lower` decides at confirmation, inside a savepoint, and an address taken by then is the same `410 email_change_invalid` as an expired or used link.
+4. **The old address is told twice**, when it is asked (new address masked) and when it is done. The new address's mail carries no name, since a mistyped one belongs to a stranger.
+5. **Refused for an account a directory matches by address** (`409 email_change_managed`): any workspace with a membership row of the person, ended ones included, that has single sign-on enabled or a SCIM token. Those find people by the address they assert. Changed here alone, the next sign-in would open a second account under the old address, and for an ended membership, past its ending. It reads what the admin configured, not whether the plan allows it today. The sentence names no workspace.
+6. **Refused while ownership is in question** (`409 email_change_ownership_open`): an open claim or dispute involving the person, or a live invitation to own a workspace. A claim can rest on the domain of the owner's address, and only the present address can accept the invitation. Both refusals are asked again at confirmation.
+7. **What the old mailbox could still use dies with the change:** password links and the emailed sign-in code (before the commit, so an unreachable store answers 503 with nothing changed, and again after it), a pending signup under the old address, invitation links, and emailed approve / reject links, which now carry `iat` and are refused if minted at or before `users.email_changed_at`. Invitation links are replaced by an unknowable hash, not left to the address check, or changing back would revive them. The forgot-password task reads the address again after minting, so a request in flight is not mailed to the old one. Every other session ends in every workspace; the one that confirmed stays.
+8. **Each workspace is told of its own member only.** The change is owed to every workspace with a membership row through the outbox (§875), in the same transaction. Those in force get both addresses; one whose membership has ended learns that the address changed and not what to. The request is recorded first, in the workspace it was made in, without the address, and nothing is stored if that cannot be written.
+9. **Budgets:** 5 requests an hour per account, 3 an hour per target address (counted after the step-up, the same 429 for every address), 20 confirmations a minute.
+
+**Not told, on purpose.** A workspace whose invitation waits for the old address is not told that it no longer works: the person is not its member. Its admin sends another when asked, and the confirmation page says so.
+
+The refusal an admin gets for a shared account said its address could not be changed (§764); it now says the person can change it.
+
+**Rejected.**
+- *The token alone as the confirmation.* A typo would hand the account to whoever reads that mailbox.
+- *Telling the requester the address is taken.* It answers "does this person use the product" for any address.
+- *Allowing it with SSO on and moving the identity too.* The directory keeps asserting the old address; only its administrator can change that.
+- *A link in the old mailbox that undoes the change.* It would make the old mailbox a way back in after a person has left it, which is often why they change it. The notice says what to do instead.
+
+10. **Finishing.** Straight after the commit the other sessions end, then the links minted meanwhile, before anything that waits on a workspace's database. If either fails, the rest is still done and the answer is `503 email_changed_not_signed_out`: the address WAS changed, and the page shows it as done and says to sign out everywhere. A busy server or a failed read leaves the link usable, and the page offers another try.
+11. **The address follows into each workspace that has the person in force:** its scheduled reports, once per report, and its privacy contact (§950). One outbox row per workspace (`scheduled_report.member_address_changed`, `services/report_leavers`) commits with the change, whoever made it: the listener sees an administrator's or SCIM's rename too. The row holds the old address only, and the new one is read when it is carried out, so two changes end on the present address in either order. A removal names every old address still owed a move, a move for somebody no longer in force removes and never adds, and both take one lock per person, so a change followed at once by a removal leaves neither address on a report. An erasure takes over what is owed. The trail gets the person's id or the domains, never an address. A removal alone still leaves the privacy contact, as §950 has it; only a move carried out after the person has gone clears it, because that workspace is not told the new address.
+12. **A partner's leaver is matched by account as well as address** when the partner's pending invitations are withdrawn: one sent before the change names the old address. A withdrawn one cannot be re-sent.
+
+**What keeps the old address.** A workspace's billing contact is its own to change. The mails are in English, like the neighbouring account mails. The phone has no screen.
+
+**Where it is pinned.** `backend/tests/test_account_email_change.py`, `backend/tests/test_migration_0206_email_change_requests.py`, `frontend/src/lib/utils/emailChange.test.ts`, `frontend/src/lib/api/codedRefusals.test.ts`, `frontend/tests-e2e/auth/account-email.spec.ts`.
+
+Docs: `docs/authentication.md` § Changing the account's address, `backend/docs/api-surface.md`, `backend/docs/database.md`.
+
+## 953. The local extraction queue is a table in the tenant database, claimed under a lease (closes a follow-up of §710; follows §697, §853)
+
+**Problem.** In local mode the queue of invoices waiting for their AI read was in the api's memory. A container that stopped had 40 seconds to work through it (§710). What was left died with it, and each invoice sat at `pending` until the reaper failed it ten minutes later, for a person to retry. A bulk upload just before a deploy could hit this. So could a crash at any time. The dispatch also ran after the commit that made the invoice `pending`, so a process that died in between left an invoice nothing would ever read.
+
+**Decision.**
+
+1. **One row per invoice, in the tenant's database** (`extraction_jobs`, migration 0207). It holds the invoice, the organisation, who asked, the read's flags, times, an attempt count and, for a draft, a digest of its content. Nothing readable from the document. It is a tenant table because the row has to commit with the invoice. For the same reason it needs no cleaning up: it goes with the tenant database, and with the invoice by its foreign key.
+2. **The row is written before the commit.** Every door that starts a read calls `queue_extraction` in the transaction that makes the invoice `pending` (or, for inbound PEPPOL, that creates the draft), then `dispatch_extraction` after it. There is no gap left. A test fails on a door that does not record, commit and dispatch in that order, or that passes different flags to the two calls.
+3. **A worker claims with `FOR UPDATE SKIP LOCKED`, a token and a lease of 180 seconds,** and commits at once. While the read runs the lease is renewed every 30 seconds. Deadlines are compared on the database's clock.
+4. **A worker that cannot renew stops first.** After 120 seconds without a renewal it cancels its read, before the lease runs out. One that finds its job taken stops as well. Neither stops a read that has already decided the invoice's status: the invoice's own lock settles who writes, and the push to the ERP that may follow is not cut off.
+5. **A job names one read.** For a `pending` invoice that is the `pending_since` it was written for. A job whose invoice has moved on is deleted unrun. That covers a worker that died after its result committed, an invoice reset or keyed by hand, and a second request, which replaces the row.
+   **A PEPPOL invoice is read while it is still a draft (`new`),** which people may edit, so its status says nothing about which read it awaits. Its job names the content instead: a digest of every field and line a person can change, the file and the people segregation names (`services/draft_version`). It is compared at the claim, again when the read starts, and again under the invoice's row lock before anything is written. If it differs, someone corrected the draft: the read is not applied, so nothing of theirs is overwritten and nothing is approved. The app's own rewrites (warnings, the PO match, reporting-currency figures) are not in the digest.
+6. **Three attempts.** An attempt is counted when it is claimed, so a read that kills its process counts. After the third the invoice is failed with the usual `extraction_failed` exception. A draft stays a draft, since `new → failed` is not a transition, and gets the same exception. So does a draft whose read fails outright, which until now left only a log line. No reaper watches a draft, so its job also ends, with that exception, once it has waited 24 hours.
+7. **A sweep, `extraction-queue`, finds jobs nobody holds,** every 30 seconds and at boot, and hands them to its own process's workers. On by default: it touches only our databases.
+8. **The reaper leaves the queue's work to the queue.** A waiting job is not timed out. A running one is timed from its claim, where before the wait counted too. A job nothing has worked through for 24 hours is reaped, so a stuck queue cannot hold an invoice for good. With the sweep off, or in lambda mode, waiting jobs count for nothing and the old rule applies.
+9. **Shutdown stops claiming** and waits only for reads already running.
+10. **No transaction is open while the embedding provider or the model answers.** `run_extraction` commits before it calls them. Its reads used to leave one idle for as long as the model took. The document's text is embedded once, before the invoice is locked, and that vector serves both the few-shot examples and the duplicate search, which used to ask for its own under the lock. One outside call can still happen under it: the exchange rate for an invoice not in the reporting currency, looked up when the warnings are refreshed, as on every other save. The renewal needs that connection, since each worker's engine still has exactly one.
+
+An error outside the read, such as a database that cannot be reached, no longer fails the invoice. The job stays and is tried again within its three attempts.
+
+**What a crash can still repeat.** The call to the provider, when the process died before the result committed. The provider bills it twice. We meter it once, because the usage row, the result and the invoice's fields commit together, and what a customer is charged for is distinct invoices in a month (§253). What follows the commit (the automatic ERP send, the usage notices) is not repeated: a crash there leaves it to the sweeps that already cover it. A worker too stuck to stop itself in time can overlap another; one result is written, and the loser's usage row, if it writes one, is for the same invoice. A person who asks for a new read while an old one is still running gets two calls, as before (§697).
+
+**Deploying it.** The previous release ignores the table, so what its memory holds when this first ships is still lost past the 40 seconds, once. After a rollback the rows left are ignored and those invoices are reaped as before.
+
+**What the digest does not cover.** An edit to an invoice that is `pending`. The read still wins there, as before: the invoice is shown as being read. In lambda mode there is no row, so the digest is taken when the read starts, and a correction made while the message was still in SQS is not seen.
+
+**Rejected.**
+- *Receiving a PEPPOL invoice as `pending`.* The job would then have a `pending_since`. But `pending` is open to edits too, so the correction would still be overwritten, and an invoice that arrives complete would stop being a usable draft whenever its read is late or fails.
+- *Comparing `updated_at`.* The app's own rewrites move it, so an untouched draft would lose its read.
+- *A control-plane table.* One query would find every job, but it cannot commit with the invoice, and it would need clearing when a tenant or an invoice goes.
+- *Holding the row lock for the length of the read.* The simplest claim, and Postgres would free it when the process died. It keeps a transaction and a connection open for minutes per read.
+- *Moving production to SQS.* It exists (`lambda` mode) and is unchanged, but it needs a queue and a Lambda deployed, and local development would still lose its reads.
+- *Redis, or a queue library.* The same gap between two stores, and a new part to run.
+- *Dropping the job inside the read's own transaction.* It would tie `run_extraction`, which lambda mode shares, to the local queue. Checking which read the invoice awaits gives the same guarantee.
+
+**Where it is pinned.** `backend/tests/test_extraction_jobs.py` on real Postgres, with no sleeps: concurrent claims, a locked row, an expired lease, a renewal, the attempt limit, a dead worker's job read and metered once, a death after the commit, no open transaction during the embedding or the model's answer, a draft corrected by header, lines or file before the claim and during the read, a draft's failed, spent and overdue reads, a worker that lost its job, the reaper's rules and the sweep. `test_background_drain.py`, `test_migration_0207_extraction_jobs.py`.
+
+Docs: `backend/docs/ai-extraction.md` § The local queue is in the database, `backend/docs/background-sweeps.md`, `docs/environment.md`, `deploy/README.md`.
+
 ## 954. A merged duplicate's erasure lists the change requests it cannot attribute, and leaves them
 
 §917 made erasure reach a merged duplicate's change requests through the vendor each was raised for (`raised_for_vendor_id`, migration 0191) and the vendor it was applied to (migration 0197). A request staged before 0191 and moved by a merge carries neither: nothing says whether it was the duplicate's proposal or the canonical's own, nothing can be backfilled, and erasing the duplicate does not reach it. The follow-up asked that such an erasure at least say which requests those may be.

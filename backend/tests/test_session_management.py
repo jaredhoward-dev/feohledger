@@ -81,6 +81,11 @@ class FakeRedis:
     async def get(self, key):
         return self.strings.get(key)
 
+    async def getdel(self, key):
+        value = self.strings.get(key)
+        await self.delete(key)
+        return value
+
     async def ttl(self, key) -> int:
         # Real Redis: -2 for a missing key, -1 for one with no expiry. Time
         # does not pass here, so a TTL reads back as it was set.

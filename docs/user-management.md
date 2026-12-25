@@ -125,6 +125,9 @@ Approve / reject, and recalling an approval back to review
 (`POST /recall-approval`, decisions §374), are gated on the `invoice.approve`
 permission (`require_permission`), which admin, AP manager and CFO hold by
 default and a clerk does not (`backend/app/api/permissions.py::ROLE_DEFAULT_PERMISSIONS`).
+Replacing an invoice's unreadable approval steps (`POST /replace-approval-steps`,
+decisions §945) is the admin role's alone, and whoever does it cannot approve
+that invoice.
 The detail modal mirrors this with `canWrite` (a manage role, or an entry role
 inside the entry window) for Save, the line-item editor, the file controls,
 Extract and Reset; an entry-only caller's Submit is offered on a `new` invoice
@@ -514,7 +517,8 @@ the partner and were made admin by someone who was independent at the time
 (through an IdP: whoever configured SSO or minted the SCIM token, as they
 stood then). An admin made admin by a dependent admin is dependent too, however
 far removed from the partner. A partner's own staffer never counts, and cannot
-be confirmed (`409 partner_member_not_confirmable`). Admin grants from before
+be confirmed (`409 partner_member_not_confirmable`), until the owner re-homes
+them (below). Admin grants from before
 this was recorded count as independent only in a workspace no partner ever
 touched; elsewhere they are dependent, and the roster says "Not yet
 confirmed as one of your own admins" with what confirming does
@@ -527,6 +531,32 @@ step-up, audited `user.independence_confirmed`). A dependent admin is refused
 `403 independent_admin_required`. The owner may restore their own admin access
 whenever no independent admin is left, even while partner-granted admins
 remain.
+
+**A partner's former staffer the client keeps** (decisions §949,
+`services/partner_rehoming`). When someone who joined through a partner leaves
+it and stays on with the client, the workspace's owner makes them its own:
+"Make them our own" on their row of the Users page (`can_rehome` on `GET
+/api/admin/users`, true only for the owner and only when it would be allowed),
+or `POST /api/organization/owner/rehome` (`{"user_id", "step_up"}`), with the
+account step-up, audited `user.rehomed_from_partner`. From then they count as
+any member the client added; an admin still needs the confirmation above, and
+settings suspended because of them stay suspended. Refused:
+
+- anyone but the owner (`403 workspace_owner_only`), and an owner who has not
+  confirmed the workspace is theirs or whose own access is a partner's (`403
+  rehome_owner_unconfirmed`);
+- while the person still works for the partner that manages the workspace: an
+  active member there, or active through it in another of its clients (`409
+  rehome_partner_not_ended`). A workspace no partner manages has no such limit,
+  even if the person still works for the firm, so the owner decides;
+- while a backed ownership claim is open (`409 rehome_ownership_claimed`), and
+  for someone who is not a partner's (`409 rehome_not_partner_member`) or not an
+  active member (`404 member_not_found`).
+
+It ends by itself, for good, when the person joins the managing partner again
+or the workspace is linked to a partner they work for. They are then the
+partner's staffer again: leaving the partner, or a detach, ends their access
+here. The owner can do it again once the client has taken them back.
 
 When a partner staffer leaves the partner or the partner detaches the
 workspace, the settings that staffer, or anyone dependent, last wrote there
@@ -600,6 +630,37 @@ value (a new webhook or domain, a fresh ERP connection, every secret of the
 block) or the confirm route does. Such an item keeps working; the same page
 lists it under "Working, not yet confirmed" (`suspended: false`), with
 Confirm and no Discard.
+
+**Controls are reviewed, not suspended** (`services/control_review`,
+decisions §948). Some settings do not give access but weaken a payment
+control: the CFO threshold, a workflow's or an experiment's approval steps,
+the segregation opt-out for exceptions
+(`settings.exceptions.require_segregation: false`) and the one for payment
+runs (`settings.payments.require_run_segregation: false`), the payment and
+card providers (with their environment, and whose credentials issue the
+cards), the accounts payments are sent from, the remit-to change check
+(`settings.fraud_rules.bank_change_enabled`), and a custom role that may
+approve a vendor's bank change. Whoever last changed the value of one is
+recorded in the same table (kind `control`); a save that changes no value
+records nobody. When a dependent writer's membership ends, those controls are
+**flagged**: listed under `controls_to_review` in `partner.members_ended` (or
+in `config.review_flagged`, when the workspace itself ended the membership),
+counted for admins in `/api/auth/me` `config_review_count`, and shown on the
+same page under "Still in force, to review". They keep applying as set. The
+owner or an independent admin confirms each one through the same route and
+step-up; a save does not clear the flag, and there is no Discard: a wrong
+value is changed where it is set.
+
+The two segregation opt-outs alone are not honoured while they are flagged:
+until each is confirmed, nobody can clear a payment-blocking exception on an
+invoice they entered or approved, and whoever creates a payment run cannot
+approve or send it. The flag is kept in the settings themselves
+(`settings.control_review`, which `PATCH /api/organization` refuses to
+change), so every reader sees the opt-out and its flag together.
+
+Erasing a writer counts as the workspace ending their membership, whether the
+account goes or only the membership. A workflow or an experiment that no
+longer exists is not listed.
 
 ### Freeing an address held by an abandoned workspace
 
@@ -701,6 +762,8 @@ Invited (active) --> Deactivated --> Reactivated --> ...
 - **Active**: Can log in and use the system
 - **Deactivated**: Cannot log in. Account preserved for audit trail. Can be reactivated.
 - **Deleted**: Permanently removed. Use for users who were created by mistake. Prefer deactivation for users who have activity in the system.
+
+**Their address leaves the scheduled reports.** Deactivating, deleting, leaving, SCIM and a partner's offboarding all take the person off this workspace's scheduled-report recipients, moments after the change. A report left with nobody is paused. Reactivating does not put them back: the audit log's `scheduled_report.updated` rows with reason `membership_ended` name the reports (`backend/docs/privacy.md` § Scheduled report recipients, decisions §947).
 
 **A delete waits for open records.** `DELETE /api/admin/users/:id` and the bulk delete are refused (`409 user_delete_open_records`, `params.holds` = counts per kind) while a record still open names the person in a set a second person has to act against: an unpaid invoice they entered, changed or approved, a delivery or inspection they recorded for one, a payment hold their action raised, a payment run they created that is not finished, an expense report, requisition or vendor change of theirs awaiting a decision, a working supplier-portal login they provisioned (`services/segregation_holds`, decisions §754; the kinds are listed in `backend/docs/privacy.md`). Segregation of duties compares account ids, and deleting a person whose account only this workspace uses deletes the id: adding the same address again would make a new account, free to approve what the old one prepared. **Deactivate instead**: it ends their access and sessions at once and keeps the id and the history; delete them once those records are settled (paid, closed, decided or cancelled). The refusal is the same for an account other workspaces share, so it does not say which kind of account it is. The older refusal still applies as well: invoices or approval steps assigned to the person, or an active workflow that names them, are reassigned first (`references` in the same `409`). A privacy erasure of the person waits for the same records (`409 erasure_open_records`), and so does the person leaving the workspace themselves (`409 membership_leave_open_records`). **An erasure or a leave held only by approvals others put on the person** (invoices assigned to them, named approver seats, active workflows naming them) hands them to the workspace's owner and proceeds, if the owner can take every one; otherwise it refuses and moves nothing (`services/approval_handover`, decisions §868; the rules are in `backend/docs/privacy.md`). The delete does not: reassign first. **The owner and last-admin refusals are checked before this one**, on the single delete and per row on the bulk delete: the open-records refusal advises deactivating, and the owner and the last active admin cannot be deactivated either, so they are told what does apply (transfer ownership; make someone else an admin). The web shows the refusal in a dialog that stays open, lists every cause for each person (assignments and open records together), and offers **Deactivate instead** for anyone still active (decisions §766). **An admin can remove them anyway** (decisions §864): the dialog offers **Remove anyway** to an admin (not to a user-manager who is not one) for a person open records hold; it asks for a reason, kept on the audit trail, and a second factor (operation `user_delete_override`), and calls `POST /api/admin/users/:id/delete-override`. It passes the same records the erasure override passes and is refused by the same ones (`409 user_delete_override_blocked`): work still waiting on the person (an invoice assigned to them, an approval step, a workflow naming them) and a payment run of theirs that can still move money. The open records keep the deleted id, and that is the risk the admin accepts: segregation compares account ids, so if the same address is added again it is a new account that appears in none of those records' sets and could approve or pay what the old account prepared (keeping the id on re-add is the tracked fix, `docs/known-issues.md`). The dialog says so. The person cannot do this for themselves: their own leave refusal tells them to ask an admin. Where a list page can show a kind, the dialog also links to it, filtered with `held_by=<user id>` to the records of this workspace that the count counted, resolved by the same pass (`segregation_holds.open_record_ids`), so the list is exactly those records: **Show these invoices** (`/invoices`), **Show these exceptions** (`/exceptions`, every status), **Show these payment runs** (`/payments`, Runs tab), **Show these recurring templates** (`/recurring`), **Show these requisitions** (`/requisitions`), **Show these intake requests** (`/intake`) and **Show these workflows** (`/workflows`, the active definitions that name the person; decisions §820), **Show these goods receipts** (`/goods-receipts`) and **Show these inspections** (`/goods-receipts`, Inspections tab; decisions §843) and **Show these portal logins** (`/vendors/portal-logins`, every vendor's supplier-portal logins; decisions §847). Each list shows the filter as a chip that clears it. The filter is answered only to `user.manage` (403 otherwise) and reads only this workspace's database. The other kinds are stated with their count and are not linked yet (`docs/followups.md`; decisions §819).
 

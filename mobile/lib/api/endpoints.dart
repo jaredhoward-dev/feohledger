@@ -743,6 +743,7 @@ class PaymentApi {
 
   static Future<List<Payment>> list({
     String? status,
+    bool needsUsdFigure = false,
     int page = 1,
     int pageSize = 20,
   }) async {
@@ -755,11 +756,27 @@ class PaymentApi {
       'page_size': pageSize.toString(),
     };
     if (status != null) params['status'] = status;
+    // Only the completed payments the 1099 leaves out for want of a
+    // US-dollar figure: the server's own predicate (backend decisions §912).
+    if (needsUsdFigure) params['needs_usd_figure'] = 'true';
 
     final items = await _api.getList('/payments', params);
     return items
         .map((e) => Payment.fromJson(e as Map<String, dynamic>))
         .toList();
+  }
+
+  /// Record, or correct, a completed payment's US-dollar figure for the 1099
+  /// — `PUT /api/payments/{id}/usd-reported-amount`
+  /// (`payment.record_external`, backend decisions §901, §908). [body] is
+  /// `UsdFigureBody.toJson()`: the amount as an exact decimal string. Moves
+  /// no money. Returns the payment as the server now holds it.
+  static Future<Payment> recordUsdFigure(
+    String paymentId,
+    Map<String, dynamic> body,
+  ) async {
+    final data = await _api.put('/payments/$paymentId/usd-reported-amount', body);
+    return Payment.fromJson(data);
   }
 
   static Future<PaymentSummary> summary() async {

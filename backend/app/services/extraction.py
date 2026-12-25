@@ -31,6 +31,7 @@ from app.services.decimal_convention import (
     apply_convention,
     detect_convention,
 )
+from app.services.draft_version import read_draft_version
 from app.services.extraction_adapters.base import (
     INVOICE_FAILURE_REASONS,
     INVOICE_REASON_AI_NOT_CONFIGURED,
@@ -463,6 +464,9 @@ AUTO_APPROVE_SUPPRESSED_ITEMISED_SHIPPING = "itemised_shipping_dropped"
 #: The invoice's workflow was created after it was
 #: (``workflow_engine.CREATED_LATE_KEY``, decisions §891).
 AUTO_APPROVE_SUPPRESSED_WORKFLOW_CREATED_LATE = "workflow_created_late"
+#: An admin replaced the invoice's own steps and they do not apply again
+#: (``approval_steps_repair.steps_were_replaced``, decisions §945).
+AUTO_APPROVE_SUPPRESSED_STEPS_REPLACED = "approval_steps_replaced"
 
 
 async def _locked_auto_approve_suppression(
@@ -872,6 +876,7 @@ async def _still_this_read(
     pending_since: datetime | None,
     *,
     started_pending: bool,
+    draft_version: str | None = None,
 ) -> bool:
     """Whether the row is still the read this pass started, read under
     ``FOR UPDATE`` (columns only, so the in-memory row is not refreshed).
@@ -879,9 +884,12 @@ async def _still_this_read(
     A pass that began on a `pending` row is superseded once that row has left
     `pending` (the reaper failed it, and a person may have keyed it in since,
     decisions §697) or re-entered it for a newer read (a later
-    ``pending_since``): a late answer must overwrite neither. A pass started
-    on any other status (a direct call) and a vanished row keep the earlier
-    behaviour.
+    ``pending_since``): a late answer must overwrite neither. A pass that
+    began on a draft (``draft_version``) is superseded once the row has left
+    ``new`` or its content is no longer the version the read was asked for:
+    someone corrected it, and what they wrote stands (decisions §953). A pass
+    started on any other status (a direct call) and a vanished row keep the
+    earlier behaviour.
 
     The row is locked for every starting status, so what the caller decides
     next (the payment-row check, decisions §853) holds until it commits.
@@ -893,7 +901,14 @@ async def _still_this_read(
             .with_for_update()
         )
     ).one_or_none()
-    if not started_pending or row is None:
+    if row is None:
+        return True
+    if draft_version is not None:
+        return (
+            row.status == InvoiceStatus.new
+            and await read_draft_version(db, invoice_id) == draft_version
+        )
+    if not started_pending:
         return True
     status = row.status
     if isinstance(status, str) and status != InvoiceStatus.pending.value:
@@ -947,6 +962,7 @@ async def run_extraction(
     skip_vendor_match: bool = False,
     suppress_auto_approve: bool = False,
     land_in_draft: bool = False,
+    draft_version: str | None = None,
 ) -> None:
     """Extract invoice fields from the uploaded file and update the invoice.
 
@@ -998,6 +1014,12 @@ async def run_extraction(
         deliberate end of entry. Implies ``suppress_auto_approve``. Decided at
         dispatch from the caller's roles, like the suppression: the worker
         holds no control-plane session (decisions §667).
+
+    ``draft_version``
+        For an invoice read while still ``new`` (inbound PEPPOL): the content
+        this read was asked for (``services/draft_version``), recorded when it
+        was queued. A draft changed since is left as it is. Without it, the
+        version is taken when the read begins.
     """
     # A draft is never approved: the clerk's read implies the suppression.
     suppress_auto_approve = suppress_auto_approve or land_in_draft
@@ -1032,6 +1054,9 @@ async def run_extraction(
     token_usage = None
 
     try:
+        if draft_version is None and invoice.status == InvoiceStatus.new:
+            draft_version = await read_draft_version(db, invoice_id)
+
         # An invoice with a payment row, a voided one included, is never read
         # again: the payment records what was sent against these figures, and
         # a read would rewrite the amounts, lines and currency it paid
@@ -1041,7 +1066,11 @@ async def run_extraction(
         # that is no longer this read does nothing at all.
         if await _has_payment_row(db, invoice_id):
             if not await _still_this_read(
-                db, invoice_id, read_pending_since, started_pending=read_started_pending
+                db,
+                invoice_id,
+                read_pending_since,
+                started_pending=read_started_pending,
+                draft_version=draft_version,
             ):
                 await db.rollback()
                 logger.warning(
@@ -1117,13 +1146,24 @@ async def run_extraction(
         # or the tenant has no embeddings yet.
         from app.services.rag import (
             build_few_shot_prompt,
+            embed_query,
             neighbors_to_metadata,
             read_invoice_text,
             retrieve_similar,
         )
 
+        # Hand the connection back before the providers are called (embeddings
+        # here, the model below): the reads above opened a transaction, and it
+        # would otherwise sit idle for as long as they take to answer. Local
+        # mode renews the job's lease on that connection (decisions §953).
+        await db.commit()
         invoice_text = await read_invoice_text(file_bytes)
-        neighbors = await retrieve_similar(db, invoice_text, exclude_invoice_id=invoice_id)
+        # One vector for the examples below and the duplicate search, which runs
+        # under the invoice's row lock and must not wait on a provider there.
+        text_vector = await embed_query(invoice_text)
+        neighbors = await retrieve_similar(
+            db, invoice_text, exclude_invoice_id=invoice_id, vector=text_vector
+        )
         if neighbors:
             config["few_shot_prompt"] = build_few_shot_prompt(neighbors)
             logger.info("[extraction] RAG: %s neighbors injected as few-shot", len(neighbors))
@@ -1138,6 +1178,8 @@ async def run_extraction(
 
         # Build a fresh adapter now that config is fully populated.
         adapter = get_extraction_adapter(config)
+        # No transaction is held while the model answers.
+        await db.commit()
 
         result = await adapter.extract(
             file_bytes=file_bytes,
@@ -1175,7 +1217,11 @@ async def run_extraction(
             suppression_reason = AUTO_APPROVE_SUPPRESSED_ITEMISED_SHIPPING
 
         if not await _still_this_read(
-            db, invoice_id, read_pending_since, started_pending=read_started_pending
+            db,
+            invoice_id,
+            read_pending_since,
+            started_pending=read_started_pending,
+            draft_version=draft_version,
         ):
             raise _ReadSuperseded(result.provider)
 
@@ -1404,7 +1450,11 @@ async def run_extraction(
         # detail modal would otherwise render to a viewer scoped away from that
         # entity). See services/duplicate_detection.py's module docstring.
         duplicate_matches = await find_semantic_duplicates(
-            db, invoice_text, exclude_invoice_id=invoice_id, entity_id=invoice_entity_id
+            db,
+            invoice_text,
+            exclude_invoice_id=invoice_id,
+            entity_id=invoice_entity_id,
+            vector=text_vector,
         )
         duplicate_warning = matches_to_warning(duplicate_matches)
         if duplicate_warning:
@@ -1489,6 +1539,15 @@ async def run_extraction(
         auto_approved = False
 
         instance = await get_workflow_instance(db, invoice.id)
+        if instance is not None:
+            # The figures just read decide which approval steps the invoice
+            # meets. Before the move to review, so the page and the notices name
+            # the people who can sign it (decisions §945).
+            from app.services.approval_steps_repair import restore_replaced_steps
+
+            await restore_replaced_steps(
+                db, invoice, instance, actor_id=actor_id, org_settings=org_settings
+            )
         if instance and instance.steps_config_snapshot:
             ext_cfg = get_step_config(instance.steps_config_snapshot, "extraction")
             approval_cfg = get_step_config(instance.steps_config_snapshot, "approval")
@@ -1519,6 +1578,13 @@ async def run_extraction(
         recorded_suppression = None
         if auto_approved and suppression_reason is None and created_late(instance):
             suppression_reason = AUTO_APPROVE_SUPPRESSED_WORKFLOW_CREATED_LATE
+        if auto_approved and suppression_reason is None:
+            from app.services.approval_steps_repair import steps_were_replaced
+
+            # The segregation set does not cover it: an admin who uploaded the
+            # invoice is not added to it, and may be who asked for this read.
+            if steps_were_replaced(instance):
+                suppression_reason = AUTO_APPROVE_SUPPRESSED_STEPS_REPLACED
         if auto_approved and suppression_reason is None:
             # The reason above was read when the worker started, unlocked, and
             # the file download and the provider call sit between it and here.
@@ -1674,13 +1740,12 @@ async def run_extraction(
         if not invoice:
             await db.commit()
             return
-        if read_started_pending and (
-            invoice.status != InvoiceStatus.pending
-            or (
-                isinstance(getattr(invoice, "pending_since", None), datetime)
-                and isinstance(read_pending_since, datetime)
-                and invoice.pending_since != read_pending_since
-            )
+        if (read_started_pending or draft_version is not None) and not await _still_this_read(
+            db,
+            invoice_id,
+            read_pending_since,
+            started_pending=read_started_pending,
+            draft_version=draft_version,
         ):
             # Superseded, as above: a reaped read that fails late must not put
             # a bill someone has since keyed (or re-read) back into `failed`.
@@ -1720,76 +1785,117 @@ async def run_extraction(
                 "[extraction] Failed-usage row not recorded: %s", type(meter_exc).__name__
             )
 
-        # Create exception record (shared chokepoint → emits `exception.raised`)
-        from app.services.exception_service import create_exception
-        from app.services.invoice_warning_catalog import exception_finding
-
-        # The exception CLASS, never `str(exc)`: a provider or parser error's
-        # message can quote the document it choked on (a vendor's bank line, a
-        # tax id), and this row is what every AP user reads in the exception
-        # queue (decisions §358).
-        failed = exception_finding("extraction_failed", errorClass=type(exc).__name__)
-        # One open row per invoice: a Re-extract that fails again restates the
-        # row already in the queue (its latest error class) rather than adding
-        # another, which filled the queue with one duplicate per attempt
-        # (issue #804). A resolved or dismissed row is history; a new failure
-        # after it opens a new one.
-        from app.models.exception import Exception as APException
-
-        still_open = (
-            (
-                await db.execute(
-                    sa_select(APException)
-                    .where(
-                        APException.invoice_id == invoice.id,
-                        APException.exception_type == "extraction_failed",
-                        APException.status.in_(["open", "escalated"]),
-                    )
-                    .order_by(APException.created_at.desc())
-                    .limit(1)
-                )
-            )
-            .scalars()
-            .first()
-        )
-        if still_open is not None:
-            still_open.description = failed["message"]
-            still_open.description_code = failed["code"]
-            still_open.description_params = failed["params"]
-        else:
-            await create_exception(
-                db,
-                exception_type="extraction_failed",
-                severity="error",
-                description=failed["message"],
-                description_code=failed["code"],
-                description_params=failed["params"],
-                status="open",
-                organization_id=invoice_org_id,
-                invoice=invoice,  # exception follows its invoice (P2)
-                # The extraction worker raised this; a provider/parse failure
-                # is nobody's act.
-                raised_by_user_id=None,
-            )
-
-        # Transition pending → failed
-        await transition_invoice(
+        await fail_read(
             db,
             invoice,
-            InvoiceStatus.failed,
             actor_id=actor_id,
-            action_name="invoice.extraction_failed",
-            # `error` is the raw text, for an operator (decisions §358);
-            # `reason_code` is the closed, PII-free code a reader is shown.
-            details={"error": str(exc), "reason_code": extraction_failure_reason(exc)},
+            error_class=type(exc).__name__,
+            error=str(exc),
+            reason_code=extraction_failure_reason(exc),
+        )
+        await db.commit()
+
+
+async def fail_read(
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    actor_id: uuid.UUID | None,
+    error_class: str,
+    error: str,
+    reason_code: str,
+) -> None:
+    """Record that an invoice's read failed, for the caller to commit: the
+    exception row, the move to ``failed`` and the workflow's state. The caller
+    holds the invoice's row lock.
+
+    A draft (``new``, inbound PEPPOL) keeps its status: it is a usable invoice
+    without the read, and ``new → failed`` is not a transition. The exception
+    and an audit row say the read failed."""
+    # Create exception record (shared chokepoint → emits `exception.raised`)
+    from app.services.exception_service import create_exception
+    from app.services.invoice_warning_catalog import exception_finding
+
+    # The exception CLASS, never `str(exc)`: a provider or parser error's
+    # message can quote the document it choked on (a vendor's bank line, a
+    # tax id), and this row is what every AP user reads in the exception
+    # queue (decisions §358).
+    failed = exception_finding("extraction_failed", errorClass=error_class)
+    # One open row per invoice: a Re-extract that fails again restates the
+    # row already in the queue (its latest error class) rather than adding
+    # another, which filled the queue with one duplicate per attempt
+    # (issue #804). A resolved or dismissed row is history; a new failure
+    # after it opens a new one.
+    from app.models.exception import Exception as APException
+
+    still_open = (
+        (
+            await db.execute(
+                sa_select(APException)
+                .where(
+                    APException.invoice_id == invoice.id,
+                    APException.exception_type == "extraction_failed",
+                    APException.status.in_(["open", "escalated"]),
+                )
+                .order_by(APException.created_at.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if still_open is not None:
+        still_open.description = failed["message"]
+        still_open.description_code = failed["code"]
+        still_open.description_params = failed["params"]
+    else:
+        await create_exception(
+            db,
+            exception_type="extraction_failed",
+            severity="error",
+            description=failed["message"],
+            description_code=failed["code"],
+            description_params=failed["params"],
+            status="open",
+            organization_id=invoice.organization_id,
+            invoice=invoice,  # exception follows its invoice (P2)
+            # The extraction worker raised this; a provider/parse failure
+            # is nobody's act.
+            raised_by_user_id=None,
         )
 
-        instance = await get_workflow_instance(db, invoice_id)
-        if instance:
-            instance.state = "failed"
-            instance.state_data = {**(instance.state_data or {}), "error": str(exc)}
+    # `error` is the raw text, for an operator (decisions §358); `reason_code`
+    # is the closed, PII-free code a reader is shown.
+    details = {"error": error, "reason_code": reason_code}
+    if invoice.status == InvoiceStatus.new:
+        from app.services.audit_dispatch import dispatch_audit
 
-        await db.commit()
+        await dispatch_audit(
+            db,
+            correlation_id=invoice.correlation_id,
+            organization_id=invoice.organization_id,
+            actor_id=actor_id,
+            action="invoice.extraction_failed",
+            entity_type="invoice",
+            entity_id=invoice.id,
+            details=details,
+        )
+        return
+
+    # Transition pending → failed
+    await transition_invoice(
+        db,
+        invoice,
+        InvoiceStatus.failed,
+        actor_id=actor_id,
+        action_name="invoice.extraction_failed",
+        details=details,
+    )
+
+    instance = await get_workflow_instance(db, invoice.id)
+    if instance:
+        instance.state = "failed"
+        instance.state_data = {**(instance.state_data or {}), "error": error}
 
 
 # Sentinel values to treat as "no extraction." Vision models routinely

@@ -11,6 +11,7 @@ import type {
 	GuidedBuyingSuggestion,
 	PunchoutConvertResponse,
 	PunchoutSession,
+	PunchoutSessionSummary,
 	PunchoutStartResponse
 } from '#lib/types/catalog.ts';
 
@@ -108,6 +109,12 @@ export function startPunchout(catalogId: string): Promise<PunchoutStartResponse>
 /** Fetch a punch-out session (start state, and the returned cart once posted). */
 export function getPunchoutSession(sessionId: string): Promise<PunchoutSession> {
 	return api.get<PunchoutSession>(`/api/catalogs/punchout/sessions/${sessionId}`);
+}
+
+/** The caller's own open (`pending` / `returned`) sessions on a catalog,
+ *  returned carts first (decisions §939). */
+export function listOpenPunchoutSessions(catalogId: string): Promise<PunchoutSessionSummary[]> {
+	return api.get<PunchoutSessionSummary[]>(`/api/catalogs/${catalogId}/punchout/sessions`);
 }
 
 /** Convert a returned session's cart into a purchase requisition (idempotent). */

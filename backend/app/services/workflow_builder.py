@@ -40,6 +40,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.api.refusals import coded_refusal
 from app.schemas.workflow import STEP_CONFIG_MODELS, WorkflowStepConfig
+from app.services.workflow_gates import gate_problems, refuse_unenforced_gates
 from app.services.workflow_signability import signability_problems
 from app.services.workflow_step_types import (
     BUILDER_STEP_TYPES,
@@ -656,12 +657,14 @@ def step_refusal(steps: object, *, complete: bool = False) -> dict | None:
 
 def refuse_stored_step_problems(*configs: object) -> None:
     """409 when a stored ``steps_config`` about to be written back or put in
-    force holds a value the schema refuses (decisions §883). Steps stored before
-    the check, or edited in the database, can."""
+    force holds a value the schema refuses (decisions §883), or shows an approval
+    gate the engine does not enforce (§944). Steps stored before the checks, or
+    edited in the database, can."""
     for config in configs:
         refusal = step_refusal(config.get("steps") if isinstance(config, dict) else None)
         if refusal is not None:
             raise HTTPException(status_code=409, detail=refusal)
+        refuse_unenforced_gates(config, status_code=409)
 
 
 def _validate_extraction(config: dict, label: str) -> list[str]:
@@ -699,7 +702,7 @@ def validate_builder_steps(steps: list[dict], *, complete: bool = False) -> list
 
     Returns a list of human-readable error strings (empty list = valid).
 
-    Four checks:
+    Five checks:
 
     1. **Every step's ``type`` must be one the platform recognises** — a
        canonical engine step, a legacy alias, or one of the five builder types
@@ -719,6 +722,8 @@ def validate_builder_steps(steps: list[dict], *, complete: bool = False) -> list
        ``extraction`` step's ``auto_approve_threshold``.
     4. **Whether anyone could complete the approval levels**
        (``workflow_signability.signability_problems``, decisions §921).
+    5. **Whether every approval gate shown is enforced**
+       (``workflow_gates.gate_problems``, decisions §944).
     """
     errors: list[str] = []
     if not isinstance(steps, list):
@@ -727,7 +732,7 @@ def validate_builder_steps(steps: list[dict], *, complete: bool = False) -> list
     for p in step_problems(steps, complete=complete):
         level = "" if p.level is None else f" level {p.level}"
         errors.append(f"step {p.step}{level}: '{p.field}' is not valid: {p.why}")
-    errors += [problem["message"] for problem in signability_problems(steps)]
+    errors += [p["message"] for p in (*gate_problems(steps), *signability_problems(steps))]
 
     step_numbers = [s.get("number") for s in steps if isinstance(s, dict)]
 

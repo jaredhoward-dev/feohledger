@@ -312,7 +312,9 @@ Don't close the incident at containment. Run a blameless post-mortem:
 - [ ] Personal-data-breach? + risk-to-rights? + HIGH-risk? assessed and documented
 - [ ] **Connected-platform notices sent within 24h** where our app is involved (§ 3a: Xero, Intuit, Shopify; Lightspeed immediately; Sage, Microsoft, Merge.dev promptly); tenants on their own app told their clock is running
 - [ ] Containment done (access cut, credential rotated, root cause patched)
-- [ ] Affected **customers (controllers)** notified without undue delay (no 72h grace)
+- [ ] Affected **customers (controllers)** notified without undue delay (no 72h grace):
+      each workspace's administrators, and its privacy contact where one is
+      recorded (`organizations.settings.privacy_contact`, decisions §950)
 - [ ] **Authority notified within 72h** (partial if needed; reasons logged if late)
 - [ ] **Data subjects notified** if HIGH risk (Art. 34), or exception documented
 - [ ] US state-AG / CCPA obligations checked with counsel (if US residents)

@@ -54,7 +54,11 @@ from app.api.set_password_links import (
 )
 from app.database import get_control_db, get_tenant_engine
 from app.models.membership import Membership
-from app.models.membership_invitation import INVITATION_VIA_ADMIN, MembershipInvitation
+from app.models.membership_invitation import (
+    INVITATION_VIA_ADMIN,
+    MembershipInvitation,
+    live_partner_tie,
+)
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.schemas.admin import (
@@ -81,8 +85,11 @@ from app.schemas.auth import (
 )
 from app.services import (
     admin_independence,
+    config_suspension,
+    control_review,
     email_budget,
     membership_invitations,
+    partner_rehoming,
     partner_staff,
     password_reset,
     workspace_owner,
@@ -170,6 +177,7 @@ def _user_to_response(
     owner_named_by: str | None = None,
     independent_ids: set | None = None,
     unrecorded_ids: set | None = None,
+    rehomable_ids: set | None = None,
 ) -> AdminUserResponse:
     membership = user.membership
     pending = membership.accepted_at is None
@@ -199,11 +207,15 @@ def _user_to_response(
         owner_named_by=owner_named_by if is_owner else None,
         independent=bool(independent_ids and membership.id in independent_ids),
         independence_unrecorded=bool(unrecorded_ids and membership.id in unrecorded_ids),
+        can_rehome=bool(rehomable_ids and user.id in rehomable_ids),
     )
 
 
-async def _member_response(db: AsyncSession, org_id: uuid.UUID, user: User) -> AdminUserResponse:
-    """One member's roster row, with its owner and independence flags."""
+async def _member_response(
+    db: AsyncSession, org_id: uuid.UUID, user: User, *, caller: User
+) -> AdminUserResponse:
+    """One member's roster row as ``caller`` sees it, with its owner and
+    independence flags."""
     independent_ids, unrecorded_ids = await _standing_ids(db, org_id)
     return _user_to_response(
         user,
@@ -211,6 +223,7 @@ async def _member_response(db: AsyncSession, org_id: uuid.UUID, user: User) -> A
         owner_named_by=await workspace_owner.owner_named_by(db, org_id),
         independent_ids=independent_ids,
         unrecorded_ids=unrecorded_ids,
+        rehomable_ids=await partner_rehoming.offered_to(db, org_id, caller),
     )
 
 
@@ -328,9 +341,8 @@ async def _partner_names(
                     MembershipInvitation.accepted_user_id, MembershipInvitation.partner_org_id
                 ).where(
                     MembershipInvitation.organization_id == org_id,
-                    MembershipInvitation.via == "partner",
                     MembershipInvitation.accepted_user_id.in_(member_ids),
-                    MembershipInvitation.membership_ended_at.is_(None),
+                    live_partner_tie(),
                 )
             )
         ).all()
@@ -449,6 +461,7 @@ async def list_users(
     owner_mid = await workspace_owner.owner_membership_id(db, org_id)
     owner_named_by = await workspace_owner.owner_named_by(db, org_id)
     independent_ids, unrecorded_ids = await _standing_ids(db, org_id)
+    rehomable_ids = await partner_rehoming.offered_to(db, org_id, user)
     items: list[AdminUserResponse] = []
     for row in page:
         if row.kind == "member" and row.id in members:
@@ -460,6 +473,7 @@ async def list_users(
                     owner_named_by=owner_named_by,
                     independent_ids=independent_ids,
                     unrecorded_ids=unrecorded_ids,
+                    rehomable_ids=rehomable_ids,
                 )
             )
         elif row.kind == "invitation" and row.id in invitations:
@@ -574,6 +588,8 @@ async def create_role(
         permissions=permissions,
     )
     db.add(role)
+    await db.flush()
+    await control_review.record_bank_change_role(db, role=role, before=None, writer=user)
     await db.commit()
     await db.refresh(role)
 
@@ -641,8 +657,10 @@ async def update_role(
         role.description = body.description
         changed_fields.append("description")
     if new_permissions is not None and set(new_permissions) != set(role.permissions or []):
+        had = role.permissions
         role.permissions = new_permissions
         changed_fields.append("permissions")
+        await control_review.record_bank_change_role(db, role=role, before=had, writer=user)
     await db.commit()
     await db.refresh(role)
 
@@ -717,6 +735,12 @@ async def delete_role(
         )
     )
     await db.delete(role)
+    await config_suspension.record_removed(
+        db,
+        org_id=org_id,
+        kind=config_suspension.KIND_CONTROL,
+        item_key=f"{control_review.BANK_CHANGE_ROLE_PREFIX}{role_id}",
+    )
     await db.commit()
 
     await dispatch_auth_audit(
@@ -1779,7 +1803,7 @@ async def update_user(
             },
         )
 
-    return await _member_response(db, org_id, target)
+    return await _member_response(db, org_id, target, caller=current_user)
 
 
 async def _update_invitation(
@@ -2221,7 +2245,7 @@ async def reset_user_password(
                 **restricted(account=ACCOUNT_NEW),
             },
         )
-        resp = await _member_response(db, org_id, target)
+        resp = await _member_response(db, org_id, target, caller=current_user)
         return ResetUserPasswordResponse(
             **resp.model_dump(), set_password_link_expires_at=expires_at, sessions_revoked=None
         )
@@ -2250,7 +2274,7 @@ async def reset_user_password(
         },
     )
 
-    resp = await _member_response(db, org_id, target)
+    resp = await _member_response(db, org_id, target, caller=current_user)
     return ResetUserPasswordResponse(
         **resp.model_dump(),
         set_password_link_expires_at=expires_at,
@@ -2439,7 +2463,7 @@ async def confirm_independent_admin(
         ) from None
     await db.commit()
     target = await load_listed_member(db, user_id, org_id, active_only=False)
-    return await _member_response(db, org_id, target)
+    return await _member_response(db, org_id, target, caller=current_user)
 
 
 async def _refuse_unconfirmable(db: AsyncSession, org_id: uuid.UUID, target: User) -> None:

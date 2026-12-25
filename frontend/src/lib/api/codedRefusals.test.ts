@@ -303,6 +303,11 @@ describe('codedRefusalText', () => {
 		['status_sync_unsupported', 'refusal.statusSyncUnsupported'],
 		['status_sync_needs_reconnect', 'refusal.statusSyncNeedsReconnect'],
 		['owner_transfer_target_held', 'refusal.ownerTransferTargetHeld'],
+		['member_not_found', 'refusal.memberNotFound'],
+		['rehome_owner_unconfirmed', 'refusal.rehomeOwnerUnconfirmed'],
+		['rehome_not_partner_member', 'refusal.rehomeNotPartnerMember'],
+		['rehome_ownership_claimed', 'refusal.rehomeOwnershipClaimed'],
+		['rehome_partner_not_ended', 'refusal.rehomePartnerNotEnded'],
 		['billing_provider_unavailable', 'refusal.billingProviderUnavailable'],
 		['payment_method_required', 'refusal.paymentMethodRequired'],
 		['billing_payment_declined', 'refusal.billingPaymentDeclined'],
@@ -749,9 +754,40 @@ describe('codedRefusalText', () => {
 				)
 			);
 			expect(codedRefusalText(code, { ...frozen, way_out: null }, t), loc).toBe(inStep);
+			// Unless an admin can replace its steps where it stands (§945).
+			const replaced = (catalogue as typeof en)['refusal.workflowApprovalReplaceSteps'];
+			const wayOut = { way_out: 'replace_steps' };
+			expect(codedRefusalText(code, { ...frozen, ...wayOut }, t), loc).toBe(
+				replaced.replace('{problem}', inStep as string)
+			);
+			const cap = 'approval_max_amount_misconfigured';
+			expect(codedRefusalText(cap, wayOut, t), loc).toBe(
+				replaced.replace('{problem}', (catalogue as typeof en)['refusal.approvalMaxUnusable'])
+			);
+			expect(codedRefusalText(cap, { way_out: null }, t), loc).toBe(
+				(catalogue as typeof en)['refusal.approvalMaxMisconfigured']
+			);
+			// The sentence names the button by the label it has in that language.
+			expect(replaced, loc).toContain(
+				(catalogue as typeof en)['invoices.modal.replaceSteps.open']
+			);
 		}
 		expect(codedRefusalText(code, { level: 1, field: 'approver_ids' }, enT)).toBeNull();
 		expect(codedRefusalText(code, { step: 1, level: 1 }, enT)).toBeNull();
+	});
+
+	it("says why an invoice's steps can't be replaced (decisions §945)", () => {
+		const code = 'invoice_steps_no_replacement';
+		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+			const t = translator(catalogue as typeof en, loc);
+			const said = ['missing', 'no_approval', 'unreadable', 'no_approver'].map((reason) =>
+				codedRefusalText(code, { reason }, t)
+			);
+			expect(new Set(said).size, loc).toBe(4);
+			expect(said, loc).not.toContain(null);
+			expect(codedRefusalText('invoice_steps_not_replaceable', {}, t), loc).toBeTruthy();
+		}
+		expect(codedRefusalText(code, { reason: 'other' }, enT)).toBeNull();
 	});
 
 	it('states what is wrong with approval levels nobody could complete (decisions §921)', () => {
@@ -764,6 +800,7 @@ describe('codedRefusalText', () => {
 				['7', '3', '9', '4']
 			],
 			['workflow_levels_share_approvers', together, ['7', '2', '5']],
+			['workflow_second_approval_step', { step: 7, first: 3 }, ['7', '3']],
 			['workflow_levels_may_share_approvers', together, ['7', '2', '5']]
 		];
 		for (const [code, params, parts] of cases) {
@@ -773,6 +810,29 @@ describe('codedRefusalText', () => {
 			}
 			expect(codedRefusalText(code, { step: 7 }, enT)).toBeNull();
 		}
+	});
+
+	it('states a parallel approval step nobody would be asked for (decisions §944)', () => {
+		const code = 'workflow_parallel_approval_step';
+		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+			const text = codedRefusalText(code, { step: 7 }, translator(catalogue as typeof en, loc));
+			expect(text, loc).toContain('7');
+		}
+		expect(codedRefusalText(code, {}, enT)).toBeNull();
+	});
+
+	it('warns about a level open to everyone past the CFO limit, in all six locales (§940)', () => {
+		const code = 'workflow_level_open_without_cfo';
+		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
+			const text = codedRefusalText(
+				code,
+				{ step: 7, level: 3 },
+				translator(catalogue as typeof en, loc)
+			);
+			for (const part of ['7', '3', 'CFO']) expect(text, loc).toContain(part);
+			expect(text, loc).not.toContain('{');
+		}
+		expect(codedRefusalText(code, { step: 7 }, enT)).toBeNull();
 	});
 
 	it("names an expense report's status by its label, and refuses without one", () => {
@@ -842,6 +902,12 @@ describe('codedRefusalText', () => {
 		// The class is for the audit trail, not the sentence.
 		expect(text).not.toContain('RuntimeError');
 		expect(codedRefusalText('recurring_generation_failed', {}, enT)).toBeNull();
+	});
+
+	it('says an invoice whose checks never settled was not saved', () => {
+		expect(codedRefusalText('invoice_checks_unsettled', {}, enT)).toBe(
+			EN_ALL['refusal.invoiceChecksUnsettled']
+		);
 	});
 
 	it('states the masked-TIN refusal and the understated-1099 refusals by count', () => {
@@ -1908,6 +1974,7 @@ describe('the vendor merge refusals (`services/vendor_merge.py`)', () => {
 		['vendor_merge_invalid_id', 'refusal.vendorMergeInvalidId'],
 		['vendor_merge_cross_entity', 'refusal.vendorMergeCrossEntity'],
 		['vendor_merge_blocked_duplicate', 'refusal.vendorMergeBlockedDuplicate'],
+		['vendor_merge_unresolved_screen', 'refusal.vendorMergeUnresolvedScreen'],
 		['vendor_merge_erp_link_conflict', 'refusal.vendorMergeErpLinkConflict']
 	];
 
@@ -2447,7 +2514,22 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			'ACCOUNT_EXPORT_UNRECORDED = "account_export_unrecorded"'
 		);
 		expect(backendSource('api/privacy.py')).toContain('ERASURE_LAST_ADMIN = "erasure_last_admin"');
+		const emailChange = [
+			'email_change_address_invalid',
+			'email_change_same_address',
+			'email_change_managed',
+			'email_change_ownership_open',
+			'email_change_invalid',
+			'email_change_unavailable',
+			'email_changed_not_signed_out'
+		];
+		for (const code of emailChange) {
+			expect(backendSource('api/account_email.py')).toContain(
+				`${code.toUpperCase()} = "${code}"`
+			);
+		}
 		for (const code of [
+			...emailChange,
 			'membership_ended',
 			'account_proof_required',
 			'mfa_enroll_sign_in_again',

@@ -14,7 +14,7 @@ from decimal import Decimal
 
 from app.models.invoice import Invoice, InvoiceStatus
 
-# A workflow that routes on amount: >= 1000 → CFO (step 4); else manager (3).
+# A workflow that routes on amount: >= 1000 → approval (4); else a notice first (3).
 _BRANCHING_STEPS = [
     {"number": 1, "type": "extraction", "name": "Extract", "enabled": True, "config": {}},
     {
@@ -29,8 +29,8 @@ _BRANCHING_STEPS = [
             "on_false_goto": 3,
         },
     },
-    {"number": 3, "type": "approval", "name": "Manager", "enabled": True, "config": {}},
-    {"number": 4, "type": "approval", "name": "CFO", "enabled": True, "config": {}},
+    {"number": 3, "type": "delay", "name": "Wait", "enabled": True, "config": {}},
+    {"number": 4, "type": "approval", "name": "Approve", "enabled": True, "config": {}},
     {"number": 5, "type": "erp_export", "name": "ERP", "enabled": True, "config": {}},
 ]
 
@@ -53,7 +53,7 @@ def _step_numbers(path):
 # ---------------------------------------------------------------------------
 
 
-async def test_simulate_high_amount_takes_cfo_branch(realdb):
+async def test_simulate_high_amount_takes_the_true_branch(realdb):
     async with realdb.client(key="a", role="admin") as c:
         wf_id = await _create_branching(c)
         resp = await c.post(
@@ -62,7 +62,7 @@ async def test_simulate_high_amount_takes_cfo_branch(realdb):
         )
     assert resp.status_code == 200
     body = resp.json()
-    # Condition matched → jumps to step 4 (CFO), skipping the manager step 3.
+    # Condition matched → jumps to step 4, skipping step 3.
     nums = _step_numbers(body["path"])
     assert nums == [1, 2, 4, 5]
     assert body["terminal_state"] == "sent_to_erp"
@@ -70,7 +70,7 @@ async def test_simulate_high_amount_takes_cfo_branch(realdb):
     assert cond["outcome"] == "matched"
 
 
-async def test_simulate_low_amount_takes_manager_branch(realdb):
+async def test_simulate_low_amount_takes_the_false_branch(realdb):
     async with realdb.client(key="a", role="admin") as c:
         wf_id = await _create_branching(c)
         resp = await c.post(
@@ -80,7 +80,7 @@ async def test_simulate_low_amount_takes_manager_branch(realdb):
     assert resp.status_code == 200
     body = resp.json()
     nums = _step_numbers(body["path"])
-    # Condition false → fall through to manager step 3, then ERP.
+    # Condition false → goes to step 3, then ERP.
     assert nums == [1, 2, 3, 4, 5] or nums == [1, 2, 3, 5]
     cond = next(s for s in body["path"] if s["type"] == "condition")
     assert cond["outcome"] == "not_matched"
@@ -118,7 +118,7 @@ async def test_simulate_with_invoice_id(realdb):
         wf_id = await _create_branching(c)
         resp = await c.post(f"/api/workflows/{wf_id}/simulate", json={"invoice_id": inv_id})
     assert resp.status_code == 200
-    # amount 9999 >= 1000 → CFO branch.
+    # amount 9999 >= 1000 → true branch.
     assert _step_numbers(resp.json()["path"]) == [1, 2, 4, 5]
 
 

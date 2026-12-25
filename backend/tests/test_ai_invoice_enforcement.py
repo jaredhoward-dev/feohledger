@@ -628,6 +628,9 @@ async def test_local_worker_frees_its_control_connection_before_extracting(reald
     org_id = realdb.info("a").org_id
     inv_id = await _pending_invoice(realdb, org_id)
     monkeypatch.setattr(settings, "database_url", realdb.control_db_url())
+    async with realdb.sessionmaker("a")() as s:
+        await extraction_dispatch.queue_extraction(s, await s.get(Invoice, inv_id), None)
+        await s.commit()
     reached: list[int] = []
 
     async def _fake_run_extraction(db, invoice, **_kwargs):
@@ -635,7 +638,7 @@ async def test_local_worker_frees_its_control_connection_before_extracting(reald
             reached.append((await ctrl.execute(text("select 1"))).scalar_one())
 
     with patch("app.services.extraction.run_extraction", _fake_run_extraction):
-        await asyncio.wait_for(extraction_dispatch._run_local(inv_id, org_id, None), timeout=20)
+        await asyncio.wait_for(extraction_dispatch._run_local(inv_id, org_id), timeout=20)
     assert reached == [1]
 
 

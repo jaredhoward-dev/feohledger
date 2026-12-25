@@ -61,7 +61,6 @@ test.describe('/workflows/[id] add/remove steps', () => {
 
 		try {
 			const before = await page.locator('.canvas .node').count();
-			// Exact: /Approval/ also matches the "Parallel Approval" step button.
 			await page
 				.locator('.palette')
 				.getByRole('button', { name: 'Add Approval step', exact: true })
@@ -75,6 +74,24 @@ test.describe('/workflows/[id] add/remove steps', () => {
 			await expect(nodes.last().locator('.node-number')).toHaveText(String(before + 1));
 			// Save becomes enabled because the editor is dirty.
 			await expect(page.locator('button.btn-save')).toBeEnabled();
+
+			// A second approval step is enforced by nothing (decisions §944): the
+			// editor says so at once and does not send the save. Removed, it saves.
+			const warning = page.getByTestId('workflow-gate-warning');
+			await expect(warning).toContainText('is not enforced');
+			let sent = 0;
+			page.on('request', (r) => {
+				if (r.method() === 'PATCH' && r.url().includes(`/api/workflows/${id}`)) sent += 1;
+			});
+			await page.locator('button.btn-save').click();
+			await expect(page.locator('.toast', { hasText: 'is not enforced' })).toBeVisible();
+			expect(sent).toBe(0);
+
+			await nodes.last().getByRole('button', { name: 'Delete step' }).click();
+			await expect(warning).toHaveCount(0);
+			await page.locator('button.btn-save').click();
+			await expect(page.locator('button.btn-save')).toBeDisabled();
+			expect(sent).toBe(1);
 		} finally {
 			await deleteWorkflow(page, id);
 		}
@@ -150,7 +167,6 @@ test.describe('/workflows/[id] add/remove steps', () => {
 
 		try {
 			const before = await page.locator('.canvas .node').count();
-			// Exact: /Approval/ also matches the "Parallel Approval" step button.
 			await page
 				.locator('.palette')
 				.getByRole('button', { name: 'Add Approval step', exact: true })

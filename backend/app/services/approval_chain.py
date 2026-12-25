@@ -144,7 +144,9 @@ def add_implicated_actor(invoice: Invoice, actor_id: uuid.UUID) -> None:
     The callers are the acts that make someone a preparer of a payable's
     figures once it exists: an entry-only caller changing an invoice they did
     not upload (``api/invoice_entry.stamp_entry_editor``), a recall of its
-    approval (``services/review.recall_approval``, decisions §374), and anyone
+    approval (``services/review.recall_approval``, decisions §374), an admin
+    replacing its unreadable steps (``services/approval_steps_repair``, §945),
+    and anyone
     keying a failed read while it is a draft, whatever their role
     (``workflow_engine.record_hand_keying``, §697). A no-op when
     :func:`implicated_actors` already names them.
@@ -1770,24 +1772,36 @@ async def active_cfos(user_ids: Iterable[str], organization_id) -> set[str]:
     return {str(u.id) for u in users if "cfo" in {r.name for r in u.roles}}
 
 
-async def _active_signers(user_ids: Iterable[str], organization_id) -> list:
+async def workspace_has_active_cfo(organization_id) -> bool:
+    """Whether anybody in the workspace could sign past the CFO limit: an
+    active member who may approve and holds the ``cfo`` role, as
+    :func:`active_cfos` reads one. With nobody, a level that names nobody is
+    open to nobody there (decisions §940). One query."""
+    users = await _active_signers(None, organization_id)
+    return any("cfo" in {r.name for r in u.roles} for u in users)
+
+
+async def _active_signers(user_ids: Iterable[str] | None, organization_id) -> list:
+    """The active members of the workspace who may approve, among ``user_ids``;
+    ``None`` asks about every member."""
     from app.database import control_session_factory
     from app.models.user import User
     from app.services.delegation import can_approve
     from app.services.memberships import bound_members, members_query
 
-    wanted: list[uuid.UUID] = []
-    for raw in user_ids:
-        try:
-            wanted.append(uuid.UUID(str(raw)))
-        except (ValueError, TypeError, AttributeError):
-            continue
-    if not wanted:
-        return []
+    stmt = members_query(organization_id)
+    if user_ids is not None:
+        wanted: list[uuid.UUID] = []
+        for raw in user_ids:
+            try:
+                wanted.append(uuid.UUID(str(raw)))
+            except (ValueError, TypeError, AttributeError):
+                continue
+        if not wanted:
+            return []
+        stmt = stmt.where(User.id.in_(wanted))
     async with control_session_factory() as ctrl_db:
-        users = await bound_members(
-            ctrl_db, members_query(organization_id).where(User.id.in_(wanted))
-        )
+        users = await bound_members(ctrl_db, stmt)
     return [u for u in users if can_approve(u)]
 
 
@@ -2405,6 +2419,7 @@ def cfo_shortfalls(
     seat_signers: Mapping[str, str] | None,
     *,
     start: int = 0,
+    no_cfo: bool = False,
 ) -> list[dict]:
     """The chain levels (from ``start`` on) the CFO gate leaves unclearable
     (decisions §922): counted as :func:`segregation_conflicts` counts, the
@@ -2413,21 +2428,40 @@ def cfo_shortfalls(
     nothing. A level short of approvers even then is not short of a CFO, and
     is not reported.
 
+    A level that names nobody is open to every approver, so it counts as open
+    to a CFO, unless ``no_cfo``: the workspace has nobody whose signature the
+    gate takes (not :func:`workspace_has_active_cfo`), and the level, still
+    waiting for a signature, is short (decisions §940).
+
     ``ineligible`` is who segregation refuses. With nobody in it the answer is
     whether the level is short of a CFO whoever entered the invoice.
 
     Each entry is ``{"level", "name", "blocked_user_ids"}``, the last being the
-    unsigned named approvers whose seat no CFO can sign."""
+    unsigned named approvers whose seat no CFO can sign: nobody, for a level
+    that names nobody."""
     if seat_signers is None:
         return []
     refused = {str(x) for x in ineligible}
     short: list[dict] = []
     for idx in range(max(start, 0), len(levels)):
+        level = levels[idx]
+        if no_cfo and names_nobody(level):
+            # An `all` level with nobody named still waits for its one
+            # signature (:func:`advance_approval_chain` counts after it).
+            waits = not filled_seats(level) or not _level_satisfied(level)
+            if _mode_is_readable(level) and waits:
+                short.append(
+                    {
+                        "level": idx,
+                        "name": level.get("name") or f"Level {idx + 1}",
+                        "blocked_user_ids": [],
+                    }
+                )
+            continue
         if _can_clear(levels, idx, refused, seat_signers) or not _can_clear(
             levels, idx, refused, None
         ):
             continue
-        level = levels[idx]
         filled = filled_seats(level)
         named = dict.fromkeys(str(x) for x in _stored_ids(level.get("approver_ids")))
         short.append(
@@ -2440,6 +2474,12 @@ def cfo_shortfalls(
             }
         )
     return short
+
+
+def names_nobody(level: Mapping) -> bool:
+    """Whether ``level`` names no approver, and so is open to everyone who may
+    approve (:func:`_ways_to_clear`)."""
+    return not _stored_ids(level.get("approver_ids"))
 
 
 def filled_seats(level: dict) -> set[str]:

@@ -7,7 +7,8 @@ operator's view of the same ledger, and a way to send without waiting a tick:
     python scripts/subprocessor_notices.py list    # owed organisations + open partial deliveries
     python scripts/subprocessor_notices.py send    # send everything owed, now
     python scripts/subprocessor_notices.py record ENTRY_ID ORG_ID \
-        --channel missed-administrators|contract-contact --by NAME [--sent-on YYYY-MM-DD]
+        --channel missed-administrators|privacy-contact|contract-contact \
+        --by NAME [--sent-on YYYY-MM-DD]
 
 ``send`` is the sweep's own tick — idempotent, so running it beside the sweep
 cannot notify an organisation twice. Exit 1 when any organisation failed.
@@ -64,14 +65,15 @@ async def _list() -> int:
         for org_id in item.organization_ids:
             if org_id in without_admin:
                 print(f"{item.entry.id}  organisation {org_id}  no active administrator")
-    # A notice that went out is never re-sent, so an administrator the provider
+    # A notice that went out is never re-sent, so a recipient the provider
     # refused is only ever reachable by hand: list them for the operator (ids
     # and counts — the ledger holds no address) until a resend is recorded.
     for row in partial:
         print(
             f"{row.entry_id}  organisation {row.organization_id}  sent "
             f"{row.sent_at:%Y-%m-%d} to {row.recipients}, "
-            f"{row.failed_recipients} administrator(s) not reached"
+            f"{row.failed_recipients} recipient(s) not reached"
+            f"{' (privacy contact not reached)' if row.privacy_contact_not_reached else ''}"
         )
     return 0
 
@@ -106,7 +108,7 @@ async def _send() -> int:
     print(
         f"notified {result.organizations_notified} organisation(s) "
         f"({result.emails_sent} email(s)); late={result.late_notices}; "
-        f"administrators not reached={result.failed_recipients}; "
+        f"recipients not reached={result.failed_recipients}; "
         f"without an administrator={result.organizations_without_admin}; "
         f"failed={result.failures}"
     )

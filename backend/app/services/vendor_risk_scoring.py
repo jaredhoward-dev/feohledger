@@ -64,6 +64,7 @@ from app.services.sanctions_categories import (
     categories_from_raw_response,
     has_adverse_media,
 )
+from app.services.screened_vendor import latest_own_screens
 
 # ---------------------------------------------------------------------------
 # Scoring weights. Each sub-signal yields a 0–100 sub-score; the
@@ -113,15 +114,20 @@ def _q2(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-async def _latest_sanctions_check(db: AsyncSession, vendor_id: uuid.UUID) -> SanctionsCheck | None:
-    return (
-        await db.execute(
-            select(SanctionsCheck)
-            .where(SanctionsCheck.vendor_id == vendor_id)
-            .order_by(SanctionsCheck.checked_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+#: `vendors.screening_status` back to the check result it was written from.
+_RESULT_OF_STATUS = {"clear": "clear", "review": "review_required", "match": "match"}
+
+
+async def _latest_sanctions_check(db: AsyncSession, vendor: Vendor) -> SanctionsCheck | None:
+    """The newest check that screened this vendor. Where a merge left it unknown
+    whose the newest is, the vendor's own stored status stands in, with no score,
+    list or provider: never another vendor's result (decisions §946)."""
+    latest = (await latest_own_screens(db, [vendor.id], include_pre_payment=True))[vendor.id]
+    if not latest.unattributed:
+        return latest.check
+    result = _RESULT_OF_STATUS.get(vendor.screening_status)
+    # Never added to the session: only the shape `_sanctions_subscore` reads.
+    return SanctionsCheck(vendor_id=vendor.id, result=result) if result else None
 
 
 async def _open_fraud_flag_count(db: AsyncSession, vendor_id: uuid.UUID) -> int:
@@ -325,7 +331,7 @@ async def compute_vendor_risk(
     0–100 composite + bucket + PII-free factor breakdown.
     """
     reporting_currency = resolve_reporting_currency(org_settings)
-    check = await _latest_sanctions_check(db, vendor.id)
+    check = await _latest_sanctions_check(db, vendor)
     open_flags = await _open_fraud_flag_count(db, vendor.id)
     (
         trailing_amount,

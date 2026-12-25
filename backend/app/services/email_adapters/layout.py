@@ -309,11 +309,15 @@ def render_email(
     lang: str = "en",
 ) -> str:
     """Wrap ``body_html`` in the full branded document."""
-    from app.services.branding import brand_email_footer_html, brand_email_html_header
+    from app.services.branding import (
+        brand_email_footer_html,
+        brand_email_html_header,
+        brand_name_in_mail,
+    )
 
     header = brand_email_html_header(brand, public_url=public_url)
     footer = brand_email_footer_html(brand)
-    name = _e(brand.product_name)
+    name = _e(brand_name_in_mail(brand))
     # The preheader is hidden text the inbox shows as the preview; the trailing
     # zero-width run stops clients pulling body text in after it. It is never
     # derived from the body (see ``EmailMessage.preheader``).

@@ -32,6 +32,17 @@ export function confirmOwnership(stepUp: StepUpProof): Promise<{ confirmed: bool
 	});
 }
 
+/** Make someone a partner brought in, who no longer works for it, one of the
+ *  workspace's own (decisions §949). The confirmed owner only
+ *  (`403 rehome_owner_unconfirmed`); `409 rehome_partner_not_ended` while they
+ *  still work for the partner that manages the workspace. */
+export function rehomeMember(userId: string, stepUp: StepUpProof): Promise<{ user_id: string }> {
+	return api.post<{ user_id: string }>('/api/organization/owner/rehome', {
+		user_id: userId,
+		step_up: stepUp
+	});
+}
+
 /** Ask for an admin-recovery link: the owner of a workspace with no active
  *  admin is emailed a single-use confirmation link (`409 workspace_has_admin`
  *  when an admin exists). `expires_at` is when the link stops working. */

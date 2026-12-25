@@ -524,12 +524,16 @@ What the merge does, in one tenant transaction (`app/services/vendor_merge.py`):
   they would be paid to the canonical's bank details, which their approver
   never saw. Pay them or recall their approvals, then merge
   ([vendor-management.md](vendor-management.md), the merge's payee rule).
+  A **duplicate whose own sanctions screen is an unresolved `match` or
+  `review`** → 409 `vendor_merge_unresolved_screen` (decisions §946): its
+  invoices would leave that hold unjudged.
   Each is a coded refusal (`{code, message, params}`,
   `api/refusals.py::coded_refusal`) so the web app states it in the reader's
   language: `vendor_merge_self`, `vendor_merge_no_duplicates`,
   `vendor_merge_canonical_not_found`, `vendor_merge_duplicate_not_found`,
   `vendor_merge_cross_entity`, `vendor_merge_blocked_duplicate`,
-  `vendor_merge_erp_link_conflict`, `vendor_merge_approved_unpaid`, plus the
+  `vendor_merge_erp_link_conflict`, `vendor_merge_approved_unpaid`,
+  `vendor_merge_unresolved_screen`, plus the
   endpoint's own `vendor_merge_invalid_id` for an id that is not a UUID.
   `params` is empty except on the ERP-link conflict, whose `realms` lists the
   ERP companies in conflict (sorted, `null` for an unnamed one), and on
@@ -582,7 +586,9 @@ pattern (the same shape as `sanctions_adapters` / `fx_adapters` /
 Registry via the `@register_enrichment_adapter` decorator;
 `get_enrichment_adapter(config)` resolves per-org
 `Organization.settings.enrichment.provider` → the `FEOH_VENDOR_ENRICHMENT_PROVIDER`
-env default → `mock`. The real providers fail closed on a missing key.
+env default → `mock`. The real providers fail closed on a missing key. An admin
+chooses the provider on Organization → Provider keys
+(`PUT /api/organization/adapter-providers/enrichment`, decisions §936).
 
 **A NAMED provider with no registered adapter raises
 `UnknownEnrichmentProviderError`**, which the enrich route turns into a 422

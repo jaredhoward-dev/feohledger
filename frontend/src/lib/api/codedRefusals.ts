@@ -408,6 +408,15 @@ const fixed =
 	(_params, t) =>
 		t(key);
 
+/** `problem`, and what to do when an invoice's own copy of the steps holds it
+ *  (`params.way_out`, `services/review._way_out`): correcting the workflow is
+ *  not enough then (decisions §885, §945). Null for an import, a restore or a
+ *  switch-on. */
+function withWayOut(params: Params, t: Translate, problem: string): string {
+	if (params.way_out === 'replace_steps') return t('refusal.workflowApprovalReplaceSteps', { problem });
+	return params.way_out === 'reenter' ? t('refusal.workflowApprovalEnterAgain', { problem }) : problem;
+}
+
 const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
 	open_invoices: 'refusal.openRecords.openInvoices',
 	open_receiving: 'refusal.openRecords.openReceiving',
@@ -878,7 +887,12 @@ const BUILDERS: Record<string, Builder> = {
 	sanctions_adjudication_not_active: fixed('refusal.sanctionsAdjudicationNotActive'),
 	// `services/review.py::_enforce_approval_thresholds`
 	approval_max_amount_exceeded: (p, t) => approvalGate(p, t, 'refusal.approvalMaxExceeded', null),
-	approval_max_amount_misconfigured: fixed('refusal.approvalMaxMisconfigured'),
+	// `way_out` as on `workflow_approval_invalid`: only an invoice's own steps
+	// need more than correcting the workflow (decisions §945).
+	approval_max_amount_misconfigured: (p, t) =>
+		p.way_out === 'replace_steps' || p.way_out === 'reenter'
+			? withWayOut(p, t, t('refusal.approvalMaxUnusable'))
+			: t('refusal.approvalMaxMisconfigured'),
 	approval_cfo_required: (p, t) =>
 		approvalGate(p, t, 'refusal.approvalCfoRequired', 'refusal.approvalCfoRequiredUnknownLimit'),
 	// `services/expense_controls.py` — the report approval CFO gate, and the
@@ -990,6 +1004,9 @@ const BUILDERS: Record<string, Builder> = {
 		const period = str(p, 'period_key');
 		return period === null ? null : t('refusal.recurringGenerationFailed', { period });
 	},
+	// An invoice save whose checks kept needing a new outside answer: nothing
+	// was saved (`services/outside_answers.py`, 503, decisions §934)
+	invoice_checks_unsettled: (_p, t) => t('refusal.invoiceChecksUnsettled'),
 	contract_po_number_taken: (p, t) => {
 		const number = str(p, 'po_number');
 		return number === null ? null : t('refusal.contractPoNumberTaken', { number });
@@ -1206,11 +1223,17 @@ const BUILDERS: Record<string, Builder> = {
 			typeof p.level === 'number'
 				? t('refusal.workflowApprovalLevelInvalid', { step: p.step, level: p.level, field })
 				: t('refusal.workflowApprovalStepInvalid', { step: p.step, field });
-		// Only an invoice's own copy of the steps says this (decisions §885): an
-		// import, a restore or a switch-on is put right in the workflow itself.
-		return p.way_out === 'reenter'
-			? t('refusal.workflowApprovalEnterAgain', { problem })
-			: problem;
+		return withWayOut(p, t, problem);
+	},
+	// `services/approval_steps_repair.py`: replacing the steps of an invoice
+	// whose own can't be read (decisions §945).
+	invoice_steps_not_replaceable: fixed('refusal.stepsNotReplaceable'),
+	invoice_steps_no_replacement: (p, t) => {
+		const reason = str(p, 'reason');
+		if (reason === 'missing') return t('refusal.stepsReplacementMissing');
+		if (reason === 'no_approval') return t('refusal.stepsReplacementNoApproval');
+		if (reason === 'unreadable') return t('refusal.stepsReplacementUnreadable');
+		return reason === 'no_approver' ? t('refusal.stepsReplacementNoApprover') : null;
 	},
 	// `services/workflow_signability.py` — steps saved, imported or put in force
 	// whose approval levels nobody could complete (decisions §921). The last is
@@ -1244,6 +1267,22 @@ const BUILDERS: Record<string, Builder> = {
 					step: p.step,
 					levels: formatList(p.levels, 'and')
 				})
+			: null,
+	// `services/workflow_gates.py` — steps saved, imported or put in force that
+	// show an approval nobody would be asked for (decisions §944).
+	workflow_second_approval_step: (p, t) =>
+		typeof p.step === 'number' && typeof p.first === 'number'
+			? t('refusal.workflowSecondApprovalStep', { step: p.step, first: p.first })
+			: null,
+	workflow_parallel_approval_step: (p, t) =>
+		typeof p.step === 'number'
+			? t('refusal.workflowParallelApprovalStep', { step: p.step })
+			: null,
+	// A warning too (`open_levels_past_cfo_limit`, decisions §940): the level
+	// names nobody, reaches past the CFO limit, and the workspace has no CFO.
+	workflow_level_open_without_cfo: (p, t) =>
+		typeof p.step === 'number' && typeof p.level === 'number'
+			? t('refusal.workflowLevelOpenWithoutCfo', { step: p.step, level: p.level })
 			: null,
 	// `api/workflow_experiments.py::start_refusal` — the row's `actions.start`
 	experiment_not_startable: (p, t) => {
@@ -1307,6 +1346,10 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	close_materiality_currency_changed: fixed('refusal.closeMaterialityCurrencyChanged'),
 	close_materiality_owned: fixed('refusal.closeMaterialityOwned'),
+	// `api/organization_privacy_contact.py` — the privacy contact panel's save,
+	// and the generic PATCH naming its block (decisions §950).
+	privacy_contact_invalid: fixed('refusal.privacyContactInvalid'),
+	privacy_contact_owned: fixed('refusal.privacyContactOwned'),
 	credit_memo_invoice_settled: (p, t) => {
 		const status = str(p, 'status');
 		return status === null
@@ -1478,6 +1521,16 @@ const BUILDERS: Record<string, Builder> = {
 	// (`params.blockers`); this is the sentence for anywhere else.
 	account_erasure_blocked: fixed('refusal.accountErasureBlocked'),
 	account_export_unrecorded: fixed('refusal.accountExportUnrecorded'),
+	// `api/account_email.py` — the person changing their own account's address
+	// (decisions §952).
+	email_change_address_invalid: fixed('refusal.emailChangeAddressInvalid'),
+	email_change_same_address: fixed('refusal.emailChangeSameAddress'),
+	email_change_managed: fixed('refusal.emailChangeManaged'),
+	email_change_ownership_open: fixed('refusal.emailChangeOwnershipOpen'),
+	email_change_invalid: fixed('refusal.emailChangeInvalid'),
+	email_change_unavailable: fixed('refusal.emailChangeUnavailable'),
+	// The one that says the change WAS made (`utils/emailChange.ts`).
+	email_changed_not_signed_out: fixed('refusal.emailChangedNotSignedOut'),
 	// `api/privacy.py::ERASURE_LAST_ADMIN` — an admin's erasure of the
 	// workspace's last active admin.
 	erasure_last_admin: fixed('refusal.erasureLastAdmin'),
@@ -1601,6 +1654,13 @@ const BUILDERS: Record<string, Builder> = {
 	// roles are on hold waits for their confirmation (decisions §703).
 	owner_transfer_target_held: fixed('refusal.ownerTransferTargetHeld'),
 	partner_member_not_confirmable: fixed('refusal.partnerMemberNotConfirmable'),
+	// The owner making a partner's former staffer the workspace's own
+	// (`services/partner_rehoming.py`, decisions §949).
+	member_not_found: fixed('refusal.memberNotFound'),
+	rehome_owner_unconfirmed: fixed('refusal.rehomeOwnerUnconfirmed'),
+	rehome_not_partner_member: fixed('refusal.rehomeNotPartnerMember'),
+	rehome_ownership_claimed: fixed('refusal.rehomeOwnershipClaimed'),
+	rehome_partner_not_ended: fixed('refusal.rehomePartnerNotEnded'),
 	credential_suspended: (p, t) =>
 		p.block === 'erp' ? t('erpRefusal.credentialSuspended') : t('refusal.credentialSuspended'),
 	partner_owner_already_joined: fixed('refusal.partnerOwnerAlreadyJoined'),
@@ -1794,6 +1854,12 @@ const BUILDERS: Record<string, Builder> = {
 	commerce_sync_not_found: fixed('refusal.commerceSyncNotFound'),
 	commerce_unknown_entity: fixed('refusal.commerceUnknownEntity'),
 	commerce_unknown_provider: fixed('refusal.commerceUnknownProvider'),
+	// Which provider an adapter block uses, and its host
+	// (`api/organization_adapter_providers.py`, decisions §936).
+	adapter_provider_unknown: fixed('refusal.adapterProviderUnknown'),
+	adapter_host_invalid: fixed('refusal.adapterHostInvalid'),
+	adapter_host_required: fixed('refusal.adapterHostRequired'),
+	adapter_sender_invalid: fixed('refusal.adapterSenderInvalid'),
 	// One address, one account, one workspace (decisions §291). An SSO / SAML
 	// sign-in whose IdP asserted an address held in another workspace — stated
 	// on the callback page, deliberately with no link (`api/refusals.py`) — and
@@ -1844,6 +1910,8 @@ const BUILDERS: Record<string, Builder> = {
 	// `params.change_types` names the contested types for the API reader; the
 	// sentence does not need them.
 	vendor_merge_pending_change_conflict: fixed('refusal.vendorMergePendingChangeConflict'),
+	// A duplicate's own sanctions hit nobody has decided (decisions §946).
+	vendor_merge_unresolved_screen: fixed('refusal.vendorMergeUnresolvedScreen'),
 	// Its `params.realms` names the ERP companies in conflict, for the API
 	// reader; the sentence does not need them (decisions §373).
 	vendor_merge_erp_link_conflict: fixed('refusal.vendorMergeErpLinkConflict'),

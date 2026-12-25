@@ -1341,7 +1341,12 @@ async def test_delete_tenant_removes_every_trace_from_the_control_plane(
                             {"org": org_id},
                         )
                     ).scalar_one()
-                elif table in {"webauthn_credentials", "user_roles"}:
+                elif table in {
+                    "webauthn_credential_workspaces",
+                    "webauthn_credentials",
+                    "email_change_requests",
+                    "user_roles",
+                }:
                     continue  # keyed through users, which are gone (asserted below)
                 elif column == "slug":
                     remaining = (

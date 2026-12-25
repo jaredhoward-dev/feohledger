@@ -2,10 +2,11 @@
 
 Issue #427 / decisions §321: a ``notice=True`` change-log entry is emailed to
 every active administrator of every organisation that existed when it was
-published; the (entry, organisation) pair is claimed in
-``subprocessor_notices`` before anything is sent, so a re-run or a second
-replica cannot notify twice; a tenant audit row is the trail; and nobody being
-reachable rolls the claim back so the next tick retries.
+published, and to its privacy contact if one is recorded (§950); the (entry,
+organisation) pair is claimed in ``subprocessor_notices`` before anything is
+sent, so a re-run or a second replica cannot notify twice; a tenant audit row is
+the trail; and nobody being reachable rolls the claim back so the next tick
+retries.
 """
 
 from __future__ import annotations
@@ -624,6 +625,7 @@ def test_the_cli_lists_and_sends_through_the_service(monkeypatch, capsys):
                 sent_at=NOW,
                 recipients=1,
                 failed_recipients=2,
+                privacy_contact_not_reached=True,
             )
         ]
 
@@ -637,12 +639,12 @@ def test_the_cli_lists_and_sends_through_the_service(monkeypatch, capsys):
     assert entry.id in out
     # A notice some administrators missed is never re-sent, so the operator sees it.
     assert f"organisation {partial_org}" in out
-    assert "2 administrator(s) not reached" in out
+    assert "2 recipient(s) not reached (privacy contact not reached)" in out
     # An owed organisation nobody can be emailed at is named for the runbook.
     assert f"organisation {org}  no active administrator" in out
     assert cli.main(["send"]) == 1  # a failure is a non-zero exit
     out = capsys.readouterr().out
-    assert "administrators not reached=1" in out
+    assert "recipients not reached=1" in out
     assert "without an administrator=3" in out
 
 
@@ -762,7 +764,7 @@ async def test_a_resend_by_hand_closes_a_partly_delivered_notice(
         record = dict(
             channel="missed-administrators", recorded_by="Ops Person", sent_on=TODAY, now=NOW
         )
-        # Refused: a channel that is not one of the two, and a nameless record.
+        # Refused: an unknown channel, and a nameless record.
         async with realdb.control_sessionmaker()() as s:
             with pytest.raises(sn.ManualDeliveryRefused):
                 await sn.record_manual_delivery(
@@ -806,6 +808,17 @@ async def test_a_delivery_by_hand_settles_an_organisation_with_no_administrator(
     # start, so an entry published yesterday is correctly not owed to it.
     entry = _entry()
     record = dict(channel="contract-contact", recorded_by="Ops Person", sent_on=TODAY, now=NOW)
+
+    # The privacy contact is told as well as an administrator, never instead.
+    async with realdb.control_sessionmaker()() as s:
+        with pytest.raises(sn.ManualDeliveryRefused, match="privacy contact alone"):
+            await sn.record_manual_delivery(
+                s,
+                entry.id,
+                info.org_id,
+                entries=(entry,),
+                **{**record, "channel": "privacy-contact"},
+            )
 
     # While it has an administrator the sweep will tell them: refused.
     async with realdb.control_sessionmaker()() as s:
@@ -934,3 +947,153 @@ async def test_a_by_hand_record_is_refused_for_an_unknown_entry_or_a_future_date
                 now=NOW,
                 entries=(entry,),
             )
+
+
+# ---------------------------------------------------------------------------
+# The privacy contact (decisions §950)
+# ---------------------------------------------------------------------------
+
+CONTACT = "dpo@customer.example"
+
+
+async def _set_contact(realdb, slot: str, email: str | None) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization)
+            .where(Organization.id == realdb.info(slot).org_id)
+            .values(settings={} if email is None else {"privacy_contact": {"email": email}})
+        )
+        await s.commit()
+
+
+async def _notify(realdb, slot: str, entry) -> int | None:
+    async with realdb.control_sessionmaker()() as s:
+        return await sn.notify_organization(s, entry, realdb.info(slot).org_id, now=NOW)
+
+
+def test_the_contacts_copy_says_why_it_came_and_who_can_stop_it():
+    _, body = sn.render_notice(
+        _entry(), org_name="Acme", recipient_name="", sent_on=TODAY, privacy_contact=True
+    )
+    assert body.startswith("Hi there,")
+    assert "recorded this address as its privacy contact" in body
+    assert "as an administrator of" not in body
+    assert "can change or remove this address" in body
+    _, admins = sn.render_notice(_entry(), org_name="Acme", recipient_name="D", sent_on=TODAY)
+    assert "as an administrator of" in admins and "remove this address" not in admins
+
+
+@pytest.mark.asyncio
+async def test_the_privacy_contact_is_told_as_well_as_the_admins_and_recorded(
+    realdb, outbox, _tenant_engine_on_loop
+):
+    entry = _entry()
+    info = realdb.info("a")
+    await _set_contact(realdb, "a", CONTACT)
+    assert await _notify(realdb, "a", entry) == 2
+    assert [m.to for m in outbox.sent] == [realdb.email("a", "admin"), CONTACT]
+
+    [row] = await _ledger(realdb, entry.id)
+    assert (row.recipients, row.failed_recipients) == (2, 0)
+    assert row.recipient_user_ids == [str(info.users["admin"]), sn.PRIVACY_CONTACT]
+
+    async with realdb.control_sessionmaker()() as s:
+        assert await sn._write_audit(s, row.id, now=NOW) is True
+    [audit] = await _notice_audit_rows(realdb, "a", row.id)
+    assert audit.details["recipient_user_ids"] == [str(info.users["admin"])]
+    assert audit.details["privacy_contact_notified"] is True
+    assert CONTACT not in str(audit.details)
+
+
+@pytest.mark.asyncio
+async def test_a_contact_who_is_an_administrator_gets_one_email(realdb, outbox):
+    await _set_contact(realdb, "a", realdb.email("a", "admin").upper())
+    entry = _entry()
+    assert await _notify(realdb, "a", entry) == 1
+    assert [m.to for m in outbox.sent] == [realdb.email("a", "admin")]
+    [row] = await _ledger(realdb, entry.id)
+    assert row.recipient_user_ids == [str(realdb.info("a").users["admin"])]
+
+
+@pytest.mark.asyncio
+async def test_changing_the_contact_between_sweeps_resends_nothing_and_applies_to_the_next(
+    realdb, outbox, _tenant_engine_on_loop
+):
+    first, second = _entry(), _entry()
+    ours = {realdb.email("a", "admin"), CONTACT, "new-dpo@customer.example"}
+
+    def _told() -> list[str]:
+        return [m.to for m in outbox.sent if m.to in ours]
+
+    await _set_contact(realdb, "a", CONTACT)
+    # One session for every sweep: the settings must be read afresh each time.
+    async with realdb.control_sessionmaker()() as s:
+        await sn.run_notices_once(s, now=NOW, entries=(first,))
+        assert _told() == [realdb.email("a", "admin"), CONTACT]
+        await _set_contact(realdb, "a", "new-dpo@customer.example")
+        await sn.run_notices_once(s, now=NOW, entries=(first,))
+        assert len(_told()) == 2
+        await sn.run_notices_once(s, now=NOW, entries=(first, second))
+        assert _told()[2:] == [realdb.email("a", "admin"), "new-dpo@customer.example"]
+
+
+@pytest.mark.asyncio
+async def test_the_contact_never_stands_in_for_the_administrators(
+    realdb, monkeypatch, _tenant_engine_on_loop
+):
+    # No administrator reached: the claim is released and retried every tick, so
+    # writing to the contact here would mail them once an hour.
+    entry = _entry()
+    await _set_contact(realdb, "b", CONTACT)
+    box = _Outbox(fail_for={realdb.email("b", "admin")})
+    monkeypatch.setattr(sn, "get_email_adapter", lambda: box)
+    with pytest.raises(sn.NoNoticeDelivered):
+        await _notify(realdb, "b", entry)
+    assert box.sent == [] and await _ledger(realdb, entry.id) == []
+
+    async with realdb.control_sessionmaker()() as s:
+        admin_ids = [r.user_id for r in await sn._admins(s, realdb.info("b").org_id)]
+        await s.execute(update(User).where(User.id.in_(admin_ids)).values(is_active=False))
+        await s.commit()
+    try:
+        with pytest.raises(sn.NoActiveAdministrator):
+            await _notify(realdb, "b", entry)
+        assert box.sent == []
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(update(User).where(User.id.in_(admin_ids)).values(is_active=True))
+            await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_contact_is_a_partial_delivery_the_operator_can_settle(
+    realdb, monkeypatch, caplog, _tenant_engine_on_loop
+):
+    entry = _entry()
+    info = realdb.info("b")
+    await _set_contact(realdb, "b", CONTACT)
+    monkeypatch.setattr(sn, "get_email_adapter", lambda: _Outbox(fail_for={CONTACT}))
+    assert await _notify(realdb, "b", entry) == 1
+    assert CONTACT not in caplog.text
+    [row] = await _ledger(realdb, entry.id)
+    assert (row.recipients, row.failed_recipients) == (1, 1)
+    assert sn.PRIVACY_CONTACT not in row.recipient_user_ids
+
+    async def _open():
+        async with realdb.control_sessionmaker()() as s:
+            return [p for p in await sn.unresolved_partial_deliveries(s) if p.entry_id == entry.id]
+
+    [case] = await _open()
+    assert case.privacy_contact_not_reached is True
+    async with realdb.control_sessionmaker()() as s:
+        await sn.record_manual_delivery(
+            s,
+            entry.id,
+            info.org_id,
+            entries=(entry,),
+            channel="privacy-contact",
+            recorded_by="Ops Person",
+            sent_on=TODAY,
+            now=NOW,
+        )
+    assert await _open() == []

@@ -28,9 +28,8 @@ from datetime import datetime
 from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.vendor import Vendor
 from app.models.vendor_change_request import VendorChangeRequest
-from app.models.workflow import AuditLog
+from app.services.merge_history import no_merge_into_since
 
 _APPROVED_BANK_CHANGE = and_(
     VendorChangeRequest.change_type == "bank_details",
@@ -41,37 +40,15 @@ _APPROVED_BANK_CHANGE = and_(
 def never_moved_clause() -> ColumnElement[bool]:
     """SQL for "this request is certainly still on the vendor it was staged for".
 
-    No merge into its vendor has happened since it was staged: by the retired
-    vendors' own records, and by the audit row, which is all a merge older than
-    migration 0128 left. And nothing on the request itself says it was raised for
-    another vendor."""
-    merged_in_since = (
-        select(Vendor.id)
-        .where(
-            Vendor.merged_into_vendor_id == VendorChangeRequest.vendor_id,
-            or_(Vendor.merged_at.is_(None), Vendor.merged_at >= VendorChangeRequest.created_at),
-        )
-        .correlate(VendorChangeRequest)
-        .exists()
-    )
-    merge_audited_since = (
-        select(AuditLog.id)
-        .where(
-            AuditLog.action == "vendor.merged",
-            AuditLog.entity_type == "vendor",
-            AuditLog.entity_id == VendorChangeRequest.vendor_id,
-            AuditLog.created_at >= VendorChangeRequest.created_at,
-        )
-        .correlate(VendorChangeRequest)
-        .exists()
-    )
+    No merge into its vendor has happened since it was staged
+    (``services/merge_history``). And nothing on the request itself says it was
+    raised for another vendor."""
     return and_(
         or_(
             VendorChangeRequest.raised_for_vendor_id.is_(None),
             VendorChangeRequest.raised_for_vendor_id == VendorChangeRequest.vendor_id,
         ),
-        ~merged_in_since,
-        ~merge_audited_since,
+        no_merge_into_since(VendorChangeRequest, VendorChangeRequest.created_at),
     )
 
 

@@ -781,6 +781,15 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalReplaceSteps(String problem) {
+    return '$problem Cette facture garde les étapes avec lesquelles elle a été saisie ; corriger le flux de travail ne les modifie pas. Une fois le flux de travail corrigé, un administrateur peut ouvrir cette facture sur le site web et choisir « Remplacer les étapes d\'approbation ».';
+  }
+
+  @override
+  String get codedRefusalApprovalMaxUnusable =>
+      'L\'étape d\'approbation a un montant maximal de facture inutilisable.';
+
+  @override
   String codedRefusalWorkflowApprovalEnterAgain(String problem) {
     return '$problem Cette facture garde les étapes avec lesquelles elle a été saisie ; corriger le flux de travail ne les modifie pas. Une fois le flux de travail corrigé, supprimez la facture et saisissez-la à nouveau.';
   }
@@ -6298,4 +6307,126 @@ class AppLocalizationsFr extends AppLocalizations {
   String loginWorkspaceFilled(String slug) {
     return 'Espace de travail défini sur $slug';
   }
+
+  @override
+  String get paymentsFilterNeedsUsdFigure => 'Sans montant en USD';
+
+  @override
+  String get paymentsNeedsUsdFigureEmpty =>
+      'Aucun paiement n’a besoin d’un montant en dollars américains';
+
+  @override
+  String get paymentsUsdFigureRecord => 'Enregistrer le montant en USD';
+
+  @override
+  String get paymentsUsdFigureCorrect => 'Corriger le montant en USD';
+
+  @override
+  String get paymentsUsdFigureUnavailable =>
+      'Ce montant ne peut pas être modifié pour le moment.';
+
+  @override
+  String get usdFigureTitle => 'Montant en dollars US pour le 1099';
+
+  @override
+  String get usdFigureIntro =>
+      'Ce paiement n’a pas été effectué en dollars US. Indiquez ce qu’il représente en dollars et le taux utilisé. Rien n’est converti pour vous.';
+
+  @override
+  String usdFigurePaid(String amount) {
+    return 'Payé : $amount';
+  }
+
+  @override
+  String get usdFigureAmount => 'Montant en dollars US';
+
+  @override
+  String get usdFigureSource => 'Source du taux';
+
+  @override
+  String get usdFigureSourceHint =>
+      'D’où vient le taux, par exemple votre banque ou une moyenne annuelle publiée.';
+
+  @override
+  String get usdFigureAsOf => 'Date du taux';
+
+  @override
+  String get usdFigureAsOfNotChosen => 'Choisissez une date';
+
+  @override
+  String get usdFigureAmountInvalid =>
+      'Saisissez des dollars et des cents, plus que zéro.';
+
+  @override
+  String get usdFigureSourceRequired => 'Indiquez d’où vient le taux.';
+
+  @override
+  String get usdFigureDateInvalid =>
+      'Saisissez la date du taux, aujourd’hui ou avant.';
+
+  @override
+  String get usdFigureSubmit => 'Enregistrer le montant';
+
+  @override
+  String get usdFigureSaveCorrection => 'Enregistrer la correction';
+
+  @override
+  String usdFigureConfirm(String amount) {
+    return 'Enregistrer $amount quand même';
+  }
+
+  @override
+  String get usdFigureFailed =>
+      'Impossible d’enregistrer le montant en dollars US';
+
+  @override
+  String get usdFigureDone => 'Montant en dollars US enregistré';
+
+  @override
+  String get codedRefusalUsdFigureNotCompleted =>
+      'Un montant en dollars US ne peut être enregistré qu’une fois le paiement effectué.';
+
+  @override
+  String get codedRefusalUsdFigureEstablished =>
+      'Ce paiement a déjà un montant en dollars US. Rien à enregistrer.';
+
+  @override
+  String get codedRefusalUsdFigureEstablishedSourceAmount =>
+      'Ce paiement a déjà son montant en dollars US : le montant débité à l’envoi. Rien à enregistrer.';
+
+  @override
+  String get codedRefusalUsdFigureEstablishedInvoiceCurrency =>
+      'Ce paiement a été fait en dollars US : son propre montant fait foi. Rien à enregistrer.';
+
+  @override
+  String get codedRefusalUsdFigureAsOfFuture =>
+      'La date du taux ne peut pas être dans le futur. Saisissez la date à laquelle le taux s’applique.';
+
+  @override
+  String codedRefusalUsdFigureAsOfOutOfRange(String earliest, String latest) {
+    return 'Saisissez pour ce paiement une date de taux comprise entre le $earliest et le $latest.';
+  }
+
+  @override
+  String codedRefusalUsdFigureYearFiled(String year) {
+    return 'Les 1099 de $year ont été déclarés : le montant en dollars US de ce paiement ne peut plus être modifié. Une correction exige désormais un 1099 rectificatif, qui ne peut pas être déposé ici.';
+  }
+
+  @override
+  String codedRefusalUsdFigureFilingInProgress(String year) {
+    return 'Les 1099 de $year sont en cours de déclaration. Réessayez une fois la déclaration terminée.';
+  }
+
+  @override
+  String codedRefusalUsdFigureImplausible(
+    String rate,
+    String date,
+    String expected,
+  ) {
+    return 'Au taux de $rate du $date, ce paiement représente environ $expected, loin du montant saisi. Vérifiez le montant, ou enregistrez-le quand même s’il est exact.';
+  }
+
+  @override
+  String get codedRefusalUsdFigureImplausibleNoFigures =>
+      'Ce montant est loin de ce que donne le taux de change à cette date. Vérifiez le montant ou enregistrez-le quand même s’il est correct.';
 }

@@ -46,7 +46,7 @@ const sections: GuideSection[] = [
 					'{ui:org.section.extraction}: choose how invoice data is read from uploaded files, either the platform’s AI (charged per extraction) or your own provider key.',
 					'{ui:org.section.emailIntake}: create your organization’s [[email-intake]] address. Vendors email invoices to it and each attachment becomes an invoice. Treat it like a password: if it leaks, click {ui:org.emailIntake.rotate}, and give vendors the new address, because mail to the old one is dropped.',
 					'{ui:org.section.chat}: post approval events to a Slack or Microsoft Teams channel.',
-					'{ui:org.section.adapterKeys}: enter, replace or remove the key of an outside service, such as {ui:org.adapterKeys.block.sanctions} or {ui:org.adapterKeys.block.fx}. A key can be entered only once a provider is turned on, which FeohLedger support does. A saved key is never shown again, and saving one asks for your second factor. For {ui:org.adapterKeys.block.punchout}, enter the secret together with the supplier’s host: it is sent only there.'
+					'{ui:org.section.adapterKeys}: enter, replace or remove the key of an outside service, such as {ui:org.adapterKeys.block.sanctions} or {ui:org.adapterKeys.block.fx}. For company data, exchange rates, PEPPOL and supplier catalogs, choose the provider there first and save it, then enter its key. Changing the provider or its address removes the stored key. Sanctions screening is turned on by FeohLedger support. A saved key is never shown again, and saving one asks for your second factor. For {ui:org.adapterKeys.block.punchout}, enter the secret together with the supplier’s host: it is sent only there.'
 				]
 			}
 		]
@@ -72,7 +72,8 @@ const sections: GuideSection[] = [
 					'{ui:org.section.fraud}: switch individual fraud checks on or off and tune their limits, such as round amounts, rush payments, or a large invoice from a brand-new vendor.',
 					'{ui:org.section.lineTotal}: turn on or off the check that an invoice’s line totals add up to its amount. While it is on, an invoice whose lines do not add up gets an [[exception]] that keeps it out of payment runs until someone resolves it. Every change is recorded in the audit trail.',
 					'{ui:org.section.agentAutonomy}: choose whether exception agents may fix an invoice and approve it on their own when they are confident enough. {ui:org.agentAutonomy.conservative} keeps every decision with a person. The higher levels let an agent correct an invoice’s amount, purchase order or GL account and approve it, but only with the roles of the person who ran it, so CFO sign-off and approval limits still apply. Every change of level is recorded in the audit trail.',
-					'{ui:org.section.dataResidency}: record the region where your data must live. This records the requirement and shows whether the deployment already runs there. It does not move any data by itself.'
+					'{ui:org.section.dataResidency}: record the region where your data must live. This records the requirement and shows whether the deployment already runs there. It does not move any data by itself.',
+					'{ui:org.section.privacyContact}: record an address for your data protection officer or privacy team. When we add or change a sub-processor that handles your data, the notice goes to this address as well as to every active administrator. Every change is recorded in the audit trail.'
 				]
 			},
 			{

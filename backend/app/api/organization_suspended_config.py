@@ -19,6 +19,10 @@ suspension and makes them its writer.
   deleted, custom domain removed, intake address replaced and switched off);
   audited ``config.discarded`` before it commits.
 
+A setting that weakens a payment control (kind ``control``,
+``services/control_review``, decisions §948) is listed for review instead:
+it stays in force, is confirmed the same way, and is never discarded here.
+
 Each listed item names its target (the IdP, the domain, the webhook URL, the
 credential's provider), who last wrote it (as the roster shows them to
 admins) and why it was paused; the list names the owner, who can confirm.
@@ -46,7 +50,12 @@ from app.schemas.auth import (
     STEP_UP_OPERATION_CONFIG_RECONFIRM,
     MFAStepUpRequest,
 )
-from app.services import admin_independence, config_suspension, workspace_owner
+from app.services import (
+    admin_independence,
+    config_suspension,
+    control_review,
+    workspace_owner,
+)
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.member_names import MemberName, member_names
 from app.services.rate_limit import check_rate_limit
@@ -57,9 +66,27 @@ router = APIRouter(prefix="/organization/suspended-config", tags=["organization"
 _AUDIT_UNAVAILABLE = "The change could not be recorded in the audit trail, so it was not made."
 
 
+class ControlRail(BaseModel):
+    """Where payments or cards go now (``control_review.detail_of``)."""
+
+    #: ``payments`` | ``cards``.
+    rail: str
+    provider: str | None = None
+    #: The provider was picked by the card region, not chosen.
+    provider_auto: bool = False
+    #: ``sandbox`` | ``live``.
+    environment: str
+    #: Payments: ``processor`` | ``record_only``. None on an extra route.
+    mode: str | None = None
+    #: Cards: ``platform`` | ``byok``, and the country code cards are issued in.
+    program: str | None = None
+    region: str | None = None
+
+
 class SuspendedConfigItem(BaseModel):
     id: str
-    #: ``sso`` | ``credential`` | ``webhook`` | ``custom_domain`` | ``email_intake``.
+    #: ``sso`` | ``credential`` | ``webhook`` | ``custom_domain`` |
+    #: ``email_intake`` | ``control`` (``services/control_review``, §948).
     kind: str
     item_key: str
     #: What the item is called on screen (a provider block, a webhook's
@@ -69,6 +96,12 @@ class SuspendedConfigItem(BaseModel):
     #: custom domain, the webhook's URL, the credential's provider, the
     #: intake address. Shown only to the people who may see the list.
     target: str | None = None
+    #: The CFO threshold (a decimal string) in the reporting currency it is
+    #: compared in; None when unset, and the currency None when unknown.
+    amount: str | None = None
+    currency: str | None = None
+    #: The ``payment_rail`` control, in parts for the page to label.
+    rails: list[ControlRail] = []
     #: The account that last wrote it, as the roster shows it to admins.
     written_by_id: str | None = None
     written_by_name: str | None = None
@@ -80,6 +113,9 @@ class SuspendedConfigItem(BaseModel):
     #: covered only part of): it works, but is not yet the workspace's own
     #: until confirmed. Never discarded from here.
     suspended: bool = True
+    #: A payment control whose writer left (§948): still in force, except that
+    #: the two segregation opt-outs read as on meanwhile.
+    flagged: bool = False
     #: The ``partner.members_ended`` reason (``partner_staff_removed`` /
     #: ``partner_detached``).
     reason: str | None = None
@@ -102,18 +138,22 @@ class ReconfirmRequest(BaseModel):
     step_up: MFAStepUpRequest | None = None
 
 
-def _item(row, *, target: str | None, writer: MemberName | None) -> SuspendedConfigItem:
+def _item(
+    row, *, target: str | None, detail: dict, writer: MemberName | None
+) -> SuspendedConfigItem:
     return SuspendedConfigItem(
         id=str(row.id),
         kind=row.kind,
         item_key=row.item_key,
         label=row.label,
         target=target,
+        **detail,
         written_by_id=str(row.written_by_id) if row.written_by_id else None,
         written_by_name=writer.full_name if writer is not None else None,
         written_by_email=writer.email if writer is not None else None,
         suspended_at=row.suspended_at,
         suspended=row.suspended_at is not None,
+        flagged=config_suspension.flagged_for_review(row),
         reason=row.suspended_reason,
     )
 
@@ -121,6 +161,7 @@ def _item(row, *, target: str | None, writer: MemberName | None) -> SuspendedCon
 async def _list(db: AsyncSession, org: Organization, *, can_confirm: bool) -> SuspendedConfigList:
     rows = await config_suspension.list_suspended(db, org.id)
     rows += await config_suspension.list_unconfirmed(db, org.id)
+    rows = await control_review.drop_gone(db, org, rows)
     ids = {r.written_by_id for r in rows if r.written_by_id}
     owner_id = await workspace_owner.owner_user_id(db, org.id)
     if owner_id is not None:
@@ -132,6 +173,7 @@ async def _list(db: AsyncSession, org: Organization, *, can_confirm: bool) -> Su
         _item(
             r,
             target=await config_suspension.target_of(db, org, r),
+            detail=control_review.detail_of(org, r),
             writer=people.get(r.written_by_id) if r.written_by_id else None,
         )
         for r in rows
@@ -224,8 +266,12 @@ async def reconfirm_suspended_config(
     described = {
         **config_suspension.describe(row, for_audit=True),
         "was_suspended": row.suspended_at is not None,
+        "was_flagged": config_suspension.flagged_for_review(row),
     }
     config_suspension.reconfirm(row, confirmer_id=user_id)
+    if row.kind == config_suspension.KIND_CONTROL and row.item_key in control_review.HELD_ON:
+        # The opt-out counts again, from this commit.
+        control_review.set_segregation_marker(org, row.item_key, False)
     try:
         await db.flush()
         await record_auth_audit_or_raise(

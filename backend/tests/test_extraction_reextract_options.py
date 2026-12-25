@@ -67,58 +67,39 @@ def test_land_in_draft_defaults_off_and_round_trips():
 
 
 # ---------------------------------------------------------------------------
-# local mode — the in-process queue
+# local mode — the job row
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_local_dispatch_carries_the_flags_on_the_queue_tuple():
+async def test_local_mode_carries_the_flags_on_the_job_row(realdb, monkeypatch):
     import app.services.extraction_dispatch as mod
+    from app.models.invoice import Invoice, InvoiceStatus
+    from app.services import extraction_jobs
 
-    with (
-        patch.object(mod.settings, "extraction_mode", "local"),
-        patch.object(mod, "_ensure_workers"),
-    ):
-        inv, org = uuid.uuid4(), uuid.uuid4()
-        await mod.dispatch_extraction(
-            inv, org, None, skip_vendor_match=True, suppress_auto_approve=True
+    monkeypatch.setattr(mod.settings, "extraction_mode", "local")
+    org = realdb.info("a").org_id
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        invoice = Invoice(
+            invoice_number="",
+            vendor_name="",
+            amount=0,
+            currency=None,
+            status=InvoiceStatus.pending,
+            organization_id=org,
         )
-        item = mod._job_queue.get_nowait()
+        s.add(invoice)
+        await mod.queue_extraction(
+            s, invoice, None, skip_vendor_match=True, suppress_auto_approve=True
+        )
+        await s.commit()
 
-    assert item[:3] == (inv, org, None)
-    assert item[3] == ExtractionOptions(skip_vendor_match=True, suppress_auto_approve=True)
-
-
-def test_worker_tolerates_a_job_enqueued_without_the_options_slot():
-    """A 3-tuple already sitting in the queue when this module is reloaded (dev
-    auto-reload) must still drain. A crash here would strand the invoice in
-    `pending` with no `failed` transition and no worker left running."""
-    import app.services.extraction_dispatch as mod
-
-    inv, org, actor = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    seen: list = []
-
-    async def _fake_run_local(invoice_id, org_id, actor_id, options=None):
-        seen.append((invoice_id, org_id, actor_id, options))
-
-    original = list(mod._worker_threads)
-    mod._worker_threads.clear()
-    try:
-        with patch.object(mod, "_run_local", _fake_run_local):
-            mod._job_queue.put((inv, org, actor))  # legacy shape
-            mod._ensure_workers()
-            for _ in range(200):
-                if seen:
-                    break
-                import time
-
-                time.sleep(0.01)
-    finally:
-        mod._worker_threads.clear()
-        mod._worker_threads[:] = original
-
-    assert seen and seen[0][:3] == (inv, org, actor)
-    assert seen[0][3] == ExtractionOptions()
+    job = await extraction_jobs.claim(mk, invoice.id)
+    assert job.actor_id is None
+    assert ExtractionOptions.from_payload(job.options) == ExtractionOptions(
+        skip_vendor_match=True, suppress_auto_approve=True
+    )
 
 
 # ---------------------------------------------------------------------------

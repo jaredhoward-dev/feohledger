@@ -731,6 +731,14 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String codedRefusalWorkflowApprovalReplaceSteps(String problem) {
+    return '$problemこの請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、管理者がウェブサイトでこの請求書を開き、「承認ステップを置き換える」を選択してください。';
+  }
+
+  @override
+  String get codedRefusalApprovalMaxUnusable => '承認ステップの請求書上限額が使用できない値です。';
+
+  @override
   String codedRefusalWorkflowApprovalEnterAgain(String problem) {
     return '$problemこの請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、請求書を削除して登録し直してください。';
   }
@@ -5964,4 +5972,118 @@ class AppLocalizationsJa extends AppLocalizations {
   String loginWorkspaceFilled(String slug) {
     return 'ワークスペースを $slug に設定しました';
   }
+
+  @override
+  String get paymentsFilterNeedsUsdFigure => '米ドル額なし';
+
+  @override
+  String get paymentsNeedsUsdFigureEmpty => '米ドル金額が必要な支払いはありません';
+
+  @override
+  String get paymentsUsdFigureRecord => '米ドル金額を記録';
+
+  @override
+  String get paymentsUsdFigureCorrect => '米ドル額を訂正';
+
+  @override
+  String get paymentsUsdFigureUnavailable => 'この金額は現在変更できません。';
+
+  @override
+  String get usdFigureTitle => '1099 用の米ドル額';
+
+  @override
+  String get usdFigureIntro =>
+      'この支払いは米ドル建てではありません。米ドルでの金額と使用したレートを入力してください。自動では換算されません。';
+
+  @override
+  String usdFigurePaid(String amount) {
+    return '支払額: $amount';
+  }
+
+  @override
+  String get usdFigureAmount => '米ドルでの金額';
+
+  @override
+  String get usdFigureSource => 'レートの出典';
+
+  @override
+  String get usdFigureSourceHint => 'レートの出所(取引銀行、公表された年間平均など)。';
+
+  @override
+  String get usdFigureAsOf => 'レートの日付';
+
+  @override
+  String get usdFigureAsOfNotChosen => '日付を選択';
+
+  @override
+  String get usdFigureAmountInvalid => '0 より大きい金額をドルとセントで入力してください。';
+
+  @override
+  String get usdFigureSourceRequired => 'レートの出所を入力してください。';
+
+  @override
+  String get usdFigureDateInvalid => 'レートの日付を入力してください(今日以前)。';
+
+  @override
+  String get usdFigureSubmit => '金額を記録';
+
+  @override
+  String get usdFigureSaveCorrection => '訂正を保存';
+
+  @override
+  String usdFigureConfirm(String amount) {
+    return 'それでも $amount を保存';
+  }
+
+  @override
+  String get usdFigureFailed => '米ドル額を記録できませんでした';
+
+  @override
+  String get usdFigureDone => '米ドル額を記録しました';
+
+  @override
+  String get codedRefusalUsdFigureNotCompleted => '米ドル額を記録できるのは、支払いが完了してからです。';
+
+  @override
+  String get codedRefusalUsdFigureEstablished => 'この支払いには既に米ドル額があります。記録は不要です。';
+
+  @override
+  String get codedRefusalUsdFigureEstablishedSourceAmount =>
+      'この支払いには既に米ドル額があります(送金時に引き落とされた金額)。記録は不要です。';
+
+  @override
+  String get codedRefusalUsdFigureEstablishedInvoiceCurrency =>
+      'この支払いは米ドルで行われたため、その金額がそのまま米ドル額です。記録は不要です。';
+
+  @override
+  String get codedRefusalUsdFigureAsOfFuture =>
+      'レートの日付に未来の日付は指定できません。レートの基準日を入力してください。';
+
+  @override
+  String codedRefusalUsdFigureAsOfOutOfRange(String earliest, String latest) {
+    return 'この支払いのレートの日付は $earliest から $latest の間で入力してください。';
+  }
+
+  @override
+  String codedRefusalUsdFigureYearFiled(String year) {
+    return '$year 年の 1099 は申告済みのため、この支払いの米ドル額は変更できません。訂正には訂正版 1099 が必要ですが、ここでは申告できません。';
+  }
+
+  @override
+  String codedRefusalUsdFigureFilingInProgress(String year) {
+    return '$year 年の 1099 を現在申告中です。申告が完了してからもう一度お試しください。';
+  }
+
+  @override
+  String codedRefusalUsdFigureImplausible(
+    String rate,
+    String date,
+    String expected,
+  ) {
+    return '$date のレート $rate では、この支払いは約 $expected となり、入力した金額と大きく異なります。金額を確認するか、正しければそのまま保存してください。';
+  }
+
+  @override
+  String get codedRefusalUsdFigureImplausibleNoFigures =>
+      'この金額は、その日の為替レートによる金額と大きく異なります。金額を確認するか、正しい場合はそのまま保存してください。';
 }

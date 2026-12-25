@@ -69,6 +69,7 @@
 				auth.user.can_recover_admin === true ||
 				(auth.user.can_claim_owner === true && auth.user.workspace_without_owner === true) ||
 				(auth.user.suspended_config_count ?? 0) > 0 ||
+				(auth.user.config_review_count ?? 0) > 0 ||
 				!!auth.user.owner_claim_by ||
 				auth.user.owner_confirmation_needed === true ||
 				(auth.user.held_roles?.length ?? 0) > 0)

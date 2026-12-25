@@ -93,6 +93,24 @@ export function stepToMend(steps: WorkflowStep[], activeIds: ReadonlySet<string>
 	return Math.max(0, steps.findIndex((s) => s.type === 'approval'));
 }
 
+/** Each step drawn as an approval that nobody would be asked for, as the
+ *  server's own coded refusal with the position of the step: an approval step
+ *  after the first, and any parallel step. An invoice follows one approval step
+ *  (`services/workflow_gates.py`, decisions §944). */
+export function unenforcedGates(
+	steps: WorkflowStep[]
+): { index: number; code: string; params: Record<string, unknown> }[] {
+	const first = steps.find((s) => s.type === 'approval');
+	return steps.flatMap((s, index) => {
+		if (s.type === 'parallel') {
+			return [{ index, code: 'workflow_parallel_approval_step', params: { step: s.number } }];
+		}
+		if (first === undefined || s.type !== 'approval' || s === first) return [];
+		const params = { step: s.number, first: first.number };
+		return [{ index, code: 'workflow_second_approval_step', params }];
+	});
+}
+
 /** An account id as the server takes one: lower case, with hyphens. */
 const ACCOUNT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 

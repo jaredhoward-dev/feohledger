@@ -314,7 +314,7 @@ export const messages = {
 	'profile.passkeys.stepUpPasskeyOnly':
 		'Confirmará con una de sus claves de acceso ya registradas.',
 	'profile.passkeys.lastUsed': 'Último uso {date}',
-	'profile.passkeys.neverUsed': 'Nunca usada',
+	'profile.passkeys.neverUsed': 'Sin uso registrado',
 	'profile.passkeys.remove': 'Quitar',
 	'profile.passkeys.confirmRemove': 'Confirmar la eliminación',
 	'profile.passkeys.loadFailed':
@@ -2474,6 +2474,14 @@ export const messages = {
 	'catalogs.punchout.toast.converted': 'Solicitud de compra {number} creada',
 	'catalogs.punchout.toast.alreadyConverted': 'La solicitud de compra {number} ya fue creada',
 	'catalogs.punchout.toast.convertFailed': 'Error al convertir',
+	'catalogs.punchout.resume.heading': 'Sesiones que dejó abiertas',
+	'catalogs.punchout.resume.started': 'Iniciada el {date}',
+	'catalogs.punchout.resume.cartLines': 'Líneas en el carrito: {count}',
+	'catalogs.punchout.resume.open': 'Reanudar',
+	'catalogs.punchout.resume.openAria': 'Reanudar la sesión iniciada el {date}',
+	'catalogs.punchout.resume.opening': 'Abriendo…',
+	'catalogs.punchout.resume.loadFailed': 'No se pudieron cargar las sesiones que dejó abiertas.',
+	'catalogs.punchout.toast.resumeFailed': 'No se pudo abrir la sesión',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Presupuestos',
@@ -4543,6 +4551,13 @@ export const messages = {
 	'invoices.modal.recall.reasonPlaceholder': "Por ejemplo: el importe se introdujo mal",
 	'invoices.modal.recall.confirm': "Retirar aprobación",
 	'invoices.modal.recall.recalling': "Retirando…",
+	'invoices.modal.replaceSteps.open': "Reemplazar pasos de aprobación",
+	'invoices.modal.replaceSteps.saveFirst': "Guarde primero sus cambios y después reemplace los pasos de aprobación.",
+	'invoices.modal.replaceSteps.title': "¿Reemplazar los pasos de aprobación de esta factura?",
+	'invoices.modal.replaceSteps.body': "Los pasos de aprobación propios de esta factura no se pueden leer, así que nadie puede aprobarla. Se reemplazan por los del flujo activo y la aprobación empieza en el primer nivel: las aprobaciones ya dadas dejan de contar. La segregación de funciones le contará como implicado en esta factura, igual que a quien la cargó. Los pasos anteriores se conservan en el registro de auditoría.",
+	'invoices.modal.replaceSteps.replacing': "Reemplazando…",
+	'invoices.modal.replaceSteps.done': "Pasos de aprobación reemplazados. La aprobación empieza en el primer nivel.",
+	'invoices.modal.replaceSteps.failed': "No se pudieron reemplazar los pasos de aprobación",
 	'invoices.modal.submit.markComplete': 'Marcar como completada',
 	'invoices.modal.submit.toErp': 'Enviar al sistema contable',
 	'invoices.modal.submitting': 'Enviando...',

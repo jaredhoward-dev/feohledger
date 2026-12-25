@@ -181,6 +181,11 @@ export interface SanctionsCheck {
 	categories: string[];
 	adverse_media: boolean;
 	checked_at: string;
+	/** Whose screening this is (decisions §946): this vendor's, a vendor merged
+	 *  into it, or not known. Read through `screenedVendorNote`. */
+	screened: 'this' | 'merged' | 'unknown';
+	/** The merged vendor's name; null when it has since been deleted. */
+	screened_vendor_name: string | null;
 }
 
 // A vendor surfaced on the screening review queue.

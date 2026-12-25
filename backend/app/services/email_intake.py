@@ -550,10 +550,11 @@ async def _process_for_org(org: Organization, payload: InboundEmail) -> IntakeRe
         # api/payments.py's webhook already uses: its post-commit ERP sync sits
         # OUTSIDE the try that releases.
         #
-        # The cost of swallowing is bounded and already covered: an invoice
-        # whose extraction never started sits at `pending` and the
-        # `extraction_reaper` sweep ages it to `failed`, from which a reviewer
-        # re-runs extraction. No document is lost.
+        # The cost of swallowing is bounded and already covered. In local mode
+        # the read's job committed with the invoice, so the queue sweep runs it
+        # (decisions §953). In lambda mode an invoice whose message was not sent
+        # sits at `pending` until the `extraction_reaper` sweep ages it to
+        # `failed`, from which a reviewer re-runs extraction. No document is lost.
         for invoice_id in result.invoices_created:
             try:
                 await dispatch_extraction(invoice_id, org.id, SYSTEM_ACTOR_ID)
@@ -650,4 +651,8 @@ async def _create_invoice_from_attachment(
     # A second copy of a document already stored on a bill in this entity is
     # flagged now, before the read (sandbox journey F05, decisions §772).
     await refresh_document_duplicate(tenant_db, invoice, org_settings=org_settings)
+
+    from app.services.extraction_dispatch import queue_extraction
+
+    await queue_extraction(tenant_db, invoice, SYSTEM_ACTOR_ID)
     return invoice.id

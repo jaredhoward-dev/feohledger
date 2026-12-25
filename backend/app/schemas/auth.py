@@ -202,6 +202,9 @@ class UserResponse(BaseModel):
     #: For admins: how many settings are suspended because a partner's
     #: staffer who last wrote them left (decisions §703). 0 for everyone else.
     suspended_config_count: int = 0
+    #: For admins: how many payment controls such a staffer set, still in force
+    #: and waiting to be confirmed (decisions §948). 0 for everyone else.
+    config_review_count: int = 0
     #: For admins, while the ERP credential is suspended: how many payments
     #: paid here wait to be written to the ERP (decisions §703), so the
     #: banner says those bills are still open there. 0 otherwise.
@@ -313,6 +316,10 @@ class WebAuthnCredentialResponse(BaseModel):
     presented on a tenant's vanity host — surfacing both fields is what lets the
     UI say "registered for ap.acmecorp.com" instead of offering a credential
     whose ceremony is guaranteed to fail.
+
+    `name`, `created_at` and `last_used_at` are the account's to a session the
+    person opened themselves, and this workspace's to any other (decisions
+    §951, `api/auth._credential_to_response`).
     """
 
     id: str
@@ -395,6 +402,8 @@ STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM = "workspace_owner_confirm"
 # Marking a partner-onboarded admin as the client's own, and re-confirming a
 # setting suspended when a partner's staffer left (decisions §703).
 STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM = "admin_independence_confirm"
+# The owner making a partner's former staffer the workspace's own (§949).
+STEP_UP_OPERATION_WORKSPACE_MEMBER_REHOME = "workspace_member_rehome"
 STEP_UP_OPERATION_CONFIG_RECONFIRM = "config_reconfirm"
 STEP_UP_OPERATION_CONFIG_DISCARD = "config_discard"
 # The person's own account-level requests (`api/account_privacy`): downloading
@@ -402,6 +411,8 @@ STEP_UP_OPERATION_CONFIG_DISCARD = "config_discard"
 # (decisions §731, §733). Both take the ACCOUNT step-up.
 STEP_UP_OPERATION_ACCOUNT_EXPORT = "account_export"
 STEP_UP_OPERATION_ACCOUNT_ERASURE = "account_erasure"
+# Changing the account's own address (`api/account_email`, decisions §952).
+STEP_UP_OPERATION_ACCOUNT_EMAIL_CHANGE = "account_email_change"
 STEP_UP_OPERATIONS = (
     "totp_enroll",
     "totp_disable",
@@ -430,11 +441,13 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE,
     STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
+    STEP_UP_OPERATION_WORKSPACE_MEMBER_REHOME,
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
     STEP_UP_OPERATION_CONFIG_RECONFIRM,
     STEP_UP_OPERATION_CONFIG_DISCARD,
     STEP_UP_OPERATION_ACCOUNT_EXPORT,
     STEP_UP_OPERATION_ACCOUNT_ERASURE,
+    STEP_UP_OPERATION_ACCOUNT_EMAIL_CHANGE,
 )
 # The subset `require_sensitive_step_up` (and `require_account_step_up`)
 # gates. A passkey assertion for one of
@@ -468,11 +481,13 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE,
         STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
         STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
+        STEP_UP_OPERATION_WORKSPACE_MEMBER_REHOME,
         STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
         STEP_UP_OPERATION_CONFIG_RECONFIRM,
         STEP_UP_OPERATION_CONFIG_DISCARD,
         STEP_UP_OPERATION_ACCOUNT_EXPORT,
         STEP_UP_OPERATION_ACCOUNT_ERASURE,
+        STEP_UP_OPERATION_ACCOUNT_EMAIL_CHANGE,
     }
 )
 
@@ -500,8 +515,9 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|workspace_owner_claim_cancel|workspace_owner_claim_back"
             "|workspace_owner_claim_cosign|ownership_dispute_file|ownership_dispute_decide"
             "|workspace_owner_account|workspace_owner_confirm"
+            "|workspace_member_rehome"
             "|admin_independence_confirm|config_reconfirm|config_discard"
-            "|account_export|account_erasure)$"
+            "|account_export|account_erasure|account_email_change)$"
         ),
     )
 

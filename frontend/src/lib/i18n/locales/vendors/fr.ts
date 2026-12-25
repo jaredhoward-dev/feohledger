@@ -329,6 +329,12 @@ export const messages = {
 		'Impossible de charger l’historique des vérifications.',
 	'vendors.screening.queue.history.empty': 'Aucun historique de vérification pour le moment.',
 	'vendors.screening.queue.history.score': 'score {score}',
+	'vendors.screening.history.merged':
+		'Vérification de {name}, fusionné avec ce fournisseur',
+	'vendors.screening.history.mergedDeleted':
+		'Vérification d’un fournisseur fusionné, supprimé depuis',
+	'vendors.screening.history.unknown':
+		'À la suite d’une fusion, on ne sait pas quel fournisseur a été vérifié ici',
 	'vendors.screening.queue.close': 'Fermer',
 	'vendors.screening.queue.toast.loadFailed':
 		'Impossible de charger la file d’examen des vérifications',

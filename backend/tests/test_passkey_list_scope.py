@@ -18,10 +18,12 @@ from sqlalchemy import delete, select
 
 from app.models.webauthn_credential import WebAuthnCredential
 from app.services import webauthn_rp
+from app.services.passkey_workspaces import registration
 from tests._session_records import (
     client_with,
     idp_session,
     install_session_store,
+    membership_id,
     password_session,
 )
 from tests._two_workspace import two_workspace_account
@@ -64,6 +66,10 @@ async def _add_passkeys(realdb, user_id, *, here: bool = True) -> dict[str, uuid
                     name=HERE_NAME,
                 )
             )
+            # Registered from this workspace, so its label is shown here
+            # (decisions §951, `test_passkey_workspaces.py`).
+            home = await membership_id(realdb, "a", user_id)
+            s.add(registration(credential_id=ids["here"], membership_id=home))
         await s.commit()
     return ids
 

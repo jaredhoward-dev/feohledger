@@ -300,6 +300,7 @@ CLOSURE_ALLOWED: dict[str, str] = {
     "invoice_line_items": _covered_by("invoices"),
     "invoice_extraction_results": _covered_by("invoices"),
     "invoice_embeddings": _covered_by("invoices"),
+    "extraction_jobs": _covered_by("invoices"),
     "payment_schedules": _covered_by("payments"),
     "card_rebates": _covered_by("virtual_cards"),
     "card_reveal_tokens": _covered_by("virtual_cards"),

@@ -51,6 +51,7 @@ from app.schemas.workflow_experiments import (
     ExperimentResultsResponse,
     ExperimentUpdate,
 )
+from app.services import control_review
 from app.services.adaptive_workflows import _decimal_days
 from app.services.audit_dispatch import dispatch_audit
 from app.services.touchless import touchless_classification_select
@@ -298,6 +299,28 @@ async def list_experiments(
     )
 
 
+async def _record_controls(
+    exp: WorkflowExperiment,
+    user: User,
+    *,
+    before: tuple = (),
+    created: bool = False,
+    in_force: bool = False,
+) -> None:
+    """Who decided what this experiment's arms approve on (decisions §948).
+    Before the caller commits them."""
+    await control_review.record_approval_steps(
+        org_id=exp.organization_id,
+        item_key=f"{control_review.EXPERIMENT_PREFIX}{exp.id}",
+        label=exp.name,
+        writer=user,
+        before=before,
+        after=(exp.config_a, exp.config_b),
+        in_force=in_force,
+        created=created,
+    )
+
+
 # ---------------------------------------------------------------------------
 # POST /api/experiments — create (draft)
 # ---------------------------------------------------------------------------
@@ -364,6 +387,7 @@ async def create_experiment(
                 "primary_metric": exp.primary_metric,
             },
         )
+        await _record_controls(exp, user, created=True)
         await db.commit()
     await db.refresh(exp)
     return _experiment_response(exp, user=user, definition_name=defn.name)
@@ -427,6 +451,7 @@ async def update_experiment(
         # Applied and named only when the value differs from the stored one — a
         # field merely present in the body is not a change (#575).
         changed = sorted(f for f, v in data.items() if getattr(exp, f) != v)
+        arms_before = (exp.config_a, exp.config_b)
         for field in changed:
             setattr(exp, field, data[field])
         await db.flush()
@@ -441,6 +466,7 @@ async def update_experiment(
                 entity_id=exp.id,
                 details={"fields": changed},
             )
+            await _record_controls(exp, user, before=arms_before)
         await db.commit()
     await db.refresh(exp)
     names = await _definition_names(db, {exp.workflow_definition_id})
@@ -503,6 +529,7 @@ async def start_experiment(
             entity_id=exp.id,
             details={"workflow_definition_id": str(exp.workflow_definition_id)},
         )
+        await _record_controls(exp, user, in_force=True)
         await db.commit()
     await db.refresh(exp)
     names = await _definition_names(db, {exp.workflow_definition_id})
@@ -586,6 +613,9 @@ async def conclude_experiment(
         details={"assigned_count": len(exp.assignments or {})},
     )
     await db.commit()
+    await control_review.forget(
+        user.workspace_id, f"{control_review.EXPERIMENT_PREFIX}{experiment_id}"
+    )
     await db.refresh(exp)
     names = await _definition_names(db, {exp.workflow_definition_id})
     return _experiment_response(
@@ -624,6 +654,9 @@ async def delete_experiment(
     )
     await db.delete(exp)
     await db.commit()
+    await control_review.forget(
+        user.workspace_id, f"{control_review.EXPERIMENT_PREFIX}{experiment_id}"
+    )
 
 
 # ---------------------------------------------------------------------------

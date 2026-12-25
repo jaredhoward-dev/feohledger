@@ -14,7 +14,9 @@ a fresh, inactive ``WorkflowDefinition``.
 from __future__ import annotations
 
 # NOTE: keep step `number`s 1-based and contiguous within each template. The
-# `condition` step's `*_goto` targets reference another step's `number`.
+# `condition` step's `*_goto` targets reference another step's `number`. An
+# invoice follows ONE approval step, so several approvals are levels of its chain
+# or its CFO amount, never a second step (decisions §944).
 
 _TEMPLATES: list[dict] = [
     {
@@ -58,9 +60,8 @@ _TEMPLATES: list[dict] = [
         "key": "high_value_cfo_routing",
         "name": "High-value CFO routing",
         "description": (
-            "Invoices at or above 10,000 are routed to the CFO; everything "
-            "below goes through standard manager approval. Uses a condition "
-            "step to branch on amount."
+            "Every invoice needs one approval, and one above 10,000 in your "
+            "reporting currency needs it from someone with the CFO role."
         ),
         "category": "routing",
         "steps_config": {
@@ -77,33 +78,19 @@ _TEMPLATES: list[dict] = [
                 },
                 {
                     "number": 2,
-                    "type": "condition",
-                    "name": "High value?",
+                    "type": "approval",
+                    "name": "Manager or CFO approval",
                     "enabled": True,
+                    # The amount the approval itself enforces, not a second
+                    # step behind a condition: only one step is read.
                     "config": {
-                        "rules": [{"field": "amount", "operator": "gte", "value": 10000}],
-                        "match": "all",
-                        # >= 10k → CFO sign-off (step 4); else manager (step 3)
-                        "on_true_goto": 4,
-                        "on_false_goto": 3,
+                        "required": True,
+                        "approver_strategy": "manual",
+                        "require_cfo_above": "10000",
                     },
                 },
                 {
                     "number": 3,
-                    "type": "approval",
-                    "name": "Manager approval",
-                    "enabled": True,
-                    "config": {"required": True, "approver_strategy": "manual"},
-                },
-                {
-                    "number": 4,
-                    "type": "approval",
-                    "name": "CFO sign-off",
-                    "enabled": True,
-                    "config": {"required": True, "approver_strategy": "manual"},
-                },
-                {
-                    "number": 5,
                     "type": "erp_export",
                     "name": "Send to accounting system",
                     "enabled": True,
@@ -114,10 +101,11 @@ _TEMPLATES: list[dict] = [
     },
     {
         "key": "parallel_approvers",
-        "name": "Parallel approvers",
+        "name": "Two approvers",
         "description": (
-            "Fan out to two approval branches (finance + department head) at "
-            "once and join when both have signed off."
+            "Two different people sign off every invoice, finance first and then "
+            "the department head. Name who may sign each level before you switch "
+            "it on: until then anyone who can approve invoices may."
         ),
         "category": "approval",
         "steps_config": {
@@ -134,16 +122,16 @@ _TEMPLATES: list[dict] = [
                 },
                 {
                     "number": 2,
-                    "type": "parallel",
+                    "type": "approval",
                     "name": "Dual approval",
                     "enabled": True,
                     "config": {
-                        "branches": [
+                        "required": True,
+                        "approver_strategy": "chain",
+                        "approval_chain": [
                             {"name": "Finance", "approver_ids": []},
                             {"name": "Department head", "approver_ids": []},
                         ],
-                        "join": "all",
-                        "min_approvals": None,
                     },
                 },
                 {

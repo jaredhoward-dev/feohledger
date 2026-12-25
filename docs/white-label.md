@@ -23,7 +23,7 @@ product name, logo, and accent colors. Shipped so far:
 
 | Field | Stored as | Effect |
 |-------|-----------|--------|
-| `product_name` | `settings.brand.product_name` | Sidebar product name + document `<title>`. Fallback: **"FeohLedger"**. |
+| `product_name` | `settings.brand.product_name` | Sidebar product name + document `<title>`, PDF headers, and mail (where a domain in it is written so no mail client links it, see **Emails** below). Fallback: **"FeohLedger"**. |
 | `logo_url` | `settings.brand.logo_url` | Sidebar logo `<img>`, and the mark in PDF and email headers. Fallback: the FeohLedger mark while the product keeps the platform name, otherwise a monogram of `product_name` in the app and the product name alone on PDFs and emails (see **The fallback mark** below). |
 | `accent_color` | `settings.brand.accent_color` | Overrides the `--accent` CSS token (borders, focus rings, accent text), once per theme: shown as itself where it reads as text, as a darker (Light) or lighter (Dark) shade of it where it does not (see **The accent as text, per theme** below). |
 | `accent_strong_color` | `settings.brand.accent_strong_color` | Overrides the `--accent-strong` token (text-bearing accent backgrounds — buttons, active chips). |
@@ -346,8 +346,10 @@ email adapters (`console` / `smtp` / `ses`) apply it uniformly via shared
 
 - the **From** display name becomes the tenant product name
   (`Acme Pay <no-reply@platform.com>` — the deliverable address is unchanged;
-  an address that already has a display name, or is empty, is left alone; the
-  name is sanitized of quotes / CR / LF so it can't break the header);
+  an address that already has a display name, or is empty, is left alone). The
+  name loses its double quotes and any `=?` is split, and a name holding a
+  character with a meaning in the header (a comma, `@`, brackets) is quoted, so
+  it can never add a second sender, a second header or an encoded word;
 - the **HTML** part is the shared layout (`email_adapters/layout.py`,
   `docs/decisions.md` §280) — every message gets one, derived from the plaintext
   when the send site wrote no HTML. Its brand header sits above the card (the
@@ -364,6 +366,17 @@ email adapters (`console` / `smtp` / `ses`) apply it uniformly via shared
   beside the image, so a screen reader doesn't announce it twice and a client
   that blocks remote images still shows the name;
 - the **plaintext** body gets the same support-link footer.
+
+**Mail prints the product name through `branding.brand_name_in_mail`, never the
+`product_name` field** (decisions §937). It is what an admin or a partner typed,
+and a mail client makes a live link of a domain in it, in mail sent from our
+address. The From name, the header, the footer, the document `<title>` and the
+default button's label all read that one function: every word stays, on one line,
+without angle brackets, and a web address is only defanged (`Acme.io` reads
+`Acme[.]io`). A brand that is a domain can still be saved; the app, PDFs, CSV
+exports and the settings page show it exactly as typed. No subject, preheader or
+hand-written body names the product. One that comes to must use the same
+function: `tests/test_email_names_static.py` fails on the raw field.
 
 A message with no `brand` set uses the **platform-default** brand, so every
 email still presents consistently. The tenant-aware senders that resolve and
@@ -383,7 +396,8 @@ the send.
   `get_brand_context` resolution + platform-default + malformed-field fallback,
   the remittance / 1099 / audit PDFs rendering the product name (+ logo-fetch
   failure falling back to text), and the email adapters branding the From /
-  HTML header / support footer. **The mark fork**: `BrandContext.mark` for a
+  HTML header / support footer, with a product name that is a domain, an IP
+  address, another script, or an attempt on the From header. **The mark fork**: `BrandContext.mark` for a
   tenant logo, the platform default and a renamed tenant; the bundled
   `logo-mark.png` being a 256 px RGBA PNG that `backend/.dockerignore` keeps;
   each of the four PDF renderers embedding the bundled mark without calling
@@ -967,6 +981,13 @@ and that FeohLedger support can set the owner until then. The detach itself
 re-counts under its lock. A detach concerns one child, so its
 `partner.members_ended` row is still written first and a failure refuses it
 (503).
+
+**Payment controls the partner's people set stay in force.** A detach or an
+offboarding suspends the access-bearing settings they wrote, and lists the
+payment controls they wrote (`controls_to_review` on `partner.members_ended`)
+for the child's owner or an independent admin to confirm
+([`user-management.md`](user-management.md), "Controls are reviewed, not
+suspended", decisions §948).
 
 **When a child is left without an admin of its own** (a detach, or a staffer's
 offboarding below), every page of the child shows a notice naming its owner,

@@ -7,11 +7,13 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.api import (
     access_reviews,
+    account_email,
     account_privacy,
     adaptive_workflows,
     admin,
     analytics,
     api_keys,
+    approval_steps,
     assistant,
     audit,
     auth,
@@ -54,6 +56,7 @@ from app.api import (
     memberships,
     notifications,
     organization,
+    organization_adapter_providers,
     organization_billing_drift,
     organization_close,
     organization_close_materiality,
@@ -61,6 +64,7 @@ from app.api import (
     organization_credentials,
     organization_match_rules,
     organization_partner_link,
+    organization_privacy_contact,
     organization_sso,
     organization_suspended_config,
     partner,
@@ -93,6 +97,7 @@ from app.api import (
     workflow_experiments,
     workspace_lookup,
     workspace_owner,
+    workspace_rehome,
 )
 from app.api.openapi_refusals import install_refusal_responses
 from app.api.openapi_security import install_security_schemes
@@ -250,6 +255,8 @@ async def lifespan(app: FastAPI):
     from app.services.erp_connection_health import run_connection_health_loop
     from app.services.erp_status_poll_sweep import run_status_poll_sweep_loop
     from app.services.erp_status_sync import run_status_sync_loop
+    from app.services.extraction_dispatch import resume_local_jobs
+    from app.services.extraction_queue_sweep import run_extraction_queue_loop
     from app.services.extraction_reaper import run_reaper_loop
     from app.services.merge_readback_sweep import run_merge_readback_loop
     from app.services.owner_claims import run_claim_loop as run_owner_claims_loop
@@ -278,6 +285,7 @@ async def lifespan(app: FastAPI):
         return supervise_task(asyncio.create_task(coro, name=name))
 
     reaper_task: asyncio.Task | None = None
+    extraction_queue_task: asyncio.Task | None = None
     shipper_task: asyncio.Task | None = None
     escalation_task: asyncio.Task | None = None
     reconciler_task: asyncio.Task | None = None
@@ -295,6 +303,10 @@ async def lifespan(app: FastAPI):
     ai_overage_task: asyncio.Task | None = None
     if settings.extraction_reaper_enabled:
         reaper_task = start_sweep(run_reaper_loop(), name="extraction-reaper")
+    # Reads a stopped or dead container left behind (decisions §953).
+    resume_local_jobs()
+    if settings.extraction_queue_enabled:
+        extraction_queue_task = start_sweep(run_extraction_queue_loop(), name="extraction-queue")
     # Centralized audit-log shipper (SOC 2). Disabled by default so local
     # dev doesn't spin up AWS clients; flip FEOH_AUDIT_SHIPPING_ENABLED on in
     # deployed envs.
@@ -475,6 +487,7 @@ async def lifespan(app: FastAPI):
     finally:
         for task in (
             reaper_task,
+            extraction_queue_task,
             shipper_task,
             escalation_task,
             reconciler_task,
@@ -827,8 +840,11 @@ app.include_router(invitations.router, prefix="/api")
 app.include_router(memberships.router, prefix="/api")
 # The person's own account export and account deletion (decisions §731, §733).
 app.include_router(account_privacy.router, prefix="/api")
+app.include_router(account_email.router, prefix="/api")
 # The workspace owner's transfer and admin recovery (decisions §703, Owner model).
 app.include_router(workspace_owner.router, prefix="/api")
+# The owner making a partner's former staffer the workspace's own (decisions §949).
+app.include_router(workspace_rehome.router, prefix="/api")
 # Platform support's ownership-dispute screen (decisions §709).
 app.include_router(platform_support.router, prefix="/api")
 app.include_router(cards.router, prefix="/api")
@@ -861,6 +877,7 @@ app.include_router(goods_receipts.router, prefix="/api")
 app.include_router(commerce.router, prefix="/api")
 app.include_router(inspections.router, prefix="/api")
 app.include_router(invoices.router, prefix="/api")
+app.include_router(approval_steps.router, prefix="/api")
 app.include_router(email_actions.public_router, prefix="/api")
 app.include_router(notifications.router, prefix="/api")
 app.include_router(purchase_orders.router, prefix="/api")
@@ -887,6 +904,10 @@ app.include_router(organization_sso.router, prefix="/api")
 # Hangs off /api/organization/credentials — the one audited writer of the sealed
 # ERP / payment / card secrets (services/provider_credentials).
 app.include_router(organization_credentials.router, prefix="/api")
+# Hangs off /api/organization/adapter-providers — the audited writer of which
+# provider (and host) an enrichment / FX / PEPPOL / punch-out block uses
+# (decisions §936).
+app.include_router(organization_adapter_providers.router, prefix="/api")
 # Hangs off /api/organization/line-total-check and /exception-agents/autonomy —
 # the audited writers of those two single keys (decisions §502).
 app.include_router(organization_controls.router, prefix="/api")
@@ -899,6 +920,9 @@ app.include_router(organization_billing_drift.router, prefix="/api")
 # Hangs off /api/organization/close-materiality — the audited writer of the
 # vendor close-readiness threshold, settings.close_readiness (decisions §919).
 app.include_router(organization_close_materiality.router, prefix="/api")
+# Hangs off /api/organization/privacy-contact — the audited writer of the
+# address told of sub-processor changes beside the admins (decisions §950).
+app.include_router(organization_privacy_contact.router, prefix="/api")
 # Hangs off /api/organization/close — an administrator closing an unused
 # workspace (services/workspace_closure, decisions §306).
 app.include_router(organization_close.router, prefix="/api")

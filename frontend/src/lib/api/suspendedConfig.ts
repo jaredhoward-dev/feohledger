@@ -5,19 +5,47 @@
 // `backend/app/api/organization_suspended_config.py`.
 import { api } from "#lib/api.ts";
 import { withSensitiveStepUp } from "#lib/stores/sensitiveStepUp.svelte.ts";
+import type { MoneyString } from "#lib/utils/money.ts";
 
 export type SuspendedConfigKind =
-  "sso" | "credential" | "webhook" | "custom_domain" | "email_intake";
+  | "sso"
+  | "credential"
+  | "webhook"
+  | "custom_domain"
+  | "email_intake"
+  | "control";
+
+/** Where payments or cards go now, in parts for the page to label. */
+export interface ControlRail {
+  rail: "payments" | "cards";
+  /** The provider's key; null when none is chosen. */
+  provider: string | null;
+  /** Picked by the card region rather than chosen. */
+  provider_auto?: boolean;
+  environment: "sandbox" | "live";
+  mode?: "processor" | "record_only" | null;
+  program?: "platform" | "byok" | null;
+  /** The country code cards are issued in. */
+  region?: string | null;
+}
 
 export interface SuspendedConfigItem {
   id: string;
   kind: SuspendedConfigKind;
   item_key: string;
-  /** On-screen name (a provider block, a webhook's host, a domain). */
+  /** On-screen name (a provider block, a webhook's host, a domain, a
+   *  workflow or a role). */
   label: string | null;
   /** What it points at: the IdP, the domain, the webhook URL, the
-   *  credential's provider, the intake address. */
+   *  credential's provider, the intake address. For a control, its present
+   *  value: `on` / `off` or the masked accounts (`amount` and `rails` hold
+   *  the others). */
   target: string | null;
+  /** The CFO threshold and the currency it is in (null: unknown). */
+  amount?: MoneyString | null;
+  currency?: string | null;
+  /** The payment and card provider control. */
+  rails?: ControlRail[];
   /** Who last changed it, as the roster shows them to admins. */
   written_by_id: string | null;
   written_by_name: string | null;
@@ -28,6 +56,10 @@ export interface SuspendedConfigItem {
    *  admins wrote it or part of it. Confirmed the same way; never discarded
    *  from here. */
   suspended: boolean;
+  /** A payment control (`kind` "control") whose writer left: still in force,
+   *  listed for review (decisions §948). The two segregation opt-outs
+   *  alone are treated as on meanwhile. */
+  flagged?: boolean;
   /** `partner_staff_removed` | `partner_detached`. */
   reason: string | null;
 }

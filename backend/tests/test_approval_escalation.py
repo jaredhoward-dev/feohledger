@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -128,6 +129,23 @@ async def test_escalate_once_continues_after_one_tenant_fails():
 # ---------------------------------------------------------------------------
 
 
+@contextmanager
+def _no_db_prep():
+    with (
+        # The per-instance DB prep (invoice + approval-config read, lazy chain
+        # init) is covered against real Postgres below; these fakes model only
+        # the orchestration around `apply_escalation`.
+        patch.object(
+            approval_escalation, "_prepare_for_escalation", AsyncMock(return_value=(set(), None))
+        ),
+        # So is the pass that gives an invoice in review its missing workflow
+        # instance (tests/test_approval_escalation_reviews_without_instance.py);
+        # the fake session's first page is the instances', not its invoices'.
+        patch.object(approval_escalation, "_give_instances_to_reviews", AsyncMock(return_value=0)),
+    ):
+        yield
+
+
 def _patch_tenant(session):
     engine = MagicMock(dispose=AsyncMock())
     return engine, (
@@ -136,12 +154,7 @@ def _patch_tenant(session):
         patch.object(
             approval_escalation, "async_sessionmaker", MagicMock(return_value=lambda: session)
         ),
-        # The per-instance DB prep (invoice + approval-config read, lazy chain
-        # init) is covered against real Postgres below; these fakes model only
-        # the orchestration around `apply_escalation`.
-        patch.object(
-            approval_escalation, "_prepare_for_escalation", AsyncMock(return_value=(set(), None))
-        ),
+        _no_db_prep(),
     )
 
 

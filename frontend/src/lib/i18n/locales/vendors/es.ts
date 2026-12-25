@@ -327,6 +327,12 @@ export const messages = {
 		'No se pudo cargar el historial de verificaciones.',
 	'vendors.screening.queue.history.empty': 'Todavía no hay historial de verificaciones.',
 	'vendors.screening.queue.history.score': 'puntuación {score}',
+	'vendors.screening.history.merged':
+		'Verificación de {name}, combinado con este proveedor',
+	'vendors.screening.history.mergedDeleted':
+		'Verificación de un proveedor combinado que se eliminó después',
+	'vendors.screening.history.unknown':
+		'Tras una combinación, no se sabe qué proveedor se verificó aquí',
 	'vendors.screening.queue.close': 'Cerrar',
 	'vendors.screening.queue.toast.loadFailed':
 		'No se pudo cargar la cola de revisión de verificaciones',

@@ -50,6 +50,22 @@ export interface ProviderCredentialStatus {
 	default_providers?: Record<string, string>;
 }
 
+/** One block of `GET /api/organization/adapter-providers` (decisions §936). */
+export interface AdapterProviderView {
+	/** The workspace's own choice; null when its settings name none. */
+	provider: string | null;
+	/** The provider in force, and what decided it. */
+	in_force: string;
+	source: 'workspace' | 'deployment' | 'built_in';
+	/** Every name the block can take, `mock` included. */
+	available: string[];
+	fields: Record<string, string | null>;
+}
+
+export interface AdapterProviders {
+	blocks: Partial<Record<CredentialBlock, AdapterProviderView>>;
+}
+
 export interface ProviderCredentialUpdate {
 	set?: Record<string, string>;
 	clear?: string[];

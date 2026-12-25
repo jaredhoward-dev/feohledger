@@ -138,6 +138,7 @@ from app.services.invoice_warnings import (
 )
 from app.services.memberships import bound_members, members_query
 from app.services.open_ap_due import overdue_invoice_ids
+from app.services.outside_answers import OutsideAnswers, settle, with_outside_answers
 from app.services.paid_invoice_freeze import (
     invoice_has_payment,
     payee_of,
@@ -1553,7 +1554,30 @@ async def save_invoice_line_items(
     plus a ``line_total_mismatch`` exception, so the divergence reaches a human
     before the invoice can be approved and paid. The response reports the
     outcome so the editor sees it immediately.
+
+    An exchange rate or anomaly-model answer the checks need is asked with the
+    row unlocked (decisions §934).
     """
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _save_line_items_locked(
+            db, invoice_id, body, org=org, user=user, entity_id=entity_id, ahead=ahead
+        ),
+    )
+
+
+async def _save_line_items_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    body: list[_LineItemInput],
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID | None,
+    ahead: OutsideAnswers,
+) -> dict:
+    """One attempt at ``PUT /{id}/line-items``; may be run again from the top."""
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
     from app.models.invoice import InvoiceLineItem
 
@@ -1615,6 +1639,10 @@ async def save_invoice_line_items(
         on_lines=True,
     )
 
+    # Every refusal is behind us and nothing is audited yet. The rate and the
+    # anomaly rule read the header only, which this save does not change.
+    ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
+
     # Delete existing line items
     await db.execute(sa_delete(InvoiceLineItem).where(InvoiceLineItem.invoice_id == invoice_id))
 
@@ -1668,7 +1696,7 @@ async def save_invoice_line_items(
     # Re-derive every warning this invoice owns. The lines feed PO-match
     # variance, price variance and the new line-total reconciliation, all of
     # which were computed against the PREVIOUS lines until now.
-    await refresh_warnings(db, invoice, org_settings=org.settings)
+    await refresh_warnings(db, invoice, org_settings=org.settings, ahead=ahead)
     mismatch = reconcile_line_totals(invoice, new_total) if new_total is not None else None
 
     # SOX change history: the lines moved, so the trail must say so. PII-free —
@@ -2091,6 +2119,28 @@ async def update_invoice(
     user: User = Depends(require_roles(*INVOICE_ENTRY_ROLES)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
+    """Edit an invoice's header. An exchange rate or anomaly-model answer its
+    checks need is asked with the row unlocked (decisions §934)."""
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _update_invoice_locked(
+            db, invoice_id, body, org=org, user=user, entity_id=entity_id, ahead=ahead
+        ),
+    )
+
+
+async def _update_invoice_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    body: InvoiceUpdate,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID | None,
+    ahead: OutsideAnswers,
+) -> InvoiceResponse:
+    """One attempt at ``PATCH /invoices/{id}``; may be run again from the top."""
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
     # Row-locked read (same pattern as every status transition —
     # `get_invoice_for_update` — and needed here for the same reason: without
@@ -2222,6 +2272,9 @@ async def update_invoice(
             db, invoice, currency_edited="currency" in update_data
         )
 
+    # Every refusal is behind us and nothing is audited yet.
+    ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
+
     after = {field: getattr(invoice, field, None) for field in diff_fields}
 
     field_diff = build_field_diff(before, after, diff_fields)
@@ -2257,7 +2310,7 @@ async def update_invoice(
 
         await record_hand_keying(db, invoice, actor_id=user.id, via="edit")
 
-    await refresh_warnings(db, invoice, org_settings=org.settings)
+    await refresh_warnings(db, invoice, org_settings=org.settings, ahead=ahead)
     await db.flush()
     # The in-memory `invoice` already reflects setattr + refresh_warnings,
     # and selectinload(extraction_results) was applied on the initial fetch

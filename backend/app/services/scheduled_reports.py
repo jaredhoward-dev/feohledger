@@ -57,6 +57,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.scheduled_report import ScheduledReport
 from app.services.ap_commitments import aging_snapshot_buckets, commitment_rows
+from app.services.audit import log_action
 from app.services.audit_dispatch import dispatch_audit
 from app.services.email_adapters import EmailMessage, get_email_adapter
 from app.services.email_text import free_text_for_email, lines_for_email
@@ -281,10 +282,23 @@ async def remove_recipients(
     organization_id: uuid.UUID,
     addresses: Collection[str],
     actor_id: uuid.UUID | None,
+    reason: str = "privacy_erasure",
+    correlation_id: uuid.UUID | None = None,
+    details: dict | None = None,
+    replacement: str | None = None,
 ) -> int:
-    """Take an erased person's ``addresses`` off every schedule of this
-    workspace, whatever their case (decisions §888). Returns how many
-    schedules named them. The caller commits.
+    """Take a person's ``addresses`` off every schedule of this workspace,
+    whatever their case: an erased one's (decisions §888), or one whose
+    membership ended (§947). Returns how many schedules named them. The
+    caller commits.
+
+    ``replacement`` is a member's new address (§952): it takes the place of the
+    old one, once, and not at all on a schedule that already lists it.
+
+    Each change is audited with ``reason`` and ``details``. A caller that may
+    repeat itself passes ``correlation_id``, and the rows carrying it are then
+    written in this transaction in every audit mode, so finding one proves
+    the change landed.
 
     A schedule left with nobody to send to is paused. Left enabled it would
     fail each run until the 5-strike rule disabled it, and sending it to
@@ -301,7 +315,16 @@ async def remove_recipients(
         return 0
 
     def kept(recipients: list | None) -> list:
-        return [r for r in recipients or [] if normalize_email(str(r)) not in gone]
+        listed = [normalize_email(str(r)) for r in recipients or []]
+        owed = replacement if replacement and replacement not in listed else None
+        left = []
+        for recipient, address in zip(recipients or [], listed, strict=True):
+            if address not in gone:
+                left.append(recipient)
+            elif owed:
+                left.append(owed)
+                owed = None
+        return left
 
     listed = (
         await db.execute(
@@ -313,7 +336,7 @@ async def remove_recipients(
     naming = [
         schedule_id
         for schedule_id, recipients in listed
-        if len(kept(recipients)) != len(recipients or [])
+        if kept(recipients) != list(recipients or [])
     ]
     if not naming:
         return 0
@@ -337,7 +360,7 @@ async def remove_recipients(
     changed = 0
     for row in rows:
         left = kept(row.recipients)
-        if len(left) == len(row.recipients or []):
+        if left == list(row.recipients or []):
             continue
         fields = ["recipients"]
         row.recipients = left
@@ -345,9 +368,10 @@ async def remove_recipients(
             row.enabled = False
             fields.append("enabled")
         row.updated_at = datetime.now(UTC)
-        await dispatch_audit(
+        write = dispatch_audit if correlation_id is None else log_action
+        await write(
             db,
-            correlation_id=uuid.uuid4(),
+            correlation_id=correlation_id or uuid.uuid4(),
             organization_id=organization_id,
             actor_id=actor_id,
             action="scheduled_report.updated",
@@ -356,7 +380,8 @@ async def remove_recipients(
             details={
                 **audit_details(row),
                 "fields_changed": sorted(fields),
-                "reason": "privacy_erasure",
+                "reason": reason,
+                **(details or {}),
             },
         )
         changed += 1

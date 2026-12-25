@@ -35,7 +35,8 @@ owner stands. Independence is read at the grant and kept: a client admin who
 later leaves does not turn everyone they made admin dependent.
 
 Everyone else holding ``admin`` is DEPENDENT; a partner-path member always
-is, confirmed or not.
+is, confirmed or not, until the owner re-homes them once they have left the
+partner (``services/partner_rehoming``, decisions §949).
 
 **Not known** (a grant older than migration 0175): independent where no
 partner ever touched the workspace (none created it, none manages it, no
@@ -51,7 +52,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.membership import Membership
@@ -88,7 +89,8 @@ INDEPENDENT_ADMIN_REQUIRED_MESSAGE = (
 PARTNER_MEMBER_NOT_CONFIRMABLE = "partner_member_not_confirmable"
 PARTNER_MEMBER_NOT_CONFIRMABLE_MESSAGE = (
     "This person's access comes through a partner, so they cannot count as one of the "
-    "workspace's own people. Invite them yourself if they should."
+    "workspace's own people. Once they have left the partner, the workspace's owner "
+    "can make them its own on the Users page."
 )
 ALREADY_INDEPENDENT = "admin_already_independent"
 ALREADY_INDEPENDENT_MESSAGE = "This person already counts as one of the workspace's own admins."
@@ -164,21 +166,51 @@ async def admin_role_id(db: AsyncSession) -> uuid.UUID:
 
 async def partner_path_user_ids(db: AsyncSession, org_id: uuid.UUID) -> set[uuid.UUID]:
     """Everyone whose membership in ``org_id`` is or was partner-path (an
-    accepted partner invitation brought them in), ended or not."""
+    accepted partner invitation brought them in), ended or not, less those the
+    owner has re-homed (decisions §949).
+
+    Someone on the staff of the partner that manages the workspace NOW is
+    partner-path whatever was re-homed: the listeners in
+    ``models/membership_invitation`` end the re-homing when that happens, and
+    this does not depend on them."""
+    on_the_partners_staff = (
+        select(Membership.id)
+        .join(Organization, Organization.parent_org_id == Membership.organization_id)
+        .where(
+            Organization.id == org_id,
+            Membership.user_id == MembershipInvitation.accepted_user_id,
+            Membership.is_active.is_(True),
+        )
+        .exists()
+    )
     return set(
         (
             await db.execute(
                 select(MembershipInvitation.accepted_user_id).where(
-                    MembershipInvitation.organization_id == org_id,
-                    MembershipInvitation.via == INVITATION_VIA_PARTNER,
-                    MembershipInvitation.accepted_at.is_not(None),
-                    MembershipInvitation.accepted_user_id.is_not(None),
+                    *_accepted_partner_invitation(org_id),
+                    or_(MembershipInvitation.rehomed_at.is_(None), on_the_partners_staff),
                 )
             )
         )
         .scalars()
         .all()
     )
+
+
+def _accepted_partner_invitation(org_id: uuid.UUID) -> tuple:
+    return (
+        MembershipInvitation.organization_id == org_id,
+        MembershipInvitation.via == INVITATION_VIA_PARTNER,
+        MembershipInvitation.accepted_at.is_not(None),
+        MembershipInvitation.accepted_user_id.is_not(None),
+    )
+
+
+async def _partner_path_ever(db: AsyncSession, org_id: uuid.UUID) -> bool:
+    """Whether a partner-path member EVER joined, a re-homed one included:
+    re-homing one person says nothing about what the others were granted."""
+    stmt = select(MembershipInvitation.id).where(*_accepted_partner_invitation(org_id)).limit(1)
+    return (await db.execute(stmt)).first() is not None
 
 
 @dataclass(frozen=True)
@@ -236,6 +268,7 @@ async def _context(db: AsyncSession, org_id: uuid.UUID) -> _Context:
             org.provisioned_by_org_id is not None
             or org.parent_org_id is not None
             or bool(partner_users)
+            or await _partner_path_ever(db, org_id)
         ),
     )
 

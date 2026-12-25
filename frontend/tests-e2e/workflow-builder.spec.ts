@@ -121,7 +121,7 @@ test.describe('no-code workflow builder management', () => {
 				headers: await authedTenantHeaders(page),
 				data: {
 					steps: [
-						{ number: 1, type: 'approval', name: 'Step Alpha', enabled: true, config: {} },
+						{ number: 1, type: 'extraction', name: 'Step Alpha', enabled: true, config: {} },
 						{ number: 2, type: 'approval', name: 'Step Beta', enabled: true, config: {} },
 					],
 				},
@@ -148,7 +148,8 @@ test.describe('no-code workflow builder management', () => {
 	});
 
 	/**
-	 * A throwaway workflow holding three named approval steps, opened in the
+	 * A throwaway workflow holding three named steps, one of them the single
+	 * approval step a workflow may have (decisions §944), opened in the
 	 * editor. Returns its name for the `finally` cleanup.
 	 */
 	async function openWorkflowWithSteps(page: Page, label: string): Promise<string> {
@@ -164,7 +165,7 @@ test.describe('no-code workflow builder management', () => {
 			data: {
 				steps: ['Alpha', 'Beta', 'Gamma'].map((n, i) => ({
 					number: i + 1,
-					type: 'approval',
+					type: ['extraction', 'approval', 'delay'][i],
 					name: `Step ${n}`,
 					enabled: true,
 					config: {},

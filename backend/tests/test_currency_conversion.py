@@ -44,10 +44,13 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.currency_conversion import (
+    ReportingRate,
+    clear_lock_for_another_currency,
     compute_unrealized_fx_gain_loss,
     convert_amount,
     materialize_reporting_amount,
     reporting_amount_for_row,
+    reporting_rate_pair,
     resolve_reporting_currency,
     rollup_from_grouped_rows,
     rollup_to_reporting_currency,
@@ -1183,3 +1186,67 @@ async def test_unrealized_open_original_amount_keeps_the_fils():
     (entry,) = result.by_currency
     assert str(entry.open_original_amount) == "10.005"
     assert str(entry.booked_reporting_amount) == "33.35"
+
+
+# ---------------------------------------------------------------------------
+# reporting_rate_pair / clear_lock_for_another_currency / ReportingRate (§934)
+# ---------------------------------------------------------------------------
+
+
+def _locked_row(*, currency="EUR", source="EUR", target="USD", rate="1.1"):
+    row = _invoice_row(currency=currency)
+    row.reporting_currency = target
+    row.reporting_amount = Decimal("1100.00")
+    row.reporting_fx_rate = Decimal(rate)
+    row.reporting_source_currency = source
+    return row
+
+
+@pytest.mark.parametrize(
+    ("row", "pair"),
+    [
+        (_invoice_row(), ("EUR", "USD")),
+        (_invoice_row(currency="usd"), None),
+        (_invoice_row(currency=None), None),
+        (_invoice_row(amount=None), None),
+        (_locked_row(), None),  # in force
+        (_locked_row(currency="GBP"), ("GBP", "USD")),  # made for the euro bill
+        (_locked_row(target="CAD"), ("EUR", "USD")),  # into another reporting currency
+        (_locked_row(rate="0"), ("EUR", "USD")),
+    ],
+)
+def test_reporting_rate_pair_names_a_rate_only_when_one_is_needed(row, pair):
+    assert reporting_rate_pair(row, reporting_currency="usd") == pair
+
+
+@pytest.mark.parametrize(
+    ("row", "cleared"),
+    [
+        (_locked_row(currency="GBP"), True),
+        (_locked_row(), False),
+        (_locked_row(currency="GBP", target="CAD"), False),
+        (_invoice_row(), False),
+    ],
+)
+def test_only_a_lock_made_for_another_currency_is_cleared(row, cleared):
+    before = row.reporting_amount
+    assert clear_lock_for_another_currency(row, reporting_currency="USD") is cleared
+    assert row.reporting_amount == (None if cleared else before)
+    assert (row.reporting_fx_rate is None) is (cleared or before is None)
+
+
+@pytest.mark.asyncio
+async def test_a_stored_rate_of_zero_is_fetched_again_not_rescaled():
+    fx = MockFXAdapter({"mock_rates": {"EUR": "0.92"}})
+    row = _locked_row(rate="0")
+    assert await materialize_reporting_amount(row, reporting_currency="USD", fx_adapter=fx)
+    assert row.reporting_amount == Decimal("1086.96")
+
+
+@pytest.mark.asyncio
+async def test_a_rate_in_hand_answers_only_for_its_own_pair():
+    fx = await MockFXAdapter({"mock_rates": {"EUR": "0.92"}}).get_rate("EUR", "USD")
+    assert await ReportingRate(("EUR", "USD"), fx).get_rate("EUR", "USD") is fx
+    for held, asked in ((fx, ("GBP", "USD")), (None, ("EUR", "USD"))):
+        with pytest.raises(ValueError):
+            await ReportingRate(("EUR", "USD"), held).get_rate(*asked)

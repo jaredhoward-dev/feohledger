@@ -98,6 +98,7 @@ const PANELS = [
 	['line-total-check', 'Line-total check'],
 	['exception-agents', 'Exception agents'],
 	['residency', 'Data Residency'],
+	['privacy-contact', 'Privacy contact'],
 	['plan', 'Plan'],
 	['partner-access', 'Partner access'],
 	['partner-link', 'Join a partner'],

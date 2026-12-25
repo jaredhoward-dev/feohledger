@@ -17,6 +17,7 @@ from app.models.contract import Contract, ContractLineItem, ContractStatus, Cont
 from app.models.credit_memo import CreditMemo
 from app.models.data_subject_request import DataSubjectRequest
 from app.models.discount import DiscountOffer
+from app.models.email_change import EmailChangeRequest
 from app.models.entity import Entity
 from app.models.exception import Exception as APException
 from app.models.expense import (
@@ -31,6 +32,7 @@ from app.models.expense import (
     PreapprovalStatus,
     ReconciliationStatus,
 )
+from app.models.extraction_job import ExtractionJob
 from app.models.gl_account import GLAccount, GLAccountErpLink
 from app.models.international_tax import IntlTaxRecord, TaxKind
 from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceLineItem
@@ -97,6 +99,7 @@ from app.models.virtual_card import (
     VirtualCard,
 )
 from app.models.webauthn_credential import WebAuthnCredential
+from app.models.webauthn_credential_workspace import WebAuthnCredentialWorkspace
 from app.models.webhook import WebhookDelivery, WebhookSubscription
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.models.workflow_experiment import WorkflowExperiment
@@ -124,6 +127,7 @@ __all__ = [
     "Membership",
     "MembershipInvitation",
     "WebAuthnCredential",
+    "WebAuthnCredentialWorkspace",
     "WebhookSubscription",
     "WebhookDelivery",
     "WorkspaceClosure",
@@ -160,6 +164,7 @@ __all__ = [
     "CreditMemo",
     "DataSubjectRequest",
     "DiscountOffer",
+    "EmailChangeRequest",
     "EmailVerification",
     "Entity",
     "APException",
@@ -170,6 +175,7 @@ __all__ = [
     "ExpenseReport",
     "ExpenseReportStatus",
     "ExpenseStatus",
+    "ExtractionJob",
     "GLAccount",
     "GLAccountErpLink",
     "GoodsReceipt",

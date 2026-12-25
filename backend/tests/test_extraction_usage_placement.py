@@ -225,12 +225,17 @@ async def test_usage_rides_the_extraction_commit_rather_than_its_own():
 
     invoice = _make_invoice()
     db = _make_db()
+    written_at_commit: list[int] = []
+    db.commit.side_effect = lambda: written_at_commit.append(db.add.call_count)
 
     with _patch_extraction_internals(_successful_extraction_result()):
         await run_extraction(db, invoice)
 
-    # One commit for the whole successful path, not one per side effect.
-    assert db.commit.await_count == 1
+    # One commit for everything written, not one per side effect. The commits
+    # before it end the reads ahead of each provider call and carry no write
+    # (decisions §953).
+    assert db.add.call_count > 0
+    assert written_at_commit == [0, 0, db.add.call_count]
 
 
 @pytest.mark.asyncio

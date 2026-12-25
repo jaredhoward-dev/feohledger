@@ -91,6 +91,7 @@ from app.models.data_subject_request import (
     SUBJECT_VENDOR_USER,
     DataSubjectRequest,
 )
+from app.models.email_change import EmailChangeRequest
 from app.models.expense import Expense, ExpenseReport
 from app.models.invoice import Invoice
 from app.models.legal_acceptance import LegalAcceptance
@@ -111,15 +112,18 @@ from app.models.vendor_user import VendorUser
 from app.models.vendor_user_legal_acceptance import VendorUserLegalAcceptance
 from app.models.virtual_card import VirtualCard
 from app.models.webauthn_credential import WebAuthnCredential
+from app.models.webauthn_credential_workspace import WebAuthnCredentialWorkspace
 from app.models.workflow import AuditLog
 from app.services.erasure_deferral_notices import answer_term, asked_by_the_person
 from app.services.member_names import is_erased_account, is_erased_member, not_erased
 from app.services.memberships import load_member
 from app.services.owner_claims import REASON_OWNER_CANCELLED, REASON_TRANSFERRED
+from app.services.privacy_contact import stored_contact
 from app.services.privacy_documents import collect_subject_documents, documents_manifest
 from app.services.sanctions_categories import categories_from_raw_response
+from app.services.screened_vendor import own_screen_clause
 from app.utils.bank_masking import mask_bank_details, mask_beneficial_owner_data
-from app.utils.emails import email_matches
+from app.utils.emails import email_matches, normalize_email
 
 
 class SubjectNotFound(Exception):
@@ -1114,6 +1118,12 @@ async def _plan_user(
         organization_id=organization_id,
     )
 
+    contact = stored_contact(
+        await control_db.scalar(
+            select(Organization.settings).where(Organization.id == organization_id)
+        )
+    )
+
     documents = await collect_subject_documents(
         subject_type=SUBJECT_USER,
         subject_id=subject_id,
@@ -1182,6 +1192,9 @@ async def _plan_user(
                 for i in invitations
             ],
         },
+        # Their address is also the workspace's privacy contact, which receives
+        # sub-processor notices (decisions §950).
+        "is_privacy_contact": user is not None and normalize_email(user.email) == contact,
         # Said in every export, whatever the account: what this bundle leaves
         # to the person's own export, and where that is.
         "account_level_data": ACCOUNT_LEVEL_DATA_NOTE,
@@ -1287,6 +1300,25 @@ async def build_account_export(
         .scalars()
         .all()
     )
+    # Where each was registered and last used, by workspace (decisions §951).
+    # Only ever in this bundle, which the account's own proof opens.
+    passkey_workspaces: dict[uuid.UUID, list[dict]] = {}
+    for use, slug in (
+        await control_db.execute(
+            select(WebAuthnCredentialWorkspace, Organization.slug)
+            .join(Membership, Membership.id == WebAuthnCredentialWorkspace.membership_id)
+            .join(Organization, Organization.id == Membership.organization_id)
+            .where(Membership.user_id == user_id)
+            .order_by(Organization.slug)
+        )
+    ).all():
+        passkey_workspaces.setdefault(use.credential_id, []).append(
+            {
+                "workspace": slug,
+                "registered_here": use.registered_here,
+                "last_used_at": _jsonable(use.last_used_at),
+            }
+        )
     acceptances = (
         (
             await control_db.execute(
@@ -1338,6 +1370,13 @@ async def build_account_export(
         .scalars()
         .all()
     )
+    email_change_pending = (
+        await control_db.execute(
+            select(EmailChangeRequest.new_email).where(
+                EmailChangeRequest.user_id == user_id, EmailChangeRequest.expires_at > now
+            )
+        )
+    ).scalar_one_or_none()
     disputes = (
         (
             await control_db.execute(
@@ -1382,6 +1421,9 @@ async def build_account_export(
         "account": {
             "id": str(user.id),
             "email": user.email,
+            "email_changed_at": _jsonable(user.email_changed_at),
+            # The address they asked to change to and have not confirmed.
+            "email_change_pending": email_change_pending,
             "full_name": user.full_name,
             "locale": user.locale,
             "is_active": user.is_active,
@@ -1395,7 +1437,9 @@ async def build_account_export(
             "sso_provider": user.sso_provider,
             "sso_provider_id": user.sso_provider_id,
         },
-        "passkeys": [_passkey_entry(c) for c in passkeys],
+        "passkeys": [
+            {**_passkey_entry(c), "workspaces": passkey_workspaces.get(c.id, [])} for c in passkeys
+        ],
         "legal_acceptances": [
             {**_acceptance_entry(a), "workspace": org_slugs.get(a.organization_id)}
             for a in acceptances
@@ -1569,6 +1613,25 @@ async def _merged_vendor_change_requests(
         .order_by(VendorChangeRequest.raised_for_vendor_id)
     )
     return {str(raised_for): n for raised_for, n in rows}
+
+
+async def _merged_vendor_sanctions_checks(
+    tenant_db: AsyncSession, *, vendor_id: uuid.UUID, organization_id: uuid.UUID
+) -> dict[str, int]:
+    """How many sanctions checks now on this vendor its export leaves to the
+    merged vendor they screened, by that vendor's id (decisions §946)."""
+    rows = await tenant_db.execute(
+        select(SanctionsCheck.screened_vendor_id, func.count())
+        .where(
+            SanctionsCheck.vendor_id == vendor_id,
+            SanctionsCheck.organization_id == organization_id,
+            # Not `~`: the clause is NULL where an id was never recorded.
+            own_screen_clause(vendor_id).is_not(True),
+        )
+        .group_by(SanctionsCheck.screened_vendor_id)
+        .order_by(SanctionsCheck.screened_vendor_id)
+    )
+    return {str(screened): n for screened, n in rows}
 
 
 # ---------------------------------------------------------------------------
@@ -1848,7 +1911,8 @@ def _vendor_contact_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) 
             .order_by(SupplierChatMessage.created_at, SupplierChatMessage.id),
             serialize=_chat_message_entry,
         ),
-        # Every sanctions screen of this vendor: the verdict, its score, the
+        # Every sanctions screen of this vendor, wherever a merge moved it
+        # (decisions §946): the verdict, its score, the
         # list it hit and the PII-free category taxonomy. The provider's own
         # payload is withheld — it describes the LISTED party a name was
         # matched against, a different person from the subject (Art. 15(4)) —
@@ -1866,7 +1930,7 @@ def _vendor_contact_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) 
                 SanctionsCheck.checked_at,
             )
             .where(
-                SanctionsCheck.vendor_id == subject_id,
+                own_screen_clause(subject_id),
                 SanctionsCheck.organization_id == organization_id,
             )
             .order_by(SanctionsCheck.checked_at, SanctionsCheck.id),
@@ -1924,6 +1988,10 @@ async def _plan_vendor_contact(
         include_banking=include_banking,
     )
     left_to_merged_vendors = await _merged_vendor_change_requests(
+        tenant_db, vendor_id=subject_id, organization_id=organization_id
+    )
+
+    screens_left_to_merged_vendors = await _merged_vendor_sanctions_checks(
         tenant_db, vendor_id=subject_id, organization_id=organization_id
     )
 
@@ -1997,6 +2065,7 @@ async def _plan_vendor_contact(
         ],
         "vendor_change_requests": change_requests,
         "merged_vendor_change_requests": left_to_merged_vendors,
+        "merged_vendor_sanctions_checks": screens_left_to_merged_vendors,
         "sanctions_adjudications": [
             {
                 "id": str(a.id),

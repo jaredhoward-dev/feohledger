@@ -182,7 +182,7 @@ async def test_an_invoice_on_a_level_stored_before_the_check_still_fails_closed(
     invoice_id = await _invoice_on(realdb, await _stored(realdb, config), config)
     async with realdb.client(key="a", role="ap_manager") as c:
         resp = await c.post(f"/api/invoices/{invoice_id}/approve", json={})
-    _refused(resp, 409, level=1, field=next(iter(bad)), way_out="reenter")
+    _refused(resp, 409, level=1, field=next(iter(bad)), way_out="replace_steps")
     async with realdb.sessionmaker("a")() as s:
         assert (await s.get(Invoice, invoice_id)).status == InvoiceStatus.ready_for_review
 
@@ -418,7 +418,7 @@ async def test_two_approval_steps_under_different_names_approve_nothing(realdb, 
     resp = await _approve(realdb, invoice_id)
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "workflow_approval_invalid"
-    assert resp.json()["detail"]["params"] == {**params, "way_out": "reenter"}
+    assert resp.json()["detail"]["params"] == {**params, "way_out": "replace_steps"}
     await _not_approved(realdb, invoice_id)
 
 

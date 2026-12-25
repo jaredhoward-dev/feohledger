@@ -273,16 +273,23 @@ async def _tenant_session(org: Organization) -> AsyncIterator[AsyncSession]:
 
 
 async def _load_reviewer(
-    ctrl_db: AsyncSession, actor_id: uuid.UUID, org_id: uuid.UUID
+    ctrl_db: AsyncSession, decoded: ActionToken, org_id: uuid.UUID
 ) -> User | None:
     """Load the reviewer named in the token AS A MEMBER of the token's
     workspace, bound to that membership (its roles are the ones
     :func:`may_approve` reads). Returns None if missing, the account is
     switched off, or they have no active membership in that workspace — the
     roles they hold in any other workspace never count here (#614 Phase 2,
-    decisions §698)."""
-    user = await load_member(ctrl_db, actor_id, org_id)
+    decisions §698). None too when the person has changed their address since
+    the link was mailed: it sits in a mailbox that is no longer theirs to
+    answer from (decisions §952). A link with no mint time is from before the
+    claim existed, so it counts as earlier."""
+    user = await load_member(ctrl_db, decoded.actor_id, org_id)
     if user is None or not user.is_active:
+        return None
+    if user.email_changed_at is not None and (
+        decoded.issued_at is None or decoded.issued_at <= user.email_changed_at.timestamp()
+    ):
         return None
     return user
 
@@ -348,7 +355,7 @@ async def email_action_perform(
         return _invalid_link_page()
 
     open_url = _org_invoice_url(org, decoded.invoice_id)
-    reviewer = await _load_reviewer(ctrl_db, decoded.actor_id, org.id)
+    reviewer = await _load_reviewer(ctrl_db, decoded, org.id)
     if reviewer is None:
         return _info_page(
             "Account unavailable",

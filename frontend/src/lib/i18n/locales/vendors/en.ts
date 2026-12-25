@@ -346,6 +346,12 @@ export const enVendors = {
 	'vendors.screening.queue.history.error': 'Could not load the screening history.',
 	'vendors.screening.queue.history.empty': 'No screening history yet.',
 	'vendors.screening.queue.history.score': 'score {score}',
+	'vendors.screening.history.merged':
+		'Screening of {name}, merged into this vendor',
+	'vendors.screening.history.mergedDeleted':
+		'Screening of a merged vendor that has since been deleted',
+	'vendors.screening.history.unknown':
+		'A merge left it unknown which vendor this screened',
 	'vendors.screening.queue.close': 'Close',
 	'vendors.screening.queue.toast.loadFailed': 'Failed to load the screening review queue',
 	'vendors.screening.queue.toast.blocked': 'Payments blocked',

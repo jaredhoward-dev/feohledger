@@ -17,6 +17,7 @@
 		type CredentialBlock,
 		type ProviderCredentialStatus
 	} from '#lib/types/providerCredentials.ts';
+	import type { ProviderDraft } from '#lib/components/organization/adapterKeys.ts';
 	import SettingsRail from '#lib/components/ui/SettingsRail.svelte';
 	import { normalizeCurrencyCode, currencyCodeProblem } from '#lib/utils/currencyCode.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
@@ -404,7 +405,9 @@
 				// Their own audited writers (decisions §502).
 				{ slug: 'line-total-check', labelKey: 'org.section.lineTotal' },
 				{ slug: 'exception-agents', labelKey: 'org.section.agentAutonomy' },
-				{ slug: 'residency', labelKey: 'org.section.dataResidency' }
+				{ slug: 'residency', labelKey: 'org.section.dataResidency' },
+				// Its own audited writer (decisions §950).
+				{ slug: 'privacy-contact', labelKey: 'org.section.privacyContact' }
 			]
 		},
 		{
@@ -790,6 +793,7 @@
 
 	// Payments
 	// `mode` starts at "processor": see the execution-mode note below.
+	let adapterDrafts = $state<Record<string, ProviderDraft | undefined>>({});
 	let paymentsFields = $state<PaymentsFields>({
 		mode: 'processor',
 		provider: 'mock',
@@ -2256,6 +2260,7 @@
 							{readOnly}
 							{userLoaded}
 							initialStatus={creds}
+							bind:drafts={adapterDrafts}
 							onstatus={(status) => (creds = status)}
 						/>
 					{/await}
@@ -2370,6 +2375,12 @@
 
 				{#if section === 'close-materiality'}
 					{#await import('#lib/components/organization/CloseMaterialityPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} {userLoaded} />
+					{/await}
+				{/if}
+
+				{#if section === 'privacy-contact'}
+					{#await import('#lib/components/organization/PrivacyContactPanel.svelte') then { default: Panel }}
 						<Panel {readOnly} {userLoaded} />
 					{/await}
 				{/if}

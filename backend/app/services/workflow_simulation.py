@@ -25,6 +25,7 @@ from app.services.workflow_builder import (
     execute_custom_step,
     resolve_parallel,
 )
+from app.services.workflow_gates import gate_problems
 from app.services.workflow_step_types import resolve_step_type
 
 # Hard ceiling on visited steps — protects against a condition goto cycle.
@@ -70,7 +71,9 @@ async def simulate(steps_config: dict, ctx: dict) -> dict:
     """
     steps = (steps_config or {}).get("steps", []) or []
     by_number: dict[int, dict] = {}
-    warnings: list[str] = []
+    # A stored workflow can still hold a step drawn as an approval that nobody
+    # is asked for; the walk below describes it, so say so (decisions §944).
+    warnings: list[str] = [problem["message"] for problem in gate_problems(steps)]
     for s in steps:
         num = s.get("number")
         if num is None:

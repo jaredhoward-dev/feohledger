@@ -105,18 +105,37 @@ kind. `warning(code, severity, **params)` is the ONLY way a warning is built —
 it renders `message` from the template, so the English and the parameters
 cannot disagree about what the finding says.
 
-## The LLM anomaly rule and row locks
+## Outside calls and row locks
 
-`llm_anomaly` is the one warning that calls an outside model (opt-in per org,
-off by default). A caller holding a row lock asks first and passes the answer
-in: `anomaly_facts` reads what the model will be shown, the caller ends its
-transaction, `ask_anomaly` calls the model, and
-`refresh_warnings(anomaly_answer=…)` re-reads the facts under the lock. It
-raises `AnomalyAnswerOutdated` if any differ, and never calls the model itself.
+Two checks can call an outside service: `llm_anomaly` (a model, opt-in per org,
+off by default) and the reporting amount, which needs an exchange rate when a
+foreign-currency invoice is not locked at one yet. A caller holding a row lock
+asks for both first and passes the answers in, as
+`refresh_warnings(ahead=OutsideAnswers(…))` (`services/outside_answers.py`,
+`docs/decisions.md` §886, §934). `refresh_warnings` then calls nothing outside:
+it uses an answer, or raises `OutsideAnswerOutdated` when one is missing or was
+given about other facts.
 
-Only recurring generation does this so far (`docs/decisions.md` §886). Without
-an `anomaly_answer`, `refresh_warnings` asks the model inline, inside the
-caller's transaction, as every other caller still does.
+| Door | How it asks |
+|---|---|
+| `PATCH /api/invoices/{id}`, `PUT /api/invoices/{id}/line-items` | `with_outside_answers` runs the edit. After every refusal and before anything is audited, the edit calls `settle` on the invoice as it will be saved. Nothing to ask: the save goes on. Otherwise the attempt is rolled back, the questions are asked with nothing open, and the edit runs again from the top. |
+| Recurring generation (sweep, `generate-now`, back-filling `resume`) | `recurring_invoices.ask_ahead` works the bill out from the template before locking it (`recurring-invoices.md`). |
+| Every other caller | Passes no `ahead`, so both are asked inline, inside its own transaction (`docs/followups.md`). |
+
+What an answer is about:
+
+- **The model's answer:** the whole bill it was shown and the vendor's approved
+  history. Any change means asking again.
+- **A rate:** the currency pair only. A new amount uses the rate in hand; a new
+  currency asks again. A rate that could not be read is an answer too: the
+  reporting fields stay unset and the save goes on.
+
+A save asks `OUTSIDE_ASK_ATTEMPTS` (3) times in all, then answers a coded 503
+`invoice_checks_unsettled` with nothing saved. It is never saved with the check
+skipped. A model error or timeout is unchanged: no finding.
+
+A new door that locks an invoice uses `with_outside_answers`. Its edit must
+re-read everything it uses, and must send nothing before `settle`.
 
 ## Composing a warning
 

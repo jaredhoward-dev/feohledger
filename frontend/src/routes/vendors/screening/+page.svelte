@@ -55,6 +55,7 @@
 	import { toastCardRevocations } from '#lib/utils/cardRevocationToast.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { PERM_VENDOR_BLOCK } from '#lib/types/admin.ts';
+	import { screenedVendorNote } from '#lib/utils/screenedVendorNote.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
 
 	// Reviewer capabilities — mirror the backend gates so the UI can't drift.
@@ -946,6 +947,7 @@
 		{:else}
 			<ul class="history" data-testid="screening-history" data-vendor-id={historyVendorId}>
 				{#each history as h (h.id)}
+					{@const note = screenedVendorNote(h, m)}
 					<li>
 						<Badge tone={RESULT_TONES[h.result] ?? 'neutral'} variant="history-result {h.result}">
 							{resultLabel(h.result)}
@@ -955,6 +957,7 @@
 							{#if h.matched_list}· {h.matched_list}{/if}
 							{#if h.categories.length}· {formatCategories(h.categories)}{/if}
 							{#if h.risk_score}· {m('vendors.screening.queue.history.score', { score: h.risk_score })}{/if}
+							{#if note}· {note}{/if}
 						</span>
 						<span class="history-date">{formatDate(h.checked_at, '—', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
 					</li>

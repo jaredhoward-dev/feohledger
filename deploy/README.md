@@ -242,8 +242,10 @@ about 4,600 failed requests over 15 s per deploy. Instead `deploy.sh` does, in
      (90 s) to finish. uvicorn completes its in-flight requests (capped at
      30 s, `--timeout-graceful-shutdown` in `backend/Dockerfile`), and the
      lifespan shutdown waits up to 40 s for the in-process jobs it holds: the
-     local extraction queue, ERP pushes and payment sync-backs
-     (`backend/app/services/background_drain.py`). Then it is removed.
+     extractions already running, ERP pushes and payment sync-backs
+     (`backend/app/services/background_drain.py`). It claims no further
+     extraction; those are in the tenant databases and the new container runs
+     them (`docs/decisions.md` §953). Then it is removed.
    - `api-upstream.caddy` goes back to `to api:8000` and Caddy reloads once
      more. Between deploys Caddy names the service, which Docker's DNS resolves
      to the one api container, so no container name outlives a deploy.
@@ -527,8 +529,8 @@ the apex lacks CloudFront's `x-amz-cf-id` header, because since
 The first production deploy (#566) found nine defects in the most basic paths
 because nothing had ever run these steps in sequence from zero. CI's
 `day-one-e2e` job (`.github/workflows/ci.yml`, required through `CI gate`) now
-does, on every PR touching `backend/`, `frontend/`, `deploy/` or
-`scripts/day-one/` (#575):
+does, on every PR touching `backend/`, `frontend/`, `deploy/`,
+`scripts/day-one/` or `tools/fake-erp/` (#575):
 
 1. an **empty** Postgres (no `seed.py`, no pytest harness, no `init-tenants.sql`);
 2. the deploy's migration step — `backend/scripts/deploy_migrate.sh`, the very
@@ -541,7 +543,9 @@ does, on every PR touching `backend/`, `frontend/`, `deploy/` or
    link emailed to the stack's Mailpit, where the journey reads it;
 5. the migration step **again**, failing on any change to any database's
    schema or Alembic version (a deploy must be idempotent);
-6. the Playwright journey in `frontend/tests-e2e/day-one/`.
+6. the Playwright journey in `frontend/tests-e2e/day-one/`: from the emailed
+   set-password link to a bill pushed to QuickBooks (fake-erp's recorded
+   sandbox company), paid there, and reading paid here (decisions §938).
 
 So a change to a deploy step changes what the job runs. Keep it that way:
 `deploy.sh` and `add-tenant.sh` call the shared file / function rather than
@@ -549,6 +553,11 @@ spelling the commands, and `backend/tests/test_control_plane_bootstrap.py` +
 `test_deploy_add_tenant.py` fail on a restated copy. It all lives in
 `scripts/day-one/stack.sh`; `pnpm day-one:up && pnpm test:day-one` runs it on a
 laptop, on its own ports beside the dev stack.
+
+The job replaces the "first customer" walkthrough that was done by hand before a
+release. One part of it stays by hand, **once per release**, because CI cannot
+reach Intuit: `pnpm test:erp:qbo-live`, read-only, against a connected sandbox
+company (`backend/docs/erp-integration.md` § Live QuickBooks contract check).
 
 ## Tenants
 

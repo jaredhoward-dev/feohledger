@@ -62,6 +62,7 @@ logger = logging.getLogger(__name__)
 # `tests/test_sweep_health.py` AST-scans `app/main.py` to enforce it.
 
 SWEEP_EXTRACTION_REAPER = "extraction-reaper"
+SWEEP_EXTRACTION_QUEUE = "extraction-queue"
 SWEEP_AUDIT_LOG_SHIPPER = "audit-log-shipper"
 SWEEP_APPROVAL_ESCALATION = "approval-escalation"
 SWEEP_PAYMENT_RECONCILER = "payment-reconciler"
@@ -95,6 +96,7 @@ SWEEP_SIGNUP_VERIFICATIONS = "signup-verification-purge"
 #: "this was supposed to be running and isn't".
 SWEEP_ENABLED_FLAGS: dict[str, str] = {
     SWEEP_EXTRACTION_REAPER: "extraction_reaper_enabled",
+    SWEEP_EXTRACTION_QUEUE: "extraction_queue_enabled",
     SWEEP_AUDIT_LOG_SHIPPER: "audit_shipping_enabled",
     SWEEP_APPROVAL_ESCALATION: "approval_escalation_enabled",
     SWEEP_PAYMENT_RECONCILER: "payment_reconcile_enabled",

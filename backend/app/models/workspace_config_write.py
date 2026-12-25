@@ -12,7 +12,8 @@ the child's owner or one of its independent admins confirms it again
 One row per configured item: ``kind`` names the setting family and
 ``item_key`` the item within it (``sso`` / ``sso``; ``credential`` / the
 provider kind; ``webhook`` / the subscription id; ``custom_domain`` / the
-domain; ``email_intake`` / ``email_intake``). Each item's writers upsert the
+domain; ``email_intake`` / ``email_intake``; ``control`` / the control's key,
+``services/control_review``). Each item's writers upsert the
 row in their own transaction (``services/config_suspension.record_write``).
 
 Columns
@@ -25,7 +26,9 @@ Columns
   independent admin when they wrote it (0175).
 * ``suspended_at`` / ``suspended_reason`` / ``suspended_by_event`` — set when
   the writer's partner-path membership ended (the ``partner.members_ended``
-  reason); while set, the item's one reader treats it as absent.
+  reason); while set, the item's one reader treats it as absent. On a
+  ``control`` only the reason and the event are set: flagged for review, still
+  in force, never suspended (``docs/decisions.md`` §948).
 * ``confirmed_by_id`` / ``confirmed_at`` — the last re-confirmation, which
   clears the suspension and makes the confirmer its writer.
 

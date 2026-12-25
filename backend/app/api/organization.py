@@ -22,6 +22,7 @@ from app.api.organization_billing_drift import guard_billing_drift_thresholds
 from app.api.organization_close_materiality import guard_close_materiality
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL, guard_owned_keys
 from app.api.organization_match_rules import guard_matching_block
+from app.api.organization_privacy_contact import guard_privacy_contact
 from app.api.refusals import coded_refusal, credential_block_unopenable_detail
 from app.config import settings
 from app.database import get_control_db, get_tenant_engine
@@ -39,7 +40,7 @@ from app.schemas.organization import (
     OrganizationResponse,
     UpdateOrganizationRequest,
 )
-from app.services import config_suspension, device_session_policy
+from app.services import config_suspension, control_review, device_session_policy
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.billing.entitlements import live_plan_codes
 from app.services.billing.plan_catalog import FEATURE_SCIM
@@ -631,6 +632,10 @@ async def update_organization(
         guard_billing_drift_thresholds(body.settings, org.settings)
         # And the vendor close-readiness threshold (decisions §919).
         guard_close_materiality(body.settings, org.settings)
+        # And the privacy contact (decisions §950).
+        guard_privacy_contact(body.settings, org.settings)
+        # And the marker that keeps a flagged opt-out off (decisions §948).
+        control_review.refuse_marker_change(body.settings, org.settings)
         # A nested credential block (`compliance.sanctions`) the body's parent
         # omits is carried, not reset: merge semantics below the top level.
         body.settings = _carry_omitted_nested_blocks(body.settings, org.settings)
@@ -885,6 +890,7 @@ async def update_organization(
 
         # Merge incoming keys into existing settings (don't replace the whole dict)
         existing = dict(org.settings or {})
+        prior_settings = org.settings
         prior_brand = existing.get("brand")
         prior_intake = existing.get("email_intake")
         existing.update(incoming_settings)
@@ -1034,6 +1040,11 @@ async def update_organization(
             except HTTPException:
                 await db.rollback()
                 raise
+    if body.settings is not None:
+        # Who set each payment control this save changed (decisions §948).
+        await control_review.record_settings_changes(
+            db, org_id=org.id, before=prior_settings, after=org.settings, writer=user
+        )
     if body.settings is not None and "email_intake" in body.settings:
         # Who configured email intake, for the partner-leaver suspension
         # (§703); a save that changes nothing leaves its writer alone.

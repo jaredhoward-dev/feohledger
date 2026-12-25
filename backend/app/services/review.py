@@ -107,11 +107,17 @@ _RECALL_NO_APPROVER_MESSAGES = {
     ),
 }
 
-_REENTER_MESSAGE = (
+_KEEPS_ITS_STEPS = (
     "This invoice keeps the steps it was entered with, so correcting the workflow "
-    "doesn't change them. Once the workflow is right, delete the invoice and enter it "
-    "again."
+    "doesn't change them. "
 )
+_WAY_OUT_MESSAGES = {
+    "reenter": _KEEPS_ITS_STEPS
+    + "Once the workflow is right, delete the invoice and enter it again.",
+    "replace_steps": _KEEPS_ITS_STEPS
+    + "Once the workflow is right, an admin can open this invoice on the website and choose "
+    "Replace Approval Steps.",
+}
 
 _RECALL_CLAIM_MESSAGES = {
     "payment": (
@@ -464,10 +470,17 @@ async def _enforce_approval_thresholds(
     if max_amount_gate_applies(max_amount, gate_amount):
         max_amount_dec = _to_decimal(max_amount)
         if max_amount_dec is None or not max_amount_dec.is_finite():
+            way_out = await _way_out(
+                db, invoice, await get_workflow_instance(db, invoice.id), org_settings=org_settings
+            )
             detail = coded_refusal(
                 APPROVAL_MAX_AMOUNT_MISCONFIGURED,
-                "This workflow's approval step has an unusable 'max_invoice_amount'. "
+                f"The approval step has an unusable 'max_invoice_amount'. "
+                f"{_WAY_OUT_MESSAGES[way_out]}"
+                if way_out
+                else "This workflow's approval step has an unusable 'max_invoice_amount'. "
                 "Approval is blocked until an admin corrects the workflow definition.",
+                way_out=way_out,
             )
         else:
             detail = coded_refusal(
@@ -576,27 +589,56 @@ def _escalation_will_come(instance, *, changed_fields: Collection[str] = ()) -> 
 
 
 async def _refuse_unreadable(
-    db: AsyncSession | None, invoice: Invoice, instance, exc: UnreadableApprovalStep
+    db: AsyncSession | None,
+    invoice: Invoice,
+    instance,
+    exc: UnreadableApprovalStep,
+    *,
+    org_settings: dict | None,
 ) -> NoReturn:
     """Raise :func:`_unreadable_refusal`."""
-    raise await _unreadable_refusal(db, invoice, instance, exc) from exc
+    raise await _unreadable_refusal(db, invoice, instance, exc, org_settings=org_settings) from exc
 
 
 async def _unreadable_refusal(
-    db: AsyncSession | None, invoice: Invoice, instance, exc: UnreadableApprovalStep
+    db: AsyncSession | None,
+    invoice: Invoice,
+    instance,
+    exc: UnreadableApprovalStep,
+    *,
+    org_settings: dict | None,
 ):
     """:func:`_unreadable_step_refusal` for the steps governing ``invoice``: its
     snapshot, else the active workflow's, as :func:`resolve_approval_config`
     reads them."""
     steps = await _governing_steps(db, invoice, instance) if db is not None else None
-    frozen = db is not None and await _keeps_unreadable_steps(db, instance)
-    return _unreadable_step_refusal(steps, exc, frozen=frozen)
+    way_out = None
+    if db is not None:
+        way_out = await _way_out(db, invoice, instance, org_settings=org_settings)
+    return _unreadable_step_refusal(steps, exc, way_out=way_out)
+
+
+async def _way_out(
+    db: AsyncSession, invoice: Invoice, instance, *, org_settings: dict | None
+) -> str | None:
+    """``params.way_out`` of a refusal for an unreadable approval step.
+    ``replace_steps``: an admin can replace the invoice's own steps where it
+    stands (``approval_steps_repair``, decisions §945). ``reenter``: the value
+    is in those steps and that action is not open, as on an approved invoice
+    whose recall is refused. ``None``: it is not in them."""
+    from app.services.approval_steps_repair import approval_is_stuck
+
+    if not await _keeps_unreadable_steps(db, instance):
+        return None
+    if awaiting_review(invoice) and approval_is_stuck(invoice, instance, org_settings=org_settings):
+        return "replace_steps"
+    return "reenter"
 
 
 async def _keeps_unreadable_steps(db: AsyncSession, instance) -> bool:
     """Whether the unreadable step is in the invoice's own frozen copy, which
-    correcting the workflow, or rejecting and resubmitting, does not change: it
-    has to be entered again (decisions §885). Not when only the chain started
+    correcting the workflow, or rejecting and resubmitting, does not change
+    (decisions §885). Not when only the chain started
     from it is unreadable, and not for a copy this very transaction made
     (`approve_invoice` makes one before it refuses, and the refusal takes it
     back): then the active workflow still governs."""
@@ -617,13 +659,12 @@ async def _keeps_unreadable_steps(db: AsyncSession, instance) -> bool:
 
 
 def _unreadable_step_refusal(
-    snapshot: object, exc: UnreadableApprovalStep, *, frozen: bool = False
+    snapshot: object, exc: UnreadableApprovalStep, *, way_out: str | None = None
 ):
     """The coded 409 for a stored approval step no approval can be decided on:
     the refusal an import or a restore of the same steps gets
     (``workflow_builder.approval_refusal``, decisions §883, §885).
-    ``params.way_out`` is ``reenter`` when the value is in the invoice's own
-    ``frozen`` copy of the steps, else null."""
+    ``way_out`` is :func:`_way_out`'s answer."""
     from fastapi import HTTPException
 
     from app.services.workflow_builder import (
@@ -653,11 +694,11 @@ def _unreadable_step_refusal(
         detail=coded_refusal(
             WORKFLOW_APPROVAL_INVALID,
             f"{where}: the value of '{exc.field}' is not valid."
-            + (f" {_REENTER_MESSAGE}" if frozen else ""),
+            + (f" {_WAY_OUT_MESSAGES[way_out]}" if way_out else ""),
             step=number,
             level=exc.level,
             field=exc.field,
-            way_out="reenter" if frozen else None,
+            way_out=way_out,
         ),
     )
 
@@ -798,7 +839,7 @@ async def _identity_gates(
     try:
         refuse_unreadable_step(approval_config)
     except UnreadableApprovalStep as exc:
-        await _refuse_unreadable(db, invoice, instance, exc)
+        await _refuse_unreadable(db, invoice, instance, exc, org_settings=org_settings)
     try:
         check_segregation(invoice, actor_id, approval_config)
     except HTTPException as exc:
@@ -862,7 +903,7 @@ async def _identity_gates(
         try:
             specific_ids = specific_approver_ids(approval_config)
         except UnreadableApprovalStep as exc:
-            await _refuse_unreadable(db, invoice, instance, exc)
+            await _refuse_unreadable(db, invoice, instance, exc, org_settings=org_settings)
         await check_level_approver(
             specific_ids, actor_id, organization_id=invoice.organization_id, approvers=approvers
         )
@@ -993,7 +1034,7 @@ async def _chain_level_gate(
         refuse_unreadable_chain(instance)
         levels, current = started_chain(instance)
     except UnreadableApprovalStep as exc:
-        await _refuse_unreadable(db, invoice, workflow_instance, exc)
+        await _refuse_unreadable(db, invoice, workflow_instance, exc, org_settings=org_settings)
     if current < len(levels):
         await check_level_approver(
             levels[current].get("approver_ids", []),
@@ -1343,7 +1384,18 @@ async def reset_signed_chain_on_change(
     from app.services.audit_dispatch import dispatch_audit
 
     reset_on = sorted(CHAIN_RESET_FIELDS & set(changed_fields))
-    if not reset_on or not awaiting_review(invoice):
+    if not reset_on:
+        return False
+    from app.services.approval_steps_repair import restore_replaced_steps
+
+    # Steps an admin replaced come back when this edit makes them apply again;
+    # that starts the approval over by itself (decisions §945).
+    held = instance if instance is not None else await get_workflow_instance(db, invoice.id)
+    if await restore_replaced_steps(
+        db, invoice, held, actor_id=actor_id, org_settings=org_settings
+    ):
+        return True
+    if not awaiting_review(invoice):
         return False
     if instance is None:
         from app.models.workflow import WorkflowInstance
@@ -1355,6 +1407,7 @@ async def reset_signed_chain_on_change(
                 .with_for_update()
             )
         ).scalar_one_or_none()
+    before = instance.state_data if instance is not None else None
     discarded = discard_signed_chain(instance)
     if not discarded:
         return False
@@ -1375,7 +1428,10 @@ async def reset_signed_chain_on_change(
                 instance, invoice, approval_config, org_settings=org_settings
             )
         except UnreadableApprovalStep as exc:
-            await _refuse_unreadable(db, invoice, instance, exc)
+            # The refusal takes the change back, and the signed chain with it:
+            # the way out is judged on that one.
+            instance.state_data = before
+            await _refuse_unreadable(db, invoice, instance, exc, org_settings=org_settings)
     await dispatch_audit(
         db,
         correlation_id=invoice.correlation_id,
@@ -1437,6 +1493,12 @@ async def approve_invoice(
     had_instance = instance is not None
     if instance is None:
         instance = await ensure_workflow_instance(db, invoice)
+    from app.services.approval_steps_repair import restore_replaced_steps
+
+    # For a change that reached the figures by no edit door (a re-read).
+    await restore_replaced_steps(
+        db, invoice, instance, actor_id=actor_id, org_settings=org_settings
+    )
     approval_config: dict = await resolve_approval_config(db, invoice, instance)
 
     # Segregation of duties + the single-level named-approver gate, before any
@@ -1566,6 +1628,22 @@ async def approve_invoice(
             await refresh_warnings(db, invoice, org_settings=org_settings)
         except Exception as exc:  # noqa: BLE001
             _log.warning("refresh_warnings after corrections failed for %s: %s", invoice.id, exc)
+
+        # The correction can take the invoice back under the steps an admin
+        # replaced (decisions §945): their approvers decide it then.
+        if await restore_replaced_steps(
+            db, invoice, instance, actor_id=actor_id, org_settings=org_settings
+        ):
+            approval_config = await resolve_approval_config(db, invoice, instance)
+            await _identity_gates(
+                invoice,
+                actor_id,
+                approval_config,
+                db=db,
+                instance=instance,
+                org_settings=org_settings,
+                sole_user=sole_user,
+            )
 
     # Receiving / inspecting segregation + the money gates, against the
     # now-corrected invoice (`_figure_gates`, shared with `review_refusals`). A
@@ -1989,13 +2067,19 @@ async def _recall_approver_refusal(
     its approval step cannot be read, which the approval would refuse whoever
     asks (decisions §885), or an approver it names is gone (§873)."""
     from app.services.approval_chain import refuse_unapprovable_step
+    from app.services.approval_steps_repair import replaced_config_in_force
     from app.services.workflow_approvers import nobody_left_to_approve
 
     approval_config = await resolve_approval_config(db, invoice, instance)
     try:
         refuse_unapprovable_step(invoice, approval_config, org_settings=org_settings)
     except UnreadableApprovalStep as exc:
-        return (await _unreadable_refusal(db, invoice, instance, exc)).detail
+        refusal = await _unreadable_refusal(db, invoice, instance, exc, org_settings=org_settings)
+        return refusal.detail
+    # The next approval would put these back first (decisions §945).
+    kept = replaced_config_in_force(invoice, instance, org_settings=org_settings)
+    if kept is not None:
+        approval_config = kept
     reason = await nobody_left_to_approve(
         db,
         invoice,
