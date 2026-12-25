@@ -233,10 +233,11 @@ def test_a_recipient_domain_outside_ascii_goes_to_ses_as_punycode(to, sent):
     ],
 )
 def test_an_ascii_address_is_sent_byte_for_byte(address):
-    client, _ = _send(address)
+    # A configured name, so the default brand adds nothing to the sender.
+    client, _ = _send(address, f"Ops <{ADDRESS}>")
     (call,) = client.calls
     assert call["Destination"] == {"ToAddresses": [address]}
-    assert call["Source"] == ADDRESS
+    assert call["Source"] == f"Ops <{ADDRESS}>"
     assert ses_address(address) is address
 
 
