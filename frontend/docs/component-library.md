@@ -643,10 +643,18 @@ a definition as JSON). All wrap the shared `ui/Modal.svelte` and call the
   `userLoaded`, `initialStatus`, `onstatus(status)`. A key field shows only when the block names a
   provider that would use it (`adapterKeyState`); a provider the backend still marks a skeleton is
   offered with a "not run with a live account yet" note, one that makes no call never is, and a key
-  left on any other block gets a two-press **Remove stored key** (`DELETE`). It does not set the
-  provider, because changing that drops the stored key. The punch-out secret is typed together with
+  left on any other block gets a two-press **Remove stored key** (`DELETE`). The punch-out secret is typed together with
   its supplier host (decisions §895). **Adding a block, a secret or a provider:** add it to
   `adapterKeys.ts`; `adapterKeys.test.ts` reads the backend registry and fails until you do.
+- `AdapterProviderForm.svelte` — inside `AdapterKeysPanel`, for a block whose entry has `config`
+  (enrichment, FX, PEPPOL, punch-out; decisions §936): the provider picker and the fields beside it,
+  saved with `PUT /api/organization/adapter-providers/{block}`. Props: `block`, `view` (that block of
+  the GET), `deploymentDefault`, `keyStored`, bindable `draft` (what is typed and not saved; the page holds
+  them as the panel's `drafts`, so they survive a section switch), `onsaved(next, keyDropped)`. An untested provider says
+  so in its option; an unfinished one is never listed; a live deployment default is named as its own
+  option. While the form holds a change that makes the server remove the stored key, a
+  `role="status"` note says so, and the panel takes the key field away until it is saved or undone:
+  the field belongs to the stored provider. Sanctions has no `config`, so its provider is shown and not set.
 - **The page-state panels** (decisions §526): `GettingStartedPanel`, `CompanyProfilePanel`,
   `InvoiceDefaultsPanel`, `BrandingPanel`, `CustomDomainsPanel`, `ChatNotificationsPanel`,
   `EmailIntakePanel`, `ResidencyPanel`, `ExtractionPanel`, `PaymentsPanel`, `CardsPanel`,

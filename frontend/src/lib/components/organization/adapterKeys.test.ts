@@ -3,6 +3,9 @@ import {
 	ADAPTER_KEY_BLOCKS,
 	adapterKeyProblem,
 	adapterKeyState,
+	adapterProviderChange,
+	adapterProviderOptions,
+	chosenProvider,
 	isUsableHost,
 	type AdapterKeyBlock
 } from './adapterKeys.ts';
@@ -24,6 +27,14 @@ const ADAPTERS_PY = import.meta.glob(
 	'../../../../../backend/app/services/{sanctions,enrichment,financing,fx,qms,peppol,punchout}_adapters/*.py',
 	{ query: '?raw', import: 'default', eager: true }
 ) as Record<string, string>;
+
+const PROVIDERS_PY = Object.values(
+	import.meta.glob('../../../../../backend/app/api/organization_adapter_providers.py', {
+		query: '?raw',
+		import: 'default',
+		eager: true
+	}) as Record<string, string>
+)[0];
 
 const quoted = (text: string) => [...text.matchAll(/"([a-z0-9_]+)"/g)].map((x) => x[1]);
 const withoutComments = (text: string) => text.replace(/#.*$/gm, '');
@@ -75,6 +86,20 @@ describe('the panel covers the backend registry', () => {
 		expect(
 			ADAPTER_KEY_BLOCKS.flatMap((b) => (b.hostPath ? [b.block, b.secret.path, b.hostPath] : []))
 		).toEqual(bound);
+	});
+
+	it('has exactly the provider fields the backend writes', () => {
+		const table = /EDITABLE_KEYS: [^=]+ = \{([\s\S]*?)\n\}/.exec(PROVIDERS_PY)![1];
+		const editable = [...table.matchAll(/"(\w+)": \(([^)]*)\)/g)].map(([, block, keys]) => [
+			block,
+			quoted(keys)
+		]);
+		expect(
+			ADAPTER_KEY_BLOCKS.filter((b) => b.config).map((b) => [
+				b.block,
+				['provider', ...b.config!.map((f) => f.path)]
+			])
+		).toEqual(editable);
 	});
 
 	it('reads each block where the backend stores it', () => {
@@ -170,5 +195,63 @@ describe('adapterKeyProblem', () => {
 		]) {
 			expect(isUsableHost(bad), bad).toBe(false);
 		}
+	});
+});
+
+describe('choosing a provider', () => {
+	const view = (provider: string | null, fields: Record<string, string | null> = {}) => ({
+		provider,
+		in_force: provider ?? 'mock',
+		source: 'workspace' as const,
+		available: ['mock', 'as4_gateway', 'clearbit', 'dun_bradstreet'],
+		fields
+	});
+	const values = (...args: Parameters<typeof adapterProviderOptions>) =>
+		adapterProviderOptions(...args).map((o) => `${o.kind}:${o.value}`);
+
+	it('has one "none" without a deployment default, and tells it apart with one', () => {
+		expect(chosenProvider(view('mock'))).toBe('');
+		expect(values(block('peppol'), view('mock'))).toEqual(['none:', 'ready:as4_gateway']);
+		expect(chosenProvider(view('mock'), 'as4_gateway')).toBe('mock');
+		expect(values(block('peppol'), view(null), 'as4_gateway')).toEqual([
+			'default:',
+			'none:mock',
+			'ready:as4_gateway'
+		]);
+	});
+
+	it('marks an untested provider and keeps an unknown stored one visible', () => {
+		expect(values(block('enrichment'), view('acme'))).toEqual([
+			'none:',
+			'untested:dun_bradstreet',
+			'untested:clearbit',
+			'unknown:acme'
+		]);
+	});
+
+	it('never lists an unfinished provider, or one the server does not have', () => {
+		expect(values(block('qms'), { ...view(null), available: ['generic'] })).toEqual(['none:']);
+		expect(values(block('fx'), view(null))).toEqual(['none:']);
+	});
+
+	it('sends only what changed, and says when the key goes with it', () => {
+		const stored = view('as4_gateway', {
+			gateway_url: 'https://a.example.com',
+			sender_scheme: null,
+			sender_value: null
+		});
+		const change = (provider: string, fields: Record<string, string>) =>
+			adapterProviderChange(block('peppol'), stored, { provider, fields });
+		const same = { gateway_url: 'https://a.example.com ', sender_scheme: '', sender_value: '' };
+		expect(change('as4_gateway', same)).toEqual({ body: null, dropsKey: false });
+		expect(change('as4_gateway', { ...same, sender_scheme: '9930' })).toEqual({
+			body: { sender_scheme: '9930' },
+			dropsKey: false
+		});
+		expect(change('as4_gateway', { ...same, gateway_url: '' })).toEqual({
+			body: { gateway_url: null },
+			dropsKey: true
+		});
+		expect(change('', {})).toEqual({ body: { provider: null }, dropsKey: true });
 	});
 });

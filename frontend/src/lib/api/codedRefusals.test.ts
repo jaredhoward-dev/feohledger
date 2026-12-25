@@ -844,6 +844,12 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('recurring_generation_failed', {}, enT)).toBeNull();
 	});
 
+	it('says an invoice whose checks never settled was not saved', () => {
+		expect(codedRefusalText('invoice_checks_unsettled', {}, enT)).toBe(
+			EN_ALL['refusal.invoiceChecksUnsettled']
+		);
+	});
+
 	it('states the masked-TIN refusal and the understated-1099 refusals by count', () => {
 		expect(codedRefusalText('tax_id_masked', {}, enT)).toBe(EN_ALL['refusal.taxIdMasked']);
 		const one = codedRefusalText('tax_1099_vendor_unconverted', { count: 1 }, enT);

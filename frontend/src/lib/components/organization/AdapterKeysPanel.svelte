@@ -10,17 +10,19 @@
 	 *
 	 * A key is offered only for a provider that would use it (`adapterKeyState`).
 	 * A key left on any other block can still be removed, with the same DELETE
-	 * the unopenable-block recovery uses. Which provider a block uses is not set
-	 * here: changing it drops the stored key server-side.
+	 * the unopenable-block recovery uses. The provider itself is chosen in
+	 * `AdapterProviderForm` for every block that has one to choose (§936).
 	 */
 	import { tick } from 'svelte';
 	import { ApiError } from '#lib/api.ts';
 	import { CREDENTIAL_BLOCK_UNOPENABLE } from '#lib/api/refusalCodes.ts';
 	import {
+		getAdapterProviders,
 		getProviderCredentials,
 		resetProviderCredentials,
 		updateProviderCredentials
 	} from '#lib/api/providerCredentials.ts';
+	import AdapterProviderForm from '#lib/components/organization/AdapterProviderForm.svelte';
 	import CredentialResetPrompt from '#lib/components/organization/CredentialResetPrompt.svelte';
 	import OrgSettingPanel from '#lib/components/organization/OrgSettingPanel.svelte';
 	import PausedMarker from '#lib/components/organization/PausedMarker.svelte';
@@ -29,6 +31,7 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import {
 		credentialUpdate,
+		type AdapterProviders,
 		type CredentialBlock,
 		type ProviderCredentialStatus
 	} from '#lib/types/providerCredentials.ts';
@@ -36,7 +39,9 @@
 		ADAPTER_KEY_BLOCKS,
 		adapterKeyProblem,
 		adapterKeyState,
-		type AdapterKeyBlock
+		providerFormState,
+		type AdapterKeyBlock,
+		type ProviderDraft
 	} from './adapterKeys.ts';
 
 	let {
@@ -44,6 +49,8 @@
 		readOnly,
 		userLoaded,
 		initialStatus = null,
+		initialProviders = null,
+		drafts = $bindable({}),
 		onstatus
 	}: {
 		/** `Organization.settings` as `GET /api/organization` serves it. */
@@ -54,6 +61,11 @@
 		userLoaded: boolean;
 		/** The stored names, when the page has them already. */
 		initialStatus?: ProviderCredentialStatus | null;
+		/** Which provider each block uses, when already read. */
+		initialProviders?: AdapterProviders | null;
+		/** Provider choices not saved yet, by block. The page's, so they outlive
+		 *  this component; a typed key never goes in here. */
+		drafts?: Record<string, ProviderDraft | undefined>;
 		/** The stored names after a load, a save or a removal. */
 		onstatus?: (status: ProviderCredentialStatus) => void;
 	} = $props();
@@ -65,6 +77,8 @@
 
 	// svelte-ignore state_referenced_locally
 	let status = $state<ProviderCredentialStatus | null>(initialStatus);
+	// svelte-ignore state_referenced_locally
+	let providers = $state<AdapterProviders | null>(initialProviders);
 	let loadFailed = $state(false);
 	let forms = $state<Record<string, Form>>(
 		Object.fromEntries(ADAPTER_KEY_BLOCKS.map((b) => [b.block, blank()]))
@@ -77,7 +91,12 @@
 	async function load() {
 		loadFailed = false;
 		try {
-			accept(await getProviderCredentials());
+			const [names, chosen] = await Promise.all([
+				status ?? getProviderCredentials(),
+				getAdapterProviders()
+			]);
+			providers = chosen;
+			accept(names);
 		} catch {
 			// Not "nothing is stored": that would be a claim about a key we could not read.
 			loadFailed = true;
@@ -88,12 +107,31 @@
 	$effect(() => {
 		if (!userLoaded || readOnly || requested) return;
 		requested = true;
-		if (!status) load();
+		if (!status || !providers) load();
 	});
 
 	function accept(next: ProviderCredentialStatus) {
 		status = next;
 		onstatus?.(next);
+	}
+
+	/** The server removed the block's key with the old provider or host. */
+	function onProvider(block: CredentialBlock, next: AdapterProviders, keyDropped: boolean) {
+		// This block's view alone: a new one resets its form, and another block's
+		// form may hold a change not saved yet.
+		if (providers) providers.blocks[block] = next.blocks[block];
+		if (!keyDropped) return;
+		forms[block] = blank();
+		if (status) accept({ ...status, [block]: [] });
+	}
+
+	/** The provider form holds a new provider or host that is not saved, so a
+	 *  key typed now would be stored for the old one. */
+	function moving(b: AdapterKeyBlock): boolean {
+		const view = providers?.blocks[b.block];
+		if (!view || !b.config) return false;
+		return providerFormState(b, view, drafts[b.block], status?.default_providers?.[b.block])
+			.dropsKey;
 	}
 
 	/** The control just used may be gone now, so focus goes to its group. */
@@ -103,7 +141,7 @@
 	}
 
 	async function save(b: AdapterKeyBlock) {
-		if (busy) return;
+		if (busy || moving(b)) return;
 		const form = forms[b.block];
 		const problem = adapterKeyProblem(b, form, form.host);
 		form.error = problem ? m(problem) : '';
@@ -166,23 +204,42 @@
 	intro={m('org.adapterKeys.intro')}
 	testId="adapter-keys"
 	{readOnly}
-	loading={status === null && !loadFailed}
+	loading={(status === null || providers === null) && !loadFailed}
 	{loadFailed}
 	loadFailedMessage={m('org.adapterKeys.loadFailed')}
 	onretry={load}
 >
 	{#each ADAPTER_KEY_BLOCKS as b (b.block)}
-		{@const state = adapterKeyState(b, settings, status?.default_providers)}
+		{@const view = providers?.blocks[b.block]}
+		{@const state = adapterKeyState(
+			b,
+			view ? { [b.block]: { provider: view.in_force } } : settings
+		)}
 		{@const form = forms[b.block]}
 		{@const id = `${uid}-${b.block}`}
+		{@const isMoving = moving(b)}
 		{@const isStored = stored(b.block).includes(b.secret.path)}
 		<fieldset {id} tabindex="-1" data-testid="adapter-keys-{b.block}" data-state={state.kind}>
 			<legend>{m(b.titleKey)}</legend>
 			{#if status?.paused_blocks?.includes(b.block)}
 				<PausedMarker testId="paused-marker-{b.block}" />
 			{/if}
-			{#if state.kind === 'offered'}
-				<p class="note">{m('org.adapterKeys.provider', { provider: state.provider.label })}</p>
+			{#if view && b.config}
+				<AdapterProviderForm
+					block={b}
+					{view}
+					deploymentDefault={status?.default_providers?.[b.block]}
+					keyStored={stored(b.block).length > 0}
+					bind:draft={drafts[b.block]}
+					onsaved={(next, keyDropped) => onProvider(b.block, next, keyDropped)}
+				/>
+			{/if}
+			{#if state.kind === 'offered' && isMoving}
+				<!-- No key field: the form above says to save the provider first. -->
+			{:else if state.kind === 'offered'}
+				{#if !view}
+					<p class="note">{m('org.adapterKeys.provider', { provider: state.provider.label })}</p>
+				{/if}
 				{#if state.provider.stage === 'untested'}
 					<p class="note caution" data-testid="adapter-keys-{b.block}-untested">
 						{m('org.adapterKeys.untested', { provider: state.provider.label })}
@@ -224,15 +281,19 @@
 					{/if}
 				</div>
 			{:else}
-				<p class="note">
-					{#if state.kind === 'unfinished'}
-						{m('org.adapterKeys.unfinished')}
-					{:else if state.kind === 'unsupported'}
-						{m('org.adapterKeys.unsupported', { provider: state.name })}
-					{:else}
-						{m('org.adapterKeys.noProvider')}
-					{/if}
-				</p>
+				{#if state.kind !== 'none' || !view}
+					<p class="note">
+						{#if state.kind === 'unfinished'}
+							{m('org.adapterKeys.unfinished')}
+						{:else if state.kind === 'unsupported'}
+							{m(b.config ? 'org.adapterKeys.unsupportedPick' : 'org.adapterKeys.unsupported', {
+								provider: state.name
+							})}
+						{:else}
+							{m('org.adapterKeys.noProvider')}
+						{/if}
+					</p>
+				{/if}
 				{#if stored(b.block).length > 0}
 					<p class="note">{m('org.adapterKeys.storedUnused')}</p>
 				{/if}
@@ -240,13 +301,15 @@
 
 			<!-- Always mounted, so a refusal is announced when it arrives (WCAG 4.1.3). -->
 			<p class="error" role="alert" id="{id}-error" data-testid="adapter-keys-{b.block}-error">
-				{form.error}
+				{isMoving ? '' : form.error}
 			</p>
 			{#if form.unopenable}
 				<CredentialResetPrompt block={b.block} oncleared={(next) => onCleared(b.block, next)} />
 			{/if}
 
-			{#if state.kind === 'offered'}
+			{#if state.kind === 'offered' && isMoving}
+				<!-- Nor its button. -->
+			{:else if state.kind === 'offered'}
 				<!-- `aria-disabled`, not `disabled`: the button keeps the focus it was pressed with. -->
 				<button
 					type="button"

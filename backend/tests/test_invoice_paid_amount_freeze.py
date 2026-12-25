@@ -473,8 +473,8 @@ _EXEMPT = {
     ("app/services/audit_summary.py", "get_or_build_summary"): (
         "an UPDATE of the summary cache (`meta`) only"
     ),
-    ("app/services/currency_conversion.py", "materialize_reporting_amount"): (
-        "writes the reporting-currency lock fields, never the invoice's own money"
+    ("app/services/currency_conversion.py", "_clear_lock"): (
+        "clears the reporting-currency lock fields, never the invoice's own money"
     ),
     ("app/services/extraction.py", "run_extraction"): (
         "a read is never applied over a payment row (decisions §853)"
@@ -517,8 +517,8 @@ _PAYEE_EXEMPT = {
     ("app/services/audit_summary.py", "get_or_build_summary"): _EXEMPT[
         ("app/services/audit_summary.py", "get_or_build_summary")
     ],
-    ("app/services/currency_conversion.py", "materialize_reporting_amount"): _EXEMPT[
-        ("app/services/currency_conversion.py", "materialize_reporting_amount")
+    ("app/services/currency_conversion.py", "_clear_lock"): _EXEMPT[
+        ("app/services/currency_conversion.py", "_clear_lock")
     ],
     ("app/services/extraction.py", "run_extraction"): _EXEMPT[
         ("app/services/extraction.py", "run_extraction")
@@ -614,13 +614,13 @@ def _calls(fn, helper: str) -> bool:
             "money",
             "refuse_money_edit_with_payments",
             _EXEMPT,
-            ("update_invoice", "save_invoice_line_items", "approve_invoice"),
+            ("_update_invoice_locked", "_save_line_items_locked", "approve_invoice"),
         ),
         (
             "payee",
             "refuse_payee_change_with_payments",
             _PAYEE_EXEMPT,
-            ("update_invoice", "approve_invoice"),
+            ("_update_invoice_locked", "approve_invoice"),
         ),
     ],
 )

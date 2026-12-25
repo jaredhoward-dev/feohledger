@@ -202,6 +202,7 @@ export const messages = {
 	'refusal.contractPoCapUnmeasurable': "El límite máximo de este contrato no se puede medir: no todas sus órdenes de compra están en la moneda del contrato.",
 	'refusal.contractPoNumberTaken': "Ya se creó una orden de compra con el número {number} a partir de este contrato.",
 	'refusal.recurringGenerationFailed': "No se pudo generar la factura de {period}. No se creó nada; el error queda registrado en la plantilla.",
+	'refusal.invoiceChecksUnsettled': "No se pudieron completar las comprobaciones de esta factura porque los datos de los que dependen no dejaban de cambiar. No se guardó nada. Inténtelo de nuevo.",
 	'refusal.contractPoRequestKeyReused': "La orden de compra {number} ya se creó desde este formulario con otras cifras. Abra un nuevo formulario de orden de compra para crear otra.",
 	'refusal.expenseReportLocked': "El total de este informe está bloqueado mientras su estado sea {status}, así que sus líneas no se pueden cambiar.",
 	'refusal.expenseFxSourceMissing': "No hay ninguna fuente de tipos de cambio configurada, así que esta línea no se puede convertir a la moneda del informe.",
@@ -361,6 +362,10 @@ export const messages = {
 	'refusal.commerceSyncNotRetryable': "Solo se puede reintentar un envío fallido, o uno omitido por un SKU o una ubicación sin asignar.",
 	'refusal.commerceSyncNotFound': "No se encontró la sincronización de inventario.",
 	'refusal.commerceUnknownEntity': "Una filial asignada no existe.",
+	'refusal.adapterProviderUnknown': "FeohLedger no tiene integración para ese proveedor.",
+	'refusal.adapterHostInvalid': "Introduzca una dirección web pública que empiece por https://, sin nombre de usuario, consulta ni fragmento.",
+	'refusal.adapterHostRequired': "Introduzca la dirección de su punto de acceso PEPPOL.",
+	'refusal.adapterSenderInvalid': "Introduzca juntos el esquema del emisor PEPPOL (solo dígitos, por ejemplo 0088) y su ID.",
 	'refusal.commerceUnknownProvider': "Esa plataforma de comercio no es compatible.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

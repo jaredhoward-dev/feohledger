@@ -113,7 +113,7 @@ class EmailAdapter:
         the message carries none.
         """
         from app.config import settings
-        from app.services.branding import get_brand_context
+        from app.services.branding import brand_name_in_mail, get_brand_context
         from app.services.email_adapters.email_catalogue import normalize_locale, translate
         from app.services.email_adapters.layout import render_email, text_to_html
 
@@ -122,7 +122,7 @@ class EmailAdapter:
         body = message.body_html or text_to_html(
             message.body_text,
             brand,
-            cta_label=translate("email.layout.open_cta", locale, product=brand.product_name),
+            cta_label=translate("email.layout.open_cta", locale, product=brand_name_in_mail(brand)),
             links=message.links,
             fallback_intro=translate("email.layout.fallback_link", locale),
         )

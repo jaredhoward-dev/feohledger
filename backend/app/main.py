@@ -54,6 +54,7 @@ from app.api import (
     memberships,
     notifications,
     organization,
+    organization_adapter_providers,
     organization_billing_drift,
     organization_close,
     organization_close_materiality,
@@ -887,6 +888,10 @@ app.include_router(organization_sso.router, prefix="/api")
 # Hangs off /api/organization/credentials — the one audited writer of the sealed
 # ERP / payment / card secrets (services/provider_credentials).
 app.include_router(organization_credentials.router, prefix="/api")
+# Hangs off /api/organization/adapter-providers — the audited writer of which
+# provider (and host) an enrichment / FX / PEPPOL / punch-out block uses
+# (decisions §936).
+app.include_router(organization_adapter_providers.router, prefix="/api")
 # Hangs off /api/organization/line-total-check and /exception-agents/autonomy —
 # the audited writers of those two single keys (decisions §502).
 app.include_router(organization_controls.router, prefix="/api")

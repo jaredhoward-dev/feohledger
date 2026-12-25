@@ -12,7 +12,9 @@ implementation of Intuit's query semantics both layers use.
 **Selecting it.** A connection picks its company on the consent screen, as a
 real one does: the e2e appends ``fake_company=sandbox`` to the authorize URL the
 backend hands it, and the fake's ``/qbo/oauth2/authorize`` passes that request
-here. The tokens issued then belong to this company's realm only, so the
+here. A browser that clicks Connect cannot edit that URL, so a
+``fake_qbo_realm=fake-sandbox-realm`` cookie on the fake's origin picks it too
+(decisions §938). The tokens issued then belong to this company's realm only, so the
 default company's specs and this one can never read each other's data, and
 nothing global is switched.
 
@@ -25,6 +27,9 @@ nothing global is switched.
   an expired one is refused 401; refresh tokens rotate, a spent or revoked one is
   ``invalid_grant``.
 * A bill must reference an existing, active vendor and account by id.
+* A bill a person pays (``POST /__qbo/pay-bill``) carries the payment's link, and
+  the payment and the change feed can be read, in the record shapes
+  ``qbo_records`` builds for the default company too.
 
 State is this module's own and survives the fake's ``POST /__reset`` (realm-scoped, decisions §799)
 (other specs call it in their ``beforeAll``); ``POST /qbo/_admin/sandbox/reset``
@@ -36,11 +41,11 @@ from __future__ import annotations
 import copy
 import json
 import time
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+import qbo_records
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
@@ -362,8 +367,11 @@ def _fresh() -> dict[str, Any]:
         "rejected": 0,  # API calls refused 401 (an expired or unknown bearer)
         "revocations": [],  # every token POSTed to /oauth2/revoke, in order
         "bills": {},
+        "payments": {},
+        "deleted_bills": {},  # Id -> deletion time, for change-data-capture
         "requestids": {},
-        "bill_counter": 0,
+        # Bills and payments draw their Ids from one sequence, as in QuickBooks.
+        "txn_counter": 0,
     }
 
 
@@ -498,6 +506,11 @@ async def query(request: Request, query: str) -> Response:
         return _fault_response(exc)
 
 
+def _next_txn_id() -> str:
+    STATE["txn_counter"] += 1
+    return str(140 + STATE["txn_counter"])
+
+
 def _active(rows: list[dict], ref: dict | None) -> dict | None:
     wanted = str((ref or {}).get("value") or "")
     return next((r for r in rows if r["Id"] == wanted and r.get("Active", True)), None)
@@ -528,6 +541,7 @@ async def create_bill(request: Request) -> Response:
             if str(body.get("SyncToken")) != bill["SyncToken"]:
                 raise QboFault(400, "5010", "Stale Object Error")
             del STATE["bills"][bill["Id"]]
+            STATE["deleted_bills"][bill["Id"]] = qbo_records.now()
             return JSONResponse({"Bill": {"Id": bill["Id"], "status": "Deleted"}})
 
         request_id = request.query_params.get("requestid")
@@ -540,17 +554,8 @@ async def create_bill(request: Request) -> Response:
             ref = (line.get("AccountBasedExpenseLineDetail") or {}).get("AccountRef")
             if _active(COMPANY["accounts"], ref) is None:
                 raise _invalid_reference("Account", ref)
-        STATE["bill_counter"] += 1
-        total = float(sum(Decimal(str(line.get("Amount") or 0)) for line in lines))
-        bill_id = str(140 + STATE["bill_counter"])
-        bill = {
-            **body,
-            "Id": bill_id,
-            "SyncToken": "0",
-            "TotalAmt": total,
-            "Balance": total,
-        }
-        STATE["bills"][bill_id] = bill
+        bill = qbo_records.new_bill(body, _next_txn_id())
+        STATE["bills"][bill["Id"]] = bill
         response = {"Bill": copy.deepcopy(bill)}
         if request_id:
             STATE["requestids"][request_id] = response
@@ -569,6 +574,73 @@ async def get_bill(request: Request, bill_id: str) -> Response:
         return JSONResponse({"Bill": copy.deepcopy(bill)})
     except QboFault as exc:
         return _fault_response(exc)
+
+
+@router.get(f"{_BASE}/billpayment/{{payment_id}}")
+async def get_bill_payment(request: Request, payment_id: str) -> Response:
+    try:
+        _require_auth(request)
+        payment = STATE["payments"].get(payment_id)
+        if payment is None:
+            raise QboFault(400, "610", "Object Not Found")
+        return JSONResponse({"BillPayment": copy.deepcopy(payment)})
+    except QboFault as exc:
+        return _fault_response(exc)
+
+
+def changes(entities: str, since: str) -> dict:
+    """The change-data-capture answer: every wanted record touched at or after
+    ``since``, a deleted bill as its id and ``status``."""
+    wanted = {e.strip() for e in entities.split(",")}
+
+    def changed(records: dict[str, dict]) -> list[dict]:
+        return [
+            copy.deepcopy(r)
+            for r in records.values()
+            if r["MetaData"]["LastUpdatedTime"] >= since
+        ]
+
+    blocks: list[dict] = []
+    if "Bill" in wanted:
+        deleted = [
+            qbo_records.deleted_bill(bill_id, at)
+            for bill_id, at in STATE["deleted_bills"].items()
+            if at >= since
+        ]
+        blocks.append({"Bill": changed(STATE["bills"]) + deleted})
+    if "BillPayment" in wanted:
+        blocks.append({"BillPayment": changed(STATE["payments"])})
+    return qbo_records.cdc_response(blocks)
+
+
+@router.get(f"{_BASE}/cdc")
+async def cdc(request: Request, entities: str, changedSince: str) -> Response:
+    try:
+        _require_auth(request)
+    except QboFault as exc:
+        return _fault_response(exc)
+    return JSONResponse(changes(entities, changedSince))
+
+
+def pay_bill(
+    bill_id: str, *, amount: Any = None, pay_type: str, txn_date: str
+) -> dict | None:
+    """A person pays one of this company's bills in QuickBooks: the payment, or
+    None when the company has no such bill. ``amount`` defaults to the whole
+    balance."""
+    bill = STATE["bills"].get(bill_id)
+    if bill is None:
+        return None
+    payment = qbo_records.apply_payment(
+        bill,
+        bill["Balance"] if amount is None else amount,
+        payment_id=_next_txn_id(),
+        note="",
+        pay_type=pay_type,
+        txn_date=txn_date,
+    )
+    STATE["payments"][payment["Id"]] = payment
+    return payment
 
 
 # ---------------------------------------------------------------------------

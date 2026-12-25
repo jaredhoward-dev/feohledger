@@ -122,6 +122,16 @@ ls backend/.env infra/terraform.tfvars 2>/dev/null
 
 Either present → amber ("plaintext SOPS sibling exists locally — confirm it's gitignored and not staged"). Both absent → green.
 
+#### 4c. The first-customer rehearsal, and its by-hand half
+
+The `Day-one e2e` job of the CI run from 2c rehearses a first customer's day up
+to a bill paid in a fake QuickBooks. If it was skipped on that commit (its paths
+did not change), read its last run. Failed → red.
+
+CI cannot reach Intuit, so `pnpm test:erp:qbo-live` is run by hand once per
+release, against a connected sandbox company. It is the operator's to run: list
+it as amber until they say it passed for this release.
+
 ### 5. Build the report
 
 ```
@@ -135,6 +145,8 @@ Either present → amber ("plaintext SOPS sibling exists locally — confirm it'
 | Working tree clean | ✓ / ✗ | ... |
 | main pushed + in sync with origin | ✓ / ✗ | ... |
 | CI green on HEAD | ✓ / ✗ | ... |
+| Day-one rehearsal green | ✓ / ✗ | ... |
+| `pnpm test:erp:qbo-live` run for this release | ✓ / amber | ... |
 
 ## Per-workspace deltas since `v<last>`
 
