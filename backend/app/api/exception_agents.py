@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, ROLE_AP_MANAGER, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, paginated, pagination_params
 from app.models.agent_decision import AgentDecision
 from app.models.exception import Exception as APException
@@ -98,7 +99,13 @@ async def agent_stats(
     }
 
 
-@router.post("/{exception_id}/agent-resolve", response_model=AgentResolveResponse)
+@router.post(
+    "/{exception_id}/agent-resolve",
+    response_model=AgentResolveResponse,
+    responses=refusal_responses(
+        {404: "No such exception.", 409: "The agent cannot run from the exception's status."}
+    ),
+)
 async def agent_resolve(
     exception_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
