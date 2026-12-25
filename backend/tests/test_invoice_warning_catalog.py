@@ -657,6 +657,22 @@ def test_a_list_param_travels_as_names_and_the_fallback_quotes_them():
         exception_finding("approval_chain_conflict", levels="“Directors”")
 
 
+def test_every_approval_chain_sentence_is_in_the_catalogue_and_both_clients():
+    """The row's sentence is chosen at run time (`sentence_of`), so each one it
+    can choose is checked here: a `list` of level names, an arm on the phone
+    and a key on the web (decisions §971)."""
+    from app.services.approval_chain_conflict import SENTENCES
+
+    gen = _gen()
+    dart, web = gen.render_dart(), gen.render()
+    for sentence in SENTENCES:
+        code = f"exception.{sentence}"
+        finding = cat.exception_finding(sentence, levels=["Board"])
+        assert finding["code"] == code and "“Board”" in finding["message"]
+        assert "final levels = _list(p['levels'], currency);" in _arm(dart, code)
+        assert f"'{code}': {{ levels: 'list' }}" in web
+
+
 def test_an_arb_that_disagrees_with_the_catalogue_refuses_to_generate(monkeypatch, capsys):
     gen = _gen()
     arb = gen._load_arb()

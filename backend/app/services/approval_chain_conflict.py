@@ -27,8 +27,12 @@ manager is refused with ``approval_cfo_required``, which is true and says
 nothing of the chain. Such a level opens the same exception type with a
 sentence of its own (``approval_chain_cfo_shortfall``, decisions §922),
 because the way out is another one: entering the invoice again does not help
-unless the level names a CFO. A level that names nobody is short of a CFO only
-when nobody active in the workspace holds the role (decisions §940).
+unless the level names a CFO. A level that names nobody is open to the
+workspace's active CFOs, and short when too few of them may sign it: none hold
+the role (decisions §940), or those who do are refused on this invoice
+(decisions §971). Each of the two has a sentence of its own, because no
+approver is named there to appoint a delegate: the way out is the CFO role
+given to somebody (:data:`OPEN_LEVEL_SENTENCES`).
 
 Called wherever the chain's requirement or the implicated set can change while
 the invoice is in review: an approval that leaves the chain incomplete
@@ -67,17 +71,58 @@ CONFLICT_SET_PARAM = "conflict_set"
 CFO_SHORTFALL = "cfo_shortfall"
 
 
+#: ``approval_chain.cfo_shortfalls``'s key saying why a level that names
+#: nobody is short (its ``OPEN_LEVEL_*`` values).
+OPEN_LEVEL = "open_level"
+
+#: The sentence for a level that names nobody, by why it is short of a CFO
+#: (decisions §971). Keyed by ``approval_chain.OPEN_LEVEL_NO_CFO`` /
+#: ``OPEN_LEVEL_CFOS_REFUSED``; a value this does not know gets the general
+#: CFO sentence, never none.
+OPEN_LEVEL_SENTENCES = {
+    "no_cfo": "approval_chain_open_level_no_cfo",
+    "cfos_refused": "approval_chain_open_level_cfos_refused",
+}
+
+#: Every sentence a row of this type can carry, in the order the rows open.
+SENTENCES = (
+    "approval_chain_conflict",
+    "approval_chain_cfo_shortfall",
+    *OPEN_LEVEL_SENTENCES.values(),
+)
+
+
+def sentence_of(conflict: dict) -> str:
+    """Which catalogue sentence (the code without its ``exception.`` prefix)
+    describes ``conflict``: by what would mend it."""
+    if not conflict.get(CFO_SHORTFALL):
+        return "approval_chain_conflict"
+    return OPEN_LEVEL_SENTENCES.get(conflict.get(OPEN_LEVEL), "approval_chain_cfo_shortfall")
+
+
 def conflict_set_key(conflicts: list[dict]) -> str:
     """An opaque digest of WHICH levels are stranded by WHOM: each conflict's
     level index and its sorted blocked ids, and that it is short of a CFO when
     it is. Opaque so the row carries no user id; stable so a sweep tick that
     finds the same strand recognises the row a person already closed (decisions
-    §606)."""
+    §606).
+
+    An open level whose CFOs are refused is marked too, so that it is news
+    after a row closed while the workspace had no CFO at all: the way out
+    changed. The no-CFO case adds nothing, which keeps the key of every row
+    written before decisions §971."""
+    from app.services.approval_chain import OPEN_LEVEL_CFOS_REFUSED
+
     canonical = sorted(
         (
             int(c["level"]),
             sorted(str(u) for u in c.get("blocked_user_ids") or []),
             *([CFO_SHORTFALL] if c.get(CFO_SHORTFALL) else []),
+            *(
+                [OPEN_LEVEL_CFOS_REFUSED]
+                if c.get(CFO_SHORTFALL) and c.get(OPEN_LEVEL) == OPEN_LEVEL_CFOS_REFUSED
+                else []
+            ),
         )
         for c in conflicts
     )
@@ -85,17 +130,19 @@ def conflict_set_key(conflicts: list[dict]) -> str:
 
 
 def conflict_finding(conflicts: list[dict]) -> dict:
-    """The catalogue description (``exception.approval_chain_conflict``, or
-    ``exception.approval_chain_cfo_shortfall`` for levels short of a CFO; one
-    kind per call): ``{code, params, message}``. Names the level(s), never a
-    user id or anything from the invoice."""
+    """The catalogue description of ``conflicts``, all of one kind
+    (:func:`sentence_of`; the first's is used): ``{code, params, message}``.
+    ``exception.approval_chain_conflict`` for levels segregation strands,
+    ``exception.approval_chain_cfo_shortfall`` for named levels short of a CFO,
+    and for levels naming nobody ``exception.approval_chain_open_level_no_cfo``
+    or ``..._open_level_cfos_refused`` (decisions §971). Names the level(s),
+    never a user id or anything from the invoice."""
     from app.services.invoice_warning_catalog import exception_finding
 
     # A list, not a pre-joined string: each client quotes and joins the names
     # in its reader's locale (the catalogue's `list` kind).
-    short_of_a_cfo = any(c.get(CFO_SHORTFALL) for c in conflicts)
     return exception_finding(
-        "approval_chain_cfo_shortfall" if short_of_a_cfo else "approval_chain_conflict",
+        sentence_of(conflicts[0]) if conflicts else "approval_chain_conflict",
         levels=[c["name"] for c in conflicts],
     )
 
@@ -136,7 +183,7 @@ async def find_conflicts(
         names_nobody,
         receipt_recorders,
         segregation_conflicts,
-        workspace_has_active_cfo,
+        workspace_active_cfos,
     )
     from app.services.review import cfo_signature_required
 
@@ -153,17 +200,19 @@ async def find_conflicts(
         )
     # Past the CFO limit every signature is a CFO's (decisions §885).
     seat_signers = None
-    no_cfo = False
+    workspace_cfos: set[str] | None = None
     if await cfo_signature_required(db, invoice, approval_config, org_settings=org_settings):
         seat_signers = await cfo_seat_signers(levels[start:], invoice.organization_id)
         # A level that names nobody is open to every approver, which past the
-        # limit means to every CFO: asked only when the chain has one
-        # (decisions §940).
+        # limit means to the workspace's CFOs: read only when the chain has one
+        # (decisions §940, §971).
         if any(names_nobody(level) for level in levels[start:]):
-            no_cfo = not await workspace_has_active_cfo(invoice.organization_id)
+            workspace_cfos = await workspace_active_cfos(invoice.organization_id)
 
     def short_of_a_cfo(refused: Collection[str]) -> list[dict]:
-        found = cfo_shortfalls(levels, refused, seat_signers, start=start, no_cfo=no_cfo)
+        found = cfo_shortfalls(
+            levels, refused, seat_signers, start=start, workspace_cfos=workspace_cfos
+        )
         return [{**conflict, CFO_SHORTFALL: True} for conflict in found]
 
     # Later entries give way to earlier ones on the same level.
@@ -191,9 +240,10 @@ async def surface_segregation_conflict(
     a live (open / escalated) one already names this invoice, or a row of ANY
     status already recorded this same conflict set (:func:`conflict_set_key`).
 
-    Levels segregation strands and levels short of a CFO have different ways
-    out, so each kind is a row of its own, deduplicated against its own kind;
-    when both open, the first is returned.
+    Levels segregation strands, levels short of a CFO and levels naming nobody
+    that no CFO can sign have different ways out, so each kind
+    (:func:`sentence_of`) is a row of its own, deduplicated against its own
+    kind; when several open, the first is returned.
 
     A person who resolved or dismissed the row has seen it; the escalation
     sweep runs every tick, so re-opening it for an unchanged strand would add
@@ -232,8 +282,8 @@ async def surface_segregation_conflict(
     # so a caller's unflushed edits on ``invoice`` are never overwritten.
     await db.execute(select(Invoice.id).where(Invoice.id == invoice.id).with_for_update())
     opened: list[APException] = []
-    for short_of_a_cfo in (False, True):
-        kind = [c for c in conflicts if bool(c.get(CFO_SHORTFALL)) is short_of_a_cfo]
+    for sentence in SENTENCES:
+        kind = [c for c in conflicts if sentence_of(c) == sentence]
         if kind and (row := await _open_once(db, invoice, kind)) is not None:
             opened.append(row)
     return opened[0] if opened else None

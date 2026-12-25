@@ -6176,6 +6176,18 @@ abstract class AppLocalizations {
   /// **'Approval chain cannot clear at {levels}: this invoice needs a CFO\'s approval, and too few of the approvers left to sign there are CFOs or have a CFO as their out-of-office delegate. No escalation can bring in enough. An approver named there can make a CFO who is free to approve this invoice their out-of-office delegate. Otherwise reject it, name a CFO at that level in the workflow definition, and have it entered again.'**
   String exceptionDescriptionApprovalChainCfoShortfall(String levels);
 
+  /// No description provided for @exceptionDescriptionApprovalChainOpenLevelNoCfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Approval chain cannot clear at {levels}: this invoice needs a CFO\'s approval, and nobody active in this workspace has the CFO role. Give someone the CFO role; they can then approve it and the invoice moves on.'**
+  String exceptionDescriptionApprovalChainOpenLevelNoCfo(String levels);
+
+  /// No description provided for @exceptionDescriptionApprovalChainOpenLevelCfosRefused.
+  ///
+  /// In en, this message translates to:
+  /// **'Approval chain cannot clear at {levels}: this invoice needs a CFO\'s approval, and too few CFOs in this workspace can give it. A CFO involved in this invoice, or who signs another level of its chain, cannot sign there. Give the CFO role to someone else who can; they can then approve it and the invoice moves on.'**
+  String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels);
+
   /// No description provided for @exceptionDescriptionComplianceHoldFindings.
   ///
   /// In en, this message translates to:

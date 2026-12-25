@@ -4279,6 +4279,16 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionApprovalChainOpenLevelNoCfo(String levels) {
+    return 'Die Freigabekette kann bei $levels nicht abgeschlossen werden: Diese Rechnung braucht die Freigabe eines CFO, und niemand Aktives in diesem Arbeitsbereich hat die CFO-Rolle. Geben Sie jemandem die CFO-Rolle; diese Person kann die Rechnung dann freigeben, und sie läuft weiter.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
+    return 'Die Freigabekette kann bei $levels nicht abgeschlossen werden: Diese Rechnung braucht die Freigabe eines CFO, und zu wenige CFOs in diesem Arbeitsbereich können sie erteilen. Ein CFO, der an dieser Rechnung beteiligt ist oder eine andere Stufe ihrer Kette freigibt, kann dort nicht unterschreiben. Geben Sie die CFO-Rolle einer weiteren Person, die es kann; sie kann die Rechnung dann freigeben, und sie läuft weiter.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
