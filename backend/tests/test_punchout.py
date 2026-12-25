@@ -32,7 +32,14 @@ from app.models.procurement import (
     PurchaseRequisition,
 )
 from app.models.workflow import AuditLog
-from app.services.catalog_service import CART_OVERDUE_AFTER, cart_overdue_in_seconds
+from app.services.catalog_service import (
+    CART_OVERDUE_AFTER,
+    SESSION_CANCELLED_ACTION,
+    SESSION_EXPIRED_ACTION,
+    SessionNotOpen,
+    cart_overdue_in_seconds,
+    discard_session,
+)
 
 _DEV_SECRET = "dev-punchout-return-secret"  # matches .env.development
 
@@ -740,6 +747,7 @@ async def test_boot_allows_mock_provider_without_return_secret(monkeypatch):
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
     monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
     monkeypatch.setattr(settings, "signup_verification_purge_enabled", False)
+    monkeypatch.setattr(settings, "punchout_session_expiry_enabled", False)
 
     async with lifespan(object()):
         pass
@@ -761,6 +769,7 @@ async def test_boot_allows_live_provider_with_return_secret(monkeypatch):
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
     monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
     monkeypatch.setattr(settings, "signup_verification_purge_enabled", False)
+    monkeypatch.setattr(settings, "punchout_session_expiry_enabled", False)
 
     async with lifespan(object()):
         pass
@@ -1764,3 +1773,276 @@ async def test_open_sessions_rbac_and_tenant_isolation(realdb):
     # Another workspace has no such catalog.
     assert (await _open_sessions(realdb, cid, key="b", role="ap_manager")).status_code == 404
     assert (await _open_sessions(realdb, str(uuid.uuid4()))).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# closing a session nobody converted: the buyer's discard, and the expiry sweep
+# (decisions §970)
+# ---------------------------------------------------------------------------
+
+
+async def _discard(realdb, sid: str, *, role: str | None = "ap_clerk", key: str = "a"):
+    async with realdb.client(key=key, role=role) as c:
+        return await c.post(f"/api/catalogs/punchout/sessions/{sid}/discard")
+
+
+async def _session_row(realdb, sid: str) -> PunchoutSession:
+    async with realdb.sessionmaker("a")() as s:
+        return await s.get(PunchoutSession, uuid.UUID(sid))
+
+
+async def _closing_rows(realdb, sid: str, action: str) -> list[AuditLog]:
+    async with realdb.sessionmaker("a")() as s:
+        stmt = select(AuditLog).where(
+            AuditLog.action == action, AuditLog.entity_id == uuid.UUID(sid)
+        )
+        return list((await s.execute(stmt)).scalars().all())
+
+
+async def test_a_buyer_discards_a_session_they_left_pending(realdb):
+    cid = await _make_punchout_catalog(realdb)
+    kept = (await _start(realdb, cid))["session_id"]
+    sid = (await _start(realdb, cid))["session_id"]
+
+    resp = await _discard(realdb, sid)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert (body["id"], body["status"]) == (sid, "cancelled")
+    assert "buyer_cookie" not in body
+    assert (await _session_row(realdb, sid)).status == PunchoutSessionStatus.cancelled
+    # Off the list; the one beside it is untouched.
+    assert [r["id"] for r in (await _open_sessions(realdb, cid)).json()] == [kept]
+    (audit,) = await _closing_rows(realdb, sid, SESSION_CANCELLED_ACTION)
+    assert audit.actor_id == realdb.info("a").users["ap_clerk"]
+    assert audit.entity_type == "punchout_session"
+    assert audit.details == {
+        "catalog_id": cid,
+        "provider": "mock",
+        "from_status": "pending",
+        "cart_line_count": 0,
+    }
+
+
+async def test_a_discarded_returned_cart_can_no_longer_be_converted(realdb):
+    sid, _cookie = await _start_and_return(realdb)
+
+    resp = await _discard(realdb, sid)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "cancelled"
+    (audit,) = await _closing_rows(realdb, sid, SESSION_CANCELLED_ACTION)
+    assert audit.details["from_status"] == "returned"
+    assert audit.details["cart_line_count"] == 1
+    # The cart stays on the row as the record of what was discarded.
+    assert (await _session_row(realdb, sid)).cart_items
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        convert = await c.post(f"/api/catalogs/punchout/sessions/{sid}/convert")
+    assert convert.status_code == 422
+    assert convert.json()["detail"]["code"] == "punchout_cart_not_returned"
+    assert (await _session_row(realdb, sid)).converted_requisition_id is None
+
+
+async def test_a_second_discard_answers_the_same_and_writes_nothing(realdb):
+    _slug, _cookie, sid = await _start_pending(realdb)
+
+    first = await _discard(realdb, sid)
+    second = await _discard(realdb, sid)
+
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert second.json() == first.json()
+    assert len(await _closing_rows(realdb, sid, SESSION_CANCELLED_ACTION)) == 1
+
+
+async def test_only_the_buyer_who_started_a_session_may_discard_it(realdb):
+    _slug, _cookie, sid = await _start_pending(realdb)
+
+    # Another buyer, an admin included: the 404 of a session that is not there.
+    for role in ("ap_manager", "admin"):
+        other = await _discard(realdb, sid, role=role)
+        assert other.status_code == 404, role
+    # A cfo cannot start a session and cannot discard one.
+    assert (await _discard(realdb, sid, role="cfo")).status_code == 403
+    assert (await _discard(realdb, sid, role=None)).status_code == 401
+    # Another workspace has no such session.
+    assert (await _discard(realdb, sid, key="b")).status_code == 404
+    assert (await _discard(realdb, str(uuid.uuid4()))).status_code == 404
+
+    assert (await _session_row(realdb, sid)).status == PunchoutSessionStatus.pending
+    assert await _closing_rows(realdb, sid, SESSION_CANCELLED_ACTION) == []
+
+
+async def test_a_converted_or_expired_session_refuses_a_discard(realdb):
+    converted, _cookie = await _start_and_return(realdb)
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        done = await c.post(f"/api/catalogs/punchout/sessions/{converted}/convert")
+    assert done.status_code == 200, done.text
+    _slug, _cookie, expired = await _start_pending(realdb)
+    await _backdate(realdb, expired, timedelta(0), status=PunchoutSessionStatus.expired)
+
+    for sid, status in ((converted, "converted"), (expired, "expired")):
+        resp = await _discard(realdb, sid)
+        assert resp.status_code == 409, status
+        assert resp.json()["detail"]["code"] == "punchout_session_not_open"
+        assert str((await _session_row(realdb, sid)).status) == status
+        assert await _closing_rows(realdb, sid, SESSION_CANCELLED_ACTION) == []
+
+
+@pytest.mark.parametrize("closed", [PunchoutSessionStatus.cancelled, PunchoutSessionStatus.expired])
+async def test_a_cart_sent_to_a_closed_session_is_dropped(realdb, closed, caplog):
+    """The return route takes a cart for a ``pending`` session only, so closing
+    one also ends its BuyerCookie as a key a cart is accepted under."""
+    slug, cookie, sid = await _start_pending(realdb)
+    if closed == PunchoutSessionStatus.cancelled:
+        assert (await _discard(realdb, sid)).status_code == 200
+    else:
+        await _backdate(realdb, sid, timedelta(0), status=closed)
+
+    with caplog.at_level("WARNING", logger="app.api.catalogs"):
+        resp = await _post_cart(realdb, slug, cookie, _cart_envelope(buyer_cookie=cookie))
+
+    assert resp.status_code == 204
+    assert "punchout_return_dropped reason=session_not_pending" in caplog.text
+    row = await _session_row(realdb, sid)
+    assert (row.status, row.cart_items, row.cart_total, row.returned_at) == (
+        closed,
+        None,
+        None,
+        None,
+    )
+
+
+def test_discard_closes_only_an_open_session():
+    def session(status):
+        return PunchoutSession(status=status)
+
+    for was in (PunchoutSessionStatus.pending, PunchoutSessionStatus.returned):
+        s = session(was)
+        assert discard_session(s) == was
+        assert s.status == PunchoutSessionStatus.cancelled
+    already = session(PunchoutSessionStatus.cancelled)
+    assert discard_session(already) is None
+    for closed in (PunchoutSessionStatus.converted, PunchoutSessionStatus.expired):
+        s = session(closed)
+        with pytest.raises(SessionNotOpen):
+            discard_session(s)
+        assert s.status == closed
+
+
+async def test_the_sweep_expires_a_pending_session_past_the_age_and_no_other(realdb, monkeypatch):
+    from app.config import settings
+    from app.services import punchout_session_expiry as expiry
+
+    monkeypatch.setattr(settings, "punchout_session_expiry_hours", 24)
+    cid = await _make_punchout_catalog(realdb)
+    old = (await _start(realdb, cid))["session_id"]
+    recent = (await _start(realdb, cid))["session_id"]
+    fresh = (await _start(realdb, cid))["session_id"]
+    discarded = (await _start(realdb, cid))["session_id"]
+    returned, _cookie = await _start_and_return(realdb)
+    assert (await _discard(realdb, discarded)).status_code == 200
+    await _backdate(realdb, old, timedelta(hours=24, minutes=1))
+    await _backdate(realdb, recent, timedelta(hours=23, minutes=59))
+    # A returned cart is the buyer's to convert or discard, however old.
+    await _backdate(realdb, returned, timedelta(days=90))
+    await _backdate(realdb, discarded, timedelta(days=90))
+
+    result = await expiry.expire_abandoned_sessions_once()
+
+    assert (result.expired, result.failures) == (1, 0)
+    assert result.tenants_scanned >= 1
+    statuses = {
+        sid: str((await _session_row(realdb, sid)).status)
+        for sid in (old, recent, fresh, discarded, returned)
+    }
+    assert statuses == {
+        old: "expired",
+        recent: "pending",
+        fresh: "pending",
+        discarded: "cancelled",
+        returned: "returned",
+    }
+    (audit,) = await _closing_rows(realdb, old, SESSION_EXPIRED_ACTION)
+    assert audit.actor_id is None
+    assert audit.organization_id == realdb.info("a").org_id
+    assert audit.details["catalog_id"] == cid
+    assert audit.details["expired_after_hours"] == 24
+    assert "buyer_cookie" not in audit.details
+    # Off the buyer's list, and the session read says what happened.
+    assert old not in {r["id"] for r in (await _open_sessions(realdb, cid)).json()}
+    assert (await _read_session(realdb, old))["status"] == "expired"
+
+    # A second run finds nothing and writes nothing.
+    again = await expiry.expire_abandoned_sessions_once()
+    assert (again.expired, again.failures) == (0, 0)
+    assert len(await _closing_rows(realdb, old, SESSION_EXPIRED_ACTION)) == 1
+
+
+async def test_the_sweep_works_through_a_backlog_larger_than_one_batch(realdb, monkeypatch):
+    from app.services import punchout_session_expiry as expiry
+
+    monkeypatch.setattr(expiry, "BATCH_SIZE", 2)
+    cid = await _make_punchout_catalog(realdb)
+    backlog = [(await _start(realdb, cid))["session_id"] for _ in range(5)]
+    for sid in backlog:
+        await _backdate(realdb, sid, timedelta(days=30))
+
+    result = await expiry.expire_abandoned_sessions_once()
+
+    assert (result.expired, result.failures) == (5, 0)
+    for sid in backlog:
+        assert (await _session_row(realdb, sid)).status == PunchoutSessionStatus.expired
+        assert len(await _closing_rows(realdb, sid, SESSION_EXPIRED_ACTION)) == 1
+
+
+async def test_the_sweep_reads_the_age_from_its_setting(realdb, monkeypatch):
+    from app.config import settings
+    from app.services import punchout_session_expiry as expiry
+
+    _slug, _cookie, sid = await _start_pending(realdb)
+    await _backdate(realdb, sid, timedelta(hours=3))
+
+    monkeypatch.setattr(settings, "punchout_session_expiry_hours", 4)
+    assert (await expiry.expire_abandoned_sessions_once()).expired == 0
+    monkeypatch.setattr(settings, "punchout_session_expiry_hours", 2)
+    assert (await expiry.expire_abandoned_sessions_once()).expired == 1
+    (audit,) = await _closing_rows(realdb, sid, SESSION_EXPIRED_ACTION)
+    assert audit.details["expired_after_hours"] == 2
+
+
+async def test_one_unreachable_workspace_does_not_stop_the_expiry(realdb, monkeypatch):
+    from app.services import punchout_session_expiry as expiry
+
+    _slug, _cookie, sid = await _start_pending(realdb)
+    await _backdate(realdb, sid, timedelta(days=2))
+    b_name = realdb.info("b").db_name
+    real = expiry.expire_in_tenant
+
+    async def _b_is_down(db_name, **kwargs):
+        if db_name == b_name:
+            raise ConnectionError("b is unreachable")
+        return await real(db_name, **kwargs)
+
+    monkeypatch.setattr(expiry, "expire_in_tenant", _b_is_down)
+
+    result = await expiry.expire_abandoned_sessions_once()
+
+    assert result.failures == 1
+    assert result.expired == 1
+    assert (await _session_row(realdb, sid)).status == PunchoutSessionStatus.expired
+
+
+def test_the_expiry_sweep_is_registered_on_by_default_and_never_sooner_than_an_hour():
+    from pydantic import ValidationError
+
+    from app.config import Settings
+    from app.services import sweep_health
+
+    flag = sweep_health.SWEEP_ENABLED_FLAGS[sweep_health.SWEEP_PUNCHOUT_SESSION_EXPIRY]
+    assert flag == "punchout_session_expiry_enabled"
+    assert Settings.model_fields[flag].default is True
+    assert Settings.model_fields["punchout_session_expiry_hours"].default == 24
+    # Never below the wait the panel itself tells a buyer about (§916).
+    assert timedelta(hours=1) > CART_OVERDUE_AFTER
+    with pytest.raises(ValidationError):
+        Settings(punchout_session_expiry_hours=0)

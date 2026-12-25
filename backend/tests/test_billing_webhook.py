@@ -675,6 +675,7 @@ async def test_boot_refuses_unregistered_provider_with_webhook_enabled(monkeypat
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
     monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
     monkeypatch.setattr(settings, "signup_verification_purge_enabled", False)
+    monkeypatch.setattr(settings, "punchout_session_expiry_enabled", False)
 
     with pytest.raises(RuntimeError, match="no registered adapter"):
         async with lifespan(object()):  # pragma: no cover - never enters body
@@ -736,6 +737,7 @@ async def test_boot_allows_mock_provider_with_webhook_disabled(monkeypatch):
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
     monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
     monkeypatch.setattr(settings, "signup_verification_purge_enabled", False)
+    monkeypatch.setattr(settings, "punchout_session_expiry_enabled", False)
 
     async with lifespan(object()):
         pass
@@ -756,6 +758,7 @@ async def test_boot_allows_live_provider_with_webhook_enabled(monkeypatch):
     monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
     monkeypatch.setattr(settings, "erasure_deferral_sweep_enabled", False)
     monkeypatch.setattr(settings, "signup_verification_purge_enabled", False)
+    monkeypatch.setattr(settings, "punchout_session_expiry_enabled", False)
 
     async with lifespan(object()):
         pass

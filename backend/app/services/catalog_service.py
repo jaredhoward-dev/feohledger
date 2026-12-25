@@ -49,6 +49,7 @@ from app.schemas.catalog import (
     GuidedBuyingVendor,
 )
 from app.schemas.organization import looks_like_http_url
+from app.services.audit_dispatch import dispatch_audit
 from app.services.punchout_adapters import (
     PunchoutCart,
     PunchoutError,
@@ -517,6 +518,99 @@ async def session_cart_wait(
     §916)."""
     now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
     return cart_overdue_in_seconds(session, refusal_code=refusal_code, now=now)
+
+
+#: The two statuses a buyer can still act on: the panel lists them (decisions
+#: §939) and a discard closes them (§970). Everything else is closed for good.
+OPEN_SESSION_STATUSES = (PunchoutSessionStatus.pending, PunchoutSessionStatus.returned)
+
+#: The audit actions that close a session nobody converted (decisions §970).
+SESSION_CANCELLED_ACTION = "punchout.session_cancelled"
+SESSION_EXPIRED_ACTION = "punchout.session_expired"
+
+
+class SessionNotOpen(Exception):
+    """A discard asked of a session that is already ``converted`` or ``expired``."""
+
+
+def discard_session(session: PunchoutSession) -> PunchoutSessionStatus | None:
+    """Close an open session its buyer no longer wants (decisions §970).
+
+    ``pending`` / ``returned`` become ``cancelled`` and the status it left is
+    returned, for the audit row. A session already ``cancelled`` returns
+    ``None``: the caller writes nothing and answers as if it had just closed
+    it. ``converted`` / ``expired`` raise :class:`SessionNotOpen`. The cart of
+    a returned session stays on the row as the record of what was discarded;
+    nothing reads the cart of a session that is not ``returned``.
+
+    The caller holds the row lock (the return route and convert take the same
+    one), so a cart cannot land on, or a requisition come from, a session this
+    has closed.
+    """
+    was = PunchoutSessionStatus(session.status)
+    if was == PunchoutSessionStatus.cancelled:
+        return None
+    if was not in OPEN_SESSION_STATUSES:
+        raise SessionNotOpen(str(was))
+    session.status = PunchoutSessionStatus.cancelled
+    return was
+
+
+async def expire_abandoned_sessions(
+    db: AsyncSession, *, older_than: timedelta, batch_size: int
+) -> int:
+    """Move every ``pending`` session started more than ``older_than`` ago to
+    ``expired``, each with its audit row (decisions §970). Returns how many.
+
+    Only ``pending``: a ``returned`` session holds a cart the buyer has not
+    decided on, and it is theirs to convert or discard. Age is read from
+    ``created_at`` against the database's own clock (the one that stamped it,
+    decisions §916). In batches, each its own transaction, rows another
+    transaction holds (a cart landing, a discard) skipped: the next tick reads
+    them again. An expired row leaves the candidate set, so the loop ends.
+    """
+    expired = 0
+    while True:
+        batch = (
+            (
+                await db.execute(
+                    select(PunchoutSession)
+                    .where(
+                        PunchoutSession.status == PunchoutSessionStatus.pending,
+                        PunchoutSession.created_at < func.clock_timestamp() - older_than,
+                    )
+                    .order_by(PunchoutSession.created_at, PunchoutSession.id)
+                    .limit(batch_size)
+                    .with_for_update(of=PunchoutSession, skip_locked=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not batch:
+            await db.rollback()
+            return expired
+        for session in batch:
+            session.status = PunchoutSessionStatus.expired
+            await dispatch_audit(
+                db,
+                correlation_id=uuid.uuid4(),
+                organization_id=session.organization_id,
+                actor_id=None,  # the system; the buyer did nothing
+                action=SESSION_EXPIRED_ACTION,
+                entity_type="punchout_session",
+                entity_id=session.id,
+                details={
+                    "catalog_id": str(session.catalog_id),
+                    "provider": session.provider,
+                    "started_at": session.created_at.isoformat(),
+                    "expired_after_hours": int(older_than.total_seconds() // 3600),
+                },
+            )
+        await db.commit()
+        expired += len(batch)
+        if len(batch) < batch_size:
+            return expired
 
 
 def build_requisition_lines_from_cart(session: PunchoutSession) -> list[RequisitionLineItem]:
