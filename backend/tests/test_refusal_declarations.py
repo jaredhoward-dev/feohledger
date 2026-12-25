@@ -178,7 +178,6 @@ BASELINE: dict[str, str] = {
     "POST /api/privacy/erasure": "404",
     "POST /api/privacy/requests/{request_id}/extension": "409",
     "POST /api/privacy/requests/{request_id}/override": "409",
-    "POST /api/purchase-orders/sync-erp": "400",
     "POST /api/signup/start": "400",
     "POST /api/vendors/bulk/export": "404",
     "POST /api/vendors/change-requests/{request_id}/reject": "409",

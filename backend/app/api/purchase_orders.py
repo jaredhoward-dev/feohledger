@@ -17,6 +17,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, paginated, pagination_params
 from app.api.refusals import erp_pull_failure
 from app.database import get_control_db
@@ -483,7 +484,7 @@ async def _refresh_po_lines(db: AsyncSession, po: PurchaseOrder, payload_lines) 
     return "refreshed"
 
 
-@router.post("/sync-erp")
+@router.post("/sync-erp", responses=refusal_responses({400: "No supported ERP is configured."}))
 async def sync_pos_from_erp(
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
