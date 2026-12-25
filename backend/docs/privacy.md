@@ -676,6 +676,9 @@ workspace's owner and proceed:
   level that now names the owner alone: an invoice the owner enters there is
   refused to its one approver by segregation of duties and waits until an
   admin adds another (`approvals_handed_over`, [notifications.md](notifications.md)).
+  On a leave the email goes only once the control plane has committed the leave
+  too; the in-app notice lands with the workspace's commit, beside the move it
+  describes (decisions §962).
 - **An owner cannot erase someone into their own seat.** When the owner is who
   asks for the workspace's erasure, a seat or a workflow refuses as above; an
   assignment still moves. Another admin may ask, or an admin reassigns it.

@@ -16,9 +16,10 @@ import asyncio
 import uuid
 from contextlib import asynccontextmanager
 from decimal import Decimal
+from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, event, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from app.models.invoice import Invoice, InvoiceStatus
@@ -43,6 +44,7 @@ from app.services.approval_handover import (
     _replaced,
     prepare_in,
 )
+from app.services.post_commit import drain_post_commit
 from tests.test_erasure_open_records import (
     AMOUNT,
     _admin_erase,
@@ -521,6 +523,105 @@ async def test_the_admins_are_told_which_workflows_moved_and_where_the_owner_is_
     assert f"{names[shared]}, level 2" in told.body
     assert f"{names[single]}, approval step" in told.body
     assert f"{names[shared]}, level 1" not in told.body
+
+
+@pytest.fixture
+def emails(monkeypatch):
+    """The addresses the notices' post-commit jobs email."""
+    from app.services import notification_dispatch as nd
+    from app.services.branding import get_brand_context
+
+    sent: list[str] = []
+
+    async def _send(to, *_a, **_kw):
+        sent.append(to)
+
+    monkeypatch.setattr(nd, "_send_email_best_effort", _send)
+    monkeypatch.setattr(nd, "_resolve_org_brand", AsyncMock(return_value=get_brand_context(None)))
+    return sent
+
+
+async def _email_of(realdb, uid) -> str:
+    async with realdb.control_sessionmaker()() as s:
+        return (await s.get(User, uid)).email
+
+
+async def _admin_notices(realdb, name: str) -> list[Notification]:
+    async with realdb.sessionmaker("a")() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(Notification).where(Notification.event_type == "approvals_handed_over")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return [row for row in rows if name in (row.body or "")]
+
+
+@pytest.mark.asyncio
+async def test_an_admin_who_leaves_is_not_told_of_their_own_handover(realdb, session_redis, emails):
+    """The person may be an admin themselves: the notice goes to the admins
+    who stay (decisions §957), in-app and by email once the leave has landed
+    (§962). The leaver belongs to b too, or a is their only workspace and the
+    leave is refused before any handover; a's seeded admin stays, so they are
+    not its last admin either."""
+    a = realdb.info("a")
+    owner, admin = a.users["cfo"], a.users["admin"]
+    leaver = await _person(realdb, role="admin", also_in_b=True)
+    uid = leaver["user_id"]
+    try:
+        moved = await _workflow(realdb, _specific(uid))
+        async with realdb.sessionmaker("a")() as s:
+            name = (await s.get(WorkflowDefinition, moved)).name
+        token = await _sign_in(realdb, "a", leaver)
+        async with _owned_by(realdb, owner):
+            left = await _leave(realdb, token)
+            assert left.status_code == 204, left.text
+        await drain_post_commit()
+        told = {row.recipient_user_id for row in await _admin_notices(realdb, name)}
+        assert admin in told
+        assert uid not in told
+        assert await _email_of(realdb, admin) in emails
+        assert leaver["email"] not in emails
+    finally:
+        await _drop(realdb, uid)
+
+
+@pytest.mark.asyncio
+async def test_no_email_goes_out_for_a_leave_the_control_plane_did_not_commit(
+    realdb, pat, session_redis, emails, monkeypatch
+):
+    """The workspace commits the handover first; should the control plane's
+    commit then fail, the person is still a member and the admins are not
+    emailed that they left (decisions §962). The in-app row stays with the
+    move it describes, which did land."""
+    from app.api import memberships
+
+    uid, a = pat["user_id"], realdb.info("a")
+    moved = await _workflow(realdb, _specific(uid))
+    async with realdb.sessionmaker("a")() as s:
+        name = (await s.get(WorkflowDefinition, moved)).name
+    token = await _sign_in(realdb, "a", pat)
+    real_remove = memberships.remove_membership
+
+    def _boom(_session):
+        raise RuntimeError("control plane down")
+
+    async def _remove_then_fail_commit(db, *args, **kwargs):
+        await real_remove(db, *args, **kwargs)
+        event.listen(db.sync_session, "before_commit", _boom, once=True)
+
+    async with _owned_by(realdb, a.users["cfo"]):
+        with monkeypatch.context() as patched:
+            patched.setattr(memberships, "remove_membership", _remove_then_fail_commit)
+            with pytest.raises(RuntimeError, match="control plane down"):
+                await _leave(realdb, token)
+    await drain_post_commit()
+    assert await _is_member(realdb, uid)
+    assert emails == []
+    assert a.users["admin"] in {row.recipient_user_id for row in await _admin_notices(realdb, name)}
 
 
 @pytest.mark.asyncio
