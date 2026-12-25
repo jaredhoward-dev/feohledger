@@ -349,7 +349,14 @@ email adapters (`console` / `smtp` / `ses`) apply it uniformly via shared
   an address that already has a display name, or is empty, is left alone). The
   name loses its double quotes and any `=?` is split, and a name holding a
   character with a meaning in the header (a comma, `@`, brackets) is quoted, so
-  it can never add a second sender, a second header or an encoded word;
+  it can never add a second sender, a second header or an encoded word.
+  **SES takes ASCII only in its `Source`**, so the `ses` adapter sends a name
+  outside ASCII (`Müller`, a name in another script, one already in the
+  configured from-address) as RFC 2047 encoded words, UTF-8 base64, each at
+  most 75 characters, with the address as written
+  (`=?utf-8?b?TcO8bGxlcg==?= <no-reply@platform.com>`); an ASCII sender goes
+  exactly as composed (`ses_adapter.ses_source`, `docs/decisions.md` §964).
+  `smtp` needs nothing: the `email` library encodes the header;
 - the **HTML** part is the shared layout (`email_adapters/layout.py`,
   `docs/decisions.md` §280) — every message gets one, derived from the plaintext
   when the send site wrote no HTML. Its brand header sits above the card (the
