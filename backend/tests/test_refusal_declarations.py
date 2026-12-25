@@ -65,7 +65,6 @@ BASELINE: dict[str, str] = {
     "GET /api/auth/saml/login": "400",
     "GET /api/auth/saml/metadata": "404",
     "GET /api/auth/sso/authorize": "400",
-    "GET /api/goods-receipts/{gr_id}": "404",
     "GET /api/invoices/assignable-reviewers": "404",
     "GET /api/invoices/vendor-suggestions": "404",
     "GET /api/invoices/{invoice_id}": "404",
