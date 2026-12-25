@@ -183,7 +183,62 @@ async def test_patch_still_renames_to_a_free_address(realdb, scim_user):
     assert result.userName == new_email
 
     async with mk() as s:
-        assert (await s.get(User, user_id)).email == new_email
+        account = await s.get(User, user_id)
+        assert account.email == new_email
+        # Stamped, which ends the approve / reject links mailed to the old
+        # address (decisions §973).
+        assert account.email_changed_at is not None
+
+
+async def test_patch_resending_the_same_address_stamps_nothing(realdb, scim_user):
+    """An IdP re-pushes `userName` on every sync, often in its own case: that
+    is no change of mailbox and must not end the person's mailed links."""
+    org = await _org_a(realdb)
+    user_id, email = await scim_user()
+    mk = realdb.control_sessionmaker()
+
+    async with mk() as s:
+        await patch_user(
+            user_id,
+            SCIMPatchRequest(
+                Operations=[SCIMPatchOp(op="replace", path="userName", value=email.upper())]
+            ),
+            _REQUEST,
+            org,
+            s,
+        )
+        await s.commit()
+
+    async with mk() as s:
+        account = await s.get(User, user_id)
+        assert account.email == email
+        assert account.email_changed_at is None
+
+
+async def test_put_stamps_a_rename_and_only_a_rename(realdb, scim_user):
+    """PUT carries `userName` every time. The same address stamps nothing; a
+    new one stamps the change (decisions §973)."""
+    org = await _org_a(realdb)
+    user_id, email = await scim_user()
+    new_email = f"scim-uniq-put-{uuid.uuid4()}@example.test"
+    mk = realdb.control_sessionmaker()
+
+    async with mk() as s:
+        await replace_user(user_id, SCIMUserCreate(userName=email.upper()), _REQUEST, org, s)
+        await s.commit()
+    async with mk() as s:
+        account = await s.get(User, user_id)
+        assert account.email == email
+        assert account.email_changed_at is None
+
+    async with mk() as s:
+        result = await replace_user(user_id, SCIMUserCreate(userName=new_email), _REQUEST, org, s)
+        await s.commit()
+    assert result.userName == new_email
+    async with mk() as s:
+        account = await s.get(User, user_id)
+        assert account.email == new_email
+        assert account.email_changed_at is not None
 
 
 async def test_put_rejects_a_rename_onto_an_email_held_by_another_tenant(realdb, scim_user):

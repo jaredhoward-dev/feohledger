@@ -684,6 +684,7 @@ export const messages = {
 	'refusal.emailChangeAddressInvalid': "Introduzca una dirección de correo válida.",
 	'refusal.emailChangeSameAddress': "Esa ya es la dirección de su cuenta.",
 	'refusal.emailChangeManaged': "Su dirección no se puede cambiar aquí. Un espacio de trabajo al que pertenece o perteneció le reconoce por ella mediante el inicio de sesión único o su directorio. Consulte a su administrador.",
+	'refusal.ownEmailChangeElsewhere': "Cambie su propio correo desde su perfil. Lo confirma desde la nueva dirección antes de que surta efecto.",
 	'refusal.emailChangeOwnershipOpen': "Su dirección no se puede cambiar mientras haya abierta una reclamación, una disputa o una invitación de propiedad que le afecte.",
 	'refusal.emailChangeInvalid': "Este enlace no se puede usar. Puede que haya caducado, se haya usado o reemplazado, o que lo haya pedido una cuenta distinta de la que tiene abierta. Vuelva a pedir el cambio en su página de perfil.",
 	'refusal.emailChangedNotSignedOut': "Su dirección ha cambiado, pero sus otras sesiones pueden seguir abiertas. En su página de perfil, cierre sesión en todas partes.",

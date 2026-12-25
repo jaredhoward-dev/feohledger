@@ -336,7 +336,7 @@ async def test_another_admin_cannot_deactivate_demote_or_delete_the_owner(realdb
 async def test_only_the_owner_changes_the_owners_address_password_or_sessions(realdb, owners):
     """F1 (§703): another admin cannot move the owner's sign-in address, reset
     their password or end their sessions; the owner changes their own
-    address with the account step-up."""
+    address from their profile, not here (decisions §973)."""
     a = realdb.info("a")
     owner = a.users["cfo"]
     await _set_owner(realdb, a.org_id, owner)
@@ -347,24 +347,25 @@ async def test_only_the_owner_changes_the_owners_address_password_or_sessions(re
         assert r.status_code == 409 and _code(r) == "workspace_owner_account_protected"
         r = await c.post(f"/api/admin/users/{owner}/revoke-sessions")
         assert r.status_code == 409 and _code(r) == "workspace_owner_account_protected"
+    # Nor does the owner move it here: their own address is changed from
+    # their profile, confirmed from the new mailbox (decisions §952, §973), so
+    # this route answers the owner as it answers any administrator's own.
     async with realdb.control_sessionmaker()() as s:
         before = (await s.execute(select(User.email).where(User.id == owner))).scalar_one()
     new_email = f"owner-{uuid.uuid4().hex[:8]}@example.test"
-    try:
-        async with _grant(realdb, owner, a.org_id):
-            async with realdb.client(key="a", role="cfo") as c:
-                r = await c.patch(f"/api/admin/users/{owner}", json={"email": new_email})
-                assert r.status_code == 403 and _code(r) == "account_step_up_required"
-                r = await c.patch(
-                    f"/api/admin/users/{owner}",
-                    json={"email": new_email, "step_up": {"password": PASSWORD}},
-                )
-                assert r.status_code == 200, r.text
-                assert r.json()["email"] == new_email
-    finally:
-        async with realdb.control_sessionmaker()() as s:
-            await s.execute(update(User).where(User.id == owner).values(email=before))
-            await s.commit()
+    async with _grant(realdb, owner, a.org_id):
+        async with realdb.client(key="a", role="cfo") as c:
+            for body in (
+                {"email": new_email},
+                {"email": new_email, "step_up": {"password": PASSWORD}},
+            ):
+                r = await c.patch(f"/api/admin/users/{owner}", json=body)
+                assert r.status_code == 409 and _code(r) == "own_email_change_elsewhere"
+    async with realdb.control_sessionmaker()() as s:
+        row = (
+            await s.execute(select(User.email, User.email_changed_at).where(User.id == owner))
+        ).one()
+    assert row.email == before and row.email_changed_at is None
 
 
 @pytest.mark.usefixtures("session_redis")

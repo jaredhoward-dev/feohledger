@@ -508,6 +508,30 @@ against the link's `iat`). The session that confirmed stays. A store that
 cannot be reached to end the links answers `503 email_change_unavailable` with
 nothing changed.
 
+**Every change of the address is stamped, whoever makes it** (decisions §973).
+`users.email` is assigned by one function,
+`services/account_address.set_account_email`, which sets
+`users.email_changed_at` when the stored (trimmed, lower-cased) address
+actually differs, and nothing when the same address is resent in any case. The
+person's own confirmation, an administrator's rename of another member
+(`PATCH /api/admin/users/{id}`) and a directory's rename (SCIM `PUT` /
+`PATCH`) all go through it, so approve / reject links mailed to the old address
+are refused after any of them. An administrator's or a directory's rename ends
+only those links: it does not end sessions, password links or invitation
+links, which is the person's own route's work. `tests/
+test_account_address_writer.py` reads the source and fails on any other
+assignment to an `email` attribute under `app/` that is not declared there
+with its reason (the erasure's redaction is the one declared `User` writer).
+
+**An administrator's own address is changed here, not on the Users page.**
+`PATCH /api/admin/users/{id}` naming the caller's own account with a different
+address answers `409 own_email_change_elsewhere`, the workspace owner included,
+before the address is looked up. That route asks the new mailbox nothing; this
+one takes the step-up and the confirmation. The Users page shows the caller's
+own address read-only with a link to the profile. The step-up operation
+`workspace_owner_account`, which the owner's own change on that page used, is
+gone.
+
 **The trail:** `auth.account.email_change_requested` and `_cancelled` in the
 workspace where it was asked, without the address; `auth.account.email_changed`
 in every workspace with the person, through the outbox. A workspace whose

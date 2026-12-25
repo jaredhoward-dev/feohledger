@@ -389,19 +389,10 @@
 		!!editingUser?.is_owner && editingUser.id !== auth.user?.id
 	);
 
-	// The owner changing their own address proves it with the account step-up.
-	let ownerEmailChange = $state<{ id: string; changes: Parameters<typeof adminStore.updateUser>[1] } | null>(
-		null
-	);
-	async function submitOwnerEmail(proof: StepUpProof) {
-		const pending = ownerEmailChange;
-		if (!pending) return;
-		await adminStore.updateUser(pending.id, pending.changes, proof);
-		ownerEmailChange = null;
-		editingUser = null;
-		toast(m('admin.users.toast.updated'), 'success');
-		await auth.fetchUser();
-	}
+	/** Nobody changes their OWN address on this page: the profile's change is
+	 *  confirmed from the new mailbox, and the server refuses this one
+	 *  (`own_email_change_elsewhere`, decisions §973). */
+	const ownEmailElsewhere = $derived(editingUser !== null && editingUser.id === auth.user?.id);
 
 	// Bulk delete refuses the whole batch when it names the owner, so the
 	// owner's row has no checkbox either.
@@ -562,10 +553,6 @@
 			const after = [...editRoles].sort();
 			if (before.length !== after.length || before.some((r, i) => r !== after[i])) {
 				changes.role_names = editRoles;
-			}
-			if (changes.email && original.is_owner && isSelf(original.id)) {
-				ownerEmailChange = { id: original.id, changes };
-				return;
 			}
 			if (Object.keys(changes).length > 0) {
 				await adminStore.updateUser(original.id, changes);
@@ -1086,10 +1073,20 @@
 					type="email"
 					bind:value={editEmail}
 					required
-					readonly={ownerAccountLocked}
-					aria-describedby={ownerAccountLocked ? 'owner-account-locked' : undefined}
+					readonly={ownerAccountLocked || ownEmailElsewhere}
+					aria-describedby={ownerAccountLocked
+						? 'owner-account-locked'
+						: ownEmailElsewhere
+							? 'own-email-elsewhere'
+							: undefined}
 				/>
 			</label>
+			{#if ownEmailElsewhere}
+				<p class="modal-hint" id="own-email-elsewhere" data-testid="own-email-elsewhere">
+					{m('admin.users.ownEmailElsewhere')}
+					<a href="/profile">{m('admin.users.ownEmailElsewhere.link')}</a>
+				</p>
+			{/if}
 			{#if ownerAccountLocked}
 				<p class="modal-hint" id="owner-account-locked" data-testid="owner-account-locked">
 					{m('admin.users.ownerAccountLocked')}
@@ -1271,22 +1268,6 @@
 	onconfirm={handleDeleteOverride}
 	onclose={() => (overrideTarget = null)}
 />
-
-<!-- The owner's own new address: their account step-up -->
-<AccountStepUpDialog
-	open={ownerEmailChange !== null}
-	operation="workspace_owner_account"
-	title={m('admin.users.ownerEmail.title')}
-	confirmLabel={m('admin.users.ownerEmail.confirm')}
-	busyLabel={m('admin.users.ownerEmail.busy')}
-	testId="owner-email-dialog"
-	submit={submitOwnerEmail}
-	oncancel={() => (ownerEmailChange = null)}
->
-	<p class="modal-hint">
-		{m('admin.users.ownerEmail.body', { email: ownerEmailChange?.changes.email ?? '' })}
-	</p>
-</AccountStepUpDialog>
 
 {#if rehomeTarget}
 	<LazyDialog
