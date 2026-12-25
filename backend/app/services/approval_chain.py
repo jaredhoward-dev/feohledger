@@ -2450,8 +2450,9 @@ def cfo_shortfalls(
     there: not anyone in ``ineligible``, nobody who has signed, or been signed
     for, on any level of the chain (``approval_level_reuse``), and nobody a
     later level cannot do without (``approval_seat_needed_later``,
-    :func:`later_level_needing`). With fewer of them than the signatures the level still needs, it is short
-    (decisions §940, §971), and the entry says why under ``open_level``:
+    :func:`later_level_needing`). With fewer of them than the signatures the
+    level still needs, it is short (decisions §940, §971), and the entry says
+    why under ``open_level``:
     :data:`OPEN_LEVEL_NO_CFO` when the workspace has none at all,
     :data:`OPEN_LEVEL_CFOS_REFUSED` when it has and they cannot sign here.
 
@@ -2468,9 +2469,7 @@ def cfo_shortfalls(
     for idx in range(max(start, 0), len(levels)):
         level = levels[idx]
         if workspace_cfos is not None and names_nobody(level):
-            reason = _open_level_shortfall(
-                levels, idx, refused, workspace_cfos, seat_signers
-            )
+            reason = _open_level_shortfall(levels, idx, refused, workspace_cfos, seat_signers)
             if reason is not None:
                 short.append(
                     {
