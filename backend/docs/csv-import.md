@@ -284,7 +284,13 @@ instances go to the database in one flush. Vendor resolution, the duplicate and
 warning checks and the import's own audit rows all run before either lock is
 taken. Each row gets the arm it would have got alone
 (`workflow_experiments.assign_variant`), and one `invoice.experiment_assigned`
-audit row. A workflow that imported rows carry can't be deleted, as with any
+audit row. Those rows, and the file's own `invoice.imported_csv` rows before
+the locks, are each handed over in one call
+(`audit_dispatch.dispatch_audit_batch`, decisions §966): with
+`FEOH_AUDIT_MODE=lambda` that is one lookup of the tenant's database and one
+queue request per ten rows, where it was one of each per row, and the
+experiment's map is written before its rows are sent
+(`audit-log-shipping.md` § How a row reaches the table). A workflow that imported rows carry can't be deleted, as with any
 invoice.
 
 ## Live rows are checked for warnings on import

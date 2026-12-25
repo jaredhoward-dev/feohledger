@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 import uuid
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 
 import boto3
 from sqlalchemy import select
@@ -53,6 +55,79 @@ async def dispatch_audit(
             entity_type=entity_type,
             entity_id=entity_id,
             details=details,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AuditEvent:
+    """One audit row of a :func:`dispatch_audit_batch` call: what
+    :func:`dispatch_audit` takes per row, less the organization, which the
+    whole batch shares."""
+
+    correlation_id: uuid.UUID
+    action: str
+    entity_type: str
+    entity_id: uuid.UUID
+    actor_id: uuid.UUID | None = None
+    details: dict | None = None
+
+
+class AuditBatchSendError(RuntimeError):
+    """SQS did not accept every message of an audit batch.
+
+    Raised for a group's per-entry failures (the reply's ``Failed`` list) and
+    for an entry the reply does not confirm at all. The message carries counts
+    and SQS's own error codes only, never a row's content.
+    """
+
+
+async def dispatch_audit_batch(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    events: Sequence[AuditEvent],
+) -> None:
+    """:func:`dispatch_audit` for many rows of one workspace, in the order
+    given (decisions §966). Each row is what the single call would have
+    written or sent for it.
+
+    What differs is the cost in ``lambda`` mode: one lookup of the tenant's
+    database name for the whole call, and one SQS round trip per group of at
+    most ten rows (``SendMessageBatch``) instead of one per row. A file's
+    import calls this where it used to loop over ``dispatch_audit``.
+
+    **Raises, like the single send, when a row is not accepted**
+    (:class:`AuditBatchSendError`, or boto3's own error for a failed request).
+    Groups are sent in order and the first failure stops the rest, so the
+    caller's transaction fails as it does when a single send raises. Rows
+    accepted before the failure are already queued and cannot be recalled.
+    """
+    if not events:
+        return
+    if settings.audit_mode == "lambda":
+        tenant_db_name = await _resolve_tenant_db_name(organization_id)
+        # Off the event loop, like `_send_to_sqs`: the client build and every
+        # group's round trip run in one worker thread.
+        await asyncio.to_thread(
+            _send_batch_to_sqs,
+            tenant_db_name=tenant_db_name,
+            organization_id=organization_id,
+            events=tuple(events),
+        )
+        return
+
+    from app.services.audit import log_action
+
+    for event in events:
+        await log_action(
+            db,
+            correlation_id=event.correlation_id,
+            organization_id=organization_id,
+            actor_id=event.actor_id,
+            action=event.action,
+            entity_type=event.entity_type,
+            entity_id=event.entity_id,
+            details=event.details,
         )
 
 
@@ -421,6 +496,41 @@ async def settle_auth_audits(*, timeout: float) -> int:
     return len(still)
 
 
+def _sqs_message(
+    *,
+    tenant_db_name: str,
+    correlation_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
+    action: str,
+    entity_type: str,
+    entity_id: uuid.UUID,
+    details: dict | None,
+) -> dict[str, str]:
+    """The SQS fields of one audit row. The single send and the batch send both
+    build a row's message here, so the two cannot differ for the same row."""
+    return {
+        "MessageBody": json.dumps(
+            {
+                "tenant_db_name": tenant_db_name,
+                "correlation_id": str(correlation_id),
+                "organization_id": str(organization_id),
+                "actor_id": str(actor_id) if actor_id else None,
+                "action": action,
+                "entity_type": entity_type,
+                "entity_id": str(entity_id),
+                "details": details,
+            }
+        ),
+        # One message group per TENANT, so the FIFO queue delivers a tenant's
+        # audit rows in the order they were sent. That ordering is what lets a
+        # workspace closure prove the tenant's backlog drained: a marker sent
+        # through the same group lands only after every earlier message was
+        # written or dead-lettered (`await_audit_queue_drained`, decisions §609).
+        "MessageGroupId": str(organization_id),
+    }
+
+
 def _send_to_sqs(
     *,
     tenant_db_name: str,
@@ -445,25 +555,94 @@ def _send_to_sqs(
     client = _sqs_client()
     client.send_message(
         QueueUrl=settings.sqs_audit_queue_url,
-        MessageBody=json.dumps(
-            {
-                "tenant_db_name": tenant_db_name,
-                "correlation_id": str(correlation_id),
-                "organization_id": str(organization_id),
-                "actor_id": str(actor_id) if actor_id else None,
-                "action": action,
-                "entity_type": entity_type,
-                "entity_id": str(entity_id),
-                "details": details,
-            }
+        **_sqs_message(
+            tenant_db_name=tenant_db_name,
+            correlation_id=correlation_id,
+            organization_id=organization_id,
+            actor_id=actor_id,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            details=details,
         ),
-        # One message group per TENANT, so the FIFO queue delivers a tenant's
-        # audit rows in the order they were sent. That ordering is what lets a
-        # workspace closure prove the tenant's backlog drained: a marker sent
-        # through the same group lands only after every earlier message was
-        # written or dead-lettered (`await_audit_queue_drained`, decisions §609).
-        MessageGroupId=str(organization_id),
     )
+
+
+#: SQS takes at most ten messages in one ``SendMessageBatch``.
+SQS_BATCH_MAX_ENTRIES = 10
+
+#: ...and bounds the request by the sum of its message bodies. 256 KiB is the
+#: limit every queue has had; a queue that allows more only leaves headroom.
+SQS_BATCH_MAX_BYTES = 262_144
+
+
+def _batch_groups(messages: Sequence[dict[str, str]]) -> Iterator[list[dict[str, str]]]:
+    """``messages`` in order, cut into groups one ``SendMessageBatch`` accepts:
+    at most ten entries and at most :data:`SQS_BATCH_MAX_BYTES` of body.
+
+    A body over the byte limit on its own is still sent, alone, so SQS answers
+    for it exactly as it answers the single send of that row."""
+    group: list[dict[str, str]] = []
+    size = 0
+    for message in messages:
+        length = len(message["MessageBody"].encode())
+        if group and (len(group) == SQS_BATCH_MAX_ENTRIES or size + length > SQS_BATCH_MAX_BYTES):
+            yield group
+            group, size = [], 0
+        group.append(message)
+        size += length
+    if group:
+        yield group
+
+
+def _send_batch_to_sqs(
+    *,
+    tenant_db_name: str,
+    organization_id: uuid.UUID,
+    events: Sequence[AuditEvent],
+) -> None:
+    """Put many audit events of one tenant on SQS, in order, ten at a time.
+
+    **Blocking — never call this from a coroutine directly** (see
+    :func:`_send_to_sqs`; the same guard covers both).
+
+    ``SendMessageBatch`` answers 200 even when it refused some entries, naming
+    them in ``Failed``. Any such entry, or one the reply names in neither list,
+    raises :class:`AuditBatchSendError` before the next group is sent: a row is
+    never dropped quietly, which is what ``send_message`` raising gives the
+    single send.
+    """
+    messages = [
+        _sqs_message(
+            tenant_db_name=tenant_db_name,
+            correlation_id=event.correlation_id,
+            organization_id=organization_id,
+            actor_id=event.actor_id,
+            action=event.action,
+            entity_type=event.entity_type,
+            entity_id=event.entity_id,
+            details=event.details,
+        )
+        for event in events
+    ]
+    client = _sqs_client()
+    sent = 0
+    for group in _batch_groups(messages):
+        # `Id` only pairs a reply entry with its request entry; it is not
+        # stored with the message, so the message itself is `_sqs_message`'s.
+        entries = [{"Id": str(n), **message} for n, message in enumerate(group)]
+        reply = client.send_message_batch(QueueUrl=settings.sqs_audit_queue_url, Entries=entries)
+        failed = reply.get("Failed") or []
+        accepted = {entry.get("Id") for entry in reply.get("Successful") or []}
+        unconfirmed = [e["Id"] for e in entries if e["Id"] not in accepted]
+        if failed or unconfirmed:
+            codes = sorted({str(entry.get("Code")) for entry in failed})
+            raise AuditBatchSendError(
+                f"audit batch not accepted: {len(unconfirmed)} of {len(entries)} "
+                f"message(s) in this group, after {sent} sent; "
+                f"{len(events) - sent - len(entries)} not attempted; codes={codes}"
+            )
+        sent += len(entries)
 
 
 def _sqs_client():

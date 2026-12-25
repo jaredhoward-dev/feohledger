@@ -46,7 +46,7 @@ from app.models.invoice import Invoice, InvoiceStatus
 from app.models.invoice_status import SETTLED_STATUSES
 from app.models.vendor import Vendor
 from app.schemas.vendor import is_masked_tax_id
-from app.services.audit_dispatch import dispatch_audit
+from app.services.audit_dispatch import AuditEvent, dispatch_audit, dispatch_audit_batch
 from app.services.gl_chart import load_invoice_chart
 from app.services.invoice_warnings import (
     find_normalized_number_match,
@@ -1048,29 +1048,37 @@ async def import_invoices_csv(
     # correlation id: unreachable from the invoice it describes, and from
     # anything else.
     await db.flush()
-    for invoice in created:
-        # `correlation_id`, not a fresh uuid: `GET /api/audit/invoice/{id}` and
-        # `GET /api/invoices/{id}/audit-log` both resolve an invoice's trail by
-        # joining on `Invoice.correlation_id`, so a row keyed any other way is
-        # invisible on the very invoice it describes. `status` is recorded
-        # because it is the whole risk of this path — an import can land a row
-        # directly at `paid`/`done`, a state the workflow engine would have
-        # required an approval (and an approval signature) to reach.
-        await dispatch_audit(
-            db,
-            correlation_id=invoice.correlation_id,
-            organization_id=organization_id,
-            actor_id=actor_id,
-            action="invoice.imported_csv",
-            entity_type="invoice",
-            entity_id=invoice.id,
-            details={
-                "invoice_number": invoice.invoice_number,
-                "status": getattr(invoice.status, "value", invoice.status),
-                "vendor_id": str(invoice.vendor_id),
-                "source": IMPORT_PROVENANCE_SOURCE,
-            },
-        )
+    # One call for the file: in `lambda` audit mode that is one lookup of the
+    # tenant's database and a queue send per ten rows, not one of each per row
+    # (decisions §966).
+    await dispatch_audit_batch(
+        db,
+        organization_id=organization_id,
+        events=[
+            AuditEvent(
+                # `correlation_id`, not a fresh uuid: `GET /api/audit/invoice/{id}`
+                # and `GET /api/invoices/{id}/audit-log` both resolve an invoice's
+                # trail by joining on `Invoice.correlation_id`, so a row keyed any
+                # other way is invisible on the very invoice it describes.
+                correlation_id=invoice.correlation_id,
+                actor_id=actor_id,
+                action="invoice.imported_csv",
+                entity_type="invoice",
+                entity_id=invoice.id,
+                # `status` is recorded because it is the whole risk of this
+                # path — an import can land a row directly at `paid`/`done`, a
+                # state the workflow engine would have required an approval
+                # (and an approval signature) to reach.
+                details={
+                    "invoice_number": invoice.invoice_number,
+                    "status": getattr(invoice.status, "value", invoice.status),
+                    "vendor_id": str(invoice.vendor_id),
+                    "source": IMPORT_PROVENANCE_SOURCE,
+                },
+            )
+            for invoice in created
+        ],
+    )
     # After the flush, so every row of the batch is visible to every other
     # row's duplicate check, and inside the caller's transaction like the other
     # create paths: the warnings and their exceptions commit with the invoices.

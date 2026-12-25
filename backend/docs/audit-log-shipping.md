@@ -143,6 +143,46 @@ not land in time is `audit_queue_not_drained`, which a later attempt can clear. 
 `sqs:GetQueueAttributes` on both queues and `sqs:GetQueueUrl` on the
 dead-letter queue, besides `sqs:SendMessage`.
 
+## How a row reaches the table, and many rows at once
+
+`audit_dispatch.dispatch_audit` is the door every audited change uses. With
+`FEOH_AUDIT_MODE=local` (the default) it adds the row to the caller's session,
+so the row commits with the change. With `lambda` it looks up the tenant's
+database name and sends the row to the audit queue (one `SendMessage`, in a
+worker thread), and `services/audit_lambda` writes it. That send is made when
+the call is made, before the caller commits, and a queued message cannot be
+recalled.
+
+A caller with many rows for one workspace uses
+`dispatch_audit_batch(db, organization_id=…, events=[AuditEvent(…), …])`
+(decisions §966). A CSV import does, for its `invoice.imported_csv` rows and
+for the `invoice.experiment_assigned` rows of a running experiment
+(`workflow_experiments_runtime.assign_experiment_variants`).
+
+- **`local` mode is unchanged:** each row is added to the session through the
+  same `log_action`, in the order given.
+- **`lambda` mode looks the database name up once and sends the rows with
+  `SendMessageBatch`,** ten to a request at most, the groups one after
+  another from one worker thread. A group is cut earlier if its bodies would
+  pass 256 KiB together.
+- **A row's message is the single send's.** Both build it in
+  `audit_dispatch._sqs_message` (body and `MessageGroupId`), so the Lambda and
+  the closure's drain marker see no difference. A batch's entries are stored in
+  the order listed, so a file's rows keep their order in the tenant's group.
+- **A refused row raises.** `SendMessageBatch` answers 200 and lists refused
+  entries in `Failed`. Any such entry, or one the reply names in neither list,
+  raises `AuditBatchSendError` (counts and SQS's error codes only) before the
+  next group is sent, and the caller fails as it does when a single send
+  raises. Nothing is retried here beyond boto3's own retries of the request.
+- **What is already queued stays queued.** Groups accepted before a failure,
+  and every message of a transaction that later rolls back, are written by the
+  Lambda all the same. This is true of the single send too. The experiment
+  runtime narrows it: it writes the experiment's `assignments` first and sends
+  after, so a failed write of the map sends nothing.
+
+The API's role needs `sqs:SendMessage` for both calls; `SendMessageBatch` has
+no IAM action of its own.
+
 ## Configuration
 
 All env vars have the `FEOH_` prefix.
@@ -356,6 +396,11 @@ Then:
   stamped, nothing stripped, probing bounded); progress before a fatal row is
   still stamped; the substitution is per-adapter.
 - `tests/test_audit_shipping.py` — adapter-level behaviour + the registry.
+- `tests/test_audit_dispatch.py` — the dispatcher: `local` against `lambda`
+  routing, the message a row becomes, and the batch call (one lookup, groups of
+  ten, each entry equal to the single send's message, a refused or unconfirmed
+  entry raising). `tests/test_sqs_dispatch_nonblocking.py` keeps every boto3
+  call of it off the event loop.
 
 ## Schema
 

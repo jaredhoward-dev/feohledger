@@ -832,7 +832,7 @@ including **every login attempt** — so each call site hands it to
 `asyncio.to_thread`, the same arrangement `services/storage` and the
 audit-shipping adapters use. `tests/test_sqs_dispatch_nonblocking.py` is the
 drift guard (a thread-identity assertion per entry point plus an AST scan that
-fails on a bare `_send_to_sqs(...)` inside any coroutine in those modules).
+fails on a bare `_send_to_sqs(...)` inside any coroutine in those modules). **Many audit rows of one workspace go through `dispatch_audit_batch`, not a loop over `dispatch_audit`:** one tenant lookup and `SendMessageBatch` in groups of ten (`_send_batch_to_sqs`, under the same guard), each message the single send's, and an entry SQS does not accept raises (decisions §966; `docs/audit-log-shipping.md` § How a row reaches the table).
 
 ### The event-loop rule (read before adding a dispatcher)
 
