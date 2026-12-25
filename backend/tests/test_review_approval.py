@@ -45,6 +45,7 @@ from app.models.invoice import InvoiceStatus
 def _make_invoice(*, amount, uploaded_by_id=None, vendor_id=None):
     return SimpleNamespace(
         id=uuid.uuid4(),
+        review_round=0,  # the row counts its own review round (§956)
         correlation_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
         entity_id=None,

@@ -9,6 +9,7 @@ import {
 	type CorridorQuoteComparison
 } from './corridorQuote';
 import { en } from '#lib/i18n/locales/en.ts';
+import { enPayments } from '#lib/i18n/locales/payments/en.ts';
 
 function quote(over: Partial<CorridorQuote> = {}): CorridorQuote {
 	return {
@@ -75,7 +76,7 @@ describe('quoteReasonKey', () => {
 		for (const code of codes) {
 			const key = quoteReasonKey(code);
 			expect(key, `no message key for reason "${code}"`).toBeTruthy();
-			expect(Object.keys(en)).toContain(key as string);
+			expect(Object.keys({ ...en, ...enPayments })).toContain(key as string);
 		}
 	});
 

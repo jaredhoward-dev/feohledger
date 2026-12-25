@@ -23,6 +23,7 @@ import pytest
 def _make_invoice():
     return SimpleNamespace(
         id=uuid.uuid4(),
+        review_round=0,  # the row counts its own review round (§956)
         correlation_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
         rejected_by=None,
