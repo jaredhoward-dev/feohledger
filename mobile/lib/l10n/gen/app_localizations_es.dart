@@ -6424,4 +6424,106 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get codedRefusalUsdFigureImplausibleNoFigures =>
       'Este importe está lejos de lo que da el tipo de cambio de esa fecha. Compruebe el importe o guárdelo de todos modos si es correcto.';
+
+  @override
+  String get accountEmailHeading => 'Dirección de correo';
+
+  @override
+  String get accountEmailHint =>
+      'Usted inicia sesión con esta dirección en todos sus espacios de trabajo. Para cambiarla, confirme antes desde la nueva dirección.';
+
+  @override
+  String get accountEmailChange => 'Cambiar dirección';
+
+  @override
+  String get accountEmailAgain => 'Usar otra dirección';
+
+  @override
+  String get accountEmailCancel => 'Cancelar el cambio';
+
+  @override
+  String get accountEmailCancelled => 'El cambio se ha cancelado';
+
+  @override
+  String get accountEmailCancelFailed =>
+      'No se pudo cancelar el cambio. Inténtelo de nuevo.';
+
+  @override
+  String accountEmailPending(String email, String expires) {
+    return 'Hemos enviado un correo a $email. Su dirección cambiará cuando confirme desde allí, antes del $expires.';
+  }
+
+  @override
+  String get accountEmailLoadFailed =>
+      'No se pudieron cargar los ajustes de su dirección.';
+
+  @override
+  String get accountEmailNeedsProof =>
+      'Para cambiar su dirección, inicie sesión con su propia contraseña, y con su segundo factor si tiene uno.';
+
+  @override
+  String get accountEmailManaged =>
+      'Su dirección no se puede cambiar aquí. Un espacio de trabajo al que pertenece o perteneció le reconoce por ella mediante el inicio de sesión único o su directorio. Consulte a su administrador.';
+
+  @override
+  String get accountEmailOwnershipOpen =>
+      'Su dirección no se puede cambiar mientras haya abierta una reclamación, una disputa o una invitación de propiedad que le afecte.';
+
+  @override
+  String get accountEmailDialogTitle => 'Cambiar su dirección de correo';
+
+  @override
+  String get accountEmailDialogBody =>
+      'Enviaremos un enlace a la nueva dirección y avisaremos a la actual. Nada cambia hasta que abra el enlace y confirme.';
+
+  @override
+  String get accountEmailNewLabel => 'Nueva dirección de correo';
+
+  @override
+  String get accountEmailSend => 'Enviar enlace';
+
+  @override
+  String get accountEmailSending => 'Enviando…';
+
+  @override
+  String get accountEmailAddressInvalid =>
+      'Introduzca una dirección de correo válida.';
+
+  @override
+  String get accountEmailSameAddress => 'Esa ya es la dirección de su cuenta.';
+
+  @override
+  String get accountEmailUnavailable =>
+      'No se pudo cambiar su dirección en este momento, así que nada ha cambiado. Inténtelo de nuevo.';
+
+  @override
+  String get accountEmailStepUpPassword =>
+      'Para confirmar que es usted, introduzca su contraseña.';
+
+  @override
+  String get accountEmailStepUpBoth =>
+      'Para confirmar que es usted, introduzca su contraseña y un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, cambie su dirección en la aplicación web.';
+
+  @override
+  String get accountEmailStepUpCode =>
+      'Para confirmar que es usted, introduzca un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, cambie su dirección en la aplicación web.';
+
+  @override
+  String get accountEmailStepUpFailed =>
+      'No se aceptó esa contraseña o ese código. Revíselo y vuelva a intentarlo.';
+
+  @override
+  String get accountEmailRateLimited =>
+      'Demasiados intentos. Espere un momento e inténtelo de nuevo.';
+
+  @override
+  String accountEmailRateLimitedMinutes(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutos',
+      one: '$minutes minuto',
+    );
+    return 'Demasiados intentos. Espere $_temp0 e inténtelo de nuevo.';
+  }
 }

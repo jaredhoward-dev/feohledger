@@ -7,6 +7,7 @@ import 'package:feohledger_mobile/models/admin_user.dart';
 import 'package:feohledger_mobile/models/audit_entry.dart';
 import 'package:feohledger_mobile/models/cash_flow.dart';
 import 'package:feohledger_mobile/models/contract.dart';
+import 'package:feohledger_mobile/models/email_change.dart';
 import 'package:feohledger_mobile/models/exception.dart';
 import 'package:feohledger_mobile/models/goods_receipt.dart';
 import 'package:feohledger_mobile/models/inspection.dart';
@@ -1265,4 +1266,34 @@ class AdaptiveApi {
     if (rows.isEmpty) return null;
     return WorkflowSuggestion.fromJson(rows.first as Map<String, dynamic>);
   }
+}
+
+/// `/api/auth/account/email` — the person changing their own account's address
+/// (backend decisions §952; the phone's half, decisions §974). Asking changes
+/// nothing: the new address is mailed a link, and the change happens when it
+/// is confirmed there.
+class AccountEmailApi {
+  static final _api = ApiClient();
+  static const _path = '/auth/account/email';
+
+  static Future<EmailChangeStatus> status() async =>
+      EmailChangeStatus.fromJson(await _api.get(_path));
+
+  /// Ask. [password] and [code] are the account step-up; only the ones given
+  /// are sent, never an empty field. Null when the 202's body is not a
+  /// waiting request this build can read: the caller reads the status again.
+  static Future<EmailChangePending?> request(
+    String newEmail, {
+    String? password,
+    String? code,
+  }) async {
+    final data = await _api.post(_path, {
+      'new_email': newEmail,
+      'step_up': {'password': ?password, 'code': ?code},
+    });
+    return EmailChangePending.tryParse(data);
+  }
+
+  /// Drop the waiting request. Answers 204 whether or not one was waiting.
+  static Future<void> cancel() => _api.delete(_path);
 }

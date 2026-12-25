@@ -6385,4 +6385,106 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get codedRefusalUsdFigureImplausibleNoFigures =>
       'This figure is far from what the exchange rate for that date gives. Check the amount, or save it anyway if it is right.';
+
+  @override
+  String get accountEmailHeading => 'Email address';
+
+  @override
+  String get accountEmailHint =>
+      'You sign in with this address in every workspace. To change it, confirm from the new address first.';
+
+  @override
+  String get accountEmailChange => 'Change address';
+
+  @override
+  String get accountEmailAgain => 'Use a different address';
+
+  @override
+  String get accountEmailCancel => 'Cancel the change';
+
+  @override
+  String get accountEmailCancelled => 'The change was cancelled';
+
+  @override
+  String get accountEmailCancelFailed =>
+      'The change couldn’t be cancelled. Try again.';
+
+  @override
+  String accountEmailPending(String email, String expires) {
+    return 'We sent an email to $email. Your address changes when you confirm from there, before $expires.';
+  }
+
+  @override
+  String get accountEmailLoadFailed =>
+      'Your address settings couldn’t be loaded.';
+
+  @override
+  String get accountEmailNeedsProof =>
+      'To change your address, sign in with your own password, and your second factor if you have one.';
+
+  @override
+  String get accountEmailManaged =>
+      'Your address can’t be changed here. A workspace you belong to, or belonged to, finds you by it through single sign-on or its directory. Ask its administrator.';
+
+  @override
+  String get accountEmailOwnershipOpen =>
+      'Your address can’t be changed while an ownership claim, dispute or invitation that involves you is open.';
+
+  @override
+  String get accountEmailDialogTitle => 'Change your email address';
+
+  @override
+  String get accountEmailDialogBody =>
+      'We’ll email a link to the new address and tell your present one. Nothing changes until you open the link and confirm.';
+
+  @override
+  String get accountEmailNewLabel => 'New email address';
+
+  @override
+  String get accountEmailSend => 'Send link';
+
+  @override
+  String get accountEmailSending => 'Sending…';
+
+  @override
+  String get accountEmailAddressInvalid => 'Enter a valid email address.';
+
+  @override
+  String get accountEmailSameAddress =>
+      'That is already your account’s address.';
+
+  @override
+  String get accountEmailUnavailable =>
+      'Your address couldn’t be changed just now, so nothing changed. Try again.';
+
+  @override
+  String get accountEmailStepUpPassword =>
+      'To confirm it’s you, enter your password.';
+
+  @override
+  String get accountEmailStepUpBoth =>
+      'To confirm it’s you, enter your password and a current code from your authenticator app. If your only second factor is a passkey, change your address in the web app.';
+
+  @override
+  String get accountEmailStepUpCode =>
+      'To confirm it’s you, enter a current code from your authenticator app. If your only second factor is a passkey, change your address in the web app.';
+
+  @override
+  String get accountEmailStepUpFailed =>
+      'That password or code wasn’t accepted. Check it and try again.';
+
+  @override
+  String get accountEmailRateLimited =>
+      'Too many attempts. Wait a while and try again.';
+
+  @override
+  String accountEmailRateLimitedMinutes(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutes',
+      one: '$minutes minute',
+    );
+    return 'Too many attempts. Wait $_temp0 and try again.';
+  }
 }
