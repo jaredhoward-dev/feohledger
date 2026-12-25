@@ -683,6 +683,7 @@ export const messages = {
 	'refusal.emailChangeAddressInvalid': "Saisissez une adresse e-mail valide.",
 	'refusal.emailChangeSameAddress': "C’est déjà l’adresse de votre compte.",
 	'refusal.emailChangeManaged': "Votre adresse ne peut pas être changée ici. Un espace de travail dont vous faites ou avez fait partie vous reconnaît par elle, via l’authentification unique ou son annuaire. Adressez-vous à son administrateur.",
+	'refusal.ownEmailChangeElsewhere': "Changez votre propre adresse e-mail depuis votre profil. Vous la confirmez depuis la nouvelle adresse avant qu’elle ne prenne effet.",
 	'refusal.emailChangeOwnershipOpen': "Votre adresse ne peut pas être changée tant qu’une revendication, un litige ou une invitation de propriété vous concernant est en cours.",
 	'refusal.emailChangeInvalid': "Ce lien ne peut pas être utilisé. Il a peut-être expiré, déjà servi ou été remplacé, ou il a été demandé par un autre compte que celui auquel vous êtes connecté. Redemandez le changement sur votre page de profil.",
 	'refusal.emailChangedNotSignedOut': "Votre adresse a été changée, mais vos autres sessions sont peut-être encore ouvertes. Sur votre page de profil, déconnectez-vous partout.",

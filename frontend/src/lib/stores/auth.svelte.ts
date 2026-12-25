@@ -52,7 +52,6 @@ export type StepUpOperation =
 	| 'workspace_owner_claim_cosign'
 	| 'ownership_dispute_file'
 	| 'ownership_dispute_decide'
-	| 'workspace_owner_account'
 	| 'workspace_owner_confirm'
 	| 'workspace_member_rehome'
 	| 'admin_independence_confirm'

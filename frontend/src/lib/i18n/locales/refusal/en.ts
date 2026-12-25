@@ -682,6 +682,7 @@ export const enRefusal = {
 	'refusal.emailChangeAddressInvalid': "Enter a valid email address.",
 	'refusal.emailChangeSameAddress': "That is already your account's address.",
 	'refusal.emailChangeManaged': "Your address can't be changed here. A workspace you belong to, or belonged to, finds you by it through single sign-on or its directory. Ask its administrator.",
+	'refusal.ownEmailChangeElsewhere': "Change your own email address from your profile. You confirm it from the new address before it takes effect.",
 	'refusal.emailChangeOwnershipOpen': "Your address can't be changed while an ownership claim, dispute or invitation that involves you is open.",
 	'refusal.emailChangeInvalid': "This link can't be used. It may have expired or been used or replaced, or it was asked for by a different account than the one you are signed in to. Ask for the change again on your profile page.",
 	'refusal.emailChangedNotSignedOut': "Your address was changed, but your other sessions may still be signed in. On your profile page, choose Sign out everywhere.",

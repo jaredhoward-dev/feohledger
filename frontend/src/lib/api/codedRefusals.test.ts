@@ -2528,6 +2528,9 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				`${code.toUpperCase()} = "${code}"`
 			);
 		}
+		expect(backendSource('api/admin.py')).toContain(
+			'OWN_EMAIL_CHANGE_ELSEWHERE = "own_email_change_elsewhere"'
+		);
 		for (const code of [
 			...emailChange,
 			'membership_ended',
