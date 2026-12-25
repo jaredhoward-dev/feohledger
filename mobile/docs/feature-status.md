@@ -298,6 +298,24 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
     237.5dp, leaving 106dp of each row clear).
 - Settings (profile, tenant info, push status, language, biometric unlock,
   sign out) — More → You → Settings
+- **Changing the account's address** — Settings → Email address
+  (`widgets/email_address_card.dart` + `AccountEmailStore` over
+  `/api/auth/account/email`, backend decisions §952; decisions §974). `GET`
+  says whether this session may ask, so the section states why not
+  (`account_proof_required`, `email_change_managed`,
+  `email_change_ownership_open`; an unknown reason reads as the managed one)
+  instead of offering a button the server refuses. *Change address* opens the
+  ask: the new address and the account step-up, which on the phone is the
+  password plus an authenticator code when the account has a second factor
+  (first guess from `/me`, corrected by the server's `needs`; a passkey-only
+  second factor is sent to the web app). The waiting request shows the address
+  the link went to and when the link stops working, with *Use a different
+  address* and *Cancel the change*. Every coded refusal is stated from
+  `l10n/email_change_messages.dart`, a refused address on its own field. Not
+  offline-cached. **The confirmation is still the web's**: the mailed link
+  opens `/profile/confirm-email` in the browser, which asks for a web sign-in
+  as the same account; opening it in the app needs platform association files
+  hosted outside `mobile/` (a tracked follow-up).
 - **Help** — More → You → Help opens the web help centre (`/help`) of the
   signed-in workspace in the browser; the app holds no copy of the guides. The
   address is the platform's tenant URL template from `GET /api/public-config`
