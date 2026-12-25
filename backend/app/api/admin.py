@@ -1565,10 +1565,11 @@ async def update_user(
     if body.email is not None or body.is_active is not None or body.role_names is not None:
         _authorize_target_mutation(current_user, target)
 
-    # The owner's sign-in address is the owner's alone to change, with their
-    # own account step-up (decisions §703, Owner model): a new address is
-    # the start of a takeover, and taking over the owner's account carries the
-    # ownership with it. Proved before any lock (a passkey proof commits).
+    # A new address is the start of a takeover, so three refusals come before
+    # any lock: one's own address (changed from the profile, decisions §973),
+    # a claim party's, and the owner's, which is the owner's alone to change
+    # (decisions §703, Owner model: taking over the owner's account carries
+    # the ownership with it).
     email_changes = body.email is not None and normalize_email(body.email) != normalize_email(
         target.email
     )
