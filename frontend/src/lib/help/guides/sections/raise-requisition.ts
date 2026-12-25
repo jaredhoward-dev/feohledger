@@ -67,7 +67,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'If you left the supplier\'s site or closed the tab or the panel before you finished, select {ui:catalogs.row.punchout} on the same catalog again. Under {ui:catalogs.punchout.resume.heading}, the panel lists the sessions you started on that catalog and have not converted yet, and {ui:catalogs.punchout.resume.open} takes you back into one. A cart that has come back waits there, marked {ui:catalogs.punchout.status.returned}, until you turn it into a requisition. The list shows only your own sessions, up to 20 of them, with returned carts first.'
+				text: "If you left the supplier's site or closed the tab or the panel before you finished, select {ui:catalogs.row.punchout} on the same catalog again. Under {ui:catalogs.punchout.resume.heading}, the panel lists the sessions you started on that catalog and have not converted yet, and {ui:catalogs.punchout.resume.open} takes you back into one. A cart that has come back waits there, marked {ui:catalogs.punchout.status.returned}, until you turn it into a requisition. The list shows only your own sessions, up to 20 of them, with returned carts first."
 			},
 			{
 				type: 'p',
