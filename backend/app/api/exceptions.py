@@ -916,7 +916,11 @@ async def bulk_resolve(
 @router.post(
     "/{exception_id}/resolve",
     responses=refusal_responses(
-        {400: "The decision is not valid for this exception.", 404: "No such exception."}
+        {
+            400: "The decision is not valid for this exception.",
+            404: "No such exception.",
+            409: "The exception is already resolved or dismissed.",
+        }
     ),
 )
 async def resolve_exception(

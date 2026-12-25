@@ -776,7 +776,13 @@ async def list_expense_ids(
     "",
     response_model=ExpenseResponse,
     status_code=status.HTTP_201_CREATED,
-    responses=refusal_responses({400: "Malformed report_id.", 404: "No such expense report."}),
+    responses=refusal_responses(
+        {
+            400: "Malformed report_id.",
+            404: "No such expense report.",
+            409: "The report is no longer a draft.",
+        }
+    ),
 )
 async def create_expense(
     body: ExpenseCreate,
@@ -1285,7 +1291,13 @@ async def get_expense(
 @router.patch(
     "/{expense_id}",
     response_model=ExpenseResponse,
-    responses=refusal_responses({400: "Malformed report_id.", 404: "No such expense or report."}),
+    responses=refusal_responses(
+        {
+            400: "Malformed report_id.",
+            404: "No such expense or report.",
+            409: "The expense's report is locked, or the target report is no longer a draft.",
+        }
+    ),
 )
 async def update_expense(
     expense_id: uuid.UUID,
@@ -1804,7 +1816,11 @@ async def update_report(
     "/{report_id}/expenses",
     response_model=ExpenseReportResponse,
     responses=refusal_responses(
-        {400: "Malformed expense id.", 404: "No such expense report or expense."}
+        {
+            400: "Malformed expense id.",
+            404: "No such expense report or expense.",
+            409: "The report is no longer a draft.",
+        }
     ),
 )
 async def attach_expenses(
