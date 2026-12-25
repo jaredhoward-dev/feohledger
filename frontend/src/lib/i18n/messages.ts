@@ -1,4 +1,4 @@
-// Type-only imports: the settings, portal, marketing, refusal, audit, workspaces, vendors and tax slices are lazy in every locale,
+// Type-only imports: the settings, portal, marketing, refusal, audit, workspaces, vendors, tax and payments slices are lazy in every locale,
 // English included, so nothing here may pull them into the entry chunk.
 import type { en } from './locales/en';
 import type { enHelp } from './locales/help/en';
@@ -10,6 +10,7 @@ import type { enAudit } from './locales/audit/en';
 import type { enWorkspaces } from './locales/workspaces/en';
 import type { enVendors } from './locales/vendors/en';
 import type { enTax } from './locales/tax/en';
+import type { enPayments } from './locales/payments/en';
 
 // The catalogue shape: every locale module is `... satisfies Messages`,
 // so a missing or extra key is a compile error. Values are plain strings
@@ -30,6 +31,7 @@ export type AuditMessages = typeof enAudit;
 export type WorkspacesMessages = typeof enWorkspaces;
 export type VendorsMessages = typeof enVendors;
 export type TaxMessages = typeof enTax;
+export type PaymentsMessages = typeof enPayments;
 
 /** Each slice's shape, by name. Adding a slice starts here. */
 export type SliceMessages = {
@@ -42,6 +44,7 @@ export type SliceMessages = {
 	workspaces: WorkspacesMessages;
 	vendors: VendorsMessages;
 	tax: TaxMessages;
+	payments: PaymentsMessages;
 };
 
 export type SliceName = keyof SliceMessages;

@@ -30,6 +30,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.file_proxy import serve_owned_file
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -428,7 +429,12 @@ async def list_contract_ids(
     return MatchingIdsResponse(ids=ids, total=total, truncated=total > len(ids))
 
 
-@router.post("", response_model=ContractResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ContractResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({400: "`vendor_id` names no vendor in this workspace."}),
+)
 async def create_contract(
     body: ContractCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -565,7 +571,13 @@ def _refuse_places_beyond_contract_currency(contract, payload: dict, body) -> No
     refuse_places_beyond(values, currency)
 
 
-@router.patch("/{contract_id}", response_model=ContractResponse)
+@router.patch(
+    "/{contract_id}",
+    response_model=ContractResponse,
+    responses=refusal_responses(
+        {400: "`vendor_id` names no vendor in this workspace.", 404: "No such contract."}
+    ),
+)
 async def update_contract(
     contract_id: uuid.UUID,
     body: ContractUpdate,
@@ -680,7 +692,13 @@ async def delete_contract(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/{contract_id}/upload", response_model=ContractResponse)
+@router.post(
+    "/{contract_id}/upload",
+    response_model=ContractResponse,
+    responses=refusal_responses(
+        {400: "The file was refused (type, size or content).", 404: "No such contract."}
+    ),
+)
 async def upload_document(
     contract_id: uuid.UUID,
     file: UploadFile = File(...),
@@ -788,7 +806,16 @@ async def cancel_contract(
     return await _transition("cancel", contract_id, db, user, org_id)
 
 
-@router.post("/{contract_id}/renew", response_model=ContractResponse)
+@router.post(
+    "/{contract_id}/renew",
+    response_model=ContractResponse,
+    responses=refusal_responses(
+        {
+            400: "The new `end_date` is not after the current one.",
+            404: "No such contract.",
+        }
+    ),
+)
 async def renew_contract(
     contract_id: uuid.UUID,
     body: ContractRenew,
@@ -912,7 +939,10 @@ async def bulk_contract_status(
     )
 
 
-@router.post("/bulk/export")
+@router.post(
+    "/bulk/export",
+    responses=refusal_responses({404: "None of the named contracts is in scope."}),
+)
 async def bulk_export_contracts(
     body: ContractBulkExportRequest,
     db: AsyncSession = Depends(get_tenant_db),

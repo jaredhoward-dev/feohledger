@@ -727,16 +727,38 @@ def awaiting_review(invoice: Invoice) -> bool:
     return invoice.status == InvoiceStatus.ready_for_review
 
 
-async def review_round_of(db: AsyncSession, invoice_id: uuid.UUID) -> int:
-    """The invoice's review round (``email_action_token.round_from_state_data``:
-    rounds ended by a rejection or a recall), read from its workflow instance.
-    No instance is round 0. The one reading both sides of an out-of-app
-    approval use: :func:`approval_message_facts` when a message is minted, and
-    the email, Slack and Teams doors against the locked row (decisions §379)."""
+def start_review_round(invoice: Invoice) -> None:
+    """Count a new review round on ``invoice``'s own row: a rejection, a recall,
+    or a discarded signed chain ended the last one. Called at each of those
+    moments whether or not the invoice has a workflow instance, so a workspace
+    with no active workflow still retires the earlier round's links (decisions
+    §956). The instance's ``email_action_token.ROUND_COUNTERS`` are still
+    written beside it where an instance exists."""
+    invoice.review_round = (invoice.review_round or 0) + 1
+
+
+async def review_round_of(db: AsyncSession, invoice: Invoice) -> int:
+    """The invoice's review round: rounds ended by a rejection, a recall or a
+    discarded signed chain. Read from the row (``invoices.review_round``,
+    :func:`start_review_round`), and from the workflow instance's counters
+    (``email_action_token.round_from_state_data``), taking the larger.
+
+    The row is the record; the instance is read too because a deploy migrates
+    while the previous release serves (``docs/database.md`` § Migration safety
+    checks), and that release counts a round on the instance only. Without the
+    larger of the two, a rejection in that window would leave the row one
+    round behind, and a link from the round it ended would verify again. The
+    migration copied every instance's count onto its row, so the two agree for
+    every invoice the old release did not touch (decisions §956).
+
+    The one reading both sides of an out-of-app approval use:
+    :func:`approval_message_facts` when a message is minted, and the email,
+    Slack and Teams doors against the locked row (decisions §379)."""
     from app.services.email_action_token import round_from_state_data
 
-    instance = await get_workflow_instance(db, invoice_id)
-    return round_from_state_data(instance.state_data if instance is not None else None)
+    instance = await get_workflow_instance(db, invoice.id)
+    held = round_from_state_data(instance.state_data if instance is not None else None)
+    return max(invoice.review_round or 0, held)
 
 
 async def approval_message_facts(db: AsyncSession, invoice: Invoice) -> str:
@@ -747,7 +769,7 @@ async def approval_message_facts(db: AsyncSession, invoice: Invoice) -> str:
     messages without anyone having to click them."""
     from app.services.email_action_token import digest_of_invoice
 
-    return digest_of_invoice(invoice, review_round=await review_round_of(db, invoice.id))
+    return digest_of_invoice(invoice, review_round=await review_round_of(db, invoice))
 
 
 def refuse_unless_in_review(invoice: Invoice) -> None:
@@ -1040,6 +1062,7 @@ async def review_refusals(
     sole_user: SoleUserLookup | None = None,
     approval_config: dict | None = None,
     approvers: ApproverLookup | None = None,
+    recorded_keyers: Collection[uuid.UUID] | None = None,
 ) -> dict[str, dict | None]:
     """What ``POST /approve`` and ``POST /reject`` would answer ``actor`` for
     ``invoice`` right now: ``{"approve": refusal | None, "reject": refusal |
@@ -1054,6 +1077,12 @@ async def review_refusals(
 
     * the permission ``require_permission(invoice.approve)`` checks;
     * :func:`refuse_unless_in_review`;
+    * for an invoice still without a workflow instance, the segregation set
+      the door judges once it has given it one: whoever the audit trail says
+      keyed the bill by hand joins it (``workflow_engine.
+      recorded_keyers_by_invoice``, decisions §891, §955), on a view of the
+      invoice (``approval_chain.with_implicated_actors``), so nothing is
+      written;
     * :func:`_identity_gates`, :func:`_figure_gates`;
     * for a chain, :func:`_chain_level_gate`,
       ``approval_chain.refuse_before_escalation`` and
@@ -1071,8 +1100,8 @@ async def review_refusals(
     review stage only.
 
     ``instance`` / ``receipt_recorders`` / ``inspection_recorders`` /
-    ``sole_user`` / ``approval_config`` / ``approvers`` let
-    :func:`review_refusals_by_invoice` hand in a page's worth resolved up front
+    ``sole_user`` / ``approval_config`` / ``approvers`` / ``recorded_keyers``
+    let :func:`review_refusals_by_invoice` hand in a page's worth resolved up front
     (the same seam :func:`approve_invoice` gives bulk approve); left out, each
     is looked up here.
     """
@@ -1104,6 +1133,16 @@ async def review_refusals(
         instance = await get_workflow_instance(db, invoice.id)
     if approval_config is None:
         approval_config = await resolve_approval_config(db, invoice, instance)
+    if instance is None:
+        # The door creates the instance before its gates, and that stamps the
+        # trail's keyers (decisions §891, §955).
+        if recorded_keyers is None:
+            from app.services.workflow_engine import recorded_keyers_by_invoice
+
+            recorded_keyers = (await recorded_keyers_by_invoice(db, [invoice])).get(invoice.id, ())
+        from app.services.approval_chain import with_implicated_actors
+
+        invoice = with_implicated_actors(invoice, recorded_keyers)
     actor_roles = {r.name for r in actor.roles} if actor.roles else set()
     try:
         await _identity_gates(
@@ -1210,7 +1249,9 @@ async def review_refusals_by_invoice(
     ``ApproverLookup`` so each named approver's delegate and standing is read
     once per call, not once per row. A caller that already loaded the
     instances, configs or lookup (the "awaiting my decision" queue) hands them
-    in. Only an invoice that reaches the gates needs any of it: a caller
+    in. The trail's hand keyers of the rows with no instance are read in one
+    query too (``workflow_engine.recorded_keyers_by_invoice``, decisions §955).
+    Only an invoice that reaches the gates needs any of it: a caller
     without ``invoice.approve`` and a row not awaiting review are answered
     before any lookup, so a page with neither pays nothing. What stays per row
     is the structuring guard's same-vendor spend when that guard is on.
@@ -1230,8 +1271,11 @@ async def review_refusals_by_invoice(
         if holds_any_permission(actor, {PERM_INVOICE_APPROVE})
         else []
     )
+    from app.services.workflow_engine import recorded_keyers_by_invoice
+
     receivers: dict[uuid.UUID, frozenset[str]] = {}
     inspectors: dict[uuid.UUID, frozenset[str]] = {}
+    keyers: dict[uuid.UUID, tuple[uuid.UUID, ...]] = {}
     if gated:
         if instances is None:
             rows = await db.execute(
@@ -1244,6 +1288,9 @@ async def review_refusals_by_invoice(
             approval_configs = await approval_configs_by_invoice(db, gated, instances)
         receivers = await receipt_recorders_by_invoice(db, gated)
         inspectors = await inspection_recorders_by_invoice(db, gated)
+        keyers = await recorded_keyers_by_invoice(
+            db, [inv for inv in gated if instances.get(inv.id) is None]
+        )
     instances = instances or {}
     approval_configs = approval_configs or {}
     if approvers is None:
@@ -1281,6 +1328,7 @@ async def review_refusals_by_invoice(
             sole_user=sole_user,
             approval_config=approval_configs.get(inv.id),
             approvers=approvers,
+            recorded_keyers=keyers.get(inv.id, ()),
         )
         for inv in invoices
     }
@@ -1370,6 +1418,7 @@ async def reset_signed_chain_on_change(
     state = dict(instance.state_data or {})
     state["chain_reset_count"] = int(state.get("chain_reset_count") or 0) + 1
     instance.state_data = state
+    start_review_round(invoice)
     if approval_config is None:
         approval_config = await resolve_approval_config(db, invoice, instance)
     rerouted = False
@@ -1867,6 +1916,9 @@ async def reject_invoice(
         raised_by_user_id=None,
     )
 
+    # A new review round, counted on the row with or without an instance: a
+    # link minted before the rejection binds the round it ends (decisions §956).
+    start_review_round(invoice)
     instance = await get_workflow_instance(db, invoice.id)
     if instance:
         await complete_current_step(db, instance, "rejected")
@@ -2174,11 +2226,13 @@ async def recall_approval(
         "approval_date": invoice.approval_date.isoformat() if invoice.approval_date else None,
     }
     add_implicated_actor(invoice, actor_id)
+    # The new review round is counted BEFORE the transition, on the row with
+    # or without an instance (decisions §956): entering review tells the
+    # approvers (decisions §667), and their Approve links bind the round they
+    # are minted in.
+    start_review_round(invoice)
     instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
-        # The new review round is counted BEFORE the transition: entering
-        # review tells the approvers (decisions §667), and their Approve links
-        # bind the round they are minted in.
         state_data = dict(instance.state_data or {})
         state_data["recall_count"] = state_data.get("recall_count", 0) + 1
         clear_chain_state(state_data)
@@ -2279,7 +2333,9 @@ async def segregated_from_approving(db: AsyncSession, invoice: Invoice) -> froze
     cannot disagree with approving:
 
     * segregation of duties — the implicated actors (uploader ∪
-      ``segregation_actor_ids``, ``approval_chain.implicated_actors``), whoever
+      ``segregation_actor_ids``, ``approval_chain.implicated_actors``; with no
+      workflow instance yet, also the audit trail's hand keyers the approval
+      would stamp, decisions §955), whoever
       hand-recorded a live goods receipt on its PO, and whoever hand-recorded a
       manual quality inspection of those goods. Empty when the approval step
       opts out (``require_segregation: false``), as every segregation check
@@ -2315,6 +2371,12 @@ async def segregated_from_approving(db: AsyncSession, invoice: Invoice) -> froze
     approval_config = await resolve_approval_config(db, invoice, instance)
     if approval_config.get("require_segregation", True) is not False:
         refused |= implicated_actors(invoice)
+        if instance is None:
+            # The trail's hand keyers, whom the approval stamps first (§955).
+            from app.services.workflow_engine import recorded_keyers_by_invoice
+
+            keyers = await recorded_keyers_by_invoice(db, [invoice])
+            refused |= {str(x) for x in keyers.get(invoice.id, ())}
         refused |= {str(x) for x in await receipt_recorders(db, invoice)}
         refused |= {str(x) for x in await inspection_recorders(db, invoice)}
     return frozenset(refused)

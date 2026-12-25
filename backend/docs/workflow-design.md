@@ -96,8 +96,10 @@ Every path that creates an `Invoice` calls
 §891), or `create_workflow_instances` when it creates many together, as the
 CSV import does for a file's rows (decisions §943);
 `tests/test_invoice_workflow_instance.py` fails on one that does neither.
-The instance is where a chain's levels, the review round that approval links
-bind and an ERP push's claim are recorded.
+The instance is where a chain's levels and an ERP push's claim are recorded.
+The review round that approval links bind is kept on the invoice's own row
+(`invoices.review_round`, decisions §956), so it is counted for an invoice
+with no instance too.
 
 An invoice stored without one, before that held for every path, gets it from the
 first write that needs it, through `ensure_workflow_instance`: `/complete`, an
@@ -118,7 +120,16 @@ approves it unattended: `/complete`'s amount floor and the extraction worker's
 auto-approve both leave it to a person, whichever write created the instance.
 Creating it also reads the audit trail once for who keyed the bill by hand while
 it was a draft, and adds them to `segregation_actor_ids`; `keyed_by_hand()` reads
-the same trail wherever the instance carries no marker.
+the same trail wherever the instance carries no marker. The readers judge an
+invoice still without an instance on that same set: `review.review_refusals`
+(the page's verdict, the "awaiting my decision" queue, the notifications) adds
+the trail's keyers with the door's own `add_implicated_actor`, on a view of the
+invoice that is never written, so the page refuses the keyer Approve exactly as
+the door does; the reviewer picker and `POST /invoices/{id}/assign`
+(`review.segregated_from_approving`) leave the keyer out too. One function
+reads the trail for all of them,
+`workflow_engine.recorded_keyers_by_invoice`, in one query for a page of
+invoices (decisions §955).
 
 **The escalation sweep creates it for an invoice in review** (decisions §941).
 Only under a workflow whose approval step is a chain: without one nothing can
@@ -958,7 +969,9 @@ and `new → done`; from `rejected` the way back is resubmit, to
 own: a row already at `new` with a stamp is submitted for review whatever the
 workflow says (`api/workflow.approval_applies`), and the floor never fires for
 it. Recalling or rejecting also starts a new **review round**
-(`rejection_count` + `recall_count`; a reset of a signed approval chain adds
+(`invoices.review_round`, kept on the row so it is counted with or without a
+workflow instance, decisions §956; an instance also keeps `rejection_count` +
+`recall_count`, and a reset of a signed approval chain adds
 `chain_reset_count`), and an Approve link in an email, Slack or
 Teams message from an earlier round stops working
 ([email-approval.md](email-approval.md)). The exception agents that would fill

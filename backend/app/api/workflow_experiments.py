@@ -37,6 +37,7 @@ from app.api.deps import (
     holds_any_role,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import ActionRefusal, role_not_permitted
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice
@@ -325,7 +326,12 @@ async def _record_controls(
 # ---------------------------------------------------------------------------
 
 
-@router.post("", response_model=ExperimentResponse, status_code=201)
+@router.post(
+    "",
+    response_model=ExperimentResponse,
+    status_code=201,
+    responses=refusal_responses({404: "No such workflow definition."}),
+)
 async def create_experiment(
     body: ExperimentCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -392,7 +398,13 @@ async def create_experiment(
 # ---------------------------------------------------------------------------
 
 
-@router.patch("/{experiment_id}", response_model=ExperimentResponse)
+@router.patch(
+    "/{experiment_id}",
+    response_model=ExperimentResponse,
+    responses=refusal_responses(
+        {404: "No such experiment.", 409: "Only a draft experiment can be edited."}
+    ),
+)
 async def update_experiment(
     experiment_id: uuid.UUID,
     body: ExperimentUpdate,

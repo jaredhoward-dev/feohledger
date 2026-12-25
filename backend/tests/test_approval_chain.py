@@ -1091,6 +1091,8 @@ def _signed_banded_chain(amount: str, signer):
         currency="USD",
         vendor_id=None,
         status=InvoiceStatus.ready_for_review,
+        # The row counts its own review round since migration 0208 (§956).
+        review_round=1,
     )
     inst = _make_instance(state_data={"rejection_count": 1})
     assert init_chain_for_invoice(inst, invoice, _BANDED, org_settings=None)
@@ -1198,6 +1200,7 @@ async def test_a_chain_reset_starts_a_new_review_round(field):
         )
     after_round = round_from_state_data(inst.state_data)
     assert after_round == before_round + 1
+    assert invoice.review_round == after_round  # counted on the row too (§956)
     assert inst.state_data["rejection_count"] == 1  # the other counters are kept
     assert digest_of_invoice(invoice, review_round=after_round) != before_digest
 

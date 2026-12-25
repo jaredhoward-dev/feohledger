@@ -307,7 +307,8 @@ async def test_no_signature_or_link_of_the_old_chain_carries_over(realdb):
     levels[1]["parallel_mode"] = "ALL"
     await _give_chain(realdb, invoice_id, levels, 1)
     async with realdb.sessionmaker("a")() as s:
-        old_round = await review_round_of(s, invoice_id)
+        row = await s.get(Invoice, invoice_id)
+        old_round, old_row_round = await review_round_of(s, row), row.review_round
 
     assert (await _replace(realdb, invoice_id)).status_code == 200
     _, instance = await _rows(realdb, invoice_id)
@@ -319,7 +320,9 @@ async def test_no_signature_or_link_of_the_old_chain_carries_over(realdb):
     assert (discarded["user_id"], discarded["name"]) == (manager, "Old first")
     async with realdb.sessionmaker("a")() as s:
         # What an Approve link binds, so the old ones no longer verify.
-        assert await review_round_of(s, invoice_id) == old_round + 1
+        assert await review_round_of(s, await s.get(Invoice, invoice_id)) == old_round + 1
+        # Counted on the invoice's own row too, where the round is kept (§956).
+        assert (await s.get(Invoice, invoice_id)).review_round == old_row_round + 1
         steps = await s.scalars(
             select(WorkflowStep).where(
                 WorkflowStep.instance_id == instance.id, WorkflowStep.completed_at.is_(None)
@@ -475,7 +478,7 @@ async def test_the_old_steps_come_back_when_an_edit_makes_them_apply(realdb, rai
     await _edit(realdb, invoice_id, raises, amount="10001.00")
     assert (await _replace(realdb, invoice_id)).status_code == 200
     async with realdb.sessionmaker("a")() as s:
-        replaced_round = await review_round_of(s, invoice_id)
+        replaced_round = await review_round_of(s, await s.get(Invoice, invoice_id))
 
     # Still inside the unreadable level: the replacement stands.
     await _edit(realdb, invoice_id, lowers, amount="10002.00")
@@ -489,7 +492,7 @@ async def test_the_old_steps_come_back_when_an_edit_makes_them_apply(realdb, rai
     assert instance.definition_id == before.definition_id
     assert [lv["name"] for lv in chain_state_of(instance.state_data)["levels"]] == ["CFO"]
     async with realdb.sessionmaker("a")() as s:
-        assert await review_round_of(s, invoice_id) == replaced_round + 1
+        assert await review_round_of(s, await s.get(Invoice, invoice_id)) == replaced_round + 1
         rows = (
             await s.scalars(
                 select(AuditLog).where(

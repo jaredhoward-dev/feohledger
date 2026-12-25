@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL
 from app.api.refusals import coded_refusal
 from app.config import settings
@@ -264,7 +265,11 @@ async def get_adapter_providers(
     return _view(org)
 
 
-@router.put("/{block}", response_model=AdapterProvidersResponse)
+@router.put(
+    "/{block}",
+    response_model=AdapterProvidersResponse,
+    responses=refusal_responses({404: "No such provider block."}),
+)
 async def update_adapter_provider(
     block: str,
     body: dict[str, Any] = Body(...),

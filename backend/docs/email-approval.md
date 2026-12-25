@@ -43,9 +43,13 @@ The digest also binds the invoice's **review round** (`docs/decisions.md`
 approval (`recall_count`), and by a change that discarded a signed approval
 chain (`chain_reset_count`, `review.reset_signed_chain_on_change`, which can
 follow a GL / cost-centre / department recode the eight facts do not bind),
-all in the invoice's
-`WorkflowInstance.state_data` (`email_action_token.round_from_state_data`,
-read by `services/review.review_round_of`). A message belongs to the round it
+counted on the invoice's own row (`invoices.review_round`,
+`review.start_review_round`) and, where it has one, in its
+`WorkflowInstance.state_data` too (`email_action_token.round_from_state_data`).
+`services/review.review_round_of` reads the larger of the two: the row is the
+record, so a workspace with no active workflow still counts its rounds, and the
+instance is read while a deploy rolls, since the previous release counts there
+only (`docs/decisions.md` §956). A message belongs to the round it
 was sent in, so after a recall, or an in-app reject and resubmit, the earlier
 round's Approve link answers "This invoice changed after this message was
 sent" even when the eight facts above are unchanged — line items, tax and the
@@ -53,7 +57,8 @@ reason the approval was recalled are not among them. Round 0 leaves the digest
 byte for byte as it was before the round was bound, so links for an invoice
 never rejected or recalled kept working across the deploy; links already sent
 for an invoice in a later round stopped working then, which costs that
-reviewer one sign-in. An invoice with no workflow instance stays at round 0.
+reviewer one sign-in. Moving the round onto the row (migration 0208) copied
+each instance's count, so no link's digest changed then.
 
 Because the signing key is held only by the platform (sops + KMS in deployed
 envs), the token cannot be forged, and flipping the action, the invoice, or the

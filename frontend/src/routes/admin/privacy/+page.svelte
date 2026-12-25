@@ -24,6 +24,7 @@
 	import { authErrorMessage } from '#lib/api/authRefusals.ts';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
+	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { PERM_VENDOR_BANK_CHANGE_APPROVE } from '#lib/types/admin.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
@@ -47,7 +48,12 @@
 		subjectTypeLabelKey,
 		type SubjectType
 	} from '#lib/types/privacy.ts';
-	import type { DataSubjectRequestSummary, DSARResponse, ErasureResponse } from '#lib/types/privacy.ts';
+	import type {
+		DataSubjectRequestSummary,
+		DSARResponse,
+		ErasureResponse,
+		UnattributedChangeRequest
+	} from '#lib/types/privacy.ts';
 
 	// RBAC: the backend gates every /api/privacy endpoint to admin only (the
 	// privacy-officer privilege) and 403s the rest.
@@ -109,6 +115,22 @@
 
 	// ── DSAR export ──────────────────────────────────────────────────────
 	let dsarResult = $state<DSARResponse | null>(null);
+	// A merged duplicate's erasure left these on the vendor it went into
+	// (decisions §954): shown until the next erasure, for a person to check.
+	let unattributed = $state<UnattributedChangeRequest[]>([]);
+	// Each line opens the change requests at that request's own status, and
+	// carries the start of its id: two requests of one type are otherwise the
+	// same line, and the list opens on Pending alone.
+	const CHANGE_REQUEST_STATUSES = ['pending', 'approved', 'rejected'];
+	function unattributedHref(req: UnattributedChangeRequest): string {
+		const status = CHANGE_REQUEST_STATUSES.includes(req.status) ? req.status : 'all';
+		return `/vendors/change-requests?status=${status}`;
+	}
+	const UNATTRIBUTED_TYPE_KEYS: Record<string, MessageKey> = {
+		bank_details: 'admin.privacy.unattributed.type.bankDetails',
+		tax_id: 'admin.privacy.unattributed.type.taxId',
+		email: 'admin.privacy.unattributed.type.email'
+	};
 	let dsarCopied = $state(false);
 
 	// ── Unmasked banking (vendor_contact only) ───────────────────────────
@@ -278,6 +300,7 @@
 			});
 			erasing = false;
 			toastErased(res);
+			unattributed = res.unattributed_change_requests ?? [];
 			identifier = '';
 			formBeforeRetry = null;
 			await loadRequests();
@@ -537,6 +560,25 @@
 				</button>
 			</div>
 		</form>
+		{#if unattributed.length > 0}
+			<section class="unattributed-notice" role="status" data-testid="erasure-unattributed">
+				<h3>{m('admin.privacy.unattributed.title')}</h3>
+				<p>{m('admin.privacy.unattributed.body', { count: unattributed.length })}</p>
+				<ul>
+					{#each unattributed as req (req.request_id)}
+						<li data-request-id={req.request_id}>
+							<a href={unattributedHref(req)}>
+								{UNATTRIBUTED_TYPE_KEYS[req.change_type]
+									? m(UNATTRIBUTED_TYPE_KEYS[req.change_type])
+									: req.change_type}
+							</a>
+							<code>{req.request_id.slice(0, 8)}</code>
+						</li>
+					{/each}
+				</ul>
+				<p><a href="/vendors/change-requests">{m('admin.privacy.unattributed.link')}</a></p>
+			</section>
+		{/if}
 	</div>
 
 	<h2 class="section-heading">{m('admin.privacy.history.title')}</h2>
@@ -1109,6 +1151,32 @@
 
 	.justification-label {
 		margin-top: 0.75rem;
+	}
+
+	/* Change requests a merged duplicate's erasure could not attribute (§954):
+	   the same warning tint + on-tint pair as the cut-short export below. */
+	.unattributed-notice {
+		margin: 0.75rem 0 0;
+		padding: 0.5rem 0.75rem;
+		border-radius: 4px;
+		background: var(--warning-tint);
+		color: var(--warning-on-tint);
+		font-size: 0.85rem;
+	}
+
+	.unattributed-notice h3 {
+		margin: 0 0 0.25rem;
+		font-size: 0.9rem;
+	}
+
+	.unattributed-notice p,
+	.unattributed-notice ul {
+		margin: 0.25rem 0;
+	}
+
+	.unattributed-notice a {
+		color: inherit;
+		text-decoration: underline;
 	}
 
 	/* An inline export that was cut short. Warning tint + its on-tint text, the

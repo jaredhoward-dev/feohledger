@@ -263,6 +263,7 @@ export const messages = {
 	'audit.action.organization.match_rule_removed': "Regla de conciliación con OC quitada",
 	'audit.action.organization.provider_config_updated': "Configuración del proveedor actualizada",
 	'audit.action.organization.device_sessions_updated': "Política de inicio de sesión en la app móvil actualizada",
+	'audit.action.organization.mfa_requirement_enabled': "Segundo factor obligatorio: sesiones solo con contraseña cerradas",
 	'audit.action.organization.company_profile_updated': "Perfil de la empresa actualizado",
 	'audit.action.organization.residency_updated': "Residencia de datos actualizada",
 	'audit.action.organization.scim_token_minted': "Token SCIM emitido",

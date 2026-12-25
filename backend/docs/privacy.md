@@ -243,6 +243,22 @@ vendor a request is on does not say whose data it is (decisions §917).
   Erasing a duplicate therefore closes its pending request even though that now
   waits on the canonical. A request staged before migration 0191 and moved since
   carries no trace of the duplicate; erasing the canonical clears it.
+- **What a duplicate's erasure cannot attribute is listed** (decisions §954).
+  When the vendor erased was merged into another, the erasure looks at the
+  vendor it went into, and at whatever that vendor was merged into later
+  (the vendor's own merge record, or the `vendor.merged` audit row of a merge
+  older than migration 0128). Every change request there with no recorded
+  origin, that a merge may have moved there and that still holds a value, is
+  left as it is and named in `unattributed_change_requests`: each entry's
+  `request_id`, `vendor_id`, `change_type` and `status`, never the proposed
+  value. The list is in the erasure's response and in its `privacy.erasure`
+  audit row, and `record_counts.change_requests_origin_unknown` counts it on
+  the request history, a re-run that finds nothing else to erase included. A
+  person checks each against the supplier; if it was the duplicate's, reject
+  the request, or erase the canonical when the two were the same supplier.
+  The erasure does not clear them itself: any of them may be the canonical's
+  own, and clearing a supplier's pending bank change on a guess is a decision
+  only its reviewer may make.
 
 #### Internal fraud-control notes
 
@@ -649,6 +665,10 @@ workspace's owner and proceed:
   workflow, since one person would then hold two of its seats; and, for a
   seat, allowed to approve the amount (a CFO's seat under a CFO limit goes
   only to a CFO). A workspace with no owner refuses.
+- **The admins are told which workflows moved** (decisions §957), and each
+  level that now names the owner alone: an invoice the owner enters there is
+  refused to its one approver by segregation of duties and waits until an
+  admin adds another (`approvals_handed_over`, [notifications.md](notifications.md)).
 - **An owner cannot erase someone into their own seat.** When the owner is who
   asks for the workspace's erasure, a seat or a workflow refuses as above; an
   assignment still moves. Another admin may ask, or an admin reassigns it.

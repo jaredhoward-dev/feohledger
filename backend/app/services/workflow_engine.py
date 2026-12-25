@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
@@ -1151,23 +1151,65 @@ async def _stamp_recorded_keyers(db: AsyncSession, invoice: Invoice) -> None:
     hand while it was a draft: what :func:`record_hand_keying` stamps, for a bill
     keyed while it had no instance to say so (decisions §891). A no-op for every
     bill that was never taken over."""
+    from app.services.approval_chain import add_implicated_actor
+
+    for keyer in (await recorded_keyers_by_invoice(db, [invoice])).get(invoice.id, ()):
+        add_implicated_actor(invoice, keyer)
+
+
+async def recorded_keyers_by_invoice(
+    db: AsyncSession, invoices: Collection[Invoice]
+) -> dict[uuid.UUID, tuple[uuid.UUID, ...]]:
+    """``{invoice_id: keyers}``: whoever the audit trail says keyed each bill by
+    hand while it was a draft (:func:`keyers_in_trail`), in one query for the
+    lot. Only bills the trail shows taken over (:data:`MANUAL_ENTRY_ACTION`) have
+    their trail read; every other invoice is absent.
+
+    The one reading of the trail: :func:`ensure_workflow_instance` stamps what
+    it answers when it gives an invoice its instance, and the review verdict
+    judges an invoice still without one as if it had (decisions §891, §955)."""
+    if not invoices:
+        return {}
+    by_id = {inv.id: inv for inv in invoices}
+    taken_over = select(AuditLog.entity_id).where(
+        AuditLog.entity_type == "invoice",
+        AuditLog.entity_id.in_(list(by_id)),
+        AuditLog.action == MANUAL_ENTRY_ACTION,
+    )
     rows = (
         await db.execute(
-            select(AuditLog.action, AuditLog.actor_id, AuditLog.details)
+            select(
+                AuditLog.entity_id,
+                AuditLog.correlation_id,
+                AuditLog.action,
+                AuditLog.actor_id,
+                AuditLog.details,
+            )
             .where(
-                AuditLog.correlation_id == invoice.correlation_id,
-                AuditLog.entity_id == invoice.id,
                 AuditLog.entity_type == "invoice",
+                AuditLog.entity_id.in_(taken_over),
+                AuditLog.correlation_id.in_({inv.correlation_id for inv in invoices}),
             )
             .order_by(AuditLog.created_at)
         )
     ).all()
-    if not any(row.action == MANUAL_ENTRY_ACTION for row in rows):
-        return
-    from app.services.approval_chain import add_implicated_actor
+    trails: dict[uuid.UUID, list] = {}
+    for entity_id, correlation_id, action, actor_id, details in rows:
+        # The invoice's own correlation id, as the single read had it.
+        if by_id[entity_id].correlation_id == correlation_id:
+            trails.setdefault(entity_id, []).append((action, actor_id, details))
+    return {invoice_id: keyers_in_trail(trail) for invoice_id, trail in trails.items()}
 
+
+def keyers_in_trail(
+    trail: Iterable[tuple[str, uuid.UUID | None, dict | None]],
+) -> tuple[uuid.UUID, ...]:
+    """Whoever an invoice's trail, ``(action, actor_id, details)`` oldest first,
+    shows keying it by hand while it was a draft, in the order they first did.
+    Empty for a bill never taken over."""
+    keyers: list[uuid.UUID] = []
     taken_over = keying = False
-    for action, actor_id, details in rows:
+    for action, actor_id, details in trail:
         details = details or {}
         if action == MANUAL_ENTRY_ACTION:
             taken_over = keying = True
@@ -1176,13 +1218,14 @@ async def _stamp_recorded_keyers(db: AsyncSession, invoice: Invoice) -> None:
             keyed = details.get("via") != "bulk_status"
         else:
             keyed = keying and action in _KEYING_ACTIONS
-        if keyed and actor_id is not None:
-            add_implicated_actor(invoice, actor_id)
+        if keyed and actor_id is not None and actor_id not in keyers:
+            keyers.append(actor_id)
         # Out of draft an edit is a reviewer's correction; back in draft, once
         # the bill was taken over, it keys figures again.
         moved_to = details.get("new_status")
         if moved_to is not None:
             keying = taken_over and moved_to == InvoiceStatus.new.value
+    return tuple(keyers)
 
 
 async def record_hand_keying(

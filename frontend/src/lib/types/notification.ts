@@ -31,7 +31,8 @@ export type NotificationEventType =
 	| 'payment_run_cfo_approved'
 	| 'partner_linked'
 	| 'erasure_deferred'
-	| 'erasure_extension_undelivered';
+	| 'erasure_extension_undelivered'
+	| 'approvals_handed_over';
 
 export interface Notification {
 	id: string;
@@ -112,7 +113,8 @@ export const EVENT_LABEL_KEYS: Record<NotificationEventType, MessageKey> = {
 	payment_run_cfo_approved: 'profile.notifications.event.paymentRunCfoApproved',
 	partner_linked: 'profile.notifications.event.partnerLinked',
 	erasure_deferred: 'profile.notifications.event.erasureDeferred',
-	erasure_extension_undelivered: 'profile.notifications.event.erasureExtensionUndelivered'
+	erasure_extension_undelivered: 'profile.notifications.event.erasureExtensionUndelivered',
+	approvals_handed_over: 'profile.notifications.event.approvalsHandedOver'
 };
 
 /**
@@ -137,5 +139,6 @@ export const EVENT_ORDER: NotificationEventType[] = [
 	'payment_run_cfo_approved',
 	'partner_linked',
 	'erasure_deferred',
-	'erasure_extension_undelivered'
+	'erasure_extension_undelivered',
+	'approvals_handed_over'
 ];

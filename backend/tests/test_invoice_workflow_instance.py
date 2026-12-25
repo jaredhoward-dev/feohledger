@@ -314,7 +314,43 @@ async def test_a_rejection_and_a_recall_each_start_a_new_review_round(realdb):
             resp = await c.post(f"/api/invoices/{url}", json={"reason": "Wrong amount"})
             assert resp.status_code == 200, resp.text
     async with realdb.sessionmaker("a")() as s:
-        assert [await review_round_of(s, i) for i in (rejected, approved)] == [1, 1]
+        rows = [await s.get(Invoice, i) for i in (rejected, approved)]
+        assert [await review_round_of(s, row) for row in rows] == [1, 1]
+        # Counted on the row as well as on the instance (decisions §956).
+        assert [row.review_round for row in rows] == [1, 1]
+
+
+async def test_a_round_is_counted_where_the_workspace_has_no_workflow(realdb):
+    """No active workflow, so no instance to count on: a rejection and a recall
+    still start a new round, on the invoice's own row, and a link minted in
+    the earlier round stops verifying (decisions §956)."""
+    from app.services.review import approval_message_facts, review_round_of
+
+    async with realdb.sessionmaker("a")() as s:
+        for definition in (await s.execute(select(WorkflowDefinition))).scalars():
+            definition.is_active = False
+        await s.commit()
+    rejected = await _stored(realdb)
+    approved = await _stored(
+        realdb, InvoiceStatus.approved, approved_by="Someone", approved_by_user_id=uuid.uuid4()
+    )
+    async with realdb.sessionmaker("a")() as s:
+        before = {
+            i: await approval_message_facts(s, await s.get(Invoice, i))
+            for i in (rejected, approved)
+        }
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for url in (f"{rejected}/reject", f"{approved}/recall-approval"):
+            resp = await c.post(f"/api/invoices/{url}", json={"reason": "Wrong amount"})
+            assert resp.status_code == 200, resp.text
+    assert await _instances(realdb, rejected) == []
+    assert await _instances(realdb, approved) == []
+    async with realdb.sessionmaker("a")() as s:
+        for invoice_id in (rejected, approved):
+            row = await s.get(Invoice, invoice_id)
+            assert row.review_round == 1
+            assert await review_round_of(s, row) == 1
+            assert await approval_message_facts(s, row) != before[invoice_id]
 
 
 async def test_a_draft_is_submitted_by_its_own_entitys_workflow(realdb):
@@ -515,6 +551,136 @@ async def test_the_trail_names_who_keyed_a_bill_already_in_review(realdb):
     assert (await _invoice(realdb, invoice_id)).segregation_actor_ids == [keyer]
 
 
+def test_the_trail_names_its_keyers_once_each_in_the_order_they_keyed():
+    """``keyers_in_trail``, the one reading of the trail (decisions §891, §955)."""
+    from app.services.workflow_engine import keyers_in_trail
+
+    clerk, manager, cfo = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    started = "invoice.manual_entry_started"
+    assert keyers_in_trail([("invoice.edited", manager, {})]) == ()
+    assert keyers_in_trail([(started, clerk, {"via": "bulk_status", **_MOVED})]) == ()
+    trail = [
+        (started, clerk, {"via": "edit", **_MOVED}),
+        ("invoice.edited", clerk, {"changes": {}}),
+        ("invoice.submitted_for_review", clerk, {"new_status": "ready_for_review"}),
+        ("invoice.edited", cfo, {"changes": {}}),
+        ("invoice.status_changed", cfo, {"new_status": "new"}),
+        ("invoice.line_items_edited", manager, None),
+        (started, None, {"via": "edit", **_MOVED}),
+    ]
+    assert keyers_in_trail(trail) == (clerk, manager)
+
+
+async def _verdict_and_door(realdb, role: str, invoice_id) -> tuple[dict | None, dict | None]:
+    """The page's Approve refusal for ``role`` and what the door then answers."""
+    refused, _ = await _shown(realdb, role, invoice_id)
+    door = await _approve(realdb, role, invoice_id)
+    return refused, (door.json()["detail"] if door.status_code != 200 else None)
+
+
+@pytest.mark.parametrize("workflow", ["manual", "auto", "chain", "none"])
+async def test_the_page_refuses_the_keyer_the_trail_names_as_the_door_does(realdb, workflow):
+    """An invoice in review with no instance yet: the door stamps the trail's
+    keyer before judging, so the page, the queue and the door all refuse them,
+    and looking writes nothing (decisions §955). Under ``auto`` the queue
+    offers the invoice to every approver the door accepts, so its absence is
+    the verdict's; ``manual`` routes to the assignee alone."""
+    if workflow == "none":
+        async with realdb.sessionmaker("a")() as s:
+            for definition in (await s.execute(select(WorkflowDefinition))).scalars():
+                definition.is_active = False
+            await s.commit()
+    else:
+        await _active(
+            realdb,
+            _steps(realdb, approver_strategy=workflow) if workflow != "chain" else _steps(realdb),
+        )
+    invoice_id = await _stored(realdb)
+    await _trail(realdb, invoice_id, *_TRAILS["edit"])
+
+    refused, queued = await _shown(realdb, "ap_manager", invoice_id)
+    assert refused is not None and refused["code"] == "approval_segregation"
+    assert queued is False
+    # Looking wrote nothing.
+    assert await _instances(realdb, invoice_id) == []
+    assert (await _invoice(realdb, invoice_id)).segregation_actor_ids is None
+
+    door = await _approve(realdb, "ap_manager", invoice_id)
+    assert door.status_code == 403, door.text
+    assert door.json()["detail"]["code"] == refused["code"]
+    if workflow != "chain":
+        # Under a chain the door judges the instance it has just created, the
+        # page none; the code is the contract (§891).
+        assert door.json()["detail"].get("params") == refused.get("params")
+
+
+async def test_the_page_and_the_door_agree_for_everyone_else_on_a_keyed_bill(realdb):
+    """The control: the trail's keyer is the only one it refuses. ``auto``,
+    whose queue holds the invoice for every approver the door accepts
+    (``manual`` routes to the assignee alone, so no queue would hold it)."""
+    await _active(realdb, _steps(realdb, approver_strategy="auto"))
+    invoice_id = await _stored(realdb)
+    await _trail(realdb, invoice_id, *_TRAILS["bulk"])
+    assert await _shown(realdb, "cfo", invoice_id) == (None, True)
+    refused, door = await _verdict_and_door(realdb, "ap_manager", invoice_id)
+    assert refused is not None and door is not None
+    assert (refused["code"], door["code"]) == ("approval_segregation", "approval_segregation")
+    signed = await _approve(realdb, "cfo", invoice_id)
+    assert (signed.status_code, signed.json()["status"]) == (200, "approved")
+
+
+async def test_the_keyer_the_trail_names_cannot_be_assigned_to_review_it(realdb):
+    """Routing reads the set the approval will: the picker leaves the keyer
+    out and assigning them is refused (decisions §680, §955)."""
+    await _active(realdb, _steps(realdb, approver_strategy="manual"))
+    invoice_id = await _stored(realdb)
+    await _trail(realdb, invoice_id, *_TRAILS["edit"])
+    users = realdb.info("a").users
+    async with realdb.client(key="a", role="admin") as c:
+        picker = await c.get(
+            "/api/invoices/assignable-reviewers", params={"invoice_id": str(invoice_id)}
+        )
+        assert picker.status_code == 200, picker.text
+        offered = {row["id"] for row in picker.json()}
+        assert str(users["ap_manager"]) not in offered
+        assert str(users["cfo"]) in offered
+        refused = await c.post(
+            f"/api/invoices/{invoice_id}/assign", json={"user_id": str(users["ap_manager"])}
+        )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "review_assignee_segregated"
+    assert await _instances(realdb, invoice_id) == []
+
+
+async def test_the_queue_reads_the_trail_once_for_a_page(realdb, monkeypatch):
+    """No query per row: the keyers of every instance-less invoice on the page
+    are read together (decisions §955). ``auto``, so every row is the
+    caller's turn and reaches the verdict (``manual`` routes to the assignee
+    alone, and the queue would judge none)."""
+    from app.services import workflow_engine
+
+    await _active(realdb, _steps(realdb, approver_strategy="auto"))
+    keyed = [await _stored(realdb) for _ in range(3)]
+    for invoice_id in keyed:
+        await _trail(realdb, invoice_id, *_TRAILS["edit"])
+    calls: list[int] = []
+    real = workflow_engine.recorded_keyers_by_invoice
+
+    async def counted(db, invoices):
+        calls.append(len(invoices))
+        return await real(db, invoices)
+
+    monkeypatch.setattr(workflow_engine, "recorded_keyers_by_invoice", counted)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        queue = await c.get("/api/invoices", params={"awaiting_my_decision": "true"})
+    assert queue.status_code == 200, queue.text
+    assert not any(str(i) in queue.text for i in keyed)
+    # One read for the queue's rows (and at most one more for the page's own),
+    # never one per row.
+    read = [n for n in calls if n]
+    assert read and len(read) <= 2 and max(read) >= 3, calls
+
+
 @pytest.mark.parametrize("strategy", ["manual", "chain"])
 @pytest.mark.parametrize("earlier", ["none", "push", "rejection"])
 async def test_a_draft_stored_without_a_workflow_goes_to_a_person(realdb, strategy, earlier):
@@ -692,3 +858,28 @@ async def test_a_slow_document_never_puts_back_figures_an_approval_corrected(rea
     async with realdb.sessionmaker("a")() as s:
         row = (await s.execute(select(InvoiceEmbedding))).scalar_one()
     assert Decimal(row.corrected_fields["amount"]) == Decimal("120.00")
+
+
+async def test_the_round_read_takes_the_larger_of_the_row_and_the_instance(monkeypatch):
+    """The previous release counts a round on the instance alone while a deploy
+    rolls, so the read takes the larger of the two: a row left one round behind
+    must not revive a link from the round that rejection ended (decisions §956).
+    No database: the instance lookup is stubbed."""
+    from types import SimpleNamespace
+
+    from app.services import review
+
+    held: dict = {}
+
+    async def _instance(_db, _invoice_id):
+        return SimpleNamespace(state_data=held)
+
+    monkeypatch.setattr(review, "get_workflow_instance", _instance)
+    row = SimpleNamespace(id=uuid.uuid4(), review_round=1)
+    held.update({"rejection_count": 2, "recall_count": 1})
+    assert await review.review_round_of(None, row) == 3
+    held.clear()
+    assert await review.review_round_of(None, row) == 1
+    review.start_review_round(row)
+    assert row.review_round == 2
+    assert await review.review_round_of(None, row) == 2

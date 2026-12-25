@@ -263,6 +263,7 @@ export const messages = {
 	'audit.action.organization.match_rule_removed': "発注書照合ルールを削除",
 	'audit.action.organization.provider_config_updated': "プロバイダー設定を更新",
 	'audit.action.organization.device_sessions_updated': "モバイルアプリのサインインポリシーを更新",
+	'audit.action.organization.mfa_requirement_enabled': "2要素目を必須化：パスワードのみのセッションを終了",
 	'audit.action.organization.company_profile_updated': "会社プロフィールを更新",
 	'audit.action.organization.residency_updated': "データ所在地を更新",
 	'audit.action.organization.scim_token_minted': "SCIMトークンを発行",

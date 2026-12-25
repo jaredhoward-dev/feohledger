@@ -362,6 +362,7 @@ async def replace_unreadable_steps(
         init_chain_for_invoice,
     )
     from app.services.audit_dispatch import dispatch_audit
+    from app.services.review import start_review_round
     from app.services.review_notifications import notify_awaiting_approvers
     from app.services.workflow_engine import advance_workflow
     from app.services.workflow_step_types import step_config
@@ -395,6 +396,7 @@ async def replace_unreadable_steps(
     # A new review round: every Approve link sent for the old steps binds the
     # old one (`email_action_token.round_from_state_data`).
     state["chain_reset_count"] = int(state.get("chain_reset_count") or 0) + 1
+    start_review_round(invoice)
     state[REPLACED_STEPS_KEY] = {
         "steps": previous_steps,
         "definition_id": str(previous_definition_id),
@@ -492,7 +494,7 @@ async def restore_replaced_steps(
     )
     from app.services.approval_chain_conflict import surface_segregation_conflict
     from app.services.audit_dispatch import dispatch_audit
-    from app.services.review import awaiting_review
+    from app.services.review import awaiting_review, start_review_round
     from app.services.review_notifications import notify_awaiting_approvers
     from app.services.workflow_engine import advance_workflow
 
@@ -512,6 +514,7 @@ async def restore_replaced_steps(
     clear_chain_state(state)
     del state[REPLACED_STEPS_KEY]
     state["chain_reset_count"] = int(state.get("chain_reset_count") or 0) + 1
+    start_review_round(invoice)
     instance.state_data = state
     instance.steps_config_snapshot = old["steps"]
     # The workflow they came from may have been deleted since: nothing held it.

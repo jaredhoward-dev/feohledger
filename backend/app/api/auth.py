@@ -130,6 +130,7 @@ from app.services.session_management import (
     device_token,
     end_session,
     is_own_proof_method,
+    is_password_only_method,
     is_sso_method,
     list_sessions,
     logout_blocklist_ttl,
@@ -3210,7 +3211,7 @@ async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> 
         return None
     if _org_closes_password_sign_in(org, await _sso_only_entitlements(db, org)):
         return "password_sign_in_closed"
-    if method == "password" and await _password_alone_no_longer_signs_in(db, user):
+    if is_password_only_method(method) and await _password_alone_no_longer_signs_in(db, user):
         return "second_factor_required"
     return None
 
@@ -3680,7 +3681,7 @@ async def _own_proof_in_force(db: AsyncSession, user: User, method: str | None) 
     """`session_is_own_proof` for a method already read."""
     if not is_own_proof_method(method):
         return False
-    if method == "password" and await _password_alone_no_longer_signs_in(db, user):
+    if is_password_only_method(method) and await _password_alone_no_longer_signs_in(db, user):
         return False
     return True
 

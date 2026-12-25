@@ -177,6 +177,15 @@ class ErasureExtensionRequest(BaseModel):
         return _trimmed_reason(value)
 
 
+class UnattributedChangeRequestOut(BaseModel):
+    """A change request an erasure could not attribute (decisions §954)."""
+
+    request_id: str
+    vendor_id: str
+    change_type: str
+    status: str
+
+
 class ErasureResponse(BaseModel):
     request_id: str
     subject_type: str
@@ -208,6 +217,11 @@ class ErasureResponse(BaseModel):
     # when nothing was left to proceed past (decisions §876), so the page does
     # not claim a trail row that was not written.
     override_recorded: bool = False
+    # A merged duplicate's erasure (decisions §954): change requests on the
+    # vendor it was merged into whose origin nothing records (staged before
+    # migration 0191), so the erasure left them. A person checks each against
+    # the supplier. Ids and codes only, never the proposed value.
+    unattributed_change_requests: list[UnattributedChangeRequestOut] = []
 
 
 class AccountExportRequest(BaseModel):

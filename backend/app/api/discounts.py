@@ -31,6 +31,7 @@ from app.api.deps import (
     holds_any_role,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, paginated, pagination_params
 from app.api.refusals import ActionRefusal, coded_refusal, role_not_permitted
 from app.models.discount import (
@@ -474,7 +475,17 @@ async def list_offers(
     return paginated(items, total, pagination)
 
 
-@router.post("/offers", response_model=DiscountOfferResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/offers",
+    response_model=DiscountOfferResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            404: "No such invoice or vendor.",
+            409: "The invoice or vendor cannot take an offer (no currency, or no open balance).",
+        }
+    ),
+)
 async def create_offer(
     body: DiscountOfferCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -682,7 +693,13 @@ async def get_offer(
     return (await _offer_responses(db, [offer], user, today=utc_today()))[0]
 
 
-@router.post("/offers/{offer_id}/accept", response_model=DiscountOfferResponse)
+@router.post(
+    "/offers/{offer_id}/accept",
+    response_model=DiscountOfferResponse,
+    responses=refusal_responses(
+        {404: "No such discount offer.", 409: "The offer can no longer be accepted."}
+    ),
+)
 async def accept_offer(
     offer_id: uuid.UUID,
     body: AcceptOfferRequest,
@@ -722,7 +739,13 @@ async def accept_offer(
     return (await _offer_responses(db, [offer], user, today=today))[0]
 
 
-@router.post("/offers/{offer_id}/decline", response_model=DiscountOfferResponse)
+@router.post(
+    "/offers/{offer_id}/decline",
+    response_model=DiscountOfferResponse,
+    responses=refusal_responses(
+        {404: "No such discount offer.", 409: "The offer can no longer be declined."}
+    ),
+)
 async def decline_offer(
     offer_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -771,7 +794,11 @@ async def decline_offer(
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/invoices/{invoice_id}/roi", response_model=DiscountROIResponse)
+@router.get(
+    "/invoices/{invoice_id}/roi",
+    response_model=DiscountROIResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def invoice_roi(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -965,7 +992,12 @@ async def optimize_discounts(
 
 
 @router.post(
-    "/bulk-negotiate", response_model=DiscountOfferResponse, status_code=status.HTTP_201_CREATED
+    "/bulk-negotiate",
+    response_model=DiscountOfferResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "The vendor has no open balance to negotiate against."}
+    ),
 )
 async def bulk_negotiate(
     body: BulkNegotiationRequest,

@@ -263,6 +263,7 @@ export const messages = {
 	'audit.action.organization.match_rule_removed': "Bestellabgleich-Regel entfernt",
 	'audit.action.organization.provider_config_updated': "Anbietereinstellungen aktualisiert",
 	'audit.action.organization.device_sessions_updated': "Richtlinie für die Anmeldung in der Mobil-App aktualisiert",
+	'audit.action.organization.mfa_requirement_enabled': "Zweiter Faktor verlangt: Sitzungen nur mit Passwort beendet",
 	'audit.action.organization.company_profile_updated': "Unternehmensprofil aktualisiert",
 	'audit.action.organization.residency_updated': "Datenresidenz aktualisiert",
 	'audit.action.organization.scim_token_minted': "SCIM-Token ausgestellt",

@@ -150,6 +150,34 @@ def test_every_event_renders():
             # Each locale has its own translation, and says a passed day as past.
             assert len(seen) == 12
             continue
+        if event_type == "approvals_handed_over":
+            # The workflows handed to the owner and each level that names them
+            # alone (decisions §957), in every locale's own words; the
+            # workspace's own names, escaped in HTML; nobody named in the title.
+            from app.services.notification_templates import render_approvals_handed_over
+
+            seen = set()
+            for locale in ("en", "de", "fr", "es", "pt-BR", "ja"):
+                for workflows in (
+                    [("Big <b>", False, ())],
+                    [("Big <b>", False, (2,)), ("Trial", True, (None,))],
+                ):
+                    rendered = render_approvals_handed_over(workflows=workflows, locale=locale)
+                    assert "{" not in rendered.title + rendered.body_text
+                    # The name is filtered as mail text, so its markup is gone.
+                    assert "Big b" in rendered.body_text and "<" not in rendered.body_text
+                    assert "Big" not in rendered.title
+                    assert "<b>" not in rendered.body_html
+                    seen.add(rendered.body_text)
+            assert len(seen) == 12
+            en = render_approvals_handed_over(
+                workflows=[("Big", False, (2, 3)), ("Trial", True, (None,))]
+            ).body_text
+            assert "Big; Trial (A/B test)" in en
+            assert "Big, level 2; Big, level 3; Trial (A/B test), approval step" in en
+            plain = render_approvals_handed_over(workflows=[("Big", False, ())]).body_text
+            assert "only approver" not in plain
+            continue
         if event_type == "partner_linked":
             # A partner now manages the workspace (decisions §679): both names,
             # in every locale, escaped in HTML, shortened to fit the title.

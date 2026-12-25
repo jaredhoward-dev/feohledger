@@ -184,6 +184,23 @@ _EN: dict[str, str] = {
         "be told, with the reason, by {tell_by}, so tell them yourself now. Privacy "
         "shows the request and the reason."
     ),
+    # To the admins: a member's place in workflows went to the owner (decisions
+    # §868), and the levels that now name the owner alone (§957).
+    "notif.approvals_handed_over.title": "Workflow approvals were handed to the workspace owner",
+    "notif.approvals_handed_over.body": (
+        "A member named as an approver left or was erased, so the workspace owner now "
+        "takes their place in: {workflows}. Workflows shows who each level names now."
+    ),
+    "notif.approvals_handed_over.body_alone": (
+        "A member named as an approver left or was erased, so the workspace owner now "
+        "takes their place in: {workflows}. The owner is now the only approver in: "
+        "{levels}. An invoice the owner enters there cannot be approved by them, so it "
+        "waits until you add another approver on Workflows."
+    ),
+    "notif.approvals_handed_over.level": "{workflow}, level {level}",
+    "notif.approvals_handed_over.step": "{workflow}, approval step",
+    "notif.approvals_handed_over.experiment": "{workflow} (A/B test)",
+    "notif.approvals_handed_over.separator": "; ",
     # To the person whose own erasure request's answer was extended (decisions
     # §874). ``rights`` is the profile card's text, word for word
     # (``tests/test_erasure_extension_email.py``).
@@ -353,6 +370,27 @@ _DE: dict[str, str] = {
         "informiert werden. Informieren Sie sie deshalb jetzt selbst. Datenschutz "
         "zeigt den Antrag und den Grund."
     ),
+    # To the admins: a member's place in workflows went to the owner (decisions
+    # §868), and the levels that now name the owner alone (§957).
+    "notif.approvals_handed_over.title": (
+        "Freigaben in Workflows wurden an den Inhaber des Arbeitsbereichs übergeben"
+    ),
+    "notif.approvals_handed_over.body": (
+        "Ein als Freigebender benanntes Mitglied hat den Arbeitsbereich verlassen oder "
+        "wurde gelöscht, daher übernimmt der Inhaber des Arbeitsbereichs seinen Platz in: "
+        "{workflows}. Unter Workflows sehen Sie, wen jede Stufe jetzt nennt."
+    ),
+    "notif.approvals_handed_over.body_alone": (
+        "Ein als Freigebender benanntes Mitglied hat den Arbeitsbereich verlassen oder "
+        "wurde gelöscht, daher übernimmt der Inhaber des Arbeitsbereichs seinen Platz in: "
+        "{workflows}. Der Inhaber ist jetzt der einzige Freigebende in: {levels}. Eine "
+        "Rechnung, die der Inhaber dort erfasst, kann er nicht selbst freigeben; sie "
+        "wartet, bis Sie unter Workflows einen weiteren Freigebenden hinzufügen."
+    ),
+    "notif.approvals_handed_over.level": "{workflow}, Stufe {level}",
+    "notif.approvals_handed_over.step": "{workflow}, Freigabeschritt",
+    "notif.approvals_handed_over.experiment": "{workflow} (A/B-Test)",
+    "notif.approvals_handed_over.separator": "; ",
     "erasure_extended.subject": "{workspace} braucht mehr Zeit für Ihren Löschantrag",
     "erasure_extended.body": (
         "Sie haben am {received} die Löschung Ihres Kontos beantragt. {workspace} hat "
@@ -531,6 +569,27 @@ _FR: dict[str, str] = {
         " {tell_by} : informez-la vous-même dès maintenant. Confidentialité affiche "
         "la demande et le motif."
     ),
+    # To the admins: a member's place in workflows went to the owner (decisions
+    # §868), and the levels that now name the owner alone (§957).
+    "notif.approvals_handed_over.title": (
+        "Des approbations de workflows ont été confiées au propriétaire de l’espace de travail"
+    ),
+    "notif.approvals_handed_over.body": (
+        "Un membre désigné comme approbateur est parti ou a été effacé ; le propriétaire "
+        "de l’espace de travail prend désormais sa place dans : {workflows}. La page "
+        "Workflows indique qui chaque niveau désigne maintenant."
+    ),
+    "notif.approvals_handed_over.body_alone": (
+        "Un membre désigné comme approbateur est parti ou a été effacé ; le propriétaire "
+        "de l’espace de travail prend désormais sa place dans : {workflows}. Le "
+        "propriétaire est maintenant le seul approbateur dans : {levels}. Une facture "
+        "qu’il saisit là ne peut pas être approuvée par lui ; elle attend que vous "
+        "ajoutiez un autre approbateur dans Workflows."
+    ),
+    "notif.approvals_handed_over.level": "{workflow}, niveau {level}",
+    "notif.approvals_handed_over.step": "{workflow}, étape d’approbation",
+    "notif.approvals_handed_over.experiment": "{workflow} (test A/B)",
+    "notif.approvals_handed_over.separator": " ; ",
     "erasure_extended.subject": (
         "{workspace} a besoin de plus de temps pour répondre à votre demande de suppression"
     ),
@@ -709,6 +768,27 @@ _ES: dict[str, str] = {
         "spam. Había que informarle, con el motivo, a más tardar el {tell_by}, así "
         "que infórmele usted ahora. Privacidad muestra la solicitud y el motivo."
     ),
+    # To the admins: a member's place in workflows went to the owner (decisions
+    # §868), and the levels that now name the owner alone (§957).
+    "notif.approvals_handed_over.title": (
+        "Las aprobaciones de flujos de trabajo se entregaron al propietario del espacio de trabajo"
+    ),
+    "notif.approvals_handed_over.body": (
+        "Un miembro designado como aprobador se fue o fue suprimido, así que el "
+        "propietario del espacio de trabajo ocupa ahora su lugar en: {workflows}. Flujos "
+        "de trabajo muestra a quién nombra ahora cada nivel."
+    ),
+    "notif.approvals_handed_over.body_alone": (
+        "Un miembro designado como aprobador se fue o fue suprimido, así que el "
+        "propietario del espacio de trabajo ocupa ahora su lugar en: {workflows}. El "
+        "propietario es ahora el único aprobador en: {levels}. Una factura que el "
+        "propietario registre allí no puede aprobarla él, así que espera hasta que añada "
+        "otro aprobador en Flujos de trabajo."
+    ),
+    "notif.approvals_handed_over.level": "{workflow}, nivel {level}",
+    "notif.approvals_handed_over.step": "{workflow}, paso de aprobación",
+    "notif.approvals_handed_over.experiment": "{workflow} (prueba A/B)",
+    "notif.approvals_handed_over.separator": "; ",
     "erasure_extended.subject": (
         "{workspace} necesita más tiempo para responder a su solicitud de eliminación"
     ),
@@ -883,6 +963,27 @@ _PT_BR: dict[str, str] = {
         "Ela precisava ser informada, com o motivo, até {tell_by}, então informe-a "
         "você mesmo agora. Privacidade mostra a solicitação e o motivo."
     ),
+    # To the admins: a member's place in workflows went to the owner (decisions
+    # §868), and the levels that now name the owner alone (§957).
+    "notif.approvals_handed_over.title": (
+        "Aprovações de fluxos de trabalho foram passadas ao proprietário do espaço de trabalho"
+    ),
+    "notif.approvals_handed_over.body": (
+        "Um membro indicado como aprovador saiu ou foi excluído, então o proprietário do "
+        "espaço de trabalho agora ocupa o lugar dele em: {workflows}. Fluxos de trabalho "
+        "mostra quem cada nível indica agora."
+    ),
+    "notif.approvals_handed_over.body_alone": (
+        "Um membro indicado como aprovador saiu ou foi excluído, então o proprietário do "
+        "espaço de trabalho agora ocupa o lugar dele em: {workflows}. O proprietário "
+        "agora é o único aprovador em: {levels}. Uma fatura que o proprietário lançar ali "
+        "não pode ser aprovada por ele, então ela aguarda até que você adicione outro "
+        "aprovador em Fluxos de trabalho."
+    ),
+    "notif.approvals_handed_over.level": "{workflow}, nível {level}",
+    "notif.approvals_handed_over.step": "{workflow}, etapa de aprovação",
+    "notif.approvals_handed_over.experiment": "{workflow} (teste A/B)",
+    "notif.approvals_handed_over.separator": "; ",
     "erasure_extended.subject": (
         "{workspace} precisa de mais tempo para responder à sua solicitação de exclusão"
     ),
@@ -1051,6 +1152,27 @@ _JA: dict[str, str] = {
         "め、今すぐご自身で伝えてください。プライバシー画面でリクエストと理由を確"
         "認できます。"
     ),
+    # To the admins: a member's place in workflows went to the owner (decisions
+    # §868), and the levels that now name the owner alone (§957).
+    "notif.approvals_handed_over.title": (
+        "ワークフローの承認がワークスペースのオーナーに引き継がれました"
+    ),
+    "notif.approvals_handed_over.body": (
+        "承認者として指定されていたメンバーが退出または消去されたため、ワークスペース"
+        "のオーナーが次のワークフローでその役割を引き継ぎました："
+        "{workflows}。各レベルの現在の承認者はワークフロー画面で確認できます。"
+    ),
+    "notif.approvals_handed_over.body_alone": (
+        "承認者として指定されていたメンバーが退出または消去されたため、ワークスペース"
+        "のオーナーが次のワークフローでその役割を引き継ぎました："
+        "{workflows}。次の箇所ではオーナーが唯一の承認者です：{levels}。オーナーがそこ"
+        "で入力した請求書はオーナー自身が承認できないため、ワークフロー画面で別の承認"
+        "者を追加するまで待機します。"
+    ),
+    "notif.approvals_handed_over.level": "{workflow}、レベル{level}",
+    "notif.approvals_handed_over.step": "{workflow}、承認ステップ",
+    "notif.approvals_handed_over.experiment": "{workflow}（A/Bテスト）",
+    "notif.approvals_handed_over.separator": "、",
     "erasure_extended.subject": "{workspace}：アカウント削除リクエストの回答期限が延長されました",
     "erasure_extended.body": (
         "あなたは {received} にアカウントの削除をリクエストしました。"

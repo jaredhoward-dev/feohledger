@@ -318,7 +318,7 @@ backend moves to ECS, that publish step moves with it.
 | Job | Target | Steps |
 |---|---|---|
 | `backend` | ECS / Fargate | `docker build backend` → push to ECR (commit-SHA tag) → register a new task-definition revision with that image → **run DB migrations** (one-off Fargate task) → `update-service` → wait for stable |
-| `lambdas` | Lambda (extraction / ERP / audit) | `needs: backend` → point every function in `LAMBDA_FUNCTIONS` at the **same** image the backend job just pushed (`update-function-code --image-uri`) → wait for update |
+| `lambdas` | Lambda (extraction / ERP / audit) | `needs: backend` → point every function in `LAMBDA_FUNCTIONS` at the **same** image the backend job just pushed (`update-function-code --image-uri`) → wait for update → extraction smoke (`deploy/aws-extraction-smoke.sh`): a synthetic invoice through real AI extraction in a one-off Fargate task on the new task definition and in `EXTRACTION_LAMBDA_FUNCTION`; any failure fails the run (§958) |
 | `smoke` | the deployed stack, through public DNS | `needs: [backend, lambdas]`, the last job, no environment (no AWS call, no secret, no second approval) → `deploy/smoke.sh`, the script `deploy.sh` also ends with: the apex, `api/health`, `SMOKE_TENANT_HOST` over a valid certificate, and `/api/public-config` reporting `SIGNUP_ENABLED` (plus a captcha site key while signup is on). Any failure, or an unset variable, fails the run |
 
 `.github/workflows/mobile-release.yml` builds the mobile artifacts on a `mobile-v*`
@@ -427,6 +427,26 @@ its own `ImageConfig.Command` set to its handler; deploying is just
 `update-function-code --image-uri <image>` for every name in
 `LAMBDA_FUNCTIONS`. Add the next worker to that list and it ships gated too.
 
+**Extraction smoke.** The `lambdas` job ends with `deploy/aws-extraction-smoke.sh`,
+the ECS counterpart of the extraction smoke `deploy.sh` ends with on the VM
+(`docs/decisions.md` §699, §958): `backend/scripts/smoke_extraction.py` reads two
+synthetic invoices through real AI extraction, in both places a deployed read
+can run. First as a one-off Fargate task on the task definition this release
+registered (the migration step's pattern: same image, env and secrets as the
+service; the container's exit code decides, and its CloudWatch output is
+printed when the role can read it). Then in the extraction Lambda, invoked
+directly with the payload `{"feohledger_smoke":"extraction"}`
+(`extraction_lambda.SMOKE_EVENT`): with `FEOH_EXTRACTION_MODE=lambda` an upload
+is read there, under that function's own env and image, which the task does
+not prove. The handler runs the same script and returns
+`{"passed": …, "log": […]}`; no tenant is touched and nothing is written (the
+two reads bill the platform's own Anthropic workspace). An SQS record can never
+select it. Both always run, each failure is reported, and any failure fails the
+run; nothing is rolled back, the release is already serving. The step lives in
+`lambdas`, not a job of its own, because it needs the deploy role and a second
+`production` job would pause for a second approval. The extraction Lambda's
+timeout must cover two reads (a few minutes; the step allows the CLI 15).
+
 > **Container-Lambda packaging:** a container image needs the Lambda Runtime
 > Interface Client (`awslambdaric`) to run on Lambda. It is **bundled** in the
 > backend image (a runtime dependency in `pyproject.toml`, hash-pinned in
@@ -445,8 +465,10 @@ scoped to this repository **and** the `production` environment
 (`token.actions.githubusercontent.com:sub` like
 `repo:<owner>/<repo>:environment:production`), with least-privilege permissions
 for ECR push, ECS register/update + `run-task`/`describe-tasks` (the migration
-task), `iam:PassRole` for the task + execution roles, `lambda:UpdateFunctionCode`
-on the worker functions. (The SPA's S3 upload and CloudFront invalidation are
+and extraction-smoke tasks), `iam:PassRole` for the task + execution roles,
+`lambda:UpdateFunctionCode` on the worker functions, `lambda:InvokeFunction` on
+the extraction function (the smoke), and optionally `logs:GetLogEvents` on the
+task's log group so the smoke task's output reaches the run log. (The SPA's S3 upload and CloudFront invalidation are
 already granted, scoped to the one bucket and distribution, by
 `infra/frontend.tf`.) Store its ARN as the `AWS_DEPLOY_ROLE_ARN` **environment
 secret** on `production`.
@@ -468,9 +490,10 @@ least-privilege policy lands with the workload stack it has to name — tracked 
 | `ECS_CLUSTER` / `ECS_SERVICE` | variable | environment | ECS cluster + service to roll. |
 | `ECS_TASK_FAMILY` | variable | environment | Task-definition family to re-register. |
 | `ECS_CONTAINER_NAME` | variable | environment | Container name within the task def to swap the image on + target for the migration command override. |
-| `ECS_SUBNETS` | variable | environment | Comma-separated private subnet IDs for the one-off migration task (e.g. `subnet-a,subnet-b`). |
-| `ECS_SECURITY_GROUPS` | variable | environment | Comma-separated security-group IDs for the migration task (needs DB egress). |
+| `ECS_SUBNETS` | variable | environment | Comma-separated private subnet IDs for the one-off migration and extraction-smoke tasks (e.g. `subnet-a,subnet-b`). |
+| `ECS_SECURITY_GROUPS` | variable | environment | Comma-separated security-group IDs for the migration and extraction-smoke tasks (needs DB egress, and HTTPS egress to the extraction provider). |
 | `LAMBDA_FUNCTIONS` | variable | environment | Comma/space-separated Lambda function names for the async workers (extraction / ERP / audit). Each is updated to the new image. |
+| `EXTRACTION_LAMBDA_FUNCTION` | variable | environment | The extraction worker's function name (one of `LAMBDA_FUNCTIONS`). The `lambdas` job's extraction smoke invokes it; unset, the step fails rather than skipping (§958). |
 | `PUBLIC_API_URL` | variable | **repository** | API base URL — the backend job's deploy URL. Also baked into the SPA build in `vm-deploy.yml`'s ungated `build-frontend` job, which is why it is repository-scoped. The `smoke` job checks its `/api/health` and `/api/public-config`; it strips only an `https://` prefix, so set an https origin with no path (`https://api.feohledger.com`). |
 | `APP_URL` | variable | **repository** | The public site origin (`https://feohledger.com`); shared with `vm-deploy.yml`. The `smoke` job checks its apex; an https origin with no path or trailing slash. |
 | `SMOKE_TENANT_HOST` | variable | **repository** | A tenant host the `smoke` job fetches to prove tenant TLS (e.g. `sandbox.feohledger.com`). |

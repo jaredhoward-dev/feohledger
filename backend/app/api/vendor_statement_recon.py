@@ -43,6 +43,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import MAX_PAGE
 from app.api.refusals import statement_currency
 from app.database import get_control_db
@@ -489,7 +490,12 @@ async def create_reconciliation(
     return await _detail_response(db, run)
 
 
-@router.post("/upload", response_model=ReconciliationResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/upload",
+    response_model=ReconciliationResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({404: "No such vendor or organization."}),
+)
 async def upload_reconciliation(
     statement_date: Annotated[IsoDate, Form()],
     file: UploadFile = File(...),
@@ -739,7 +745,11 @@ async def reconciliation_summary(
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/close-readiness", response_model=CloseReadinessResponse)
+@router.get(
+    "/close-readiness",
+    response_model=CloseReadinessResponse,
+    responses=refusal_responses({404: "No such organization."}),
+)
 async def close_readiness(
     materiality: Decimal | None = Query(None, ge=0),
     db: AsyncSession = Depends(get_tenant_db),
@@ -926,7 +936,12 @@ async def get_reconciliation(
     return await _detail_response(db, run)
 
 
-@router.get("/{recon_id}/file")
+@router.get(
+    "/{recon_id}/file",
+    responses=refusal_responses(
+        {404: "No such reconciliation, or no source statement stored for it."}
+    ),
+)
 async def download_source_statement(
     recon_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -964,7 +979,11 @@ def _recompute_run_status(lines: list[VendorStatementReconLine]) -> str:
     return STATUS_OPEN if has_open_actionable else STATUS_RESOLVED
 
 
-@router.post("/{recon_id}/lines/{line_id}/resolve", response_model=ReconciliationResponse)
+@router.post(
+    "/{recon_id}/lines/{line_id}/resolve",
+    response_model=ReconciliationResponse,
+    responses=refusal_responses({404: "No such reconciliation or line."}),
+)
 async def resolve_line(
     recon_id: uuid.UUID,
     line_id: uuid.UUID,

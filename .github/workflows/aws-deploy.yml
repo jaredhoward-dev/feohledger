@@ -23,7 +23,10 @@ name: Deploy to AWS
 #      the `production` environment) whose ARN is stored as the
 #      `AWS_DEPLOY_ROLE_ARN` environment secret.
 #   3. The environment variables listed under docs/production-deployment.md
-#      → "CI/CD: gated AWS deploy".
+#      → "CI/CD: gated AWS deploy" (EXTRACTION_LAMBDA_FUNCTION included: the
+#      `lambdas` job ends with the extraction smoke, deploy/aws-extraction-
+#      smoke.sh, which fails the run when real AI extraction does not work in
+#      the API's task definition or in the extraction Lambda; §699, §958).
 #
 # No static AWS keys: credentials come from short-lived OIDC role assumption.
 
@@ -67,6 +70,9 @@ jobs:
     # async workers at the exact same image (one build, many runtimes).
     outputs:
       image: ${{ steps.image.outputs.uri }}
+      # The task definition this release registered: the `lambdas` job's
+      # extraction smoke runs its one-off Fargate task on it (§958).
+      taskdef: ${{ steps.taskdef.outputs.arn }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,7 +196,7 @@ jobs:
   lambdas:
     name: Deploy Lambda workers
     runs-on: ubuntu-latest
-    timeout-minutes: 15 # a few `update-function-code` calls + waits
+    timeout-minutes: 35 # a few `update-function-code` calls + waits, then the extraction smoke: a Fargate task start + two real reads (up to 10 min of `ecs wait tasks-stopped`) and a Lambda invoke (up to 15 min)
     # `needs: backend` gives both ordering and gating: the image is built +
     # pushed and the schema is migrated before the workers roll, and if the
     # backend job is skipped (kill switch off) or fails, this job is skipped
@@ -240,6 +246,29 @@ jobs:
             aws lambda wait function-updated --function-name "$fn"
             echo "  $fn updated."
           done
+
+      # The extraction smoke deploy.sh ends with on the VM (§699), here in both
+      # environments a deployed read can run in: the API's new task definition
+      # (a one-off Fargate task, as the migration step runs) and the extraction
+      # Lambda, whose own env and image the API container's smoke would not
+      # prove under FEOH_EXTRACTION_MODE=lambda (docs/decisions.md §958). In
+      # this job, not a job of its own: it needs the deploy role, and a second
+      # `production` job would pause for a second approval. Last, so a failure
+      # here rolls nothing back; it fails the run, as vm-deploy.yml's does.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy
+
+      - name: Extraction smoke (deploy/aws-extraction-smoke.sh)
+        env:
+          CLUSTER: ${{ vars.ECS_CLUSTER }}
+          TASK_DEF_ARN: ${{ needs.backend.outputs.taskdef }}
+          CONTAINER: ${{ vars.ECS_CONTAINER_NAME }}
+          SUBNETS: ${{ vars.ECS_SUBNETS }}
+          SECURITY_GROUPS: ${{ vars.ECS_SECURITY_GROUPS }}
+          EXTRACTION_FUNCTION: ${{ vars.EXTRACTION_LAMBDA_FUNCTION }}
+        run: deploy/aws-extraction-smoke.sh
 
   smoke:
     name: Post-deploy smoke check

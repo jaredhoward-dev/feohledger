@@ -51048,3 +51048,225 @@ An error outside the read, such as a database that cannot be reached, no longer 
 **Where it is pinned.** `backend/tests/test_extraction_jobs.py` on real Postgres, with no sleeps: concurrent claims, a locked row, an expired lease, a renewal, the attempt limit, a dead worker's job read and metered once, a death after the commit, no open transaction during the embedding or the model's answer, a draft corrected by header, lines or file before the claim and during the read, a draft's failed, spent and overdue reads, a worker that lost its job, the reaper's rules and the sweep. `test_background_drain.py`, `test_migration_0207_extraction_jobs.py`.
 
 Docs: `backend/docs/ai-extraction.md` § The local queue is in the database, `backend/docs/background-sweeps.md`, `docs/environment.md`, `deploy/README.md`.
+
+## 954. A merged duplicate's erasure lists the change requests it cannot attribute, and leaves them
+
+§917 made erasure reach a merged duplicate's change requests through the vendor each was raised for (`raised_for_vendor_id`, migration 0191) and the vendor it was applied to (migration 0197). A request staged before 0191 and moved by a merge carries neither: nothing says whether it was the duplicate's proposal or the canonical's own, nothing can be backfilled, and erasing the duplicate does not reach it. The follow-up asked that such an erasure at least say which requests those may be.
+
+**What happens.** `services/unattributed_change_requests.py` walks the vendors the erased vendor was merged into, nearest first: the canonical, then whatever the canonical was merged into later, from the vendor's own merge record or, for a merge older than migration 0128, its `vendor.merged` audit row (`payee_stamp.merge_hop`, now public, bounded by `MAX_MERGE_HOPS`). On those vendors it takes every change request with no recorded origin that a merge may have moved there (`NOT applied_bank_changes.never_moved_clause()`) and that still holds a value or is pending. `erase_vendor_contact` puts them on `ErasureResult.unattributed_change_requests`; the route returns them as `unattributed_change_requests` (each `request_id`, `vendor_id`, `change_type`, `status`), writes the same list on the `privacy.erasure` audit row, and `record_counts.change_requests_origin_unknown` counts them on the request history, a re-run that erases nothing else included. The privacy page lists them by type after the erasure, with a link to the change requests.
+
+**Why listed and not cleared.** Any of them may be the canonical's own. Clearing a supplier's pending bank change on a guess would decide a proposal without its reviewer (§917's erasure is wider only where the request is known to be the subject's), and clearing an approved one's value would wipe the canonical's dual-control evidence. A person who knows the supplier can tell; the erasure cannot.
+
+**Ids and codes only.** No proposed value, review note or message enters the result, the response or the audit row. Pinned by the route test, which checks the account number appears in neither.
+
+**Rejected.**
+- *Clearing every unattributed request on the canonical.* Erases the canonical supplier's data on the strength of a merge, and closes its pending changes unreviewed.
+- *Inferring the origin from timestamps or the requester.* A request staged on the duplicate before the merge and one staged on the canonical before it look the same; a guess written into `raised_for_vendor_id` would be read later as fact (§889 never guesses it).
+- *A migration recording "origin unknown".* NULL already says it.
+
+**Cost.** One extra read per hop and one query on a `vendor_contact` erasure of a merged vendor; nothing for a vendor never merged beyond one `merge_hop`.
+
+**Where it is pinned.** `backend/tests/test_erasure_unattributed_change_requests.py`, on real Postgres: a moved request with no origin and the canonical's own older one are listed and left untouched; one staged after the merge, one with a recorded origin and an already erased one are not; a vendor never merged lists nothing; a later merge of the canonical is followed; a merge known only from its audit row is followed; the route returns and audits the list without any value.
+
+Docs: `backend/docs/privacy.md` § Change requests after a vendor merge, `backend/docs/api-surface.md`.
+
+## 955. The page judges an invoice without a workflow instance on the keyers the trail names, as the approval does (closes the §891 follow-up (c) on the approval verdict)
+
+**Problem.** An invoice stored before every path froze its workflow gets its instance from the first write that needs it (§891). Creating it reads the audit trail for who keyed the bill by hand while it was a draft and adds them to `segregation_actor_ids` (§891, 10). The approve door does that before its gates, so it refuses the keyer with `approval_segregation`. Every reader judged the invoice as stored: the review verdict, the "awaiting my decision" queue, the approver notifications, and the reviewer picker and `POST /invoices/{id}/assign`. For an invoice in review whose keyer only the trail names, the page offered the keyer Approve, the queue listed it for them, they could be notified and assigned to it, and the door then refused them.
+
+**Decision.**
+
+1. **One reading of the trail.** `workflow_engine.recorded_keyers_by_invoice` answers who keyed each of a set of invoices, in one query: only bills the trail shows taken over have their trail read. `keyers_in_trail` is the rule itself, unchanged from §891: the doors that key figures while the bill is a draft after a take-over, not the bulk move, not a reviewer's correction once it was submitted. `ensure_workflow_instance` stamps what it answers, as before.
+2. **The verdict judges the set the door judges.** With no instance, `review.review_refusals` adds the trail's keyers with the door's own `approval_chain.add_implicated_actor`, on a view of the invoice (`approval_chain.with_implicated_actors`) whose segregation set is its own and whose every other read goes to the invoice. Every gate after that reads the view, as every gate at the door reads the stamped invoice. Nothing is written, and the invoice's row is never dirtied, so no flush can carry it.
+3. **No query per row.** `review_refusals_by_invoice` reads the keyers of a page's instance-less invoices in one query, beside the receiving and inspecting recorders; the notifications read them once for every candidate.
+4. **Routing reads the same set.** `review.segregated_from_approving` adds the keyers for an invoice with no instance, so the reviewer picker leaves them out and assigning them is refused (`review_assignee_segregated`, §680).
+
+**Rejected.**
+- *Stamping the invoice when a page reads it.* A page writes nothing (§891, 5).
+- *Setting the column on the loaded row and putting it back.* Any query in between autoflushes it, and the caller's row would carry a value no one wrote.
+- *A second copy of the trail rule in the verdict.* The two would drift; the door's stamp and the readers now call one function.
+- *Passing an extra set into `check_segregation`.* Every gate that reads `implicated_actors` (the chain conflict, the named-others count, a later level's refusals) would need it too; the view reaches all of them at once.
+
+**Where it is pinned.** `backend/tests/test_invoice_workflow_instance.py`: `keyers_in_trail` on its own (no database); the page, the queue and the door refusing the trail's keyer under a manual step, an `auto` step, a chain and no active workflow, with the code and, outside a chain, the params equal, and nothing written by looking; the control under an `auto` step (the queue routes a `manual` step to its assignee alone), where everyone else is answered as before and the other approver signs; the queue reading the trail once for three such invoices; and the picker and assignment leaving the keyer out. `backend/tests/test_invoice_uploader_stamping.py` declares `with_implicated_actors` among the callers of `add_implicated_actor`, as the one that writes no invoice.
+
+Docs: `backend/docs/workflow-design.md`.
+
+**Not verified.** The database tests were written and not run here; CI runs them. Under a chain the door judges the instance it has just created and the page none, so the test compares the code there and not the params; they come from the same functions on the same chain.
+
+## 956. An invoice's review round is kept on its own row, so a rejection retires the earlier round's approval links where the workspace has no active workflow (closes the follow-up "A review round is not counted where the workspace has no active workflow"; follows §379, §891)
+
+**Problem.** Every emailed, Slack and Teams Approve link binds the invoice's review round (§379): how many rounds of review a rejection, a recall or a discarded signed chain has ended. The round lived only on the invoice's workflow instance (`state_data`'s `rejection_count`, `recall_count`, `chain_reset_count`). §891 gives every invoice an instance, but only where the workspace has an active workflow to freeze. Where it has none there is no instance, a rejection counted nothing, and an Approve link minted before it verified again once the invoice was corrected and resubmitted with the eight digest facts unchanged (line items and tax are not among them).
+
+**Decision.**
+
+1. **`invoices.review_round`, NOT NULL, default 0** (migration 0208, mirrored on the model; a new tenant gets it from `create_all`). `review.start_review_round` adds one at the three moments a round ends: `reject_invoice`, `recall_approval` (before its transition, as §667 needs), and `reset_signed_chain_on_change`. It runs whether or not an instance exists. The instance's counters are still written where one exists.
+2. **The backfill keeps every digest equal.** A round that changed on deploy would retire every outstanding approval email at once. The migration gives each row its instance's round, computed in SQL the way `email_action_token.round_from_state_data` computes it: the sum of the three counters, each counted only when it is a positive JSON integer (a string, boolean, float, zero or negative reads 0). A row with no instance stays 0, the round it read before. The update only raises a row, so a re-run changes nothing.
+3. **The read takes the larger of the row and the instance** (`review.review_round_of`, which now takes the invoice). A deploy migrates while the previous release still serves (§710), and that release counts a round on the instance only. Reading the row alone, a rejection in that window would leave it one round behind, and a link from the round it ended would verify again. The two agree for every invoice the old release did not touch, so the larger is the row's value in the steady state. It also keeps a round from going backwards if an instance were ever replaced.
+
+**Rejected.**
+- *Read the row only, from the next release.* Correct after the roll, wrong during it, in the direction that revives a stale link.
+- *No backfill, reading the larger of the two forever.* It works, but the row would never be the record, and an invoice whose instance went away would fall back to 0.
+- *Create an instance on rejection where there is no workflow.* There is no definition to freeze; §891 deliberately creates none.
+
+**Where it is pinned.** `backend/tests/test_invoice_workflow_instance.py`: a rejection and a recall in a workspace with no active workflow each leave `review_round` at 1 with no instance, and change the approval digest; with a workflow the row counts beside the instance; a database-free case pins the larger-of-two read. `backend/tests/test_migration_0208_invoice_review_round.py`: the backfill equals `round_from_state_data` for well-formed and malformed counters, a row with no instance stays 0, a re-run and a row already ahead are untouched, it reverses, and it is a no-op on the control plane.
+
+Docs: `backend/docs/email-approval.md`, `backend/docs/workflow-design.md`, `backend/docs/database.md`.
+
+## 957. A handover that moves a workflow to the owner tells the workspace's admins which workflows moved and every level that now names the owner alone (closes the §868 follow-up (c) "a workflow handed to an owner who also enters invoices can leave theirs with no approver")
+
+**Problem.** §868 hands a departing or erased member's place in active workflows (and in a draft or running experiment on one) to the workspace's owner, seat for seat. Where the person was a level's only approver, or shared it only with the owner already refused as "named twice", the owner becomes the only person that level names. An invoice the owner enters on that workflow is then refused to its one approver by segregation of duties (`review.segregated_from_approving`) and waits, and nothing told anyone: the owner was told only of invoices already waiting on them (`invoice_assigned`), and the audit rows (`workflow.approver_handed_over`) are read by nobody until something is wrong.
+
+**Decision.**
+1. **Who and when.** `approval_handover.Handover.record`, the one place a handover's audit rows are written (leave, the person's own account deletion, the workspace's erasure, and each other workspace a deletion hands over in), now also notifies the workspace's admins, except the person, with a new event `approvals_handed_over`. Only when a workflow or an experiment moved: invoices alone tell the owner of each, as before.
+2. **In the handover's own transaction, delivered after its commit.** The in-app rows are added in a savepoint of the caller's tenant session, so they land with the handover and vanish with it if it rolls back; `notify_event` queues the emails and pushes for after the commit (`services/post_commit`). A notice that fails is logged by class name and leaves the handover standing: a notification does not undo a leave.
+3. **What it says.** Each workflow moved by name (an experiment as "<workflow> (A/B test)"), and every level that names the owner and nobody else after the move: a chain level by its number, a single `specific` step as "approval step" (`approval_handover.owner_alone_levels`). A level that names nobody is open to anyone who may approve and is not flagged; one the owner shares with someone else is not either. The body says an invoice the owner enters there cannot be approved by them and waits until an admin adds another approver; the notice opens `/workflows`. Neither the person nor the owner is named, the title names nothing, and the workflow names, the workspace's own words to its own admins, are escaped in the HTML. Copy in all six email locales; the web labels the event in all six and lists it in the notification preferences.
+4. **`entity_type` `workflow_definition`,** `entity_id` the first workflow moved, a new route decision in `notificationHref` (`/workflows`).
+
+**Rejected.**
+- *Refusing the handover when the owner would be alone on a level.* It would put back the problem §868 solved: the person stays held by work someone else gave them, and the admin who could fix the workflow is not told why the leave was refused either. A level naming only the owner is still a working level for every invoice the owner did not enter.
+- *Telling only when a level names the owner alone.* A workflow that changed hands is worth an admin's look whatever its shape; the flagged levels are the part that needs action, so they are called out inside the one notice.
+- *Sending from the routes after their commit.* Three callers and the other-workspace sessions would each need it; `record` already runs once per workspace in the transaction that commits the move.
+- *Naming the owner or the person.* The Workflows page shows who each level names now; the notice stays free of personal names like the other admin notices (§866, §887).
+
+**Cost.** One more preference row on the profile page. The phone shows the event under its generic "other" label, as it does `erasure_deferred` and `partner_linked`.
+
+**Where it is pinned.** `backend/tests/test_approval_handover.py`: which levels name the owner alone (no database); a leave that moves a chain and a single-step workflow notifies an admin once, not the person, with both names, the lone level and the step, and not the shared level; a leave that moves only invoices notifies no admin. `backend/tests/test_notification_templates.py`: the copy in six locales, escaped, with and without lone levels. `frontend/src/lib/utils/notificationHref.test.ts`: the route.
+
+Docs: `backend/docs/notifications.md`, `backend/docs/privacy.md`, `backend/docs/services-map.md`.
+
+## 958. The ECS release runs the extraction smoke in the new task definition and in the extraction Lambda, as one step at the end of the `lambdas` job.
+
+**Context.** The VM release ends with `backend/scripts/smoke_extraction.py` in the live API container (§699). `aws-deploy.yml` (disarmed) had no such step, and with `FEOH_EXTRACTION_MODE=lambda` a real upload is read in the extraction Lambda, under that function's own environment and image: a key missing from the function, or a function left on an older image, would pass any smoke run in the API's environment.
+
+**Decision.**
+1. **Both environments, one script.** `deploy/aws-extraction-smoke.sh` runs the smoke as a one-off Fargate task on the task definition this release registered (the migration step's pattern: same image, env and secrets as the service; the container's exit code decides), then invokes the extraction Lambda directly. Each failure is reported, then the step exits 1. Nothing is rolled back: the release is already serving, as on the VM.
+2. **The Lambda answers one exact payload.** `extraction_lambda.handler` runs the smoke when the event is exactly `{"feohledger_smoke": "extraction"}` (`SMOKE_EVENT`), and treats anything else as an SQS batch. An SQS record can never select it: record bodies go to `_process_message` as before, and an event carrying `Records` beside the key is a batch. The handler loads the same `scripts/smoke_extraction.py` the image ships, runs it on the worker loop and returns `{"passed", "log"}`: the script's own scrubbed lines, no tenant touched, nothing written. The deploy step fails on `passed` being anything but `true`, so an old image that reads the payload as an empty batch fails too.
+3. **A step in `lambdas`, not a job.** It needs the deploy role, which only a `production` job can assume, and a third `production` job would pause for another approval. It runs after the workers moved to the new image, so it reads what the release shipped. `lambdas` gained a sparse checkout of `deploy/`; `backend` exports the registered task definition's ARN.
+4. **Output reaches the run log.** The Lambda's lines print from its response. The Fargate task's are read back from the awslogs stream the task definition names, best effort: a role without `logs:GetLogEvents` still gets the verdict and the stream's name.
+5. **New configuration:** `EXTRACTION_LAMBDA_FUNCTION` (environment variable; unset fails the step), and on the deploy role `lambda:InvokeFunction` on that function (plus optionally `logs:GetLogEvents`). The `lambdas` job's timeout went from 15 to 35 minutes.
+
+**Rejected.**
+- *Running the script only in the Fargate task.* It proves the API's environment, which in `lambda` mode does not read uploads.
+- *A dedicated smoke handler or image command for the Lambda.* It would need a second Terraform function or image config to keep in step; one payload on the existing handler uses the function exactly as deployed.
+- *Sending the smoke through SQS.* A queue message is a tenant's invoice id by contract, the result would come back only through logs, and a smoke in the queue would be retried as a failure.
+- *A skip flag like `deploy.sh --skip-extraction-smoke`.* The pipeline is disarmed; when it is armed, a provider outage can be handled by rerunning the workflow, and the flag can be added then if it is needed.
+
+**Unproven until the pipeline is armed.** The tests stub `aws`; the real `run-task`, `lambda invoke` and log-stream naming are first exercised on the first armed release.
+
+**Where it is pinned.** `backend/tests/test_aws_extraction_smoke.py` runs the script against an `aws` stub (pass, a failed or never-stopping task, a task that does not start, a failed, raising, verdict-less or uninvokable Lambda, each unset value) and reads `aws-deploy.yml`: the step is last in `lambdas`, its values arrive through `env:`, it runs on the task definition `backend` registered, and no job was added to the `production` environment. `backend/tests/test_extraction_lambda.py` pins the handler: the exact payload runs the real script on the worker loop, a failed smoke is returned not raised, and no other event selects it.
+
+Docs: `docs/production-deployment.md` § Lambda workers and § Required configuration, `deploy/README.md` § Extraction smoke, `backend/docs/ai-extraction.md` § Post-deploy extraction smoke.
+
+## 959. The /payments copy is a route-loaded catalogue slice, so its English leaves the app shell (follows §261, §300, §893; works the follow-up on the gated web bundle total)
+
+**Problem.** The gated web bundle total (shell + heaviest route + one locale catalogue of each kind) had about 19 KB left of its 480 KB. Most of the shell is the English main catalogue, a static import every visitor downloads, and /payments' strings were the largest block in it that only one route renders: 519 `payments.*` / `paymentRuns.*` keys, about 9 KB of gzipped English source.
+
+**Decision.**
+
+1. **A `payments` slice in all six locales** (`locales/payments/<loc>.ts`, prefixes `payments.` and `paymentRuns.`), built exactly as the vendors slice was (§893): a type in `messages.ts`, a `SLICE_LOADERS` and `SLICE_PREFIXES` entry, `EN_SLICES` in `allMessages.ts`, and `ensureSlices('payments')` in a new `routes/payments/+layout.ts` and in `/help`'s (the guides name the payment controls with `{ui:payments.…}`). It is lazy in English too.
+2. **424 keys moved; 95 stay in the main catalogue because shared code renders them elsewhere.** Which is which was read off the same import graph `slices.test.ts` walks: `lib/types/payment.ts` (status labels, reached from the coded-refusal registry and `/adaptive`), `lib/types/runRetry.ts`, `payments/UsdFigureModal` and `utils/paymentUsdFigure.ts` with `tax/UsdFiguresModal` (`/tax`), `payments/RecordPaymentFields` (shared with `/exceptions`), the help diagram `PaymentRun` (the supplier portal's help), and `payments.recordOutside.yourErp`, which `/exceptions` names itself. No string's text changed.
+3. **The converse guard covers it.** `slices.test.ts`' check that a vendors key stays in the main catalogue only while shared code renders it now runs for `payments` as well (`it.each`), so a payments key that only /payments renders cannot drift back into the chunk every page downloads.
+
+**Measured.** Source estimate (`gzip -9` of the locale modules, before and after): English main 91,149 → 82,980 bytes (8,169 out of the shell), Japanese main 97,132 → 88,187, Japanese payments slice 10,335. So the gated total should fall by roughly 6.8 KB (shell −8.2, largest main −8.9, a new largest-payments kind +10.3). Built (`pnpm build`, then `scripts/measure_web_bundle.mjs`'s own measurement, gzip level 6), after the move only: the English payments chunk is 8,667 bytes, now outside the shell; the largest payments slice is 10,042 (de 10,028, ja 10,020); gated 476,763 bytes of 491,520 (14,757 left), shell 189,005, heaviest route /payments 66,782, largest main catalogue 84,737 (ja). The tree was not built before the move, so the saving on the gated total is an estimate: about 8 KB, the English chunk less the ~0.5 KB the payments kind adds over what left the largest main catalogue. /payments itself has grown 58.6 → 66.8 KB since 2026-12-23 with the US-dollar figure work, so it is now the term to trim.
+
+**Rejected.**
+- *Moving every `payments.*` key and loading the slice wherever one is rendered.* The status labels reach every page through the coded-refusal registry, so the slice would have become a startup load: the same bytes, one more request.
+- *Moving the shared keys under a new prefix.* It renames keys a dozen shared modules and the e2e helpers read, for the 95 keys left (about 2 KB).
+
+**Cost.** /payments waits for one more small chunk before its first render, in the reader's language, as /vendors does. The gated total gains nothing further from slicing the next route the same way unless its English is as large; the shell's remaining English is the main catalogue itself (the follow-up's first option).
+
+**Where it is pinned.** `frontend/src/lib/i18n/slices.test.ts` (every slice key rendered only where its slice loads, and the converse for payments), `messages_parity.test.ts` (key parity across the six locales of every slice). Docs: `frontend/docs/i18n.md`.
+
+## 960. A route declares the 400 / 404 / 409 its handler raises, and a database-free guard with a shrinking baseline holds it there (follows §649, §676; narrows the follow-up on undeclared refusals)
+
+**Context.** §676 made the internal schema document both 422 bodies, but a
+status a handler raises itself (`raise HTTPException(404, ...)`) is still
+missing from the OpenAPI document unless the route lists it in `responses=`.
+FastAPI documents only the success response and the validation 422. A client
+generator then has no type for the refusal, and a schema fuzzer's
+status-code conformance check reports a status the schema says cannot
+happen. Outside `/api/v1`, almost no route declared one: when the guard
+first ran, 237 operations raised a 400, 404 or 409 they did not list.
+`/api/v1` already declared every refusal it raises (§649, `app/api/v1/responses.py`).
+
+**Decision.**
+
+1. **One helper.** `app/api/openapi_refusals.refusal_responses({404: "No
+   such contract."})` builds the `responses=` entries, with `HTTPRefusal`
+   (`{"detail": text | coded refusal | object}`, §676) as the body: the same
+   body the `HTTPException` sends, not a new envelope.
+2. **A guard that reads the source, not a database.**
+   `tests/test_refusal_declarations.py` walks the route table
+   (`iter_route_contexts`), parses each handler's own body, and collects every
+   `raise HTTPException(<status>, ...)` whose status is a literal (`404`, or
+   `status.HTTP_404_NOT_FOUND`) and is 400, 404 or 409. Each must appear in
+   that operation's `responses` in `app.openapi()`, which includes what the
+   route's router declares for all its routes. Operations left out of the
+   schema are skipped. It fails if the walk sees fewer than 400 operations, or
+   none under `/api/v1`, so a flattening regression cannot pass on an empty
+   scan.
+3. **A baseline that only shrinks.** `BASELINE` lists, sorted, each route that
+   raised an undeclared refusal when the guard landed and the statuses it still
+   owes. A route outside it, or a status beyond its entry, fails; so does an
+   entry whose statuses are now declared (or no longer raised) and is still
+   listed. `/api/v1` is checked separately and has no entry.
+4. **A first slice declared,** one router per commit: contracts, catalogs,
+   API keys, webhooks, GL accounts, entities, credit memos, recurring
+   templates, inspections, workflow experiments, vendor risk, cash flow,
+   discounts, bank reconciliation, Positive Pay, vendor statements and
+   budgets. The baseline holds 217 routes after it. Where a
+   route's path id is looked up by a helper that answers 404, the 404 is
+   declared too, though the guard cannot see it.
+
+**What the guard cannot see.** A refusal raised in a dependency
+(`get_tenant`, `require_permission`, `require_entitlement`), a service, or a
+helper the handler calls (`_get_or_404`, `_raise_if`); a status held in a
+variable or computed at run time; an exception other than `HTTPException`
+that is mapped to a status. A green run therefore means only that every
+refusal written in a handler's own body is declared. Following same-module
+helper calls was considered and left out for now: bulk handlers call those
+helpers inside `try / except HTTPException` and turn the refusal into a
+skipped row, so following them would demand declarations of statuses the
+route never answers.
+
+**Rejected.**
+- *Declaring every 400 / 404 / 409 on every route at once.* A few hundred
+  decorator edits across routers other work is changing in the same round, and
+  a description per refusal that has to be read from the code to be right.
+- *Router-level `responses=` for 404.* It would declare a 404 on list and
+  create routes that never send one, which is the opposite error.
+- *A Schemathesis run as the guard.* It needs the app and a database, and
+  reports only what its generated requests reach.
+
+**Published contract.** Nothing under `/api/v1` changed, so
+`pnpm check:public-api` and the v1 changelog have nothing to record. The
+internal schema gains response entries only: additive.
+
+**Where it is pinned.** `backend/tests/test_refusal_declarations.py`.
+Docs: `backend/docs/api-surface.md`.
+
+## 961. A workspace that turns its second-factor requirement on ends its members' password-only sessions there at once (narrows the follow-up on factors enrolled before the requirement; follows §681, §721, §768, §796)
+
+**Problem.** When an admin turned on `settings.mfa.required`, a member's session that had signed in with a password alone kept working until its next renewal refused it (`second_factor_required`, §681): up to one idle window, 30 minutes, of a session the workspace had just said it would not accept. A phone's device session (§796) was held to the same rule only at its next trade.
+
+**Decision.**
+
+1. **The false → true turn of `PATCH /api/organization` ends them.** The handler reads `org_requires_mfa` on the stored settings under the org row lock, before the merge, and again after the commit. Only when it went from off to on, which needs `FEOH_MFA_ENABLED`, does it end anything. A re-save that leaves the requirement on ends nothing.
+2. **Which sessions is the renewal's rule, stated once.** `session_management.is_password_only_method` (a bare `password` sign-in, or an unrecorded method, read as the most restricted case) is now what `_renewal_refusal` and `_own_proof_in_force` ask too, and what `revoke_password_only_membership_sessions` filters on. A `password+mfa:<factor>` session passed a second factor and stays. An identity provider's session (`sso:`, `saml:`) stays, as the renewal leaves it: the IdP is the authority on its second factor. A device session is judged by the method it signed in with, as its trade is.
+3. **This workspace only, through the existing blocklist.** Each member's sessions that act in this workspace are ended by `revoke_session` with `blocklist_ttl_for`, the same mechanism and blocklist lifetime as every other revocation. The same person's sessions in their other workspaces are not this workspace's to end (§721); the account-wide rule (§768) still refuses them at their next renewal.
+4. **The acting admin's own session is spared, whichever way it signed in.** The save asks for no step-up (it is admin-gated and nothing more, as before), so a password-only admin can make it. Ending the very session that made the save would sign the admin out mid-response with no word of why. Their password-only session ends at its next renewal by the existing rule, and the web app's sign-in bounce asks for the mailed code and enrolment. A caller whose own session cannot be named (no `jti`) spares nothing, the fail-toward-less-access reading revoke-others already uses.
+5. **After the commit, best-effort.** No Redis round trip runs under the org row lock. The revocation is best-effort like every other one: a Redis failure leaves the requirement stored and the save answered 200, and the renewal rule refuses whatever the sweep missed within one idle window. Making it atomic with the setting would gain nothing: Redis and Postgres share no transaction, and the backstop already bounds the gap.
+6. **One audit row, a count.** `organization.mfa_requirement_enabled` records the switch with `{sessions_ended: <count>}`, plus `incomplete: true` if the sweep stopped. No session id, address or device label. It is the first audit row for this setting.
+
+**Rejected.**
+- *Ending the admin's own password-only session too.* It is the session that just made the save; the admin would be signed out with no explanation.
+- *Refusing the save from a password-only session, or asking a step-up for it.* A new gate on an existing writer, which this change was not asked to add; the existing renewal rule already ends that session within 30 minutes.
+- *Ending the members' password-only sessions in their other workspaces.* One workspace's setting does not end another's sessions (§721); those are refused at renewal by the account-wide rule.
+- *Calling `_password_alone_no_longer_signs_in` per member.* Once this workspace requires a second factor and the switch is on, it is true of every member; the session-side half is the predicate that differs, and that is the one shared.
+- *A post-commit task (`services/post_commit`).* The handler already commits before the response, and running the sweep inline after the commit holds no lock and lets the audit row carry the true count.
+
+**Cost.** A workspace with many members makes a few Redis calls per member on the save that turns the requirement on, once.
+
+**Where it is pinned.** `backend/tests/test_session_management.py`: the predicate per method, and the revocation against a Redis stand-in (ends a bare password, an unrecorded method and a password device session in this workspace; spares the caller's, a `password+mfa`, an OIDC and a SAML session, and the same person's session in another workspace). `backend/tests/test_organization_mfa_enforcement.py`: the off → on save asks every member of this workspace and no other, spares only the caller's own session, writes one audit row with the count; a re-save and a save with the platform switch off end nothing; a revocation failure leaves the requirement stored and marks the row incomplete.
+
+Docs: `docs/authentication.md` § Org enforcement and the audit table.
