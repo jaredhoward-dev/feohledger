@@ -1800,7 +1800,13 @@ async def update_report(
     return _report_to_response(fresh)
 
 
-@reports_router.post("/{report_id}/expenses", response_model=ExpenseReportResponse)
+@reports_router.post(
+    "/{report_id}/expenses",
+    response_model=ExpenseReportResponse,
+    responses=refusal_responses(
+        {400: "Malformed expense id.", 404: "No such expense report or expense."}
+    ),
+)
 async def attach_expenses(
     report_id: uuid.UUID,
     body: ExpenseReportAttach,
