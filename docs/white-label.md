@@ -349,7 +349,31 @@ email adapters (`console` / `smtp` / `ses`) apply it uniformly via shared
   an address that already has a display name, or is empty, is left alone). The
   name loses its double quotes and any `=?` is split, and a name holding a
   character with a meaning in the header (a comma, `@`, brackets) is quoted, so
-  it can never add a second sender, a second header or an encoded word;
+  it can never add a second sender, a second header or an encoded word.
+  **SES takes ASCII only in its `Source`**, so the `ses` adapter sends a name
+  outside ASCII (`Müller`, a name in another script, one already in the
+  configured from-address) as RFC 2047 encoded words, UTF-8 base64, each at
+  most 75 characters, with the address as written
+  (`=?utf-8?b?TcO8bGxlcg==?= <no-reply@platform.com>`); an ASCII sender goes
+  exactly as composed (`ses_adapter.ses_source`, `docs/decisions.md` §964).
+  `smtp` needs nothing: the `email` library encodes the header.
+  **The addresses are ASCII-only through SES too** (`ses_adapter.ses_address`,
+  §969), for the recipient and for the address inside `Source`. An ASCII
+  address goes byte for byte. A domain outside ASCII goes as Punycode
+  (`pat@müller.example` as `pat@xn--mller-kva.example`), which is also the form
+  a sending identity on such a domain is verified under in SES. A local part
+  outside ASCII (`müller@…`) has no form SES accepts: the send raises
+  `SesAddressRefused` with reason `address_not_ascii` and the side (`sender` or
+  `recipient`) before any call to SES, and the log line carries those two words
+  and no address. A domain the standard library's IDNA 2003 codec would turn
+  into a different name than IDNA 2008 does (one holding `ß`, a final sigma or
+  a zero-width joiner, or a character newer than Unicode 3.2 such as an emoji),
+  or cannot encode, is refused the same way as
+  `address_domain_not_encodable`, never guessed. Both are raised like any
+  failed send, so each caller's own failure handling applies. Nothing refuses
+  such an address when it is saved. `smtp` converts nothing: `smtplib` sends an
+  address outside ASCII (either half) only to a relay that advertises
+  SMTPUTF8, and raises `SMTPNotSupportedError` otherwise;
 - the **HTML** part is the shared layout (`email_adapters/layout.py`,
   `docs/decisions.md` §280) — every message gets one, derived from the plaintext
   when the send site wrote no HTML. Its brand header sits above the card (the

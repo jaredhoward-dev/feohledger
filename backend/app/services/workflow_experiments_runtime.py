@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.invoice import Invoice
 from app.models.workflow import WorkflowDefinition
 from app.models.workflow_experiment import WorkflowExperiment
-from app.services.audit_dispatch import dispatch_audit
+from app.services.audit_dispatch import AuditEvent, dispatch_audit_batch
 from app.services.workflow_experiments import VARIANT_A, assign_variant
 
 _log = logging.getLogger(__name__)
@@ -78,8 +78,12 @@ async def assign_experiment_variants(
     Raises with nothing recorded: the map and the audit rows are written in one
     savepoint, so if an audit row cannot be written both are taken back, and an
     invoice whose caller falls back to the live steps is neither counted in nor
-    audited as an arm it never ran. (In ``lambda`` audit mode a message already
-    queued cannot be recalled; see docs/followups.md.)
+    audited as an arm it never ran. In ``lambda`` audit mode a message already
+    queued cannot be recalled, so the map is flushed first and the rows are
+    sent after it, together (``dispatch_audit_batch``, decisions §966): what can
+    still leave "assigned" messages behind is a send that fails after an
+    earlier group of ten was accepted, or a failure later in the caller's
+    transaction.
     """
     if not invoices:
         return {}
@@ -136,22 +140,33 @@ async def assign_experiment_variants(
             _record_assignments(
                 match, {str(inv.id): variant for inv, exp, variant in chosen if exp is match}
             )
-        for invoice, match, variant in chosen:
-            await dispatch_audit(
-                db,
-                correlation_id=invoice.correlation_id or uuid.uuid4(),
-                organization_id=invoice.organization_id,
-                actor_id=None,
-                action="invoice.experiment_assigned",
-                entity_type="invoice",
-                entity_id=invoice.id,
-                details={
-                    "experiment_id": str(match.id),
-                    "experiment_name": match.name,
-                    "variant": variant,
-                    "workflow_definition_id": str(defn.id),
-                },
-            )
+        # The map is written before any audit row is handed over. In `lambda`
+        # audit mode a row is a queue message that cannot be recalled, so a
+        # write of the map that fails must fail before one is sent, not after.
+        await db.flush()
+        # One call for all of them: under the experiment's lock, `lambda` mode
+        # makes one lookup of the tenant's database and a queue send per ten
+        # invoices, not one of each per invoice (decisions §966). `chosen`
+        # holds only invoices of the definition's organization.
+        await dispatch_audit_batch(
+            db,
+            organization_id=defn.organization_id,
+            events=[
+                AuditEvent(
+                    correlation_id=invoice.correlation_id or uuid.uuid4(),
+                    action="invoice.experiment_assigned",
+                    entity_type="invoice",
+                    entity_id=invoice.id,
+                    details={
+                        "experiment_id": str(match.id),
+                        "experiment_name": match.name,
+                        "variant": variant,
+                        "workflow_definition_id": str(defn.id),
+                    },
+                )
+                for invoice, match, variant in chosen
+            ],
+        )
     return {
         invoice.id: match.config_a if variant == VARIANT_A else match.config_b
         for invoice, match, variant in chosen
