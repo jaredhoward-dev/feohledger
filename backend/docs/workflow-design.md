@@ -707,7 +707,13 @@ level has escalated, then approve. It refuses only when both halves are certain:
 - the sweep will reach the invoice (`review._escalation_will_come`): it is
   switched on (`FEOH_APPROVAL_ESCALATION_ENABLED`), the invoice is stored with an
   active workflow whose steps are a chain, and the approval carries no correction
-  to a figure or a routing input, which the refusal would take back.
+  to a figure or a routing input, which the refusal would take back. An invoice
+  with its workflow instance answers from its own frozen steps. One still
+  without an instance (§ Every invoice carries its workflow) answers from the
+  active workflow of its entity, as `review.resolve_approval_config` reads it,
+  while it is in review: the sweep's next tick freezes those steps onto it and
+  sweeps it (decisions §941), so the signature is refused before that tick too
+  (decisions §972). The refusal leaves no instance behind; the sweep creates it.
 
 Otherwise the signature is accepted as before, and the conflict report says so
 when the level is then stuck. The refusals of `advance_approval_chain` win over
