@@ -385,6 +385,8 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'exception.payee_unrecorded_after_merge': {},
   'exception.approval_chain_conflict': {'levels': 'list'},
   'exception.approval_chain_cfo_shortfall': {'levels': 'list'},
+  'exception.approval_chain_open_level_no_cfo': {'levels': 'list'},
+  'exception.approval_chain_open_level_cfos_refused': {'levels': 'list'},
   'exception.compliance_hold_findings': {'count': 'count'},
   'exception.compliance_no_screenable_vendor': {},
   'exception.compliance_provider_unavailable': {'provider': 'text'},
@@ -1502,6 +1504,16 @@ String? _localizeWarningCode(
       final levels = _list(p['levels'], currency);
       if (levels == null) return null;
       return l.exceptionDescriptionApprovalChainCfoShortfall(levels);
+    // Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and nobody active in this workspace has the CFO role. Give someone the CFO role; they can then approve it and the invoice moves on.
+    case 'exception.approval_chain_open_level_no_cfo':
+      final levels = _list(p['levels'], currency);
+      if (levels == null) return null;
+      return l.exceptionDescriptionApprovalChainOpenLevelNoCfo(levels);
+    // Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few CFOs in this workspace can give it. A CFO involved in this invoice, or who signs another level of its chain, cannot sign there. Give the CFO role to someone else who can; they can then approve it and the invoice moves on.
+    case 'exception.approval_chain_open_level_cfos_refused':
+      final levels = _list(p['levels'], currency);
+      if (levels == null) return null;
+      return l.exceptionDescriptionApprovalChainOpenLevelCfosRefused(levels);
     // Payment held for compliance review ({count, plural, one {# reason} other {# reasons}})
     case 'exception.compliance_hold_findings':
       final count = _count(p['count']);

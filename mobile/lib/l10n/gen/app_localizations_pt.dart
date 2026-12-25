@@ -4285,6 +4285,16 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionApprovalChainOpenLevelNoCfo(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e ninguém ativo neste espaço de trabalho tem a função de CFO. Atribua a função de CFO a alguém; essa pessoa poderá aprová-la e a fatura seguirá adiante.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e poucos CFOs deste espaço de trabalho podem dá-la. Um CFO envolvido nesta fatura, ou que assina outro nível da cadeia, não pode assinar ali. Atribua a função de CFO a outra pessoa que possa; ela poderá aprová-la e a fatura seguirá adiante.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -10686,6 +10696,16 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String exceptionDescriptionApprovalChainCfoShortfall(String levels) {
     return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e poucos dos aprovadores que ainda podem assinar ali são CFO ou têm um CFO como delegado durante a ausência. Nenhum escalonamento pode trazer o suficiente. Um aprovador indicado nesse nível pode definir como delegado durante a ausência um CFO que possa aprovar esta fatura. Caso contrário, rejeite-a, indique um CFO nesse nível na definição do fluxo de trabalho e peça que ela seja registrada novamente.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelNoCfo(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e ninguém ativo neste espaço de trabalho tem a função de CFO. Atribua a função de CFO a alguém; essa pessoa poderá aprová-la e a fatura seguirá adiante.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e poucos CFOs deste espaço de trabalho podem dá-la. Um CFO envolvido nesta fatura, ou que assina outro nível da cadeia, não pode assinar ali. Atribua a função de CFO a outra pessoa que possa; ela poderá aprová-la e a fatura seguirá adiante.';
   }
 
   @override

@@ -4293,6 +4293,16 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionApprovalChainOpenLevelNoCfo(String levels) {
+    return 'La chaîne d\'approbation ne peut pas aboutir à $levels : cette facture exige l\'approbation d\'un CFO, et aucune personne active de cet espace de travail n\'a le rôle de CFO. Donnez le rôle de CFO à quelqu\'un ; cette personne pourra alors l\'approuver et la facture poursuivra son parcours.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
+    return 'La chaîne d\'approbation ne peut pas aboutir à $levels : cette facture exige l\'approbation d\'un CFO, et trop peu de CFO de cet espace de travail peuvent la donner. Un CFO impliqué dans cette facture, ou qui signe un autre niveau de sa chaîne, ne peut pas y signer. Donnez le rôle de CFO à une autre personne qui le peut ; elle pourra alors l\'approuver et la facture poursuivra son parcours.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
