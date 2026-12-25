@@ -19,7 +19,8 @@
 /// receipt (the procurement receipt form), saving the invoice edit sheet
 /// on an invoice with a payment row (backend decisions §863), and creating a user or granting a
 /// role (the admin user editor: no role chosen, and the second-factor gate,
-/// backend decisions §677, §678). The erase, delete and leave refusals open
+/// backend decisions §677, §678). Recording a payment's US-dollar figure for
+/// the 1099 (the History row and its form, backend decisions §901, §908). The erase, delete and leave refusals open
 /// records cause (backend decisions §754) are mapped ahead of any phone screen
 /// that calls those routes. Only those
 /// codes are mapped here; the web registry
@@ -35,7 +36,9 @@ library;
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/l10n/invoice_status_labels.dart';
 import 'package:feohledger_mobile/models/invoice.dart';
+import 'package:feohledger_mobile/utils/dates.dart';
 import 'package:feohledger_mobile/utils/money.dart';
+import 'package:feohledger_mobile/utils/numbers.dart';
 
 final _exactDecimal = RegExp(r'^-?\d+(\.\d+)?$');
 final _currencyCode = RegExp(r'^[A-Za-z]{3}$');
@@ -296,6 +299,80 @@ String? _externalPayment(AppLocalizations l, String code, Map params) {
   return null;
 }
 
+final _isoDay = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+final _plainRate = RegExp(r'^\d+(\.\d+)?$');
+
+/// A `YYYY-MM-DD` param as the reader writes dates, or `null`. A calendar
+/// day: parsed as local midnight, it keeps its day in every timezone.
+String? _day(Map params, String key) {
+  final v = _str(params, key);
+  if (v == null || !_isoDay.hasMatch(v)) return null;
+  final day = DateTime.tryParse(v);
+  return day == null ? null : formatDate(day);
+}
+
+/// The tax year a filing refusal names, or `null`.
+String? _taxYear(Map params) {
+  final year = params['tax_year'];
+  return year is int && year > 0 ? '$year' : null;
+}
+
+/// Recording a completed payment's US-dollar figure for the 1099
+/// (`services/payment_usd_figure`, backend decisions §901, §908): the phone's
+/// form and its History row verdict (§942).
+String? _usdFigure(AppLocalizations l, String code, Map params) {
+  switch (code) {
+    case 'payment_usd_figure_not_completed':
+      return l.codedRefusalUsdFigureNotCompleted;
+    // `basis` says which figure the payment already has; one this build does
+    // not know still gets the sentence that names neither.
+    case 'payment_usd_figure_established':
+      return switch (_str(params, 'basis')) {
+        'source_amount' => l.codedRefusalUsdFigureEstablishedSourceAmount,
+        'invoice_currency' => l.codedRefusalUsdFigureEstablishedInvoiceCurrency,
+        _ => l.codedRefusalUsdFigureEstablished,
+      };
+    case 'payment_usd_figure_as_of_future':
+      return l.codedRefusalUsdFigureAsOfFuture;
+    case 'payment_usd_figure_as_of_out_of_range':
+      final earliest = _day(params, 'earliest');
+      final latest = _day(params, 'latest');
+      return earliest == null || latest == null
+          ? null
+          : l.codedRefusalUsdFigureAsOfOutOfRange(earliest, latest);
+    case 'payment_usd_figure_year_filed':
+      final year = _taxYear(params);
+      return year == null ? null : l.codedRefusalUsdFigureYearFiled(year);
+    case 'payment_usd_figure_filing_in_progress':
+      final year = _taxYear(params);
+      return year == null
+          ? null
+          : l.codedRefusalUsdFigureFilingInProgress(year);
+    // A question the same person may answer, so it is always asked: with a
+    // figure missing or malformed the sentence names none of them.
+    case 'payment_usd_figure_implausible':
+      final expected = _str(params, 'expected_amount');
+      final rate = _str(params, 'rate');
+      final date = _day(params, 'rate_as_of');
+      if (expected == null ||
+          !_exactDecimal.hasMatch(expected) ||
+          rate == null ||
+          !_plainRate.hasMatch(rate) ||
+          date == null) {
+        return l.codedRefusalUsdFigureImplausibleNoFigures;
+      }
+      return l.codedRefusalUsdFigureImplausible(
+        // A rate, not money: its digits as sent, with the reader's decimal
+        // separator, never through a double.
+        localeWritesDecimalComma() ? rate.replaceFirst('.', ',') : rate,
+        date,
+        // Dollars by definition of the field.
+        formatMoneyString(expected, currency: 'USD'),
+      );
+  }
+  return null;
+}
+
 /// The codes this module states — pinned against the backend in the test.
 const codedRefusalCodes = <String>{
   'approval_segregation',
@@ -403,6 +480,15 @@ const codedRefusalCodes = <String>{
   'membership_leave_open_records',
   // A report to the person is being sent, so an erasure waits (§888).
   'erasure_report_being_sent',
+  // A completed payment's US-dollar figure for the 1099
+  // (`services/payment_usd_figure`, backend decisions §901, §908).
+  'payment_usd_figure_not_completed',
+  'payment_usd_figure_established',
+  'payment_usd_figure_as_of_future',
+  'payment_usd_figure_as_of_out_of_range',
+  'payment_usd_figure_year_filed',
+  'payment_usd_figure_filing_in_progress',
+  'payment_usd_figure_implausible',
 };
 
 /// The localized refusal for [detail] (a decoded error `detail`), or `null`
@@ -672,6 +758,9 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
       return l.codedRefusalMembershipLeaveOpenRecords;
     case 'erasure_report_being_sent':
       return l.codedRefusalErasureReportBeingSent;
+  }
+  if (code.startsWith('payment_usd_figure_')) {
+    return _usdFigure(l, code, params);
   }
   if (code.startsWith('external_payment_')) {
     return _forInvoice(l, params, _externalPayment(l, code, params));

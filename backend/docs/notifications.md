@@ -602,6 +602,7 @@ refresh it, and nothing fetches it at run time.
 | A person's name (greetings, sign-in code, resets, signup) | `name_for_email` |
 | An invoice or contract number | `reference_for_email`: exactly as typed, with only a link's dots and `://` bracketed (`INV-7 (www[.]acme[.]com)`). `INV-2026.12.001` and `№ 5` are unchanged; a number that is four groups of 0 to 255 prints as `10[.]0[.]0[.]1` |
 | A supplier's name | `vendor_name_for_email`: every word kept, a web address in it defanged |
+| A white-label product name (From name, header, footer, `<title>`, default button) | `branding.brand_name_in_mail`: every word kept, a web address in it defanged (decisions §937, `docs/white-label.md` § Emails) |
 | A reason, or a reviewer's message to a supplier | `free_text_for_email` with `MAX_REASON_LENGTH`: every word kept |
 | A workflow email step's body, a scheduled report's rows | `lines_for_email`: line breaks, spacing and length kept |
 

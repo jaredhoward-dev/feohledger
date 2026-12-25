@@ -112,6 +112,21 @@ def live_default_providers() -> dict[str, str]:
     return {block: name for block, name in names.items() if name and name.lower() != "mock"}
 
 
+def adapter_provider_in_force(block: str, cfg: object) -> tuple[str, str]:
+    """The provider an adapter block resolves to, and what decided it.
+
+    The second value is ``workspace`` (the block names one), ``deployment`` (it
+    names none and the ``FEOH_*_PROVIDER`` process default is live) or
+    ``built_in`` (neither, so ``mock``). Same order as :func:`adapter_config`.
+    """
+    named = cfg.get("provider") if isinstance(cfg, Mapping) else None
+    named = named.strip() if isinstance(named, str) else ""
+    if named:
+        return named, "workspace"
+    default = _ADAPTER_DEFAULT_PROVIDER[block]().strip() or "mock"
+    return default, "built_in" if default.lower() == "mock" else "deployment"
+
+
 # What decides WHERE an adapter block's secret is sent: the provider, and the
 # host for an adapter whose host is configurable.
 _DESTINATION_KEYS: dict[str, tuple[str, ...]] = {
@@ -612,8 +627,8 @@ async def adapter_config(
     return inject_secrets(block, strip_secrets(block, public or {}), secrets)
 
 
-def _is_registered(block: str, provider: str) -> bool:
-    """Does the family's dispatcher have an adapter registered under ``provider``?"""
+def registered_providers(block: str) -> frozenset[str]:
+    """Every provider name the adapter block's dispatcher has an adapter for."""
     import importlib
     import pkgutil
 
@@ -626,6 +641,12 @@ def _is_registered(block: str, provider: str) -> bool:
     registry = getattr(dispatcher, "_REGISTRY", None) or getattr(
         dispatcher, "_ADAPTER_REGISTRY", {}
     )
+    return frozenset(registry)
+
+
+def _is_registered(block: str, provider: str) -> bool:
+    """Does the family's dispatcher have an adapter registered under ``provider``?"""
+    registry = registered_providers(block)
     return provider in registry or provider.lower() in registry
 
 

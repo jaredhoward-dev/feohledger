@@ -17,6 +17,7 @@
 		type CredentialBlock,
 		type ProviderCredentialStatus
 	} from '#lib/types/providerCredentials.ts';
+	import type { ProviderDraft } from '#lib/components/organization/adapterKeys.ts';
 	import SettingsRail from '#lib/components/ui/SettingsRail.svelte';
 	import { normalizeCurrencyCode, currencyCodeProblem } from '#lib/utils/currencyCode.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
@@ -792,6 +793,7 @@
 
 	// Payments
 	// `mode` starts at "processor": see the execution-mode note below.
+	let adapterDrafts = $state<Record<string, ProviderDraft | undefined>>({});
 	let paymentsFields = $state<PaymentsFields>({
 		mode: 'processor',
 		provider: 'mock',
@@ -2258,6 +2260,7 @@
 							{readOnly}
 							{userLoaded}
 							initialStatus={creds}
+							bind:drafts={adapterDrafts}
 							onstatus={(status) => (creds = status)}
 						/>
 					{/await}

@@ -158,6 +158,7 @@ export const messages = {
 	'refusal.workflowLevelApproversShort': "Paso {step}, nivel de aprobación {level}: pide {required} aprobaciones, más que los aprobadores que tiene ({people}, contando a quienes escala). Añada aprobadores o pida menos aprobaciones.",
 	'refusal.workflowLevelsShareApprovers': "Paso {step}: los niveles de aprobación {levels} necesitan más personas distintas de las que nombran. Una persona solo puede aprobar un nivel. Añada aprobadores a estos niveles.",
 	'refusal.workflowLevelsMayShareApprovers': "Paso {step}: los niveles de aprobación {levels} pueden aplicarse a la misma factura y entonces necesitan más personas distintas de las que nombran. Una persona solo puede aprobar un nivel, así que esa factura no se podría aprobar. Añada aprobadores a estos niveles.",
+	'refusal.workflowLevelOpenWithoutCfo': "Paso {step}, nivel de aprobación {level}: no nombra a ningún aprobador, así que cualquiera que pueda aprobar puede firmarlo. Por encima del límite de CFO de este paso solo cuenta la aprobación de un CFO, y nadie activo en este espacio de trabajo es CFO, así que las facturas por encima del límite se quedarían esperando en este nivel. Asigne a alguien el rol de CFO o cambie el límite.",
 	'refusal.experimentNotStartable': "Solo se puede iniciar un experimento en borrador (este está en estado {status}).",
 	'refusal.workflowSuggestionNotDismissable': "No se puede descartar una sugerencia en estado {status}.",
 	'refusal.organizationHomeCurrencyInvalid': "La moneda local debe ser un código de moneda de tres letras, como USD o EUR.",
@@ -213,6 +214,7 @@ export const messages = {
 	'refusal.contractPoCapUnmeasurable': "El límite máximo de este contrato no se puede medir: no todas sus órdenes de compra están en la moneda del contrato.",
 	'refusal.contractPoNumberTaken': "Ya se creó una orden de compra con el número {number} a partir de este contrato.",
 	'refusal.recurringGenerationFailed': "No se pudo generar la factura de {period}. No se creó nada; el error queda registrado en la plantilla.",
+	'refusal.invoiceChecksUnsettled': "No se pudieron completar las comprobaciones de esta factura porque los datos de los que dependen no dejaban de cambiar. No se guardó nada. Inténtelo de nuevo.",
 	'refusal.contractPoRequestKeyReused': "La orden de compra {number} ya se creó desde este formulario con otras cifras. Abra un nuevo formulario de orden de compra para crear otra.",
 	'refusal.expenseReportLocked': "El total de este informe está bloqueado mientras su estado sea {status}, así que sus líneas no se pueden cambiar.",
 	'refusal.expenseFxSourceMissing': "No hay ninguna fuente de tipos de cambio configurada, así que esta línea no se puede convertir a la moneda del informe.",
@@ -372,6 +374,10 @@ export const messages = {
 	'refusal.commerceSyncNotRetryable': "Solo se puede reintentar un envío fallido, o uno omitido por un SKU o una ubicación sin asignar.",
 	'refusal.commerceSyncNotFound': "No se encontró la sincronización de inventario.",
 	'refusal.commerceUnknownEntity': "Una filial asignada no existe.",
+	'refusal.adapterProviderUnknown': "FeohLedger no tiene integración para ese proveedor.",
+	'refusal.adapterHostInvalid': "Introduzca una dirección web pública que empiece por https://, sin nombre de usuario, consulta ni fragmento.",
+	'refusal.adapterHostRequired': "Introduzca la dirección de su punto de acceso PEPPOL.",
+	'refusal.adapterSenderInvalid': "Introduzca juntos el esquema del emisor PEPPOL (solo dígitos, por ejemplo 0088) y su ID.",
 	'refusal.commerceUnknownProvider': "Esa plataforma de comercio no es compatible.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

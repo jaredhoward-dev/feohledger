@@ -158,6 +158,7 @@ export const messages = {
 	'refusal.workflowLevelApproversShort': "Schritt {step}, Genehmigungsstufe {level} verlangt {required} Genehmigungen, mehr als sie Genehmiger hat ({people}, einschließlich der Eskalation). Fügen Sie Genehmiger hinzu oder verlangen Sie weniger Genehmigungen.",
 	'refusal.workflowLevelsShareApprovers': "Schritt {step}: Die Genehmigungsstufen {levels} brauchen mehr verschiedene Personen, als sie nennen. Eine Person kann nur eine Stufe genehmigen. Fügen Sie diesen Stufen Genehmiger hinzu.",
 	'refusal.workflowLevelsMayShareApprovers': "Schritt {step}: Die Genehmigungsstufen {levels} können für dieselbe Rechnung gelten und brauchen dann mehr verschiedene Personen, als sie nennen. Eine Person kann nur eine Stufe genehmigen, eine solche Rechnung könnte also nicht genehmigt werden. Fügen Sie diesen Stufen Genehmiger hinzu.",
+	'refusal.workflowLevelOpenWithoutCfo': "Schritt {step}, Genehmigungsstufe {level} nennt keinen Genehmiger, also kann jede Person mit Genehmigungsrecht sie unterzeichnen. Oberhalb des CFO-Limits dieses Schritts zählt nur die Genehmigung eines CFO, und in diesem Arbeitsbereich ist niemand Aktives CFO. Rechnungen über dem Limit würden deshalb auf dieser Stufe warten. Geben Sie jemandem die CFO-Rolle oder ändern Sie das Limit.",
 	'refusal.experimentNotStartable': "Nur ein Experiment im Entwurf kann gestartet werden (dieses ist {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Ein Vorschlag mit dem Status {status} kann nicht verworfen werden.",
 	'refusal.organizationHomeCurrencyInvalid': "Die Heimatwährung muss ein dreistelliger Währungscode wie USD oder EUR sein.",
@@ -213,6 +214,7 @@ export const messages = {
 	'refusal.contractPoCapUnmeasurable': "Das Höchstlimit dieses Vertrags lässt sich nicht messen: Nicht alle seine Bestellungen lauten auf die Vertragswährung.",
 	'refusal.contractPoNumberTaken': "Aus diesem Vertrag wurde bereits eine Bestellung mit der Nummer {number} erstellt.",
 	'refusal.recurringGenerationFailed': "Die Rechnung für {period} konnte nicht erstellt werden. Es wurde nichts angelegt; der Fehler ist an der Vorlage vermerkt.",
+	'refusal.invoiceChecksUnsettled': "Die Prüfungen dieser Rechnung konnten nicht abgeschlossen werden, weil sich die zugrunde liegenden Daten immer wieder geändert haben. Es wurde nichts gespeichert. Bitte versuchen Sie es erneut.",
 	'refusal.contractPoRequestKeyReused': "Die Bestellung {number} wurde bereits aus diesem Formular mit anderen Werten erstellt. Öffnen Sie ein neues Bestellformular, um eine weitere zu erstellen.",
 	'refusal.expenseReportLocked': "Der Gesamtbetrag dieser Abrechnung ist gesperrt, solange ihr Status {status} ist. Ihre Positionen können nicht geändert werden.",
 	'refusal.expenseFxSourceMissing': "Es ist keine Wechselkursquelle konfiguriert, daher kann diese Position nicht in die Währung der Abrechnung umgerechnet werden.",
@@ -372,6 +374,10 @@ export const messages = {
 	'refusal.commerceSyncNotRetryable': "Nur eine fehlgeschlagene Übertragung oder eine wegen fehlender Artikel- oder Standortzuordnung übersprungene kann erneut versucht werden.",
 	'refusal.commerceSyncNotFound': "Bestandsabgleich nicht gefunden.",
 	'refusal.commerceUnknownEntity': "Eine zugeordnete Tochtergesellschaft existiert nicht.",
+	'refusal.adapterProviderUnknown': "FeohLedger hat keine Integration für diesen Anbieter.",
+	'refusal.adapterHostInvalid': "Geben Sie eine öffentliche Webadresse ein, die mit https:// beginnt und weder Benutzernamen noch Abfrage oder Fragment enthält.",
+	'refusal.adapterHostRequired': "Geben Sie die Adresse Ihres PEPPOL-Access-Points ein.",
+	'refusal.adapterSenderInvalid': "Geben Sie das Schema des PEPPOL-Absenders (nur Ziffern, zum Beispiel 0088) und seine ID zusammen ein.",
 	'refusal.commerceUnknownProvider': "Diese Commerce-Plattform wird nicht unterstützt.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

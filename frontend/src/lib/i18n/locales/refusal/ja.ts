@@ -158,6 +158,7 @@ export const messages = {
 	'refusal.workflowLevelApproversShort': "ステップ {step}、承認レベル {level}: 必要な承認数 {required} が承認者の人数（エスカレーション先を含めて {people} 人）を上回っています。承認者を追加するか、必要な承認数を減らしてください。",
 	'refusal.workflowLevelsShareApprovers': "ステップ {step}: 承認レベル {levels} には、指定されている人数より多くの異なる承認者が必要です。1 人が承認できるのは 1 つのレベルだけです。これらのレベルに承認者を追加してください。",
 	'refusal.workflowLevelsMayShareApprovers': "ステップ {step}: 承認レベル {levels} は同じ請求書に適用されることがあり、その場合、指定されている人数より多くの異なる承認者が必要です。1 人が承認できるのは 1 つのレベルだけなので、そのような請求書は承認できません。これらのレベルに承認者を追加してください。",
+	'refusal.workflowLevelOpenWithoutCfo': "ステップ {step} の承認レベル {level} には承認者が指定されていないため、承認できる人なら誰でも署名できます。このステップの CFO 上限を超えると CFO の承認だけが有効ですが、このワークスペースには有効な CFO がいません。そのため、上限を超える請求書はこのレベルで止まります。誰かに CFO ロールを付与するか、上限を変更してください。",
 	'refusal.experimentNotStartable': "開始できるのは下書きの実験だけです(この実験は {status} です)。",
 	'refusal.workflowSuggestionNotDismissable': "ステータスが {status} の提案は却下できません。",
 	'refusal.organizationHomeCurrencyInvalid': "基準通貨は USD や EUR のような3文字の通貨コードで指定してください。",
@@ -213,6 +214,7 @@ export const messages = {
 	'refusal.contractPoCapUnmeasurable': "この契約の上限を測定できません。発注書がすべて契約通貨で作成されているわけではありません。",
 	'refusal.contractPoNumberTaken': "この契約から番号 {number} の発注書がすでに作成されています。",
 	'refusal.recurringGenerationFailed': "{period} の請求書を生成できませんでした。何も作成されていません。失敗はテンプレートに記録されています。",
+	'refusal.invoiceChecksUnsettled': "この請求書のチェックに必要なデータが変わり続けたため、チェックを完了できませんでした。何も保存されていません。もう一度お試しください。",
 	'refusal.contractPoRequestKeyReused': "発注書 {number} は、この入力フォームから異なる値ですでに作成されています。別の発注書を作成するには、新しい発注書フォームを開いてください。",
 	'refusal.expenseReportLocked': "このレポートはステータスが{status}の間は合計金額がロックされているため、明細を変更できません。",
 	'refusal.expenseFxSourceMissing': "為替レートのソースが設定されていないため、この明細をレポートの通貨に換算できません。",
@@ -372,6 +374,10 @@ export const messages = {
 	'refusal.commerceSyncNotRetryable': "再試行できるのは、失敗した送信か、SKU またはロケーション未割り当てでスキップされた送信のみです。",
 	'refusal.commerceSyncNotFound': "在庫同期が見つかりません。",
 	'refusal.commerceUnknownEntity': "割り当てた子会社が存在しません。",
+	'refusal.adapterProviderUnknown': "FeohLedger はそのプロバイダーとの連携に対応していません。",
+	'refusal.adapterHostInvalid': "https:// で始まる公開ウェブアドレスを、ユーザー名、クエリ、フラグメントを含めずに入力してください。",
+	'refusal.adapterHostRequired': "PEPPOL アクセスポイントのアドレスを入力してください。",
+	'refusal.adapterSenderInvalid': "PEPPOL 送信者のスキーム（数字のみ、例: 0088）と ID を一緒に入力してください。",
 	'refusal.commerceUnknownProvider': "そのコマースプラットフォームには対応していません。",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

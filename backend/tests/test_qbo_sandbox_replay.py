@@ -23,9 +23,7 @@ syncs answer exactly what they answered live (``live_sync``).
 from __future__ import annotations
 
 import dataclasses
-import importlib.util
 from collections import Counter
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -41,19 +39,10 @@ from app.services.erp_adapters.quickbooks_online import QuickBooksOnlineAdapter
 from app.services.erp_link_realm import connection_realm
 from app.services.gl_account_sync import AMBIGUOUS_LEGACY, sync_chart_from_erp
 from app.services.vendor_sync import sync_vendors_from_erp
+from tests.fake_erp_module import load_fake_erp
 
 TENANT = "a"
-_FAKE_ERP = Path(__file__).resolve().parents[2] / "tools" / "fake-erp"
-
-
-def _load_fake():
-    spec = importlib.util.spec_from_file_location("qbo_sandbox", _FAKE_ERP / "qbo_sandbox.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-FAKE = _load_fake()
+FAKE = load_fake_erp().qbo_sandbox
 COMPANY = FAKE.COMPANY
 REALM = FAKE.REALM
 TOKEN = "sandbox-replay-token"
@@ -569,6 +558,24 @@ async def test_a_confirmed_choice_settles_a_locked_out_account_for_good(realdb, 
     chart = await _chart(realdb)
     assert chart["Depreciation"].erp_account_id == "40"
     assert chart["Truck:Depreciation"].erp_account_id == "39"
+
+
+async def test_a_first_customers_syncs_bring_every_active_record_and_ask_nothing(realdb, sandbox):
+    """An empty workspace, as the day-one journey leaves it (decisions §938):
+    every active account and vendor is created, no inactive one, and no name
+    needs a person to choose."""
+    chart = (await _sync_chart(realdb)).summary(capped=False)
+    assert (chart["created"], chart["updated"]) == (90, 0)
+    assert chart["conflicts"] == [] and chart["unlinked"] == []
+
+    pulled = [dataclasses.asdict(v) for v in await _adapter().list_vendors()]
+    async with realdb.sessionmaker(TENANT)() as s:
+        vendors = await sync_vendors_from_erp(
+            s, realdb.info(TENANT).org_id, pulled, realm=LINK_REALM
+        )
+        await s.commit()
+    assert (vendors["created"], vendors["updated"], vendors["unchanged"]) == (28, 0, 0)
+    assert vendors["conflicts"] == []
 
 
 async def test_the_live_vendor_sync_replays_exactly(realdb, sandbox):

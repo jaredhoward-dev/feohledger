@@ -2810,6 +2810,14 @@ export const messages = {
 	'catalogs.punchout.toast.converted': 'Solicitud de compra {number} creada',
 	'catalogs.punchout.toast.alreadyConverted': 'La solicitud de compra {number} ya fue creada',
 	'catalogs.punchout.toast.convertFailed': 'Error al convertir',
+	'catalogs.punchout.resume.heading': 'Sesiones que dejó abiertas',
+	'catalogs.punchout.resume.started': 'Iniciada el {date}',
+	'catalogs.punchout.resume.cartLines': 'Líneas en el carrito: {count}',
+	'catalogs.punchout.resume.open': 'Reanudar',
+	'catalogs.punchout.resume.openAria': 'Reanudar la sesión iniciada el {date}',
+	'catalogs.punchout.resume.opening': 'Abriendo…',
+	'catalogs.punchout.resume.loadFailed': 'No se pudieron cargar las sesiones que dejó abiertas.',
+	'catalogs.punchout.toast.resumeFailed': 'No se pudo abrir la sesión',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Presupuestos',

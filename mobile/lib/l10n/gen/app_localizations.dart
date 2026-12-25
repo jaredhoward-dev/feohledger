@@ -8655,6 +8655,196 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Workspace set to {slug}'**
   String loginWorkspaceFilled(String slug);
+
+  /// Payments history: filter chip that lists only the completed payments the US 1099 tax form leaves out because no US-dollar figure is recorded for them.
+  ///
+  /// In en, this message translates to:
+  /// **'No USD figure'**
+  String get paymentsFilterNeedsUsdFigure;
+
+  /// Payments history: empty state while the paymentsFilterNeedsUsdFigure filter is on.
+  ///
+  /// In en, this message translates to:
+  /// **'No payments need a US-dollar figure'**
+  String get paymentsNeedsUsdFigureEmpty;
+
+  /// Payments history row: button that opens the form to record the payment's US-dollar figure for the US 1099 tax form.
+  ///
+  /// In en, this message translates to:
+  /// **'Record USD figure'**
+  String get paymentsUsdFigureRecord;
+
+  /// Payments history row: the same button when a figure is already recorded, so saving corrects it.
+  ///
+  /// In en, this message translates to:
+  /// **'Correct USD figure'**
+  String get paymentsUsdFigureCorrect;
+
+  /// Payments history row: under a disabled paymentsUsdFigureCorrect button when the server's reason cannot be stated.
+  ///
+  /// In en, this message translates to:
+  /// **'This figure can’t be changed right now.'**
+  String get paymentsUsdFigureUnavailable;
+
+  /// Title of the form that records a payment's US-dollar figure for the US 1099 tax form.
+  ///
+  /// In en, this message translates to:
+  /// **'US-dollar figure for the 1099'**
+  String get usdFigureTitle;
+
+  /// Introduction of the US-dollar figure form. The app converts nothing: the person states the figure.
+  ///
+  /// In en, this message translates to:
+  /// **'This payment was not made in US dollars. Enter what it came to in dollars and the rate you used. Nothing is converted for you.'**
+  String get usdFigureIntro;
+
+  /// US-dollar figure form: what the payment itself paid, already formatted in its own currency.
+  ///
+  /// In en, this message translates to:
+  /// **'Paid: {amount}'**
+  String usdFigurePaid(String amount);
+
+  /// US-dollar figure form: label of the amount field.
+  ///
+  /// In en, this message translates to:
+  /// **'Amount in US dollars'**
+  String get usdFigureAmount;
+
+  /// US-dollar figure form: label of the field naming where the exchange rate came from.
+  ///
+  /// In en, this message translates to:
+  /// **'Rate source'**
+  String get usdFigureSource;
+
+  /// US-dollar figure form: helper text under usdFigureSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Where the rate came from, such as your bank or a published yearly average.'**
+  String get usdFigureSourceHint;
+
+  /// US-dollar figure form: label of the date the exchange rate is of.
+  ///
+  /// In en, this message translates to:
+  /// **'Rate date'**
+  String get usdFigureAsOf;
+
+  /// US-dollar figure form: shown in the usdFigureAsOf field until a date is picked.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a date'**
+  String get usdFigureAsOfNotChosen;
+
+  /// US-dollar figure form: error under the amount field.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter dollars and cents, more than zero.'**
+  String get usdFigureAmountInvalid;
+
+  /// US-dollar figure form: error under the rate source field.
+  ///
+  /// In en, this message translates to:
+  /// **'Say where the rate came from.'**
+  String get usdFigureSourceRequired;
+
+  /// US-dollar figure form: error under the rate date field.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the rate’s date, today or earlier.'**
+  String get usdFigureDateInvalid;
+
+  /// US-dollar figure form: the submit button when no figure is recorded yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Record figure'**
+  String get usdFigureSubmit;
+
+  /// US-dollar figure form: the submit button when a figure is already recorded.
+  ///
+  /// In en, this message translates to:
+  /// **'Save correction'**
+  String get usdFigureSaveCorrection;
+
+  /// US-dollar figure form: the submit button after the server asked whether a figure far from the exchange rate is right. The amount arrives formatted in US dollars.
+  ///
+  /// In en, this message translates to:
+  /// **'Save {amount} anyway'**
+  String usdFigureConfirm(String amount);
+
+  /// US-dollar figure form: generic failure when the server's reason cannot be stated.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not record the US-dollar figure'**
+  String get usdFigureFailed;
+
+  /// Toast after a payment's US-dollar figure was recorded.
+  ///
+  /// In en, this message translates to:
+  /// **'US-dollar figure recorded'**
+  String get usdFigureDone;
+
+  /// Coded refusal `payment_usd_figure_not_completed`.
+  ///
+  /// In en, this message translates to:
+  /// **'A US-dollar figure can be recorded only once the payment has completed.'**
+  String get codedRefusalUsdFigureNotCompleted;
+
+  /// Coded refusal `payment_usd_figure_established` with a basis this build does not know.
+  ///
+  /// In en, this message translates to:
+  /// **'This payment already has a US-dollar figure. Nothing needs recording.'**
+  String get codedRefusalUsdFigureEstablished;
+
+  /// Coded refusal `payment_usd_figure_established`, basis `source_amount`.
+  ///
+  /// In en, this message translates to:
+  /// **'This payment already has its US-dollar figure: the amount debited when it was sent. Nothing needs recording.'**
+  String get codedRefusalUsdFigureEstablishedSourceAmount;
+
+  /// Coded refusal `payment_usd_figure_established`, basis `invoice_currency`.
+  ///
+  /// In en, this message translates to:
+  /// **'This payment was made in US dollars, so its own amount is the figure. Nothing needs recording.'**
+  String get codedRefusalUsdFigureEstablishedInvoiceCurrency;
+
+  /// Coded refusal `payment_usd_figure_as_of_future`.
+  ///
+  /// In en, this message translates to:
+  /// **'The rate\'s date can\'t be in the future. Enter the date the rate is for.'**
+  String get codedRefusalUsdFigureAsOfFuture;
+
+  /// Coded refusal `payment_usd_figure_as_of_out_of_range`: both dates arrive already localized.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a rate date from {earliest} to {latest} for this payment.'**
+  String codedRefusalUsdFigureAsOfOutOfRange(String earliest, String latest);
+
+  /// Coded refusal `payment_usd_figure_year_filed`: the tax year, such as 2026.
+  ///
+  /// In en, this message translates to:
+  /// **'1099s for {year} have been filed, so this payment\'s US-dollar figure can no longer be changed. A correction now needs a corrected 1099, which can\'t be filed here.'**
+  String codedRefusalUsdFigureYearFiled(String year);
+
+  /// Coded refusal `payment_usd_figure_filing_in_progress`: the tax year, such as 2026.
+  ///
+  /// In en, this message translates to:
+  /// **'1099s for {year} are being filed right now. Try again once the filing has finished.'**
+  String codedRefusalUsdFigureFilingInProgress(String year);
+
+  /// Coded refusal `payment_usd_figure_implausible` (backend decisions §908): a question, not a wall. The rate, the localized date and the expected figure formatted in US dollars.
+  ///
+  /// In en, this message translates to:
+  /// **'At a rate of {rate} on {date}, this payment comes to about {expected}, which is far from the figure you entered. Check the amount, or save it anyway if it is right.'**
+  String codedRefusalUsdFigureImplausible(
+    String rate,
+    String date,
+    String expected,
+  );
+
+  /// The same question when the server's rate, date or expected figure cannot be stated.
+  ///
+  /// In en, this message translates to:
+  /// **'This figure is far from what the exchange rate for that date gives. Check the amount, or save it anyway if it is right.'**
+  String get codedRefusalUsdFigureImplausibleNoFigures;
 }
 
 class _AppLocalizationsDelegate

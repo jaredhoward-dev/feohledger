@@ -155,6 +155,7 @@ export const enRefusal = {
 	'refusal.workflowLevelApproversShort': "Step {step}, approval level {level} asks for {required} approvals, more than it has approvers ({people}, counting who it escalates to). Add approvers or ask for fewer approvals.",
 	'refusal.workflowLevelsShareApprovers': "Step {step}: approval levels {levels} need more different people than they name. One person can approve only one level. Add approvers to these levels.",
 	'refusal.workflowLevelsMayShareApprovers': "Step {step}: approval levels {levels} can apply to the same invoice and then need more different people than they name. One person can approve only one level, so such an invoice could not be approved. Add approvers to these levels.",
+	'refusal.workflowLevelOpenWithoutCfo': "Step {step}, approval level {level} names no approver, so anyone who can approve may sign it. Above this step's CFO limit only a CFO's approval counts, and nobody active in this workspace is a CFO, so invoices above the limit would wait at this level. Give someone the CFO role, or change the limit.",
 	'refusal.experimentNotStartable': "Only a draft experiment can be started (this one is {status}).",
 	'refusal.workflowSuggestionNotDismissable': "A suggestion that is {status} cannot be dismissed.",
 	'refusal.organizationHomeCurrencyInvalid': "The home currency must be a three-letter currency code such as USD or EUR.",
@@ -210,6 +211,7 @@ export const enRefusal = {
 	'refusal.contractPoCapUnmeasurable': "This contract's not-to-exceed limit can't be measured: its purchase orders are not all in the contract's currency.",
 	'refusal.contractPoNumberTaken': "A purchase order numbered {number} was already created from this contract.",
 	'refusal.recurringGenerationFailed': "The invoice for {period} could not be generated. Nothing was created; the failure is recorded on the template.",
+	'refusal.invoiceChecksUnsettled': "This invoice's checks could not be completed because what they depend on kept changing. Nothing was saved. Please try again.",
 	'refusal.contractPoRequestKeyReused': "Purchase order {number} was already created from this form with different figures. Open a new purchase order form to create another.",
 	'refusal.expenseReportLocked': "This report's total is locked while it is {status}, so its lines can't be changed.",
 	'refusal.expenseFxSourceMissing': "No exchange-rate source is configured, so this line can't be converted into the report's currency.",
@@ -370,6 +372,10 @@ export const enRefusal = {
 	'refusal.commerceSyncNotRetryable': "Only a failed push, or one skipped for an unmapped SKU or location, can be retried.",
 	'refusal.commerceSyncNotFound': "Inventory sync not found.",
 	'refusal.commerceUnknownEntity': "A mapped subsidiary does not exist.",
+	'refusal.adapterProviderUnknown': "FeohLedger has no integration for that provider.",
+	'refusal.adapterHostInvalid': "Enter a public web address that starts with https://, with no user name, query or fragment.",
+	'refusal.adapterHostRequired': "Enter the address of your PEPPOL access point.",
+	'refusal.adapterSenderInvalid': "Enter the PEPPOL sender's scheme (digits only, such as 0088) and its ID together.",
 	'refusal.commerceUnknownProvider': "That commerce platform is not supported.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.

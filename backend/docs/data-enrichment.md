@@ -586,7 +586,9 @@ pattern (the same shape as `sanctions_adapters` / `fx_adapters` /
 Registry via the `@register_enrichment_adapter` decorator;
 `get_enrichment_adapter(config)` resolves per-org
 `Organization.settings.enrichment.provider` → the `FEOH_VENDOR_ENRICHMENT_PROVIDER`
-env default → `mock`. The real providers fail closed on a missing key.
+env default → `mock`. The real providers fail closed on a missing key. An admin
+chooses the provider on Organization → Provider keys
+(`PUT /api/organization/adapter-providers/enrichment`, decisions §936).
 
 **A NAMED provider with no registered adapter raises
 `UnknownEnrichmentProviderError`**, which the enrich route turns into a 422

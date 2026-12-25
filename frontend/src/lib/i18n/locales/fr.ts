@@ -2811,6 +2811,14 @@ export const messages = {
 	'catalogs.punchout.toast.converted': 'Demande d’achat {number} créée',
 	'catalogs.punchout.toast.alreadyConverted': 'Demande d’achat {number} déjà créée',
 	'catalogs.punchout.toast.convertFailed': 'Échec de la conversion',
+	'catalogs.punchout.resume.heading': 'Sessions restées ouvertes',
+	'catalogs.punchout.resume.started': 'Démarrée le {date}',
+	'catalogs.punchout.resume.cartLines': 'Lignes dans le panier : {count}',
+	'catalogs.punchout.resume.open': 'Reprendre',
+	'catalogs.punchout.resume.openAria': 'Reprendre la session démarrée le {date}',
+	'catalogs.punchout.resume.opening': 'Ouverture…',
+	'catalogs.punchout.resume.loadFailed': 'Impossible de charger les sessions restées ouvertes.',
+	'catalogs.punchout.toast.resumeFailed': 'Impossible d’ouvrir la session',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

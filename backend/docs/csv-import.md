@@ -271,7 +271,21 @@ history: its instance is `completed` from the start and it joins no experiment.
 
 The workflow is read once and stays share-locked from the end of the import
 until it commits, so saving an edit to that workflow waits for the import. A
-workflow that imported rows carry can't be deleted, as with any invoice.
+running experiment's row is locked for the same stretch, so another invoice
+created under that experiment waits too. Both locks have to reach the commit:
+released sooner, an edit could land between two rows of one file, or after the
+steps were frozen and before the invoices exist (decisions §868, §891).
+
+What the import does under them is therefore kept small, and does not grow
+with the file the way it did (decisions §943): the rows' instances are created
+together (`workflow_engine.create_workflow_instances`), the experiment is read
+once, its `assignments` map is written once with every row of the file, and the
+instances go to the database in one flush. Vendor resolution, the duplicate and
+warning checks and the import's own audit rows all run before either lock is
+taken. Each row gets the arm it would have got alone
+(`workflow_experiments.assign_variant`), and one `invoice.experiment_assigned`
+audit row. A workflow that imported rows carry can't be deleted, as with any
+invoice.
 
 ## Live rows are checked for warnings on import
 

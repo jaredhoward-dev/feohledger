@@ -36,6 +36,7 @@ from app.schemas.workflow import (
     WorkflowVersion as WorkflowVersionSchema,
 )
 from app.services import control_review
+from app.services.approval_chain import workspace_has_active_cfo
 from app.services.audit_dispatch import dispatch_audit
 from app.services.segregation_holds import KIND_WORKFLOW_APPROVER
 from app.services.workflow_approvers import naming_approvers
@@ -44,6 +45,7 @@ from app.services.workflow_engine import DEFAULT_STEPS_CONFIG
 from app.services.workflow_gates import gate_problems, refuse_unenforced_gates
 from app.services.workflow_signability import (
     approval_warnings,
+    open_levels_past_cfo_limit,
     refuse_unsignable_levels,
     signability_problems,
 )
@@ -72,11 +74,17 @@ router = APIRouter(prefix="/workflows", tags=["workflows"])
 # ---------------------------------------------------------------------------
 
 
-def _shown(defn: WorkflowDefinition) -> WorkflowDefinitionResponse:
+async def _shown(defn: WorkflowDefinition) -> WorkflowDefinitionResponse:
     """One workflow as every endpoint but the list answers it, with what is
-    doubtful about its approval levels (decisions §921)."""
+    doubtful about its approval levels (decisions §921). Whether the workspace
+    has a CFO is asked only for steps it would change the answer for: a level
+    open to everyone that reaches past the CFO limit (decisions §940)."""
+    steps = (defn.steps_config or {}).get("steps")
+    has_cfo = True
+    if open_levels_past_cfo_limit(steps):
+        has_cfo = await workspace_has_active_cfo(defn.organization_id)
     return WorkflowDefinitionResponse.from_db(
-        defn, approval_warnings=approval_warnings((defn.steps_config or {}).get("steps"))
+        defn, approval_warnings=approval_warnings(steps, has_cfo=has_cfo)
     )
 
 
@@ -398,7 +406,7 @@ async def _add_workflow(
     await _record_controls(defn, user, created=True)
     await db.commit()
     await db.refresh(defn)
-    return _shown(defn)
+    return await _shown(defn)
 
 
 # ---------------------------------------------------------------------------
@@ -459,7 +467,7 @@ async def create_workflow_from_template(
     await _record_controls(defn, user, created=True)
     await db.commit()
     await db.refresh(defn)
-    return _shown(defn)
+    return await _shown(defn)
 
 
 # ---------------------------------------------------------------------------
@@ -528,7 +536,7 @@ async def import_workflow(
     await _record_controls(defn, user, created=True)
     await db.commit()
     await db.refresh(defn)
-    return _shown(defn)
+    return await _shown(defn)
 
 
 @router.get("/{workflow_id}", response_model=WorkflowDefinitionResponse)
@@ -556,7 +564,7 @@ async def get_workflow(
     defn = result.scalar_one_or_none()
     if not defn:
         raise HTTPException(status_code=404, detail="Workflow not found")
-    return _shown(defn)
+    return await _shown(defn)
 
 
 @router.patch("/{workflow_id}", response_model=WorkflowDefinitionResponse)
@@ -613,7 +621,7 @@ async def update_workflow(
         )
         await db.commit()
     await db.refresh(defn)
-    return _shown(defn)
+    return await _shown(defn)
 
 
 async def _running_arms(db: AsyncSession, workflow_id: uuid.UUID) -> list[tuple]:
@@ -872,7 +880,7 @@ async def restore_version(
         await _record_controls(defn, user, before=steps_before)
         await db.commit()
     await db.refresh(defn)
-    return _shown(defn)
+    return await _shown(defn)
 
 
 @router.get("/{workflow_id}/versions/diff", response_model=WorkflowDiff)

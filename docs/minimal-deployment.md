@@ -78,6 +78,7 @@ when each piece graduates.
 | Plus external uptime checks (3 Route 53 HTTPS checks) and SMS paging (a toll-free number), `infra/uptime.tf` | ~$8–13 |
 | Plus the hourly certificate canary on `api.`'s Let's Encrypt certificate, `infra/canary.tf` | ~$1 |
 | Plus the API's log in CloudWatch Logs (14 days) and its three sweep-alert alarms, `infra/api_logs.tf` | ~$0.50–1 |
+| Plus the punch-out return metrics (billed only when a cart is dropped) and their five alarms, `infra/punchout_returns.tf` | ~$0.50–3 |
 
 This is the stack `infra/` defines (`docs/decisions.md` §254). Both instances are
 burstable in unlimited credit mode, so sustained load adds surplus-CPU charges on

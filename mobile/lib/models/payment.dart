@@ -1,3 +1,4 @@
+import 'package:feohledger_mobile/models/action_verdict.dart';
 import 'package:feohledger_mobile/models/payment_queue.dart';
 
 enum PaymentMethod {
@@ -105,8 +106,8 @@ class Payment {
   /// The US-dollar figure a person recorded for the 1099 on a payment made in
   /// another currency (`PaymentResponse.usd_reported_amount`, backend decisions
   /// §901), as a display string in DOLLARS, never in [currency]. `null` when
-  /// none is recorded. Shown on the
-  /// History row of a completed payment; recording it stays on the web.
+  /// none is recorded. Shown on the History row of a completed payment, and
+  /// recorded or corrected from it ([usdFigureVerdict]).
   final String? usdReportedAmountDisplay;
 
   /// Where that figure's rate came from, as the person stated it.
@@ -118,6 +119,18 @@ class Payment {
 
   /// When the figure was recorded.
   final DateTime? usdReportedAt;
+
+  /// Whether `PUT /api/payments/{id}/usd-reported-amount` would accept the
+  /// signed-in caller on this payment (`PaymentListItem.usd_figure_refusal`:
+  /// the permission, then the rule the writer applies, backend decisions
+  /// §912). The History row offers "Record USD figure" from this and never
+  /// restates the rule. Unanswered, so nothing is offered, on a payload
+  /// without the key and on a row read back from the offline cache: a verdict
+  /// is about one caller at one moment and is never stored ([toJson]).
+  final ActionVerdict usdFigureVerdict;
+
+  /// A figure is recorded, so recording again corrects it.
+  bool get hasUsdFigure => usdReportedAmountDisplay != null;
 
   Payment({
     required this.id,
@@ -134,6 +147,7 @@ class Payment {
     this.usdReportedRateSource,
     this.usdReportedAsOf,
     this.usdReportedAt,
+    this.usdFigureVerdict = ActionVerdict.unanswered,
   });
 
   factory Payment.fromJson(Map<String, dynamic> json) {
@@ -157,10 +171,12 @@ class Payment {
       usdReportedAsOf: json['usd_reported_as_of'] as String?,
       usdReportedAt:
           usdReportedAt == null ? null : DateTime.parse(usdReportedAt),
+      usdFigureVerdict: ActionVerdict.fromVerdicts(json, 'usd_figure_refusal'),
     );
   }
 
-  /// The offline-cache shape: [Payment.fromJson] reads it back unchanged.
+  /// The offline-cache shape: [Payment.fromJson] reads it back unchanged,
+  /// except [usdFigureVerdict], which is deliberately left out.
   Map<String, dynamic> toJson() => {
         'id': id,
         'invoice_id': invoiceId,

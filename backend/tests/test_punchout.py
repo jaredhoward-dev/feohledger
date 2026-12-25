@@ -1636,3 +1636,131 @@ async def test_an_expired_session_is_never_overdue(realdb):
     session = await _read_session(realdb, sid)
     assert session["status"] == "expired"
     assert _stated_wait(session) == (False, None)
+
+
+# ---------------------------------------------------------------------------
+# the buyer's own open sessions, so a closed panel can be resumed (decisions §939)
+# ---------------------------------------------------------------------------
+
+
+async def _start(realdb, cid: str, *, role: str = "ap_clerk") -> dict:
+    async with realdb.client(key="a", role=role) as c:
+        resp = await c.post(f"/api/catalogs/{cid}/punchout/start")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def _open_sessions(realdb, cid: str, *, role: str = "ap_clerk", key: str = "a"):
+    async with realdb.client(key=key, role=role) as c:
+        return await c.get(f"/api/catalogs/{cid}/punchout/sessions")
+
+
+async def test_open_sessions_lists_only_the_callers_own(realdb):
+    cid = await _make_punchout_catalog(realdb)
+    mine = {(await _start(realdb, cid))["session_id"] for _ in range(2)}
+    theirs = (await _start(realdb, cid, role="ap_manager"))["session_id"]
+
+    resp = await _open_sessions(realdb, cid)
+    assert resp.status_code == 200, resp.text
+    rows = resp.json()
+    assert {r["id"] for r in rows} == mine
+    assert all(r["catalog_id"] == cid and r["status"] == "pending" for r in rows)
+
+    other = (await _open_sessions(realdb, cid, role="ap_manager")).json()
+    assert [r["id"] for r in other] == [theirs]
+
+
+async def test_open_sessions_carry_no_correlation_token_or_cart_lines(realdb):
+    """The list is a way back to a session, not a second copy of it: the token
+    the supplier echoes, and the start URL that carries it, stay on the detail
+    read."""
+    slug = realdb.info("a").slug
+    cid = await _make_punchout_catalog(realdb)
+    started = await _start(realdb, cid)
+    cookie = started["buyer_cookie"]
+    await _post_cart(realdb, slug, cookie, _cart_envelope(buyer_cookie=cookie))
+
+    resp = await _open_sessions(realdb, cid)
+    (row,) = resp.json()
+    assert set(row) == {
+        "id",
+        "catalog_id",
+        "status",
+        "cart_line_count",
+        "cart_total",
+        "currency",
+        "created_at",
+        "returned_at",
+    }
+    assert cookie not in resp.text
+    assert row["status"] == "returned"
+    assert row["cart_line_count"] == 1
+    assert Decimal(str(row["cart_total"])) == Decimal("31.50")
+    assert row["currency"] == "USD"
+    assert row["returned_at"]
+
+
+async def test_open_sessions_are_the_pending_and_returned_ones_returned_first(realdb):
+    slug = realdb.info("a").slug
+    cid = await _make_punchout_catalog(realdb)
+    pending = (await _start(realdb, cid))["session_id"]
+    returned = await _start(realdb, cid)
+    converted = await _start(realdb, cid)
+    expired = (await _start(realdb, cid))["session_id"]
+    cancelled = (await _start(realdb, cid))["session_id"]
+    newest_pending = (await _start(realdb, cid))["session_id"]
+
+    for started in (returned, converted):
+        cookie = started["buyer_cookie"]
+        await _post_cart(realdb, slug, cookie, _cart_envelope(buyer_cookie=cookie))
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        done = await c.post(f"/api/catalogs/punchout/sessions/{converted['session_id']}/convert")
+    assert done.status_code == 200, done.text
+    await _backdate(realdb, expired, timedelta(0), status=PunchoutSessionStatus.expired)
+    await _backdate(realdb, cancelled, timedelta(0), status=PunchoutSessionStatus.cancelled)
+    # Start times a test cannot tie: the order below is by them.
+    await _backdate(realdb, pending, timedelta(hours=2))
+    await _backdate(realdb, returned["session_id"], timedelta(hours=3))
+    await _backdate(realdb, newest_pending, timedelta(hours=1))
+
+    rows = (await _open_sessions(realdb, cid)).json()
+    # A cart waiting to be converted leads, however old; then the newest wait.
+    assert [r["id"] for r in rows] == [returned["session_id"], newest_pending, pending]
+    assert [r["status"] for r in rows] == ["returned", "pending", "pending"]
+    assert rows[1]["cart_total"] is None and rows[1]["currency"] is None
+    assert rows[1]["cart_line_count"] == 0
+
+
+async def test_open_sessions_are_those_of_the_catalog_asked_for(realdb):
+    first = await _make_punchout_catalog(realdb)
+    second = await _make_punchout_catalog(realdb)
+    in_first = (await _start(realdb, first))["session_id"]
+    in_second = (await _start(realdb, second))["session_id"]
+
+    assert [r["id"] for r in (await _open_sessions(realdb, first)).json()] == [in_first]
+    assert [r["id"] for r in (await _open_sessions(realdb, second)).json()] == [in_second]
+
+
+async def test_open_sessions_stop_at_the_cap(realdb, monkeypatch):
+    from app.api import catalogs as catalogs_api
+
+    monkeypatch.setattr(catalogs_api, "OPEN_PUNCHOUT_SESSIONS_LIMIT", 2)
+    cid = await _make_punchout_catalog(realdb)
+    for _ in range(3):
+        await _start(realdb, cid)
+    assert len((await _open_sessions(realdb, cid)).json()) == 2
+
+
+async def test_open_sessions_rbac_and_tenant_isolation(realdb):
+    cid = await _make_punchout_catalog(realdb)
+    await _start(realdb, cid)
+
+    # Every employee role may ask, as for the session read; each sees its own.
+    cfo = await _open_sessions(realdb, cid, role="cfo")
+    assert cfo.status_code == 200
+    assert cfo.json() == []
+    # No session: refused before anything is read.
+    assert (await _open_sessions(realdb, cid, role=None)).status_code == 401
+    # Another workspace has no such catalog.
+    assert (await _open_sessions(realdb, cid, key="b", role="ap_manager")).status_code == 404
+    assert (await _open_sessions(realdb, str(uuid.uuid4()))).status_code == 404

@@ -2966,6 +2966,14 @@ export const en = {
 	'catalogs.punchout.toast.converted': 'Created requisition {number}',
 	'catalogs.punchout.toast.alreadyConverted': 'Requisition {number} already created',
 	'catalogs.punchout.toast.convertFailed': 'Convert failed',
+	'catalogs.punchout.resume.heading': 'Sessions you left open',
+	'catalogs.punchout.resume.started': 'Started {date}',
+	'catalogs.punchout.resume.cartLines': 'Lines in cart: {count}',
+	'catalogs.punchout.resume.open': 'Resume',
+	'catalogs.punchout.resume.openAria': 'Resume the session started {date}',
+	'catalogs.punchout.resume.opening': 'Opening…',
+	'catalogs.punchout.resume.loadFailed': 'Could not load the sessions you left open.',
+	'catalogs.punchout.toast.resumeFailed': 'Could not open the session',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

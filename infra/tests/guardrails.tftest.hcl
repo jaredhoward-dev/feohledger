@@ -21,7 +21,9 @@
 # paging alarm and its artifacts bucket's baseline; the sweep alerts
 # (api_logs.tf): a metric filter and an emailing alarm per alert line on the
 # API's encrypted, short-lived log group, a blind-pipeline alarm, and a VM grant
-# and key-policy statement scoped to that one group; and backup erasure
+# and key-policy statement scoped to that one group; the punch-out return
+# metrics (punchout_returns.tf): a filter per drop reason, and an emailing alarm
+# on the ones someone must fix; and backup erasure
 # (backup_erasure.tf): each role trusts exactly one subject, runs only its own
 # documents on only the app VM, deletes only per-tenant dump versions, never the
 # control-plane dump, and the VM role still cannot delete a backup; and secrets
@@ -1933,6 +1935,83 @@ run "each_sweep_alert_line_has_a_filter_and_an_emailing_alarm" {
   assert {
     condition     = alltrue([for a in aws_cloudwatch_metric_alarm.sweep_alert : length(coalesce(a.ok_actions, [])) == 0])
     error_message = "The alarm returns to OK whenever the lines stop, recovered or not; an OK email would read as fixed."
+  }
+}
+
+# ── Punch-out return alarms (punchout_returns.tf, docs/decisions.md §935) ────
+
+run "each_dropped_punchout_return_is_counted_by_reason" {
+  command = plan
+
+  assert {
+    condition = toset(keys(aws_cloudwatch_log_metric_filter.punchout_drop)) == toset([
+      "oversized_body", "bad_signature", "unknown_tenant", "no_buyer_cookie",
+      "buyer_cookie_mismatch", "unknown_session", "session_not_pending", "cart_refused",
+    ])
+    error_message = "One metric filter per code in RETURN_DROP_REASONS (backend/app/api/catalogs.py)."
+  }
+
+  assert {
+    condition = alltrue([
+      for reason, f in aws_cloudwatch_log_metric_filter.punchout_drop :
+      f.pattern == "\"punchout_return_dropped reason=${reason}\"" && f.log_group_name == "/feohledger/prod/api"
+    ])
+    error_message = "Each filter must match the exact line the route logs, in the group the api container logs to."
+  }
+
+  assert {
+    condition = length(toset([
+      for f in aws_cloudwatch_log_metric_filter.punchout_drop : one(f.metric_transformation).name
+    ])) == 8
+    error_message = "Each reason needs its own metric name; two sharing one would be counted together."
+  }
+
+  assert {
+    condition = alltrue([
+      for f in aws_cloudwatch_log_metric_filter.punchout_drop :
+      length(coalesce(one(f.metric_transformation).dimensions, {})) == 0
+    ])
+    error_message = "The metrics carry no dimension: nothing about a workspace, supplier or person, and no per-value metric cost."
+  }
+}
+
+run "a_dropped_punchout_return_someone_must_fix_emails" {
+  command = plan
+
+  assert {
+    condition = { for reason, a in aws_cloudwatch_metric_alarm.punchout_drop : reason => a.threshold } == {
+      bad_signature         = 3
+      unknown_tenant        = 1
+      no_buyer_cookie       = 1
+      buyer_cookie_mismatch = 1
+      unknown_session       = 1
+    }
+    error_message = "A signed cart nobody was told about alarms on the first; a bad signature, which any stranger can cause, on the third in a day; the other reasons are counted only."
+  }
+
+  assert {
+    condition = alltrue([
+      for reason, a in aws_cloudwatch_metric_alarm.punchout_drop :
+      a.metric_name == one(aws_cloudwatch_log_metric_filter.punchout_drop[reason].metric_transformation).name &&
+      a.namespace == one(aws_cloudwatch_log_metric_filter.punchout_drop[reason].metric_transformation).namespace
+    ])
+    error_message = "Each alarm must watch the metric its filter publishes, or it can never fire."
+  }
+
+  assert {
+    condition = alltrue([
+      for a in aws_cloudwatch_metric_alarm.punchout_drop :
+      toset(a.alarm_actions) == toset(["arn:aws:sns:us-east-1:000000000000:feohledger-prod-alerts"]) &&
+      length(coalesce(a.ok_actions, [])) == 0 &&
+      a.statistic == "Sum" && a.period == 86400 && a.evaluation_periods == 1 &&
+      a.comparison_operator == "GreaterThanOrEqualToThreshold" && a.treat_missing_data == "notBreaching"
+    ])
+    error_message = "The alarms count over a day and email the alerts topic: never the pager, and no OK email, which would read as fixed."
+  }
+
+  assert {
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.punchout_drop : length(a.alarm_description) <= 1024])
+    error_message = "CloudWatch refuses an alarm description over 1024 characters, at apply."
   }
 }
 

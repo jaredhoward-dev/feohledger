@@ -673,7 +673,7 @@ refuses it for a human. Everything else is forward-only.
 
 Step types: `extraction` → `approval` → `erp_export` → `done`
 
-`workflow_engine.py` functions: `validate_transition()`, `transition_invoice()`, `get_invoice_for_update()` (SELECT...FOR UPDATE), `create_workflow_instance()`, `advance_workflow()`, `is_step_enabled()`.
+`workflow_engine.py` functions: `validate_transition()`, `transition_invoice()`, `get_invoice_for_update()` (SELECT...FOR UPDATE), `create_workflow_instance()` (`create_workflow_instances()` for a file of invoices), `advance_workflow()`, `is_step_enabled()`.
 
 **Snapshot pattern**: `WorkflowInstance.steps_config_snapshot` freezes the active definition at invoice creation. All runtime logic reads the snapshot, not the live definition. Two things rewrite it: `services/approval_handover`, only an approver's id (decisions §868), and `services/approval_steps_repair`, only steps no approval can be decided on (§945).
 
