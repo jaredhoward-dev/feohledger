@@ -257,6 +257,54 @@ async def test_import_invoices_happy_path():
 
 
 @pytest.mark.asyncio
+async def test_import_invoices_audit_rows_are_sent_ten_to_a_queue_request(monkeypatch):
+    """`lambda` audit mode (decisions §966): a file's `invoice.imported_csv`
+    rows are one lookup of the tenant's database and one SendMessageBatch per
+    ten rows, in the file's order, not a lookup and a send per row."""
+    import json
+    from unittest.mock import patch
+
+    from app.services import audit_dispatch
+
+    org = uuid.uuid4()
+    actor = uuid.uuid4()
+    csv_text = "invoice_number,vendor_name,amount,currency,status\n" + "".join(
+        f"INV-B{n:02d},Acme,10.00,USD,done\n" for n in range(23)
+    )
+    batches: list[list[dict]] = []
+    singles: list[dict] = []
+
+    def _send_message_batch(**kwargs):
+        batches.append(kwargs["Entries"])
+        return {"Successful": [{"Id": entry["Id"]} for entry in kwargs["Entries"]]}
+
+    client = MagicMock()
+    client.send_message = MagicMock(side_effect=lambda **kw: singles.append(kw) or {})
+    client.send_message_batch = MagicMock(side_effect=_send_message_batch)
+    resolve = AsyncMock(return_value="feoh_acme")
+    monkeypatch.setattr(audit_dispatch.settings, "audit_mode", "lambda")
+    with (
+        patch.object(audit_dispatch, "_resolve_tenant_db_name", resolve),
+        patch.object(audit_dispatch.boto3, "client", MagicMock(return_value=client)),
+    ):
+        result = await import_invoices_csv(_StubSession(), org, csv_text, actor_id=actor)
+
+    assert result.imported == 23, result.to_dict()
+    assert [len(entries) for entries in batches] == [10, 10, 3]
+    sent = [json.loads(entry["MessageBody"]) for entries in batches for entry in entries]
+    assert {m["action"] for m in sent} == {"invoice.imported_csv"}
+    assert [m["details"]["invoice_number"] for m in sent] == [f"INV-B{n:02d}" for n in range(23)]
+    assert {m["actor_id"] for m in sent} == {str(actor)}
+    assert {m["organization_id"] for m in sent} == {str(org)}
+    assert {m["tenant_db_name"] for m in sent} == {"feoh_acme"}
+    # The stub session finds no vendor, so each row also creates one and sends
+    # its own `vendor.imported_csv` (one at a time, as before). Every lookup
+    # beyond those is the invoice rows': exactly one for the file.
+    assert {json.loads(s["MessageBody"])["action"] for s in singles} == {"vendor.imported_csv"}
+    assert resolve.await_count == len(singles) + 1
+
+
+@pytest.mark.asyncio
 async def test_import_invoices_stamps_the_importer_as_uploader(stub_refresh_warnings):
     """`uploaded_by_id` is the segregation-of-duties key
     (`approval_chain.violates_segregation`), and it must land on EVERY row of a
