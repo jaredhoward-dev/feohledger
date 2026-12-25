@@ -27,8 +27,16 @@ Widget _localized(Widget page) => MaterialApp(
       home: Scaffold(body: page),
     );
 
+/// `GET /api/payments` as the server answers it: the paged envelope
+/// (`PaymentListResponse`: `items`, `total`, `page`, `page_size`). These
+/// lists fit one page, so the total is their length.
 http.Response _list(List<Map<String, dynamic>> items) => http.Response(
-      jsonEncode({'payments': items}),
+      jsonEncode({
+        'items': items,
+        'total': items.length,
+        'page': 1,
+        'page_size': 20,
+      }),
       200,
       headers: {'content-type': 'application/json'},
     );
@@ -290,7 +298,10 @@ void main() {
     ApiClient().debugConfigure(
       client: MockClient((req) async {
         final body = {
-          'payments': [
+          'total': 3,
+          'page': 1,
+          'page_size': 20,
+          'items': [
             {
               ..._paymentJson('1', status: 'failed', reference: 'R-1'),
               'failure_code': 'payee_details_missing',
@@ -556,6 +567,9 @@ void main() {
     expect(find.text('€1,250.50'), findsOneWidget);
     expect(find.byIcon(Icons.cloud_off), findsOneWidget);
     expect(PaymentStore.instance.fromCache, isTrue);
+    // A saved copy is one page with no server total: no count is claimed.
+    expect(find.byKey(const ValueKey('list-load-more-status')), findsNothing);
+    expect(find.textContaining('Showing all'), findsNothing);
   });
 
   // ── Recording the US-dollar figure for the 1099 (decisions §942) ────────
