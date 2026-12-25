@@ -312,10 +312,10 @@ class DataSubjectRequestSummary(BaseModel):
     # for sending (decisions §874). None: not known to be sent, so the admin
     # tells them; always None on a workspace's own request, which emails nobody.
     extension_emailed_at: datetime | None = None
-    # A merged duplicate's erasure (decisions §954, §964): the change requests
+    # A merged duplicate's erasure (decisions §954, §963): the change requests
     # it could not attribute, as its response listed them, kept on the row so
     # the history still names them. Ids and codes only. None on a row that
-    # stored no list (one written before §964 keeps only its count,
+    # stored no list (one written before §963 keeps only its count,
     # ``record_counts.change_requests_origin_unknown``).
     unattributed_change_requests: list[UnattributedChangeRequestOut] | None = None
 

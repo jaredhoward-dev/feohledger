@@ -118,7 +118,7 @@
 	// A merged duplicate's erasure left these on the vendor it went into
 	// (decisions §954): shown until the next erasure, for a person to check.
 	let unattributed = $state<UnattributedChangeRequest[]>([]);
-	// The history row keeps the same list (decisions §964); a row written
+	// The history row keeps the same list (decisions §963); a row written
 	// before it keeps only the count.
 	function historyUnattributedCount(r: DataSubjectRequestSummary): number {
 		const n = r.record_counts?.change_requests_origin_unknown;

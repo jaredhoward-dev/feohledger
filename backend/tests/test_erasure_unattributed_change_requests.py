@@ -4,7 +4,7 @@ A change request staged before migration 0191 records no vendor it was raised
 for, so once a merge moves it onto the canonical nothing says whether it was the
 duplicate's. Erasing the duplicate leaves it, and names it (ids and codes only)
 in the result, the response and the erasure's audit row, for a person to check.
-The request history row keeps the same list (decisions §964), so an admin who
+The request history row keeps the same list (decisions §963), so an admin who
 comes back to the page still sees which requests to check. Real Postgres, but
 for the database-free cases on the helpers that store and read it.
 """
@@ -282,7 +282,7 @@ async def test_the_route_returns_and_audits_the_list_without_values(realdb, mk):
 
 @pytest.mark.asyncio
 async def test_the_history_keeps_the_list_after_the_page_is_left(realdb, mk):
-    """Decisions §964: the history row names the requests, not only their count."""
+    """Decisions §963: the history row names the requests, not only their count."""
     dup = await _vendor(realdb, mk, "History Corp")
     canonical = await _vendor(realdb, mk, "History Ltd")
     moved = await _request(realdb, mk, dup)

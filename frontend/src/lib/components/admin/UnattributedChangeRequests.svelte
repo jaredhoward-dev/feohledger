@@ -1,8 +1,8 @@
 <script lang="ts">
 	// Change requests a merged duplicate's erasure could not attribute
 	// (decisions §954): on the privacy page after the erasure, and on its
-	// history row since §964, so an admin who comes back still sees which ones.
-	// A history row written before §964 has the count alone (`requests` null).
+	// history row since §963, so an admin who comes back still sees which ones.
+	// A history row written before §963 has the count alone (`requests` null).
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import type { UnattributedChangeRequest } from '#lib/types/privacy.ts';

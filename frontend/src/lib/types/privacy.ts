@@ -257,9 +257,9 @@ export interface DataSubjectRequestSummary {
 	fields_redacted: number;
 	record_counts: Record<string, unknown> | null;
 	note: string | null;
-	/** A merged duplicate's erasure (decisions §954, §964): the change requests
+	/** A merged duplicate's erasure (decisions §954, §963): the change requests
 	 *  it could not attribute, kept on the row. Null on a row that stored no
-	 *  list; one written before §964 has only
+	 *  list; one written before §963 has only
 	 *  `record_counts.change_requests_origin_unknown`. Ids and codes only. */
 	unattributed_change_requests?: UnattributedChangeRequest[] | null;
 	created_at: string | null;
