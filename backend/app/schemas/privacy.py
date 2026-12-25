@@ -312,6 +312,12 @@ class DataSubjectRequestSummary(BaseModel):
     # for sending (decisions §874). None: not known to be sent, so the admin
     # tells them; always None on a workspace's own request, which emails nobody.
     extension_emailed_at: datetime | None = None
+    # A merged duplicate's erasure (decisions §954, §964): the change requests
+    # it could not attribute, as its response listed them, kept on the row so
+    # the history still names them. Ids and codes only. None on a row that
+    # stored no list (one written before §964 keeps only its count,
+    # ``record_counts.change_requests_origin_unknown``).
+    unattributed_change_requests: list[UnattributedChangeRequestOut] | None = None
 
     @classmethod
     def from_row(
@@ -322,9 +328,11 @@ class DataSubjectRequestSummary(BaseModel):
             erasure_extension_refusal,
         )
         from app.services.erasure_deferral_notices import answer_term, carried_out_elsewhere
+        from app.services.unattributed_change_requests import recorded_on_history
 
         term = answer_term(row)
         today = utc_today()
+        counts, unattributed = recorded_on_history(row.record_counts)
         done = carried_out_elsewhere(row, account_erased=account_erased)
         refusal = None
         if term:
@@ -341,7 +349,7 @@ class DataSubjectRequestSummary(BaseModel):
             status=row.status,
             requested_by=str(row.requested_by) if row.requested_by else None,
             fields_redacted=row.fields_redacted,
-            record_counts=row.record_counts,
+            record_counts=counts,
             note=row.note,
             created_at=row.created_at,
             completed_at=row.completed_at,
@@ -355,6 +363,11 @@ class DataSubjectRequestSummary(BaseModel):
             extended_at=row.extended_at,
             extension_reason=row.extension_reason,
             extension_emailed_at=row.extension_emailed_at,
+            unattributed_change_requests=(
+                [UnattributedChangeRequestOut(**item) for item in unattributed]
+                if unattributed is not None
+                else None
+            ),
         )
 
 
