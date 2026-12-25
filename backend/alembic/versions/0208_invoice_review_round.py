@@ -35,7 +35,7 @@ as with 0129 and 0155; a lock not granted within ``lock_timeout`` fails the
 revision cleanly and the fan-out resumes it.
 
 Revision ID: 0208_invoice_review_round
-Revises: 0198_invitation_mail_sent_at
+Revises: 0207_extraction_jobs
 Create Date: 2026-12-24
 
 25 characters (``alembic_version.version_num`` is ``VARCHAR(32)``); the filename
@@ -47,7 +47,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0208_invoice_review_round"
-down_revision = "0198_invitation_mail_sent_at"
+down_revision = "0207_extraction_jobs"
 branch_labels = None
 depends_on = None
 
