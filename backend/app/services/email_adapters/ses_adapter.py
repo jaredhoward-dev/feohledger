@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from email.utils import parseaddr
+import stringprep
+from email.utils import formataddr, parseaddr
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -46,21 +47,88 @@ def _encoded_words(text: str) -> str:
     return " ".join(f"=?utf-8?b?{base64.b64encode(w).decode('ascii')}?=" for w in words)
 
 
+ADDRESS_NOT_ASCII = "address_not_ascii"
+ADDRESS_DOMAIN_NOT_ENCODABLE = "address_domain_not_encodable"
+
+# The four characters IDNA 2003 and IDNA 2008 turn into DIFFERENT domains
+# (UTS #46's "deviations"): sharp s, final sigma, and the zero-width joiner and
+# non-joiner. The standard library's codec is IDNA 2003 and would send mail for
+# `faß.example` to `fass.example`, which may be someone else's domain.
+_IDNA_DEVIATIONS = frozenset("\u00df\u03c2\u200c\u200d")
+
+
+class SesAddressRefused(ValueError):
+    """An address SES cannot be handed, refused before the call (decisions §969).
+
+    ``reason`` is one of the ``ADDRESS_*`` codes and ``party`` is ``"sender"``
+    or ``"recipient"``. The text never holds the address: callers log and store
+    ``str(exc)``, and an address is personal data.
+    """
+
+    def __init__(self, reason: str, party: str):
+        super().__init__(f"{reason} ({party})")
+        self.reason = reason
+        self.party = party
+
+
+def _ascii_domain(domain: str, party: str) -> str:
+    """``domain`` in its ASCII (Punycode) form, or a refusal.
+
+    The codec is the standard library's ``idna``, which implements IDNA 2003;
+    the ``idna`` package (IDNA 2008) is not a dependency of this backend. The
+    two agree on every label this lets through, because the cases where they
+    differ are refused instead of converted: the four deviation characters,
+    which 2003 maps to another domain, and any code point Unicode 3.2 did not
+    assign, which 2003 passes on unmapped (no case folding, no checks). A label
+    the codec rejects (empty, or over 63 octets once encoded) is refused too.
+    An ASCII label is returned as written.
+    """
+    if any(ch in _IDNA_DEVIATIONS or stringprep.in_table_a1(ch) for ch in domain):
+        raise SesAddressRefused(ADDRESS_DOMAIN_NOT_ENCODABLE, party)
+    try:
+        return domain.encode("idna").decode("ascii")
+    except UnicodeError:
+        # Raised from nothing: the codec's message quotes the label.
+        raise SesAddressRefused(ADDRESS_DOMAIN_NOT_ENCODABLE, party) from None
+
+
+def ses_address(address: str, party: str = "recipient") -> str:
+    """One mailbox address as SES accepts it (decisions §969).
+
+    SES has no SMTPUTF8. An ASCII address is returned as it is, byte for byte.
+    A domain outside ASCII goes as Punycode, the only form SES takes and the
+    form a sending identity on such a domain is verified under. A local part
+    outside ASCII has no form SES takes, so it is refused here with
+    ``address_not_ascii`` and no call is made.
+    """
+    if address.isascii():
+        return address
+    local, at, domain = address.rpartition("@")
+    if not at or not local.isascii():
+        raise SesAddressRefused(ADDRESS_NOT_ASCII, party)
+    return f"{local}@{_ascii_domain(domain, party)}"
+
+
 def ses_source(from_value: str) -> str:
-    """The From value as SES's ``Source`` parameter accepts it (decisions §964).
+    """The From value as SES's ``Source`` parameter accepts it (§964, §969).
 
     SES has no SMTPUTF8: ``Source`` must be 7-bit ASCII, and a display name
     outside ASCII must be a MIME encoded word. An ASCII value is returned as it
-    is, byte for byte. Otherwise the display name alone is encoded and the
-    address is left as written. An address outside ASCII has no encoding SES
-    takes in the local part, so that value is passed on unchanged for SES to
-    refuse: a wrong sender is not guessed here.
+    is, byte for byte. Otherwise a display name outside ASCII is encoded and
+    the address goes through ``ses_address``: its domain as Punycode, and a
+    local part outside ASCII (or a value no address can be read from) refused
+    as the sender.
     """
     if from_value.isascii():
         return from_value
     name, addr = parseaddr(from_value)
-    if not name or not addr or not addr.isascii():
-        return from_value
+    if not addr:
+        raise SesAddressRefused(ADDRESS_NOT_ASCII, "sender")
+    addr = ses_address(addr, "sender")
+    if not name:
+        return addr
+    if name.isascii():
+        return formataddr((name, addr))
     return f"{_encoded_words(name)} <{addr}>"
 
 
@@ -80,7 +148,15 @@ class SesAdapter(EmailAdapter):
     async def send(self, message: EmailMessage) -> str | None:
         body: dict = {"Text": {"Data": self._branded_text(message), "Charset": "UTF-8"}}
         body["Html"] = {"Data": self._branded_html(message), "Charset": "UTF-8"}
-        source = ses_source(self._branded_from(message) or self.config["from_address"])
+        try:
+            source = ses_source(self._branded_from(message) or self.config["from_address"])
+            recipient = ses_address(message.to)
+        except SesAddressRefused as exc:
+            # Same rule as a failed call below: the reason and which side, never
+            # the address. Raised like any refused send, so every caller's
+            # failure handling sees it; SES is not called.
+            logger.error("SES send refused before the call: %s", exc)
+            raise
 
         # Only a message that asks for its events goes through the configuration
         # set, so nothing else's recipients or subjects are published to it
@@ -96,7 +172,7 @@ class SesAdapter(EmailAdapter):
         def _send():
             return self._client.send_email(
                 Source=source,
-                Destination={"ToAddresses": [message.to]},
+                Destination={"ToAddresses": [recipient]},
                 Message={
                     "Subject": {"Data": message.subject, "Charset": "UTF-8"},
                     "Body": body,
