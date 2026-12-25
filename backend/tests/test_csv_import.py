@@ -262,15 +262,45 @@ async def test_import_invoices_audit_rows_are_sent_ten_to_a_queue_request(monkey
     rows are one lookup of the tenant's database and one SendMessageBatch per
     ten rows, in the file's order, not a lookup and a send per row."""
     import json
-    from unittest.mock import patch
-
-    from app.services import audit_dispatch
 
     org = uuid.uuid4()
     actor = uuid.uuid4()
     csv_text = "invoice_number,vendor_name,amount,currency,status\n" + "".join(
         f"INV-B{n:02d},Acme,10.00,USD,done\n" for n in range(23)
     )
+    batches, singles, resolve, entered = _fake_audit_queue(monkeypatch)
+    with entered():
+        result = await import_invoices_csv(_StubSession(), org, csv_text, actor_id=actor)
+
+    assert result.imported == 23, result.to_dict()
+    # The stub session finds no vendor, so each row also mints one, and its
+    # `vendor.imported_csv` row rides the same call (decisions §967): the 23
+    # stubs' rows first, in the file's order, then the 23 invoices'.
+    assert [len(entries) for entries in batches] == [10, 10, 10, 10, 6]
+    everything = [json.loads(entry["MessageBody"]) for entries in batches for entry in entries]
+    assert [m["action"] for m in everything] == (
+        ["vendor.imported_csv"] * 23 + ["invoice.imported_csv"] * 23
+    )
+    sent = everything[23:]
+    assert [m["details"]["invoice_number"] for m in sent] == [f"INV-B{n:02d}" for n in range(23)]
+    assert {m["actor_id"] for m in everything} == {str(actor)}
+    assert {m["organization_id"] for m in everything} == {str(org)}
+    assert {m["tenant_db_name"] for m in everything} == {"feoh_acme"}
+    # Nothing is sent alone, and the file costs one lookup of the tenant.
+    assert singles == []
+    assert resolve.await_count == 1
+
+
+def _fake_audit_queue(monkeypatch):
+    """`lambda` audit mode over a fake SQS client. Returns ``(batches, singles,
+    resolve, entered)``: the ``Entries`` of each SendMessageBatch, the kwargs
+    of each SendMessage, the tenant-lookup mock, and a context manager that
+    installs them."""
+    from contextlib import contextmanager
+    from unittest.mock import patch
+
+    from app.services import audit_dispatch
+
     batches: list[list[dict]] = []
     singles: list[dict] = []
 
@@ -283,25 +313,149 @@ async def test_import_invoices_audit_rows_are_sent_ten_to_a_queue_request(monkey
     client.send_message_batch = MagicMock(side_effect=_send_message_batch)
     resolve = AsyncMock(return_value="feoh_acme")
     monkeypatch.setattr(audit_dispatch.settings, "audit_mode", "lambda")
-    with (
-        patch.object(audit_dispatch, "_resolve_tenant_db_name", resolve),
-        patch.object(audit_dispatch.boto3, "client", MagicMock(return_value=client)),
-    ):
-        result = await import_invoices_csv(_StubSession(), org, csv_text, actor_id=actor)
 
-    assert result.imported == 23, result.to_dict()
-    assert [len(entries) for entries in batches] == [10, 10, 3]
-    sent = [json.loads(entry["MessageBody"]) for entries in batches for entry in entries]
-    assert {m["action"] for m in sent} == {"invoice.imported_csv"}
-    assert [m["details"]["invoice_number"] for m in sent] == [f"INV-B{n:02d}" for n in range(23)]
-    assert {m["actor_id"] for m in sent} == {str(actor)}
-    assert {m["organization_id"] for m in sent} == {str(org)}
-    assert {m["tenant_db_name"] for m in sent} == {"feoh_acme"}
-    # The stub session finds no vendor, so each row also creates one and sends
-    # its own `vendor.imported_csv` (one at a time, as before). Every lookup
-    # beyond those is the invoice rows': exactly one for the file.
-    assert {json.loads(s["MessageBody"])["action"] for s in singles} == {"vendor.imported_csv"}
-    assert resolve.await_count == len(singles) + 1
+    @contextmanager
+    def entered():
+        with (
+            patch.object(audit_dispatch, "_resolve_tenant_db_name", resolve),
+            patch.object(audit_dispatch.boto3, "client", MagicMock(return_value=client)),
+        ):
+            yield
+
+    return batches, singles, resolve, entered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count,groups", [(1, [1]), (10, [10]), (23, [10, 10, 3])])
+async def test_import_vendors_audit_rows_are_sent_ten_to_a_queue_request(
+    monkeypatch, count, groups
+):
+    """`lambda` audit mode (decisions §967): a vendor file's
+    `vendor.imported_csv` rows are one lookup of the tenant's database and one
+    SendMessageBatch per ten vendors, in the file's order, and each message is
+    the one the single send would have built for that vendor."""
+    import json
+
+    from app.services import audit_dispatch
+
+    org = uuid.uuid4()
+    actor = uuid.uuid4()
+    csv_text = "name,code,email,tax_id\n" + "".join(
+        f"Vendor {n:02d},V{n:02d},ap{n}@example.com,12-34567{n:02d}\n" for n in range(count)
+    )
+    batches, singles, resolve, entered = _fake_audit_queue(monkeypatch)
+    db = _StubSession()
+    with entered():
+        result = await import_vendors_csv(db, org, csv_text, actor_id=actor)
+
+    assert result.imported == count, result.to_dict()
+    assert [len(entries) for entries in batches] == groups
+    assert singles == []
+    assert resolve.await_count == 1
+    resolve.assert_awaited_once_with(org)
+    # Queued, not written here: the session holds the vendors and nothing else.
+    assert [type(o).__name__ for o in db.added] == ["Vendor"] * count
+
+    vendors = db.added
+    entries = [entry for group in batches for entry in group]
+    for vendor, entry in zip(vendors, entries, strict=True):
+        body = json.loads(entry["MessageBody"])
+        # The single send's message for the same row, built by the helper both
+        # sends share: body and message group, nothing else but the batch `Id`.
+        assert {k: v for k, v in entry.items() if k != "Id"} == audit_dispatch._sqs_message(
+            tenant_db_name="feoh_acme",
+            correlation_id=uuid.UUID(body["correlation_id"]),
+            organization_id=org,
+            actor_id=actor,
+            action="vendor.imported_csv",
+            entity_type="vendor",
+            entity_id=vendor.id,
+            details={"name": vendor.name, "code": vendor.code, "source": IMPORT_PROVENANCE_SOURCE},
+        )
+        # PII-free, as before: the file's email and TIN never reach the queue.
+        assert set(body["details"]) == {"name", "code", "source"}
+    assert [json.loads(e["MessageBody"])["details"]["code"] for e in entries] == [
+        f"V{n:02d}" for n in range(count)
+    ]
+    # One fresh correlation id per vendor, as the single send gave each.
+    assert len({json.loads(e["MessageBody"])["correlation_id"] for e in entries}) == count
+
+
+@pytest.mark.asyncio
+async def test_import_vendors_that_creates_nothing_sends_nothing(monkeypatch):
+    """`lambda` audit mode: a file whose every row is refused looks nothing up
+    and sends nothing."""
+    batches, singles, resolve, entered = _fake_audit_queue(monkeypatch)
+    with entered():
+        result = await import_vendors_csv(_StubSession(), uuid.uuid4(), "name,code\n,V1\n,V2\n")
+
+    assert result.imported == 0
+    assert (batches, singles, resolve.await_count) == ([], [], 0)
+
+
+@pytest.mark.asyncio
+async def test_import_vendors_local_audit_rows_are_written_in_file_order():
+    """`local` audit mode is what it was before §967: after the one flush, one
+    `vendor.imported_csv` row per vendor created is added to the caller's own
+    session, in the file's order, with the fields the single call wrote."""
+    org = uuid.uuid4()
+    actor = uuid.uuid4()
+    csv_text = "name,code,email\n" + "".join(
+        f"Vendor {n:02d},V{n:02d},ap{n}@example.com\n" for n in range(12)
+    )
+    db = _StubSession()
+
+    result = await import_vendors_csv(db, org, csv_text, actor_id=actor)
+
+    assert result.imported == 12
+    assert db.flushed == 1
+    assert [type(o).__name__ for o in db.added] == ["Vendor"] * 12 + ["AuditLog"] * 12
+    vendors, rows = db.added[:12], db.added[12:]
+    assert [
+        (r.action, r.entity_type, r.entity_id, r.organization_id, r.actor_id, r.details)
+        for r in rows
+    ] == [
+        (
+            "vendor.imported_csv",
+            "vendor",
+            v.id,
+            org,
+            actor,
+            {"name": v.name, "code": v.code, "source": IMPORT_PROVENANCE_SOURCE},
+        )
+        for v in vendors
+    ]
+    assert len({r.correlation_id for r in rows}) == 12
+
+
+@pytest.mark.asyncio
+async def test_import_invoices_local_audit_rows_keep_stubs_before_invoices():
+    """`local` audit mode, an invoice file that mints stubs: the audit rows are
+    the same rows in the same order as when each stub's row was written while
+    its line was read, every `vendor.imported_csv` before the first
+    `invoice.imported_csv`, and a stub whose invoice row is then refused is
+    still audited."""
+    csv_text = (
+        "invoice_number,vendor_name,amount,currency,status\n"
+        "INV-1,Alpha,10.00,USD,done\n"
+        # Refused AFTER its stub is minted: the stub session assigns no ids, so
+        # this reads as the first row's number for the same vendor.
+        "INV-001,Beta,20.00,USD,done\n"
+        "INV-3,Gamma,30.00,USD,done\n"
+    )
+    db = _StubSession()
+
+    result = await import_invoices_csv(db, uuid.uuid4(), csv_text, actor_id=uuid.uuid4())
+
+    assert result.imported == 2, result.to_dict()
+    rows = [o for o in db.added if type(o).__name__ == "AuditLog"]
+    minted = [o.name for o in db.added if type(o).__name__ == "Vendor"]
+    assert minted == ["Alpha", "Beta", "Gamma"]
+    assert [(r.action, r.details.get("name") or r.details.get("invoice_number")) for r in rows] == [
+        *(("vendor.imported_csv", name) for name in minted),
+        ("invoice.imported_csv", "INV-1"),
+        ("invoice.imported_csv", "INV-3"),
+    ]
 
 
 @pytest.mark.asyncio
