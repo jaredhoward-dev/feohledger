@@ -76,7 +76,7 @@
 					{/if}
 				</div>
 				{#if confirmingId === s.id || discardingId === s.id}
-					<div class="actions" role="group" data-testid="punchout-discard-confirm">
+					<div class="actions" data-testid="punchout-discard-confirm">
 						<span class="ask">
 							{s.status === 'returned'
 								? m('catalogs.punchout.resume.discardConfirmCart')

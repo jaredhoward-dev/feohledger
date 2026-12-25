@@ -28,7 +28,7 @@ import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import DateTime, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -556,6 +556,11 @@ def discard_session(session: PunchoutSession) -> PunchoutSessionStatus | None:
     return was
 
 
+def _db_clock():
+    # Typed, so subtracting a ``timedelta`` binds an interval.
+    return func.clock_timestamp(type_=DateTime(timezone=True))
+
+
 async def expire_abandoned_sessions(
     db: AsyncSession, *, older_than: timedelta, batch_size: int
 ) -> int:
@@ -577,7 +582,7 @@ async def expire_abandoned_sessions(
                     select(PunchoutSession)
                     .where(
                         PunchoutSession.status == PunchoutSessionStatus.pending,
-                        PunchoutSession.created_at < func.clock_timestamp() - older_than,
+                        PunchoutSession.created_at < _db_clock() - older_than,
                     )
                     .order_by(PunchoutSession.created_at, PunchoutSession.id)
                     .limit(batch_size)
