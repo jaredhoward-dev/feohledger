@@ -120,6 +120,10 @@ given about other facts.
 |---|---|
 | `PATCH /api/invoices/{id}`, `PUT /api/invoices/{id}/line-items` | `with_outside_answers` runs the edit. After every refusal and before anything is audited, the edit calls `settle` on the invoice as it will be saved. Nothing to ask: the save goes on. Otherwise the attempt is rolled back, the questions are asked with nothing open, and the edit runs again from the top. |
 | Recurring generation (sweep, `generate-now`, back-filling `resume`) | `recurring_invoices.ask_ahead` works the bill out from the template before locking it (`recurring-invoices.md`). |
+| `POST /api/invoices/bulk/status` | Locks and judges the whole selection, rolls back, asks for every row with nothing held (`bulk_outside_answers.BatchAnswers`: one read per currency pair, five calls at a time, 60 seconds and three rounds per request), then judges again and moves. A row with no answer is skipped as `invoice_checks_unsettled`; the rest are saved (`docs/decisions.md` §980). |
+| AI extraction (`run_extraction`, and `_pause_ai_reading` when AI reading is paused) | Applies the read, then `settle`. A missing answer is asked for with nothing open and the same in-memory read is applied again; the document is never read twice. There is nobody to refuse: after three asks the read lands for review, never auto-approved, with an `llm_anomaly` finding saying the check was not completed (`ai-extraction.md` § What a read asks for after the document). |
+| The `missing_po` and `multi_po_split` exception agents | The resolver links the purchase order(s) and calls `settle`. When an answer is missing, the coordinator rolls the whole run back, asks with nothing held, and judges the exception again from the top. After three asks it escalates to a person instead of answering 503 (`exception-agents.md`, `docs/decisions.md` §982). |
+| A PO re-match: goods receipt recorded or cancelled, inspection typed or synced, ERP purchase-order sync (`refresh_invoices_citing_pos`) | Asks nothing: what these write is in neither question. `refresh_warnings(keep_outside_answers=True)` keeps the invoice's anomaly finding, its hold and its locked rate, and recomputes the rest. An invoice never asked about, or with no rate, waits for its own next save (decisions §983). |
 | Every other caller | Passes no `ahead`, so both are asked inline, inside its own transaction (`docs/followups.md`). |
 
 What an answer is about:
@@ -132,7 +136,8 @@ What an answer is about:
 
 A save asks `OUTSIDE_ASK_ATTEMPTS` (3) times in all, then answers a coded 503
 `invoice_checks_unsettled` with nothing saved. It is never saved with the check
-skipped. A model error or timeout is unchanged: no finding.
+skipped. The extraction worker, which cannot refuse, saves with a finding that
+says so (§981). A model error or timeout is unchanged: no finding.
 
 A new door that locks an invoice uses `with_outside_answers`. Its edit must
 re-read everything it uses, and must send nothing before `settle`.

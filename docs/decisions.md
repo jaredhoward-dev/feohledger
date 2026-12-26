@@ -51270,3 +51270,111 @@ Docs: `backend/docs/api-surface.md`.
 **Where it is pinned.** `backend/tests/test_session_management.py`: the predicate per method, and the revocation against a Redis stand-in (ends a bare password, an unrecorded method and a password device session in this workspace; spares the caller's, a `password+mfa`, an OIDC and a SAML session, and the same person's session in another workspace). `backend/tests/test_organization_mfa_enforcement.py`: the off → on save asks every member of this workspace and no other, spares only the caller's own session, writes one audit row with the count; a re-save and a save with the platform switch off end nothing; a revocation failure leaves the requirement stored and marks the row incomplete.
 
 Docs: `docs/authentication.md` § Org enforcement and the audit table.
+
+## 980. A bulk status change asks for its exchange rates and anomaly answers with no invoice locked (closes the §934 follow-up for `POST /api/invoices/bulk/status`)
+
+**Problem.** `bulk_status_change` locks the whole selection in one transaction and ran `refresh_warnings` on each moved row, in three places. Each run could call the workspace's FX provider and the opt-in anomaly model (up to 30 seconds), one after another. Every selected invoice stayed locked for the sum of the calls.
+
+**Decision.**
+
+1. **Judge every row, ask, judge again, then move.** Under the lock the door makes its refusals for each row and compares what the row's checks need with the answers in hand. Anything missing for any row rolls the attempt back. The questions are asked with no lock and no tenant transaction open, and the batch starts again from the lock (`services/bulk_outside_answers.py`). Judging writes, audits and sends nothing, so an attempt that ends in a question leaves no trace. With nothing to ask there is one attempt, as before.
+2. **Still one transaction and one commit.** The response is what was saved. If the commit fails, nothing was.
+3. **A savepoint per row, on every target.** Approval had one. A row that is refused leaves nothing behind, and a row that fails outright is undone, logged by class name and reported as `invoice_bulk_refused`, while the others are saved. One failing row used to answer 500 and undo the whole batch.
+4. **Asking is bounded for the request, not per invoice.** At most 60 seconds in all (`BATCH_ASK_SECONDS`), at most three rounds (`OUTSIDE_ASK_ATTEMPTS`), five calls at a time (`BATCH_ASK_CONCURRENCY`). There is no cap on the number of calls: the selection has no size limit, and the time bound holds whatever its size. A currency pair is read once for the batch. A round asks only about rows still unanswered. A call still running at the bound is cancelled.
+5. **A row left without an answer is skipped as `invoice_checks_unsettled`,** never moved unchecked, and the others move. Sending the skipped rows again makes progress, since the moved ones are gone from the selection. The web and mobile sentence now names both causes, changing data and a slow outside service. Mobile had no sentence for this code.
+6. **Whole-batch lookups are read under the lock that decides.** The close refusals (§357) are read again on every attempt, so a payment made while the answers were awaited blocks the close. The receipt and inspection recorders are read once, after the last lock.
+7. **A row that changed status meanwhile is not moved from its new status.** From `rejected` the target `ready_for_review` is a resubmit; from `new` it is a first submit. The caller asked for one of them. Such a row gets its ordinary refusal if one applies, otherwise `invoice_checks_unsettled`.
+8. **A refused row costs no call.** The door's refusals come first, and `workflow_engine.refuse_transition` (the check `transition_invoice` makes, now callable alone) keeps a move the engine will refuse from being asked about. The engine still makes the refusal itself.
+
+Approving and rejecting re-derive no warnings on this door, so they ask nothing and take one attempt. The version binding (§263), the clerk limits, the approval gates, the id-order lock and each row's audit are unchanged.
+
+**Accepted costs.** A batch that needs answers takes its locks at least twice, for database work only. The request can take a little over 60 seconds. In `lambda` audit mode a row that fails outright after its transition has already sent its audit row; before, a failure did that for every earlier row too. A row the batch itself closes from draft does not count in the history a later row of the same batch is judged against.
+
+**Rejected.**
+- *One transaction per invoice.* A process that died part-way would have saved some rows and told the caller nothing. The whole-batch lookups would become one read per row, and each row would wait its own turn for its calls.
+- *Refuse the batch when one row does not settle.* One busy invoice would block the rest.
+- *Keep the row's lock and shorten the timeouts.* A provider's latency would still be charged to every selected invoice.
+- *Move the row without the check and warn.* As §934: a fraud check would be skipped.
+- *Cap the number of invoices per request.* Select-all sends whole result sets, and most batches ask nothing.
+
+**Where it is pinned.** `backend/tests/test_bulk_status_outside_answers.py`, on real Postgres: every row taken `NOWAIT` from inside the provider and the model, with no other transaction open, on the three moves; one audit row per invoice; one read per currency pair; a row that never settles, one that is re-coded, one moved by someone else, a payment made during the ask; refused rows asking nothing; an outright failure; the time and concurrency bounds; approval asking nothing. The existing controls: `test_bulk_status_controls.py`.
+
+Docs: `backend/docs/invoice-warnings.md` § Outside calls and row locks, `api-reference.md`, `services-map.md`, `workflow-design.md`.
+
+## 981. A read asks for its exchange rate and its anomaly answer with the invoice unlocked, and is never paid for twice (narrows the §934 follow-up: extraction)
+
+**Problem.** `run_extraction` ran `refresh_warnings` inside the transaction that lands the read, under the invoice's row lock, and so did the path that lands an invoice when AI reading is paused. Both could wait there on the workspace's FX provider and on the opt-in anomaly model (up to 30 seconds). `with_outside_answers` (§934) does not fit as it is: it ends in a 503, and a worker has nobody to refuse. Failing the read instead would throw away a call that was paid for.
+
+**Decision.**
+
+1. **The result is held in memory and applied again.** A pass locks the row, asks whether this is still its read, applies the figures, links the vendor, overlays its priors, and calls `settle`. A missing answer rolls that back, is asked for with nothing open, and the same result is applied from the lock. The document is not read again. The `ExtractionUsage` row, the `InvoiceExtractionResult`, the figures and the status still land in one commit.
+2. **Only what can be repeated is inside the loop.** Self-correction docks the result's confidences in place, so it runs once, before the lock. The semantic-duplicate exception audits as it is raised, so it comes after the loop.
+3. **Every pass asks again whether the invoice is still this read's.** `_still_this_read` and the payment-row check (§853) run under each pass's lock. A later pass also reloads the row, and stops if a direct call's invoice changed status, which `_still_this_read` does not ask. A superseded read writes only its meter row, as before. The paused path now makes the first check too; it made none.
+4. **Answers that never settle land the read with a person.** After `OUTSIDE_ASK_ATTEMPTS` (3) asks, or at once when the question could not be put (the model's settings could not be read), `unsettled_answers` stands in. An open anomaly question becomes a finding saying the check was not completed: the ordinary `llm_anomaly` warning and `fraud_flag` row, which block payment and the ERP push until someone clears them. An open rate question is a rate that could not be read, which the app already has a state for. The read does not auto-approve; the audit row says `outside_checks_unsettled`.
+5. **Auto-approve is unchanged otherwise.** It decides after the loop, on the locked rate and the findings of the pass that commits.
+6. **The row is loaded again before asking.** The lease keeper reads the invoice's status off the instance. A rollback clears it, and the keeper would take that for a read that had finished and never stop it.
+
+**Accepted costs.** A read that needs an answer applies its figures twice, up to four times at worst, each a short lock. A `pending` invoice stays `pending` for the length of the asks. An unsettled check uses the anomaly rule's own code, so its reason is English inside a localized frame, as the model's reasons are, and the row reads "AI-flagged anomaly". A code of its own would say it better.
+
+**Rejected.**
+- *Fail the read.* It was paid for, and Re-extract would pay again.
+- *Land it with the check skipped, and a log line.* Nobody would know a fraud check was missing.
+- *Use the last answer although the vendor's history has moved.* It would be right most of the time, and nothing would show when it was not.
+- *Commit the figures first and check afterwards.* The invoice could be approved before its findings exist (§886).
+- *Let the job queue try the read again.* A new attempt calls the reader again.
+
+**Where it is pinned.** `backend/tests/test_extraction_outside_answers.py`, on real Postgres: the row taken `NOWAIT` from inside the rate and the model call with no other transaction open on the tenant database, and the status still on the instance; one read, one meter row, one result, one duplicate exception; auto-approve either side of a cap that only the awaited rate decides; one docking; never settling; a question that cannot be asked; an invoice moved meanwhile; the paused path.
+
+Docs: `backend/docs/ai-extraction.md` § What a read asks for after the document, `backend/docs/invoice-warnings.md` § Outside calls and row locks.
+
+## 982. An exception agent asks for its exchange rate, its anomaly answer and its rationale's wording with no lock held (narrows the §934 follow-up)
+
+**Problem.** The `missing_po` and `multi_po_split` agents lock the invoice, link the purchase order(s) and call `refresh_warnings`, which asked the FX provider and the opt-in anomaly model (up to 30 seconds) inline. The coordinator already holds the invoice's live payments, the invoice and the exception row by then, so a payment, a save or a reviewer on any of them waited too. The rationale's optional rewording, a third model call of up to 30 seconds, ran under the same locks for every resolver that acts.
+
+**Decision.**
+
+1. **The coordinator ends the transaction, not the resolver.** `resolver.apply` runs in a savepoint, and rolling that back keeps the locks. `run_agent` is the one owner of the transaction: its only caller, `POST /exceptions/{id}/agent-resolve`, has written nothing before it (there is no bulk run and no sweep), and the run commits. So `run_agent` became a loop around `_run_once`, the run as it was.
+2. **The resolver tries first.** It locks, refuses, links and calls `settle` (§934), because the link can set the vendor, and the vendor decides what the model is shown. A missing answer ends the attempt, everything is rolled back, the question is asked with no transaction open, and the run starts again at the locks: actionable status, evaluation, the triggering person's segregation refusal, every gate.
+3. **The link is judged before the ask as well as after the refresh.** A link that does not match cleanly escalates without paying for a call. The check after the refresh is still the one that counts.
+4. **Three asks, then a person.** On the last attempt a missing answer is one more way an apply can fail: the savepoint unwinds and the row escalates with one decision and the reason. No 503, as the agent has somewhere to send what it cannot decide.
+5. **A run may end differently from how it began.** An agent's action is "handle this exception", so a new amount may lead to another resolver or to an escalation. A row someone else resolved meanwhile, or whose invoice was deleted, answers 409.
+6. **The rationale's wording is asked the same way.** Otherwise each new attempt would have called the model again under the locks. `build_rationale` raises `RationaleNeeded` inside a run; the wording is kept for the later attempts, keyed on the template and its facts, so it cannot describe an older amount. It decides nothing, so after three different wordings the template is used.
+
+`ahead` is a parameter of every resolver's `apply`. A resolver that ignores it behaves as before.
+
+**Accepted costs.** A run that needs an answer runs two or three times; each holds its locks for database work only. A refusal only the approval path makes (a named approver, the same-vendor aggregate) still comes after the ask. The control-plane session keeps its pooled connection during the ask, as in §934.
+
+**Rejected.**
+- *`with_outside_answers` around the run.* It ends in a 503 with no decision row. The loop is the same; the ending differs.
+- *Work out the facts before the first lock.* It needs a second version of the link, and two versions drift (§934).
+- *Commit the escalation first and approve later.* The queue would show an escalation nobody made.
+
+**Where it is pinned.** `backend/tests/test_exception_agents_outside_answers.py`, on real Postgres, both resolvers: both rows taken `NOWAIT` from inside the provider and the model with no other transaction open and nothing audited yet; an amount, a purchase order and a row changed during the ask; a second ask; giving up; refused runs asking nothing; the wording asked once. The two static lock-order guards now read `_run_once`.
+
+Docs: `backend/docs/exception-agents.md` § Nothing outside is called while a run holds its locks.
+
+**Still open.** `amount_mismatch` and `gl_coding` approve with corrections, and `review.approve_invoice` asks inline for those.
+
+## 983. A PO re-match asks nothing outside: it keeps each invoice's anomaly finding and rate (closes the `refresh_invoices_citing_pos` part of the §934 follow-up)
+
+**Problem.** `refresh_invoices_citing_pos` re-runs the checks of every invoice citing a PO, and could call the FX provider and the opt-in anomaly model (up to 30 seconds) once per invoice. Its callers hold locks meanwhile: a goods receipt has the PO's row and every citing invoice's, a typed inspection has the invoices', and a QMS sync and the ERP purchase-order sync are in one transaction over the whole batch.
+
+**Decision.**
+
+1. **The questions are not asked, because the answers cannot have moved.** The model is shown the invoice's own fields and the vendor's approved invoices (`anomaly_facts`); a rate depends on the currency pair and the lock on the row (`reporting_rate_pair`). A receipt, an inspection or a PO's total is in neither. So the walk passes `refresh_warnings(keep_outside_answers=True)`, a new argument that defaults to off; every other caller is unchanged.
+2. **Keeping the anomaly finding means carrying it, not skipping the rule.** A refresh rebuilds `invoice.warnings`, so a skipped rule would erase the finding. `_keep_anomaly_finding` carries the stored entry over, same words, and passes it to `_ensure_exception` as a fresh answer with the same words would be: the open hold stays the same row, a hold a person cleared stays cleared, and a finding that shared another `fraud_flag` row gets its own once that one is closed.
+3. **A rule that is off still drops the warning and leaves the hold,** as on any refresh. With no settings to read, the finding stays.
+4. **Keeping the rate means no provider call.** A lock in force stays, and still follows a changed amount at its own rate. An invoice with no rate stays without one. A lock made for a currency the invoice no longer has is cleared, as when the provider is down (§934).
+5. **Everything else is recomputed,** the PO match and its holds first of all, under the same locks in the same order (§267, §389, §705). The ERP sync still only raises holds (§323).
+
+**Accepted costs.** A re-match used to give an invoice its first anomaly answer or its first rate by accident: when the rule was switched on after its last save, or when the provider had been down. Now that waits for the invoice's own next save. Until then an invoice with no rate is not expressible in the reporting currency, and the amount gates fail closed, as before. The vendor's approved history can also have grown since the finding was made; the finding describes the history it was made on until the next own save.
+
+**Rejected.**
+- *Ask everything before the first lock.* One model call per invoice, for answers that cannot have changed because of this write, and the set of invoices is only known under the lock.
+- *One transaction per invoice.* The receipt and the holds it raises or lifts must land together (§267, §401).
+- *Re-run only the PO match (`refresh_po_match_only`).* A receipt's refresh also raises, for example, the hold for a duplicate that arrived since the invoice's last save. Dropping that would lose a control to save database reads.
+- *Pass an empty `ahead`.* It means "refuse if anything is needed", so a receipt would fail on any foreign-currency invoice with no rate.
+
+**Where it is pinned.** `backend/tests/test_po_rematch_calls_nothing_outside.py`, on real Postgres: a short receipt, the rest of a delivery, a cancelled receipt, a typed inspection, a QMS sync and the ERP sync each over two invoices, counting calls to the provider and the model, with the finding, its hold's id and wording, and the missing rate unchanged and the match hold raised or cleared as before; a locked rate; an invoice never asked about; a dismissed finding; the rule switched off; a duplicate still found.
+
+Docs: `backend/docs/invoice-warnings.md` § Outside calls and row locks, `po-matching.md`, `multi-currency.md`, `services-map.md`.
