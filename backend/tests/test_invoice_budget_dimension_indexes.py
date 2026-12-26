@@ -60,6 +60,13 @@ What this file pins:
    missing, or a predicate reshaped so the index no longer applies, leaves the
    planner with nothing but the disabled seq scan, and the assertion fails.
 
+   One more thing could take the index off the menu: test (2) rebuilds
+   ``cost_center`` / ``gl_account``, and an index built over dead row versions
+   is ignored while any older transaction is open anywhere on the server. These
+   two parameters then failed beside other pytest runs while the two untouched
+   indexes passed. ``tests/index_probe.py`` explains it; the test rewrites the
+   table in its own rolled-back transaction, so no other session has a say.
+
 Real-Postgres harness (`realdb`).
 """
 
@@ -82,6 +89,7 @@ from app.services.budget_service import (
     _leg_columns,
     realised_invoice_clause,
 )
+from tests.index_probe import rewrite_without_hot_chains
 
 TENANT = "a"
 
@@ -304,6 +312,7 @@ async def test_actual_leg_can_use_the_dimension_index(realdb, dimension, index_n
             assert competitors, "expected other indexes on invoices to isolate against"
             for name in competitors:
                 await s.execute(text(f'DROP INDEX "{name}"'))
+            await rewrite_without_hot_chains(s, "invoices")
             plan = "\n".join((await s.execute(text(f"EXPLAIN {sql}"))).scalars().all())
         finally:
             # DDL is transactional in Postgres, so this puts every index back.
