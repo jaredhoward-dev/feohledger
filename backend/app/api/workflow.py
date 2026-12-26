@@ -37,6 +37,7 @@ from app.api.invoice_version import (
     STALE_APPROVAL_MESSAGE,
     matches_loaded_version,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.permissions import PERM_INVOICE_APPROVE, PERM_PAYMENT_VOID
 from app.api.refusals import coded_refusal, refuse_places_beyond
 from app.database import get_control_db
@@ -1463,7 +1464,16 @@ async def confirm_erp_bill(
 # ---------- Stage 4: Complete ----------
 
 
-@router.post("/{invoice_id}/complete", status_code=status.HTTP_200_OK)
+@router.post(
+    "/{invoice_id}/complete",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            409: "Not at a status this can complete, held by a payment or card, or not sendable "
+            "to the ERP yet."
+        }
+    ),
+)
 async def complete_invoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

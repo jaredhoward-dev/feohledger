@@ -30,6 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.file_proxy import FILE_NOT_FOUND, owner_id_from_key
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.portal_deps import get_current_vendor_user
 from app.api.refusals import ActionRefusal, coded_refusal
@@ -630,7 +631,16 @@ async def get_my_invoice_file(
     return Response(content=content, media_type=content_type)
 
 
-@router.post("/invoices", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/invoices",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {
+            400: "The file is empty, too large, or not an accepted type.",
+            404: "The signed-in login's vendor no longer exists.",
+        }
+    ),
+)
 async def submit_invoice(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db),
@@ -783,7 +793,17 @@ async def _submit_invoice_once(
     }
 
 
-@router.post("/invoices/{invoice_id}/resubmit", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/invoices/{invoice_id}/resubmit",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {
+            400: "The file is empty, too large, or not an accepted type.",
+            404: "No such invoice of the signed-in vendor.",
+            409: "The invoice is not rejected.",
+        }
+    ),
+)
 async def resubmit_invoice(
     invoice_id: uuid.UUID,
     file: UploadFile = File(...),
@@ -1349,7 +1369,16 @@ async def get_my_purchase_order(
     )
 
 
-@router.post("/purchase-orders/{po_id}/flip", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/purchase-orders/{po_id}/flip",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {
+            404: "No such purchase order of the signed-in vendor.",
+            409: "The order cannot be invoiced: closed, already invoiced, or no vouched total.",
+        }
+    ),
+)
 async def flip_purchase_order(
     po_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
