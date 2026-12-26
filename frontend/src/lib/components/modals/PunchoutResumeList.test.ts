@@ -55,7 +55,8 @@ function rows(props: Record<string, unknown> = {}): Record<string, string> {
 	}).body;
 	const items = html.match(/<li\b[\s\S]*?<\/li>/g) ?? [];
 	expect(items).toHaveLength(SESSIONS.length);
-	return { ret: items[0], pen: items[1] };
+	const [ret = '', pen = ''] = items;
+	return { ret, pen };
 }
 
 const buttons = (li: string) =>
