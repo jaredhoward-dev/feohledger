@@ -370,7 +370,10 @@ Mounted at `/api/contracts`.
 | `POST /contracts/bulk/export` | CSV export of a hand-picked set (`{ids}`), scoped to the entity selector (an out-of-scope id is dropped as not found) | read |
 
 Plus the invoice-side link endpoints (`POST /api/invoices/{id}/link-contract`
-and `/unlink-contract`, `admin` / `ap_manager` / `cfo`).
+and `/unlink-contract`, `admin` / `ap_manager` / `cfo`). Both lock the invoice
+row for the save, and ask for an exchange rate or anomaly answer the warning
+refresh needs with the row unlocked; 503 `invoice_checks_unsettled` when the
+invoice kept changing under three answers, with nothing saved (decisions §975).
 
 ### RBAC
 

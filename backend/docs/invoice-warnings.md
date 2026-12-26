@@ -112,13 +112,14 @@ off by default) and the reporting amount, which needs an exchange rate when a
 foreign-currency invoice is not locked at one yet. A caller holding a row lock
 asks for both first and passes the answers in, as
 `refresh_warnings(ahead=OutsideAnswers(…))` (`services/outside_answers.py`,
-`docs/decisions.md` §886, §934). `refresh_warnings` then calls nothing outside:
+`docs/decisions.md` §886, §934, §975). `refresh_warnings` then calls nothing outside:
 it uses an answer, or raises `OutsideAnswerOutdated` when one is missing or was
 given about other facts.
 
 | Door | How it asks |
 |---|---|
 | `PATCH /api/invoices/{id}`, `PUT /api/invoices/{id}/line-items` | `with_outside_answers` runs the edit. After every refusal and before anything is audited, the edit calls `settle` on the invoice as it will be saved. Nothing to ask: the save goes on. Otherwise the attempt is rolled back, the questions are asked with nothing open, and the edit runs again from the top. |
+| `POST /api/invoices`, `POST /api/invoices/{id}/link-contract`, `/unlink-contract` | The same (decisions §975). A create has no row to lock: the attempt that needed an answer is rolled back, invoice and vendor link included, and the create runs again. The two contract doors now lock the invoice row for the save, and ask only when the link changes. |
 | Recurring generation (sweep, `generate-now`, back-filling `resume`) | `recurring_invoices.ask_ahead` works the bill out from the template before locking it (`recurring-invoices.md`). |
 | Every other caller | Passes no `ahead`, so both are asked inline, inside its own transaction (`docs/followups.md`). |
 
