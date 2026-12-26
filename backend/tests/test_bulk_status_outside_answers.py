@@ -195,16 +195,16 @@ async def test_a_changed_row_is_judged_on_the_bill_it_is_moved_with(realdb, monk
 
     async def during(n):
         if n == 1:
-            await _set(mk, ids[0], currency="GBP", amount=Decimal("100.00"))
+            await _set(mk, ids[0], currency="GBP", amount=Decimal("111.11"))
 
     asked = _provider(monkeypatch)
     fake = _model(monkeypatch, FLAGGED, CLEAN, CLEAN, during=during)
     body = await _bulk(realdb, ids, "ready_for_review")
     assert body["updated"] == 2
     assert asked == [("EUR", "USD"), ("GBP", "USD")]
-    assert "100.00" in json.dumps(fake.calls[2]["messages"])
+    assert "111.11" in json.dumps(fake.calls[2]["messages"])
     invoice = await _invoice(mk, ids[0])
-    assert invoice.reporting_amount == Decimal("130.00")
+    assert invoice.reporting_amount == Decimal("144.44")
     assert await _holds(mk, ids[0]) == []  # the finding about the euro bill went with it
 
 
