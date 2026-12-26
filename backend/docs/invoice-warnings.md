@@ -112,13 +112,15 @@ off by default) and the reporting amount, which needs an exchange rate when a
 foreign-currency invoice is not locked at one yet. A caller holding a row lock
 asks for both first and passes the answers in, as
 `refresh_warnings(ahead=OutsideAnswers(…))` (`services/outside_answers.py`,
-`docs/decisions.md` §886, §934). `refresh_warnings` then calls nothing outside:
+`docs/decisions.md` §886, §934, §977). `refresh_warnings` then calls nothing outside:
 it uses an answer, or raises `OutsideAnswerOutdated` when one is missing or was
 given about other facts.
 
 | Door | How it asks |
 |---|---|
 | `PATCH /api/invoices/{id}`, `PUT /api/invoices/{id}/line-items` | `with_outside_answers` runs the edit. After every refusal and before anything is audited, the edit calls `settle` on the invoice as it will be saved. Nothing to ask: the save goes on. Otherwise the attempt is rolled back, the questions are asked with nothing open, and the edit runs again from the top. |
+| `POST /api/invoices/{id}/complete`, `/resubmit`, `/recall-approval` | The same, around the whole door (§977). `settle` is after the gates that do not read the refresh (status, entry window, required fields, a live payment or card, the recall's refusals) and before the transition's audit row. A recall leaves its block to ask, which also releases the approver accounts it holds. On `/complete` the amount floor, the PO-match hold and the ERP gates (`exception_blocks_erp_export`, `payment_blocks_erp_export`) read the refresh, so they run after it, in the attempt that had its answers; steps restored on an attempt that then has to ask are audited before `settle` (`docs/followups.md`). |
+| `POST /api/invoices/upload` with no extraction step | Passes `NOTHING_ASKED`: a blank row has no vendor link and no currency, so there is nothing to ask. |
 | Recurring generation (sweep, `generate-now`, back-filling `resume`) | `recurring_invoices.ask_ahead` works the bill out from the template before locking it (`recurring-invoices.md`). |
 | Every other caller | Passes no `ahead`, so both are asked inline, inside its own transaction (`docs/followups.md`). |
 
