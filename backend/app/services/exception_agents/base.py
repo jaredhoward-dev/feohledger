@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice
+from app.services.outside_answers import NOTHING_ASKED, OutsideAnswers
 
 # action constants — single source of truth
 ACTION_AUTO_RESOLVED = "auto_resolved"
@@ -58,6 +59,7 @@ class ExceptionResolver(ABC):
         actor_id: uuid.UUID,
         actor_roles: set[str] | None = None,
         org_settings: dict | None = None,
+        ahead: OutsideAnswers = NOTHING_ASKED,
     ) -> None:
         """Mutate to enact the resolution. Override in resolvers that auto-fix.
         MUST write audit_log row(s) for any invoice mutation. Default no-op
@@ -78,5 +80,13 @@ class ExceptionResolver(ABC):
         payment-BLOCKING ``fraud_flag``, and a stricter-than-default per-vendor
         PO tolerance is erased from ``invoice.po_match`` by the resolver's own
         ``refresh_warnings`` recompute. Unattended, so nobody watches it
-        happen."""
+        happen.
+
+        ``ahead`` is what the coordinator has already asked outside for this
+        run. ``apply`` runs under the invoice's lock, so a resolver that calls
+        ``refresh_warnings`` hands ``ahead`` to ``outside_answers.settle``
+        first, with every field the checks read set, after its own refusals
+        and before anything is audited, and passes the result on. ``settle``
+        raises when an answer is missing; the coordinator asks with nothing
+        held and starts the run again (decisions §982)."""
         return None

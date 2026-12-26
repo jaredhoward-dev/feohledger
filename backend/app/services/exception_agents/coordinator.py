@@ -22,6 +22,10 @@ from app.services.exception_agents.base import (
     ACTION_ESCALATED,
     ACTION_NO_ACTION,
 )
+from app.services.exception_agents.llm_rationale import (
+    RationaleNeeded,
+    rationales_asked_by_caller,
+)
 from app.services.exception_agents.registry import get_resolver
 from app.services.exception_agents.resolvers.amount_mismatch import (
     NotApprovable,
@@ -33,6 +37,13 @@ from app.services.exception_lifecycle import (
     refusal_message,
     segregation_refusal,
     workflow_instance_for,
+)
+from app.services.outside_answers import (
+    NOTHING_ASKED,
+    OUTSIDE_ASK_ATTEMPTS,
+    OutsideAnswerNeeded,
+    OutsideAnswers,
+    ask_outside,
 )
 from app.utils.http import detail_text
 
@@ -98,7 +109,65 @@ async def run_agent(
     org_settings: dict | None,
     actor_roles: set[str] | None = None,
 ) -> AgentRunResult:
-    """Run the matching resolver on one OPEN/ESCALATED exception.
+    """Run the matching resolver on one OPEN/ESCALATED exception, calling
+    nothing outside while the run holds a lock (decisions §982).
+
+    This owns ``db``'s transaction: it commits one decision, and it may roll
+    back first, so a caller must have written nothing. :func:`_run_once` does
+    the run. When that needs an outside answer (an exchange rate, the anomaly
+    model's verdict, the rationale's wording) it raises before anything is
+    audited. The whole attempt is then rolled back, which releases its locks
+    (a savepoint would not), the question is asked with no transaction open,
+    and the run starts again from the top: it re-reads and re-judges the row,
+    the invoice and the purchase orders, and finds any change made meanwhile.
+
+    The checks are asked about ``OUTSIDE_ASK_ATTEMPTS`` times in all. If the
+    invoice still keeps changing, the last run escalates to a person.
+    """
+    exception_id, invoice_id = exception.id, exception.invoice_id
+    answers, asked = NOTHING_ASKED, 0
+    with rationales_asked_by_caller() as rationales:
+        while True:
+            question = questions = None
+            try:
+                return await _run_once(
+                    db,
+                    exception_id=exception_id,
+                    invoice_id=invoice_id,
+                    actor_id=actor_id,
+                    org_settings=org_settings,
+                    actor_roles=actor_roles,
+                    ahead=answers,
+                    may_ask=asked < OUTSIDE_ASK_ATTEMPTS,
+                )
+            except RationaleNeeded as needed:
+                question = needed.question
+            except OutsideAnswerNeeded as needed:
+                questions = needed.questions
+            await db.rollback()
+            if question is not None:
+                await rationales.ask(question, org_settings=org_settings)
+            if questions is not None:
+                answers = await ask_outside(questions, org_settings=org_settings, known=answers)
+                asked += 1
+            # Deleting an invoice deletes its queue rows, and nothing stopped
+            # that while the answer was awaited.
+            if await db.get(APException, exception_id, populate_existing=True) is None:
+                raise ExceptionNotActionable("deleted")
+
+
+async def _run_once(
+    db: AsyncSession,
+    *,
+    exception_id: uuid.UUID,
+    invoice_id: uuid.UUID | None,
+    actor_id: uuid.UUID,
+    org_settings: dict | None,
+    actor_roles: set[str] | None,
+    ahead: OutsideAnswers,
+    may_ask: bool,
+) -> AgentRunResult:
+    """One attempt at the run, from the locks to the commit.
 
     Flow:
       0. Lock the exception row FOR UPDATE and re-assert it is still actionable
@@ -121,6 +190,9 @@ async def run_agent(
          else:
            escalate through that same chokepoint (status=escalated).
       5. Persist ONE AgentDecision row (always) and commit.
+
+    ``ahead`` holds the outside answers in hand. One that is missing ends the
+    attempt with ``OutsideAnswerNeeded``, or escalates when ``may_ask`` is off.
     """
     # Serialize concurrent runs on the same exception: take a row lock and
     # re-read the current status. A loser that finds the exception already
@@ -138,17 +210,17 @@ async def run_agent(
     # re-attempt a kept ERP payment (`record_decision` →
     # `retry_erp_reported_payments`), which locks them, and the void, dispatch
     # and card webhook take payment then invoice.
-    if exception.invoice_id is not None:
+    if invoice_id is not None:
         await lock_payments_then_invoices(
             db,
-            select(Invoice).where(Invoice.id == exception.invoice_id),
-            [exception.invoice_id],
+            select(Invoice).where(Invoice.id == invoice_id),
+            [invoice_id],
             live_only=True,
         )
     locked_exc = (
         await db.execute(
             select(APException)
-            .where(APException.id == exception.id)
+            .where(APException.id == exception_id)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
@@ -326,6 +398,7 @@ async def run_agent(
                         # does — otherwise a fraud rule the org disabled still opens
                         # a payment-blocking exception, unattended.
                         org_settings=org_settings,
+                        ahead=ahead,
                     )
                     if decision.refound:
                         # Raised INSIDE the savepoint so the apply — relink,
@@ -337,7 +410,13 @@ async def run_agent(
                         raise _POOverbilled(invoice.status)
                     if _approved_past_contract_cap(invoice):
                         raise _ContractCap(invoice.status)
-        except (NotApprovable, HTTPException) as exc:
+        except (NotApprovable, HTTPException, OutsideAnswerNeeded) as exc:
+            # The checks need an outside answer: `run_agent` ends this whole
+            # transaction and asks. On the last attempt nobody asks again, and
+            # approving unchecked is no option, so a person decides.
+            if isinstance(exc, OutsideAnswerNeeded) and may_ask:
+                raise
+
             # Two families of refusal, one outcome — an escalation with a
             # recorded decision.
             #
@@ -366,7 +445,13 @@ async def run_agent(
             # Reload it explicitly, on the async path, before anything reads it.
             await db.refresh(invoice)
 
-            if isinstance(exc, _ReceiptsImplicated):
+            if isinstance(exc, OutsideAnswerNeeded):
+                reason = (
+                    "What this invoice's checks depend on kept changing while they were "
+                    "being completed, so the agent did not approve it. Escalated to a human."
+                )
+                logger.info("Agent checks never settled on invoice %s; escalating", invoice.id)
+            elif isinstance(exc, _ReceiptsImplicated):
                 reason = (
                     "A goods receipt on the matched purchase order was recorded by "
                     "someone involved in creating this invoice, by someone who "
