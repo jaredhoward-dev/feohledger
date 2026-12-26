@@ -148,11 +148,16 @@ written. An invoice outside review is not touched: no level is waiting on it.
 
 **The approval step such an instance opens is dated to when the invoice entered
 review**, not to the write that created it, since that step's `created_at` is
-level 0's clock. `workflow_engine._entered_review_at` takes the audit trail's
-latest move to `ready_for_review`; where the trail holds none, the invoice row's
-`updated_at`, which is never earlier than the move (the move wrote the row, and a
-later write only moves it forward), so a level can be passed on late on it and
-never early. A first sweep therefore passes on only what the record says is
+level 0's clock. `workflow_engine._entered_review_at` takes the later of two
+records: the audit trail's latest move to `ready_for_review`, and the row's own
+`invoices.entered_review_at` (migration 0209, decisions §978), which every status
+assignment into review stamps in its own transaction. The trail alone could name
+an earlier round of review where a queue worker writes it
+(`FEOH_AUDIT_MODE=lambda`) and its newest row has not landed. The column is NULL
+on a row that has not entered review since 0209, and the trail is then read
+alone. Where neither holds anything it is the row's `updated_at`, which is never
+earlier than the move (the move wrote the row, and a later write only moves it
+forward), so a level can be passed on late on it and never early. A first sweep therefore passes on only what the record says is
 overdue. Pinned by `tests/test_approval_escalation_reviews_without_instance.py`.
 
 ## Stage 1: Upload & Extraction

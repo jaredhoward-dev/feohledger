@@ -292,6 +292,31 @@ duplicate whose stored screen is `match` or `review` with no adjudication
 covering it refuses the merge, 409 `vendor_merge_unresolved_screen`, whatever the
 canonical's state. Adjudicate it or re-screen it clear, then merge.
 
+#### Vendors merged with an unresolved screen
+
+Before §946 a duplicate with a `review`, or a `match` unblocked by hand, could be
+merged, and its invoices left that hold. A read-only script lists those retired
+vendors, each with the vendor its invoices are on now (decisions §979):
+
+```bash
+cd backend
+python scripts/list_merged_unresolved_screens.py                 # every tenant
+python scripts/list_merged_unresolved_screens.py --tenant acme   # one tenant
+python scripts/list_merged_unresolved_screens.py --json
+```
+
+It prints ids, the status and dates, never a name. Exit 0: none. 1: at least one
+listed. 2: bad arguments or no such tenant. 3: a database could not be read, so
+the list is incomplete.
+
+For each row, open `canonical` in Vendors, re-screen it, and compare it with the
+retired vendor's hit in the screening review queue (`/vendors/screening`). If the
+hit is the canonical's too, block its payments. If it is not, adjudicate the
+retired vendor's result with the reason, which also takes the row off this list.
+`canonical=unresolved` means the merge chain could not be followed: look the
+vendor up by id. `screened_after_merge=yes` means the hit was recorded on a
+vendor already merged away, so it never held an invoice.
+
 **A merge never leaves two pending change requests of one type on a vendor.**
 Pending `bank_details` / `tax_id` / `email` requests move with their vendor,
 and a vendor may hold one pending request per type (migration 0160's partial
