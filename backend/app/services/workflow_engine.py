@@ -951,17 +951,26 @@ async def ensure_workflow_instance(db: AsyncSession, invoice: Invoice) -> Workfl
         return instance
     # One per invoice: a second writer waits here, then finds the first's. The
     # invoice's row before the definition's, as every door takes them.
-    last_written = (
+    # The row's two clocks are read here, from the row and not the loaded
+    # object: an attribute a flush expired would lazy-load, which raises under
+    # the async ORM.
+    last_written, stamped = (
         await db.execute(
-            select(Invoice.updated_at).where(Invoice.id == invoice.id).with_for_update()
+            select(Invoice.updated_at, Invoice.entered_review_at)
+            .where(Invoice.id == invoice.id)
+            .with_for_update()
         )
-    ).scalar_one_or_none()
+    ).one_or_none() or (None, None)
     instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
         return instance
     in_review = invoice.status is InvoiceStatus.ready_for_review
     # Read before anything below writes the row and moves `updated_at`.
-    entered_review = await _entered_review_at(db, invoice, last_written) if in_review else None
+    entered_review = (
+        await _entered_review_at(db, invoice, stamped=stamped, last_written=last_written)
+        if in_review
+        else None
+    )
     await _stamp_recorded_keyers(db, invoice)
     if (
         await resolve_active_workflow_definition(db, invoice.organization_id, invoice.entity_id)
@@ -979,17 +988,32 @@ async def ensure_workflow_instance(db: AsyncSession, invoice: Invoice) -> Workfl
 
 
 async def _entered_review_at(
-    db: AsyncSession, invoice: Invoice, last_written: datetime | None
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    stamped: datetime | None,
+    last_written: datetime | None,
 ) -> datetime | None:
     """When ``invoice`` entered the review it is waiting in, for an invoice that
-    has no approval step to say so (decisions §941).
+    has no approval step to say so (decisions §941, §978).
 
-    The audit trail's latest move into ``ready_for_review`` is the recorded
-    fact: every transition writes one (:func:`transition_invoice`). Where the
-    trail holds none, ``last_written`` (the row's ``updated_at``) stands in. The
-    move into review wrote the row, and every later write only moves it
+    Two records, and the later of them. The audit trail's latest move into
+    ``ready_for_review``: every transition writes one
+    (:func:`transition_invoice`). And the row's own ``entered_review_at`` (``stamped``), which
+    the status assignment itself stamps (``Invoice._stamp_pending_since``) in
+    the transition's transaction. Neither alone is enough. The trail's newest
+    row can be missing where a queue worker writes it
+    (``FEOH_AUDIT_MODE=lambda``: not yet landed, or dead-lettered), and the row
+    before it is an earlier round of review; the column is NULL on a row that
+    entered review before it existed, and stale on one a release without it
+    moved. Each is a real entry into review, so neither is later than the
+    latest one, and the later of the two is the closest to it. ``stamped`` is
+    the column as the caller read it under the row's lock.
+
+    Where both hold nothing, ``last_written`` (the row's ``updated_at``) stands
+    in. The move into review wrote the row, and every later write only moves it
     forward, so it is never earlier than the truth: a level can be passed on
-    late on it, never early. ``None`` when neither is known; the step then
+    late on it, never early. ``None`` when nothing is known; the step then
     opens now."""
     recorded = (
         await db.execute(
@@ -1001,7 +1025,14 @@ async def _entered_review_at(
             )
         )
     ).scalar_one_or_none()
-    return recorded or last_written
+    return _latest_entry(recorded, stamped) or last_written
+
+
+def _latest_entry(*entries: datetime | None) -> datetime | None:
+    """The latest of the recorded entries into review; ``None`` when none is
+    recorded (decisions §978)."""
+    known = [entry for entry in entries if entry is not None]
+    return max(known) if known else None
 
 
 async def create_workflow_step(
