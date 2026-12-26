@@ -103,6 +103,7 @@ async def _setup(realdb, agent, *, currency="EUR", uploader=None):
             s.add(
                 PurchaseOrder(
                     organization_id=org_id,
+                    entity_id=entity_id,
                     po_number=f"PO-OUT-{i}",
                     vendor_id=vendor.id,
                     total=total,
@@ -328,9 +329,10 @@ async def test_a_purchase_order_closed_during_the_ask_is_not_linked(realdb, monk
         for po in (await s.execute(select(PurchaseOrder))).scalars():
             po.status = "closed"
 
-    _provider(monkeypatch, during=lambda _n: _change(mk, close))
+    asked = _provider(monkeypatch, during=lambda _n: _change(mk, close))
     _model(monkeypatch, CLEAN)
     await _run(realdb, mk, exc_id, _settings())
+    assert asked == [("EUR", "USD")]
     _assert_escalated_untouched(*await _state(mk, invoice_id, exc_id))
 
 
