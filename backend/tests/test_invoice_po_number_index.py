@@ -40,11 +40,10 @@ What this file pins:
      that priced a full ``invoices_pkey`` scan at one page (cost 8.28 over
      3000 rows), and the planner drove the query from that scan — it hands
      the window function its ``PARTITION BY invoices.id`` order for free —
-     so ``ix_invoices_po_number`` never appeared. ``pg_statistic`` rows roll
-     back with the transaction; ``pg_class.reltuples`` / ``relpages`` are
-     written in place and survive it, an overestimate of rows that are now
-     dead tuples, which the next autovacuum corrects and which only pushes
-     later plans toward index scans.
+     so ``ix_invoices_po_number`` never appeared. All of it rolls back
+     with the transaction, the ``invoices`` row counts in ``pg_class``
+     included: ANALYZE writes those in place, but onto the row version the
+     rewrite made in this transaction.
 
 Real-Postgres harness (``realdb``) for 2 and 3.
 """
