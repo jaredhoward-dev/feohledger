@@ -16,7 +16,7 @@ import uuid
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.api import invoices as invoices_api
 from app.models.entity import Entity
@@ -232,6 +232,8 @@ async def test_a_payment_made_during_the_ask_still_blocks_the_close(realdb, monk
 
     async def during(_n):
         async with mk() as s:
+            # A batch still holding the row would wait here for good.
+            await s.execute(text("SET LOCAL lock_timeout = '5s'"))
             invoice = await s.get(Invoice, ids[0])
             s.add(
                 Payment(
