@@ -2807,6 +2807,7 @@
       }
     }
   },
+  "invoiceWarningAnomalyCheckUnfinished": "The automatic anomaly check could not be completed. Compare this invoice with the vendor's earlier ones",
   "invoiceWarningLlmAnomaly": "AI-flagged anomaly: {reason}",
   "@invoiceWarningLlmAnomaly": {
     "placeholders": {

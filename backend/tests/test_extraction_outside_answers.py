@@ -34,6 +34,14 @@ from app.services.extraction_adapters.base import (
     ExtractedLineItem,
     ExtractionResult,
 )
+from app.services.invoice_warnings import (
+    ANOMALY_CHECK_UNFINISHED,
+    AnomalyAnswer,
+    anomaly_facts,
+    refresh_warnings,
+)
+from app.services.llm_fraud_detection import AnomalyResult
+from app.services.outside_answers import OutsideAnswers
 from tests.test_invoice_save_outside_answers import (
     CLEAN,
     FLAGGED,
@@ -312,9 +320,61 @@ async def test_a_check_that_never_settles_lands_the_read_with_a_person(realdb, m
     assert invoice.reporting_fx_rate == RATES["EUR"]
     [hold] = await _holds(mk, invoice_id)
     assert (hold.status, hold.exception_type) == ("open", "fraud_flag")
-    assert outside_answers.ANOMALY_CHECK_UNSETTLED in hold.description
+    assert hold.description_code == ANOMALY_CHECK_UNFINISHED
     landed = await _landed(mk, invoice_id)
     assert landed.details["auto_approve_suppressed"] == "outside_checks_unsettled"
+    assert landed.details["outside_checks_unsettled"] is True
+
+
+@pytest.mark.parametrize("other", ["round_amount", "llm_anomaly"])
+async def test_clearing_another_flag_does_not_release_an_unfinished_check(realdb, other):
+    """One row per type would let a verdict on another ``fraud_flag``, open
+    beside this one or cleared before it, stand in for the check."""
+    mk, invoice_id = await _setup(realdb, status=InvoiceStatus.ready_for_review)
+    amount = Decimal("5000.00") if other == "round_amount" else AMOUNT
+
+    async def refresh(answer, **kw):
+        async with mk() as s:
+            invoice = await s.get(Invoice, invoice_id)
+            invoice.amount = amount
+            if answer is not None:
+                vendor = await s.get(Vendor, invoice.vendor_id)
+                facts = await anomaly_facts(s, invoice, vendor)
+                kw["ahead"] = OutsideAnswers(anomaly=AnomalyAnswer(facts, *answer), settled=True)
+            await refresh_warnings(s, invoice, org_settings=ORG, **kw)
+            await s.commit()
+
+    async def clear(code):
+        [row] = [h for h in await _holds(mk, invoice_id) if h.description_code == code]
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.post(
+                f"/api/exceptions/{row.id}/resolve",
+                json={"action": "dismiss", "resolution": "Expected"},
+            )
+        assert resp.status_code == 200, resp.text
+
+    async def still_open():
+        return [h.description_code for h in await _holds(mk, invoice_id) if h.status == "open"]
+
+    unfinished = (None, True)
+    if other == "llm_anomaly":
+        await refresh((AnomalyResult(is_anomaly=True, reason="Odd."),))
+        await clear("llm_anomaly")
+        await refresh(unfinished)
+    else:
+        await refresh(unfinished)
+        assert set(await still_open()) == {"round_amount", ANOMALY_CHECK_UNFINISHED}
+        await clear("round_amount")
+    assert await still_open() == [ANOMALY_CHECK_UNFINISHED]
+    # A receipt's re-match carries it: the same one row, the same warning.
+    await refresh(None, keep_outside_answers=True)
+    assert await still_open() == [ANOMALY_CHECK_UNFINISHED]
+    codes = [w["code"] for w in (await _invoice(mk, invoice_id)).warnings]
+    assert codes.count(ANOMALY_CHECK_UNFINISHED) == 1
+    # A person's verdict on it holds, as on any finding.
+    await clear(ANOMALY_CHECK_UNFINISHED)
+    await refresh(None, keep_outside_answers=True)
+    assert await still_open() == []
 
 
 async def test_a_check_that_cannot_be_asked_does_not_fail_the_read(realdb, monkeypatch):

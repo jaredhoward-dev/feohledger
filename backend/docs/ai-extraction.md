@@ -376,10 +376,10 @@ unlocked and no tenant transaction open (`docs/decisions.md` §981):
    moved meanwhile is left alone, and only the meter row is written.
 3. After three asks that did not settle, or when a question could not be asked
    at all, the read still lands, for a person. An unanswered anomaly check raises
-   the `llm_anomaly` finding saying it was not completed, whose `fraud_flag` row
-   blocks payment until someone clears it. An unanswered rate leaves the
-   reporting fields empty, as when the provider is down. It never auto-approves
-   (`outside_checks_unsettled`).
+   `anomaly_check_unfinished`, on a `fraud_flag` row of its own that blocks
+   payment until someone clears it. An unanswered rate leaves the
+   reporting fields empty, as when the provider is down. It never auto-approves,
+   and the read's audit row carries `outside_checks_unsettled: true`.
 
 Nothing before step 1's comparison may audit or send: that part can run up to
 four times. An invoice paused for its AI allowance (`_pause_ai_reading`) asks the

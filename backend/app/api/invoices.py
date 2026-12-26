@@ -3,6 +3,7 @@
 import csv
 import io
 import logging
+import traceback
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
@@ -3739,9 +3740,14 @@ async def bulk_status_change(
             )
             continue
         except Exception as exc:  # noqa: BLE001 — reported on the row, never dropped
-            # Class name only: a database error's text can carry the row.
+            # Class name and where, never the message: a database error's text
+            # can carry the row.
+            frames = traceback.extract_tb(exc.__traceback__)
             _log.error(
-                "bulk status change failed for invoice %s: %s", invoice_id, exc.__class__.__name__
+                "bulk status change failed for invoice %s: %s at %s",
+                invoice_id,
+                exc.__class__.__name__,
+                " > ".join(f"{f.name}:{f.lineno}" for f in frames),
             )
             skipped.append(
                 _coded_skip(

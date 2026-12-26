@@ -283,6 +283,14 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
         "AI-flagged anomaly: {reason}",
         {"reason": "text"},
     ),
+    # The check above, given up on (decisions §981): nobody has judged the bill.
+    WarningSpec(
+        "anomaly_check_unfinished",
+        "fraud_llm_anomaly",
+        "The automatic anomaly check could not be completed. Compare this invoice "
+        "with the vendor's earlier ones",
+        {},
+    ),
     # ---- line-total reconciliation ---------------------------------------
     WarningSpec(
         "line_total_mismatch",

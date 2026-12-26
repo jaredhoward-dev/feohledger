@@ -90,13 +90,6 @@ class OutsideAnswerNeeded(OutsideAnswerOutdated):
         self.confirmed = confirmed
 
 
-#: What a reviewer reads when the anomaly check was given up on.
-ANOMALY_CHECK_UNSETTLED = (
-    "The automatic check was not completed: the vendor's records kept changing, or the "
-    "check could not be reached. Compare this invoice with the vendor's earlier ones."
-)
-
-
 def unsettled_answers(needed: OutsideAnswerNeeded) -> OutsideAnswers:
     """Answers for a caller that must save now and has nobody to refuse
     (``services/extraction``, decisions §981). Each question still open reads as
@@ -104,15 +97,13 @@ def unsettled_answers(needed: OutsideAnswerNeeded) -> OutsideAnswers:
     anomaly finding that holds the invoice until a person clears it. The caller
     must not approve on them."""
     from app.services.invoice_warnings import AnomalyAnswer
-    from app.services.llm_fraud_detection import AnomalyResult
 
     answers = replace(needed.confirmed, settled=True)
     pair, facts = needed.questions.rate_pair, needed.questions.anomaly_facts
     if pair is not None:
         answers = replace(answers, rate=ReportingRate(pair, None))
     if facts is not None:
-        flagged = AnomalyResult(is_anomaly=True, reason=ANOMALY_CHECK_UNSETTLED)
-        answers = replace(answers, anomaly=AnomalyAnswer(facts, flagged))
+        answers = replace(answers, anomaly=AnomalyAnswer(facts, None, unfinished=True))
     return answers
 
 

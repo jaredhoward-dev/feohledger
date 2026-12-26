@@ -22,6 +22,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
+import 'package:feohledger_mobile/api/endpoints.dart';
 
 void main() {
   setUp(() {
@@ -66,6 +67,33 @@ void main() {
       expect(result, hasLength(2));
       expect(result.first['id'], '1');
     });
+  });
+
+  // The server may answer a bulk status change after a minute, and saves it
+  // either way: the default timeout would report a saved batch as failed.
+  test('bulkStatus outlasts the default timeout', () async {
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        return http.Response(
+          jsonEncode({'updated': 1, 'skipped': <Object>[]}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+      timeout: const Duration(milliseconds: 20),
+    );
+
+    await expectLater(
+      ApiClient().post('/invoices/bulk/delete'),
+      throwsA(isA<TimeoutException>()),
+    );
+    final result = await InvoiceApi.bulkStatus(['a'], 'new');
+    expect(result.count, 1);
+    expect(
+      InvoiceApi.bulkStatusTimeout,
+      greaterThan(const Duration(seconds: 60)),
+    );
   });
 
   // `getList` kept only the items, so a screen could neither count every

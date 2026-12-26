@@ -130,13 +130,14 @@ mutates state itself.
 These steps are one attempt (`_run_once`). `run_agent` starts them again when an
 outside answer is missing: see the next section.
 
-### Nothing outside is called while a run holds its locks
+### A run asks outside with its locks released
 
 A run holds the invoice's live payments, the invoice and the exception row from
 its first statement to its commit. Three answers can come from an outside
 service: an exchange rate, the opt-in `llm_anomaly` rule's verdict, and the
-optional wording of the rationale. None is asked for inside a run
-(`docs/decisions.md` §982, extending §934):
+optional wording of the rationale. The wording, for every agent, and the checks
+of `missing_po_v1` and `multi_po_split_v1` are asked for with nothing held
+(`docs/decisions.md` §982, extending §934; the other two agents are below):
 
 1. The resolver raises when it lacks an answer. `missing_po_v1` and
    `multi_po_split_v1` do so at `outside_answers.settle`: after the link is made
@@ -151,13 +152,13 @@ optional wording of the rationale. None is asked for inside a run
    someone else resolved the exception or deleted the invoice.
 
 The checks are asked about `OUTSIDE_ASK_ATTEMPTS` (3) times. If the invoice
-still keeps changing, the run escalates with that reason; it never approves
+still keeps changing, or a question cannot be put at all, the run escalates; it never approves
 unchecked and never answers 503. A wording already asked for is reused by the
 later attempts, and after 3 different wordings the template is used.
 
 **Not covered:** `amount_mismatch_v1` and `gl_coding_v1` approve with
 corrections, and `review.approve_invoice` re-checks those itself, still asking
-inline (`docs/followups.md`). A new resolver that calls `refresh_warnings` takes
+for the rate and the verdict inline, under the locks (`docs/followups.md`). A new resolver that calls `refresh_warnings` takes
 `ahead`, calls `settle`, and passes its result on.
 
 ### Every refusal ends in a decision row

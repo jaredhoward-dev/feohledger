@@ -15,6 +15,7 @@ import json
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import delete, select, text
@@ -380,6 +381,19 @@ async def test_answers_that_never_settle_escalate_and_never_approve(realdb, monk
     state = await _state(mk, invoice_id, exc_id)
     _assert_escalated_untouched(*state)
     assert "kept changing" in state[1].resolution
+
+
+@both
+async def test_a_question_that_cannot_be_put_escalates(realdb, monkeypatch, agent):
+    mk, invoice_id, exc_id = await _setup(realdb, agent)
+    _provider(monkeypatch)
+    config = AsyncMock(side_effect=RuntimeError("control plane away"))
+    monkeypatch.setattr("app.services.llm_fraud_detection.resolve_anomaly_llm_config", config)
+    decision = await _run(realdb, mk, exc_id, _settings())
+    assert decision.action_taken == "escalated"
+    assert "could not be completed" in decision.rationale
+    assert config.await_count == 1
+    _assert_escalated_untouched(*await _state(mk, invoice_id, exc_id))
 
 
 @both

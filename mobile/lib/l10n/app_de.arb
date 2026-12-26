@@ -834,6 +834,7 @@
   "invoiceWarningNewVendorLargeAmount": "Neuer Lieferant (vor {days, plural, one {{days} Tag} other {{days} Tagen}} angelegt) stellt eine hohe Rechnung über {amount}",
   "invoiceWarningRemitToChanged": "Die Zahlungsadresse hat sich seit der letzten genehmigten Rechnung dieses Lieferanten geändert",
   "invoiceWarningAmountAboveVendorMean": "Der Betrag {amount} liegt {sigma}σ über dem historischen Mittelwert dieses Lieferanten ({mean})",
+  "invoiceWarningAnomalyCheckUnfinished": "Die automatische Anomalieprüfung konnte nicht abgeschlossen werden. Vergleichen Sie diese Rechnung mit früheren Rechnungen des Lieferanten",
   "invoiceWarningLlmAnomaly": "Von der KI gemeldete Anomalie: {reason}",
   "invoiceWarningLineTotalMismatch": "Die Positionssumme beträgt {lineItemsTotal}, der Rechnungsbetrag jedoch {headerAmount}",
   "invoiceWarningPriceVarianceOver": "Einzelpreis {deltaPct} über der Referenz dieses Lieferanten für {item} ({unitPrice} statt {baselineUnitPrice})",

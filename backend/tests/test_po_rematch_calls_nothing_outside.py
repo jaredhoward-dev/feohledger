@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from app.models.entity import Entity
 from app.models.exception import Exception as APException
@@ -23,7 +24,7 @@ from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
 from app.models.procurement import POLineItem, PurchaseOrder
 from app.models.vendor import Vendor
-from app.services import claude_client, fx_adapters
+from app.services import claude_client, fx_adapters, invoice_warnings
 from app.services.approval_chain import reporting_gate_amount
 from app.services.erp_adapters.base import PoListing, PoPayload
 from app.services.erp_adapters.mock_adapter import MockAdapter
@@ -387,3 +388,37 @@ async def test_the_other_checks_are_still_recomputed(realdb, outside):
 async def test_a_refresh_never_both_keeps_the_answers_and_takes_new_ones():
     with pytest.raises(ValueError, match="keeps the outside answers"):
         await refresh_warnings(None, None, ahead=NOTHING_ASKED, keep_outside_answers=True)
+
+
+@pytest.mark.parametrize("door", ["qms_sync", "erp_sync"])
+async def test_a_sync_holds_every_invoice_it_carries_a_finding_for(
+    realdb, monkeypatch, outside, door
+):
+    """The walk copies each finding off the invoice. Read unlocked, a save that
+    commits before the walk reaches it would be written over."""
+    ctx = await _setup(realdb)
+    real, free = invoice_warnings.refresh_warnings, []
+
+    async def probe(db, invoice, **kwargs):
+        async with ctx.mk() as other:
+            for invoice_id in ctx.ids:
+                try:
+                    await other.execute(
+                        select(Invoice.id)
+                        .where(Invoice.id == invoice_id)
+                        .with_for_update(nowait=True)
+                    )
+                    free.append(invoice_id)
+                except DBAPIError:
+                    await other.rollback()
+        seen.append(invoice.id)
+        await real(db, invoice, **kwargs)
+
+    seen: list = []
+    monkeypatch.setattr(invoice_warnings, "refresh_warnings", probe)
+    if door == "qms_sync":
+        await _sync_qms(realdb, monkeypatch)
+    else:
+        await _sync_pos(realdb, monkeypatch, "400.00")
+    assert set(seen) == set(ctx.ids)
+    assert free == []

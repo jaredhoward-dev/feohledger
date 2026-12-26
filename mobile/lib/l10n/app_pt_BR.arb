@@ -1028,6 +1028,7 @@
   "invoiceWarningNewVendorLargeAmount": "Fornecedor novo (criado há {days, plural, one {{days} dia} other {{days} dias}}) apresentando uma nota alta de {amount}",
   "invoiceWarningRemitToChanged": "O endereço de pagamento mudou desde a última nota aprovada deste fornecedor",
   "invoiceWarningAmountAboveVendorMean": "O valor {amount} está {sigma}σ acima da média histórica deste fornecedor ({mean})",
+  "invoiceWarningAnomalyCheckUnfinished": "Não foi possível concluir a verificação automática de anomalias. Compare esta fatura com as anteriores do fornecedor",
   "invoiceWarningLlmAnomaly": "Anomalia sinalizada pela IA: {reason}",
   "invoiceWarningLineTotalMismatch": "O total dos itens é {lineItemsTotal}, mas o valor da nota é {headerAmount}",
   "invoiceWarningPriceVarianceOver": "Preço unitário {deltaPct} acima da referência deste fornecedor para {item} ({unitPrice} contra {baselineUnitPrice})",

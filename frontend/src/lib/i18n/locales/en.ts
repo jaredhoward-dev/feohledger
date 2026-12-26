@@ -827,6 +827,7 @@ export const en = {
 	'invoices.warning.remitToChanged': 'Remit-to address changed since the last approved invoice for this vendor',
 	'invoices.warning.amountAboveVendorMean': 'Amount {amount} is {sigma}σ above this vendor\'s historical mean ({mean})',
 	'invoices.warning.llmAnomaly': 'AI-flagged anomaly: {reason}',
+	'invoices.warning.anomalyCheckUnfinished': "The automatic anomaly check could not be completed. Compare this invoice with the vendor's earlier ones",
 	'invoices.warning.lineTotalMismatch': 'Line items total {lineItemsTotal} but the invoice amount is {headerAmount}',
 	'invoices.warning.priceVarianceOver': 'Unit price {deltaPct} over this vendor\'s baseline for {item} ({unitPrice} vs {baselineUnitPrice})',
 	'invoices.warning.priceVarianceUnder': 'Unit price {deltaPct} under this vendor\'s baseline for {item} ({unitPrice} vs {baselineUnitPrice})',

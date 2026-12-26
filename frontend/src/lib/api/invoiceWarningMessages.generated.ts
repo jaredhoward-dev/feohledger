@@ -80,6 +80,8 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'amount_above_vendor_mean': 'invoices.warning.amountAboveVendorMean',
 	// AI-flagged anomaly: {reason}
 	'llm_anomaly': 'invoices.warning.llmAnomaly',
+	// The automatic anomaly check could not be completed. Compare this invoice with the vendor's earlier ones
+	'anomaly_check_unfinished': 'invoices.warning.anomalyCheckUnfinished',
 	// Line items total {lineItemsTotal} {currency} but the invoice amount is {headerAmount} {currency}
 	'line_total_mismatch': 'invoices.warning.lineTotalMismatch',
 	// Unit price {deltaPct}% over this vendor's baseline for {item} ({unitPrice} {currency} vs {baselineUnitPrice} {currency})
@@ -444,6 +446,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'remit_to_changed': {},
 	'amount_above_vendor_mean': { amount: 'money', sigma: 'number', mean: 'money', currency: 'currency' },
 	'llm_anomaly': { reason: 'text' },
+	'anomaly_check_unfinished': {},
 	'line_total_mismatch': { lineItemsTotal: 'money', headerAmount: 'money', currency: 'currency' },
 	'price_variance_over': { deltaPct: 'percent', item: 'text', unitPrice: 'money', baselineUnitPrice: 'money', currency: 'currency' },
 	'price_variance_under': { deltaPct: 'percent', item: 'text', unitPrice: 'money', baselineUnitPrice: 'money', currency: 'currency' },

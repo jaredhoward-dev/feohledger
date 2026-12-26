@@ -1513,7 +1513,10 @@ async def refresh_invoices_citing_pos(
     Every walk goes in invoice-id order, locked or not, so two walks over
     overlapping invoices take their row locks in one order (decisions §705).
     ``lock_invoices`` takes each invoice ``FOR UPDATE`` (in id order) before
-    re-reading it. Goods-receipt entry sets it, so a receipt and an approval of
+    re-reading it. Every caller but the currency backfill sets it, because a
+    refresh here copies the anomaly finding off the invoice (below) and a copy
+    of an unlocked read would undo a save that commits in between. For
+    goods-receipt entry it also means a receipt and an approval of
     an invoice on its PO serialise on the invoice row, which the approval doors
     already lock (single and bulk approve, the email / Slack / Teams links,
     ``/complete``): whichever commits second sees the other, and one person
@@ -3673,6 +3676,13 @@ async def _ensure_exception(
         .scalars()
         .all()
     )
+    own_row = finding["code"] in _OWN_ROW_CODES
+    open_rows = [
+        r
+        for r in open_rows
+        if (r.description_code == finding["code"])
+        or not (own_row or r.description_code in _OWN_ROW_CODES)
+    ]
     # Never restamped. The stamp is the invoice as the finding was raised;
     # `record_decision` keeps it only if the invoice still hashes the same when
     # a person clears the row, so an edit made while someone was deciding cannot
@@ -3887,6 +3897,15 @@ async def _retirable_rows(
     return retirable
 
 
+#: The anomaly check was given up on and nobody has judged the bill (§981).
+ANOMALY_CHECK_UNFINISHED = "anomaly_check_unfinished"
+
+#: Findings that keep an exception row of their own, never folded into another
+#: open row of their type, and into which no other finding folds. Clearing a
+#: round-amount flag is not a verdict on a check nobody finished.
+_OWN_ROW_CODES = frozenset({ANOMALY_CHECK_UNFINISHED})
+
+
 @dataclass(frozen=True)
 class AnomalyFacts:
     """Everything the anomaly model is shown about one bill, plus the vendor
@@ -3902,10 +3921,13 @@ class AnomalyAnswer:
     """The model's answer about ``facts``, asked with no transaction open.
 
     ``result`` is None when there was nothing to ask (no history, or no Claude
-    this org may use), which reads as "no finding", as it does inline."""
+    this org may use), which reads as "no finding", as it does inline.
+    ``unfinished`` says the check was given up on (decisions §981), which is a
+    finding of its own: never "no finding"."""
 
     facts: AnomalyFacts
     result: AnomalyResult | None
+    unfinished: bool = False
 
 
 class AnomalyAnswerOutdated(OutsideAnswerOutdated):
@@ -3997,8 +4019,12 @@ async def _llm_anomaly_check(
         else:
             answer = ahead.anomaly
     result = answer.result
-    if result is not None and result.is_anomaly and result.reason:
+    flag = None
+    if answer.unfinished:
+        flag = warning(ANOMALY_CHECK_UNFINISHED, "warning")
+    elif result is not None and result.is_anomaly and result.reason:
         flag = warning("llm_anomaly", "warning", reason=result.reason)
+    if flag is not None:
         warnings.append(flag)
         await _ensure_exception(
             db, invoice, "fraud_flag", "warning", flag, org_settings=org_settings
@@ -4023,7 +4049,7 @@ async def _keep_anomaly_finding(
     if org_settings is not None and not llm_anomaly_enabled(org_settings):
         return
     for flag in invoice.warnings or []:
-        if flag.get("code") == "llm_anomaly":
+        if flag.get("code") in ("llm_anomaly", ANOMALY_CHECK_UNFINISHED):
             warnings.append(flag)
             await _ensure_exception(
                 db, invoice, "fraud_flag", "warning", flag, org_settings=org_settings

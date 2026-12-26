@@ -1774,6 +1774,9 @@ async def run_extraction(
                 "confidence": result.overall_confidence,
                 "auto_approved": auto_approved,
                 "auto_approve_suppressed": recorded_suppression,
+                # Said whatever the gates decided: an amount nobody could convert
+                # stops them first, and the line above is then empty.
+                "outside_checks_unsettled": checks.unsettled,
                 "vendor_action": vendor_action,
                 "vendor_id": str(vendor.id) if vendor else None,
                 "gl_suggested": result.suggested_gl_account.value,

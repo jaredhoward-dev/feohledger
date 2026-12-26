@@ -148,8 +148,14 @@ async def run_agent(
             if question is not None:
                 await rationales.ask(question, org_settings=org_settings)
             if questions is not None:
-                answers = await ask_outside(questions, org_settings=org_settings, known=answers)
                 asked += 1
+                try:
+                    answers = await ask_outside(questions, org_settings=org_settings, known=answers)
+                except Exception as exc:  # noqa: BLE001 — the run ends in an escalation
+                    # Not even asked (the model's settings could not be read,
+                    # say): a person decides, and the decision is recorded.
+                    logger.warning("Agent checks not asked: %s", type(exc).__name__)
+                    asked = OUTSIDE_ASK_ATTEMPTS
             # Deleting an invoice deletes its queue rows, and nothing stopped
             # that while the answer was awaited.
             if await db.get(APException, exception_id, populate_existing=True) is None:
@@ -447,8 +453,9 @@ async def _run_once(
 
             if isinstance(exc, OutsideAnswerNeeded):
                 reason = (
-                    "What this invoice's checks depend on kept changing while they were "
-                    "being completed, so the agent did not approve it. Escalated to a human."
+                    "This invoice's checks could not be completed: what they depend on kept "
+                    "changing, or an outside service could not be reached. The agent did not "
+                    "approve it. Escalated to a human."
                 )
                 logger.info("Agent checks never settled on invoice %s; escalating", invoice.id)
             elif isinstance(exc, _ReceiptsImplicated):

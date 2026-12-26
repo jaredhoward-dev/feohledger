@@ -1028,6 +1028,7 @@
   "invoiceWarningNewVendorLargeAmount": "新規仕入先（{days, plural, other {{days}日}}前に登録）が高額請求 {amount} を提出しています",
   "invoiceWarningRemitToChanged": "この仕入先の前回承認済み請求書から送金先住所が変更されています",
   "invoiceWarningAmountAboveVendorMean": "金額 {amount} はこの仕入先の過去平均（{mean}）を{sigma}σ上回っています",
+  "invoiceWarningAnomalyCheckUnfinished": "自動の異常チェックを完了できませんでした。この請求書を仕入先の過去の請求書と比較してください",
   "invoiceWarningLlmAnomaly": "AI が検知した異常: {reason}",
   "invoiceWarningLineTotalMismatch": "明細合計は {lineItemsTotal} ですが、請求金額は {headerAmount} です",
   "invoiceWarningPriceVarianceOver": "単価が{item}におけるこの仕入先の基準を{deltaPct}上回っています（{unitPrice} / 基準 {baselineUnitPrice}）",
