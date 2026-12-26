@@ -1,10 +1,11 @@
-"""No outside call while an invoice save holds its row (decisions §934, §975, §977).
+"""No outside call while an invoice save holds its row (decisions §934, §975–§977).
 
 ``PATCH /invoices/{id}`` and ``PUT /invoices/{id}/line-items`` can need an
 exchange rate and the LLM anomaly rule's answer. Both are asked with the row
 unlocked and no tenant transaction open, and count only for the invoice as it is then
 saved. So can ``POST /invoices`` and linking or unlinking a contract (§975), and
-``/complete``, ``/resubmit`` and ``/recall-approval`` (§977), at the end. Real
+``/complete``, ``/resubmit`` and ``/recall-approval`` (§977) and the supplier
+portal's submit, resubmit and PO flip (§976), at the end. Real
 Postgres throughout; the provider and the model are fakes that can look at, and
 change, the database while they "think".
 """
@@ -19,12 +20,15 @@ import pytest
 from sqlalchemy import func, select, text
 
 from app.api import invoices as invoices_api
+from app.api.deps import create_vendor_access_token
 from app.models.contract import Contract
 from app.models.entity import Entity
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceLineItem, InvoiceStatus
 from app.models.organization import Organization
+from app.models.procurement import PurchaseOrder
 from app.models.vendor import Vendor
+from app.models.vendor_user import VendorUser
 from app.models.workflow import AuditLog
 from app.services import claude_client, fx_adapters, outside_answers
 from app.services.fx_adapters import FXRate
@@ -868,3 +872,174 @@ async def test_a_workflow_door_with_nothing_to_ask_is_one_attempt(realdb, monkey
     assert resp.status_code == 200, resp.text
     assert len(locks) == 1
     assert (await _invoice(mk, invoice_id)).reporting_amount == Decimal("512.34")
+
+
+# ---------------------------------------------------------------------------
+# The supplier portal's doors (decisions §976). The harness's tenants have the
+# extraction step off, the branch of each door that runs the checks itself.
+# ---------------------------------------------------------------------------
+
+PORTAL_DOORS = ["submit", "resubmit", "flip"]
+_PORTAL_ACTIONS = {
+    "submit": "invoice.submitted_by_vendor",
+    "resubmit": "invoice.resubmitted_by_vendor",
+    "flip": "invoice.created_from_po",
+}
+PDF = ("bill.pdf", b"%PDF-1.4\n a bill \n%%EOF", "application/pdf")
+
+
+async def _portal_setup(realdb, *, currency="EUR", rule=True):
+    """A rejected bill, an approved one for history, a PO and a portal login,
+    all of one vendor."""
+    mk, invoice_id = await _setup(
+        realdb, currency=currency, rule=rule, status=InvoiceStatus.rejected
+    )
+    async with mk() as s:
+        invoice = await s.get(Invoice, invoice_id)
+        login = VendorUser(
+            vendor_id=invoice.vendor_id,
+            email="supplier@portal.test",
+            full_name="Portal User",
+            hashed_password="x",
+            is_active=True,
+        )
+        po = PurchaseOrder(
+            po_number="PO-OUT-1",
+            vendor_id=invoice.vendor_id,
+            entity_id=invoice.entity_id,
+            total=Decimal("640.25"),
+            currency=currency,
+            status="open",
+            organization_id=invoice.organization_id,
+        )
+        s.add_all([login, po])
+        await s.commit()
+        token = create_vendor_access_token(login.id, invoice.vendor_id)
+        return mk, invoice_id, po.id, token
+
+
+async def _portal_act(realdb, door, invoice_id, po_id, token, *, file=PDF):
+    async with realdb.client(key="a", role=None) as c:
+        c.headers["Authorization"] = f"Bearer {token}"
+        if door == "flip":
+            return await c.post(f"/api/portal/purchase-orders/{po_id}/flip")
+        path = "invoices" if door == "submit" else f"invoices/{invoice_id}/resubmit"
+        return await c.post(f"/api/portal/{path}", files={"file": file})
+
+
+async def _bill_count(mk):
+    async with mk() as s:
+        return await s.scalar(select(func.count()).select_from(Invoice))
+
+
+def _portal_writes(monkeypatch):
+    """Every file stored and audit action sent by a portal door: neither is
+    undone by a rollback, so an attempt that stops to ask must have made none."""
+    from app.api import portal as portal_api
+    from app.services import workflow_engine
+
+    writes: list[str] = []
+    upload, dispatch = portal_api.upload_invoice_file, portal_api.dispatch_audit
+
+    async def _upload(*args, **kwargs):
+        writes.append("file")
+        return await upload(*args, **kwargs)
+
+    async def _dispatch(db, **kwargs):
+        writes.append(kwargs["action"])
+        return await dispatch(db, **kwargs)
+
+    monkeypatch.setattr(portal_api, "upload_invoice_file", _upload)
+    # The door's own audit rows, and those of the transitions it makes.
+    monkeypatch.setattr(portal_api, "dispatch_audit", _dispatch)
+    monkeypatch.setattr(workflow_engine, "dispatch_audit", _dispatch)
+    return writes
+
+
+@pytest.mark.parametrize("door", PORTAL_DOORS)
+async def test_a_portal_door_has_written_nothing_while_it_asks(realdb, monkeypatch, door):
+    mk, invoice_id, po_id, token = await _portal_setup(realdb)
+    bills = await _bill_count(mk)
+    writes = _portal_writes(monkeypatch)
+    free: list[str] = []
+
+    async def probe(name):
+        await _assert_nothing_held(mk, invoice_id)
+        assert await _bill_count(mk) == bills
+        assert (await _invoice(mk, invoice_id)).status == InvoiceStatus.rejected
+        assert writes == []
+        free.append(name)
+
+    async def while_rate(_n):
+        await probe("rate")
+
+    async def while_model(_n):
+        await probe("model")
+
+    asked = _provider(monkeypatch, during=while_rate)
+    fake = _model(monkeypatch, FLAGGED, during=while_model)
+
+    resp = await _portal_act(realdb, door, invoice_id, po_id, token)
+    assert resp.status_code == 202, resp.text
+
+    # A submitted file has no currency until somebody reads it, so no rate.
+    assert free == (["model"] if door == "submit" else ["rate", "model"])
+    assert asked == ([] if door == "submit" else [("EUR", "USD")])
+    assert len(fake.calls) == 1
+    assert writes.count("file") == (0 if door == "flip" else 1)
+    assert writes.count(_PORTAL_ACTIONS[door]) == 1
+    assert await _bill_count(mk) == bills + (0 if door == "resubmit" else 1)
+    saved = await _invoice(mk, resp.json()["id"])
+    [hold] = await _holds(mk, saved.id)
+    assert (hold.status, hold.exception_type) == ("open", "fraud_flag")
+    if door != "submit":
+        # On a flip this also pins the workspace's own settings being used: its
+        # reporting currency and its fraud rule (decisions §976).
+        assert saved.reporting_amount == (saved.amount * RATES["EUR"]).quantize(Decimal("0.01"))
+
+
+@pytest.mark.parametrize("door", ["submit", "resubmit"])
+async def test_a_file_the_portal_refuses_asks_nothing(realdb, monkeypatch, door):
+    mk, invoice_id, po_id, token = await _portal_setup(realdb)
+    bills = await _bill_count(mk)
+    asked, fake = _provider(monkeypatch), _model(monkeypatch, CLEAN)
+    resp = await _portal_act(
+        realdb, door, invoice_id, po_id, token, file=("x.exe", b"MZ", "application/x-msdownload")
+    )
+    assert resp.status_code == 400, resp.text
+    assert (asked, fake.calls) == ([], [])
+    assert await _bill_count(mk) == bills
+    assert (await _invoice(mk, invoice_id)).status == InvoiceStatus.rejected
+
+
+async def test_a_flip_replayed_asks_nothing_and_returns_the_same_bill(realdb, monkeypatch):
+    mk, invoice_id, po_id, token = await _portal_setup(realdb)
+    asked, fake = _provider(monkeypatch), _model(monkeypatch, CLEAN)
+    first = await _portal_act(realdb, "flip", invoice_id, po_id, token)
+    second = await _portal_act(realdb, "flip", invoice_id, po_id, token)
+    assert (first.status_code, second.status_code) == (202, 202), second.text
+    assert first.json()["id"] == second.json()["id"]
+    assert len(asked) == 1
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize("door", PORTAL_DOORS)
+async def test_a_portal_door_whose_history_keeps_changing_saves_nothing(realdb, monkeypatch, door):
+    mk, invoice_id, po_id, token = await _portal_setup(realdb, currency="USD")
+    bills = await _bill_count(mk)
+    writes = _portal_writes(monkeypatch)
+    async with mk() as s:
+        approved_id = await s.scalar(select(Invoice.id).where(Invoice.invoice_number == "OLD-1"))
+
+    async def during(n):
+        await _set(mk, approved_id, amount=Decimal(1000 + n))
+
+    limit = outside_answers.OUTSIDE_ASK_ATTEMPTS
+    fake = _model(monkeypatch, *[CLEAN] * (limit + 1), during=during)
+    resp = await _portal_act(realdb, door, invoice_id, po_id, token)
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["detail"]["code"] == "invoice_checks_unsettled"
+    assert len(fake.calls) == limit
+    assert writes == []
+    assert await _bill_count(mk) == bills
+    assert (await _invoice(mk, invoice_id)).status == InvoiceStatus.rejected

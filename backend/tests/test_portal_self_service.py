@@ -410,9 +410,7 @@ async def test_po_flip_recovery_path_does_not_leak_foreign_invoice(realdb):
     # IntegrityError propagates. The foreign invoice's id is never disclosed.
     async with mk() as s, realdb.control_sessionmaker()() as ctrl:
         with pytest.raises(IntegrityError):
-            await flip_purchase_order(
-                po_id=po_id, db=s, ctrl_db=ctrl, vu=vu, idempotency_key=None
-            )
+            await flip_purchase_order(po_id=po_id, db=s, ctrl_db=ctrl, vu=vu, idempotency_key=None)
 
     # Belt-and-suspenders: no new invoice was minted for our vendor, and the
     # foreign row is untouched.
