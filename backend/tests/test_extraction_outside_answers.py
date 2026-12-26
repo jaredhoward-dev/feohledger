@@ -46,7 +46,11 @@ from tests.test_invoice_save_outside_answers import (
     _set,
 )
 
-ORG = {"reporting_currency": "USD", "fraud_rules": {"llm_anomaly_enabled": True}}
+# Structuring off: the vendor's earlier bill would join the capped amount.
+ORG = {
+    "reporting_currency": "USD",
+    "fraud_rules": {"llm_anomaly_enabled": True, "structuring_enabled": False},
+}
 VENDOR = "Outside Co"
 AMOUNT = Decimal("512.34")
 
@@ -61,8 +65,8 @@ def _outside(monkeypatch):
 
 
 class _Reader:
-    """The paid read. A wrong delivery charge would dock its confidence again on
-    every pass, so the arithmetic is off by design in ``docked``."""
+    """The paid read. ``docked`` makes its totals disagree, so self-correction
+    lowers its confidences."""
 
     provider_name = "mock"
 
