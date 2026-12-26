@@ -1,9 +1,10 @@
-"""No outside call while an invoice save holds its row (decisions §934).
+"""No outside call while an invoice save holds its row (decisions §934, §977).
 
 ``PATCH /invoices/{id}`` and ``PUT /invoices/{id}/line-items`` can need an
 exchange rate and the LLM anomaly rule's answer. Both are asked with the row
 unlocked and no tenant transaction open, and count only for the invoice as it is then
-saved. Real Postgres throughout; the provider and the model are fakes that can
+saved. So can ``POST /invoices/{id}/complete``, ``/resubmit`` and
+``/recall-approval``, which re-run the checks (§977). Real Postgres throughout; the provider and the model are fakes that can
 look at, and change, the database while they "think".
 """
 
@@ -427,3 +428,214 @@ async def test_refresh_warnings_with_answers_in_hand_never_calls_the_provider(re
         assert asked == [("EUR", "USD")]
         assert invoice.reporting_amount == Decimal("563.57")
         await s.rollback()
+
+
+# ---------------------------------------------------------------------------
+# The workflow doors: `/complete`, `/resubmit`, `/recall-approval` (decisions §977)
+# ---------------------------------------------------------------------------
+
+WORKFLOW_DOORS = ["complete", "resubmit", "recall"]
+#: The status each door starts from, and one it refuses with a 409.
+_STARTS = {
+    "complete": (InvoiceStatus.new, InvoiceStatus.sent_to_erp),
+    "resubmit": (InvoiceStatus.rejected, InvoiceStatus.ready_for_review),
+    "recall": (InvoiceStatus.approved, InvoiceStatus.ready_for_review),
+}
+_TRANSITIONS = [
+    "invoice.submitted_for_review",
+    "invoice.auto_approved",
+    "invoice.completed",
+    "invoice.resubmitted",
+    "invoice.approval_recalled",
+]
+
+
+async def _workflow_setup(realdb, door, *, currency="EUR", rule=True, refused=False):
+    """One invoice where ``door`` takes it from (or, ``refused``, where it does
+    not). The recall needs an approved invoice with its workflow instance, which
+    that door's own module builds; it has no vendor link, so only its rate is
+    asked about."""
+    status = _STARTS[door][1 if refused else 0]
+    if door != "recall":
+        return await _setup(realdb, currency=currency, rule=rule, status=status)
+    from tests.test_invoice_recall_approval import _invoice as recallable
+
+    mk, info = realdb.sessionmaker("a"), realdb.info("a")
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, info.org_id)
+        org.settings = {**(org.settings or {}), "reporting_currency": "USD"}
+        await s.commit()
+    invoice_id = await recallable(realdb, status=status, amount="512.34")
+    await _set(mk, invoice_id, currency=currency)
+    return mk, invoice_id
+
+
+async def _act(realdb, door, invoice_id, *, role="ap_manager"):
+    async with realdb.client(key="a", role=role) as c:
+        if door == "recall":
+            return await c.post(
+                f"/api/invoices/{invoice_id}/recall-approval", json={"reason": "Wrong amount"}
+            )
+        return await c.post(f"/api/invoices/{invoice_id}/{door}")
+
+
+async def _transitions(mk, invoice_id):
+    async with mk() as s:
+        return await s.scalar(
+            select(func.count())
+            .select_from(AuditLog)
+            .where(AuditLog.entity_id == invoice_id, AuditLog.action.in_(_TRANSITIONS))
+        )
+
+
+@pytest.mark.parametrize("door", WORKFLOW_DOORS)
+async def test_a_workflow_door_holds_nothing_while_it_asks(realdb, monkeypatch, door):
+    from app.services import workflow_engine
+
+    mk, invoice_id = await _workflow_setup(realdb, door)
+    start = (await _invoice(mk, invoice_id)).status
+    free: list[str] = []
+    seen_status: list[InvoiceStatus] = []
+
+    async def probe(name):
+        await _assert_nothing_held(mk, invoice_id)
+        # The attempt that found the question was rolled back whole.
+        seen_status.append((await _invoice(mk, invoice_id)).status)
+        free.append(name)
+
+    async def while_rate(_n):
+        await probe("rate")
+
+    async def while_model(_n):
+        await probe("model")
+
+    asked = _provider(monkeypatch, during=while_rate)
+    fake = _model(monkeypatch, FLAGGED, during=while_model)
+    # In lambda mode a transition's audit row is sent at once, so the attempt
+    # that is rolled back must not have reached it.
+    audited: list[str] = []
+    dispatch = workflow_engine.dispatch_audit
+
+    async def _dispatch(db, **kwargs):
+        audited.append(kwargs["action"])
+        return await dispatch(db, **kwargs)
+
+    monkeypatch.setattr(workflow_engine, "dispatch_audit", _dispatch)
+
+    resp = await _act(realdb, door, invoice_id)
+    assert resp.status_code == 200, resp.text
+
+    # The recall's invoice has no vendor link, so the model has nothing to judge.
+    assert free == (["rate"] if door == "recall" else ["rate", "model"])
+    assert set(seen_status) == {start}
+    assert asked == [("EUR", "USD")]
+    assert len([a for a in audited if a in _TRANSITIONS]) == 1
+    assert await _transitions(mk, invoice_id) == 1
+    invoice = await _invoice(mk, invoice_id)
+    assert invoice.status != start
+    assert invoice.reporting_amount == (Decimal("512.34") * RATES["EUR"]).quantize(Decimal("0.01"))
+    assert (invoice.reporting_fx_rate, invoice.reporting_source_currency) == (RATES["EUR"], "EUR")
+    if door != "recall":
+        assert len(fake.calls) == 1
+        [hold] = await _holds(mk, invoice_id)
+        assert (hold.status, hold.exception_type) == ("open", "fraud_flag")
+
+
+async def test_complete_decides_on_the_answer_asked_ahead(realdb, monkeypatch):
+    """The answer asked ahead is the one `/complete` decides on: the finding is
+    on the invoice when it leaves draft, with no transition before it."""
+    mk, invoice_id = await _workflow_setup(realdb, "complete", currency="USD")
+    fake = _model(monkeypatch, FLAGGED)
+    resp = await _act(realdb, "complete", invoice_id)
+    assert resp.status_code == 200, resp.text
+    assert len(fake.calls) == 1
+    invoice = await _invoice(mk, invoice_id)
+    assert invoice.status != InvoiceStatus.new
+    assert "llm_anomaly" in json.dumps(invoice.warnings)
+    [hold] = await _holds(mk, invoice_id)
+    assert hold.status == "open"
+    assert await _transitions(mk, invoice_id) == 1
+
+
+@pytest.mark.parametrize("door", WORKFLOW_DOORS)
+async def test_a_workflow_door_follows_the_bill_recoded_during_the_ask(realdb, monkeypatch, door):
+    mk, invoice_id = await _workflow_setup(realdb, door, rule=False)
+
+    async def during(n):
+        if n == 1:
+            await _set(mk, invoice_id, currency="GBP", amount=Decimal("100.00"))
+
+    asked = _provider(monkeypatch, during=during)
+    resp = await _act(realdb, door, invoice_id)
+    assert resp.status_code == 200, resp.text
+    assert asked == [("EUR", "USD"), ("GBP", "USD")]
+    invoice = await _invoice(mk, invoice_id)
+    assert (invoice.currency, invoice.amount) == ("GBP", Decimal("100.00"))
+    assert invoice.reporting_amount == Decimal("130.00")
+    assert invoice.reporting_source_currency == "GBP"
+    assert await _transitions(mk, invoice_id) == 1
+
+
+@pytest.mark.parametrize("door", ["complete", "resubmit"])
+async def test_a_workflow_door_gives_up_on_a_bill_that_keeps_changing(realdb, monkeypatch, door):
+    mk, invoice_id = await _workflow_setup(realdb, door, currency="USD")
+    start = (await _invoice(mk, invoice_id)).status
+
+    async def during(n):
+        await _set(mk, invoice_id, amount=Decimal(1000 + n))
+
+    limit = outside_answers.OUTSIDE_ASK_ATTEMPTS
+    fake = _model(monkeypatch, *[CLEAN] * (limit + 1), during=during)
+    resp = await _act(realdb, door, invoice_id)
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["detail"]["code"] == "invoice_checks_unsettled"
+    assert len(fake.calls) == limit
+    assert (await _invoice(mk, invoice_id)).status == start
+    assert await _transitions(mk, invoice_id) == 0
+    await _assert_nothing_held(mk, invoice_id)
+
+
+@pytest.mark.parametrize("door", WORKFLOW_DOORS)
+async def test_a_refused_workflow_door_asks_nothing(realdb, monkeypatch, door):
+    mk, invoice_id = await _workflow_setup(realdb, door, refused=True)
+    asked, fake = _provider(monkeypatch), _model(monkeypatch, CLEAN)
+    resp = await _act(realdb, door, invoice_id)
+    assert resp.status_code == 409, resp.text
+    assert asked == []
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("door", ["complete", "resubmit"])
+async def test_a_clerk_refused_at_a_workflow_door_asks_nothing(realdb, monkeypatch, door):
+    """The entry window's 403 comes before any outside call: `/complete` on an
+    approved invoice, a resubmit of one that was approved before its rejection."""
+    status = InvoiceStatus.approved if door == "complete" else InvoiceStatus.rejected
+    mk, invoice_id = await _setup(realdb, status=status)
+    if door == "resubmit":
+        from datetime import date
+
+        await _set(mk, invoice_id, approved_by="An Approver", approval_date=date(2026, 11, 1))
+    asked, fake = _provider(monkeypatch), _model(monkeypatch, CLEAN)
+    resp = await _act(realdb, door, invoice_id, role="ap_clerk")
+    assert resp.status_code == 403, resp.text
+    assert asked == []
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("door", WORKFLOW_DOORS)
+async def test_a_workflow_door_with_nothing_to_ask_is_one_attempt(realdb, monkeypatch, door):
+    from app.api import workflow as workflow_api
+
+    mk, invoice_id = await _workflow_setup(realdb, door, currency="USD", rule=False)
+    locks = []
+    lock = workflow_api.get_invoice_for_update
+
+    async def _lock(*args, **kwargs):
+        locks.append(True)
+        return await lock(*args, **kwargs)
+
+    monkeypatch.setattr(workflow_api, "get_invoice_for_update", _lock)
+    resp = await _act(realdb, door, invoice_id)
+    assert resp.status_code == 200, resp.text
+    assert len(locks) == 1
+    assert (await _invoice(mk, invoice_id)).reporting_amount == Decimal("512.34")
