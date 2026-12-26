@@ -778,9 +778,16 @@ async def test_complete_decides_on_the_answer_asked_ahead(realdb, monkeypatch):
     """The answer asked ahead is the one `/complete` decides on: the finding is
     on the invoice when it leaves draft, with no transition before it."""
     mk, invoice_id = await _workflow_setup(realdb, "complete", currency="USD")
-    fake = _model(monkeypatch, FLAGGED)
+    free: list[InvoiceStatus] = []
+
+    async def during(_n):
+        await _assert_nothing_held(mk, invoice_id)
+        free.append((await _invoice(mk, invoice_id)).status)
+
+    fake = _model(monkeypatch, FLAGGED, during=during)
     resp = await _act(realdb, "complete", invoice_id)
     assert resp.status_code == 200, resp.text
+    assert free == [InvoiceStatus.new]  # asked ahead, with the row unlocked
     assert len(fake.calls) == 1
     invoice = await _invoice(mk, invoice_id)
     assert invoice.status != InvoiceStatus.new
@@ -826,6 +833,35 @@ async def test_a_workflow_door_gives_up_on_a_bill_that_keeps_changing(realdb, mo
     assert (await _invoice(mk, invoice_id)).status == start
     assert await _transitions(mk, invoice_id) == 0
     await _assert_nothing_held(mk, invoice_id)
+
+
+@pytest.mark.parametrize(
+    ("door", "moved"),
+    [
+        # Someone else's submit went through, and it was approved: carrying on
+        # would send it to the ERP, or close it unpaid.
+        ("complete", {"status": InvoiceStatus.approved, "approved_by": "Someone Else"}),
+        # Resubmitted and rejected again; recalled and approved again.
+        ("resubmit", {"review_round": 7}),
+        ("recall", {"review_round": 7}),
+    ],
+)
+async def test_a_workflow_door_does_not_act_on_an_invoice_someone_moved_during_the_ask(
+    realdb, monkeypatch, door, moved
+):
+    mk, invoice_id = await _workflow_setup(realdb, door, rule=False)
+    start = (await _invoice(mk, invoice_id)).status
+
+    async def during(_n):
+        await _set(mk, invoice_id, **moved)
+
+    asked = _provider(monkeypatch, during=during)
+    resp = await _act(realdb, door, invoice_id)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "invoice_stale_edit"
+    assert asked == [("EUR", "USD")]
+    assert (await _invoice(mk, invoice_id)).status == moved.get("status", start)
+    assert await _transitions(mk, invoice_id) == 0
 
 
 @pytest.mark.parametrize("door", WORKFLOW_DOORS)
@@ -936,7 +972,7 @@ def _portal_writes(monkeypatch):
     """Every file stored and audit action sent by a portal door: neither is
     undone by a rollback, so an attempt that stops to ask must have made none."""
     from app.api import portal as portal_api
-    from app.services import workflow_engine
+    from app.services import workflow_engine, workflow_experiments_runtime
 
     writes: list[str] = []
     upload, dispatch = portal_api.upload_invoice_file, portal_api.dispatch_audit
@@ -953,6 +989,7 @@ def _portal_writes(monkeypatch):
     # The door's own audit rows, and those of the transitions it makes.
     monkeypatch.setattr(portal_api, "dispatch_audit", _dispatch)
     monkeypatch.setattr(workflow_engine, "dispatch_audit", _dispatch)
+    monkeypatch.setattr(workflow_experiments_runtime, "dispatch_audit", _dispatch)
     return writes
 
 
@@ -996,6 +1033,38 @@ async def test_a_portal_door_has_written_nothing_while_it_asks(realdb, monkeypat
         # On a flip this also pins the workspace's own settings being used: its
         # reporting currency and its fraud rule (decisions §976).
         assert saved.reporting_amount == (saved.amount * RATES["EUR"]).quantize(Decimal("0.01"))
+
+
+@pytest.mark.parametrize("door", ["submit", "flip"])
+async def test_a_portal_door_assigns_an_experiment_arm_once(realdb, monkeypatch, door):
+    """Giving the new bill its workflow audits the arm a running experiment
+    puts it in, so that too waits for the attempt that saves."""
+    from app.api import portal as portal_api
+    from tests.test_workflow_experiments import _payload, _seed_definition
+
+    mk, invoice_id, po_id, token = await _portal_setup(realdb)
+    definition_id, _ = await _seed_definition(mk, realdb.info("a").org_id)
+    async with realdb.client(key="a", role="admin") as c:
+        made = await c.post("/api/experiments", json=_payload(definition_id))
+        started = await c.post(f"/api/experiments/{made.json()['id']}/start")
+        assert started.status_code == 200, started.text
+
+    async def _off(*_args, **_kwargs):
+        return False
+
+    monkeypatch.setattr(portal_api, "is_step_enabled", _off)
+    writes = _portal_writes(monkeypatch)
+    during_ask: list[list[str]] = []
+
+    async def during(_n):
+        during_ask.append(list(writes))
+
+    _provider(monkeypatch)
+    _model(monkeypatch, CLEAN, during=during)
+    resp = await _portal_act(realdb, door, invoice_id, po_id, token)
+    assert resp.status_code == 202, resp.text
+    assert during_ask == [[]]
+    assert writes.count("invoice.experiment_assigned") == 1
 
 
 @pytest.mark.parametrize("door", ["submit", "resubmit"])

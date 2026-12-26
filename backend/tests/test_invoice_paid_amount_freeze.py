@@ -466,7 +466,7 @@ _NOT_AN_INVOICE = "writes a figure of another model, never an invoice's or its l
 #: (file, function) → why it may write one of those names without the helper.
 #: A function that calls ``refuse_money_edit_with_payments`` needs no entry.
 _EXEMPT = {
-    ("app/api/portal.py", "flip_purchase_order"): "creates a new invoice's lines",
+    ("app/api/portal.py", "_flip_purchase_order_once"): "creates a new invoice's lines",
     ("app/api/invoices.py", "_delete_invoice_cascade"): (
         "deletes the invoice itself and clears a mirror link, not a figure of it"
     ),
@@ -510,7 +510,7 @@ _EVER_APPROVED = (
 #: (file, function) → why it may write the payee without
 #: ``refuse_payee_change_with_payments``.
 _PAYEE_EXEMPT = {
-    ("app/api/invoices.py", "create_invoice"): "links the vendor of a new invoice",
+    ("app/api/invoices.py", "_create_invoice_once"): "links the vendor of a new invoice",
     ("app/api/invoices.py", "_delete_invoice_cascade"): _EXEMPT[
         ("app/api/invoices.py", "_delete_invoice_cascade")
     ],

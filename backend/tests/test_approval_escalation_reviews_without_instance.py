@@ -340,7 +340,7 @@ def test_the_status_assignment_stamps_the_entry_into_review():
     """Database-free: the model's validator is the stamp, so a constructor
     straight into review (the recurring generator) is covered with every
     transition, and an assignment that is not a move leaves the record."""
-    draft = Invoice(status=InvoiceStatus.new)
+    draft = Invoice(status=InvoiceStatus.new, currency="USD")
     assert draft.entered_review_at is None
     draft.status = InvoiceStatus.pending
     assert draft.entered_review_at is None
@@ -356,7 +356,7 @@ def test_the_status_assignment_stamps_the_entry_into_review():
     draft.status = InvoiceStatus.ready_for_review  # a recall: a new entry
     assert draft.entered_review_at >= first
 
-    born_in_review = Invoice(status=InvoiceStatus.ready_for_review)
+    born_in_review = Invoice(status=InvoiceStatus.ready_for_review, currency="USD")
     assert born_in_review.entered_review_at >= before
 
 
