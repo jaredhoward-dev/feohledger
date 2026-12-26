@@ -70,6 +70,12 @@ from app.services.invoice_warnings import (
     reraise_holds_cleared_by_an_approver,
 )
 from app.services.memberships import load_member
+from app.services.outside_answers import (
+    NOTHING_ASKED,
+    OutsideAnswers,
+    settle,
+    with_outside_answers,
+)
 from app.services.storage import upload_invoice_file, upload_refusal_detail
 from app.services.workflow_approvers import naming_approvers
 from app.services.workflow_engine import (
@@ -417,7 +423,10 @@ async def upload_invoice(
         else:
             # No extraction — leave as new for manual entry
             await create_workflow_step(db, instance, "upload")
-            await refresh_warnings(db, invoice, org_settings=org.settings)
+            # No vendor link and no currency yet, so neither the anomaly rule
+            # nor the reporting amount has anything to ask outside; handing in
+            # no answers keeps it that way (decisions §977).
+            await refresh_warnings(db, invoice, org_settings=org.settings, ahead=NOTHING_ASKED)
             await db.commit()
             await db.refresh(invoice)
 
@@ -813,7 +822,31 @@ async def recall_approval(
     recalled approval's own row and signature are untouched. The recaller joins
     the invoice's segregation set, and the approval chain re-runs from its
     first level. Not money-moving, and a repeat is refused by the status gate.
+
+    An exchange rate or anomaly-model answer the re-run checks need is asked
+    with the row and the named accounts unlocked (decisions §977).
     """
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _recall_approval_locked(
+            db, invoice_id, body, org=org, user=user, entity_id=entity_id, ahead=ahead
+        ),
+    )
+
+
+async def _recall_approval_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    body: RecallApprovalRequest,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID | None,
+    ahead: OutsideAnswers,
+) -> InvoiceResponse:
+    """One attempt at ``POST /{id}/recall-approval``; may be run again from the
+    top, the steps it names and their accounts' locks included."""
     from app.api.refusals import ROLE_NOT_PERMITTED
 
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
@@ -835,6 +868,11 @@ async def recall_approval(
             )
             raise HTTPException(status_code=code, detail=refused)
 
+        # Every refusal is behind us and nothing is written or audited yet. A
+        # recall changes nothing the rate or the anomaly rule reads. Leaving
+        # the block to ask releases the accounts held above as well.
+        ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
+
         # The recall counts a new review round on the instance, which is what
         # retires the old round's Approve links (decisions §891).
         await ensure_workflow_instance(db, invoice)
@@ -843,7 +881,7 @@ async def recall_approval(
         )
         # The reviewer reads findings for the version in front of them, as
         # after a resubmit.
-        await refresh_warnings(db, invoice, org_settings=org.settings)
+        await refresh_warnings(db, invoice, org_settings=org.settings, ahead=ahead)
         response = InvoiceResponse.from_db(invoice)
         await db.commit()
     return response
@@ -864,8 +902,29 @@ async def resubmit_invoice(
     ``invoice_not_resubmittable`` from any other status and 403
     ``invoice_entry_window_closed`` for an entry-only caller on an invoice that
     was ever approved. Warnings are re-run as the bulk resubmit does, so the
-    reviewer reads findings for the version in front of them.
+    reviewer reads findings for the version in front of them. An exchange rate
+    or anomaly-model answer they need is asked with the row unlocked (decisions
+    §977).
     """
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _resubmit_invoice_locked(
+            db, invoice_id, org=org, user=user, entity_id=entity_id, ahead=ahead
+        ),
+    )
+
+
+async def _resubmit_invoice_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID | None,
+    ahead: OutsideAnswers,
+) -> InvoiceResponse:
+    """One attempt at ``POST /{id}/resubmit``; may be run again from the top."""
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
     invoice = await get_invoice_for_update(db, invoice_id)
     refused = resubmit_refusal(user, invoice)
@@ -877,12 +936,16 @@ async def resubmit_invoice(
         )
         raise HTTPException(status_code=code, detail=refused)
 
+    # Both refusals are behind us and the transition's audit row is not written
+    # yet. A resubmit changes nothing the rate or the anomaly rule reads.
+    ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
+
     await review_svc.resubmit_invoice(
         db,
         invoice,
         actor_id=user.id,
     )
-    await refresh_warnings(db, invoice, org_settings=org.settings)
+    await refresh_warnings(db, invoice, org_settings=org.settings, ahead=ahead)
     return InvoiceResponse.from_db(invoice)
 
 
@@ -1432,7 +1495,40 @@ async def complete_invoice(
     `stamp_entry_editor` put them in the set), but an org that opted out of
     segregation would then have the floor approve the clerk's own figures with
     no second person involved; entry never ends in an approval.
+
+    An exchange rate or anomaly-model answer the checks need is asked with the
+    row unlocked, and the attempt then runs again from its first gate, so the
+    floor and the ERP gates decide on the row as it is locked the second time
+    (decisions §977).
     """
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _complete_invoice_locked(
+            db,
+            invoice_id,
+            org=org,
+            user=user,
+            org_id=org_id,
+            entity_id=entity_id,
+            control_db=control_db,
+            ahead=ahead,
+        ),
+    )
+
+
+async def _complete_invoice_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    *,
+    org: Organization,
+    user: User,
+    org_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    control_db: AsyncSession,
+    ahead: OutsideAnswers,
+) -> dict:
+    """One attempt at ``POST /{id}/complete``; may be run again from the top."""
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
     invoice = await get_invoice_for_update(db, invoice_id)
 
@@ -1485,6 +1581,13 @@ async def complete_invoice(
         if refused is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refused)
 
+    # Every refusal that does not read the refresh below is behind us, and no
+    # transition is audited yet. What must be asked outside ends this attempt
+    # here: the lock is released, the questions are asked, and the door runs
+    # again from its first gate (decisions §977). The ERP gates further down
+    # read the refresh's own findings (§286), so they stay after it.
+    ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
+
     # Leaving `new` through approval: the PO match runs now (a refresh skips it
     # on `new`), so the amount floor below decides on a matched invoice and the
     # reviewer sees the match (decisions §425).
@@ -1493,6 +1596,7 @@ async def complete_invoice(
         invoice,
         org_settings=org.settings,
         match_po_on_new=invoice.status == InvoiceStatus.new and approval_enabled,
+        ahead=ahead,
     )
 
     if invoice.status == InvoiceStatus.new and approval_enabled:
