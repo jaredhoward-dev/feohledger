@@ -35,6 +35,7 @@ from app.api.invoice_entry import (
 from app.api.invoice_version import (
     INVOICE_STALE_APPROVAL,
     STALE_APPROVAL_MESSAGE,
+    ReviewStateSeen,
     matches_loaded_version,
 )
 from app.api.openapi_refusals import refusal_responses
@@ -827,11 +828,12 @@ async def recall_approval(
     An exchange rate or anomaly-model answer the re-run checks need is asked
     with the row and the named accounts unlocked (decisions §977).
     """
+    seen = ReviewStateSeen()
     return await with_outside_answers(
         db,
         org_settings=org.settings,
         edit=lambda ahead: _recall_approval_locked(
-            db, invoice_id, body, org=org, user=user, entity_id=entity_id, ahead=ahead
+            db, invoice_id, body, org=org, user=user, entity_id=entity_id, ahead=ahead, seen=seen
         ),
     )
 
@@ -845,6 +847,7 @@ async def _recall_approval_locked(
     user: User,
     entity_id: uuid.UUID | None,
     ahead: OutsideAnswers,
+    seen: ReviewStateSeen,
 ) -> InvoiceResponse:
     """One attempt at ``POST /{id}/recall-approval``; may be run again from the
     top, the steps it names and their accounts' locks included."""
@@ -869,6 +872,9 @@ async def _recall_approval_locked(
             )
             raise HTTPException(status_code=code, detail=refused)
 
+        # Another approval than the one the first attempt read is not this
+        # request's to take back.
+        seen.hold(invoice.status, await review_svc.review_round_of(db, invoice))
         # Every refusal is behind us and nothing is written or audited yet. A
         # recall changes nothing the rate or the anomaly rule reads. Leaving
         # the block to ask releases the accounts held above as well.
@@ -907,11 +913,12 @@ async def resubmit_invoice(
     or anomaly-model answer they need is asked with the row unlocked (decisions
     §977).
     """
+    seen = ReviewStateSeen()
     return await with_outside_answers(
         db,
         org_settings=org.settings,
         edit=lambda ahead: _resubmit_invoice_locked(
-            db, invoice_id, org=org, user=user, entity_id=entity_id, ahead=ahead
+            db, invoice_id, org=org, user=user, entity_id=entity_id, ahead=ahead, seen=seen
         ),
     )
 
@@ -924,6 +931,7 @@ async def _resubmit_invoice_locked(
     user: User,
     entity_id: uuid.UUID | None,
     ahead: OutsideAnswers,
+    seen: ReviewStateSeen,
 ) -> InvoiceResponse:
     """One attempt at ``POST /{id}/resubmit``; may be run again from the top."""
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
@@ -937,6 +945,7 @@ async def _resubmit_invoice_locked(
         )
         raise HTTPException(status_code=code, detail=refused)
 
+    seen.hold(invoice.status, await review_svc.review_round_of(db, invoice))
     # Both refusals are behind us and the transition's audit row is not written
     # yet. A resubmit changes nothing the rate or the anomaly rule reads.
     ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
@@ -1511,6 +1520,7 @@ async def complete_invoice(
     floor and the ERP gates decide on the row as it is locked the second time
     (decisions §977).
     """
+    seen = ReviewStateSeen()
     return await with_outside_answers(
         db,
         org_settings=org.settings,
@@ -1523,6 +1533,7 @@ async def complete_invoice(
             entity_id=entity_id,
             control_db=control_db,
             ahead=ahead,
+            seen=seen,
         ),
     )
 
@@ -1537,6 +1548,7 @@ async def _complete_invoice_locked(
     entity_id: uuid.UUID | None,
     control_db: AsyncSession,
     ahead: OutsideAnswers,
+    seen: ReviewStateSeen,
 ) -> dict:
     """One attempt at ``POST /{id}/complete``; may be run again from the top."""
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
@@ -1547,6 +1559,10 @@ async def _complete_invoice_locked(
     refused = complete_status_refusal(invoice)
     if refused is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refused)
+    # What this door does follows from the status, so a rerun must find the one
+    # its first attempt read: approved meanwhile, a submit would become an ERP
+    # push or a close.
+    seen.hold(invoice.status, await review_svc.review_round_of(db, invoice))
     # A re-read in draft can take the invoice back under the steps an admin
     # replaced (decisions §945); an edit already has (`PATCH`).
     await restore_replaced_steps(
