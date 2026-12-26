@@ -8,6 +8,7 @@ A vendor user cannot reference another vendor's invoices even by guessing IDs.
 import asyncio
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -97,8 +98,12 @@ from app.services.email_text import org_name_for_email
 from app.services.exception_lifecycle import record_decision
 from app.services.extraction_dispatch import dispatch_extraction, queue_extraction
 from app.services.invoice_warnings import refresh_document_duplicate, refresh_warnings
+from app.services.outside_answers import OutsideAnswers, settle, with_outside_answers
 from app.services.payment_schedules import LATEST_SCHEDULE_ORDER
 from app.services.storage import (
+    ALLOWED_CONTENT_TYPES,
+    MAX_FILE_SIZE,
+    UnsupportedFileType,
     get_file,
     tax_form_type_from_key,
     upload_chat_file,
@@ -128,6 +133,7 @@ from app.services.workflow_engine import (
     transition_invoice,
 )
 from app.tenant import get_tenant, get_tenant_db
+from app.utils.body_limits import read_upload_capped
 from app.utils.dates import utc_today
 from app.utils.emails import (
     email_domain,
@@ -634,9 +640,32 @@ async def submit_invoice(
     """Supplier-side invoice submission. Routes straight into the existing
     extraction pipeline — AP sees it in the queue same as an internal upload,
     but with vendor_id / vendor_name pre-filled and a "source=supplier_portal"
-    audit breadcrumb."""
+    audit breadcrumb.
+
+    With the extraction step off the invoice's checks run here; an anomaly-model
+    answer they need is asked with nothing written (decisions §976)."""
+    caller = _PortalCaller(id=vu.id, vendor_id=vu.vendor_id)
+    org_settings = await _caller_org_settings(db, ctrl_db, caller)
+    return await with_outside_answers(
+        db,
+        org_settings=org_settings,
+        edit=lambda ahead: _submit_invoice_once(
+            db, file, caller, org_settings=org_settings, ahead=ahead
+        ),
+    )
+
+
+async def _submit_invoice_once(
+    db: AsyncSession,
+    file: UploadFile,
+    caller: "_PortalCaller",
+    *,
+    org_settings: dict | None,
+    ahead: OutsideAnswers,
+) -> dict:
+    """One attempt at ``POST /portal/invoices``; may be run again from the top."""
     vendor = (
-        await db.execute(select(Vendor).where(Vendor.id == vu.vendor_id))
+        await db.execute(select(Vendor).where(Vendor.id == caller.vendor_id))
     ).scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
@@ -664,6 +693,17 @@ async def submit_invoice(
     db.add(invoice)
     await db.flush()
 
+    instance = await create_workflow_instance(db, invoice)
+
+    extraction_enabled = await is_step_enabled(db, vendor.organization_id, "extraction")
+    if not extraction_enabled:
+        # This branch runs the checks itself. Nothing is stored or audited yet,
+        # and the file is not part of what is asked about, so an attempt that
+        # ends here leaves no object behind. The file's own refusal comes
+        # first: a file we would refuse must not cost a model call.
+        await _refuse_unstorable_invoice_file(file)
+        ahead = await settle(db, invoice, org_settings=org_settings, known=ahead)
+
     try:
         file_key, file_url, file_sha256 = await upload_invoice_file(
             vendor.organization_id, invoice.id, file
@@ -674,12 +714,9 @@ async def submit_invoice(
     invoice.file_url = file_url
     invoice.file_sha256 = file_sha256
 
-    instance = await create_workflow_instance(db, invoice)
-
-    extraction_enabled = await is_step_enabled(db, vendor.organization_id, "extraction")
     source_details = {
         "actor_type": "vendor_user",
-        "vendor_user_id": str(vu.id),
+        "vendor_user_id": str(caller.id),
         "vendor_id": str(vendor.id),
         "source": "supplier_portal",
         "filename": file.filename,
@@ -688,9 +725,8 @@ async def submit_invoice(
 
     # The organization's exception routing (auto-assign, SLA) and clearance
     # rules apply to a row a supplier's submission opens as to any other; the
-    # portal session is tenant-only, so the settings are read from the control
-    # plane here (decisions §772).
-    org_settings = await _portal_org_settings(ctrl_db, vendor.organization_id)
+    # portal session is tenant-only, so the route read the settings from the
+    # control plane (decisions §772).
     if extraction_enabled:
         # A copy of a document already stored on a bill in this entity is
         # flagged before the read (sandbox journey F05, decisions §772).
@@ -724,7 +760,7 @@ async def submit_invoice(
         message = "Invoice submitted. Processing in progress."
     else:
         await create_workflow_step(db, instance, "upload")
-        await refresh_warnings(db, invoice, org_settings=org_settings)
+        await refresh_warnings(db, invoice, org_settings=org_settings, ahead=ahead)
         await dispatch_audit(
             db,
             correlation_id=invoice.correlation_id,
@@ -784,8 +820,32 @@ async def resubmit_invoice(
     rows: the vendor's resubmission, then the extraction dispatch) and
     `run_extraction` performs the final `pending → ready_for_review`. With
     extraction disabled the invoice goes straight to `ready_for_review` as
-    before.
+    before. That branch runs the invoice's checks; an exchange rate or
+    anomaly-model answer they need is asked with the row unlocked (decisions
+    §976).
     """
+    caller = _PortalCaller(id=vu.id, vendor_id=vu.vendor_id)
+    org_settings = await _caller_org_settings(db, ctrl_db, caller)
+    return await with_outside_answers(
+        db,
+        org_settings=org_settings,
+        edit=lambda ahead: _resubmit_invoice_once(
+            db, invoice_id, file, caller, org_settings=org_settings, ahead=ahead
+        ),
+    )
+
+
+async def _resubmit_invoice_once(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    file: UploadFile,
+    caller: "_PortalCaller",
+    *,
+    org_settings: dict | None,
+    ahead: OutsideAnswers,
+) -> dict:
+    """One attempt at ``POST /portal/invoices/{id}/resubmit``; may be run again
+    from the top."""
     # Locked: the `rejected` gate must hold until this commits, or two resubmits
     # (a double-click, a retry) both walk `rejected → new → pending`. The AP
     # routes lock the same row, so a resubmit and an AP action serialize too.
@@ -793,7 +853,7 @@ async def resubmit_invoice(
     # foreign invoice must 404 before anything is locked. The lock is held across
     # the S3 upload so a refused resubmit leaves no object behind; the upload is
     # one bounded PUT to our own bucket (decisions §648).
-    inv = await _portal_invoice_or_404(db, invoice_id, vu, for_update=True)
+    inv = await _portal_invoice_or_404(db, invoice_id, caller, for_update=True)
     if inv.status != InvoiceStatus.rejected:
         raise HTTPException(
             status_code=409,
@@ -801,11 +861,30 @@ async def resubmit_invoice(
         )
 
     vendor = (
-        await db.execute(select(Vendor).where(Vendor.id == vu.vendor_id))
+        await db.execute(select(Vendor).where(Vendor.id == caller.vendor_id))
     ).scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
-    org_settings = await _portal_org_settings(ctrl_db, vendor.organization_id)
+
+    # Read the invoice's OWN frozen snapshot, not the live definition — an
+    # in-flight invoice runs the pipeline it was created under. With no
+    # instance yet this reads the definition the one created below freezes
+    # (decisions §891), so it can be asked before that.
+    extraction_enabled = await is_step_enabled(
+        db, vendor.organization_id, "extraction", invoice_id=inv.id
+    )
+    # An invoice AP approved once (and then recalled and rejected, decisions
+    # §374) is not re-read: extraction would rewrite figures that were signed
+    # off, and the engine refuses `→ pending` for it. The corrected document
+    # goes straight to the reviewer, who keys any correction by hand.
+    rereads = extraction_enabled and not was_ever_approved(inv)
+    if not rereads:
+        # This branch runs the checks itself. Every refusal is behind us once
+        # the file's own has been made, nothing is stored or audited yet, and
+        # the resubmission changes none of the header fields the rate and the
+        # anomaly rule read (decisions §976).
+        await _refuse_unstorable_invoice_file(file)
+        ahead = await settle(db, inv, org_settings=org_settings, known=ahead)
 
     old_file_key = inv.file_key
     try:
@@ -822,7 +901,7 @@ async def resubmit_invoice(
 
     source_details = {
         "actor_type": "vendor_user",
-        "vendor_user_id": str(vu.id),
+        "vendor_user_id": str(caller.id),
         "vendor_id": str(vendor.id),
         "source": "supplier_portal",
         "filename": file.filename,
@@ -865,17 +944,7 @@ async def resubmit_invoice(
             db, inv, late=True
         )
 
-    # Read the invoice's OWN frozen snapshot, not the live definition — an
-    # in-flight invoice runs the pipeline it was created under.
-    extraction_enabled = await is_step_enabled(
-        db, vendor.organization_id, "extraction", invoice_id=inv.id
-    )
-
-    # An invoice AP approved once (and then recalled and rejected, decisions
-    # §374) is not re-read: extraction would rewrite figures that were signed
-    # off, and the engine refuses `→ pending` for it. The corrected document
-    # goes straight to the reviewer, who keys any correction by hand.
-    if extraction_enabled and not was_ever_approved(inv):
+    if rereads:
         await transition_invoice(
             db,
             inv,
@@ -923,7 +992,7 @@ async def resubmit_invoice(
             details=source_details,
         )
         await create_workflow_step(db, instance, "review")
-        await refresh_warnings(db, inv, org_settings=org_settings)
+        await refresh_warnings(db, inv, org_settings=org_settings, ahead=ahead)
         await db.commit()
         await db.refresh(inv)
         message = "Invoice resubmitted. Awaiting AP review."
@@ -1284,6 +1353,7 @@ async def get_my_purchase_order(
 async def flip_purchase_order(
     po_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
+    ctrl_db: AsyncSession = Depends(get_control_db),
     vu: VendorUser = Depends(get_current_vendor_user),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> PortalFlipResponse:
@@ -1297,12 +1367,38 @@ async def flip_purchase_order(
     header is recorded on the audit breadcrumb for client-side replay
     correlation, but the durable guard is the existing-invoice check so a
     double-click can never mint two invoices off one PO.
+
+    With the extraction step off the new invoice's checks run here, under the
+    workspace's own settings; an exchange rate or anomaly-model answer they
+    need is asked with nothing written (decisions §976).
     """
+    caller = _PortalCaller(id=vu.id, vendor_id=vu.vendor_id)
+    org_settings = await _caller_org_settings(db, ctrl_db, caller)
+    return await with_outside_answers(
+        db,
+        org_settings=org_settings,
+        edit=lambda ahead: _flip_purchase_order_once(
+            db, po_id, caller, idempotency_key, org_settings=org_settings, ahead=ahead
+        ),
+    )
+
+
+async def _flip_purchase_order_once(
+    db: AsyncSession,
+    po_id: uuid.UUID,
+    caller: "_PortalCaller",
+    idempotency_key: str | None,
+    *,
+    org_settings: dict | None,
+    ahead: OutsideAnswers,
+) -> PortalFlipResponse:
+    """One attempt at ``POST /portal/purchase-orders/{id}/flip``; may be run
+    again from the top."""
     po = (
         await db.execute(
             select(PurchaseOrder).where(
                 PurchaseOrder.id == po_id,
-                PurchaseOrder.vendor_id == vu.vendor_id,
+                PurchaseOrder.vendor_id == caller.vendor_id,
                 _SUPPLIER_VISIBLE_PO,
             )
         )
@@ -1311,18 +1407,18 @@ async def flip_purchase_order(
         raise HTTPException(status_code=404, detail="Purchase order not found")
 
     vendor = (
-        await db.execute(select(Vendor).where(Vendor.id == vu.vendor_id))
+        await db.execute(select(Vendor).where(Vendor.id == caller.vendor_id))
     ).scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
 
     # Capture the scalars the recovery branch needs into plain locals BEFORE the
     # flush. A failing flush + `db.rollback()` expires every ORM instance in the
-    # session (`po`, `vu`, `vendor`), so re-reading `po.id` / `vu.vendor_id`
-    # afterwards would fire a sync lazy-load in an async context (MissingGreenlet).
-    # `po_id` is the path param (never expires); pin the vendor id here too.
+    # session (`po`, `vendor`), so re-reading `po.id` / `vendor.id` afterwards
+    # would fire a sync lazy-load in an async context (MissingGreenlet).
+    # `po_id` is the path param (never expires); `caller` holds plain values.
     flip_marker = f"po-flip:{po_id}"
-    vendor_id_scope = vu.vendor_id
+    vendor_id_scope = caller.vendor_id
 
     # Idempotency guard: an invoice already flipped from this PO by this
     # vendor short-circuits to that invoice rather than creating a duplicate.
@@ -1428,7 +1524,7 @@ async def flip_purchase_order(
     extraction_enabled = await is_step_enabled(db, vendor.organization_id, "extraction")
     source_details = {
         "actor_type": "vendor_user",
-        "vendor_user_id": str(vu.id),
+        "vendor_user_id": str(caller.id),
         "vendor_id": str(vendor.id),
         "source": "supplier_portal_po_flip",
         "po_id": str(po.id),
@@ -1462,6 +1558,10 @@ async def flip_purchase_order(
         )
         message = "Invoice created from PO. Processing in progress."
     else:
+        # Every refusal is behind us and nothing is audited yet: an attempt
+        # that ends here takes its insert, and the claim it holds on the
+        # `po-flip:` marker, with it (decisions §976).
+        ahead = await settle(db, invoice, org_settings=org_settings, known=ahead)
         await create_workflow_step(db, instance, "upload")
         await dispatch_audit(
             db,
@@ -1473,7 +1573,9 @@ async def flip_purchase_order(
             entity_id=invoice.id,
             details=source_details,
         )
-        await refresh_warnings(db, invoice)
+        # The workspace's settings, as on submit and resubmit: its reporting
+        # currency, fraud rules and exception routing (decisions §772, §976).
+        await refresh_warnings(db, invoice, org_settings=org_settings, ahead=ahead)
         await db.commit()
         await db.refresh(invoice)
         message = "Invoice created from PO. Awaiting AP review."
@@ -2647,8 +2749,50 @@ def _portal_chat_message_to_response(
     )
 
 
+@dataclass(frozen=True)
+class _PortalCaller:
+    """The signed-in vendor user's ids as plain values, for a door that may run
+    again after a rollback (decisions §976). A rollback expires the
+    ``VendorUser`` row, and reading it afterwards would load it outside the
+    async context."""
+
+    id: uuid.UUID
+    vendor_id: uuid.UUID
+
+
+async def _caller_org_settings(
+    db: AsyncSession, ctrl_db: AsyncSession, caller: _PortalCaller
+) -> dict | None:
+    """The settings of the workspace the caller's vendor belongs to, read once
+    before the door's first attempt. ``None`` when the vendor or the workspace
+    cannot be read: the door makes its own refusal."""
+    organization_id = await db.scalar(
+        select(Vendor.organization_id).where(Vendor.id == caller.vendor_id)
+    )
+    if organization_id is None:
+        return None
+    return await _portal_org_settings(ctrl_db, organization_id)
+
+
+async def _refuse_unstorable_invoice_file(file: UploadFile) -> None:
+    """400 for a file ``upload_invoice_file`` would refuse, without storing it,
+    so the refusal comes before anything is asked outside (decisions §976).
+    The upload still applies its own rules; this only makes them early."""
+    try:
+        await read_upload_capped(file, MAX_FILE_SIZE)
+        if (file.content_type or "application/octet-stream") not in ALLOWED_CONTENT_TYPES:
+            raise UnsupportedFileType("invoice")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
+    await file.seek(0)
+
+
 async def _portal_invoice_or_404(
-    db: AsyncSession, invoice_id: uuid.UUID, vu: VendorUser, *, for_update: bool = False
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    vu: "VendorUser | _PortalCaller",
+    *,
+    for_update: bool = False,
 ) -> Invoice:
     """The caller's own invoice, or 404. ``for_update=True`` row-locks it and
     re-reads the committed row, for a handler whose status gate must hold

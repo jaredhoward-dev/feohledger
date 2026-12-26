@@ -62,9 +62,38 @@ def test_submit_invoice_uses_vendor_id_for_ownership():
     submit on another vendor's behalf."""
     from app.api import portal
 
-    src = inspect.getsource(portal.submit_invoice)
-    # The vendor lookup is bound to vu.vendor_id, not body.vendor_id.
-    assert "Vendor.id == vu.vendor_id" in src
+    # The route pins the signed-in vendor user's own ids (it may run its work
+    # again after a rollback, which expires the row; decisions §976)...
+    assert "_PortalCaller(id=vu.id, vendor_id=vu.vendor_id)" in inspect.getsource(
+        portal.submit_invoice
+    )
+    # ...and the vendor lookup is bound to that id, not to anything in the body.
+    src = inspect.getsource(portal._submit_invoice_once)
+    assert "Vendor.id == caller.vendor_id" in src
+    assert "vendor_id=vendor.id" in src
+
+
+@pytest.mark.parametrize(
+    ("route", "attempt"),
+    [
+        ("submit_invoice", "_submit_invoice_once"),
+        ("resubmit_invoice", "_resubmit_invoice_once"),
+        ("flip_purchase_order", "_flip_purchase_order_once"),
+    ],
+)
+def test_a_door_that_may_run_again_never_reads_the_vendor_user_row(route, attempt):
+    """These doors roll back and run again when an invoice's checks need an
+    outside answer (decisions §976). The rollback expires the `VendorUser`
+    row, so the part that runs again takes the caller's ids as plain values:
+    it has no `vu` to read, and no way to scope by anything else."""
+    from app.api import portal
+
+    assert "_PortalCaller(id=vu.id, vendor_id=vu.vendor_id)" in inspect.getsource(
+        getattr(portal, route)
+    )
+    src = inspect.getsource(getattr(portal, attempt))
+    assert "vu." not in src
+    assert "caller.vendor_id" in src
 
 
 def test_list_my_payments_filters_by_invoice_vendor_id():
