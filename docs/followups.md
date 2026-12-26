@@ -628,9 +628,9 @@ nobody re-reads outlives the thing it describes.
       whose product name is not plain ASCII, or the next change to that adapter.
 - [ ] **(c) The remaining `refresh_warnings` callers still call the anomaly
       model and the FX provider inside their transaction.** §886, §934 and
-      §975–§977 moved both calls out for recurring generation and every door
-      that acts on one invoice in `api/invoices.py`, `api/workflow.py` and
-      `api/portal.py`. The rest pass no `ahead`, so with `llm_anomaly_enabled`
+      §975–§977 moved both calls out for recurring generation and the
+      doors that act on one invoice in `api/invoices.py`, `api/workflow.py`
+      (approve-with-corrections aside) and `api/portal.py`. The rest pass no `ahead`, so with `llm_anomaly_enabled`
       on (up to 30 seconds), or a real FX provider and an invoice with no rate
       locked yet, they wait on it. Holding the invoice's row lock:
       `bulk_status_change` (one call per row), approve-with-corrections

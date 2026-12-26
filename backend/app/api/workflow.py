@@ -1607,11 +1607,11 @@ async def _complete_invoice_locked(
         if refused is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refused)
 
-    # Every refusal that does not read the refresh below is behind us, and no
-    # transition is audited yet. What must be asked outside ends this attempt
-    # here: the lock is released, the questions are asked, and the door runs
-    # again from its first gate (decisions §977). The ERP gates further down
-    # read the refresh's own findings (§286), so they stay after it.
+    # This door's own refusals are behind us and no transition is audited yet.
+    # What must be asked outside ends this attempt here: the lock is released,
+    # the questions are asked, and the door runs again from its first gate
+    # (decisions §977). The ERP send's gates stay together further down, since
+    # one of them reads the refresh's own findings (§286).
     ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
 
     # Leaving `new` through approval: the PO match runs now (a refresh skips it

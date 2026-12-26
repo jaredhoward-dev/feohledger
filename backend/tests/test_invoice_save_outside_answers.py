@@ -18,6 +18,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
 
 from app.api import invoices as invoices_api
 from app.api.deps import create_vendor_access_token
@@ -814,6 +815,48 @@ async def test_a_workflow_door_follows_the_bill_recoded_during_the_ask(realdb, m
     assert invoice.reporting_amount == Decimal("130.00")
     assert invoice.reporting_source_currency == "GBP"
     assert await _transitions(mk, invoice_id) == 1
+
+
+async def test_a_recall_lets_go_of_the_approvers_accounts_while_it_asks(realdb, monkeypatch):
+    """It holds the accounts its steps name, in the control plane, so somebody
+    leaving would otherwise wait on an exchange rate (decisions §977)."""
+    from app.models.user import User
+    from app.services import review
+    from tests.test_invoice_recall_approval import _instance, _specific
+
+    mk, invoice_id = await _workflow_setup(realdb, "recall")
+    named = realdb.info("a").users["cfo"]
+    async with mk() as s:
+        instance = await s.merge(await _instance(realdb, invoice_id))
+        instance.steps_config_snapshot = {
+            "steps": [{"type": "approval", "enabled": True, "config": _specific(named)}]
+        }
+        await s.commit()
+    locks: list[str] = []
+
+    async def lock_account():
+        async with realdb.control_sessionmaker()() as c:
+            await c.execute(select(User.id).where(User.id == named).with_for_update(nowait=True))
+            await c.rollback()
+
+    async def during(_n):
+        await lock_account()
+        locks.append("free while asking")
+
+    # Held once the invoice is locked, so the probe can fail.
+    refusal = review.recall_refusal
+
+    async def held(*args, **kwargs):
+        with pytest.raises(DBAPIError):
+            await lock_account()
+        locks.append("held")
+        return await refusal(*args, **kwargs)
+
+    monkeypatch.setattr(review, "recall_refusal", held)
+    _provider(monkeypatch, during=during)
+    resp = await _act(realdb, "recall", invoice_id)
+    assert resp.status_code == 200, resp.text
+    assert locks == ["held", "free while asking", "held"]
 
 
 @pytest.mark.parametrize("door", ["complete", "resubmit"])

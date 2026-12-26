@@ -373,9 +373,10 @@ def test_the_later_of_the_recorded_entries_is_read():
 def test_the_status_is_assigned_in_one_place_in_the_engine():
     """Every transition into review passes the model's stamp because the
     engine assigns ``invoice.status`` once, in ``transition_invoice``, and
-    never writes the column around the ORM."""
+    nothing under ``app/`` writes the column around the ORM."""
     import ast
     import inspect
+    from pathlib import Path
 
     from app.services import workflow_engine
 
@@ -390,6 +391,19 @@ def test_the_status_is_assigned_in_one_place_in_the_engine():
             ):
                 assigned_in.append(fn.name)
     assert assigned_in == ["transition_invoice"]
+
+    app_root = Path(workflow_engine.__file__).resolve().parents[1]
+    around_the_orm = [
+        f"{module.relative_to(app_root)}:{node.lineno}"
+        for module in sorted(app_root.rglob("*.py"))
+        for node in ast.walk(ast.parse(module.read_text()))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "values"
+        and any(k.arg == "status" for k in node.keywords)
+        and "update(Invoice)" in ast.unparse(node.func)
+    ]
+    assert around_the_orm == []
 
 
 async def test_a_workspace_with_no_active_workflow_is_skipped(realdb):
