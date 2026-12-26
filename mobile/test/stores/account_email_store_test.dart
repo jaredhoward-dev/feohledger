@@ -212,6 +212,9 @@ void main() {
       expect(refusal!.code, 'account_proof_required');
       expect(store.status!.pending, isNotNull);
       expect(store.cancelling, isFalse);
+      // The lock is the section's status, as it is when met on asking.
+      expect(store.status!.canChange, isFalse);
+      expect(store.status!.reason, 'account_proof_required');
     });
   });
 

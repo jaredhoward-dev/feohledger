@@ -156,6 +156,17 @@ class AccountEmailStore extends ChangeNotifier with SequencedFetch {
       final refusal = _refusal(e);
       if (!_actionSeq.isCurrent(token)) return refusal;
       _cancelling = false;
+      // A lock met on cancelling is the section's status too, as on asking.
+      final code = refusal.code;
+      if (code != null && kEmailChangeLockCodes.contains(code)) {
+        nextRequestToken();
+        _loading = false;
+        _status = EmailChangeStatus(
+          canChange: false,
+          reason: code,
+          pending: _status?.pending,
+        );
+      }
       notifyListeners();
       return refusal;
     }
