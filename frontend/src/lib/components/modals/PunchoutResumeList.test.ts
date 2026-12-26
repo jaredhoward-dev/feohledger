@@ -62,7 +62,12 @@ function rows(props: Record<string, unknown> = {}): Record<string, string> {
 const buttons = (li: string) =>
 	[...li.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map((x) => ({
 		attrs: x[1],
-		text: x[2].replace(/<!--[\s\S]*?-->/g, '').trim()
+		// The server render puts hydration comments around the text; read the
+		// text between them (this compares a label, it sanitizes nothing).
+		text: x[2]
+			.split(/<!--[\s\S]*?-->/)
+			.join('')
+			.trim()
 	}));
 
 describe('PunchoutResumeList', () => {
