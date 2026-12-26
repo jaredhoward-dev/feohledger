@@ -13,6 +13,11 @@ extraction.
 Invariant: the *decision* (action + confidence + the actual amount change) is
 100% rules-derived in the resolver. The LLM only rewords the rationale string —
 the agent behaves identically (and offline) with no key.
+
+Lock-free: the coordinator runs its resolvers under the invoice's lock, so
+inside :func:`rationales_asked_by_caller` ``build_rationale`` never calls the
+model. It raises :class:`RationaleNeeded`, and the coordinator ends its
+transaction, asks, and runs the resolver again (decisions §982).
 """
 
 from __future__ import annotations
@@ -20,11 +25,16 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 
 import anthropic
 
 from app.config import settings
 from app.services import claude_client, provider_credentials
+from app.services.outside_answers import OUTSIDE_ASK_ATTEMPTS
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +122,51 @@ def _parse_response(text: str) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class RationaleQuestion:
+    organization_id: uuid.UUID
+    template: str
+    facts_json: str
+
+
+class RationaleNeeded(Exception):  # noqa: N818
+    """The rationale's wording must be asked for with nothing held."""
+
+    def __init__(self, question: RationaleQuestion):
+        super().__init__()
+        self.question = question
+
+
+@dataclass
+class AskedRationales:
+    """The wordings one agent run has asked for. A fallback to the template is
+    kept too, so a model that is down is waited on once."""
+
+    answers: dict[RationaleQuestion, str] = field(default_factory=dict)
+
+    async def ask(self, question: RationaleQuestion, *, org_settings: dict | None) -> None:
+        self.answers[question] = await _ask_rationale(
+            org_settings,
+            organization_id=question.organization_id,
+            template=question.template,
+            facts=json.loads(question.facts_json),
+        )
+
+
+_ASKED: ContextVar[AskedRationales | None] = ContextVar("agent_rationales_asked", default=None)
+
+
+@contextmanager
+def rationales_asked_by_caller() -> Iterator[AskedRationales]:
+    """Inside this block ``build_rationale`` raises instead of calling out."""
+    asked = AskedRationales()
+    token = _ASKED.set(asked)
+    try:
+        yield asked
+    finally:
+        _ASKED.reset(token)
+
+
 async def build_rationale(
     org_settings: dict | None,
     *,
@@ -122,7 +177,33 @@ async def build_rationale(
     """Return a human-readable rationale. Deterministic ``template`` is always
     the fallback; an LLM is consulted ONLY when the feature is on and a Claude
     credential is configured. Any failure (no credential, network, parse)
-    returns ``template``. No network call in the local default."""
+    returns ``template``. No network call in the local default.
+
+    Inside :func:`rationales_asked_by_caller` the answer in hand is used, or
+    :class:`RationaleNeeded` is raised. The wording decides nothing, so after
+    ``OUTSIDE_ASK_ATTEMPTS`` different questions the template is used as is."""
+    if not settings.exception_agent_rationale_enabled:
+        return template
+    asked = _ASKED.get()
+    if asked is None:
+        return await _ask_rationale(
+            org_settings, organization_id=organization_id, template=template, facts=facts
+        )
+    question = RationaleQuestion(organization_id, template, json.dumps(facts, sort_keys=True))
+    if question in asked.answers:
+        return asked.answers[question]
+    if len(asked.answers) >= OUTSIDE_ASK_ATTEMPTS:
+        return template
+    raise RationaleNeeded(question)
+
+
+async def _ask_rationale(
+    org_settings: dict | None,
+    *,
+    organization_id: uuid.UUID,
+    template: str,
+    facts: dict,
+) -> str:
     cfg = await _resolve_config(org_settings, organization_id=organization_id)
     if not cfg.get("enabled"):
         return template  # local-first default: deterministic, no network.

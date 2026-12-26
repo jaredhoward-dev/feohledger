@@ -57,6 +57,7 @@ from app.services.exception_agents.base import (
     ExceptionResolver,
 )
 from app.services.exception_agents.llm_rationale import build_rationale
+from app.services.outside_answers import NOTHING_ASKED
 from app.services.vendor_enrichment import HISTORY_LIMIT, suggest_fields
 from app.utils.minor_units import input_step
 
@@ -287,7 +288,16 @@ class GLCodingResolver(ExceptionResolver):
         )
 
     async def apply(
-        self, db, *, exception, invoice, evaluation, actor_id, actor_roles=None, org_settings=None
+        self,
+        db,
+        *,
+        exception,
+        invoice,
+        evaluation,
+        actor_id,
+        actor_roles=None,
+        org_settings=None,
+        ahead=NOTHING_ASKED,
     ) -> None:
         """Re-lock the invoice, re-derive the dominant GL under the lock, and apply
         the correction through the audited ``approve_invoice`` path. Money-safe:

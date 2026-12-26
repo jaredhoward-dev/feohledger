@@ -237,7 +237,7 @@ def test_the_invoice_paths_take_their_locks_through_the_one_order():
         erp_webhook.erp_webhook,
         erp_status_poll_sweep._apply_one,
         payments._lock_run_payments_then_invoices,
-        coordinator.run_agent,
+        coordinator._run_once,
     ):
         src = inspect.getsource(fn)
         assert "lock_payments_then_invoices(" in src, fn.__name__

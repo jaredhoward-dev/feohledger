@@ -132,6 +132,7 @@ async def test_actor_roles_threaded_into_resolver_apply():
             actor_id,
             actor_roles=None,
             org_settings=None,
+            ahead=None,
         ):
             captured["actor_roles"] = actor_roles
             captured["actor_id"] = actor_id

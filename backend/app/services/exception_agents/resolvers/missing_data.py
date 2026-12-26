@@ -31,6 +31,7 @@ from app.services.exception_agents.base import (
 )
 from app.services.exception_agents.registry import register_exception_agent
 from app.services.exception_agents.resolvers.gl_coding import GLCodingResolver
+from app.services.outside_answers import NOTHING_ASKED
 
 
 @register_exception_agent("missing_data")
@@ -61,7 +62,16 @@ class MissingDataDispatcher(ExceptionResolver):
         return last_eval  # always set: there is at least one delegate
 
     async def apply(
-        self, db, *, exception, invoice, evaluation, actor_id, actor_roles=None, org_settings=None
+        self,
+        db,
+        *,
+        exception,
+        invoice,
+        evaluation,
+        actor_id,
+        actor_roles=None,
+        org_settings=None,
+        ahead=NOTHING_ASKED,
     ) -> None:
         if self._selected is None:
             return None
@@ -73,4 +83,5 @@ class MissingDataDispatcher(ExceptionResolver):
             actor_id=actor_id,
             actor_roles=actor_roles,
             org_settings=org_settings,
+            ahead=ahead,
         )
