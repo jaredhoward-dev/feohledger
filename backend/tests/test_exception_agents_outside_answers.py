@@ -83,7 +83,9 @@ def _provider(monkeypatch, *, during=None):
 def _settings(*, rule=True):
     return {
         "reporting_currency": "USD",
-        "fraud_rules": {"llm_anomaly_enabled": rule},
+        # The queue holds one open `fraud_flag` per invoice: without this the
+        # round 1000.00 would take the row the model's finding is looked for in.
+        "fraud_rules": {"llm_anomaly_enabled": rule, "round_amount_enabled": False},
         "exception_agents": {"autonomy_level": "balanced"},
     }
 
@@ -404,6 +406,7 @@ async def test_a_link_that_would_not_match_cleanly_asks_nothing(realdb, monkeypa
             po_id=po.id,
             status="received",
             organization_id=po.organization_id,
+            entity_id=po.entity_id,
         )
         s.add(receipt)
         await s.flush()
