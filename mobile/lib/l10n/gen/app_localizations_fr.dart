@@ -4513,6 +4513,10 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'Les contrôles de cette facture n\'ont pas pu être terminés : les données dont ils dépendent changeaient sans cesse ou un service externe a mis trop de temps à répondre. Aucune modification de la facture n\'a été enregistrée. Veuillez réessayer.';
+
+  @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {
     return 'Champs obligatoires manquants : $fields';
   }

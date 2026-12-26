@@ -1203,6 +1203,7 @@
   "codedRefusalInvoiceStatusImmutable": "この請求書のステータスは{status}のため、変更できません。",
   "codedRefusalInvoiceRecallOneAtATime": "承認の取り消しは理由を添えて1件ずつ行います。請求書の「承認を取り消す」を使用してください。",
   "codedRefusalInvoiceBulkRefused": "この請求書を{status}に変更できませんでした。",
+  "codedRefusalInvoiceChecksUnsettled": "この請求書のチェックを完了できませんでした。必要なデータが変わり続けたか、外部サービスの応答に時間がかかりすぎました。この請求書への変更は保存されていません。もう一度お試しください。",
   "codedRefusalInvoiceRequiredFieldsMissing": "必須項目が入力されていません：{fields}",
   "codedRefusalInvoiceTransitionInvalid": "この請求書は{from}から{to}に移行できません。",
   "codedRefusalInvoiceTransitionRecallOnly": "この請求書を{from}から{to}に移行するには、請求書ごとに承認を取り消す必要があります。請求書の「承認を取り消す」を使用してください。",

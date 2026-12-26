@@ -1004,8 +1004,9 @@ const BUILDERS: Record<string, Builder> = {
 		const period = str(p, 'period_key');
 		return period === null ? null : t('refusal.recurringGenerationFailed', { period });
 	},
-	// An invoice save whose checks kept needing a new outside answer: nothing
-	// was saved (`services/outside_answers.py`, 503, decisions §934)
+	// An invoice whose checks got no outside answer that still fits it: a save's
+	// 503 (`services/outside_answers.py`, decisions §934), or the skip of a
+	// `POST /bulk/status` row (§980)
 	invoice_checks_unsettled: (_p, t) => t('refusal.invoiceChecksUnsettled'),
 	contract_po_number_taken: (p, t) => {
 		const number = str(p, 'po_number');

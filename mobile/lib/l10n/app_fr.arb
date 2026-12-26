@@ -1009,6 +1009,7 @@
   "codedRefusalInvoiceStatusImmutable": "Cette facture est au statut {status} : elle ne peut plus être modifiée.",
   "codedRefusalInvoiceRecallOneAtATime": "Une approbation se retire une facture à la fois, avec un motif : utilisez « Retirer l'approbation » sur la facture.",
   "codedRefusalInvoiceBulkRefused": "Cette facture n'a pas pu passer au statut {status}.",
+  "codedRefusalInvoiceChecksUnsettled": "Les contrôles de cette facture n'ont pas pu être terminés : les données dont ils dépendent changeaient sans cesse ou un service externe a mis trop de temps à répondre. Aucune modification de la facture n'a été enregistrée. Veuillez réessayer.",
   "codedRefusalInvoiceRequiredFieldsMissing": "Champs obligatoires manquants : {fields}",
   "codedRefusalInvoiceTransitionInvalid": "Cette facture ne peut pas passer de {from} à {to}.",
   "codedRefusalInvoiceTransitionRecallOnly": "Cette facture ne peut passer de {from} à {to} qu'en retirant son approbation, une facture à la fois : utilisez « Retirer l'approbation » sur la facture.",

@@ -4499,6 +4499,10 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'Die Prüfungen dieser Rechnung konnten nicht abgeschlossen werden: Die zugrunde liegenden Daten haben sich immer wieder geändert oder ein externer Dienst hat zu lange gebraucht. An der Rechnung wurde nichts gespeichert. Bitte versuchen Sie es erneut.';
+
+  @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {
     return 'Pflichtfelder fehlen: $fields';
   }

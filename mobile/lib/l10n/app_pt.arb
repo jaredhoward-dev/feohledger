@@ -1203,6 +1203,7 @@
   "codedRefusalInvoiceStatusImmutable": "Esta fatura está com status {status}, então não pode mais ser alterada.",
   "codedRefusalInvoiceRecallOneAtATime": "Uma aprovação é revogada uma fatura por vez, com um motivo: use Revogar aprovação na fatura.",
   "codedRefusalInvoiceBulkRefused": "Não foi possível alterar esta fatura para {status}.",
+  "codedRefusalInvoiceChecksUnsettled": "Não foi possível concluir as verificações desta fatura: os dados de que elas dependem continuaram mudando ou um serviço externo demorou demais. Nenhuma alteração nela foi salva. Tente novamente.",
   "codedRefusalInvoiceRequiredFieldsMissing": "Campos obrigatórios ausentes: {fields}",
   "codedRefusalInvoiceTransitionInvalid": "Esta fatura não pode passar de {from} para {to}.",
   "codedRefusalInvoiceTransitionRecallOnly": "Esta fatura só pode passar de {from} para {to} revogando a aprovação dela, uma fatura por vez: use Revogar aprovação na fatura.",
