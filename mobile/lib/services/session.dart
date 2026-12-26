@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:feohledger_mobile/models/push_device.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
+import 'package:feohledger_mobile/stores/account_email_store.dart';
 import 'package:feohledger_mobile/stores/adaptive_store.dart';
 import 'package:feohledger_mobile/stores/admin_user_store.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
@@ -93,6 +94,7 @@ class SessionManager {
   /// device-level, the same for every account) and `sequenced_fetch.dart` (the
   /// `SequencedFetch` mixin, not a store singleton).
   static void resetStores() {
+    AccountEmailStore.instance.reset();
     AdaptiveStore.instance.reset();
     AdminUserStore.instance.reset();
     AuthStore.instance.reset();

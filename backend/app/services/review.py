@@ -568,24 +568,55 @@ async def cfo_signature_required(
         return False
 
 
-def _escalation_will_come(instance, *, changed_fields: Collection[str] = ()) -> bool:
-    """Whether the escalation sweep will reach the chain on ``instance``, as
+def _escalation_will_come(
+    instance,
+    invoice: Invoice,
+    approval_config: Mapping,
+    *,
+    changed_fields: Collection[str] = (),
+) -> bool:
+    """Whether the escalation sweep will reach ``invoice``'s chain, as
     ``approval_chain.refuse_before_escalation`` needs to know before it tells
-    somebody to wait: the sweep is switched on, and the invoice is stored with
-    an active workflow whose own steps are a chain, which is where the sweep
-    looks. ``instance`` is the row as it was before this approval, ``None`` when
-    there was none: a refusal takes back whatever the approval created. The same
-    goes for a correction to a figure or a routing input, so with one the chain
-    left behind may be another chain."""
+    somebody to wait: the sweep is switched on, and it will find a chain to
+    pass on.
+
+    ``instance`` is the row as it was before this approval, ``None`` when there
+    was none: a refusal takes back whatever the approval created. The same goes
+    for a correction to a figure or a routing input, so with one the chain left
+    behind may be another chain.
+
+    **With an instance** the answer is read from its own frozen steps, never the
+    live definition: it is active, and its approval step is a chain.
+
+    **With none** the sweep still comes: its next tick gives an invoice in
+    review its instance, frozen from the active workflow of its entity, and
+    sweeps it in the same tick (``approval_escalation._give_instances_to_reviews``,
+    decisions §941). So the answer is read from ``approval_config``, which the
+    caller resolved through :func:`resolve_approval_config`: with no instance
+    that is the active workflow's approval step, the steps the sweep will
+    freeze and the reading its own ``_prepare_for_escalation`` then makes of
+    them. Answering "no" here let a signature the level's escalation needed be
+    spent in the minutes before that tick (decisions §972). An invoice outside
+    review gets no instance from the sweep, and a workspace with no active
+    workflow has no chain: both are "no", as before.
+    """
     from app.config import settings
     from app.services.approval_chain import CHAIN_RESET_FIELDS
 
-    if instance is None or not settings.approval_escalation_enabled:
+    if not settings.approval_escalation_enabled:
         return False
     if CHAIN_RESET_FIELDS.intersection(changed_fields):
         return False
+    if instance is None:
+        return awaiting_review(invoice) and _runs_as_chain(approval_config)
     step = _approval_step_of(getattr(instance, "steps_config_snapshot", None))
-    return instance.state == "active" and step.get("approver_strategy") == "chain"
+    return instance.state == "active" and _runs_as_chain(step)
+
+
+def _runs_as_chain(approval_step: Mapping) -> bool:
+    """Whether an approval step, as :func:`_approval_step_of` reads it from a
+    frozen snapshot or from the active workflow, is run as a chain."""
+    return approval_step.get("approver_strategy") == "chain"
 
 
 async def _refuse_unreadable(
@@ -1195,7 +1226,7 @@ async def review_refusals(
                 approvers=approvers,
                 seat_signers=seat_signers,
             )
-            if _escalation_will_come(instance):
+            if _escalation_will_come(instance, invoice, approval_config):
                 await refuse_before_escalation(
                     db,
                     scratch,
@@ -1722,7 +1753,14 @@ async def approve_invoice(
         )
         # A seat on this very level that only its escalation can fill may need
         # the same person (`approval_wait_for_escalation`, decisions §922).
-        if had_instance and _escalation_will_come(instance, changed_fields=field_diff or ()):
+        # An invoice that had no instance is judged on the active workflow's
+        # steps, which the sweep's next tick freezes onto it (decisions §972).
+        if _escalation_will_come(
+            instance if had_instance else None,
+            invoice,
+            approval_config,
+            changed_fields=field_diff or (),
+        ):
             await refuse_before_escalation(
                 db,
                 instance,

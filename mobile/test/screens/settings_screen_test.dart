@@ -140,6 +140,27 @@ void main() {
     expect(find.widgetWithText(Chip, 'cfo'), findsOneWidget);
   });
 
+  testWidgets('offers the address change under the signed-in profile '
+      '(decisions §974)', (tester) async {
+    await _loginAs();
+
+    await tester.pumpWidget(wrap());
+    await tester.pump();
+
+    expect(find.byKey(const Key('email-address-card')), findsOneWidget);
+    expect(find.text('Email address'), findsOneWidget);
+  });
+
+  testWidgets('offers no address change with nobody signed in',
+      (tester) async {
+    expect(AuthStore.instance.user, isNull);
+
+    await tester.pumpWidget(wrap());
+    await tester.pump();
+
+    expect(find.byKey(const Key('email-address-card')), findsNothing);
+  });
+
   testWidgets('avatar shows the first letter of the full name, uppercased',
       (tester) async {
     await _loginAs(fullName: 'ada lovelace', roles: ['ap_clerk']);

@@ -20,6 +20,7 @@
 		startPunchout,
 		getPunchoutSession,
 		convertPunchoutSession,
+		discardPunchoutSession,
 		listOpenPunchoutSessions
 	} from '#lib/api/catalogs.ts';
 	import PunchoutResumeList from './PunchoutResumeList.svelte';
@@ -73,6 +74,27 @@
 		}
 	}
 
+	// A session the buyer no longer wants is discarded from its row (decisions
+	// §970): asked twice, then gone from the list. A refusal means the list is
+	// stale (converted in another tab, or expired since), so it is read again.
+	let confirmingId = $state<string | null>(null);
+	let discardingId = $state<string | null>(null);
+
+	async function discard(sessionId: string) {
+		discardingId = sessionId;
+		try {
+			await discardPunchoutSession(sessionId);
+			openSessions = openSessions.filter((s) => s.id !== sessionId);
+			toast(m('catalogs.punchout.toast.discarded'), 'success');
+		} catch (err) {
+			toast(err instanceof Error ? err.message : m('catalogs.punchout.toast.discardFailed'), 'error');
+			await loadOpenSessions();
+		} finally {
+			discardingId = null;
+			confirmingId = null;
+		}
+	}
+
 	// A return that is not verified writes nothing to the session (decisions
 	// §913), so once the session has waited the panel says what to check. The
 	// server decides when (`cart_overdue`) and says how long that is away; the
@@ -122,6 +144,9 @@
 
 	const returned = $derived(session?.status === 'returned');
 	const converted = $derived(session?.status === 'converted');
+	// Discarded or expired (decisions §970): the return route drops a cart sent
+	// from it, so the panel stops offering the supplier link and Refresh.
+	const closed = $derived(session?.status === 'cancelled' || session?.status === 'expired');
 
 	async function start() {
 		starting = true;
@@ -149,7 +174,7 @@
 			session = fresh;
 			// A refused cart is stated in the panel; "no cart yet" would be untrue.
 			// So is the note for a session that has waited.
-			if (!session.cart_refusal && !returned && !converted && !session.cart_overdue) {
+			if (!session.cart_refusal && !returned && !converted && !closed && !session.cart_overdue) {
 				toast(m('catalogs.punchout.toast.noCartYet'), 'info');
 			}
 		} catch (err) {
@@ -201,7 +226,17 @@
 					testId="punchout-resume-error"
 				/>
 			{:else if openSessions.length > 0}
-				<PunchoutResumeList sessions={openSessions} {openingId} busy={starting} onresume={resume} />
+				<PunchoutResumeList
+					sessions={openSessions}
+					{openingId}
+					{confirmingId}
+					{discardingId}
+					busy={starting}
+					onresume={resume}
+					onaskdiscard={(id) => (confirmingId = id)}
+					onkeep={() => (confirmingId = null)}
+					ondiscard={discard}
+				/>
 			{/if}
 		{:else}
 			<!-- The live region is here before the note is, so the note is
@@ -226,14 +261,20 @@
 				</p>
 			{/if}
 
-			{#if startUrl && !converted}
+			{#if closed}
+				<p class="muted" data-testid="punchout-session-closed">
+					{m('catalogs.punchout.sessionClosed')}
+				</p>
+			{/if}
+
+			{#if startUrl && !converted && !closed}
 				<p class="muted">
 					{m('catalogs.punchout.shoppingPrompt')}
 					<a href={startUrl} target="_blank" rel="noopener">{m('catalogs.punchout.reopen')}</a>.
 				</p>
 			{/if}
 
-			{#if !returned && !converted}
+			{#if !returned && !converted && !closed}
 				<button class="btn-secondary" onclick={refresh} disabled={refreshing}>
 					{refreshing ? m('catalogs.punchout.checking') : m('catalogs.punchout.refresh')}
 				</button>

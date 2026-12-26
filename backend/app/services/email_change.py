@@ -47,6 +47,7 @@ from app.models.owner_claim import OwnerClaim
 from app.models.ownership_dispute import STATUS_OPEN, OwnershipDispute
 from app.models.user import User
 from app.services import audit_outbox, mfa, password_reset
+from app.services.account_address import set_account_email
 from app.services.email_adapters import EmailMessage, get_email_adapter
 from app.services.email_text import name_for_email
 from app.services.signup_verifications import forget_address
@@ -265,8 +266,7 @@ async def confirm(db: AsyncSession, *, user_id: uuid.UUID, token: str, now: date
         # Assigned inside the savepoint: `uq_users_email_lower` decides, so two
         # people reaching for one address cannot both have it.
         async with db.begin_nested():
-            account.email = new
-            account.email_changed_at = now
+            set_account_email(account, new, at=now)
             await db.flush()
     except IntegrityError:
         raise AddressTaken() from None

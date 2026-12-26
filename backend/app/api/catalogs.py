@@ -42,6 +42,7 @@ from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import (
     PUNCHOUT_CART_NOT_RETURNED,
     punchout_cart_refusal_detail,
+    punchout_session_not_open_detail,
     punchout_start_refusal_detail,
     refuse_places_after_edit,
 )
@@ -76,9 +77,13 @@ from app.schemas.catalog import (
 from app.services.audit_dispatch import dispatch_audit
 from app.services.catalog_service import (
     CART_REFUSED_ACTION,
+    OPEN_SESSION_STATUSES,
+    SESSION_CANCELLED_ACTION,
+    SessionNotOpen,
     apply_returned_cart,
     build_guided_buying_suggestion,
     build_requisition_lines_from_cart,
+    discard_session,
     last_cart_refusal,
     resolve_punchout_adapter,
     session_cart_wait,
@@ -539,12 +544,23 @@ async def start_punchout(
     )
 
 
-# How many open sessions one buyer is shown for one catalog. Nothing closes a
-# session the buyer walked away from, so the list is cut, not paged: a returned
-# cart leads, and past this many the buyer is better served by starting again.
+# How many open sessions one buyer is shown for one catalog. The list is cut,
+# not paged: a returned cart leads, the buyer can discard a row, and a session
+# nobody sent a cart back for expires after a day (decisions §970).
 OPEN_PUNCHOUT_SESSIONS_LIMIT = 20
 
-_OPEN_PUNCHOUT_STATUSES = (PunchoutSessionStatus.pending, PunchoutSessionStatus.returned)
+
+def _punchout_session_summary(s: PunchoutSession) -> PunchoutSessionSummary:
+    return PunchoutSessionSummary(
+        id=str(s.id),
+        catalog_id=str(s.catalog_id),
+        status=str(s.status),
+        cart_line_count=len(s.cart_items or []),
+        cart_total=s.cart_total,
+        currency=s.currency,
+        created_at=s.created_at.isoformat() if s.created_at else "",
+        returned_at=s.returned_at.isoformat() if s.returned_at else None,
+    )
 
 
 @router.get("/{catalog_id}/punchout/sessions", response_model=list[PunchoutSessionSummary])
@@ -565,7 +581,7 @@ async def list_open_punchout_sessions(
         select(PunchoutSession).where(
             PunchoutSession.catalog_id == catalog.id,
             PunchoutSession.requested_by_user_id == user.id,
-            PunchoutSession.status.in_(_OPEN_PUNCHOUT_STATUSES),
+            PunchoutSession.status.in_(OPEN_SESSION_STATUSES),
         ),
         PunchoutSession,
         entity_id,
@@ -575,19 +591,7 @@ async def list_open_punchout_sessions(
         PunchoutSession.id,
     )
     sessions = (await db.execute(stmt.limit(OPEN_PUNCHOUT_SESSIONS_LIMIT))).scalars().all()
-    return [
-        PunchoutSessionSummary(
-            id=str(s.id),
-            catalog_id=str(s.catalog_id),
-            status=str(s.status),
-            cart_line_count=len(s.cart_items or []),
-            cart_total=s.cart_total,
-            currency=s.currency,
-            created_at=s.created_at.isoformat() if s.created_at else "",
-            returned_at=s.returned_at.isoformat() if s.returned_at else None,
-        )
-        for s in sessions
-    ]
+    return [_punchout_session_summary(s) for s in sessions]
 
 
 @router.get("/punchout/sessions/{session_id}", response_model=PunchoutSessionResponse)
@@ -608,6 +612,58 @@ async def get_punchout_session(
         refusal_code=refusal_code,
         overdue_in=await session_cart_wait(db, session, refusal_code=refusal_code),
     )
+
+
+@router.post(
+    "/punchout/sessions/{session_id}/discard",
+    response_model=PunchoutSessionSummary,
+    responses=refusal_responses(
+        {
+            404: "No such session, or it is not one the caller started.",
+            409: "The session is already converted or expired.",
+        }
+    ),
+)
+async def discard_punchout_session(
+    session_id: uuid.UUID,
+    db: AsyncSession = Depends(get_tenant_db),
+    user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_AP_CLERK)),
+    org_id: uuid.UUID = Depends(get_org_id),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """Discard one of the caller's own open sessions (decisions §970).
+
+    ``pending`` / ``returned`` become ``cancelled``, with an audit row. Only the
+    buyer who started it, whatever their role: anyone else's session is the 404
+    of one that does not exist, as on the list (§939). Idempotent: a session
+    already ``cancelled`` answers the same 200 and writes nothing. A session
+    that is ``converted`` or ``expired`` is a 409. Row-locked, as the return
+    route and convert are, so a cart cannot land on a session this closed."""
+    session = await _get_punchout_session_or_404(db, session_id, entity_id, for_update=True)
+    if session.requested_by_user_id != user.id:
+        raise HTTPException(status_code=404, detail="Punch-out session not found")
+    try:
+        was = discard_session(session)
+    except SessionNotOpen:
+        raise HTTPException(status_code=409, detail=punchout_session_not_open_detail())
+    if was is not None:
+        await dispatch_audit(
+            db,
+            correlation_id=uuid.uuid4(),
+            organization_id=org_id,
+            actor_id=user.id,
+            action=SESSION_CANCELLED_ACTION,
+            entity_type="punchout_session",
+            entity_id=session.id,
+            details={
+                "catalog_id": str(session.catalog_id),
+                "provider": session.provider,
+                "from_status": str(was),
+                "cart_line_count": len(session.cart_items or []),
+            },
+        )
+    await db.commit()
+    return _punchout_session_summary(session)
 
 
 @router.post("/punchout/sessions/{session_id}/convert", response_model=PunchoutConvertResponse)

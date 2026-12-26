@@ -31,6 +31,12 @@ class User {
   /// Absent from the payload (an older backend) ⇒ false: nothing to accept.
   final bool legalAcceptanceRequired;
 
+  /// `/me`'s `has_password`, `password_sign_in_closed` and `mfa_enabled`: the
+  /// first guess at what the account step-up will ask for (decisions §974).
+  /// Absent ⇒ a password and no authenticator, which the server corrects.
+  final bool passwordUsable;
+  final bool mfaEnabled;
+
   User({
     required this.id,
     required this.email,
@@ -39,6 +45,8 @@ class User {
     required this.roles,
     this.permissions = const [],
     this.legalAcceptanceRequired = false,
+    this.passwordUsable = true,
+    this.mfaEnabled = false,
   });
 
   factory User.fromJson(Map<String, dynamic> json) {
@@ -51,6 +59,10 @@ class User {
       permissions:
           (json['permissions'] as List<dynamic>?)?.cast<String>() ?? const [],
       legalAcceptanceRequired: json['legal_acceptance_required'] == true,
+      passwordUsable:
+          json['has_password'] != false &&
+          json['password_sign_in_closed'] != true,
+      mfaEnabled: json['mfa_enabled'] == true,
     );
   }
 

@@ -4285,6 +4285,16 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionApprovalChainOpenLevelNoCfo(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e ninguém ativo neste espaço de trabalho tem a função de CFO. Atribua a função de CFO a alguém; essa pessoa poderá aprová-la e a fatura seguirá adiante.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e poucos CFOs deste espaço de trabalho podem dá-la. Um CFO envolvido nesta fatura, ou que assina outro nível da cadeia, não pode assinar ali. Atribua a função de CFO a outra pessoa que possa; ela poderá aprová-la e a fatura seguirá adiante.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -6410,6 +6420,108 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get codedRefusalUsdFigureImplausibleNoFigures =>
       'Este valor está longe do que a taxa de câmbio dessa data indica. Confira o valor ou salve-o mesmo assim se estiver correto.';
+
+  @override
+  String get accountEmailHeading => 'Endereço de e-mail';
+
+  @override
+  String get accountEmailHint =>
+      'Você entra com este endereço em todos os espaços de trabalho. Para alterá-lo, confirme antes pelo novo endereço.';
+
+  @override
+  String get accountEmailChange => 'Alterar endereço';
+
+  @override
+  String get accountEmailAgain => 'Usar outro endereço';
+
+  @override
+  String get accountEmailCancel => 'Cancelar a alteração';
+
+  @override
+  String get accountEmailCancelled => 'A alteração foi cancelada';
+
+  @override
+  String get accountEmailCancelFailed =>
+      'Não foi possível cancelar a alteração. Tente novamente.';
+
+  @override
+  String accountEmailPending(String email, String expires) {
+    return 'Enviamos um e-mail para $email. Seu endereço muda quando você confirmar por lá, antes de $expires.';
+  }
+
+  @override
+  String get accountEmailLoadFailed =>
+      'Não foi possível carregar as configurações do seu endereço.';
+
+  @override
+  String get accountEmailNeedsProof =>
+      'Para alterar seu endereço, entre com sua própria senha, e com seu segundo fator, se tiver um.';
+
+  @override
+  String get accountEmailManaged =>
+      'Seu endereço não pode ser alterado aqui. Um espaço de trabalho ao qual você pertence ou pertenceu reconhece você por ele, por login único ou pelo diretório. Fale com o administrador.';
+
+  @override
+  String get accountEmailOwnershipOpen =>
+      'Seu endereço não pode ser alterado enquanto houver uma reivindicação, disputa ou convite de propriedade em aberto que envolva você.';
+
+  @override
+  String get accountEmailDialogTitle => 'Alterar seu endereço de e-mail';
+
+  @override
+  String get accountEmailDialogBody =>
+      'Enviaremos um link para o novo endereço e avisaremos o atual. Nada muda até você abrir o link e confirmar.';
+
+  @override
+  String get accountEmailNewLabel => 'Novo endereço de e-mail';
+
+  @override
+  String get accountEmailSend => 'Enviar link';
+
+  @override
+  String get accountEmailSending => 'Enviando…';
+
+  @override
+  String get accountEmailAddressInvalid =>
+      'Insira um endereço de e-mail válido.';
+
+  @override
+  String get accountEmailSameAddress => 'Esse já é o endereço da sua conta.';
+
+  @override
+  String get accountEmailUnavailable =>
+      'Não foi possível alterar seu endereço agora, então nada mudou. Tente novamente.';
+
+  @override
+  String get accountEmailStepUpPassword =>
+      'Para confirmar que é você, digite sua senha.';
+
+  @override
+  String get accountEmailStepUpBoth =>
+      'Para confirmar que é você, digite sua senha e um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, altere seu endereço no aplicativo web.';
+
+  @override
+  String get accountEmailStepUpCode =>
+      'Para confirmar que é você, digite um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, altere seu endereço no aplicativo web.';
+
+  @override
+  String get accountEmailStepUpFailed =>
+      'Essa senha ou esse código não foi aceito. Confira e tente novamente.';
+
+  @override
+  String get accountEmailRateLimited =>
+      'Muitas tentativas. Aguarde um pouco e tente novamente.';
+
+  @override
+  String accountEmailRateLimitedMinutes(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutos',
+      one: '$minutes minuto',
+    );
+    return 'Muitas tentativas. Aguarde $_temp0 e tente novamente.';
+  }
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -10689,6 +10801,16 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   }
 
   @override
+  String exceptionDescriptionApprovalChainOpenLevelNoCfo(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e ninguém ativo neste espaço de trabalho tem a função de CFO. Atribua a função de CFO a alguém; essa pessoa poderá aprová-la e a fatura seguirá adiante.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
+    return 'A cadeia de aprovação não pode ser concluída em $levels: esta fatura precisa da aprovação de um CFO, e poucos CFOs deste espaço de trabalho podem dá-la. Um CFO envolvido nesta fatura, ou que assina outro nível da cadeia, não pode assinar ali. Atribua a função de CFO a outra pessoa que possa; ela poderá aprová-la e a fatura seguirá adiante.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -12814,4 +12936,106 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get codedRefusalUsdFigureImplausibleNoFigures =>
       'Este valor está longe do que a taxa de câmbio dessa data indica. Confira o valor ou salve-o mesmo assim se estiver correto.';
+
+  @override
+  String get accountEmailHeading => 'Endereço de e-mail';
+
+  @override
+  String get accountEmailHint =>
+      'Você entra com este endereço em todos os espaços de trabalho. Para alterá-lo, confirme antes pelo novo endereço.';
+
+  @override
+  String get accountEmailChange => 'Alterar endereço';
+
+  @override
+  String get accountEmailAgain => 'Usar outro endereço';
+
+  @override
+  String get accountEmailCancel => 'Cancelar a alteração';
+
+  @override
+  String get accountEmailCancelled => 'A alteração foi cancelada';
+
+  @override
+  String get accountEmailCancelFailed =>
+      'Não foi possível cancelar a alteração. Tente novamente.';
+
+  @override
+  String accountEmailPending(String email, String expires) {
+    return 'Enviamos um e-mail para $email. Seu endereço muda quando você confirmar por lá, antes de $expires.';
+  }
+
+  @override
+  String get accountEmailLoadFailed =>
+      'Não foi possível carregar as configurações do seu endereço.';
+
+  @override
+  String get accountEmailNeedsProof =>
+      'Para alterar seu endereço, entre com sua própria senha, e com seu segundo fator, se tiver um.';
+
+  @override
+  String get accountEmailManaged =>
+      'Seu endereço não pode ser alterado aqui. Um espaço de trabalho ao qual você pertence ou pertenceu reconhece você por ele, por login único ou pelo diretório. Fale com o administrador.';
+
+  @override
+  String get accountEmailOwnershipOpen =>
+      'Seu endereço não pode ser alterado enquanto houver uma reivindicação, disputa ou convite de propriedade em aberto que envolva você.';
+
+  @override
+  String get accountEmailDialogTitle => 'Alterar seu endereço de e-mail';
+
+  @override
+  String get accountEmailDialogBody =>
+      'Enviaremos um link para o novo endereço e avisaremos o atual. Nada muda até você abrir o link e confirmar.';
+
+  @override
+  String get accountEmailNewLabel => 'Novo endereço de e-mail';
+
+  @override
+  String get accountEmailSend => 'Enviar link';
+
+  @override
+  String get accountEmailSending => 'Enviando…';
+
+  @override
+  String get accountEmailAddressInvalid =>
+      'Insira um endereço de e-mail válido.';
+
+  @override
+  String get accountEmailSameAddress => 'Esse já é o endereço da sua conta.';
+
+  @override
+  String get accountEmailUnavailable =>
+      'Não foi possível alterar seu endereço agora, então nada mudou. Tente novamente.';
+
+  @override
+  String get accountEmailStepUpPassword =>
+      'Para confirmar que é você, digite sua senha.';
+
+  @override
+  String get accountEmailStepUpBoth =>
+      'Para confirmar que é você, digite sua senha e um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, altere seu endereço no aplicativo web.';
+
+  @override
+  String get accountEmailStepUpCode =>
+      'Para confirmar que é você, digite um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, altere seu endereço no aplicativo web.';
+
+  @override
+  String get accountEmailStepUpFailed =>
+      'Essa senha ou esse código não foi aceito. Confira e tente novamente.';
+
+  @override
+  String get accountEmailRateLimited =>
+      'Muitas tentativas. Aguarde um pouco e tente novamente.';
+
+  @override
+  String accountEmailRateLimitedMinutes(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutos',
+      one: '$minutes minuto',
+    );
+    return 'Muitas tentativas. Aguarde $_temp0 e tente novamente.';
+  }
 }

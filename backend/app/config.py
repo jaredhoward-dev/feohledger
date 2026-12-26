@@ -1381,6 +1381,17 @@ class Settings(BaseSettings):
     # Hard cap on the cart-return webhook body the route buffers before parsing
     # (memory-exhaustion guard on the public route; cXML carts are tens of KB).
     punchout_return_max_bytes: int = 4 * 1024 * 1024
+    # Abandoned punch-out sessions (`services/punchout_session_expiry`, decisions
+    # §970): a `pending` session started more than this many hours ago becomes
+    # `expired`, so it leaves the buyer's list and its BuyerCookie stops being a
+    # key the public return route accepts a cart under. ON by default, like the
+    # outbox drain: it touches only our own databases, and off, every abandoned
+    # Start stays `pending` for good. A day is past any supplier's own session
+    # timeout and long enough for a buyer who shops in the morning and checks
+    # out in the afternoon. A `returned` cart is never expired.
+    punchout_session_expiry_enabled: bool = True
+    punchout_session_expiry_interval_seconds: int = Field(default=3600, ge=60)
+    punchout_session_expiry_hours: int = Field(default=24, ge=1)
 
     # Digital signatures on approvals (SOX non-repudiation). The HMAC-SHA256
     # signing key over the canonical approval payload (invoice id + exact amount

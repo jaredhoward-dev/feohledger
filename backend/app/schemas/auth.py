@@ -395,9 +395,9 @@ STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_BACK = "workspace_owner_claim_back"
 STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_COSIGN = "workspace_owner_claim_cosign"
 STEP_UP_OPERATION_OWNERSHIP_DISPUTE_FILE = "ownership_dispute_file"
 STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE = "ownership_dispute_decide"
-# The owner changing their own sign-in address (only the owner may), and the
-# owner of a partner-created workspace confirming it is theirs (§703).
-STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT = "workspace_owner_account"
+# The owner of a partner-created workspace confirming it is theirs (§703). The
+# owner's own change of address had an operation here until it moved to the
+# person's own route, `account_email_change` (decisions §973).
 STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM = "workspace_owner_confirm"
 # Marking a partner-onboarded admin as the client's own, and re-confirming a
 # setting suspended when a partner's staffer left (decisions §703).
@@ -439,7 +439,6 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_COSIGN,
     STEP_UP_OPERATION_OWNERSHIP_DISPUTE_FILE,
     STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE,
-    STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
     STEP_UP_OPERATION_WORKSPACE_MEMBER_REHOME,
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
@@ -479,7 +478,6 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_COSIGN,
         STEP_UP_OPERATION_OWNERSHIP_DISPUTE_FILE,
         STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE,
-        STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
         STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
         STEP_UP_OPERATION_WORKSPACE_MEMBER_REHOME,
         STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
@@ -514,7 +512,7 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|workspace_admin_recovery|membership_leave|workspace_owner_claim"
             "|workspace_owner_claim_cancel|workspace_owner_claim_back"
             "|workspace_owner_claim_cosign|ownership_dispute_file|ownership_dispute_decide"
-            "|workspace_owner_account|workspace_owner_confirm"
+            "|workspace_owner_confirm"
             "|workspace_member_rehome"
             "|admin_independence_confirm|config_reconfirm|config_discard"
             "|account_export|account_erasure|account_email_change)$"

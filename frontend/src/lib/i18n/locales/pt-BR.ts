@@ -883,6 +883,8 @@ export const messages = {
 	'exceptions.description.payeeUnrecordedAfterMerge': "O fornecedor foi mesclado desde o último pagamento desta fatura, e esse pagamento não registrou beneficiário; verifique antes de pagar novamente.",
 	'exceptions.description.approvalChainConflict': "A cadeia de aprovação não pode ser concluída em {levels}: pelo menos um aprovador indicado nesse nível participou da criação desta fatura, então a segregação de funções recusa a aprovação dele, restam poucos aprovadores para assinar e nenhum escalonamento pode substituí-lo. Rejeite-a, peça que alguém que não seja aprovador nesse nível a registre novamente e altere o nível na definição do fluxo de trabalho para faturas futuras.",
 	'exceptions.description.approvalChainCfoShortfall': "A cadeia de aprovação não pode ser concluída em {levels}: esta fatura precisa da aprovação de um CFO, e poucos dos aprovadores que ainda podem assinar ali são CFO ou têm um CFO como delegado durante a ausência. Nenhum escalonamento pode trazer o suficiente. Um aprovador indicado nesse nível pode definir como delegado durante a ausência um CFO que possa aprovar esta fatura. Caso contrário, rejeite-a, indique um CFO nesse nível na definição do fluxo de trabalho e peça que ela seja registrada novamente.",
+	'exceptions.description.approvalChainOpenLevelNoCfo': "A cadeia de aprovação não pode ser concluída em {levels}: esta fatura precisa da aprovação de um CFO, e ninguém ativo neste espaço de trabalho tem a função de CFO. Atribua a função de CFO a alguém; essa pessoa poderá aprová-la e a fatura seguirá adiante.",
+	'exceptions.description.approvalChainOpenLevelCfosRefused': "A cadeia de aprovação não pode ser concluída em {levels}: esta fatura precisa da aprovação de um CFO, e poucos CFOs deste espaço de trabalho podem dá-la. Um CFO envolvido nesta fatura, ou que assina outro nível da cadeia, não pode assinar ali. Atribua a função de CFO a outra pessoa que possa; ela poderá aprová-la e a fatura seguirá adiante.",
 	'exceptions.description.complianceHoldFindings': "Pagamento retido para revisão de conformidade ({count, plural, one {# motivo} other {# motivos}})",
 	'exceptions.description.complianceNoScreenableVendor': "A fatura não tem um fornecedor que possa ser verificado",
 	'exceptions.description.complianceProviderUnavailable': "Não foi possível executar a verificação de sanções: não há adaptador para o provedor configurado “{provider}”",
@@ -2469,6 +2471,8 @@ export const messages = {
 	'catalogs.punchout.toast.startFailed': 'Não foi possível iniciar o punch-out',
 	'catalogs.punchout.toast.noCartYet':
 		'Nenhum carrinho retornado ainda — conclua a compra no fornecedor e depois atualize.',
+	'catalogs.punchout.sessionClosed':
+		'Esta sessão está encerrada, portanto um carrinho enviado a partir dela não é aceito. Inicie uma nova sessão para comprar novamente.',
 	'catalogs.punchout.cartNotArrived':
 		"Nenhum carrinho chegou a este espaço de trabalho. Se você já enviou o carrinho pelo site do fornecedor, ele não foi aceito como vindo do fornecedor. Peça a um administrador que verifique o endereço de retorno e o segredo de assinatura combinados com o fornecedor e envie o carrinho novamente.",
 	'catalogs.punchout.toast.refreshFailed': 'Não foi possível atualizar a sessão',
@@ -2484,6 +2488,14 @@ export const messages = {
 	'catalogs.punchout.resume.loadFailed':
 		'Não foi possível carregar as sessões que você deixou abertas.',
 	'catalogs.punchout.toast.resumeFailed': 'Não foi possível abrir a sessão',
+	'catalogs.punchout.resume.discard': 'Descartar',
+	'catalogs.punchout.resume.discardAria': 'Descartar a sessão iniciada em {date}',
+	'catalogs.punchout.resume.discardConfirm': 'Descartar esta sessão?',
+	'catalogs.punchout.resume.discardConfirmCart': 'Descartar esta sessão e o carrinho dela?',
+	'catalogs.punchout.resume.discardKeep': 'Manter',
+	'catalogs.punchout.resume.discarding': 'Descartando…',
+	'catalogs.punchout.toast.discarded': 'Sessão descartada',
+	'catalogs.punchout.toast.discardFailed': 'Não foi possível descartar a sessão',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Orçamentos',

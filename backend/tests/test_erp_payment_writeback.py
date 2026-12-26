@@ -1945,7 +1945,12 @@ async def test_a_failing_void_is_audited_on_change_and_stops_at_the_cap(realdb, 
     for _ in range(4):
         assert await _resume_voids(realdb, adapter) == 1
     assert adapter.void_payment.await_count == 3  # the cap: no call after it
-    failed = _actions(await _rows(realdb, AuditLog, entity_id=pay_id), "payment.erp_void_failed")
+    # The read has no ORDER BY, so the rows are put in the order they were
+    # written (one per attempt) before their flags are compared.
+    failed = sorted(
+        _actions(await _rows(realdb, AuditLog, entity_id=pay_id), "payment.erp_void_failed"),
+        key=lambda r: r.details["attempts"],
+    )
     # The first failure, the changed cause, and reaching the cap: three rows
     # over five passes.
     assert [r.details.get("retries_exhausted", False) for r in failed] == [False, False, True]

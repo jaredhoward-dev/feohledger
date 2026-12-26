@@ -356,6 +356,10 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.approval_chain_conflict': 'exceptions.description.approvalChainConflict',
 	// Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few of the approvers left to sign there are CFOs or have a CFO as their out-of-office delegate. No escalation can bring in enough. An approver named there can make a CFO who is free to approve this invoice their out-of-office delegate. Otherwise reject it, name a CFO at that level in the workflow definition, and have it entered again.
 	'exception.approval_chain_cfo_shortfall': 'exceptions.description.approvalChainCfoShortfall',
+	// Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and nobody active in this workspace has the CFO role. Give someone the CFO role; they can then approve it and the invoice moves on.
+	'exception.approval_chain_open_level_no_cfo': 'exceptions.description.approvalChainOpenLevelNoCfo',
+	// Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few CFOs in this workspace can give it. A CFO involved in this invoice, or who signs another level of its chain, cannot sign there. Give the CFO role to someone else who can; they can then approve it and the invoice moves on.
+	'exception.approval_chain_open_level_cfos_refused': 'exceptions.description.approvalChainOpenLevelCfosRefused',
 	// Payment held for compliance review ({count, plural, one {# reason} other {# reasons}})
 	'exception.compliance_hold_findings': 'exceptions.description.complianceHoldFindings',
 	// no screenable vendor on invoice
@@ -582,6 +586,8 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.payee_unrecorded_after_merge': {},
 	'exception.approval_chain_conflict': { levels: 'list' },
 	'exception.approval_chain_cfo_shortfall': { levels: 'list' },
+	'exception.approval_chain_open_level_no_cfo': { levels: 'list' },
+	'exception.approval_chain_open_level_cfos_refused': { levels: 'list' },
 	'exception.compliance_hold_findings': { count: 'count' },
 	'exception.compliance_no_screenable_vendor': {},
 	'exception.compliance_provider_unavailable': { provider: 'text' },

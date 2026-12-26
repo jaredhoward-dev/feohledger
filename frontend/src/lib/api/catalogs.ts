@@ -117,6 +117,15 @@ export function listOpenPunchoutSessions(catalogId: string): Promise<PunchoutSes
 	return api.get<PunchoutSessionSummary[]>(`/api/catalogs/${catalogId}/punchout/sessions`);
 }
 
+/** Discard one of the caller's own open sessions: it becomes `cancelled` and
+ *  leaves the list (idempotent; decisions §970). */
+export function discardPunchoutSession(sessionId: string): Promise<PunchoutSessionSummary> {
+	return api.post<PunchoutSessionSummary>(
+		`/api/catalogs/punchout/sessions/${sessionId}/discard`,
+		{}
+	);
+}
+
 /** Convert a returned session's cart into a purchase requisition (idempotent). */
 export function convertPunchoutSession(sessionId: string): Promise<PunchoutConvertResponse> {
 	return api.post<PunchoutConvertResponse>(

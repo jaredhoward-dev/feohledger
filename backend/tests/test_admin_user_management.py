@@ -605,6 +605,84 @@ async def test_resubmitting_unchanged_fields_records_no_change(realdb):
 
 
 @pytest.mark.asyncio
+async def test_a_rename_by_an_admin_stamps_the_change_and_ends_the_links_mailed_before_it(realdb):
+    """`users.email_changed_at` is what refuses an approve / reject link minted
+    before a change of address (decisions §952). An administrator's rename of
+    another member sets it as the person's own change does (decisions §973);
+    the same address resent, in any case, sets nothing."""
+    from datetime import UTC, datetime
+
+    from app.api.email_actions import _load_reviewer
+    from app.services.email_action_token import build_action_token, verify_action_token
+
+    org_id = realdb.info("a").org_id
+
+    def _minted(at: float):
+        token = build_action_token(
+            tenant_slug="x",
+            invoice_id=uuid.uuid4(),
+            actor_id=uuid.UUID(target_id),
+            action="approve",
+            facts="f",
+            signing_key="k",
+            ttl_hours=72,
+            now=at,
+        )
+        return verify_action_token(token, "k")
+
+    async with realdb.client(key="a", role="admin") as c:
+        target_id = await _throwaway_clerk(c)
+        try:
+            current = await _stored_user(realdb, target_id)
+            assert current.email_changed_at is None
+            resent = await c.patch(
+                f"/api/admin/users/{target_id}", json={"email": current.email.upper()}
+            )
+            assert resent.status_code == 200, resent.text
+            assert (await _stored_user(realdb, target_id)).email_changed_at is None
+
+            asked = datetime.now(UTC)
+            new_email = f"moved-{uuid.uuid4().hex[:8]}@acme.test"
+            resp = await c.patch(f"/api/admin/users/{target_id}", json={"email": new_email})
+            assert resp.status_code == 200, resp.text
+            after = await _stored_user(realdb, target_id)
+            assert after.email == new_email
+            assert after.email_changed_at is not None and after.email_changed_at >= asked
+
+            at = after.email_changed_at.timestamp()
+            async with realdb.control_sessionmaker()() as s:
+                assert await _load_reviewer(s, _minted(at - 60), org_id) is None
+                assert await _load_reviewer(s, _minted(at + 60), org_id) is not None
+        finally:
+            await c.delete(f"/api/admin/users/{target_id}")
+
+
+@pytest.mark.asyncio
+async def test_an_admin_changing_their_own_address_is_sent_to_their_profile(realdb):
+    """Nobody moves their OWN address through the admin route: it asks the new
+    mailbox nothing. The coded 409 points at the profile's confirmed change
+    (decisions §952, §973), before the address is looked up, and nothing is
+    written. Saving the form with the address untouched still works."""
+    admin_id = realdb.info("a").users["admin"]
+    current = await _stored_user(realdb, admin_id)
+    async with realdb.client(key="a", role="admin") as c:
+        for address in (
+            f"mine-{uuid.uuid4().hex[:8]}@acme.test",
+            realdb.email("b", "admin"),  # held elsewhere: the same answer
+        ):
+            resp = await c.patch(f"/api/admin/users/{admin_id}", json={"email": address})
+            assert resp.status_code == 409, resp.text
+            assert resp.json()["detail"]["code"] == "own_email_change_elsewhere"
+        untouched = await c.patch(
+            f"/api/admin/users/{admin_id}", json={"email": current.email.upper()}
+        )
+        assert untouched.status_code == 200, untouched.text
+    after = await _stored_user(realdb, admin_id)
+    assert after.email == current.email
+    assert after.email_changed_at == current.email_changed_at
+
+
+@pytest.mark.asyncio
 async def test_full_form_save_records_only_the_field_that_differs(realdb):
     async with realdb.client(key="a", role="admin") as c:
         target_id = await _throwaway_clerk(c)
