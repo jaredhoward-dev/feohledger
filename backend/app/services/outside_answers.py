@@ -81,11 +81,39 @@ class OutsideQuestions:
 
 
 class OutsideAnswerNeeded(OutsideAnswerOutdated):
-    """Raised by :func:`settle` before anything is audited or sent."""
+    """Raised by :func:`settle` before anything is audited or sent.
+    ``confirmed`` holds the answers that did fit the invoice."""
 
-    def __init__(self, questions: OutsideQuestions):
+    def __init__(self, questions: OutsideQuestions, confirmed: OutsideAnswers = NOTHING_ASKED):
         super().__init__()
         self.questions = questions
+        self.confirmed = confirmed
+
+
+#: What a reviewer reads when the anomaly check was given up on.
+ANOMALY_CHECK_UNSETTLED = (
+    "The automatic check was not completed: the vendor's records kept changing, or the "
+    "check could not be reached. Compare this invoice with the vendor's earlier ones."
+)
+
+
+def unsettled_answers(needed: OutsideAnswerNeeded) -> OutsideAnswers:
+    """Answers for a caller that must save now and has nobody to refuse
+    (``services/extraction``, decisions §981). Each question still open reads as
+    not done, never as passed: no rate, as when the provider is down, and an
+    anomaly finding that holds the invoice until a person clears it. The caller
+    must not approve on them."""
+    from app.services.invoice_warnings import AnomalyAnswer
+    from app.services.llm_fraud_detection import AnomalyResult
+
+    answers = replace(needed.confirmed, settled=True)
+    pair, facts = needed.questions.rate_pair, needed.questions.anomaly_facts
+    if pair is not None:
+        answers = replace(answers, rate=ReportingRate(pair, None))
+    if facts is not None:
+        flagged = AnomalyResult(is_anomaly=True, reason=ANOMALY_CHECK_UNSETTLED)
+        answers = replace(answers, anomaly=AnomalyAnswer(facts, flagged))
+    return answers
 
 
 async def ask_outside(
@@ -172,7 +200,10 @@ async def settle(
 
     unasked_pair = pair if rate is None else None
     if unasked_pair is not None or facts is not None:
-        raise OutsideAnswerNeeded(OutsideQuestions(invoice.organization_id, unasked_pair, facts))
+        raise OutsideAnswerNeeded(
+            OutsideQuestions(invoice.organization_id, unasked_pair, facts),
+            OutsideAnswers(anomaly=anomaly, rate=rate),
+        )
     return OutsideAnswers(anomaly=anomaly, rate=rate, settled=True)
 
 
