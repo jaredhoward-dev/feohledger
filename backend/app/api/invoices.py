@@ -2362,7 +2362,16 @@ class LinkContractRequest(BaseModel):
     contract_id: str
 
 
-@router.post("/{invoice_id}/link-contract", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/link-contract",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            400: "The contract id is not a valid id.",
+            404: "No such invoice, or no such contract in the invoice's entity.",
+        }
+    ),
+)
 async def link_contract(
     invoice_id: uuid.UUID,
     body: LinkContractRequest,
@@ -2389,7 +2398,11 @@ async def link_contract(
     )
 
 
-@router.post("/{invoice_id}/unlink-contract", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/unlink-contract",
+    response_model=InvoiceResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def unlink_contract(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
