@@ -230,6 +230,25 @@ async def test_nothing_is_held_while_the_answers_are_awaited(realdb, monkeypatch
 
     asked = _provider(monkeypatch, during=while_rate)
     fake = _model(monkeypatch, CLEAN, during=while_model)
+    reader = _Reader()
+    await _read(monkeypatch, mk, invoice_id, reader, seen=seen)
+
+    # Both callers swallow errors, so the probes must be seen to have passed.
+    assert free == ["rate", "model"]
+    assert asked == [("EUR", "USD")]
+    assert len(fake.calls) == 1
+    await _assert_read_kept_once(mk, invoice_id, reader)
+    invoice = await _invoice(mk, invoice_id)
+    assert (invoice.amount, invoice.currency) == (AMOUNT, "EUR")
+    assert invoice.reporting_amount == (AMOUNT * RATES["EUR"]).quantize(Decimal("0.01"))
+    assert invoice.status.value == status
+    assert (await _landed(mk, invoice_id)).details["auto_approve_suppressed"] is None
+
+
+async def test_the_finding_awaited_is_raised_and_the_read_is_docked_once(realdb, monkeypatch):
+    mk, invoice_id = await _setup(realdb)
+    _provider(monkeypatch)
+    _model(monkeypatch, FLAGGED)
     # Raising it audits at once, so a pass that is rolled back must not have.
     monkeypatch.setattr(
         "app.services.duplicate_detection.find_semantic_duplicates",
@@ -244,30 +263,11 @@ async def test_nothing_is_held_while_the_answers_are_awaited(realdb, monkeypatch
 
     monkeypatch.setattr(exception_service, "create_exception", _create)
 
-    reader = _Reader()
-    await _read(monkeypatch, mk, invoice_id, reader, seen=seen)
-
-    # Both callers swallow errors, so the probes must be seen to have passed.
-    assert free == ["rate", "model"]
-    assert asked == [("EUR", "USD")]
-    assert len(fake.calls) == 1
-    assert len([code for code in raised if "duplicate" in code]) == 1
-    await _assert_read_kept_once(mk, invoice_id, reader)
-    invoice = await _invoice(mk, invoice_id)
-    assert (invoice.amount, invoice.currency) == (AMOUNT, "EUR")
-    assert invoice.reporting_amount == (AMOUNT * RATES["EUR"]).quantize(Decimal("0.01"))
-    assert invoice.status.value == status
-    assert (await _landed(mk, invoice_id)).details["auto_approve_suppressed"] is None
-
-
-async def test_the_finding_awaited_is_raised_and_the_read_is_docked_once(realdb, monkeypatch):
-    mk, invoice_id = await _setup(realdb)
-    _provider(monkeypatch)
-    _model(monkeypatch, FLAGGED)
     reader = _Reader(docked=True)
     await _read(monkeypatch, mk, invoice_id, reader)
 
     await _assert_read_kept_once(mk, invoice_id, reader)
+    assert len([code for code in raised if "duplicate" in code]) == 1
     [hold] = await _holds(mk, invoice_id)
     assert (hold.status, hold.exception_type) == ("open", "fraud_flag")
     async with mk() as s:
