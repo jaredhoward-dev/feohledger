@@ -987,6 +987,15 @@ re-match (`lock_invoices=True`), so each serialises with an approval of one of
 them (decisions §389, §401). Nothing re-evaluates an untouched invoice on a
 schedule.
 
+**A re-match calls nothing outside** (decisions §983). The walk behind a
+receipt, an inspection (typed or synced) and the ERP PO sync runs while locks
+are held, and none of those writes changes what the anomaly model is shown or
+which exchange rate an invoice needs. So each invoice keeps its anomaly finding,
+with its hold, and its locked rate (`refresh_warnings(keep_outside_answers=True)`),
+and every other check is recomputed. An invoice nobody has asked about yet (the
+rule was switched on later, or no rate could be read) stays that way until its
+own next save; with no rate, its amount gates stay closed.
+
 **The ERP PO sync is the one refresh that never closes a row** — it may only
 raise. A row it no longer finds stays open, annotated
 `erp_report.kind = "po_rematch_clears"`, for a person to clear (§ A PO total
