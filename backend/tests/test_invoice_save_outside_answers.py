@@ -1,10 +1,11 @@
-"""No outside call while an invoice save holds its row (decisions §934).
+"""No outside call while an invoice save holds its row (decisions §934, §975).
 
 ``PATCH /invoices/{id}`` and ``PUT /invoices/{id}/line-items`` can need an
 exchange rate and the LLM anomaly rule's answer. Both are asked with the row
 unlocked and no tenant transaction open, and count only for the invoice as it is then
-saved. Real Postgres throughout; the provider and the model are fakes that can
-look at, and change, the database while they "think".
+saved. So can ``POST /invoices`` and linking or unlinking a contract (§975, at
+the end). Real Postgres throughout; the provider and the model are fakes that
+can look at, and change, the database while they "think".
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import pytest
 from sqlalchemy import func, select, text
 
 from app.api import invoices as invoices_api
+from app.models.contract import Contract
 from app.models.entity import Entity
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceLineItem, InvoiceStatus
@@ -160,13 +162,15 @@ async def _holds(mk, invoice_id):
         return list(rows.scalars())
 
 
-async def _assert_nothing_held(mk, invoice_id):
+async def _assert_nothing_held(mk, invoice_id=None):
     """The row is free (NOWAIT raises if not), and no other session of this
-    database is sitting in a transaction."""
+    database is sitting in a transaction. A create has no row yet, so it is
+    held to the second half alone."""
     async with mk() as s:
-        await s.execute(
-            select(Invoice.id).where(Invoice.id == invoice_id).with_for_update(nowait=True)
-        )
+        if invoice_id is not None:
+            await s.execute(
+                select(Invoice.id).where(Invoice.id == invoice_id).with_for_update(nowait=True)
+            )
         open_elsewhere = await s.scalar(
             text(
                 "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
@@ -427,3 +431,228 @@ async def test_refresh_warnings_with_answers_in_hand_never_calls_the_provider(re
         assert asked == [("EUR", "USD")]
         assert invoice.reporting_amount == Decimal("563.57")
         await s.rollback()
+
+
+# -- POST /invoices and the contract link (decisions §975) --------------------
+
+CONTRACT_DOORS = ["link", "unlink"]
+NEW_BILL = {"vendor": "Outside Co", "invoice_number": "OUT-2", "amount": "640.25"}
+
+
+def _audits(monkeypatch):
+    """Every audit action the invoices router sends. In lambda mode a row is
+    sent at once, so an attempt that is rolled back must not have reached it."""
+    audited: list[str] = []
+    dispatch = invoices_api.dispatch_audit
+
+    async def _dispatch(db, **kwargs):
+        audited.append(kwargs["action"])
+        return await dispatch(db, **kwargs)
+
+    monkeypatch.setattr(invoices_api, "dispatch_audit", _dispatch)
+    return audited
+
+
+async def _contract(mk, invoice_id, *, linked):
+    """A contract with the invoice's vendor, already on the invoice or not."""
+    async with mk() as s:
+        invoice = await s.get(Invoice, invoice_id)
+        contract = Contract(
+            organization_id=invoice.organization_id,
+            entity_id=invoice.entity_id,
+            vendor_id=invoice.vendor_id,
+            contract_number="MSA-OUT-1",
+        )
+        s.add(contract)
+        await s.flush()
+        if linked:
+            invoice.contract_id = contract.id
+        await s.commit()
+        return contract.id
+
+
+async def _relink(realdb, door, invoice_id, contract_id):
+    async with realdb.client(key="a", role="ap_manager") as c:
+        if door == "link":
+            return await c.post(
+                f"/api/invoices/{invoice_id}/link-contract",
+                json={"contract_id": str(contract_id)},
+            )
+        return await c.post(f"/api/invoices/{invoice_id}/unlink-contract")
+
+
+async def _create(realdb, *, currency="EUR"):
+    async with realdb.client(key="a", role="ap_manager") as c:
+        return await c.post("/api/invoices", json={**NEW_BILL, "currency": currency})
+
+
+async def _created(mk):
+    async with mk() as s:
+        rows = await s.execute(select(Invoice).where(Invoice.invoice_number == "OUT-2"))
+        return list(rows.scalars())
+
+
+async def _audit_rows(mk, *actions):
+    async with mk() as s:
+        return await s.scalar(
+            select(func.count()).select_from(AuditLog).where(AuditLog.action.in_(actions))
+        )
+
+
+@pytest.mark.parametrize("door", CONTRACT_DOORS)
+async def test_nothing_is_held_while_a_contract_link_asks(realdb, monkeypatch, door):
+    mk, invoice_id = await _setup(realdb)
+    contract_id = await _contract(mk, invoice_id, linked=door == "unlink")
+    free: list[str] = []
+
+    async def while_rate(_n):
+        await _assert_nothing_held(mk, invoice_id)
+        free.append("rate")
+
+    async def while_model(_n):
+        await _assert_nothing_held(mk, invoice_id)
+        free.append("model")
+
+    asked = _provider(monkeypatch, during=while_rate)
+    fake = _model(monkeypatch, FLAGGED, during=while_model)
+    audited = _audits(monkeypatch)
+
+    resp = await _relink(realdb, door, invoice_id, contract_id)
+    assert resp.status_code == 200, resp.text
+
+    assert free == ["rate", "model"]
+    assert asked == [("EUR", "USD")]
+    assert len(fake.calls) == 1
+    assert audited == [f"invoice.contract_{door}ed"]
+    invoice = await _invoice(mk, invoice_id)
+    assert invoice.contract_id == (contract_id if door == "link" else None)
+    assert invoice.reporting_amount == (Decimal("512.34") * RATES["EUR"]).quantize(Decimal("0.01"))
+    [hold] = await _holds(mk, invoice_id)
+    assert (hold.status, hold.exception_type) == ("open", "fraud_flag")
+
+
+async def test_a_refused_contract_link_asks_nothing(realdb, monkeypatch):
+    mk, invoice_id = await _setup(realdb)
+    asked, fake = _provider(monkeypatch), _model(monkeypatch, CLEAN)
+    resp = await _relink(realdb, "link", invoice_id, "00000000-0000-4000-8000-000000000000")
+    assert resp.status_code == 404, resp.text
+    resp = await _relink(realdb, "link", invoice_id, "not-a-uuid")
+    assert resp.status_code == 400, resp.text
+    assert asked == []
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("door", CONTRACT_DOORS)
+async def test_a_contract_link_that_changes_nothing_asks_nothing(realdb, monkeypatch, door):
+    """As before: no audit row and no refresh, so nothing to ask about."""
+    mk, invoice_id = await _setup(realdb)
+    contract_id = await _contract(mk, invoice_id, linked=door == "link")
+    asked, fake = _provider(monkeypatch), _model(monkeypatch, CLEAN)
+    audited = _audits(monkeypatch)
+    resp = await _relink(realdb, door, invoice_id, contract_id)
+    assert resp.status_code == 200, resp.text
+    assert (asked, fake.calls, audited) == ([], [], [])
+    assert (await _invoice(mk, invoice_id)).reporting_amount is None
+
+
+@pytest.mark.parametrize("door", CONTRACT_DOORS)
+async def test_a_contract_link_on_a_bill_that_keeps_changing_is_refused(realdb, monkeypatch, door):
+    mk, invoice_id = await _setup(realdb, currency="USD")
+    contract_id = await _contract(mk, invoice_id, linked=door == "unlink")
+
+    async def during(n):
+        await _set(mk, invoice_id, amount=Decimal(1000 + n))
+
+    limit = outside_answers.OUTSIDE_ASK_ATTEMPTS
+    fake = _model(monkeypatch, *[CLEAN] * (limit + 1), during=during)
+    resp = await _relink(realdb, door, invoice_id, contract_id)
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["detail"]["code"] == "invoice_checks_unsettled"
+    assert len(fake.calls) == limit
+    invoice = await _invoice(mk, invoice_id)
+    assert invoice.contract_id == (None if door == "link" else contract_id)
+    assert await _audit_rows(mk, "invoice.contract_linked", "invoice.contract_unlinked") == 0
+
+
+async def test_nothing_is_open_while_a_create_asks(realdb, monkeypatch):
+    """The first attempt's invoice is rolled back and made again."""
+    mk, earlier_id = await _setup(realdb)
+    free: list[str] = []
+
+    async def while_rate(_n):
+        await _assert_nothing_held(mk)
+        assert await _created(mk) == []
+        free.append("rate")
+
+    async def while_model(_n):
+        await _assert_nothing_held(mk)
+        assert await _created(mk) == []
+        free.append("model")
+
+    asked = _provider(monkeypatch, during=while_rate)
+    fake = _model(monkeypatch, FLAGGED, during=while_model)
+    audited = _audits(monkeypatch)
+
+    resp = await _create(realdb)
+    assert resp.status_code == 201, resp.text
+
+    assert free == ["rate", "model"]
+    assert asked == [("EUR", "USD")]
+    assert len(fake.calls) == 1
+    assert NEW_BILL["amount"] in json.dumps(fake.calls[0]["messages"])
+    assert audited == ["invoice.created"]
+    [invoice] = await _created(mk)
+    assert str(invoice.id) == resp.json()["id"]
+    # Linked to the vendor whose approved history the model was shown.
+    assert invoice.vendor_id == (await _invoice(mk, earlier_id)).vendor_id
+    assert invoice.status == InvoiceStatus.new
+    assert invoice.reporting_amount == (Decimal("640.25") * RATES["EUR"]).quantize(Decimal("0.01"))
+    [hold] = await _holds(mk, invoice.id)
+    assert (hold.status, hold.exception_type) == ("open", "fraud_flag")
+    assert await _audit_rows(mk, "invoice.created") == 1
+
+
+async def test_a_refused_create_asks_nothing(realdb, monkeypatch):
+    mk, _ = await _setup(realdb)
+    asked, fake = _provider(monkeypatch), _model(monkeypatch, CLEAN)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post("/api/invoices", json=NEW_BILL)
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "invoice_currency_required"
+    assert (asked, fake.calls) == ([], [])
+    assert await _created(mk) == []
+
+
+async def test_a_create_with_nothing_to_ask_is_one_attempt(realdb, monkeypatch):
+    mk, _ = await _setup(realdb, currency="USD", rule=False)
+    attempts = []
+    match = invoices_api.match_and_link_vendor
+
+    async def _match(*args, **kwargs):
+        attempts.append(True)
+        return await match(*args, **kwargs)
+
+    monkeypatch.setattr(invoices_api, "match_and_link_vendor", _match)
+    resp = await _create(realdb, currency="USD")
+    assert resp.status_code == 201, resp.text
+    assert len(attempts) == 1
+    [invoice] = await _created(mk)
+    assert invoice.reporting_amount == Decimal("640.25")
+
+
+async def test_a_create_whose_history_keeps_changing_is_refused_not_saved(realdb, monkeypatch):
+    mk, _ = await _setup(realdb, currency="USD")
+    async with mk() as s:
+        approved_id = await s.scalar(select(Invoice.id).where(Invoice.invoice_number == "OLD-1"))
+
+    async def during(n):
+        await _set(mk, approved_id, amount=Decimal(1000 + n))
+
+    limit = outside_answers.OUTSIDE_ASK_ATTEMPTS
+    fake = _model(monkeypatch, *[CLEAN] * (limit + 1), during=during)
+    resp = await _create(realdb, currency="USD")
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["detail"]["code"] == "invoice_checks_unsettled"
+    assert len(fake.calls) == limit
+    assert await _created(mk) == []
+    assert await _audit_rows(mk, "invoice.created") == 0

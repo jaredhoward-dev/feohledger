@@ -1756,6 +1756,31 @@ async def create_invoice(
     user: User = Depends(require_roles(*INVOICE_ENTRY_ROLES)),
     entity_id: uuid.UUID = Depends(get_write_entity_id),
 ):
+    """Key an invoice in by hand.
+
+    An exchange rate or anomaly-model answer its checks need is asked with no
+    tenant transaction open (decisions §975): the attempt that found it needed
+    one is rolled back, invoice and all, and the create runs again.
+    """
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _create_invoice_once(
+            db, body, org=org, user=user, entity_id=entity_id, ahead=ahead
+        ),
+    )
+
+
+async def _create_invoice_once(
+    db: AsyncSession,
+    body: InvoiceCreate,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID,
+    ahead: OutsideAnswers,
+) -> InvoiceResponse:
+    """One attempt at ``POST /invoices``; may be run again from the top."""
     # The code is resolved against the chart of the entity this invoice lands
     # under — never another subsidiary's, and an active account of it whenever
     # it has any (`services/gl_chart`, decisions §194/§199).
@@ -1817,6 +1842,9 @@ async def create_invoice(
     # vendor row; an unmatched name creates an `unverified` vendor stamped
     # `source="manual"` for an AP steward to confirm.
     _, vendor_action = await match_and_link_vendor(db, invoice, org.id, source="manual")
+    # Every refusal is behind us, the vendor link the anomaly rule reads is
+    # resolved, and nothing is audited yet.
+    ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
     # Manual entry is the one ingest path that produced NO audit row at all: the
     # invoice stays at `new`, so `transition_invoice` never fires, and every
     # sibling path (`invoice.uploaded`, `invoice.file_attached`,
@@ -1848,7 +1876,7 @@ async def create_invoice(
     # duplicate check, round-amount/rush-payment heuristics, etc. are dark
     # for the entire create-then-approve path — a byte-identical resubmission
     # could clear approval with zero warning or exception.
-    await refresh_warnings(db, invoice, org_settings=org.settings)
+    await refresh_warnings(db, invoice, org_settings=org.settings, ahead=ahead)
     # Snapshot the active workflow definition onto this invoice so any
     # later config edits don't retroactively change its routing.
     await create_workflow_instance(db, invoice)
@@ -2334,7 +2362,16 @@ class LinkContractRequest(BaseModel):
     contract_id: str
 
 
-@router.post("/{invoice_id}/link-contract", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/link-contract",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            400: "The contract id is not a valid id.",
+            404: "No such invoice, or no such contract in the invoice's entity.",
+        }
+    ),
+)
 async def link_contract(
     invoice_id: uuid.UUID,
     body: LinkContractRequest,
@@ -2348,60 +2385,24 @@ async def link_contract(
     Linking is allowed in any invoice status (spend attribution on a paid
     invoice is exactly when you want it). Re-running ``refresh_warnings``
     recomputes the contract-compliance flags for the new link.
+
+    An exchange rate or anomaly-model answer that refresh needs is asked with
+    the row unlocked (decisions §975).
     """
-    await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
-    result = await db.execute(
-        select(Invoice)
-        .options(selectinload(Invoice.extraction_results))
-        .where(Invoice.id == invoice_id)
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _set_contract_link_locked(
+            db, invoice_id, body.contract_id, org=org, user=user, entity_id=entity_id, ahead=ahead
+        ),
     )
-    invoice = result.scalar_one_or_none()
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
-
-    try:
-        contract_uuid = uuid.UUID(body.contract_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid contract_id")
-    # The contract must sit in the INVOICE's entity (or be unstamped), as a
-    # contract's own vendor link is (`vendor_matching.get_vendor_in_scope`): an
-    # id-only lookup attributed subsidiary A's spend to B's contract, from A's
-    # selector or the consolidated view. Out of scope is the same opaque 404 as
-    # an unknown id. An entity-less invoice falls back to the caller's selector.
-    contract = (
-        await db.execute(
-            apply_entity_scope(
-                select(Contract).where(Contract.id == contract_uuid),
-                Contract,
-                invoice.entity_id if invoice.entity_id is not None else entity_id,
-                include_shared=True,
-            )
-        )
-    ).scalar_one_or_none()
-    if not contract:
-        raise HTTPException(status_code=404, detail="Contract not found")
-
-    if invoice.contract_id != contract_uuid:
-        invoice.contract_id = contract_uuid
-        await dispatch_audit(
-            db,
-            correlation_id=invoice.correlation_id,
-            organization_id=invoice.organization_id,
-            actor_id=user.id,
-            action="invoice.contract_linked",
-            entity_type="invoice",
-            entity_id=invoice.id,
-            details={
-                "contract_id": str(contract_uuid),
-                "contract_number": contract.contract_number,
-            },
-        )
-        await refresh_warnings(db, invoice, org_settings=org.settings)
-    await db.flush()
-    return InvoiceResponse.from_db(invoice)
 
 
-@router.post("/{invoice_id}/unlink-contract", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/unlink-contract",
+    response_model=InvoiceResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def unlink_contract(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2409,29 +2410,81 @@ async def unlink_contract(
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
-    result = await db.execute(
-        select(Invoice)
-        .options(selectinload(Invoice.extraction_results))
-        .where(Invoice.id == invoice_id)
+    """Take this invoice off its contract. Outside answers as for the link."""
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _set_contract_link_locked(
+            db, invoice_id, None, org=org, user=user, entity_id=entity_id, ahead=ahead
+        ),
     )
-    invoice = result.scalar_one_or_none()
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
 
-    if invoice.contract_id is not None:
-        invoice.contract_id = None
+
+async def _set_contract_link_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    contract_id: str | None,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID | None,
+    ahead: OutsideAnswers,
+) -> InvoiceResponse:
+    """One attempt at linking (``contract_id``) or unlinking (``None``) a
+    contract; may be run again from the top."""
+    await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
+    # Row-lock the invoice: the refresh below rewrites its warnings and may
+    # lock its reporting amount, and an edit landing between an unlocked read
+    # and this save would have both worked out from the row as it was.
+    invoice = await get_invoice_for_update(db, invoice_id)
+
+    contract_uuid: uuid.UUID | None = None
+    contract: Contract | None = None
+    if contract_id is not None:
+        try:
+            contract_uuid = uuid.UUID(contract_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid contract_id")
+        # The contract must sit in the INVOICE's entity (or be unstamped), as a
+        # contract's own vendor link is (`vendor_matching.get_vendor_in_scope`):
+        # an id-only lookup attributed subsidiary A's spend to B's contract,
+        # from A's selector or the consolidated view. Out of scope is the same
+        # opaque 404 as an unknown id. An entity-less invoice falls back to the
+        # caller's selector.
+        contract = (
+            await db.execute(
+                apply_entity_scope(
+                    select(Contract).where(Contract.id == contract_uuid),
+                    Contract,
+                    invoice.entity_id if invoice.entity_id is not None else entity_id,
+                    include_shared=True,
+                )
+            )
+        ).scalar_one_or_none()
+        if not contract:
+            raise HTTPException(status_code=404, detail="Contract not found")
+
+    if invoice.contract_id != contract_uuid:
+        invoice.contract_id = contract_uuid
+        # Every refusal is behind us and nothing is audited yet. The rate and
+        # the anomaly rule do not read the link, but a bill never checked since
+        # the rule was turned on, or with no rate locked yet, still asks.
+        ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
         await dispatch_audit(
             db,
             correlation_id=invoice.correlation_id,
             organization_id=invoice.organization_id,
             actor_id=user.id,
-            action="invoice.contract_unlinked",
+            action="invoice.contract_linked" if contract else "invoice.contract_unlinked",
             entity_type="invoice",
             entity_id=invoice.id,
-            details=None,
+            details=(
+                {"contract_id": str(contract_uuid), "contract_number": contract.contract_number}
+                if contract
+                else None
+            ),
         )
-        await refresh_warnings(db, invoice, org_settings=org.settings)
+        await refresh_warnings(db, invoice, org_settings=org.settings, ahead=ahead)
     await db.flush()
     return InvoiceResponse.from_db(invoice)
 
