@@ -93,3 +93,17 @@ def test_settle_peppol_sending_fails_when_the_control_plane_is_unreachable() -> 
     )
     assert result.returncode != 0
     assert "is now" not in result.stdout
+
+
+@pytest.mark.parametrize("extra", [[], ["--tenant", "acme"], ["--json"]])
+def test_list_merged_unresolved_screens_is_not_clean_when_the_control_plane_is_unreachable(
+    extra: list[str],
+) -> None:
+    """0 means "no merged vendor carries an undecided hit" and 1 means "some
+    do"; a list that could not be read is neither (decisions §979)."""
+    result = _run(
+        "list_merged_unresolved_screens.py", *extra, env={"FEOH_DATABASE_URL": UNREACHABLE_DB}
+    )
+    assert result.returncode == 3
+    assert result.stdout == ""
+    assert "could not be read" in result.stderr
