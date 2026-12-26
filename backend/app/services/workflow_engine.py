@@ -410,6 +410,13 @@ async def get_invoice_for_update(
     return invoice
 
 
+def refuse_transition(invoice: Invoice, target: InvoiceStatus, action_name: str) -> None:
+    """Raise the coded 409 :func:`transition_invoice` would refuse with. Writes
+    nothing, so a door can ask before it does anything it cannot take back."""
+    validate_transition(invoice.status, target)
+    _refuse_outside_the_recall(invoice, target, action_name)
+
+
 async def transition_invoice(
     db: AsyncSession,
     invoice: Invoice,
@@ -420,8 +427,7 @@ async def transition_invoice(
     details: dict | None = None,
 ) -> Invoice:
     """Validate and apply a status transition, writing an audit log entry."""
-    validate_transition(invoice.status, target_status)
-    _refuse_outside_the_recall(invoice, target_status, action_name)
+    refuse_transition(invoice, target_status, action_name)
     old_status = invoice.status.value
     if target_status in (InvoiceStatus.ready_for_review, InvoiceStatus.rejected):
         # A review round is counted on the instance, and approvers' links bind
