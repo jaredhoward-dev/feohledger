@@ -277,6 +277,31 @@ def test_exit_codes_gate_a_release_check():
     assert script.Report(rows=[("acme", _row())], unreadable=["globex"]).exit_code == 3
 
 
+async def test_a_tenant_that_fails_in_an_unexpected_way_is_unreadable_not_listed(
+    monkeypatch, capsys
+):
+    """A traceback exits 1, which means "vendors listed". An RDS IAM token that
+    cannot be minted raises neither a driver nor an SQLAlchemy error."""
+
+    class TokenError(Exception):
+        pass
+
+    async def one(_slug):
+        return [("acme", "feoh_acme")]
+
+    async def refuse(_db_name):
+        raise TokenError("host=secret")
+
+    monkeypatch.setattr(script, "tenants", one)
+    monkeypatch.setattr(script, "read_tenant", refuse)
+    assert await script.run(None, as_json=False) == 3
+    monkeypatch.setattr(script, "tenants", refuse)
+    assert await script.run(None, as_json=False) == 3
+    err = capsys.readouterr().err
+    assert "TokenError" in err
+    assert "secret" not in err
+
+
 def test_the_parser_reads_every_tenant_by_default():
     args = script.build_parser().parse_args([])
     assert args.tenant is None

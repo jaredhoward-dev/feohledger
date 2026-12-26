@@ -309,13 +309,23 @@ It prints ids, the status and dates, never a name. Exit 0: none. 1: at least one
 listed. 2: bad arguments or no such tenant. 3: a database could not be read, so
 the list is incomplete.
 
-For each row, open `canonical` in Vendors, re-screen it, and compare it with the
-retired vendor's hit in the screening review queue (`/vendors/screening`). If the
-hit is the canonical's too, block its payments. If it is not, adjudicate the
-retired vendor's result with the reason, which also takes the row off this list.
+For each row:
+
+1. Re-screen the retired vendor (`retired_vendor`). A merge from before
+   migration 0202 took its screens to the canonical without recording whom they
+   judged, so until it is screened again the queue has no hit to show for it and
+   adjudicating answers `sanctions_adjudication_no_screen`. A clear result takes
+   the row off this list.
+2. Still a hit: re-screen `canonical` too, and compare it with the retired
+   vendor's hit in the screening review queue (`/vendors/screening`). If the hit
+   is the canonical's too, block its payments; the row stays listed. If it is
+   not, adjudicate the retired vendor's result with the reason, which takes the
+   row off the list.
+
 `canonical=unresolved` means the merge chain could not be followed: look the
-vendor up by id. `screened_after_merge=yes` means the hit was recorded on a
-vendor already merged away, so it never held an invoice.
+vendor up by id. `screened_after_merge=yes` means the stored screen is newer than
+the merge, as it is after step 1. It does not say whether an earlier hit held
+invoices before the merge.
 
 **A merge never leaves two pending change requests of one type on a vendor.**
 Pending `bank_details` / `tax_id` / `email` requests move with their vendor,

@@ -49,8 +49,8 @@ class MergedUnresolvedScreen:
     #: Where the chain ends: the vendor holding the invoices today. None when
     #: the chain cannot be followed (a missing vendor, a cycle, past the cap).
     canonical_vendor_id: uuid.UUID | None
-    #: The stored screen is newer than the merge: the hit was recorded on a
-    #: vendor already merged away, so it never held an invoice at all.
+    #: The stored screen is newer than the merge. A re-screen replaces the date,
+    #: so this does not say an earlier hit held no invoice before the merge.
     screened_after_merge: bool
 
     def as_dict(self) -> dict[str, str | bool | None]:

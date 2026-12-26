@@ -37,9 +37,7 @@ from pathlib import Path
 if str(Path(__file__).resolve().parent.parent) not in sys.path:
     sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
 
-import asyncpg
 from sqlalchemy import select, text
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.database import _make_tenant_url, control_engine, control_session_factory
@@ -51,10 +49,6 @@ EXIT_CLEAN = 0
 EXIT_FOUND = 1
 EXIT_USAGE = 2
 EXIT_UNREADABLE = 3
-
-#: What "could not be read" looks like: no connection, or a query the database
-#: refused (a tenant behind on migrations).
-_READ_ERRORS = (OSError, asyncpg.PostgresError, SQLAlchemyError)
 
 
 @dataclass
@@ -113,8 +107,11 @@ async def collect(slug: str | None) -> Report:
     for tenant_slug, db_name in await tenants(slug):
         try:
             found = await read_tenant(db_name)
-        except _READ_ERRORS as exc:
-            # The exception's class only: a driver message can quote a DSN.
+        except Exception as exc:  # noqa: BLE001
+            # Whatever it was, this tenant was not read: a traceback would exit
+            # 1, which means "vendors listed". No connection, a tenant behind on
+            # migrations, an RDS IAM token that could not be minted. The
+            # exception's class only: a driver message can quote a DSN.
             print(f"{tenant_slug}: could not be read ({type(exc).__name__}).", file=sys.stderr)
             report.unreadable.append(tenant_slug)
             continue
@@ -166,7 +163,7 @@ def _or_dash(value) -> str:
 async def run(slug: str | None, *, as_json: bool) -> int:
     try:
         report = await collect(slug)
-    except _READ_ERRORS as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"The control plane could not be read ({type(exc).__name__}).", file=sys.stderr)
         return EXIT_UNREADABLE
     if slug is not None and not report.tenants_read and not report.unreadable:
