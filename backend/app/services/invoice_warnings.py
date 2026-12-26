@@ -4019,7 +4019,7 @@ async def _llm_anomaly_check(
     result = answer.result
     flag = None
     if answer.unfinished:
-        flag = warning(ANOMALY_CHECK_UNFINISHED, "warning")
+        flag = warning("anomaly_check_unfinished", "warning")
     elif result is not None and result.is_anomaly and result.reason:
         flag = warning("llm_anomaly", "warning", reason=result.reason)
     if flag is not None:
