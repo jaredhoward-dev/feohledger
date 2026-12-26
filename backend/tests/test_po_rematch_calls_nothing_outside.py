@@ -21,7 +21,7 @@ from app.models.entity import Entity
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
-from app.models.purchase_order import POLineItem, PurchaseOrder
+from app.models.procurement import POLineItem, PurchaseOrder
 from app.models.vendor import Vendor
 from app.services import claude_client, fx_adapters
 from app.services.approval_chain import reporting_gate_amount
