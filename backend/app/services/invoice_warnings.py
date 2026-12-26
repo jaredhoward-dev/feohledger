@@ -426,6 +426,7 @@ async def refresh_warnings(
     erp_po_sync: dict | None = None,
     match_po_on_new: bool = False,
     ahead: OutsideAnswers | None = None,
+    keep_outside_answers: bool = False,
 ) -> list[dict]:
     """Recompute warnings for a single invoice and persist them on the row.
 
@@ -454,6 +455,13 @@ async def refresh_warnings(
     ``outside_answers.OutsideAnswerOutdated`` is raised when one is missing or
     was given about other facts. Without one, both are asked inline.
 
+    ``keep_outside_answers`` is for a refresh caused by something that is not
+    part of either question: a receipt, an inspection or a PO total (decisions
+    §983). Nothing outside is called and nothing is asked. The anomaly finding
+    the invoice carries stays, with its hold (:func:`_keep_anomaly_finding`),
+    and so does its locked rate, or the lack of one
+    (:func:`_refresh_reporting_amount`). Never together with ``ahead``.
+
     Every category this function computes is rebuilt from scratch below —
     but `invoice.warnings` can already carry entries this function doesn't
     own (`UPSTREAM_WARNING_TYPES`, appended by `extraction.run_extraction`
@@ -463,6 +471,8 @@ async def refresh_warnings(
     semantic-duplicate flags would never reach the reviewer or an exception
     row.
     """
+    if keep_outside_answers and ahead is not None:
+        raise ValueError("a refresh either keeps the outside answers or is given new ones")
     warnings: list[dict] = _rederive_header_arithmetic(
         invoice,
         [w for w in (invoice.warnings or []) if w.get("type") in UPSTREAM_WARNING_TYPES],
@@ -734,7 +744,9 @@ async def refresh_warnings(
             # behind a per-org flag. When the rule fires, the LLM's
             # explanation rides the warning message so the reviewer
             # sees *why* — vital for AI-derived flags to be actionable.
-            if cfg["llm_anomaly_enabled"]:
+            if keep_outside_answers:
+                await _keep_anomaly_finding(db, invoice, warnings, org_settings)
+            elif cfg["llm_anomaly_enabled"]:
                 await _llm_anomaly_check(db, invoice, vendor, warnings, org_settings, ahead=ahead)
 
     # Missing data (no amount after extraction)
@@ -834,7 +846,9 @@ async def refresh_warnings(
     # The rate is snapshotted on the row (see currency_conversion) and never
     # recomputed for an already-locked row, so historical totals stay stable.
     # Best-effort: an FX failure must never block saving an invoice.
-    await _refresh_reporting_amount(invoice, org_settings, ahead=ahead)
+    await _refresh_reporting_amount(
+        invoice, org_settings, ahead=ahead, keep_rate=keep_outside_answers
+    )
 
     # Persist
     invoice.warnings = warnings or None
@@ -1400,7 +1414,11 @@ async def _withdraw_unsupported_rows(
 
 
 async def _refresh_reporting_amount(
-    invoice: Invoice, org_settings: dict | None, *, ahead: OutsideAnswers | None = None
+    invoice: Invoice,
+    org_settings: dict | None,
+    *,
+    ahead: OutsideAnswers | None = None,
+    keep_rate: bool = False,
 ) -> None:
     """Materialize `invoice.reporting_*` for the org's reporting currency.
 
@@ -1408,7 +1426,12 @@ async def _refresh_reporting_amount(
     import. Swallows FX/adapter errors (logged) — a missing rate leaves the
     reporting fields NULL and the rollup falls back to face value for that one
     row rather than failing the whole save. With ``ahead``, no provider is
-    called: a needed rate nobody asked for raises ``RateAnswerOutdated``."""
+    called: a needed rate nobody asked for raises ``RateAnswerOutdated``.
+
+    ``keep_rate`` calls no provider either: an invoice that needs a rate is left
+    without one, as when the provider cannot be read, until its next own save.
+    The amount gates read that as not expressible and fail closed
+    (``approval_chain.reporting_gate_amount``)."""
     if invoice.amount is None:
         return
     from app.services.currency_conversion import (
@@ -1424,6 +1447,9 @@ async def _refresh_reporting_amount(
         pair = reporting_rate_pair(invoice, reporting_currency=reporting_currency)
         rate = None
         if pair is not None:
+            if keep_rate:
+                clear_lock_for_another_currency(invoice, reporting_currency=reporting_currency)
+                return
             if ahead is None:
                 rate = await fetch_reporting_rate(
                     pair, org_settings=org_settings, organization_id=invoice.organization_id
@@ -1498,6 +1524,14 @@ async def refresh_invoices_citing_pos(
 
     ``skip_settled`` leaves ``paid`` / ``done`` invoices alone without the
     rest of ``erp_po_sync``'s narrowing (the PO currency backfill).
+    No walk calls anything outside, whatever locks its caller holds (decisions
+    §983). What brings a caller here (a receipt, an inspection, a PO's total) is
+    in neither outside question: the anomaly model is shown the invoice's own
+    fields and the vendor's approved invoices, and a rate depends on the
+    currency pair. So each refresh keeps the invoice's anomaly finding and rate
+    as they stand (``refresh_warnings(keep_outside_answers=True)``) and
+    recomputes everything else.
+
     ``matching_only`` re-runs only the PO match (:func:`refresh_po_match_only`)
     instead of every warning check — for a caller whose write moved nothing
     else an invoice's warnings read. Returns how many invoices were refreshed.
@@ -1524,9 +1558,19 @@ async def refresh_invoices_citing_pos(
         if lock_invoices:
             query = query.with_for_update(of=Invoice).execution_options(populate_existing=True)
         invoices = (await db.execute(query)).scalars().all()
-        refresh = refresh_po_match_only if matching_only else refresh_warnings
         for inv in invoices:
-            await refresh(db, inv, org_settings=org_settings, erp_po_sync=erp_po_sync)
+            if matching_only:
+                await refresh_po_match_only(
+                    db, inv, org_settings=org_settings, erp_po_sync=erp_po_sync
+                )
+            else:
+                await refresh_warnings(
+                    db,
+                    inv,
+                    org_settings=org_settings,
+                    erp_po_sync=erp_po_sync,
+                    keep_outside_answers=True,
+                )
         refreshed = len(invoices)
 
     if not best_effort:
@@ -3959,3 +4003,28 @@ async def _llm_anomaly_check(
         await _ensure_exception(
             db, invoice, "fraud_flag", "warning", flag, org_settings=org_settings
         )
+
+
+async def _keep_anomaly_finding(
+    db: AsyncSession, invoice: Invoice, warnings: list[dict], org_settings: dict | None
+) -> None:
+    """Carry the anomaly finding ``invoice`` already has through a refresh that
+    does not ask the model (decisions §983).
+
+    The refresh rebuilds ``invoice.warnings``, so skipping the rule would erase
+    the finding. It goes through ``_ensure_exception`` as a fresh answer with
+    the same words would: an open hold on the same facts stays the same row, one
+    a person cleared stays cleared, and a finding whose hold another
+    ``fraud_flag`` row was standing in for gets its own once that row closes.
+
+    A rule the org has switched off drops the finding, as on any refresh. With
+    no settings to read, the default (off) is a guess, so the finding stays.
+    """
+    if org_settings is not None and not llm_anomaly_enabled(org_settings):
+        return
+    for flag in invoice.warnings or []:
+        if flag.get("code") == "llm_anomaly":
+            warnings.append(flag)
+            await _ensure_exception(
+                db, invoice, "fraud_flag", "warning", flag, org_settings=org_settings
+            )
