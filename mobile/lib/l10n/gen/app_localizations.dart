@@ -6431,6 +6431,12 @@ abstract class AppLocalizations {
   /// **'This invoice could not be changed to {status}.'**
   String codedRefusalInvoiceBulkRefused(String status);
 
+  /// Coded refusal `invoice_checks_unsettled`: an invoice not saved or moved because its checks got no answer that still fits it.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice\'s checks could not be completed: the data they depend on kept changing, or an outside service took too long. No change to it was saved. Please try again.'**
+  String get codedRefusalInvoiceChecksUnsettled;
+
   /// Coded refusal `invoice_required_fields_missing`: a bulk submit for review skipped for missing fields.
   ///
   /// In en, this message translates to:

@@ -4480,6 +4480,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'This invoice\'s checks could not be completed: the data they depend on kept changing, or an outside service took too long. No change to it was saved. Please try again.';
+
+  @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {
     return 'Required fields missing: $fields';
   }

@@ -4505,6 +4505,10 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'Não foi possível concluir as verificações desta fatura: os dados de que elas dependem continuaram mudando ou um serviço externo demorou demais. Nenhuma alteração nela foi salva. Tente novamente.';
+
+  @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {
     return 'Campos obrigatórios ausentes: $fields';
   }
@@ -10907,6 +10911,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String codedRefusalInvoiceBulkRefused(String status) {
     return 'Não foi possível alterar esta fatura para $status.';
   }
+
+  @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'Não foi possível concluir as verificações desta fatura: os dados de que elas dependem continuaram mudando ou um serviço externo demorou demais. Nenhuma alteração nela foi salva. Tente novamente.';
 
   @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {

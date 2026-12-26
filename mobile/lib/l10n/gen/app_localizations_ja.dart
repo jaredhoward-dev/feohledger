@@ -4305,6 +4305,10 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'この請求書のチェックを完了できませんでした。必要なデータが変わり続けたか、外部サービスの応答に時間がかかりすぎました。この請求書への変更は保存されていません。もう一度お試しください。';
+
+  @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {
     return '必須項目が入力されていません：$fields';
   }

@@ -493,6 +493,10 @@ void main() {
       de.codedRefusalInvoiceRecallOneAtATime,
     );
     expect(
+      localizeCodedRefusal(de, refusal('invoice_checks_unsettled')),
+      de.codedRefusalInvoiceChecksUnsettled,
+    );
+    expect(
       localizeCodedRefusal(de, refusal('invoice_once_approved_not_reread')),
       de.codedRefusalInvoiceOnceApprovedNotReread,
     );

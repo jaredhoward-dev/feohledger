@@ -4505,6 +4505,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'No se pudieron completar las comprobaciones de esta factura: los datos de los que dependen no dejaban de cambiar o un servicio externo tardó demasiado. No se guardó ningún cambio en ella. Inténtelo de nuevo.';
+
+  @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {
     return 'Faltan campos obligatorios: $fields';
   }

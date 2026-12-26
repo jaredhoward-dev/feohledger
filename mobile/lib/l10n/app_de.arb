@@ -1009,6 +1009,7 @@
   "codedRefusalInvoiceStatusImmutable": "Diese Rechnung hat den Status {status} und kann nicht mehr geändert werden.",
   "codedRefusalInvoiceRecallOneAtATime": "Eine Genehmigung wird je Rechnung einzeln und mit Begründung zurückgenommen: Verwenden Sie „Genehmigung zurücknehmen“ an der Rechnung.",
   "codedRefusalInvoiceBulkRefused": "Diese Rechnung konnte nicht auf {status} gesetzt werden.",
+  "codedRefusalInvoiceChecksUnsettled": "Die Prüfungen dieser Rechnung konnten nicht abgeschlossen werden: Die zugrunde liegenden Daten haben sich immer wieder geändert oder ein externer Dienst hat zu lange gebraucht. An der Rechnung wurde nichts gespeichert. Bitte versuchen Sie es erneut.",
   "codedRefusalInvoiceRequiredFieldsMissing": "Pflichtfelder fehlen: {fields}",
   "codedRefusalInvoiceTransitionInvalid": "Diese Rechnung kann nicht von {from} zu {to} wechseln.",
   "codedRefusalInvoiceTransitionRecallOnly": "Diese Rechnung kann nur durch Zurücknehmen ihrer Genehmigung von {from} zu {to} wechseln, eine Rechnung nach der anderen: Verwenden Sie „Genehmigung zurücknehmen“ an der Rechnung.",
