@@ -2625,6 +2625,9 @@ export const en = {
 	'catalogs.punchout.toast.startFailed': 'Could not start punch-out',
 	'catalogs.punchout.toast.noCartYet':
 		'No cart returned yet — finish shopping at the supplier, then refresh.',
+	// A discarded or expired session (decisions §970).
+	'catalogs.punchout.sessionClosed':
+		'This session is closed, so a cart sent from it is not accepted. Start a new session to shop again.',
 	// A session that has waited with no cart: an unverified return writes nothing
 	// to it, so the panel says what to check (decisions §913).
 	'catalogs.punchout.cartNotArrived':

@@ -2470,6 +2470,8 @@ export const messages = {
 	'catalogs.punchout.toast.startFailed': 'No se pudo iniciar el punch-out',
 	'catalogs.punchout.toast.noCartYet':
 		'Aún no se ha devuelto ningún carrito: termine de comprar con el proveedor y luego actualice.',
+	'catalogs.punchout.sessionClosed':
+		'Esta sesión está cerrada, por lo que no se acepta un carrito enviado desde ella. Inicie una sesión nueva para volver a comprar.',
 	'catalogs.punchout.cartNotArrived':
 		"No ha llegado ningún carrito a este espacio de trabajo. Si ya envió el carrito desde el sitio del proveedor, no se aceptó como procedente del proveedor. Pida a un administrador que revise la dirección de retorno y el secreto de firma acordados con el proveedor, y vuelva a enviar el carrito.",
 	'catalogs.punchout.toast.refreshFailed': 'No se pudo actualizar la sesión',

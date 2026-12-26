@@ -2436,6 +2436,8 @@ export const messages = {
 	'catalogs.punchout.toast.startFailed': 'パンチアウトを開始できませんでした',
 	'catalogs.punchout.toast.noCartYet':
 		'カートはまだ返されていません — サプライヤーでの買い物を完了してから更新してください。',
+	'catalogs.punchout.sessionClosed':
+		'このセッションは終了しているため、ここから送信されたカートは受け付けられません。買い物をやり直すには新しいセッションを開始してください。',
 	'catalogs.punchout.cartNotArrived':
 		"このワークスペースにカートが届いていません。サプライヤーのサイトからすでにカートを送信した場合、サプライヤーからのものとして受け付けられませんでした。サプライヤーと取り決めた返送先アドレスと署名シークレットを管理者に確認してもらい、カートをもう一度送信してください。",
 	'catalogs.punchout.toast.refreshFailed': 'セッションを更新できませんでした',

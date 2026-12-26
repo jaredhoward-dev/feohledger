@@ -2470,6 +2470,8 @@ export const messages = {
 	'catalogs.punchout.toast.startFailed': 'Punch-out konnte nicht gestartet werden',
 	'catalogs.punchout.toast.noCartYet':
 		'Noch kein Warenkorb zurückgekehrt — schließen Sie den Einkauf beim Lieferanten ab und aktualisieren Sie dann.',
+	'catalogs.punchout.sessionClosed':
+		'Diese Sitzung ist geschlossen; ein daraus gesendeter Warenkorb wird nicht angenommen. Starten Sie eine neue Sitzung, um erneut einzukaufen.',
 	'catalogs.punchout.cartNotArrived':
 		"In diesem Arbeitsbereich ist kein Warenkorb angekommen. Falls Sie den Warenkorb auf der Website des Lieferanten bereits gesendet haben, wurde er nicht als vom Lieferanten stammend anerkannt. Bitten Sie einen Administrator, die mit dem Lieferanten vereinbarte Rücksendeadresse und das Signaturgeheimnis zu prüfen, und senden Sie den Warenkorb dann erneut.",
 	'catalogs.punchout.toast.refreshFailed': 'Sitzung konnte nicht aktualisiert werden',
