@@ -127,6 +127,39 @@ mutates state itself.
      a refusal, and propagates. See § Every refusal ends in a decision row.
 5. Persist one `AgentDecision`, commit.
 
+These steps are one attempt (`_run_once`). `run_agent` starts them again when an
+outside answer is missing: see the next section.
+
+### Nothing outside is called while a run holds its locks
+
+A run holds the invoice's live payments, the invoice and the exception row from
+its first statement to its commit. Three answers can come from an outside
+service: an exchange rate, the opt-in `llm_anomaly` rule's verdict, and the
+optional wording of the rationale. None is asked for inside a run
+(`docs/decisions.md` §982, extending §934):
+
+1. The resolver raises when it lacks an answer. `missing_po_v1` and
+   `multi_po_split_v1` do so at `outside_answers.settle`: after the link is made
+   (it can set the vendor, and with it what the model is shown), after their own
+   refusals and a first check that the link matches cleanly, and before anything
+   is audited. `build_rationale` raises `RationaleNeeded` from `evaluate`.
+2. `run_agent` rolls the **whole transaction** back. A savepoint would keep the
+   locks. It is safe because the route has written nothing before the run.
+3. It asks with no transaction open, then starts again from the locks. The
+   exception, the invoice and the purchase orders are read and judged anew, so a
+   change made meanwhile is found: a different fix, an escalation, or a 409 when
+   someone else resolved the exception or deleted the invoice.
+
+The checks are asked about `OUTSIDE_ASK_ATTEMPTS` (3) times. If the invoice
+still keeps changing, the run escalates with that reason; it never approves
+unchecked and never answers 503. A wording already asked for is reused by the
+later attempts, and after 3 different wordings the template is used.
+
+**Not covered:** `amount_mismatch_v1` and `gl_coding_v1` approve with
+corrections, and `review.approve_invoice` re-checks those itself, still asking
+inline (`docs/followups.md`). A new resolver that calls `refresh_warnings` takes
+`ahead`, calls `settle`, and passes its result on.
+
 ### Every refusal ends in a decision row
 
 `resolver.apply` finishes in `review.approve_invoice`, which enforces controls
@@ -422,7 +455,8 @@ rather than escalating a blank.
   when absent), mirroring how `po_matching` resolves a PO. `apply` re-locks the
   invoice, re-asserts `ready_for_review`, re-verifies the live match is still
   `no_po`, re-fetches the **exact** PO chosen in `evaluate` (bailing if it
-  vanished / is no longer `open`), re-points `po_number`, calls
+  vanished / is no longer `open`), re-points `po_number`, checks that the link
+  matches cleanly, settles the outside answers, calls
   `invoice_warnings.refresh_warnings` to refresh `po_match`, and requires the
   post-link match to be a clean `matched` before approving through
   `review.approve_invoice` (with the triggering user's real `actor_roles`). It **never adjusts the
@@ -502,7 +536,8 @@ or three POs. This is the deferred *"Multi-PO split matching"* follow-up to
   ever approved, as `missing_po_v1` does), records the set in
   **`invoice.split_po_ids`** (append only; its one writer; the approval door's
   receiver / inspector sets read the split's POs from it, decisions §433), then
-  re-matches through `refresh_warnings` as `missing_po_v1` does. The matcher
+  re-matches through `refresh_warnings` as `missing_po_v1` does, its outside
+  answers settled first. The matcher
   reads a split from its legs while the reference names them
   (`po-matching.md` § A multi-PO split is matched against its legs), so the
   `po_match` it writes is the matcher's own — the same one every later refresh
@@ -586,7 +621,9 @@ configured (FeohLedger's own key, `FEOH_ANTHROPIC_API_KEY`, via
 `services/claude_client`, with `FEOH_EXTRACTION_MODEL`; or a `claude_vision` BYOK org's own key, never another
 provider's), and there is **zero network call** in the local default. The call
 goes through the Anthropic SDK (`claude_client.open_claude_client`), one 30 s
-attempt with no retries; every SDK error falls back to the template. The *decision* (action + confidence + amount change) is 100%
+attempt with no retries; every SDK error falls back to the template. Inside an
+agent run it is made with no lock held (§ Nothing outside is called while a run
+holds its locks). The *decision* (action + confidence + amount change) is 100%
 rules-derived — the LLM only rewords the rationale string.
 
 ## API
