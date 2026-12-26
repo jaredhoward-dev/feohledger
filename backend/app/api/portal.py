@@ -636,7 +636,7 @@ async def get_my_invoice_file(
     status_code=status.HTTP_202_ACCEPTED,
     responses=refusal_responses(
         {
-            400: "The file is empty, too large, or not an accepted type.",
+            400: "The file is too large or not an accepted type.",
             404: "The signed-in login's vendor no longer exists.",
         }
     ),
@@ -703,8 +703,6 @@ async def _submit_invoice_once(
     db.add(invoice)
     await db.flush()
 
-    instance = await create_workflow_instance(db, invoice)
-
     extraction_enabled = await is_step_enabled(db, vendor.organization_id, "extraction")
     if not extraction_enabled:
         # This branch runs the checks itself. Nothing is stored or audited yet,
@@ -723,6 +721,11 @@ async def _submit_invoice_once(
     invoice.file_key = file_key
     invoice.file_url = file_url
     invoice.file_sha256 = file_sha256
+
+    # After `settle`, since it audits the arm a running experiment gives the
+    # invoice, and after the upload, since it locks the workflow definition and
+    # that experiment's row until the commit, which every other create waits on.
+    instance = await create_workflow_instance(db, invoice)
 
     source_details = {
         "actor_type": "vendor_user",
@@ -798,7 +801,7 @@ async def _submit_invoice_once(
     status_code=status.HTTP_202_ACCEPTED,
     responses=refusal_responses(
         {
-            400: "The file is empty, too large, or not an accepted type.",
+            400: "The file is too large or not an accepted type.",
             404: "No such invoice of the signed-in vendor.",
             409: "The invoice is not rejected.",
         }
@@ -1549,8 +1552,15 @@ async def _flip_purchase_order_once(
             )
         )
 
-    instance = await create_workflow_instance(db, invoice)
     extraction_enabled = await is_step_enabled(db, vendor.organization_id, "extraction")
+    if not extraction_enabled:
+        # Every refusal is behind us and nothing is audited yet: an attempt
+        # that ends here takes its insert, and the claim it holds on the
+        # `po-flip:` marker, with it (decisions §976). Before the instance,
+        # which audits the arm a running experiment gives the invoice.
+        ahead = await settle(db, invoice, org_settings=org_settings, known=ahead)
+
+    instance = await create_workflow_instance(db, invoice)
     source_details = {
         "actor_type": "vendor_user",
         "vendor_user_id": str(caller.id),
@@ -1587,10 +1597,6 @@ async def _flip_purchase_order_once(
         )
         message = "Invoice created from PO. Processing in progress."
     else:
-        # Every refusal is behind us and nothing is audited yet: an attempt
-        # that ends here takes its insert, and the claim it holds on the
-        # `po-flip:` marker, with it (decisions §976).
-        ahead = await settle(db, invoice, org_settings=org_settings, known=ahead)
         await create_workflow_step(db, instance, "upload")
         await dispatch_audit(
             db,
