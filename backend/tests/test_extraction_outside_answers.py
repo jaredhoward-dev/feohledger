@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import func, inspect, select
 
+from app.api.enrichment import _dispute_input
 from app.models.entity import Entity
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceLineItem, InvoiceStatus
@@ -42,6 +43,7 @@ from app.services.invoice_warnings import (
 )
 from app.services.llm_fraud_detection import AnomalyResult
 from app.services.outside_answers import OutsideAnswers
+from app.services.vendor_risk_scoring import _open_fraud_flag_count
 from tests.test_invoice_save_outside_answers import (
     CLEAN,
     FLAGGED,
@@ -401,6 +403,14 @@ async def test_a_check_that_cannot_be_asked_does_not_fail_the_read(realdb, monke
     assert (await _invoice(mk, invoice_id)).status == InvoiceStatus.ready_for_review
     [hold] = await _holds(mk, invoice_id)
     assert (hold.status, hold.description_code) == ("open", ANOMALY_CHECK_UNFINISHED)
+    # The rate was read before the question that failed, and is kept.
+    invoice = await _invoice(mk, invoice_id)
+    assert invoice.reporting_fx_rate == RATES["EUR"]
+    # Our failure is not the vendor's.
+    async with mk() as s:
+        assert await _open_fraud_flag_count(s, invoice.vendor_id) == 0
+        counted = await _dispute_input(s, vendor_id=invoice.vendor_id, entity_id=None)
+    assert counted["exception_invoices"] == 0
 
 
 @pytest.mark.parametrize(

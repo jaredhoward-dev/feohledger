@@ -204,7 +204,11 @@ async def _ask_rationale(
     template: str,
     facts: dict,
 ) -> str:
-    cfg = await _resolve_config(org_settings, organization_id=organization_id)
+    try:
+        cfg = await _resolve_config(org_settings, organization_id=organization_id)
+    except Exception as exc:  # noqa: BLE001 — the wording decides nothing
+        logger.warning("Agent rationale: settings not read (%s)", type(exc).__name__)
+        return template
     if not cfg.get("enabled"):
         return template  # local-first default: deterministic, no network.
 

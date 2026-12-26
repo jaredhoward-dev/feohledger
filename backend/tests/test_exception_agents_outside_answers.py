@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import delete, select, text
 
+from app.config import settings
 from app.models.agent_decision import AgentDecision
 from app.models.entity import Entity
 from app.models.exception import Exception as APException
@@ -491,3 +492,14 @@ async def test_a_rationale_that_keeps_changing_falls_back_to_the_template(realdb
     assert decision.rationale.startswith("Linked invoice to purchase order")
     assert str(1000 + limit) in decision.rationale
     assert len(fake.calls) == limit
+
+
+async def test_a_rationale_whose_settings_cannot_be_read_uses_the_template(monkeypatch):
+    monkeypatch.setattr(settings, "exception_agent_rationale_enabled", True)
+    monkeypatch.setattr(
+        llm_rationale, "_resolve_config", AsyncMock(side_effect=RuntimeError("store away"))
+    )
+    with llm_rationale.rationales_asked_by_caller() as asked:
+        question = llm_rationale.RationaleQuestion(uuid.uuid4(), "The template.", "{}")
+        await asked.ask(question, org_settings={})
+        assert asked.answers == {question: "The template."}

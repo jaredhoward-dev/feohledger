@@ -27,6 +27,7 @@ from app.models.invoice_status import (
 )
 from app.models.procurement import PurchaseOrder, po_currency_code
 from app.services.invoice_warning_catalog import (
+    ANOMALY_CHECK_UNFINISHED,
     exception_finding,
     exception_findings,
     warning,
@@ -3896,9 +3897,6 @@ async def _retirable_rows(
         retirable.append(row)
     return retirable
 
-
-#: The anomaly check was given up on and nobody has judged the bill (§981).
-ANOMALY_CHECK_UNFINISHED = "anomaly_check_unfinished"
 
 #: Findings that keep an exception row of their own, never folded into another
 #: open row of their type, and into which no other finding folds. Clearing a

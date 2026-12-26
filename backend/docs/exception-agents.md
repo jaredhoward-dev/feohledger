@@ -623,8 +623,8 @@ configured (FeohLedger's own key, `FEOH_ANTHROPIC_API_KEY`, via
 provider's), and there is **zero network call** in the local default. The call
 goes through the Anthropic SDK (`claude_client.open_claude_client`), one 30 s
 attempt with no retries; every SDK error falls back to the template. Inside an
-agent run it is made with no lock held (§ Nothing outside is called while a run
-holds its locks). The *decision* (action + confidence + amount change) is 100%
+agent run it is made with no lock held (§ A run asks outside with its
+locks released). The *decision* (action + confidence + amount change) is 100%
 rules-derived — the LLM only rewords the rationale string.
 
 ## API

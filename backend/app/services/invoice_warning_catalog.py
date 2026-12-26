@@ -75,6 +75,11 @@ ParamKind = Literal["text", "currency", "money", "number", "percent", "count", "
 UNKNOWN_CURRENCY = ""
 
 
+#: The anomaly check was given up on and nobody has judged the bill (decisions
+#: §981). A hold on the bill, but our failure: it never counts against the vendor.
+ANOMALY_CHECK_UNFINISHED = "anomaly_check_unfinished"
+
+
 @dataclass(frozen=True)
 class WarningSpec:
     """One distinct warning sentence, and how a client re-renders it."""
@@ -285,7 +290,7 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
     ),
     # The check above, given up on (decisions §981): nobody has judged the bill.
     WarningSpec(
-        "anomaly_check_unfinished",
+        ANOMALY_CHECK_UNFINISHED,
         "fraud_llm_anomaly",
         "The automatic anomaly check could not be completed. Compare this invoice "
         "with the vendor's earlier ones",

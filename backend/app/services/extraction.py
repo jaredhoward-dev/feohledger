@@ -14,7 +14,7 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -364,9 +364,15 @@ class _OutsideChecks:
         await db.commit()
         self.asked += 1
         try:
-            self.answers = await ask_outside(
-                questions, org_settings=self.org_settings, known=self.answers
-            )
+            # One at a time, so a question that cannot be put does not lose the
+            # answer to the other.
+            for question in (
+                replace(questions, anomaly_facts=None),
+                replace(questions, rate_pair=None),
+            ):
+                self.answers = await ask_outside(
+                    question, org_settings=self.org_settings, known=self.answers
+                )
         except Exception as exc:  # noqa: BLE001 — recorded on the invoice; the read is kept
             # Not even asked (the model's settings could not be read, say).
             # The next pass finds the answer still missing and lands without it.
