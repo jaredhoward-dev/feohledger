@@ -47,7 +47,6 @@ from tests.test_invoice_save_outside_answers import (
     FLAGGED,
     RATES,
     _assert_nothing_held,
-    _holds,
     _invoice,
     _model,
     _provider,
@@ -193,6 +192,18 @@ async def _stored(mk, model, invoice_id):
         return await s.scalar(
             select(func.count()).select_from(model).where(model.invoice_id == invoice_id)
         )
+
+
+async def _holds(mk, invoice_id):
+    """Every fraud hold on the bill, whatever its finding and status."""
+    async with mk() as s:
+        rows = await s.execute(
+            select(APException).where(
+                APException.invoice_id == invoice_id,
+                APException.exception_type == "fraud_flag",
+            )
+        )
+        return list(rows.scalars())
 
 
 async def _landed(mk, invoice_id):
@@ -388,7 +399,8 @@ async def test_a_check_that_cannot_be_asked_does_not_fail_the_read(realdb, monke
     assert config.await_count == 1
     await _assert_read_kept_once(mk, invoice_id, reader)
     assert (await _invoice(mk, invoice_id)).status == InvoiceStatus.ready_for_review
-    assert len(await _holds(mk, invoice_id)) == 1
+    [hold] = await _holds(mk, invoice_id)
+    assert (hold.status, hold.description_code) == ("open", ANOMALY_CHECK_UNFINISHED)
 
 
 @pytest.mark.parametrize(

@@ -3258,6 +3258,10 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      '自動の異常チェックを完了できませんでした。この請求書を仕入先の過去の請求書と比較してください';
+
+  @override
   String invoiceWarningLlmAnomaly(String reason) {
     return 'AI が検知した異常: $reason';
   }

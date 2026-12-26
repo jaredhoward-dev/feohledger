@@ -3443,6 +3443,10 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      'Die automatische Anomalieprüfung konnte nicht abgeschlossen werden. Vergleichen Sie diese Rechnung mit früheren Rechnungen des Lieferanten';
+
+  @override
   String invoiceWarningLlmAnomaly(String reason) {
     return 'Von der KI gemeldete Anomalie: $reason';
   }

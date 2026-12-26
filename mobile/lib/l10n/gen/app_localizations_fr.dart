@@ -3458,6 +3458,10 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      'La vérification automatique des anomalies n’a pas pu être terminée. Comparez cette facture avec les précédentes du fournisseur';
+
+  @override
   String invoiceWarningLlmAnomaly(String reason) {
     return 'Anomalie signalée par l’IA : $reason';
   }

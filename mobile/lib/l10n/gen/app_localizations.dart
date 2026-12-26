@@ -5172,6 +5172,12 @@ abstract class AppLocalizations {
     String mean,
   );
 
+  /// No description provided for @invoiceWarningAnomalyCheckUnfinished.
+  ///
+  /// In en, this message translates to:
+  /// **'The automatic anomaly check could not be completed. Compare this invoice with the vendor\'s earlier ones'**
+  String get invoiceWarningAnomalyCheckUnfinished;
+
   /// No description provided for @invoiceWarningLlmAnomaly.
   ///
   /// In en, this message translates to:

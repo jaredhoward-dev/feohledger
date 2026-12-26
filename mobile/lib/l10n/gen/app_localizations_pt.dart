@@ -3449,6 +3449,10 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      'Não foi possível concluir a verificação automática de anomalias. Compare esta fatura com as anteriores do fornecedor';
+
+  @override
   String invoiceWarningLlmAnomaly(String reason) {
     return 'Anomalia sinalizada pela IA: $reason';
   }
@@ -9855,6 +9859,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   ) {
     return 'O valor $amount está $sigmaσ acima da média histórica deste fornecedor ($mean)';
   }
+
+  @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      'Não foi possível concluir a verificação automática de anomalias. Compare esta fatura com as anteriores do fornecedor';
 
   @override
   String invoiceWarningLlmAnomaly(String reason) {
