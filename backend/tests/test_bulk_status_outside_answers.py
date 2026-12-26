@@ -238,7 +238,6 @@ async def test_a_payment_made_during_the_ask_still_blocks_the_close(realdb, monk
                     invoice_id=invoice.id,
                     entity_id=invoice.entity_id,
                     amount=invoice.amount,
-                    currency="EUR",
                     method="ach",
                     status="pending",
                 )
