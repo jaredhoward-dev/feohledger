@@ -89,7 +89,10 @@ async def _setup(realdb, *, rule=True):
             await s.execute(select(Entity.id).where(Entity.is_default.is_(True)))
         ).scalar_one()
         vendor = Vendor(organization_id=org_id, name="Rematch Co", entity_id=entity_id)
+        s.add(vendor)
+        await s.flush()
         po = PurchaseOrder(
+            vendor_id=vendor.id,
             po_number=PO,
             total=Decimal("1024.68"),
             currency="EUR",
@@ -97,7 +100,7 @@ async def _setup(realdb, *, rule=True):
             organization_id=org_id,
             entity_id=entity_id,
         )
-        s.add_all([vendor, po])
+        s.add(po)
         await s.flush()
         line = POLineItem(po_id=po.id, description="Racket", quantity=Decimal("10"))
 
@@ -207,13 +210,28 @@ def _finding(invoice):
     return [w for w in invoice.warnings or [] if w.get("code") == "llm_anomaly"]
 
 
-@pytest.mark.parametrize("door", ["receipt", "cancel", "inspection", "qms_sync", "erp_sync"])
+#: What each door does to the PO match, and the hold's status before and after.
+DOORS = {
+    "receipt": ("po_mismatch", None, "open"),
+    "rest_of_delivery": ("po_mismatch", "open", "resolved"),
+    "cancel": ("po_mismatch", None, "open"),
+    "inspection": ("quality_hold", None, "open"),
+    "qms_sync": ("quality_hold", None, "open"),
+    "erp_sync": ("po_mismatch", None, "open"),
+}
+
+
+@pytest.mark.parametrize("door", DOORS)
 async def test_a_rematch_asks_nothing_and_keeps_the_finding_its_hold_and_the_missing_rate(
     realdb, monkeypatch, outside, door
 ):
     settings = await _settings(realdb)
     ctx = await _setup(realdb)
-    receipt_id = await _receive(realdb, ctx) if door == "cancel" else None
+    exception_type, status_before, status_after = DOORS[door]
+    if door == "cancel":
+        receipt_id = await _receive(realdb, ctx, "10")
+    elif door == "rest_of_delivery":
+        await _receive(realdb, ctx, "2")
     before = {}
     for invoice_id in ctx.ids:
         await _save(realdb, invoice_id)
@@ -221,12 +239,16 @@ async def test_a_rematch_asks_nothing_and_keeps_the_finding_its_hold_and_the_mis
         [hold] = await _rows(ctx, invoice_id, "fraud_flag")
         assert flag["params"] == {"reason": REASON}
         before[invoice_id] = (flag, hold)
+        match_holds = await _rows(ctx, invoice_id, exception_type)
+        assert [h.status for h in match_holds] == ([status_before] if status_before else [])
     outside.asked.clear()
     # Would be locked onto the invoice if anything asked.
     outside.rate = Decimal("1.10000000")
 
     if door == "receipt":
-        await _receive(realdb, ctx)
+        await _receive(realdb, ctx, "2")
+    elif door == "rest_of_delivery":
+        await _receive(realdb, ctx, "8")
     elif door == "cancel":
         await _cancel(realdb, ctx, receipt_id)
     elif door == "inspection":
@@ -238,11 +260,10 @@ async def test_a_rematch_asks_nothing_and_keeps_the_finding_its_hold_and_the_mis
 
     # The callers swallow a failed ask, so the calls are counted.
     assert outside.asked == []
-    # The re-match did run, and its own finding moved.
-    exception_type = "quality_hold" if door in ("inspection", "qms_sync") else "po_mismatch"
+    # The re-match did run, and moved its own hold.
     for invoice_id in ctx.ids:
         [match_hold] = await _rows(ctx, invoice_id, exception_type)
-        assert match_hold.status == ("resolved" if door == "cancel" else "open")
+        assert match_hold.status == status_after
 
         flag, hold = before[invoice_id]
         invoice = await _invoice(ctx, invoice_id)
