@@ -1992,14 +1992,7 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String workflowDetailDelaySummary(String hours) {
-    return 'Verzögerung $hours Std.';
-  }
-
-  @override
-  String workflowDetailConditionSummary(String field) {
-    return 'Bei $field';
-  }
+  String get workflowDetailStepNotRun => 'Wird bei Rechnungen nicht ausgeführt';
 
   @override
   String get cashFlowTitle => 'Cashflow-Prognose';

@@ -2001,14 +2001,7 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String workflowDetailDelaySummary(String hours) {
-    return 'Délai $hours h';
-  }
-
-  @override
-  String workflowDetailConditionSummary(String field) {
-    return 'Sur $field';
-  }
+  String get workflowDetailStepNotRun => 'Non exécutée sur les factures';
 
   @override
   String get cashFlowTitle => 'Prévision de trésorerie';

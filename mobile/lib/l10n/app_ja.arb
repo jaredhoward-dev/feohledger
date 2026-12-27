@@ -499,8 +499,7 @@
   "workflowDetailStepEnabled": "有効",
   "workflowDetailStepDisabled": "無効",
   "workflowDetailApproverCount": "{count, plural, other {承認者{count}人}}",
-  "workflowDetailDelaySummary": "遅延 {hours} 時間",
-  "workflowDetailConditionSummary": "{field} で",
+  "workflowDetailStepNotRun": "請求書では実行されません",
   "cashFlowTitle": "キャッシュフロー予測",
   "cashFlowErrorPrefix": "エラー: {error}",
   "@cashFlowErrorPrefix": {

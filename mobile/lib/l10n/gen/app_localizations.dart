@@ -3121,17 +3121,11 @@ abstract class AppLocalizations {
   /// **'{count, plural, one {{count} approver} other {{count} approvers}}'**
   String workflowDetailApproverCount(int count);
 
-  /// No description provided for @workflowDetailDelaySummary.
+  /// Marks a stored step of a kind nothing runs (a condition, webhook, email or delay). The web's words: workflows.builder.notRun.badge.
   ///
   /// In en, this message translates to:
-  /// **'Delay {hours} h'**
-  String workflowDetailDelaySummary(String hours);
-
-  /// No description provided for @workflowDetailConditionSummary.
-  ///
-  /// In en, this message translates to:
-  /// **'On {field}'**
-  String workflowDetailConditionSummary(String field);
+  /// **'Not run on invoices'**
+  String get workflowDetailStepNotRun;
 
   /// No description provided for @cashFlowTitle.
   ///
