@@ -147,6 +147,7 @@ export const messages = {
 	'refusal.workflowApprovalEnterAgain': "{problem} Esta factura conserva los pasos con los que se introdujo, así que corregir el flujo de trabajo no los cambia. Cuando el flujo de trabajo sea correcto, elimine la factura e introdúzcala de nuevo.",
 	'refusal.workflowSecondApprovalStep': "El paso {step} es un segundo paso de aprobación y no se aplica: las facturas solo siguen el primero, el paso {first}. Quite el paso {step} y añada sus aprobadores como un nivel del paso {first} (Asignación del aprobador: Cadena).",
 	'refusal.workflowParallelApprovalStep': "Paso {step}: un paso de aprobación en paralelo no se aplica. Quítelo y añada sus aprobadores como niveles del paso de aprobación del flujo de trabajo (Asignación del aprobador: Cadena).",
+	'refusal.workflowStepNotRun': "Paso {step}: un paso de condición, webhook, correo electrónico o espera no se ejecuta en las facturas, por lo que no se puede añadir uno nuevo. Quítelo.",
 	'refusal.workflowApprovalReplaceSteps': "{problem} Esta factura conserva los pasos con los que se introdujo, así que corregir el flujo de trabajo no los cambia. Cuando el flujo de trabajo sea correcto, un administrador puede elegir «Reemplazar pasos de aprobación» en esta factura.",
 	'refusal.approvalMaxUnusable': "El paso de aprobación tiene un importe máximo de factura no utilizable.",
 	'refusal.stepsNotReplaceable': "Los pasos de aprobación de una factura solo se reemplazan mientras está en revisión y sus propios pasos no se pueden leer.",

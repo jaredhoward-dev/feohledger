@@ -147,6 +147,7 @@ export const messages = {
 	'refusal.workflowApprovalEnterAgain': "{problem}この請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、請求書を削除して登録し直してください。",
 	'refusal.workflowSecondApprovalStep': "ステップ {step} は 2 つ目の承認ステップのため、適用されません。請求書が従うのは最初の承認ステップ（ステップ {first}）だけです。ステップ {step} を削除し、その承認者をステップ {first} のレベルとして追加してください（承認者の割り当て: チェーン）。",
 	'refusal.workflowParallelApprovalStep': "ステップ {step}: 並列承認ステップは適用されません。削除して、その承認者をワークフローの承認ステップのレベルとして追加してください（承認者の割り当て: チェーン）。",
+	'refusal.workflowStepNotRun': "ステップ {step}: 条件、Webhook、メール、遅延のステップは請求書では実行されないため、新しく追加できません。削除してください。",
 	'refusal.workflowApprovalReplaceSteps': "{problem}この請求書は登録時のステップのまま処理されるため、ワークフローを修正しても変わりません。ワークフローを正しくしてから、管理者がこの請求書で「承認ステップを置き換える」を選択してください。",
 	'refusal.approvalMaxUnusable': "承認ステップの請求書上限額が使用できない値です。",
 	'refusal.stepsNotReplaceable': "請求書の承認ステップを置き換えられるのは、レビュー中で、その請求書自身のステップが読み取れない場合だけです。",

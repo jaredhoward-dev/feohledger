@@ -303,8 +303,12 @@ The visual styling for all of the above lives **globally in `src/app.css`** (cla
 
 **`workflow-builder/`** — the no-code builder canvas for the
 `/workflows/[id]` editor (step palette, canvas nodes, SVG connectors; no
-svelte-flow). The palette adds a step by click, and offers no `parallel` step:
-nothing enforces one. `utils/workflowSteps.ts::unenforcedGates` names that and
+svelte-flow). The palette adds a step by click, and offers only what runs on an
+invoice: extraction, approval and ERP export (`OfferedStepType`). A stored
+condition, webhook, email or delay step (`utils/workflowSteps.ts::notRun`) is
+marked on its node, shows its settings read-only, and can be removed with the
+others in one click above the canvas; it does not stop a save (decisions §990).
+`utils/workflowSteps.ts::unenforcedGates` names that and
 a second approval step above the canvas, and stops the save (decisions §944). The canvas reorders by a
 pointer drag (`WorkflowCanvas`): the held step follows the cursor while the
 others slide into place, so it is already in position on release. The

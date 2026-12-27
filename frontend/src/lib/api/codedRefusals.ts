@@ -1279,6 +1279,10 @@ const BUILDERS: Record<string, Builder> = {
 		typeof p.step === 'number'
 			? t('refusal.workflowParallelApprovalStep', { step: p.step })
 			: null,
+	// `services/workflow_unrun_steps.py` — a new step of a kind nothing runs
+	// (decisions §990).
+	workflow_step_not_run: (p, t) =>
+		typeof p.step === 'number' ? t('refusal.workflowStepNotRun', { step: p.step }) : null,
 	// A warning too (`open_levels_past_cfo_limit`, decisions §940): the level
 	// names nobody, reaches past the CFO limit, and the workspace has no CFO.
 	workflow_level_open_without_cfo: (p, t) =>

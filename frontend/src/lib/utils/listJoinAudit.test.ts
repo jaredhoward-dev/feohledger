@@ -70,14 +70,6 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
 		count: 1,
 		why: 'family 1 — `in` filter values, re-parsed by `setInText` splitting on ","'
 	},
-	'/src/lib/components/workflow-builder/ConditionBuilder.svelte': {
-		count: 1,
-		why: 'family 1 — condition set value, re-parsed by `parseValue` splitting on ","'
-	},
-	'/src/lib/components/workflow-builder/CustomStepConfig.svelte': {
-		count: 1,
-		why: 'family 1 — email recipients, re-parsed by `parseAddresses` splitting on ","'
-	},
 	'/src/routes/admin/access-review/+page.svelte': {
 		count: 1,
 		why: 'family 3 — role slugs, but the whole route is still hardcoded English (its own column headers included), so labelling the roles alone would localize the punctuation of an untranslated table. Graduates with the route'
