@@ -2281,6 +2281,18 @@ export const messages = {
 	'catalogs.punchout.resume.discarding': 'Descartando…',
 	'catalogs.punchout.toast.discarded': 'Sessão descartada',
 	'catalogs.punchout.toast.discardFailed': 'Não foi possível descartar a sessão',
+	'catalogs.punchout.test.heading': "Testar os retornos deste fornecedor",
+	'catalogs.punchout.test.intro': "Envie um carrinho pelo site do fornecedor e veja se ele volta assinado corretamente. Um teste nunca vira uma requisição.",
+	'catalogs.punchout.test.start': "Iniciar um teste",
+	'catalogs.punchout.test.startAgain': "Iniciar um novo teste",
+	'catalogs.punchout.test.check': "Verificar se o retorno chegou",
+	'catalogs.punchout.test.waiting': "Nenhum retorno chegou ainda. Conclua a compra no site do fornecedor e depois verifique aqui.",
+	'catalogs.punchout.test.notArrived': "Nenhum retorno chegou. Pergunte ao fornecedor se ele envia o carrinho para o endereço de retorno completo que recebeu, incluindo tudo depois do ponto de interrogação.",
+	'catalogs.punchout.test.expired': "Este teste expirou. Inicie um novo.",
+	'catalogs.punchout.test.verified': "O retorno chegou assinado corretamente e o carrinho pode ser usado.",
+	'catalogs.punchout.test.cartRefused': "O retorno chegou assinado corretamente, mas um comprador não conseguiria usar o carrinho.",
+	'catalogs.punchout.test.notVerified': "Um retorno chegou, mas não foi aceito como vindo do fornecedor.",
+	'catalogs.punchout.test.loadFailed': "Não foi possível carregar o último teste.",
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Orçamentos',

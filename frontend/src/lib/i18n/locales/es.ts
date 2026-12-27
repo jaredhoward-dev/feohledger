@@ -2279,6 +2279,18 @@ export const messages = {
 	'catalogs.punchout.resume.discarding': 'Descartando…',
 	'catalogs.punchout.toast.discarded': 'Sesión descartada',
 	'catalogs.punchout.toast.discardFailed': 'No se pudo descartar la sesión',
+	'catalogs.punchout.test.heading': "Probar las devoluciones de carrito de este proveedor",
+	'catalogs.punchout.test.intro': "Envíe un carrito desde el sitio del proveedor y compruebe si vuelve firmado correctamente. Una prueba nunca se convierte en una solicitud de compra.",
+	'catalogs.punchout.test.start': "Iniciar una prueba",
+	'catalogs.punchout.test.startAgain': "Iniciar una prueba nueva",
+	'catalogs.punchout.test.check': "Comprobar si ha llegado",
+	'catalogs.punchout.test.waiting': "Todavía no ha llegado nada. Termine la compra en el sitio del proveedor y compruébelo aquí.",
+	'catalogs.punchout.test.notArrived': "No ha llegado nada. Pregunte al proveedor si envía el carrito a la dirección de retorno completa que recibió, incluido todo lo que va después del signo de interrogación.",
+	'catalogs.punchout.test.expired': "Esta prueba ha vencido. Inicie una nueva.",
+	'catalogs.punchout.test.verified': "El carrito llegó firmado correctamente y se puede usar.",
+	'catalogs.punchout.test.cartRefused': "El carrito llegó firmado correctamente, pero un comprador no podría usarlo.",
+	'catalogs.punchout.test.notVerified': "Llegó un carrito, pero no se aceptó como procedente del proveedor.",
+	'catalogs.punchout.test.loadFailed': "No se pudo cargar la última prueba.",
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Presupuestos',

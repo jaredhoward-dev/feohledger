@@ -684,6 +684,12 @@ export const messages = {
 	'refusal.punchoutCartUnreadable': "O fornecedor enviou um carrinho que não pôde ser lido. Envie o carrinho novamente. Se acontecer de novo, peça ao fornecedor que verifique o formato dos carrinhos que envia.",
 	'refusal.punchoutCartNotReturned': "Este punch-out não tem um carrinho retornado para converter. Atualize-o ou inicie um novo punch-out.",
 	'refusal.punchoutSessionNotOpen': "Esta sessão punch-out já está fechada, então não há nada a descartar. Atualize a lista.",
+	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
+	'refusal.punchoutTestNotSigned': "O retorno não tinha assinatura. Peça ao fornecedor que assine os carrinhos que envia com o segredo de assinatura combinado.",
+	'refusal.punchoutTestWrongSignature': "A assinatura do retorno está errada. Peça ao fornecedor que verifique se usa o segredo de assinatura combinado e se assina exatamente o conteúdo que envia.",
+	'refusal.punchoutTestTooLarge': "O retorno era grande demais para ser lido, então a assinatura não foi verificada. Envie um carrinho menor ou pergunte ao fornecedor o que ele envia.",
+	'refusal.punchoutTestCookieMismatch': "O carrinho indica uma sessão diferente daquela para a qual foi enviado. Peça ao fornecedor que devolva o BuyerCookie da sessão à qual o carrinho pertence.",
+	'refusal.punchoutTestSecretNotSet': "O FeohLedger não tem um segredo de assinatura definido, então nenhuma assinatura pode ser verificada. Fale com o suporte.",
 	'refusal.emailChangeAddressInvalid': "Insira um endereço de e-mail válido.",
 	'refusal.emailChangeSameAddress': "Esse já é o endereço da sua conta.",
 	'refusal.emailChangeManaged': "Seu endereço não pode ser alterado aqui. Um espaço de trabalho ao qual você pertence ou pertenceu reconhece você por ele, por login único ou pelo diretório. Fale com o administrador.",

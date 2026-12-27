@@ -684,6 +684,12 @@ export const messages = {
 	'refusal.punchoutCartUnreadable': "El proveedor envió un carrito que no se pudo leer. Vuelva a enviar el carrito. Si ocurre de nuevo, pida al proveedor que revise el formato de los carritos que envía.",
 	'refusal.punchoutCartNotReturned': "Este punch-out no tiene ningún carrito devuelto que convertir. Actualícelo o inicie un nuevo punch-out.",
 	'refusal.punchoutSessionNotOpen': "Esta sesión punch-out ya está cerrada, así que no hay nada que descartar. Actualice la lista.",
+	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
+	'refusal.punchoutTestNotSigned': "El carrito llegó sin firma. Pida al proveedor que firme los carritos que envía con el secreto de firma acordado.",
+	'refusal.punchoutTestWrongSignature': "La firma del carrito es incorrecta. Pida al proveedor que compruebe que usa el secreto de firma acordado y que firma exactamente el contenido que envía.",
+	'refusal.punchoutTestTooLarge': "El carrito era demasiado grande para leerlo, así que no se comprobó su firma. Envíe un carrito más pequeño o pregunte al proveedor qué envía.",
+	'refusal.punchoutTestCookieMismatch': "El carrito indica una sesión distinta de aquella para la que se envió. Pida al proveedor que devuelva el BuyerCookie de la sesión a la que pertenece el carrito.",
+	'refusal.punchoutTestSecretNotSet': "FeohLedger no tiene definido un secreto de firma, así que no se puede comprobar ninguna firma. Contacte con el soporte.",
 	'refusal.emailChangeAddressInvalid': "Introduzca una dirección de correo válida.",
 	'refusal.emailChangeSameAddress': "Esa ya es la dirección de su cuenta.",
 	'refusal.emailChangeManaged': "Su dirección no se puede cambiar aquí. Un espacio de trabajo al que pertenece o perteneció le reconoce por ella mediante el inicio de sesión único o su directorio. Consulte a su administrador.",

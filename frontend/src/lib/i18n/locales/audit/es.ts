@@ -349,6 +349,8 @@ export const messages = {
 	'audit.action.punchout.session_converted': "Sesión punch-out convertida",
 	'audit.action.punchout.session_expired': "Sesión punch-out caducada",
 	'audit.action.punchout.session_started': "Sesión punch-out iniciada",
+	'audit.action.punchout.test_returned': "Respuesta de prueba punch-out recibida",
+	'audit.action.punchout.test_started': "Prueba punch-out iniciada",
 	'audit.action.purchase_order.synced_from_erp': "Orden de compra sincronizada desde el ERP",
 	'audit.action.quality_inspection.created': "Inspección de calidad registrada",
 	'audit.action.quality_inspection.synced': "Inspección de calidad sincronizada",

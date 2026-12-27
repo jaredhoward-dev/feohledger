@@ -12,7 +12,8 @@ import type {
 	PunchoutConvertResponse,
 	PunchoutSession,
 	PunchoutSessionSummary,
-	PunchoutStartResponse
+	PunchoutStartResponse,
+	PunchoutTest
 } from '#lib/types/catalog.ts';
 
 export interface CatalogListParams {
@@ -132,6 +133,17 @@ export function convertPunchoutSession(sessionId: string): Promise<PunchoutConve
 		`/api/catalogs/punchout/sessions/${sessionId}/convert`,
 		{}
 	);
+}
+
+/** Start an administrator's test of whether a supplier's returns arrive signed
+ *  (admin only; decisions §991). */
+export function startPunchoutTest(catalogId: string): Promise<PunchoutTest> {
+	return api.post<PunchoutTest>(`/api/catalogs/${catalogId}/punchout/test`, {});
+}
+
+/** The catalog's latest test and its result, or `null` if never tested. */
+export function getPunchoutTest(catalogId: string): Promise<PunchoutTest | null> {
+	return api.get<PunchoutTest | null>(`/api/catalogs/${catalogId}/punchout/test`);
 }
 
 // --- Lookups reused from existing endpoints ---

@@ -25,7 +25,7 @@ import uuid
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -41,9 +41,15 @@ from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import (
     PUNCHOUT_CART_NOT_RETURNED,
+    PUNCHOUT_TEST_COOKIE_MISMATCH,
+    PUNCHOUT_TEST_NOT_SIGNED,
+    PUNCHOUT_TEST_SECRET_NOT_SET,
+    PUNCHOUT_TEST_TOO_LARGE,
+    PUNCHOUT_TEST_WRONG_SIGNATURE,
     punchout_cart_refusal_detail,
     punchout_session_not_open_detail,
     punchout_start_refusal_detail,
+    punchout_test_problem_detail,
     refuse_places_after_edit,
 )
 from app.config import settings
@@ -73,6 +79,7 @@ from app.schemas.catalog import (
     PunchoutSessionResponse,
     PunchoutSessionSummary,
     PunchoutStartResponse,
+    PunchoutTestResponse,
 )
 from app.services.audit_dispatch import dispatch_audit
 from app.services.catalog_service import (
@@ -83,6 +90,7 @@ from app.services.catalog_service import (
     apply_returned_cart,
     build_guided_buying_suggestion,
     build_requisition_lines_from_cart,
+    check_returned_cart,
     discard_session,
     last_cart_refusal,
     resolve_punchout_adapter,
@@ -92,6 +100,15 @@ from app.services.catalog_service import (
 from app.services.gl_chart import resolve_gl_account_id
 from app.services.provider_credentials import normalize_host, settings_with_adapter_secrets
 from app.services.punchout_adapters import PunchoutCart, PunchoutError
+from app.services.punchout_return_check import (
+    TEST_RETURNED_ACTION,
+    TEST_STARTED_ACTION,
+    is_test_clause,
+    is_test_session,
+    last_test_return,
+    note_dropped_return,
+    record_test_return,
+)
 from app.services.requisition_service import next_requisition_number, recompute_total
 from app.services.vendor_matching import get_vendor_in_scope
 from app.services.webhook_security import extract_signature_header, verify_hmac_sha256
@@ -406,8 +423,11 @@ async def guided_buying(
 
 
 def _punchout_session_to_response(
-    s: PunchoutSession, *, refusal_code: str | None, overdue_in: int | None
+    s: PunchoutSession, *, reader_id: uuid.UUID, refusal_code: str | None, overdue_in: int | None
 ) -> PunchoutSessionResponse:
+    # The BuyerCookie ties a cart to this session, and the start URL carries it:
+    # the buyer who started it needs both, nobody else needs either (§991).
+    own = s.requested_by_user_id == reader_id
     items: list[dict] = []
     for raw in s.cart_items or []:
         raw_price = raw.get("unit_price")
@@ -426,10 +446,10 @@ def _punchout_session_to_response(
     return PunchoutSessionResponse(
         id=str(s.id),
         catalog_id=str(s.catalog_id),
-        buyer_cookie=s.buyer_cookie,
+        buyer_cookie=s.buyer_cookie if own else None,
         status=str(s.status),
         requested_by_user_id=str(s.requested_by_user_id),
-        start_url=s.start_url,
+        start_url=s.start_url if own else None,
         provider=s.provider,
         cart_items=items,
         cart_total=s.cart_total,
@@ -453,10 +473,13 @@ async def _get_punchout_session_or_404(
     *,
     for_update: bool = False,
 ) -> PunchoutSession:
-    """One punch-out session, entity-scoped like ``_get_catalog_or_404``."""
+    """One buyer's punch-out session, entity-scoped like ``_get_catalog_or_404``.
+
+    An administrator's test (decisions §991) is not one: every by-id route (read,
+    convert, discard) answers the 404 of a session that does not exist."""
     stmt = apply_entity_scope(
         select(PunchoutSession)
-        .where(PunchoutSession.id == session_id)
+        .where(PunchoutSession.id == session_id, ~is_test_clause())
         .execution_options(populate_existing=True),
         PunchoutSession,
         entity_id,
@@ -469,6 +492,63 @@ async def _get_punchout_session_or_404(
     session = (await db.execute(stmt)).scalar_one_or_none()
     if not session:
         raise HTTPException(status_code=404, detail="Punch-out session not found")
+    return session
+
+
+async def _start_session(
+    db: AsyncSession,
+    ctrl_db: AsyncSession,
+    *,
+    catalog_id: uuid.UUID,
+    org_id: uuid.UUID,
+    user_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    write_entity_id: uuid.UUID,
+    test: bool = False,
+) -> PunchoutSession:
+    """Start and commit a session: a buyer's, or an administrator's ``test``
+    (decisions §991), which is refused for exactly the same reasons."""
+    catalog = await _get_catalog_or_404(db, catalog_id, entity_id)
+
+    # The org's punchout settings select the adapter. Tenant slug for the return
+    # URL comes from the resolved org (never a client header).
+    org = (
+        await ctrl_db.execute(select(Organization).where(Organization.id == org_id))
+    ).scalar_one_or_none()
+    if org is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    try:
+        session = start_punchout_session(
+            db,
+            catalog=catalog,
+            tenant_slug=org.slug,
+            org_id=org_id,
+            entity_id=write_entity_id,
+            user_id=user_id,
+            # The cXML shared secret is sealed (decisions §659); the setup
+            # request is the one place it is sent.
+            org_settings=await settings_with_adapter_secrets(org, "punchout", db=ctrl_db),
+            test=test,
+        )
+    except PunchoutError as exc:
+        # A coded refusal from the PII-free code (catalog_not_punchout /
+        # no_punchout_url / punchout_not_configured / the secret's host binding,
+        # decisions §895); never a secret, host or URL.
+        raise HTTPException(status_code=422, detail=punchout_start_refusal_detail(exc.code))
+    await db.flush()
+
+    await dispatch_audit(
+        db,
+        correlation_id=uuid.uuid4(),
+        organization_id=org_id,
+        actor_id=user_id,
+        action=TEST_STARTED_ACTION if test else "punchout.session_started",
+        entity_type="punchout_session",
+        entity_id=session.id,
+        details={"catalog_id": str(catalog.id), "provider": session.provider},
+    )
+    await db.commit()
     return session
 
 
@@ -494,46 +574,15 @@ async def start_punchout(
     catalog (or one with no URL, or an unconfigured real adapter) is a 422 with a
     PII-free code. Buyers (admin/ap_manager/ap_clerk) may start — punch-out is
     shopping, not config."""
-    catalog = await _get_catalog_or_404(db, catalog_id, entity_id)
-
-    # The org's punchout settings select the adapter. Tenant slug for the return
-    # URL comes from the resolved org (never a client header).
-    org = (
-        await ctrl_db.execute(select(Organization).where(Organization.id == org_id))
-    ).scalar_one_or_none()
-    if org is None:
-        raise HTTPException(status_code=404, detail="Organization not found")
-
-    try:
-        session = start_punchout_session(
-            db,
-            catalog=catalog,
-            tenant_slug=org.slug,
-            org_id=org_id,
-            entity_id=write_entity_id,
-            user_id=user.id,
-            # The cXML shared secret is sealed (decisions §659); the setup
-            # request is the one place it is sent.
-            org_settings=await settings_with_adapter_secrets(org, "punchout", db=ctrl_db),
-        )
-    except PunchoutError as exc:
-        # A coded refusal from the PII-free code (catalog_not_punchout /
-        # no_punchout_url / punchout_not_configured / the secret's host binding,
-        # decisions §895); never a secret, host or URL.
-        raise HTTPException(status_code=422, detail=punchout_start_refusal_detail(exc.code))
-    await db.flush()
-
-    await dispatch_audit(
+    session = await _start_session(
         db,
-        correlation_id=uuid.uuid4(),
-        organization_id=org_id,
-        actor_id=user.id,
-        action="punchout.session_started",
-        entity_type="punchout_session",
-        entity_id=session.id,
-        details={"catalog_id": str(catalog.id), "provider": session.provider},
+        ctrl_db,
+        catalog_id=catalog_id,
+        org_id=org_id,
+        user_id=user.id,
+        entity_id=entity_id,
+        write_entity_id=write_entity_id,
     )
-    await db.commit()
     fresh = await _get_punchout_session_or_404(db, session.id, entity_id)
     return PunchoutStartResponse(
         session_id=str(fresh.id),
@@ -542,6 +591,84 @@ async def start_punchout(
         status=str(fresh.status),
         provider=fresh.provider or "",
     )
+
+
+async def _punchout_test_response(
+    db: AsyncSession, s: PunchoutSession, *, reader_id: uuid.UUID
+) -> PunchoutTestResponse:
+    result = last_test_return(s)
+    waiting = s.status == PunchoutSessionStatus.pending
+    wait = None
+    if result is None:
+        wait = await session_cart_wait(db, s, refusal_code=None)
+    return PunchoutTestResponse(
+        id=str(s.id),
+        catalog_id=str(s.catalog_id),
+        status=str(s.status),
+        start_url=s.start_url if waiting and s.requested_by_user_id == reader_id else None,
+        started_at=s.created_at.isoformat(),
+        outcome=result.outcome if result else None,
+        outcome_at=result.at if result else None,
+        problem=(
+            punchout_test_problem_detail(result.problem) if result and result.problem else None
+        ),
+        overdue=wait == 0,
+    )
+
+
+@router.post(
+    "/{catalog_id}/punchout/test",
+    response_model=PunchoutTestResponse,
+    responses=refusal_responses({404: "No such catalog, or no such organization."}),
+)
+async def start_punchout_test(
+    catalog_id: uuid.UUID,
+    db: AsyncSession = Depends(get_tenant_db),
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    ctrl_db: AsyncSession = Depends(get_control_db),
+    org_id: uuid.UUID = Depends(get_org_id),
+    write_entity_id: uuid.UUID = Depends(get_write_entity_id),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """Start a test of whether a supplier's punch-out returns arrive signed
+    (decisions §991). Admin only.
+
+    The administrator checks out on the supplier's site as a buyer would, then
+    reads the result. A test is refused for the reasons a buyer's start is, and
+    is never a buyer's session: no list shows it and it cannot be converted."""
+    session = await _start_session(
+        db,
+        ctrl_db,
+        catalog_id=catalog_id,
+        org_id=org_id,
+        user_id=user.id,
+        entity_id=entity_id,
+        write_entity_id=write_entity_id,
+        test=True,
+    )
+    await db.refresh(session)
+    return await _punchout_test_response(db, session, reader_id=user.id)
+
+
+@router.get("/{catalog_id}/punchout/test", response_model=PunchoutTestResponse | None)
+async def get_punchout_test(
+    catalog_id: uuid.UUID,
+    db: AsyncSession = Depends(get_tenant_db),
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """The catalog's latest test, whichever administrator started it, and what
+    became of the supplier's return; ``null`` when it was never tested."""
+    catalog = await _get_catalog_or_404(db, catalog_id, entity_id)
+    stmt = apply_entity_scope(
+        select(PunchoutSession).where(PunchoutSession.catalog_id == catalog.id, is_test_clause()),
+        PunchoutSession,
+        entity_id,
+    ).order_by(PunchoutSession.created_at.desc(), PunchoutSession.id)
+    session = (await db.execute(stmt.limit(1))).scalar_one_or_none()
+    if session is None:
+        return None
+    return await _punchout_test_response(db, session, reader_id=user.id)
 
 
 # How many open sessions one buyer is shown for one catalog. The list is cut,
@@ -582,6 +709,7 @@ async def list_open_punchout_sessions(
             PunchoutSession.catalog_id == catalog.id,
             PunchoutSession.requested_by_user_id == user.id,
             PunchoutSession.status.in_(OPEN_SESSION_STATUSES),
+            ~is_test_clause(),
         ),
         PunchoutSession,
         entity_id,
@@ -609,6 +737,7 @@ async def get_punchout_session(
     refusal_code = await last_cart_refusal(db, session)
     return _punchout_session_to_response(
         session,
+        reader_id=user.id,
         refusal_code=refusal_code,
         overdue_in=await session_cart_wait(db, session, refusal_code=refusal_code),
     )
@@ -947,6 +1076,11 @@ async def delete_catalog(
         entity_id=catalog.id,
         details={"name": catalog.name},
     )
+    # A tested catalog must stay as deletable as an untested one: a test holds
+    # nothing but its result, and the trail keeps who ran it (decisions §991).
+    await db.execute(
+        delete(PunchoutSession).where(PunchoutSession.catalog_id == catalog.id, is_test_clause())
+    )
     # Items cascade via the ORM relationship (delete-orphan).
     await db.delete(catalog)
     await db.commit()
@@ -1040,6 +1174,8 @@ async def create_item(
 #   - a delivery that is not verified, or names no pending session, writes
 #     nothing to the workspace: it is counted by reason in the log (`_dropped`),
 #     and the panel tells a buyer who has waited what to check (decisions §913, §916).
+#   - an administrator's TEST session (decisions §991) is the one thing told why a
+#     delivery was dropped: a code and a time, for a cookie we can prove we issued.
 # ===========================================================================
 
 
@@ -1095,6 +1231,28 @@ def _verify_return_signature(body: bytes, signature: str | None) -> bool:
     return verify_hmac_sha256(secret, body, signature)
 
 
+def _signature_problem(signature: str | None) -> str:
+    """Which of the signature failures a test is told about."""
+    if not settings.punchout_return_signing_secret:
+        return PUNCHOUT_TEST_SECRET_NOT_SET
+    return PUNCHOUT_TEST_WRONG_SIGNATURE if signature else PUNCHOUT_TEST_NOT_SIGNED
+
+
+def _test_cart_problem(cart: PunchoutCart | None, unusable: str) -> str | None:
+    """What was wrong with a return that got past the gate, for a test; ``None``
+    when a buyer's session would have taken it."""
+    if not settings.punchout_return_signing_secret:
+        # Local dev lets an unchecked return through; a test must not call it signed.
+        return PUNCHOUT_TEST_SECRET_NOT_SET
+    if cart is None:
+        return unusable
+    try:
+        check_returned_cart(cart)
+    except PunchoutError as exc:
+        return exc.code
+    return None
+
+
 @public_router.post("/punchout/return/{tenant_slug}", status_code=status.HTTP_204_NO_CONTENT)
 async def punchout_cart_return(
     tenant_slug: str,
@@ -1113,6 +1271,12 @@ async def punchout_cart_return(
     max_bytes = settings.punchout_return_max_bytes
     body = await read_body_capped(request, max_bytes, label="Punch-out return")
     if body is None:
+        await note_dropped_return(
+            ctrl_db,
+            tenant_slug=tenant_slug,
+            buyer_cookie=buyer_cookie,
+            problem=PUNCHOUT_TEST_TOO_LARGE,
+        )
         return _dropped("oversized_body")
     headers = dict(request.headers)
 
@@ -1121,6 +1285,14 @@ async def punchout_cart_return(
         headers, "X-Punchout-Signature", "X-Signature", "X-Webhook-Signature"
     )
     if not _verify_return_signature(body, signature):
+        # An administrator's test, and only that, is told which (decisions §991):
+        # for any other cookie this is no query and no write.
+        await note_dropped_return(
+            ctrl_db,
+            tenant_slug=tenant_slug,
+            buyer_cookie=buyer_cookie,
+            problem=_signature_problem(signature),
+        )
         return _dropped("bad_signature")
 
     # 3. Resolve the tenant from the URL path. Never reveal which slugs exist.
@@ -1158,6 +1330,12 @@ async def punchout_cart_return(
     # The cookie may also ride in the query string (cXML BrowserFormPost echoes
     # the return URL); a mismatch between the two is a rejection.
     if buyer_cookie and buyer_cookie != session_cookie:
+        await note_dropped_return(
+            ctrl_db,
+            tenant_slug=tenant_slug,
+            buyer_cookie=buyer_cookie,
+            problem=PUNCHOUT_TEST_COOKIE_MISMATCH,
+        )
         return _dropped("buyer_cookie_mismatch")
 
     # 5. Short-lived tenant session (same shape as peppol_receive) — match the
@@ -1185,6 +1363,31 @@ async def punchout_cart_return(
             # a redelivery; drop it silently (the cart is already stored).
             if session.status != PunchoutSessionStatus.pending:
                 return _dropped("session_not_pending")
+
+            if is_test_session(session):
+                # Signed, and naming an administrator's test: say so on the test
+                # and keep nothing of the cart (decisions §991).
+                problem = _test_cart_problem(cart, unusable)
+                record_test_return(session, problem)
+                result = last_test_return(session)
+                await dispatch_audit(
+                    tenant_db,
+                    correlation_id=uuid.uuid4(),
+                    organization_id=org.id,
+                    actor_id=session.requested_by_user_id,
+                    action=TEST_RETURNED_ACTION,
+                    entity_type="punchout_session",
+                    entity_id=session.id,
+                    details={
+                        "provider": session.provider,
+                        "outcome": result.outcome,
+                        "reason": problem,
+                    },
+                )
+                await tenant_db.commit()
+                if problem:
+                    return _dropped("cart_refused")
+                return _silent_204()
 
             try:
                 if cart is None:

@@ -684,6 +684,12 @@ export const messages = {
 	'refusal.punchoutCartUnreadable': "サプライヤーから送信されたカートを読み取れませんでした。カートをもう一度送信してください。再び発生する場合は、送信するカートの形式を確認するようサプライヤーに依頼してください。",
 	'refusal.punchoutCartNotReturned': "このパンチアウトには、変換できる返却済みのカートがありません。更新するか、新しいパンチアウトを開始してください。",
 	'refusal.punchoutSessionNotOpen': "このパンチアウトセッションはすでに終了しているため、破棄するものがありません。一覧を更新してください。",
+	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
+	'refusal.punchoutTestNotSigned': "届いたカートに署名がありませんでした。取り決めた署名シークレットでカートに署名するよう、サプライヤーに依頼してください。",
+	'refusal.punchoutTestWrongSignature': "届いたカートの署名が正しくありません。取り決めた署名シークレットを使用しているか、送信する内容そのものに署名しているかを確認するよう、サプライヤーに依頼してください。",
+	'refusal.punchoutTestTooLarge': "届いた内容が大きすぎて読み取れなかったため、署名は確認されていません。より小さいカートを送信するか、何を送信しているかをサプライヤーに確認してください。",
+	'refusal.punchoutTestCookieMismatch': "カートに記載されたセッションが、送信先のセッションと異なります。カートが属するセッションの BuyerCookie を返すよう、サプライヤーに依頼してください。",
+	'refusal.punchoutTestSecretNotSet': "FeohLedger に署名シークレットが設定されていないため、署名を確認できません。サポートにお問い合わせください。",
 	'refusal.emailChangeAddressInvalid': "有効なメールアドレスを入力してください。",
 	'refusal.emailChangeSameAddress': "すでにこのアカウントのアドレスです。",
 	'refusal.emailChangeManaged': "ここではアドレスを変更できません。所属している、または所属していたワークスペースが、シングルサインオンまたはディレクトリでこのアドレスを使ってあなたを識別しています。そのワークスペースの管理者にお問い合わせください。",

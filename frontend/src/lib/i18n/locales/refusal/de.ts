@@ -684,6 +684,12 @@ export const messages = {
 	'refusal.punchoutCartUnreadable': "Der Lieferant hat einen Warenkorb gesendet, der nicht gelesen werden konnte. Senden Sie den Warenkorb erneut. Falls das wieder passiert, bitten Sie den Lieferanten, das Format seiner Warenkörbe zu prüfen.",
 	'refusal.punchoutCartNotReturned': "Für diesen Punch-out liegt kein übermittelter Warenkorb zum Umwandeln vor. Aktualisieren Sie ihn, oder starten Sie einen neuen Punch-out.",
 	'refusal.punchoutSessionNotOpen': "Diese Punch-out-Sitzung ist bereits geschlossen, es gibt also nichts zu verwerfen. Aktualisieren Sie die Liste.",
+	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
+	'refusal.punchoutTestNotSigned': "Die Rücksendung hatte keine Signatur. Bitten Sie den Lieferanten, seine Warenkörbe mit dem vereinbarten Signaturgeheimnis zu signieren.",
+	'refusal.punchoutTestWrongSignature': "Die Signatur der Rücksendung ist falsch. Bitten Sie den Lieferanten zu prüfen, ob er das vereinbarte Signaturgeheimnis verwendet und genau den Inhalt signiert, den er sendet.",
+	'refusal.punchoutTestTooLarge': "Die Rücksendung war zu groß, um gelesen zu werden; ihre Signatur wurde daher nicht geprüft. Senden Sie einen kleineren Warenkorb, oder fragen Sie den Lieferanten, was er sendet.",
+	'refusal.punchoutTestCookieMismatch': "Der Warenkorb nennt eine andere Sitzung als die, für die er gesendet wurde. Bitten Sie den Lieferanten, den BuyerCookie der Sitzung zurückzusenden, zu der der Warenkorb gehört.",
+	'refusal.punchoutTestSecretNotSet': "In FeohLedger ist kein Signaturgeheimnis hinterlegt, daher kann keine Signatur geprüft werden. Wenden Sie sich an den Support.",
 	'refusal.emailChangeAddressInvalid': "Geben Sie eine gültige E-Mail-Adresse ein.",
 	'refusal.emailChangeSameAddress': "Das ist bereits die Adresse Ihres Kontos.",
 	'refusal.emailChangeManaged': "Ihre Adresse kann hier nicht geändert werden. Ein Workspace, dem Sie angehören oder angehörten, erkennt Sie daran über Single Sign-On oder sein Verzeichnis. Wenden Sie sich an dessen Administrator.",

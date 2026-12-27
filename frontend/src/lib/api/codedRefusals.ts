@@ -1988,6 +1988,13 @@ const BUILDERS: Record<string, Builder> = {
 	punchout_cart_not_returned: fixed('refusal.punchoutCartNotReturned'),
 	// A discard of a session already converted or expired (decisions §970).
 	punchout_session_not_open: fixed('refusal.punchoutSessionNotOpen'),
+	// What was wrong with the return an administrator's test got
+	// (PUNCHOUT_TEST_MESSAGES, decisions §991).
+	punchout_test_not_signed: fixed('refusal.punchoutTestNotSigned'),
+	punchout_test_wrong_signature: fixed('refusal.punchoutTestWrongSignature'),
+	punchout_test_too_large: fixed('refusal.punchoutTestTooLarge'),
+	punchout_test_cookie_mismatch: fixed('refusal.punchoutTestCookieMismatch'),
+	punchout_test_secret_not_set: fixed('refusal.punchoutTestSecretNotSet'),
 	// A Lithic card webhook secret without its `whsec_` prefix (decisions §562).
 	card_webhook_secret_format: fixed('refusal.cardWebhookSecretFormat'),
 	// A CSV invoice row whose number is the same payable as another once

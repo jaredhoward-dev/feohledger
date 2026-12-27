@@ -684,6 +684,12 @@ export const messages = {
 	'refusal.punchoutCartUnreadable': "Le fournisseur a envoyé un panier illisible. Renvoyez le panier. Si cela se reproduit, demandez au fournisseur de vérifier le format des paniers qu’il envoie.",
 	'refusal.punchoutCartNotReturned': "Ce punch-out n’a aucun panier retourné à convertir. Actualisez-le ou démarrez un nouveau punch-out.",
 	'refusal.punchoutSessionNotOpen': "Cette session punch-out est déjà fermée : il n’y a rien à abandonner. Actualisez la liste.",
+	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
+	'refusal.punchoutTestNotSigned': "Le retour ne portait pas de signature. Demandez au fournisseur de signer les paniers qu’il envoie avec le secret de signature convenu.",
+	'refusal.punchoutTestWrongSignature': "La signature du retour est incorrecte. Demandez au fournisseur de vérifier qu’il utilise le secret de signature convenu et qu’il signe exactement le contenu qu’il envoie.",
+	'refusal.punchoutTestTooLarge': "Le retour était trop volumineux pour être lu ; sa signature n’a donc pas été vérifiée. Envoyez un panier plus petit, ou demandez au fournisseur ce qu’il envoie.",
+	'refusal.punchoutTestCookieMismatch': "Le panier désigne une autre session que celle pour laquelle il a été envoyé. Demandez au fournisseur de renvoyer le BuyerCookie de la session à laquelle le panier appartient.",
+	'refusal.punchoutTestSecretNotSet': "Aucun secret de signature n’est défini dans FeohLedger ; aucune signature ne peut donc être vérifiée. Contactez l’assistance.",
 	'refusal.emailChangeAddressInvalid': "Saisissez une adresse e-mail valide.",
 	'refusal.emailChangeSameAddress': "C’est déjà l’adresse de votre compte.",
 	'refusal.emailChangeManaged': "Votre adresse ne peut pas être changée ici. Un espace de travail dont vous faites ou avez fait partie vous reconnaît par elle, via l’authentification unique ou son annuaire. Adressez-vous à son administrateur.",

@@ -683,6 +683,12 @@ export const enRefusal = {
 	'refusal.punchoutCartUnreadable': "The supplier sent a cart that could not be read. Send the cart again. If it happens again, ask the supplier to check the format of the carts they send.",
 	'refusal.punchoutCartNotReturned': "This punch-out has no returned cart to convert. Refresh it, or start a new punch-out.",
 	'refusal.punchoutSessionNotOpen': "This punch-out session is already closed, so there is nothing to discard. Refresh the list.",
+	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
+	'refusal.punchoutTestNotSigned': "The return had no signature. Ask the supplier to sign the carts they send, with the signing secret agreed with them.",
+	'refusal.punchoutTestWrongSignature': "The return's signature is wrong. Ask the supplier to check that they use the signing secret agreed with them, and that they sign exactly the content they send.",
+	'refusal.punchoutTestTooLarge': "The return was too large to be read, so its signature was not checked. Send a smaller cart, or ask the supplier what they send.",
+	'refusal.punchoutTestCookieMismatch': "The cart names a different session from the one it was sent for. Ask the supplier to send back the BuyerCookie of the session the cart belongs to.",
+	'refusal.punchoutTestSecretNotSet': "FeohLedger has no signing secret set, so no return's signature can be checked. Contact support.",
 	'refusal.emailChangeAddressInvalid': "Enter a valid email address.",
 	'refusal.emailChangeSameAddress': "That is already your account's address.",
 	'refusal.emailChangeManaged': "Your address can't be changed here. A workspace you belong to, or belonged to, finds you by it through single sign-on or its directory. Ask its administrator.",

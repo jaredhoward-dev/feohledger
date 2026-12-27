@@ -293,6 +293,11 @@ describe('codedRefusalText', () => {
 		['unreadable_cart', 'refusal.punchoutCartUnreadable'],
 		['punchout_cart_not_returned', 'refusal.punchoutCartNotReturned'],
 		['punchout_session_not_open', 'refusal.punchoutSessionNotOpen'],
+		['punchout_test_not_signed', 'refusal.punchoutTestNotSigned'],
+		['punchout_test_wrong_signature', 'refusal.punchoutTestWrongSignature'],
+		['punchout_test_too_large', 'refusal.punchoutTestTooLarge'],
+		['punchout_test_cookie_mismatch', 'refusal.punchoutTestCookieMismatch'],
+		['punchout_test_secret_not_set', 'refusal.punchoutTestSecretNotSet'],
 		['signup_slug_held', 'refusal.signupSlugHeld'],
 		['expense_report_not_owner', 'refusal.expenseReportNotOwner'],
 		['expense_report_self_reject', 'refusal.expenseReportSelfReject'],
@@ -2083,7 +2088,8 @@ describe('a merge refused while a duplicate holds approved unpaid invoices (deci
 
 describe.each([
 	['PUNCHOUT_START_MESSAGES', 'punchout_start_refusal_detail', 6, 'punchout_secret_host_mismatch'],
-	['PUNCHOUT_CART_MESSAGES', 'punchout_cart_refusal_detail', 5, 'punchout_cart_not_returned']
+	['PUNCHOUT_CART_MESSAGES', 'punchout_cart_refusal_detail', 5, 'punchout_cart_not_returned'],
+	['PUNCHOUT_TEST_MESSAGES', 'punchout_test_problem_detail', 5, 'punchout_test_not_signed']
 ])('the punch-out refusals in `api/refusals.py` %s', (name, detailFn, count, viaConstant) => {
 	// The route passes `coded_refusal` a run-time code, which the registry-wide
 	// reverse pin cannot see, so the family is read from its own table.

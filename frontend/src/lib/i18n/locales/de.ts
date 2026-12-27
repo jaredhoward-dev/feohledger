@@ -2279,6 +2279,18 @@ export const messages = {
 	'catalogs.punchout.resume.discarding': 'Wird verworfen…',
 	'catalogs.punchout.toast.discarded': 'Sitzung verworfen',
 	'catalogs.punchout.toast.discardFailed': 'Die Sitzung konnte nicht verworfen werden',
+	'catalogs.punchout.test.heading': "Rücksendungen dieses Lieferanten testen",
+	'catalogs.punchout.test.intro': "Senden Sie einen Warenkorb von der Website des Lieferanten und sehen Sie, ob er korrekt signiert zurückkommt. Aus einem Test wird nie eine Bestellanforderung.",
+	'catalogs.punchout.test.start': "Test starten",
+	'catalogs.punchout.test.startAgain': "Neuen Test starten",
+	'catalogs.punchout.test.check': "Prüfen, ob etwas angekommen ist",
+	'catalogs.punchout.test.waiting': "Es ist noch nichts angekommen. Schließen Sie den Einkauf auf der Website des Lieferanten ab und prüfen Sie dann hier.",
+	'catalogs.punchout.test.notArrived': "Es ist nichts angekommen. Fragen Sie den Lieferanten, ob er den Warenkorb an die vollständige Rücksendeadresse sendet, die er erhalten hat, einschließlich allem nach dem Fragezeichen.",
+	'catalogs.punchout.test.expired': "Dieser Test ist abgelaufen. Starten Sie einen neuen.",
+	'catalogs.punchout.test.verified': "Die Rücksendung ist korrekt signiert angekommen, und ihr Warenkorb ist verwendbar.",
+	'catalogs.punchout.test.cartRefused': "Die Rücksendung ist korrekt signiert angekommen, aber ein Einkäufer könnte ihren Warenkorb nicht verwenden.",
+	'catalogs.punchout.test.notVerified': "Eine Rücksendung ist angekommen, wurde aber nicht als vom Lieferanten stammend anerkannt.",
+	'catalogs.punchout.test.loadFailed': "Der letzte Test konnte nicht geladen werden.",
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

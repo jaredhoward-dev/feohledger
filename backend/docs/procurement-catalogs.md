@@ -280,15 +280,18 @@ book the requisition, its approval cap and its budget draw in an invented one.
 |----------|------|-------|
 | `POST /catalogs/{id}/punchout/start` | admin / ap_manager / **ap_clerk** | Buyers shop, so a clerk may start. 422 coded refusal (`detail = {code, message, params}`, `api/refusals.punchout_start_refusal_detail`): `catalog_not_punchout` / `no_punchout_url` / `punchout_not_configured` / `punchout_provider_not_configured` / `punchout_secret_host_unbound` / `punchout_secret_host_mismatch` (decisions §895) — fails closed. The web app states each in the reader's language (`frontend/src/lib/api/codedRefusals.ts`). |
 | `GET /catalogs/{id}/punchout/sessions` | admin / ap_manager / ap_clerk / cfo | The caller's **own** open (`pending` / `returned`) sessions on the catalog, as summaries: the panel's way back to a session it no longer holds (below, decisions §939). |
-| `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart, or `cart_refusal`: why the last cart was not accepted, or `cart_overdue`: it has waited too long for one (below). |
+| `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart, or `cart_refusal`: why the last cart was not accepted, or `cart_overdue`: it has waited too long for one (below). `buyer_cookie`, and the `start_url` that carries it, are `null` for anyone but the buyer who started the session (decisions §991). |
 | `POST /catalogs/punchout/sessions/{id}/convert` | admin / ap_manager / ap_clerk | Returned cart → requisition. **Idempotent + row-locked** (`SELECT … FOR UPDATE` on the session; a session already carrying `converted_requisition_id` returns its existing requisition with `created=false`). Reuses `requisition_service` primitives (`line_total` / `recompute_total` / `next_requisition_number`) — never duplicated. |
 | `POST /catalogs/punchout/sessions/{id}/discard` | admin / ap_manager / ap_clerk | The caller's **own** `pending` / `returned` session → `cancelled`, audited (decisions §970). **Idempotent + row-locked**: a session already `cancelled` answers the same 200 and writes nothing. Another buyer's session is the 404 of one that does not exist; a `converted` or `expired` one is 409 `punchout_session_not_open`. Answers the session's summary. |
+| `POST /catalogs/{id}/punchout/test` | **admin** | Start a test of whether the supplier's returns arrive signed (§ Testing a supplier's returns, decisions §991). Refused for the same coded reasons as a start. |
+| `GET /catalogs/{id}/punchout/test` | **admin** | The catalog's latest test and what became of the return, or `null`. |
 | `POST /catalogs/punchout/return/{slug}` | **PUBLIC-by-design** | The supplier cart return. No JWT. A refused cart (`invalid_cart_currency` / `invalid_cart_line` / `mixed_cart_currency`) is a silent 204 here; the buyer reads why on the session (below). |
 
 Every state-changing op writes a `dispatch_audit` row
 (`punchout.session_started` / `punchout.cart_returned` / `punchout.cart_refused` /
 `punchout.session_converted` / `punchout.session_cancelled` /
-`punchout.session_expired`).
+`punchout.session_expired`; for a test, `punchout.test_started` /
+`punchout.test_returned`).
 
 ### Getting back to a session the buyer left
 
@@ -380,7 +383,7 @@ redirect, and nothing about it reaches the supplier.
 Decisions §913. A return with a bad or missing signature is dropped before the
 tenant or the session is looked up, so it costs no query and cannot be tied to a
 session. That is deliberate: the BuyerCookie rides in the supplier's return URL
-and in the session read, so it is not a credential, and a note written for
+and the buyer's browser, so it is not a credential, and a note written for
 anyone who can name it would let that caller mark, spam or lock a buyer's
 session and write to the workspace's audit trail. The other unverified cases
 (unknown tenant, no cookie, a cookie that does not match, an unknown session, a
@@ -418,6 +421,41 @@ session that is not pending) name no session waiting on that cart.
   `codedRefusals.ts`). It appears inside the panel's `role="status"` region, so
   it is announced once; it is not an alert, because it says what to check, not
   what happened.
+
+### Testing a supplier's returns
+
+Decisions §991. A buyer's session never says that a return arrived unsigned, so
+an administrator can ask before a buyer finds out. In `PunchoutModal` an admin
+sees **Test this supplier's returns** (`PunchoutTestPanel` /
+`PunchoutTestStatus`): Start a test opens the supplier's site as a buyer's start
+does, the admin checks out there, and Check for the return reads the result.
+
+| `outcome` | Meaning | `problem` (coded refusal) |
+|---|---|---|
+| `null` | Nothing has arrived. `overdue` turns true after the buyer's own three minutes, and the panel then says what to check | `null` |
+| `verified` | Arrived, signed, and a buyer's session would have taken the cart. Ends the test | `null` |
+| `cart_refused` | Arrived with a good signature, but the cart is unusable | a `PUNCHOUT_CART_MESSAGES` code, or `punchout_test_cookie_mismatch` |
+| `not_verified` | Arrived, not accepted | `punchout_test_not_signed`, `punchout_test_wrong_signature`, `punchout_test_too_large`, or `punchout_test_secret_not_set` (this deployment has no return signing secret, so nothing was checked) |
+
+- **A test is a `PunchoutSession` marked by its BuyerCookie**
+  (`services/punchout_return_check.py`): `pot_`, a random part, and a MAC over it
+  and the workspace slug. No column marks it. The buyer's list, read, convert and
+  discard leave tests out (`is_test_clause`), so a test is a 404 there, for its
+  own administrator too, and can never become a requisition.
+- **An unsigned return still costs nothing, unless it names a genuine test.** The
+  route checks the MAC on the query string's cookie with no query. Only then does
+  it write, on that one row, a code and a time: at most once in five seconds,
+  skipping a locked row, the latest replacing the last, never on the audit
+  trail. The body of an unverified return is not read. The answer is the same
+  204, and the operator's `punchout_return_dropped` line is written as before.
+- **A signed return for a test is audited** (`punchout.test_returned`:
+  `provider`, `outcome`, `reason`) and nothing of its cart is kept.
+- **A return is tied to the test by the return address's query string.** A
+  supplier that drops it, or sends elsewhere, shows as "has not arrived" when the
+  return is also unsigned; the overdue sentence says to check exactly that.
+- The result sits in the row's `cart_items` JSON, which a test never uses for a
+  cart. A waiting test expires with the sweep like any session. Deleting a
+  catalog deletes its tests, not their audit rows.
 
 ### The cart's own currency is a rejection path
 
