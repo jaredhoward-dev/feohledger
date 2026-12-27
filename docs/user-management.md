@@ -527,7 +527,12 @@ name and password are theirs, and a workspace admin's change is refused
   password for the password).
 - **A rename that goes through is stamped** (`users.email_changed_at`), which
   ends the approve / reject links already mailed to the old address, as the
-  person's own change and a directory's rename do (decisions §973). **Nobody
+  person's own change and a directory's rename do (decisions §973). It also
+  ends the set-password link, reset link and emailed sign-in code sent there,
+  and a change of address the person had asked for (§1004). Someone who has not
+  joined yet then reads as *Invitation expired*: send them a new link from their
+  row. If those cannot be ended, nothing is saved (`503
+  member_email_change_unavailable`). **Nobody
   renames themselves here:** an administrator's own address answers `409
   own_email_change_elsewhere` and is changed from the profile.
 

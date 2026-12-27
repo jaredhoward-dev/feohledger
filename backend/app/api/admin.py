@@ -87,6 +87,7 @@ from app.services import (
     config_suspension,
     control_review,
     email_budget,
+    email_change,
     membership_invitations,
     partner_rehoming,
     partner_staff,
@@ -1114,6 +1115,11 @@ OWN_EMAIL_CHANGE_ELSEWHERE_MESSAGE = (
 USER_ROLES_REQUIRED = "user_roles_required"
 
 
+#: An address was to be changed and the links already mailed to the old one
+#: could not be ended, so nothing was changed (decisions §1004).
+MEMBER_EMAIL_CHANGE_UNAVAILABLE = "member_email_change_unavailable"
+
+
 def _require_a_role(roles: list[Role]) -> None:
     """Refuse a grant set that leaves the person with no role at all."""
     if not roles:
@@ -1753,12 +1759,13 @@ async def update_user(
     # rename is applied INSIDE it — `begin_nested()` flushes everything already
     # pending in the outer transaction first, so only a change made after it
     # opens is one the savepoint can roll back.
+    address_moved = False
     try:
         async with db.begin_nested():
             if target_email_new is not None:
                 # Stamped with the change, which ends the approve / reject
                 # links already mailed to the old address (decisions §973).
-                set_account_email(target, target_email_new)
+                address_moved = set_account_email(target, target_email_new)
             await db.flush()
     except IntegrityError:
         if "email" in changed_fields:
@@ -1780,7 +1787,23 @@ async def update_user(
         except Exception:
             await db.rollback()
             raise HTTPException(status_code=503, detail=_LEAVING_UNRECORDED) from None
+    if address_moved:
+        # The password links, sign-in code and waiting address change of the
+        # old mailbox end with it, or nothing changes (decisions §1004).
+        try:
+            await email_change.end_old_address(db, target)
+        except email_change.LinksNotEnded:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=coded_refusal(
+                    MEMBER_EMAIL_CHANGE_UNAVAILABLE,
+                    "The email address could not be changed just now, so nothing was saved. "
+                    "Try again.",
+                ),
+            ) from None
     await db.commit()
+    links_ended = not address_moved or await email_change.end_links_minted_meanwhile(user_id)
     await partner_staff.revoke_ended_sessions(ended_elsewhere)
 
     # SOC 2: a role change (elevation or demotion) and deactivation must drop
@@ -1811,6 +1834,7 @@ async def update_user(
                 ),
                 # Only when a gated role was granted (decisions §678).
                 **({"step_up": step_up_proof} if step_up_proof else {}),
+                **({} if links_ended else {"late_links_ended": False}),
             },
         )
 

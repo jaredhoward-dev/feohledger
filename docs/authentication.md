@@ -517,12 +517,25 @@ actually differs, and nothing when the same address is resent in any case. The
 person's own confirmation, an administrator's rename of another member
 (`PATCH /api/admin/users/{id}`) and a directory's rename (SCIM `PUT` /
 `PATCH`) all go through it, so approve / reject links mailed to the old address
-are refused after any of them. An administrator's or a directory's rename ends
-only those links: it does not end sessions, password links or invitation
-links, which is the person's own route's work. `tests/
+are refused after any of them. `tests/
 test_account_address_writer.py` reads the source and fails on any other
 assignment to an `email` attribute under `app/` that is not declared there
-with its reason (the erasure's redaction is the one declared `User` writer).
+with its reason (the erasure's redaction is the one declared `User` writer),
+and on any statement or setter that writes the column.
+
+**An administrator's or a directory's rename ends the old mailbox's links too**
+(decisions §1004): set-password and reset links, the emailed sign-in code, and
+a change of address the person had asked for. They end before the commit
+(`services/email_change.end_old_address`), so a store that cannot be reached
+changes nothing: `503 member_email_change_unavailable` on the Users page, a
+SCIM `503` the directory retries. They are ended once more after the commit,
+for a link minted in between; a failure there is logged and marked on the
+`user.updated` row (`late_links_ended: false`), because the change is made. The
+same address resent ends nothing. Someone who had not joined yet then shows as
+*Invitation expired*, and needs a new link sent to the new address: a rename sends
+none. The member's sessions stay signed in, unlike after their own change, and
+invitations from other workspaces to the old address stay unusable while the
+account has another (§986).
 
 **An administrator's own address is changed here, not on the Users page.**
 `PATCH /api/admin/users/{id}` naming the caller's own account with a different

@@ -21,6 +21,10 @@ account. The rules here; the HTTP surface is ``api/account_email``.
 * **On completion** everything a reader of the old mailbox could still use
   dies: password links, the emailed sign-in code, invitations, a pending
   signup, and approval links (``users.email_changed_at``).
+* **Somebody else's change of the address** (an administrator's, a directory's)
+  ends the password links, the sign-in code and the standing request too:
+  :func:`end_old_address` before their commit and
+  :func:`end_links_minted_meanwhile` after it (decisions §1004).
 
 Addresses are personal data: nothing here logs one.
 """
@@ -291,6 +295,53 @@ async def end_mailed_links(user_id: uuid.UUID) -> None:
     went to the old address."""
     await password_reset.revoke_outstanding(user_id)
     await mfa.clear_email_otp(user_id)
+
+
+async def end_old_address(db: AsyncSession, account: User) -> None:
+    """An administrator or a directory has moved ``account``'s address, in
+    ``db``'s transaction: end what a reader of the old mailbox could still use
+    (decisions §1004). The caller commits, and has the account row locked.
+
+    Only for a change ``set_account_email`` reported: a directory resends the
+    same address on every sync. Last before the commit, because ended links are
+    not brought back by a rollback. Raises :class:`LinksNotEnded` when the
+    store cannot be reached; the caller rolls back, so nothing was changed.
+    """
+    # Deleted, not left to `_still_good`: a second rename back to the address
+    # it was asked from would make it good again.
+    await cancel(db, account.id)
+    now = utcnow()
+    membership = account.membership
+    if (
+        membership is not None
+        and membership.accepted_at is None
+        and membership.invite_expires_at is not None
+        and membership.invite_expires_at > now
+    ):
+        # Their set-password link dies below, so the roster stops promising it.
+        membership.invite_expires_at = now
+    await db.flush()
+    try:
+        await end_mailed_links(account.id)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Address not changed (user=%s): %s", account.id, type(exc).__name__)
+        raise LinksNotEnded() from exc
+
+
+async def end_links_minted_meanwhile(user_id: uuid.UUID) -> bool:
+    """After the commit of :func:`end_old_address`'s caller: a link or a code
+    minted between the two went to the old address. Whether they were ended.
+    Never raises: the change is made, and a failed answer would deny it."""
+    try:
+        await end_mailed_links(user_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Address changed, links minted meanwhile not ended (user=%s): %s",
+            user_id,
+            type(exc).__name__,
+        )
+        return False
+    return True
 
 
 async def _owe_audit_rows(
