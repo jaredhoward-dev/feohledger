@@ -71,7 +71,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Punch-out works only with suppliers your organization has set up for it.'
+				text: "Punch-out works only with suppliers your organization has set up for it. An admin can check a supplier before anyone shops there: under {ui:catalogs.punchout.test.heading}, in the same panel, a test shows whether the supplier's cart comes back correctly signed."
 			},
 			{
 				type: 'note',

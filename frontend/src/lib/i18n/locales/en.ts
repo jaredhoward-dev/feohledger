@@ -2653,6 +2653,19 @@ export const en = {
 	'catalogs.punchout.resume.discarding': 'Discarding…',
 	'catalogs.punchout.toast.discarded': 'Session discarded',
 	'catalogs.punchout.toast.discardFailed': 'Could not discard the session',
+	// An administrator's test of a supplier's returns (modals/PunchoutTestPanel, decisions §991).
+	'catalogs.punchout.test.heading': "Test this supplier's returns",
+	'catalogs.punchout.test.intro': "Check out a cart on the supplier's site and see whether it comes back correctly signed. A test never becomes a requisition.",
+	'catalogs.punchout.test.start': "Start a test",
+	'catalogs.punchout.test.startAgain': "Start a new test",
+	'catalogs.punchout.test.check': "Check for the return",
+	'catalogs.punchout.test.waiting': "No return has arrived yet. Check out on the supplier's site, then check here.",
+	'catalogs.punchout.test.notArrived': "No return has arrived. Ask the supplier whether they send the cart to the whole return address they were given, including everything after the question mark.",
+	'catalogs.punchout.test.expired': "This test expired. Start a new one.",
+	'catalogs.punchout.test.verified': "The return arrived, correctly signed, and its cart can be used.",
+	'catalogs.punchout.test.cartRefused': "The return arrived correctly signed, but a buyer could not use its cart.",
+	'catalogs.punchout.test.notVerified': "A return arrived, but it was not accepted as the supplier's.",
+	'catalogs.punchout.test.loadFailed': "Could not load the last test.",
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

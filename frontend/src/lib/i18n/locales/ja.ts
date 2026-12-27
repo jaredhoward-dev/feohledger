@@ -2461,6 +2461,18 @@ export const messages = {
 	'catalogs.punchout.resume.discarding': '破棄しています…',
 	'catalogs.punchout.toast.discarded': 'セッションを破棄しました',
 	'catalogs.punchout.toast.discardFailed': 'セッションを破棄できませんでした',
+	'catalogs.punchout.test.heading': "このサプライヤーからの返送をテスト",
+	'catalogs.punchout.test.intro': "サプライヤーのサイトからカートを送信し、正しく署名されて戻ってくるかを確認します。テストが購買依頼になることはありません。",
+	'catalogs.punchout.test.start': "テストを開始",
+	'catalogs.punchout.test.startAgain': "新しいテストを開始",
+	'catalogs.punchout.test.check': "返送を確認",
+	'catalogs.punchout.test.waiting': "まだ何も届いていません。サプライヤーのサイトで購入手続きを済ませてから、ここで確認してください。",
+	'catalogs.punchout.test.notArrived': "何も届いていません。受け取った返送先アドレスの全体 (疑問符より後ろもすべて含む) にカートを送信しているか、サプライヤーに確認してください。",
+	'catalogs.punchout.test.expired': "このテストは期限切れです。新しいテストを開始してください。",
+	'catalogs.punchout.test.verified': "正しく署名されたカートが届き、使用できる内容です。",
+	'catalogs.punchout.test.cartRefused': "正しく署名されたカートが届きましたが、購入者はそのカートを使用できません。",
+	'catalogs.punchout.test.notVerified': "カートが届きましたが、サプライヤーからのものとして受け付けられませんでした。",
+	'catalogs.punchout.test.loadFailed': "前回のテストを読み込めませんでした。",
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': '予算',

@@ -2496,6 +2496,18 @@ export const messages = {
 	'catalogs.punchout.resume.discarding': 'Abandon…',
 	'catalogs.punchout.toast.discarded': 'Session abandonnée',
 	'catalogs.punchout.toast.discardFailed': 'Impossible d’abandonner la session',
+	'catalogs.punchout.test.heading': "Tester les retours de ce fournisseur",
+	'catalogs.punchout.test.intro': "Envoyez un panier depuis le site du fournisseur et voyez s’il revient correctement signé. Un test ne devient jamais une demande d’achat.",
+	'catalogs.punchout.test.start': "Démarrer un test",
+	'catalogs.punchout.test.startAgain': "Démarrer un nouveau test",
+	'catalogs.punchout.test.check': "Vérifier l’arrivée du retour",
+	'catalogs.punchout.test.waiting': "Aucun retour n’est encore arrivé. Validez le panier sur le site du fournisseur, puis vérifiez ici.",
+	'catalogs.punchout.test.notArrived': "Aucun retour n’est arrivé. Demandez au fournisseur s’il envoie le panier à l’adresse de retour complète qu’il a reçue, y compris tout ce qui suit le point d’interrogation.",
+	'catalogs.punchout.test.expired': "Ce test a expiré. Démarrez-en un nouveau.",
+	'catalogs.punchout.test.verified': "Le retour est arrivé correctement signé et son panier est utilisable.",
+	'catalogs.punchout.test.cartRefused': "Le retour est arrivé correctement signé, mais un acheteur ne pourrait pas utiliser son panier.",
+	'catalogs.punchout.test.notVerified': "Un retour est arrivé, mais il n’a pas été accepté comme provenant du fournisseur.",
+	'catalogs.punchout.test.loadFailed': "Impossible de charger le dernier test.",
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

@@ -3,7 +3,8 @@ import type {
 	CatalogListResponse,
 	PunchoutSession,
 	PunchoutSessionSummary,
-	PunchoutStartResponse
+	PunchoutStartResponse,
+	PunchoutTest
 } from '#lib/types/catalog.ts';
 
 import type { Locator, Page } from '@playwright/test';
@@ -81,11 +82,13 @@ const returned: PunchoutSession = {
 };
 
 /** Open the mocked punch-out panel from `/catalogs`. `current` answers each
- *  session read; `open` is the buyer's own open sessions the panel lists. */
+ *  session read; `open` is the buyer's own open sessions the panel lists, and
+ *  `latestTest` the catalog's last test of the supplier's returns. */
 async function openPanel(
 	page: Page,
 	current: () => PunchoutSession,
-	open: PunchoutSessionSummary[] = []
+	open: PunchoutSessionSummary[] = [],
+	latestTest: () => PunchoutTest | null = () => null
 ): Promise<Locator> {
 	await page.route('**/api/catalogs?**', (route) =>
 		route.fulfill({
@@ -106,7 +109,7 @@ async function openPanel(
 			// No start URL, so the test opens no supplier tab.
 			body: JSON.stringify({
 				session_id: SESSION_ID,
-				buyer_cookie: pending.buyer_cookie,
+				buyer_cookie: 'poc_e2e_currency',
 				start_url: '',
 				status: 'pending',
 				provider: 'mock'
@@ -122,6 +125,10 @@ async function openPanel(
 	);
 	await page.route(`**/api/catalogs/${CATALOG_ID}/punchout/sessions`, (route) =>
 		route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(open) })
+	);
+	// The administrator's test panel, never used unless a case says otherwise.
+	await page.route(`**/api/catalogs/${CATALOG_ID}/punchout/test`, (route) =>
+		route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(latestTest()) })
 	);
 
 	await page.goto('/catalogs');
@@ -171,6 +178,93 @@ test('a buyer who closed the panel resumes a returned cart and can convert it', 
 	await expect(modal).toContainText('€');
 	await expect(modal.getByRole('button', { name: 'Convert to requisition' })).toBeVisible();
 	await expect(modal.getByTestId('punchout-resume')).toHaveCount(0);
+});
+
+test('a buyer discards one of two sessions left open, and it stays gone', async ({ page }) => {
+	const kept = { ...summary(pending), id: '00000000-0000-4000-8000-000000000615' };
+	const open = [summary(returned), kept];
+	let discards = 0;
+	await page.route(`**/api/catalogs/punchout/sessions/${SESSION_ID}/discard`, (route) => {
+		discards += 1;
+		const [gone] = open.splice(0, 1);
+		return route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({ ...gone, status: 'cancelled' })
+		});
+	});
+	const modal = await openPanel(page, () => pending, open);
+	const rows = modal.getByTestId('punchout-resume-row');
+	await expect(rows).toHaveCount(2);
+
+	// Asked twice: Keep puts the row back as it was and sends nothing.
+	const first = rows.first();
+	await first.getByTestId('punchout-discard').click();
+	await expect(first).toContainText(en['catalogs.punchout.resume.discardConfirmCart']);
+	await first.getByRole('button', { name: en['catalogs.punchout.resume.discardKeep'] }).click();
+	await expect(first.getByTestId('punchout-discard')).toBeVisible();
+	expect(discards).toBe(0);
+
+	await first.getByTestId('punchout-discard').click();
+	await first
+		.getByTestId('punchout-discard-confirm')
+		.getByRole('button', { name: /^Discard the session started / })
+		.click();
+	await expect(rows).toHaveCount(1);
+	await expect(rows).toHaveAttribute('data-status', 'pending');
+	expect(discards).toBe(1);
+
+	await page.reload();
+	await page.getByRole('button', { name: 'Punch out' }).click();
+	await expect(rows).toHaveCount(1);
+	await expect(rows).toHaveAttribute('data-status', 'pending');
+});
+
+test('an administrator tests whether the supplier signs its returns', async ({ page }) => {
+	const waiting: PunchoutTest = {
+		id: '00000000-0000-4000-8000-000000000614',
+		catalog_id: CATALOG_ID,
+		status: 'pending',
+		// No start URL, so the test opens no supplier tab.
+		start_url: null,
+		started_at: '2026-01-01T00:00:00Z',
+		outcome: null,
+		outcome_at: null,
+		problem: null,
+		overdue: false
+	};
+	let current: PunchoutTest | null = null;
+	const modal = await openPanel(page, () => pending, [], () => current);
+	const result = modal.getByTestId('punchout-test-result');
+	const start = modal.getByRole('button', { name: en['catalogs.punchout.test.start'], exact: true });
+	await expect(start).toBeVisible();
+	await expect(result).toHaveCount(0);
+
+	current = waiting;
+	await start.click();
+	await expect(result).toContainText(en['catalogs.punchout.test.waiting']);
+
+	// The supplier sent a cart it did not sign; then one it did.
+	const check = modal.getByRole('button', { name: en['catalogs.punchout.test.check'] });
+	current = {
+		...waiting,
+		outcome: 'not_verified',
+		outcome_at: '2026-01-01T00:05:00Z',
+		problem: { code: 'punchout_test_not_signed', message: 'The server sentence.', params: {} }
+	};
+	await check.click();
+	await expect(result).toContainText(en['catalogs.punchout.test.notVerified']);
+	await expect(result).toContainText(enRefusal['refusal.punchoutTestNotSigned']);
+
+	current = {
+		...waiting,
+		status: 'returned',
+		outcome: 'verified',
+		outcome_at: '2026-01-01T00:06:00Z'
+	};
+	await check.click();
+	await expect(result).toContainText(en['catalogs.punchout.test.verified']);
+	await expect(check).toHaveCount(0);
 });
 
 test('a resumed session that has waited says so on opening', async ({ page }) => {

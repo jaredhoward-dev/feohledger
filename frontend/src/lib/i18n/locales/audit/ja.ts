@@ -349,6 +349,8 @@ export const messages = {
 	'audit.action.punchout.session_converted': "パンチアウトセッションを変換",
 	'audit.action.punchout.session_expired': "パンチアウトセッションが期限切れ",
 	'audit.action.punchout.session_started': "パンチアウトセッションを開始",
+	'audit.action.punchout.test_returned': "パンチアウトのテスト返送を受領",
+	'audit.action.punchout.test_started': "パンチアウトのテストを開始",
 	'audit.action.purchase_order.synced_from_erp': "ERPから発注書を同期",
 	'audit.action.quality_inspection.created': "品質検査を記録",
 	'audit.action.quality_inspection.synced': "品質検査を同期",

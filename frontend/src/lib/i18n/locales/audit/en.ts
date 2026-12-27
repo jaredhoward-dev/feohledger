@@ -352,6 +352,8 @@ export const enAudit = {
 	'audit.action.punchout.session_converted': "Punch-out session converted",
 	'audit.action.punchout.session_expired': "Punch-out session expired",
 	'audit.action.punchout.session_started': "Punch-out session started",
+	'audit.action.punchout.test_returned': "Punch-out test return received",
+	'audit.action.punchout.test_started': "Punch-out test started",
 	'audit.action.purchase_order.synced_from_erp': "Purchase order synced from ERP",
 	'audit.action.quality_inspection.created': "Quality inspection recorded",
 	'audit.action.quality_inspection.synced': "Quality inspection synced",
