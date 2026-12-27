@@ -57,6 +57,7 @@ between this run's read and its write had its retired duplicate updated in
 place of the vendor the link had moved to.
 """
 
+import logging
 import uuid
 from collections import Counter
 from collections.abc import Collection
@@ -65,10 +66,12 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models.vendor import Vendor, VendorErpLink
 from app.services.audit_dispatch import dispatch_audit
 from app.services.erp_link_realm import link_stamp
 from app.services.erp_record_names import fit_name
+from app.services.sanctions_adjudication import uncover_for_material_edit
 from app.services.vendor_email_change import (
     ERP_EMAIL_ALREADY_PENDING,
     ERP_EMAIL_STAGED,
@@ -76,9 +79,15 @@ from app.services.vendor_email_change import (
 )
 from app.services.vendor_erp_links import keep_link
 from app.services.vendor_erp_manual_link import link_lock
-from app.services.vendor_row_locks import lock_vendors_in_id_order
-from app.services.vendor_screening import screen_best_effort
+from app.services.vendor_row_locks import lock_vendors_in_id_order, with_merge_survivors
+from app.services.vendor_screening import (
+    call_sanctions_provider,
+    record_screen,
+    screen_request,
+)
 from app.services.vendor_tax_id import rekey_tax_id
+
+logger = logging.getLogger(__name__)
 
 #: Optional fields an ERP record supplies, each bounded by its column. A value
 #: longer than the column is not written: it would abort the flush — and with
@@ -136,8 +145,9 @@ async def sync_vendors_from_erp(
     ``org_settings`` selects the sanctions provider for the re-screen an
     existing vendor owes when the ERP changes its identity (``name`` or
     ``tax_id`` — the fields the adapters screen on), exactly as the same edit
-    through ``PATCH /api/vendors/{id}`` re-screens. Best-effort, like every
-    other identity re-screen: a provider failure never rolls the sync back.
+    through ``PATCH /api/vendors/{id}`` re-screens. A provider that fails never
+    rolls the sync back; a result it did return and we could not store does
+    (:func:`_rescreen`).
     Newly-created rows are left to the periodic sweep (they start with a NULL
     ``last_screened_at``, so they are due on its first tick) and to the
     pre-payment screen.
@@ -546,12 +556,11 @@ async def sync_vendors_from_erp(
     # After the audit rows, so a screen's own `vendor.screened` row follows the
     # `vendor.synced_from_erp` row that explains why it ran.
     for vendor in rescreen:
-        await screen_best_effort(
+        await _rescreen(
             db,
             vendor=vendor,
+            organization_id=organization_id,
             org_settings=org_settings,
-            org_id=organization_id,
-            check_type="initial",
             actor_id=actor_id,
         )
 
@@ -696,18 +705,15 @@ async def _apply_linked_page(
     done: set[str] = set()
     pulled_ids = {str(v["erp_vendor_id"]) for v in erp_vendors if v.get("erp_vendor_id")}
 
-    async def holders_of_the_page() -> list[uuid.UUID]:
-        return list(
-            (
-                await db.execute(
-                    select(Vendor.id).where(
-                        Vendor.organization_id == organization_id,
-                        Vendor.erp_link_realm == stamp,
-                        Vendor.erp_vendor_id.in_(pulled_ids),
-                    )
-                )
-            ).scalars()
+    async def holders_of_the_page() -> set[uuid.UUID]:
+        holders = await db.execute(
+            select(Vendor.id).where(
+                Vendor.organization_id == organization_id,
+                Vendor.erp_link_realm == stamp,
+                Vendor.erp_vendor_id.in_(pulled_ids),
+            )
         )
+        return await with_merge_survivors(db, organization_id, holders.scalars())
 
     locked = await lock_vendors_in_id_order(db, holders_of_the_page)
     for erp_v in erp_vendors:
@@ -765,12 +771,11 @@ async def _apply_linked_page(
                 extra=extra,
             )
     for vendor in rescreen:
-        await screen_best_effort(
+        await _rescreen(
             db,
             vendor=vendor,
+            organization_id=organization_id,
             org_settings=org_settings,
-            org_id=organization_id,
-            check_type="initial",
             actor_id=actor_id,
         )
     return _summary(
@@ -797,7 +802,8 @@ async def _vendors_to_touch(
     """Every vendor a whole-listing run may write, read without locking: the
     holders of the pulled ids, the unlinked vendors a pulled name could adopt,
     and, under a named realm, every vendor linked under another company (each
-    is re-judged) or with a link kept for this one (each is restored)."""
+    is re-judged) or with a link kept for this one (each is restored). Plus the
+    vendors any of them was merged into, which a re-screen locks."""
     touched: set[uuid.UUID] = set()
     rows = await db.execute(
         select(Vendor.id, Vendor.name, Vendor.erp_vendor_id, Vendor.erp_link_realm).where(
@@ -821,7 +827,63 @@ async def _vendors_to_touch(
             )
         )
         touched.update(kept.scalars())
-    return touched
+    return await with_merge_survivors(db, organization_id, touched)
+
+
+async def _merged_among(db: AsyncSession, organization_id: uuid.UUID, vendor: Vendor) -> bool:
+    return len(await with_merge_survivors(db, organization_id, [vendor.id])) > 1
+
+
+async def _rescreen(
+    db: AsyncSession,
+    *,
+    vendor: Vendor,
+    organization_id: uuid.UUID,
+    org_settings: dict | None,
+    actor_id: uuid.UUID | None,
+) -> None:
+    """The sanctions screen a vendor owes when the ERP changed its name or tax
+    id. The vendor and every vendor it was merged into are already locked.
+
+    ``vendor_screening.screen_best_effort`` swallows whatever goes wrong. Here
+    only the provider's own failure is: the sync stands, and the sweep and the
+    pre-payment screen ask again. Once the provider has ANSWERED, a failure to
+    store the answer raises and the whole run rolls back, since the answer may
+    be a hit and nothing else would remember it (decisions §987).
+
+    A provider failure raises too when it leaves a hit undecided on a vendor
+    merged into another: the edit cleared the hit's adjudication, and that
+    vendor's hold is not where the invoices are."""
+    uncovered = await uncover_for_material_edit(
+        db, vendor=vendor, organization_id=organization_id, actor_id=actor_id
+    )
+    if not settings.vendor_screening_enabled:
+        if uncovered and await _merged_among(db, organization_id, vendor):
+            raise RuntimeError("a merged vendor's sanctions hit lost its adjudication unscreened")
+        return
+    try:
+        screening = await call_sanctions_provider(
+            screen_request(vendor), organization_id=organization_id, org_settings=org_settings
+        )
+    except Exception as exc:  # noqa: BLE001
+        # The type only: a provider's message can carry a vendor identifier.
+        logger.warning(
+            "Sanctions screen failed for vendor=%s in an ERP sync: %s",
+            vendor.id,
+            exc.__class__.__name__,
+        )
+        if uncovered and await _merged_among(db, organization_id, vendor):
+            raise
+        return
+    await record_screen(
+        db,
+        vendor=vendor,
+        screening=screening,
+        organization_id=organization_id,
+        org_settings=org_settings,
+        check_type="initial",
+        actor_id=actor_id,
+    )
 
 
 async def _restore_kept_links(

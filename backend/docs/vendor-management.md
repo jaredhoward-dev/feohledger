@@ -518,8 +518,8 @@ requests by id. Never take an earlier one while holding a later one.
 | Vendor merge | canonical and duplicates, one statement ordered by id |
 | Bulk status | the whole selection, one statement ordered by id |
 | Card issuance | the invoices' vendors, shared, ordered by id |
-| ERP vendor sync | every vendor the run will touch, by id, after the link lock |
-| One page of a streamed sync | the vendors holding that page's ids, by id |
+| ERP vendor sync | every vendor the run will touch and the vendors those were merged into, by id, after the link lock |
+| One page of a streamed sync | the same for the vendors holding that page's ids, by id |
 | Edit, verify, reject, adjudicate, bank and email staging (AP and portal), change-request approval, unlink, re-screen sweep, vendor erasure | one |
 | Link by hand | one, after the link lock |
 | Change-request reject, erasure of a portal login | no vendor; the requests, by id |

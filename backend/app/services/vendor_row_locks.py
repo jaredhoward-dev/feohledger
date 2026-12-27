@@ -11,6 +11,10 @@ The whole order, for a path that takes more than one of these: the link lock
 (``vendor_erp_manual_link.link_lock``), vendor rows by id, kept ERP links by
 id, change requests by id. A path that locks a single vendor needs no order
 among vendors, but takes nothing earlier in that list after it.
+
+Recording a sanctions screen locks the vendor and every vendor it was merged
+into, so a path that may re-screen a vendor counts those among the vendors it
+locks (:func:`with_merge_survivors`).
 """
 
 from __future__ import annotations
@@ -22,12 +26,54 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.vendor import Vendor
+from app.models.workflow import AuditLog
 
-__all__ = ["lock_vendors_in_id_order"]
+__all__ = ["lock_vendors_in_id_order", "with_merge_survivors"]
 
 #: Ids per statement: the driver caps the parameters one statement may bind,
 #: and a sync can touch the whole vendor master.
 _CHUNK = 1000
+
+
+async def with_merge_survivors(
+    db: AsyncSession, organization_id: uuid.UUID, vendor_ids: Iterable[uuid.UUID]
+) -> set[uuid.UUID]:
+    """``vendor_ids`` and every vendor they were merged into, hop by hop, read
+    without locking. A merge from before migration 0128 is only on its
+    ``vendor.merged`` audit row, the earliest naming the duplicate
+    (``payee_stamp.merge_hop``)."""
+    found = set(vendor_ids)
+    if not found:
+        return found
+    recorded = (
+        await db.execute(
+            select(Vendor.id, Vendor.merged_into_vendor_id).where(
+                Vendor.organization_id == organization_id,
+                Vendor.merged_into_vendor_id.is_not(None),
+            )
+        )
+    ).all()
+    merged_into: dict[uuid.UUID, uuid.UUID] = {
+        row.id: row.merged_into_vendor_id for row in recorded
+    }
+    audited = await db.execute(
+        select(AuditLog.entity_id, AuditLog.details["duplicate_vendor_ids"])
+        .where(
+            AuditLog.organization_id == organization_id,
+            AuditLog.action == "vendor.merged",
+            AuditLog.entity_type == "vendor",
+            AuditLog.entity_id.is_not(None),
+        )
+        .order_by(AuditLog.created_at)
+    )
+    for canonical_id, duplicate_ids in audited:
+        for duplicate_id in duplicate_ids or []:
+            merged_into.setdefault(uuid.UUID(duplicate_id), canonical_id)
+    frontier = found
+    while frontier:
+        frontier = {merged_into[v] for v in frontier if v in merged_into} - found
+        found = found | frontier
+    return found
 
 
 async def lock_vendors_in_id_order(
