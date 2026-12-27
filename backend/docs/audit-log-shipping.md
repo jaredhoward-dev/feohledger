@@ -160,7 +160,20 @@ the `vendor.imported_csv` rows of the vendors it creates (a vendor file's, and
 the stubs an invoice file mints, which go in the same call ahead of that
 file's invoice rows; decisions §967) and for the `invoice.experiment_assigned`
 rows of a running experiment
-(`workflow_experiments_runtime.assign_experiment_variants`).
+(`workflow_experiments_runtime.assign_experiment_variants`). So do three loops
+that can be long (decisions §1009): each batch of the punch-out expiry sweep
+(`punchout.session_expired`), a QMS pull (`quality_inspection.synced`, sent
+once the whole pull is stored and before the rematch) and an approval handover
+(the workflows, experiments and invoices handed over, before the owner is
+told).
+
+**A loop that keeps the single send is declared, with its reason, in
+`backend/tests/test_audit_loops_declared.py`**, and one that is not declared
+fails there. The reasons: each turn commits its own change (the per-item
+sweeps), each turn closes a card at the provider, each turn is another
+workspace, the loop is a retry that sends one row, it is a handful of rows, or
+it belongs on the batch and has not moved yet. The scan sees a send in the loop
+itself or in a helper of the same module, not in another module's.
 
 - **`local` mode is unchanged:** each row is added to the session through the
   same `log_action`, in the order given.
@@ -181,7 +194,10 @@ rows of a running experiment
   and every message of a transaction that later rolls back, are written by the
   Lambda all the same. This is true of the single send too. The experiment
   runtime narrows it: it writes the experiment's `assignments` first and sends
-  after, so a failed write of the map sends nothing.
+  after, so a failed write of the map sends nothing. The three loops of §1009
+  do the same: their changes are flushed before the first row is sent, so only
+  a refused later group, or a failure after the send (the commit included),
+  leaves messages behind.
 
 The API's role needs `sqs:SendMessage` for both calls; `SendMessageBatch` has
 no IAM action of its own.
