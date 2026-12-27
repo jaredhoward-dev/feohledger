@@ -34,6 +34,7 @@ import anthropic
 
 from app.config import settings
 from app.services import claude_client, provider_credentials
+from app.services.inference_geo import inference_geo_for, inference_geo_param
 from app.services.outside_answers import OUTSIDE_ASK_ATTEMPTS
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ _LLM_MAX_RETRIES = 0
 async def _resolve_config(org_settings: dict | None, *, organization_id: uuid.UUID) -> dict:
     """Reuse the extraction credential/model (same pattern as audit_summary).
 
-    Returns ``{"enabled", "byok_api_key", "model"}``; ``enabled=False`` is the
+    Returns ``{"enabled", "byok_api_key", "model", "inference_geo"}``; ``enabled=False`` is the
     template path (the local-dev default). ``byok_api_key=None`` is
     FeohLedger's own Claude; a string is a BYOK org's own Anthropic key."""
     # The master switch, and the reason it has to exist: sharing the extraction
@@ -77,10 +78,16 @@ async def _resolve_config(org_settings: dict | None, *, organization_id: uuid.UU
             "enabled": True,
             "byok_api_key": org_key,
             "model": extraction.get("model") or settings.extraction_model,
+            "inference_geo": inference_geo_for(org_settings),
         }
     if not claude_client.platform_claude_configured():
         return dict(_RATIONALE_OFF)
-    return {"enabled": True, "byok_api_key": None, "model": settings.extraction_model}
+    return {
+        "enabled": True,
+        "byok_api_key": None,
+        "model": settings.extraction_model,
+        "inference_geo": inference_geo_for(org_settings),
+    }
 
 
 def _build_prompt(template: str, facts: dict) -> str:
@@ -232,6 +239,7 @@ async def _ask_rationale(
                         "content": [{"type": "text", "text": _build_prompt(template, facts)}],
                     }
                 ],
+                **inference_geo_param(cfg.get("inference_geo"), model),
             )
     # Most specific first; only status codes and error classes are logged.
     except anthropic.AuthenticationError:

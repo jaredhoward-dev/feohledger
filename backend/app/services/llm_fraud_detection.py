@@ -33,6 +33,7 @@ import anthropic
 from app.config import settings
 from app.schemas.money import json_money
 from app.services import claude_client, provider_credentials
+from app.services.inference_geo import inference_geo_for, inference_geo_param
 from app.services.llm_prompt_safety import UNTRUSTED_DATA_RULE, data_block
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,8 @@ class AnomalyLLMConfig:
 
     byok_api_key: str | None = None
     model: str | None = None
+    #: The tenant's `inference_geo` (`services/inference_geo`), or ``None``.
+    inference_geo: str | None = None
 
 
 @dataclass
@@ -236,10 +239,14 @@ async def resolve_anomaly_llm_config(
         org_key = extraction.get("api_key") or ""
         if not org_key.strip():
             return None
-        return AnomalyLLMConfig(byok_api_key=org_key, model=extraction.get("model") or None)
+        return AnomalyLLMConfig(
+            byok_api_key=org_key,
+            model=extraction.get("model") or None,
+            inference_geo=inference_geo_for(org_settings),
+        )
     if not claude_client.platform_claude_configured():
         return None
-    return AnomalyLLMConfig()
+    return AnomalyLLMConfig(inference_geo=inference_geo_for(org_settings))
 
 
 async def detect_anomaly(
@@ -267,6 +274,9 @@ async def detect_anomaly(
         return AnomalyResult(is_anomaly=False)
 
     prompt = build_prompt(candidate, history)
+    # Was a hardcoded `claude-sonnet-4-20250514`, which Anthropic has
+    # deprecated; the platform's extraction model is the one id kept current.
+    model = config.model or settings.extraction_model
 
     try:
         async with claude_client.open_claude_client(
@@ -275,13 +285,11 @@ async def detect_anomaly(
             max_retries=_LLM_MAX_RETRIES,
         ) as client:
             message = await client.messages.create(
-                # Was a hardcoded `claude-sonnet-4-20250514`, which Anthropic has
-                # deprecated; the platform's extraction model is the one id kept
-                # current.
-                model=config.model or settings.extraction_model,
+                model=model,
                 # Sized for adaptive thinking as well as the small JSON verdict.
                 max_tokens=4096,
                 messages=[{"role": "user", "content": [{"type": "text", "text": prompt}]}],
+                **inference_geo_param(config.inference_geo, model),
             )
     # Fails OPEN on every error, by design: a flaky LLM never blocks AP. Most
     # specific first; only status codes and error classes are logged, never
