@@ -1069,7 +1069,8 @@ CARD_SKIP_VENDOR_UNSCREENABLE = "card_skip_vendor_unscreenable"
 CARD_SKIP_COMPLIANCE_HOLD = "card_skip_compliance_hold"
 #: The ERP bill is not confirmed open and unpaid (decisions §296). `erp_reason`
 #: is the refusal's family (`erp_bill_not_open` / `erp_bill_void_pending` /
-#: `erp_bill_unverified` / `erp_bill_unlinked`) without its detail suffix.
+#: `erp_bill_unverified` / `erp_bill_unlinked` / `erp_bill_pay_in_erp`) without
+#: its detail suffix.
 CARD_SKIP_ERP_BILL = "card_skip_erp_bill"
 #: The invoice records no currency, so there is nothing to denominate a card in.
 CARD_SKIP_CURRENCY_UNKNOWN = "card_skip_currency_unknown"

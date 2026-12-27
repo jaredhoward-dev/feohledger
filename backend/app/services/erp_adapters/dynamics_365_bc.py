@@ -36,12 +36,13 @@ References (checked 2026-11-14):
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 
@@ -53,6 +54,8 @@ from app.services.erp_adapters.base import (
     POSTED_TOTAL_UNCONFIRMED,
     VENDOR_NOT_LINKED,
     ErpAdapter,
+    ErpBillReport,
+    ErpBillState,
     ErpInvoiceStatus,
     ErpListingIncomplete,
     ErpPostResult,
@@ -84,6 +87,8 @@ from app.services.erp_adapters.dispatcher import register_adapter
 from app.services.payment_adapters.base import exponent_for
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.json_money import dumps_exact_json, loads_exact_json
+
+logger = logging.getLogger(__name__)
 
 #: List syncs page at 100 rows (``Prefer: odata.maxpagesize``). Every listing
 #: (chart, vendors, POs) reads up to ``SYNC_LISTING_MAX_ROWS`` and raises past
@@ -161,6 +166,24 @@ ERP_BILL_KEY_SHARED = "erp_bill_key_shared"
 
 _PROVIDER = "Business Central"
 
+#: ``settings.erp`` key of the per-tenant status-sync opt-in (decisions §1027)
+#: and the value that turns it on.
+STATUS_SYNC_KEY = "dynamics_365_bc_status_sync"
+STATUS_SYNC_ON = "on"
+
+#: API routes under ``{base}/{environment}/api/``: the standard API, and the
+#: read-only Analytics API whose ``vendorLedgerEntries`` says what was applied
+#: to a bill. https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-analytics/resources/dynamics_vendorledgerentry
+#: (dated 2026-06-08, checked 2026-12-26).
+_API_V2 = "v2.0"
+_API_ANALYTICS = "microsoft/analytics/v1.0"
+
+#: A purchaseInvoice id as the status reads splice it into a URL.
+_DOCUMENT_ID_RE = re.compile(r"^[0-9A-Za-z-]{1,64}$")
+
+#: How far before the sweep's window ``changed_bills`` starts, for clock skew.
+_CHANGE_WINDOW_MARGIN = timedelta(hours=1)
+
 #: ``Vendor Invoice No.`` is ``Code[35]`` on the Purchase Header (table 38,
 #: field 68): longer is refused by BC, and BC stores a Code field upper-cased.
 _VENDOR_INVOICE_NO_MAX = 35
@@ -193,6 +216,16 @@ class BusinessCentralLookupError(RuntimeError):
     def __init__(self, status: int | None, detail: str):
         super().__init__(f"business central bill lookup: {detail} (status {status})")
         self.status = status
+
+
+class BusinessCentralStatusReadError(RuntimeError):
+    """A bill's status could not be read (decisions §1027). Never "open", never
+    "gone". Carries the HTTP status (None for a 200 that could not be read),
+    never a body."""
+
+    def __init__(self, status_code: int | None):
+        super().__init__(f"business central bill status not read (status {status_code})")
+        self.status_code = status_code
 
 
 @register_adapter("dynamics_365_bc")
@@ -237,6 +270,28 @@ class BusinessCentralAdapter(ErpAdapter):
     #: and the push never adopts a bill found on a shared key (§566, §572).
     supports_bill_lookup = True
     bill_lookup_key_shared = True
+    #: A bill's payments are read back from the Analytics API, only for a tenant
+    #: that opted in (:meth:`status_sync_on`): nothing here has run against a
+    #: real Business Central company (decisions §1027).
+    supports_status_sync = True
+    #: A purchaseInvoice carries no marker of ours; its id is a GUID BC never
+    #: reuses, so a bill is matched by it within the recorded realm (§386).
+    bills_match_by_reference = True
+    #: Microsoft documents no way to post a vendor payment: a
+    #: ``vendorPaymentJournal`` has no ``post`` action. So FeohLedger pays none
+    #: of these bills, and ``post_payment`` / ``void_payment`` stay the base
+    #: refusals.
+    accepts_payment_writeback = False
+    #: BC rewrites the invoice record only when its status word changes, which a
+    #: part payment does not do (``Purch. Inv. Aggregator``,
+    #: ``UpdateStatusIfChanged``).
+    change_query_complete = False
+
+    def status_sync_on(self) -> bool:
+        """The per-tenant opt-in: ``"on"`` (the ERP form) or ``true``. Anything
+        else is off, and a push closes at ``done`` as before (§541's shape)."""
+        value = self.config.get(STATUS_SYNC_KEY)
+        return value is True or value == STATUS_SYNC_ON
 
     async def _get_token(self) -> str:
         # OPERATOR-controlled override (env/process level, not tenant-admin
@@ -262,7 +317,7 @@ class BusinessCentralAdapter(ErpAdapter):
         resp.raise_for_status()
         return resp.json()["access_token"]
 
-    async def _api_url(self, path: str) -> str:
+    async def _api_url(self, path: str, api: str = _API_V2) -> str:
         if settings.erp_d365_api_base:
             # OPERATOR-controlled override (env/process level, not tenant-admin
             # config) so local dev + e2e can point the adapter at the fake ERP
@@ -282,7 +337,7 @@ class BusinessCentralAdapter(ErpAdapter):
             await assert_public_url_async(base)
             company = self._company_id()
         env = self.config.get("environment", "production")
-        return f"{base}/{env}/api/v2.0/companies({company})/{path}"
+        return f"{base}/{env}/api/{api}/companies({company})/{path}"
 
     def _admin_base_url(self) -> str:
         """The admin-supplied ``base_url`` (blank → Microsoft's), allowed only as
@@ -1117,6 +1172,155 @@ class BusinessCentralAdapter(ErpAdapter):
 
         return _bc_status(resp.json().get("status"))
 
+    async def _ledger_rows(self, field: str, value: int | str, headers: dict) -> list[dict]:
+        """The Analytics API's ``vendorLedgerEntries`` where ``field`` is
+        ``value``: one row per detailed entry, each carrying its vendor ledger
+        entry's columns too. Read whole or raised."""
+        literal = str(value) if isinstance(value, int) else "'" + value.replace("'", "''") + "'"
+        query = quote(f"{field} eq {literal}", safe="")
+        try:
+            return await self._list_collection(
+                f"vendorLedgerEntries?$filter={query}",
+                "vendorLedgerEntries",
+                _API_ANALYTICS,
+                headers,
+            )
+        except ErpListingIncomplete:
+            raise BusinessCentralStatusReadError(None) from None
+
+    async def bill_report(self, bill_id: str) -> ErpBillReport:
+        """Where the purchaseInvoice stands (decisions §1027), from its own
+        record and the vendor ledger entry it posted.
+
+        ``status`` alone cannot say: ``Open`` covers a part-paid invoice and
+        ``Paid`` one a credit memo closed (§546). The ledger entry's detailed
+        rows say what was applied, so cash (a ``Payment`` entry) is told from
+        anything else (:func:`_bill_state`).
+
+        ``deleted`` only for ``Canceled``. ``unknown``, which changes nothing
+        here, whenever the invoice and the ledger do not plainly agree: the
+        ledger is read from a read-only replica that can be behind, and the
+        company's Power BI setup can hide entries by date. A read that failed
+        raises. FeohLedger never pays these bills, so nothing is dispatched on
+        the strength of this report."""
+        bill_id = str(bill_id)
+        if not _DOCUMENT_ID_RE.fullmatch(bill_id):
+            raise BusinessCentralStatusReadError(None)
+
+        def report(state: ErpBillState, **facts) -> ErpBillReport:
+            return ErpBillReport(bill_id=bill_id, state=state, match_by_reference=True, **facts)
+
+        def unknown(why: str) -> ErpBillReport:
+            logger.warning("[business-central] bill %s status not usable: %s", bill_id, why)
+            return report(ErpBillState.unknown)
+
+        headers = await self._listing_headers(_PAGE_SIZE)
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.get(
+                await self._api_url(f"purchaseInvoices({bill_id})"), headers=headers
+            )
+            if resp.status_code == 404:
+                # Not proof the bill is gone: the wrong environment answers the
+                # same. Not raised either, or this bill would end every pass.
+                return unknown("not found")
+            if resp.status_code != 200:
+                raise BusinessCentralStatusReadError(resp.status_code)
+            try:
+                record = loads_exact_json(resp.content)
+            except ValueError:
+                record = None
+            if not isinstance(record, dict):
+                raise BusinessCentralStatusReadError(None)
+            status = str(record.get("status") or "").strip().lower()
+            if status == "canceled":
+                return report(ErpBillState.deleted)
+            total = _bc_decimal(record.get("totalAmountIncludingTax"))
+            number = str(record.get("number") or "").strip()
+            if status not in ("open", "paid") or not number or total is None or total <= 0:
+                return unknown("invoice not posted, or its total or number not stated")
+            local = await self._local_currency(client, headers)
+            if isinstance(local, ErpPostResult):
+                raise BusinessCentralStatusReadError(None)
+        stated = str(record.get("currencyCode") or "").strip()
+        currency = iso_currency_or_none(stated) if stated else (local or None)
+        if currency is None or not local:
+            return unknown("currency not stated")
+
+        entry = _invoice_entry_no(
+            await self._ledger_rows("dvleDocumentNo", number, headers), record
+        )
+        if entry is None:
+            return unknown("no single vendor ledger entry")
+        rows = await self._ledger_rows("vleEntryNo", entry, headers)
+        applied = _applied_by_entry(rows, entry)
+        if applied is None:
+            return unknown("ledger rows not readable")
+        taken = sum(applied.values(), Decimal(0))
+        if entry in applied:
+            # The bill itself was the applying entry (Apply Entries opened from
+            # the invoice), so its rows name it; the other side's rows name what
+            # it was applied to.
+            others = _applied_to_others(
+                await self._ledger_rows("dvleAppliedVendLedgerEntryNo", entry, headers), entry
+            )
+            if others is None:
+                return unknown("ledger rows not readable")
+            del applied[entry]
+            for other, amount in others.items():
+                applied[other] = applied.get(other, Decimal(0)) + amount
+        payments: dict[int, date | None] = {}
+        for other, amount in applied.items():
+            if amount != 0:
+                paid_on = _payment_entry_date(
+                    await self._ledger_rows("vleEntryNo", other, headers), other
+                )
+                if paid_on is not None:
+                    payments[other] = paid_on[0]
+        facts = _bill_state(
+            rows,
+            taken=taken,
+            applied=applied,
+            payments=payments,
+            total=total,
+            status=status,
+            local=currency == local,
+        )
+        if facts is None:
+            return unknown("invoice and ledger disagree")
+        state, off_in_cash, amount_off = facts
+        if state is ErpBillState.open:
+            return report(state)
+        dates = [d for d in payments.values() if d is not None]
+        return report(
+            state,
+            paid_on=max(dates) if dates else None,
+            external_payment_ids=tuple(str(n) for n in sorted(payments)),
+            reduced_outside=True,
+            settled_by_credit=not off_in_cash,
+            reduced_outside_amount=amount_off,
+            paid_amount=total if state is ErpBillState.paid and off_in_cash else None,
+            paid_currency=currency,
+        )
+
+    async def changed_bills(self, since: datetime) -> list[str]:
+        """The purchaseInvoices BC changed since ``since``
+        (``lastModifiedDateTime``): one paid in full, reopened or cancelled. A
+        part payment does not move it (:attr:`change_query_complete`), so every
+        pass reads the payable bills too. More rows than a listing may hold is
+        :class:`ErpListingIncomplete` (truncated); a failed read raises."""
+        start = (since.astimezone(UTC) - _CHANGE_WINDOW_MARGIN).strftime("%Y-%m-%dT%H:%M:%SZ")
+        query = quote(f"lastModifiedDateTime ge {start}", safe="")
+        try:
+            rows = await self._list_collection(
+                f"purchaseInvoices?$filter={query}&$select=id", "purchaseInvoices"
+            )
+        except ErpListingIncomplete as exc:
+            if exc.gap is ListingGap.truncated:
+                raise
+            raise BusinessCentralStatusReadError(None) from None
+        ids = (str(r.get("id") or "") for r in rows)
+        return list(dict.fromkeys(i for i in ids if _DOCUMENT_ID_RE.fullmatch(i)))
+
     async def void_invoice(self, erp_document_id: str) -> bool:
         """Delete the purchaseInvoice while it is still a draft; otherwise False.
 
@@ -1210,8 +1414,11 @@ class BusinessCentralAdapter(ErpAdapter):
             raise fail
         return rows, next_url
 
-    async def _list_collection(self, path: str, collection: str) -> list[dict]:
-        """Every row of an API v2.0 collection, following ``@odata.nextLink``.
+    async def _list_collection(
+        self, path: str, collection: str, api: str = _API_V2, headers: dict | None = None
+    ) -> list[dict]:
+        """Every row of a collection of ``api``, following ``@odata.nextLink``.
+        ``headers`` reuses a token the caller already holds.
 
         Read whole or not at all: any page :meth:`_read_page` refuses, or more
         than ``SYNC_LISTING_MAX_ROWS`` rows, raises
@@ -1220,9 +1427,9 @@ class BusinessCentralAdapter(ErpAdapter):
         evidence (§284), and the PO sync reads the listing's ``skipped``
         report, which a partial read would silently shorten (§323).
         """
-        headers = await self._listing_headers(_PAGE_SIZE)
+        headers = headers or await self._listing_headers(_PAGE_SIZE)
         rows: list[dict] = []
-        url: str | None = await self._api_url(path)
+        url: str | None = await self._api_url(path, api)
         origin = _bc_origin(url)
         async with httpx.AsyncClient(timeout=30) as client:
             for _ in range(sync_listing_pages(_PAGE_SIZE)):
@@ -1606,9 +1813,10 @@ def _bc_taxed_on_top(record: dict, payload: InvoicePayload) -> bool:
 #: the posted invoice's `Closed` flag (`Purch. Inv. Aggregator`,
 #: `SetStatusOptionFromPurchaseInvoiceHeader`), and a vendor ledger entry
 #: closes when anything is applied to it in full — a credit memo as much as a
-#: payment. API v2.0 exposes no vendor ledger entry or application to tell
-#: them apart, so nothing owing with no payment we can see is
-#: `settled_no_payment`: a person records it, the poll never books it as cash.
+#: payment. This one read cannot tell them apart, so nothing owing with no
+#: payment we can see is `settled_no_payment`: a person records it, the poll
+#: never books it as cash. A tenant with status sync on is read by
+#: :meth:`BusinessCentralAdapter.bill_report` instead, which asks the ledger.
 _BC_STATUS_MAP = {
     "draft": ErpInvoiceStatus.draft,
     "open": ErpInvoiceStatus.open,
@@ -1620,6 +1828,151 @@ _BC_STATUS_MAP = {
 def _bc_status(raw: object) -> ErpInvoiceStatus:
     """A purchaseInvoice's ``status`` as ours (``_BC_STATUS_MAP``)."""
     return _BC_STATUS_MAP.get(str(raw or "").strip().lower(), ErpInvoiceStatus.unknown)
+
+
+def _bc_word(raw: object) -> str:
+    """An enum value lower-cased, with OData's ``_x0020_`` read as a space."""
+    return str(raw or "").replace("_x0020_", " ").strip().lower()
+
+
+def _bc_entry_no(raw: object) -> int | None:
+    """A ledger entry number, or None for BC's 0 / anything not a whole number."""
+    number = _bc_decimal(raw)
+    if number is None or not number.is_finite() or number != number.to_integral_value():
+        return None
+    return int(number) or None
+
+
+#: Detailed entry types that move only the local-currency value of an entry,
+#: never what is owed in its own currency.
+_BC_REVALUATIONS = frozenset(
+    {"unrealized loss", "unrealized gain", "realized loss", "realized gain"}
+)
+#: The same for a bill in a foreign currency: the local-currency cent left when
+#: its own currency reached zero.
+_BC_LOCAL_CORRECTION = "correction of remaining amount"
+
+
+def _is_initial(row: dict) -> bool:
+    return _bc_word(row.get("dvleEntryType")) == "initial entry"
+
+
+def _invoice_entry_no(rows: list[dict], record: dict) -> int | None:
+    """The one vendor ledger entry the posted invoice ``record`` created, among
+    the rows that carry its document number; None when not exactly one. Another
+    document may share the number, so type and pay-to vendor are checked."""
+    vendor = str(record.get("payToVendorNumber") or record.get("vendorNumber") or "").strip()
+    if not vendor:
+        return None
+    found = {
+        _bc_entry_no(r.get("vleEntryNo"))
+        for r in rows
+        if _is_initial(r)
+        and _bc_word(r.get("dvleDocumentType")) == "invoice"
+        and str(r.get("dvleVendorNo") or "").strip().upper() == vendor.upper()
+    }
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def _applied_by_entry(rows: list[dict], entry: int) -> dict[int, Decimal] | None:
+    """What each applying ledger entry took off entry ``entry``, net, in local
+    currency. Unapplying copies the row with its amount negated, so a payment
+    applied and taken back nets to zero. None when a row cannot be read."""
+    out: dict[int, Decimal] = {}
+    for row in rows:
+        amount = _bc_decimal(row.get("dvleAmountLCY"))
+        if _bc_entry_no(row.get("vleEntryNo")) != entry or amount is None:
+            return None
+        if _bc_word(row.get("dvleEntryType")) != "application":
+            continue
+        by = _bc_entry_no(row.get("dvleAppliedVendLedgerEntryNo"))
+        if by is None:
+            return None
+        out[by] = out.get(by, Decimal(0)) + amount
+    return out
+
+
+def _applied_to_others(rows: list[dict], entry: int) -> dict[int, Decimal] | None:
+    """What entry ``entry`` took from each other entry it was applied to, signed
+    as taken off ``entry``. None when a row cannot be read."""
+    out: dict[int, Decimal] = {}
+    for row in rows:
+        other = _bc_entry_no(row.get("vleEntryNo"))
+        amount = _bc_decimal(row.get("dvleAmountLCY"))
+        if other is None or amount is None:
+            return None
+        if other != entry and _bc_word(row.get("dvleEntryType")) == "application":
+            out[other] = out.get(other, Decimal(0)) - amount
+    return out
+
+
+def _payment_entry_date(rows: list[dict], entry: int) -> tuple[date | None] | None:
+    """``(posting date,)`` of ledger entry ``entry`` when BC booked it as a
+    ``Payment``; None for any other or unstated document type, which is never
+    taken for money leaving (decisions §303)."""
+    for row in rows:
+        if _bc_entry_no(row.get("vleEntryNo")) == entry and _is_initial(row):
+            if _bc_word(row.get("dvleDocumentType")) == "payment":
+                return (_bc_date(row.get("vlePostingDate")),)
+            return None
+    return None
+
+
+def _bill_state(
+    rows: list[dict],
+    *,
+    taken: Decimal,
+    applied: dict[int, Decimal],
+    payments: dict[int, date | None],
+    total: Decimal,
+    status: str,
+    local: bool,
+) -> tuple[ErpBillState, bool, Decimal | None] | None:
+    """``(state, all of it cash, how much was taken off)`` for one bill, or None
+    when its ledger entry and the invoice do not plainly agree.
+
+    The Analytics API states amounts in the company's local currency only. For
+    a bill in that currency (``local``) they are the bill's own, so the opening
+    entry must be its total and what is left must match ``vleOpen``. For a bill
+    in another currency no part amount is stated (None): a closed entry owes
+    nothing in its own currency, so one that only payments reduced was paid
+    exactly its total.
+
+    ``taken`` is what the bill's own rows say was applied to it, ``applied`` who
+    applied it. It is cash only when payments account for all of ``taken``: an
+    entry the ledger hides is never assumed to be one. A payment discount, a
+    tolerance or a rounding difference is not cash either.
+    """
+    opens = {r.get("vleOpen") for r in rows}
+    initial = [r for r in rows if _is_initial(r)]
+    if len(initial) != 1 or opens not in ({True}, {False}):
+        return None
+    is_open = opens == {True}
+    if is_open != (status == "open"):
+        return None
+    ignored = _BC_REVALUATIONS if local else _BC_REVALUATIONS | {_BC_LOCAL_CORRECTION}
+    other = Decimal(0)
+    for row in rows:
+        kind = _bc_word(row.get("dvleEntryType"))
+        if kind not in ignored and kind not in ("initial entry", "application"):
+            other += _bc_decimal(row.get("dvleAmountLCY")) or Decimal(0)
+    in_cash = (
+        other == 0
+        and sum(applied.values(), Decimal(0)) == taken
+        and all(amount > 0 and entry in payments for entry, amount in applied.items() if amount)
+    )
+    taken += other
+    if local:
+        if _bc_decimal(initial[0].get("dvleAmountLCY")) != -total:
+            return None
+        if not 0 <= taken <= total or is_open != (taken < total):
+            return None
+    elif taken < 0 or (not is_open and taken == 0):
+        return None
+    if taken == 0:
+        return ErpBillState.open, False, None
+    state = ErpBillState.partially_paid if is_open else ErpBillState.paid
+    return state, in_cash, taken if local else None
 
 
 def _shared_key_refusal(existing: dict, payload: InvoicePayload) -> bool:

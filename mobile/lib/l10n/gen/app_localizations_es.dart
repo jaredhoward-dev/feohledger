@@ -5622,6 +5622,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'La factura en el sistema contable no está abierta';
 
   @override
+  String get paymentFailurePayInErp =>
+      'Esta factura se paga en el sistema contable, no desde FeohLedger';
+
+  @override
   String get paymentFailureInternational =>
       'No se pudo preparar el pago internacional';
 

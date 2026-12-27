@@ -5224,6 +5224,10 @@
   "@paymentFailureErpBill": {
     "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `erp_bill` (backend services/payment_failure_codes.py). Never the free-text reason."
   },
+  "paymentFailurePayInErp": "This bill is paid in the accounting system, not from FeohLedger",
+  "@paymentFailurePayInErp": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `pay_in_erp` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
   "paymentFailureInternational": "The international payment could not be prepared",
   "@paymentFailureInternational": {
     "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `international` (backend services/payment_failure_codes.py). Never the free-text reason."

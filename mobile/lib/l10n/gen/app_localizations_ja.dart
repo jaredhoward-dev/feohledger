@@ -5364,6 +5364,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paymentFailureErpBill => '会計システム上の請求書が未払い状態ではありません';
 
   @override
+  String get paymentFailurePayInErp => 'この請求書は FeohLedger ではなく会計システムで支払います';
+
+  @override
   String get paymentFailureInternational => '海外送金を準備できませんでした';
 
   @override

@@ -1261,6 +1261,7 @@
   "paymentFailureInvoiceBlocked": "Eine offene Ausnahme sperrt diese Rechnung",
   "paymentFailureVendorNotActive": "Der Lieferant ist nicht aktiv",
   "paymentFailureErpBill": "Die Rechnung im Buchhaltungssystem ist nicht offen",
+  "paymentFailurePayInErp": "Diese Rechnung wird im Buchhaltungssystem bezahlt, nicht über FeohLedger",
   "paymentFailureInternational": "Die Auslandszahlung konnte nicht vorbereitet werden",
   "paymentFailureNotConfigured": "Der Zahlungsanbieter ist nicht eingerichtet",
   "paymentFailurePayeeDetailsMissing": "Für diese Zahlungsart fehlen die Zahlungsdaten des Lieferanten",

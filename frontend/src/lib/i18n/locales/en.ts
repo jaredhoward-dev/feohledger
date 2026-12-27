@@ -1022,6 +1022,7 @@ export const en = {
 	'payments.failure.invoice_blocked': "An open exception blocks this invoice",
 	'payments.failure.vendor_not_active': "The vendor is not active",
 	'payments.failure.erp_bill': "The bill in the accounting system is not open",
+	'payments.failure.pay_in_erp': "This bill is paid in the accounting system, not from FeohLedger",
 	'payments.failure.international': "The international payment could not be prepared",
 	'payments.failure.not_configured': "The payment provider is not set up",
 	'payments.failure.payee_details_missing': "The vendor’s payment details are missing for this method",

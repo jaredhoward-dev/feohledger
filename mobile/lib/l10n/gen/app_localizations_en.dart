@@ -5589,6 +5589,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'The bill in the accounting system is not open';
 
   @override
+  String get paymentFailurePayInErp =>
+      'This bill is paid in the accounting system, not from FeohLedger';
+
+  @override
   String get paymentFailureInternational =>
       'The international payment could not be prepared';
 

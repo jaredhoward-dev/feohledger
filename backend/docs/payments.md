@@ -1066,6 +1066,10 @@ re-sent.
   booked with no longer applies today (its deadline passed), or one now applies
   that it was not booked with (§ An accepted early-payment discount is paid).
   Same rule as `net_amount_changed`: never re-priced here.
+- `erp_bill_pay_in_erp` — the invoice's ERP takes no payment of ours (Business
+  Central with status sync on, decisions §1027): refused before any read, on
+  every rail. A retry refuses again; cancel the run and pay the bill in the ERP,
+  and the sync records it.
 - `erp_bill_not_open:<state>` / `erp_bill_unverified` / `erp_bill_void_pending` /
   `erp_bill_unlinked:<why>` — the live read of the
   invoice's QuickBooks bill immediately before the rail (decisions §296): the

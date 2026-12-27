@@ -1455,6 +1455,7 @@
   "paymentFailureInvoiceBlocked": "Uma exceção aberta bloqueia esta fatura",
   "paymentFailureVendorNotActive": "O fornecedor não está ativo",
   "paymentFailureErpBill": "A conta no sistema contábil não está aberta",
+  "paymentFailurePayInErp": "Esta fatura é paga no sistema contábil, não pelo FeohLedger",
   "paymentFailureInternational": "Não foi possível preparar o pagamento internacional",
   "paymentFailureNotConfigured": "O provedor de pagamentos não está configurado",
   "paymentFailurePayeeDetailsMissing": "Faltam os dados de pagamento do fornecedor para este método",

@@ -86,6 +86,14 @@ surfaces:
   `POST /netsuite/services/rest/query/v1/suiteql` (requires
   `Prefer: transient`; answers only `SELECT … FROM account`, paged by
   `limit`/`offset`/`hasMore`) — the chart sync.
+- **D365 vendor ledger** (decisions §1027; from Microsoft's reference and BC's
+  AL source, not a recording): `GET
+  /d365/{environment}/api/microsoft/analytics/v1.0/companies({company_id})/vendorLedgerEntries`
+  with `$filter` `<field> eq <value>` on `vleEntryNo`, `dvleDocumentNo` or
+  `dvleAppliedVendLedgerEntryNo`; `purchaseInvoices` also takes
+  `lastModifiedDateTime ge …`, which a part payment does not move. Test hooks:
+  `POST /__d365/apply` (`id`, `amount`, `document_type`, `posted`, `discount`,
+  `from_invoice`) and `POST /__d365/unapply` (`id`, `entry`).
 - **D365**: `POST …/companies({id})/purchaseInvoices` → 201 `d365-inv-<n>`
   status `Draft`, with `totalAmountExcludingTax` / `totalTaxAmount` /
   `totalAmountIncludingTax` computed from the lines (company `fake-vat-co`

@@ -32,6 +32,7 @@ from app.services.payment_failure_codes import PAYMENT_FAILURE_CODES, payment_fa
         ("vendor_not_active:rejected", "vendor_not_active"),
         ("erp_bill_not_open:paid", "erp_bill"),
         ("erp_bill_unverified", "erp_bill"),
+        ("erp_bill_pay_in_erp", "pay_in_erp"),
         ("erp_void_in_progress", "erp_bill"),
         ("international_payment_error: no rate", "international"),
         ("fx_provider_unsupported", "international"),

@@ -931,6 +931,7 @@ export const messages = {
 	'payments.failure.invoice_blocked': "未解決の例外がこの請求書をブロックしています",
 	'payments.failure.vendor_not_active': "仕入先が有効ではありません",
 	'payments.failure.erp_bill': "会計システム上の請求書が未払い状態ではありません",
+	'payments.failure.pay_in_erp': "この請求書は FeohLedger ではなく会計システムで支払います",
 	'payments.failure.international': "海外送金を準備できませんでした",
 	'payments.failure.not_configured': "決済プロバイダーが設定されていません",
 	'payments.failure.payee_details_missing': "この支払方法に必要な仕入先の支払情報がありません",

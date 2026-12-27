@@ -1503,6 +1503,12 @@ _D365_VENDOR_INVOICE_FILTER = re.compile(
 )
 
 
+#: The status sweep's change query (decisions §1027).
+_D365_CHANGED_FILTER = re.compile(
+    r"lastModifiedDateTime\s+ge\s+(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)", re.IGNORECASE
+)
+
+
 @d365.get("/{environment}/api/v2.0/companies({company_id})/purchaseInvoices")
 async def d365_list_purchase_invoices(
     request: Request, environment: str, company_id: str
@@ -1515,6 +1521,14 @@ async def d365_list_purchase_invoices(
     on a field the entity does not have."""
     _require_d365_auth(request)
     filter_expr = request.query_params.get("$filter", "")
+    changed = _D365_CHANGED_FILTER.fullmatch(filter_expr.strip())
+    if changed:
+        rows = [
+            {"id": rec["id"]}
+            for rec in STATE["d365_invoices"].values()
+            if rec.get("lastModifiedDateTime", "") >= changed.group(1)
+        ]
+        return _d365_page(request, rows)
     match = _D365_VENDOR_INVOICE_FILTER.fullmatch(filter_expr.strip())
     if not match:
         raise _d365_error(400, "BadRequest", "Could not find a property named in the filter.")
@@ -1555,6 +1569,8 @@ async def d365_create_purchase_invoice(
         **totals,
         "vendorId": vendor["id"],
         "vendorNumber": vendor["number"],
+        "payToVendorNumber": vendor["number"],
+        "lastModifiedDateTime": _d365_now(),
         # Like BC: the pay-to vendor is filled from the vendor card's
         # `Pay-to Vendor No.`, else the buy-from vendor itself (decisions §403).
         "payToVendorId": vendor.get("payToVendorId") or vendor["id"],
@@ -1587,6 +1603,8 @@ async def d365_post_purchase_invoice(
         for key in ("totalAmountExcludingTax", "totalAmountIncludingTax"):
             record[key] = float(Decimal(str(record[key])) + extra)
     record["status"] = "Open"  # posted/finalized → Open (unpaid)
+    _d365_touch(record)
+    _d365_book_invoice(record)
     # Like BC: any change to the record moves its etag, so a DELETE carrying
     # the draft's etag is refused once the invoice has been posted.
     record["@odata.etag"] = f'{record["@odata.etag"][:-1]}-posted"'
@@ -4569,6 +4587,166 @@ async def d365_get_vendor(
 # invoice's `currencyCode` blank for this local currency (LCY), and the adapter
 # reads it from here to judge a found invoice with a blank code.
 D365_LOCAL_CURRENCY = "USD"
+
+# --- Vendor ledger (decisions §1027) ---------------------------------------
+#
+# The Analytics API's `vendorLedgerEntries`, one row per detailed entry, with
+# the columns Microsoft documents (dynamics_vendorledgerentry, 2026-06-08) and
+# the behaviour of BC's own source (microsoft/BCApps, `Gen. Jnl.-Post Line`,
+# `Purch. Inv. Aggregator`):
+#   * an application writes one row on each side, both naming the APPLYING entry
+#     in `dvleAppliedVendLedgerEntryNo`;
+#   * unapplying copies both rows with the amount negated;
+#   * the invoice record is rewritten only when its status word changes, so a
+#     part payment does not move `lastModifiedDateTime`.
+# Amounts are in local currency only, a payable negative. Never run against a
+# real company: this is a reading of the reference, not a recording.
+
+
+def _d365_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _d365_touch(record: dict) -> None:
+    record["lastModifiedDateTime"] = _d365_now()
+
+
+def _d365_ledger() -> dict:
+    return STATE.setdefault("d365_ledger", {"entries": {}, "rows": [], "next": 5000})
+
+
+def _d365_next_no() -> int:
+    ledger = _d365_ledger()
+    ledger["next"] += 1
+    return ledger["next"]
+
+
+def _d365_entry(doc_type: str, number: str, vendor: str, amount: Decimal, posted: str) -> int:
+    no = _d365_next_no()
+    _d365_ledger()["entries"][no] = {"posted": posted, "vendor": vendor, "document": number}
+    _d365_detail(no, "Initial Entry", doc_type, number, amount, 0)
+    return no
+
+
+def _d365_detail(
+    entry: int, kind: str, doc_type: str, number: str, amount: Decimal, applied: int
+) -> None:
+    _d365_ledger()["rows"].append(
+        {
+            "vle": entry,
+            "no": _d365_next_no(),
+            "kind": kind,
+            "doc_type": doc_type,
+            "document": number,
+            "amount": amount,
+            "applied": applied,
+        }
+    )
+
+
+def _d365_remaining(entry: int) -> Decimal:
+    return sum((r["amount"] for r in _d365_ledger()["rows"] if r["vle"] == entry), Decimal(0))
+
+
+def _d365_book_invoice(record: dict) -> None:
+    rate = Decimal(str(record.get("fakeRate") or 1))
+    total = Decimal(str(record["totalAmountIncludingTax"])) * rate
+    record["fakeLedgerEntry"] = _d365_entry(
+        "Invoice", record["number"], record["payToVendorNumber"], -total, time.strftime("%Y-%m-%d")
+    )
+
+
+def _d365_restate(record: dict) -> None:
+    status = "Open" if _d365_remaining(record["fakeLedgerEntry"]) != 0 else "Paid"
+    if record["status"] != status:
+        record["status"] = status
+        _d365_touch(record)
+
+
+@app.post("/__d365/apply")
+async def d365_apply(body: dict) -> dict:
+    """Test hook: a person in Business Central applies something to a posted
+    invoice. `{"id", "amount" (local currency, a string), "document_type"
+    ("Payment"), "posted", "entry" (an entry already there), "discount",
+    "from_invoice" (the invoice is the applying entry)}`. Returns the ledger
+    entry applied."""
+    record = STATE["d365_invoices"][str(body["id"])]
+    invoice = record["fakeLedgerEntry"]
+    amount = Decimal(str(body["amount"]))
+    doc_type = body.get("document_type", "Payment")
+    other = body.get("entry")
+    if other is None:
+        other = _d365_entry(
+            doc_type,
+            f"APPL-{_d365_next_no()}",
+            record["payToVendorNumber"],
+            amount,
+            body.get("posted") or time.strftime("%Y-%m-%d"),
+        )
+    applying = invoice if body.get("from_invoice") else other
+    # Both rows carry the APPLYING document's type and number.
+    row_type = "Invoice" if body.get("from_invoice") else doc_type
+    number = _d365_ledger()["entries"][applying]["document"]
+    _d365_detail(invoice, "Application", row_type, number, amount, applying)
+    _d365_detail(other, "Application", row_type, number, -amount, applying)
+    if body.get("discount"):
+        _d365_detail(
+            invoice, "Payment Discount", row_type, number, Decimal(str(body["discount"])), applying
+        )
+    _d365_restate(record)
+    return {"entry": other}
+
+
+@app.post("/__d365/unapply")
+async def d365_unapply(body: dict) -> dict:
+    """Test hook: every application between invoice `id` and `entry` is undone."""
+    record = STATE["d365_invoices"][str(body["id"])]
+    pair = {record["fakeLedgerEntry"], int(body["entry"])}
+    for row in list(_d365_ledger()["rows"]):
+        if row["vle"] in pair and row["applied"] in pair and row["kind"] != "Initial Entry":
+            _d365_detail(
+                row["vle"], row["kind"], row["doc_type"], row["document"], -row["amount"], row["applied"]
+            )
+    _d365_restate(record)
+    return {"status": "unapplied"}
+
+
+_D365_LEDGER_FILTER = re.compile(
+    r"(vleEntryNo|dvleAppliedVendLedgerEntryNo|dvleDocumentNo)\s+eq\s+(?:(\d+)|'((?:[^']|'')*)')"
+)
+
+
+@d365_sync.get(
+    "/{environment}/api/microsoft/analytics/v1.0/companies({company_id})/vendorLedgerEntries"
+)
+async def d365_vendor_ledger(request: Request, environment: str, company_id: str) -> dict:
+    """The filters the adapter sends, on the documented columns; else a 400."""
+    _require_d365_auth(request)
+    match = _D365_LEDGER_FILTER.fullmatch(request.query_params.get("$filter", "").strip())
+    if match is None or (match.group(1) == "dvleDocumentNo") != (match.group(2) is None):
+        raise _d365_error(400, "BadRequest", "Could not read the filter.")
+    wanted = match.group(2) or match.group(3).replace("''", "'")
+    ledger = _d365_ledger()
+    rows = []
+    for row in ledger["rows"]:
+        entry = ledger["entries"][row["vle"]]
+        out = {
+            "vleEntryNo": row["vle"],
+            "vleOpen": _d365_remaining(row["vle"]) != 0,
+            "vlePostingDate": entry["posted"],
+            "dvleEntryNo": row["no"],
+            "dvleEntryType": row["kind"].replace(" ", "_x0020_"),
+            "dvleDocumentType": row["doc_type"].replace(" ", "_x0020_"),
+            "dvleDocumentNo": row["document"],
+            "dvleAmountLCY": float(row["amount"]),
+            "dvleVendorNo": entry["vendor"],
+            "dvleApplicationNo": 0,
+            "dvleAppliedVendLedgerEntryNo": row["applied"],
+        }
+        if str(out[match.group(1)]) == wanted:
+            rows.append(out)
+    return _d365_page(request, rows)
+
 
 
 @d365_sync.get("/{environment}/api/v2.0/companies({company_id})/companyInformation")
