@@ -51857,3 +51857,457 @@ Docs: `backend/docs/exception-agents.md` § A run asks outside with its locks re
 **Where it is pinned.** `backend/tests/test_po_rematch_calls_nothing_outside.py`, on real Postgres: a short receipt, the rest of a delivery, a cancelled receipt, a typed inspection, a QMS sync and the ERP sync each over two invoices, counting calls to the provider and the model, with the finding, its hold's id and wording, and the missing rate unchanged and the match hold raised or cleared as before; a locked rate; an invoice never asked about; a dismissed finding; the rule switched off; a duplicate still found.
 
 Docs: `backend/docs/invoice-warnings.md` § Outside calls and row locks, `po-matching.md`, `multi-currency.md`, `services-map.md`.
+
+## 984. Each filed 1099 is stored as it was sent, and a changed year is compared with that (closes the stored-form part of the §901 / §905 follow-up)
+
+**Problem.** The report's "filed and now" marks (§905) were inferred from `tax_1099_filings.result`. The form type came from the partner's per-form answers, so a batch the partner had only acknowledged named no form: a vendor who crossed the threshold afterwards was not marked, and no amount in it could differ. The set of vendors was the partner's echo, not our batch. The amount was each form's total, so money moved from one box to another was not seen. A filing made before the per-box split had no amount, was never marked as differing, and nothing on `/tax` said so.
+
+**Decision.**
+
+1. **A row per filed form, `tax_1099_filed_forms`** (migration 0210, tenant): `filing_id`, `vendor_id`, `form_type`, `amount` (`NUMERIC(18, 3)`) and `box_amounts` (box code to decimal string). No name and no TIN.
+2. **Written from the partner's own payload, with the claim.** `POST /api/tax/1099/file` builds the payload first and stores it with the `pending` row, in one flush, before the partner is called. One transaction holds both; a partner call that fails deletes both. The rows are never updated: what the partner answered stays in `result`.
+3. **The comparison reads the rows.** The partner's answer only decides whether a form stands. One it turned away is owed again. One it accepted, still holds or said nothing about stands, for §911's reason: it may have been filed, and a second one would be a duplicate. **Silence counts only when every rejection in the reply matches a form we sent.** A rejection with no usable vendor id, or for a vendor not sent, belongs to one of the unanswered forms and nothing says which, so those are unresolved: not filed, no amount compared, and not owed. The vendor's row carries `forms_unresolved`, the batch `unresolved_count`, and `/tax` says to ask the partner before sending again. A later filing that stands resolves the form. An acceptance for a vendor not sent is ignored. `check-status` takes the forms sent from the rows too.
+4. **Boxes are compared, not only totals.** `filed_amount_differences` entries gain `boxes`. A form whose money moved between boxes differs although its two totals are equal, because it is a different form. `/tax` lists the boxes when more than one moved.
+5. **Older filings are not filled in.** They have no rows and are read from `result` exactly as before. Each entry of the report's `filings` carries `amounts_kept`: `boxes`, `form_totals` (compared by total only), `incomplete` (a form with no amount, or no form named), or null for a rejected batch. **Filed batches** on `/tax` says the middle two in words.
+
+**Accepted cost.** `result.box_breakdown` and `result.form_type` are still written. The filing's answer returns the breakdown, and it holds labels and payment counts the rows do not.
+
+**Rejected.**
+- *Build rows for older filings from `result`.* The rows mean "this is what was sent". A total with no payload behind it, or the partner's echo, is not that.
+- *A `form_type` column on the filing and the amounts left in `result`.* It answers which form, not what was sent, and leaves the record in a value `check-status` rewrites.
+- *A foreign key to `vendors`, moved by a vendor merge.* A merge does not change what the IRS was sent. The merge guard lists the table as deliberately not moved.
+- *Update the rows with the partner's verdict.* What was sent and what was answered would share a row, and the first must not change.
+- *Mark the unanswered forms owed when a rejection names nobody.* All but one may have been filed, and the mark invites a duplicate.
+- *Let them stand as filed.* The rejected vendor would never be marked and no one would be told.
+- *Say per vendor that a filed amount is unknown.* The gap belongs to the batch; one line there says it once.
+
+**Where it is pinned.** `backend/tests/test_tax_1099_filed_state.py` (pure: rows, older filings, `amounts_kept`), `test_tax.py` (`test_a_filing_stores_each_form_as_it_was_sent`, `test_a_partner_call_that_fails_leaves_no_filing_and_no_forms`, `test_a_rejection_that_names_no_form_is_shown_and_marks_nobody_owed`, `test_1099_report_marks_what_changed_after_the_year_was_filed` with and without rows), `test_tax_1099_filing_status.py`, `test_migration_0210_tax_1099_filed_forms.py`; `FiledMarks.test.ts`, `FiledBatches.test.ts`.
+
+Docs: `backend/docs/tax-1099.md` § what changed after a filing, `backend/docs/database.md`.
+
+**Still open** (`docs/followups.md`). Corrected and late-original returns are not built. A merged vendor's form stays under the retired vendor's id, so the surviving vendor can be marked as owed a form for money already filed.
+
+## 985. A figure worked out at a displayed rate says how old the rate is, by its oldest one (closes the web half of §920)
+
+**Problem.** Close readiness and the CFO dashboard's unrealized gain/loss return `fx_rates[]` with each rate's `as_of` and `stale` (§920), and the web read neither. During a provider outage a person saw a figure worked out at a rate up to an hour older, with nothing saying so.
+
+**Decision.**
+
+1. **One component, `ui/FxRatesAsOf.svelte`, under both figures.** "Rates as of <date and time>", in the reader's language and time zone. It sits in the Close readiness card through a new `foot` snippet on `KpiCard`, and under the unrealized FX table on `/cfo`.
+2. **One time, the oldest rate's.** No rate behind the figure is older than the line says. Moments are compared, not strings.
+3. **Any stale rate makes the whole line a warning, in words:** "Warning: exchange rates may be out of date. Rates as of …". The warning colour is added to that and never carries it alone (WCAG 1.4.1).
+4. **Nothing is drawn when nothing was converted:** an empty list, or a response from before the field.
+5. **No live region.** The line arrives with the figure it qualifies, and a KPI row does not announce itself (`KpiCard`).
+
+**Accepted cost.** The line is not reserved while the response is pending, so the KPI row can grow by a line in a workspace with foreign-currency statements. Reserving it would leave a gap, or a jump the other way, in every workspace that converts nothing.
+
+**Rejected.**
+- *A line per currency pair.* The rates of one read come from one provider, and their oldest time already bounds the rest; a list would outweigh the figure.
+- *Show the line only when a rate is stale.* A fresh display rate may also be minutes old, and the provider's own timestamp older still.
+- *Join it to the card's `sub` text.* `sub` is one muted string, so the warning could not look different from the threshold, and `/cfo` would need a second renderer.
+
+**Where it is pinned.** `frontend/src/lib/components/ui/FxRatesAsOf.test.ts`: fresh, stale, none, the oldest of several across time zones, all six locales, the card's `foot`. `tests-e2e/vendor-statements/summary-kpi.spec.ts` and `tests-e2e/cfo/cfo-metrics.spec.ts` pin the two callers.
+
+Docs: `frontend/docs/component-library.md`, `backend/docs/multi-currency.md`, `backend/docs/vendor-statement-reconciliation.md`.
+
+## 986. A re-send leaves a client owner's invitation alone for an hour at every door, and is refused when the person has left the invited address (closes two follow-ups; follows §703, §918, §952)
+
+**Problem.** Two gaps in re-sending an invitation.
+
+1. §918 holds the partner route's re-send of a client owner's invitation for an hour. While that handover waits, the partner's staffer is the client's interim admin, and `POST /api/admin/users/{id}/reset-password` on the same invitation replaced the link on every request.
+2. An invitation names an address and is bound to an account. Once the person changes their address (§952) nobody can accept it. The workspace's re-send then mailed nobody, answered as if it had, and wrote `user.invitation_resent`. The partner's mailed the new address a link that is refused. If another account had since taken the old address, the workspace's re-send mailed that stranger.
+
+**Decision.**
+
+1. **One hold rule, `membership_invitations.owner_resend_held`,** asked by both routes with the invitation's row locked. It covers the `makes_owner` invitation the workspace still waits for, whoever asks: an interim admin cannot be told apart from another admin by anything the owner would care about. The window (`OWNER_LINK_FRESH_WINDOW`) moved there with it. A new owner's set-password link still reads the same window from its membership (§897).
+2. **The workspace's answer follows the partner's:** 200 with `sent: false` and the live link's expiry, nothing mailed or replaced, and `user.invitation_resend_held` with the actor and `delivery: none`. The Users page says a link went within the hour and until when it works.
+3. **One rule for who can accept, `membership_invitations.recipient`:** the account the invitation was sent to, while it still has the invited address. All three re-sends (the workspace's, the partner's staff invitation, the partner's owner invitation) ask it before anything is replaced.
+4. **Nobody: `409 invitation_needs_replacing`.** Nothing is mailed, the row is unchanged and no trail row says a re-send happened. It replaces the owner route's 404 "No account uses that address."
+5. **The refusal does not say why.** It says the invitation can no longer be accepted, to check the address with the person, and that they need a new one. The body is the same whether the address is free or has been taken by somebody else, at all three doors. On the Users page it comes after the authority check.
+
+**What it still tells, and why that is accepted.** The roster does not say whether a pending row is a new account or an invitation (§703). A new account's re-send is never refused this way, so this 409 shows that the row was an invitation and that its account has left the address. The alternative is the old false "sent", which leaves the person waiting for a mail that never comes. It names no address and no workspace, it can only be asked about an address this workspace invited, which mailed the person and spent the address-check budget (§291), and it answers only after that person has moved. Whether an address has an account now is not answered: free and taken read alike.
+
+**Rejected.**
+- *Say that the address changed.* It is the account's business, and §952 decided the workspace is not told.
+- *Send the invitation to the new address with a working link.* The workspace's trail and roster would have to name it or be wrong, and the workspace invited an address, not whoever holds the account now.
+- *Issue a new owner invitation to whichever account has the address now.* It would offer a workspace to somebody the partner may not have meant.
+- *Hold every invitation for an hour.* An ordinary re-send is often the fix for a lost mail, and no second party is waiting on it.
+
+**Where it is pinned.** `backend/tests/test_workspace_owner.py`: the interim admin held at 59 minutes, replaced at 61, held again; the owner route refused when its account left the address. `backend/tests/test_account_email_change.py`: both other doors after a real address change, with the old address free and then taken, no mail, row and trails unchanged; the authority check first. `backend/tests/test_refusal_declarations.py` (three baseline entries removed). `frontend/tests-e2e/admin/roster-invitation-states.spec.ts`.
+
+Docs: `docs/user-management.md`, `docs/authentication.md` § Changing the account's address, `backend/docs/api-surface.md`.
+
+## 987. A vendor sync locks every vendor it will touch before it writes one, in id order (closes the follow-up "The ERP vendor sync and a vendor merge can deadlock")
+
+**Problem.** The sync wrote vendors one at a time in the order the ERP lists them and kept each locked to the end of the run. The merge locks its vendors in id order. Each could hold the vendor the other wanted, and Postgres ended one of them with an error. Reproduced on real Postgres for a vendor reached by its id, by its id on a streamed page, and by name. Vendors linked under another ERP company happened to be safe: their links are all rewritten in one flush, which goes by id.
+
+The same gap had a quieter result. A sync that read a vendor's link, then waited for a merge that moved it, went on to update the retired duplicate. The vendor that now held the link was not updated.
+
+**Decision.**
+
+1. **One order for vendor rows: all of them first, by id.** The merge, the bulk status route and card issuance already did this. The sync now does too, for a whole listing and for each page of a streamed one. The full order is the link lock, vendors by id, kept ERP links by id, change requests by id.
+2. **The set is checked again under the locks.** The sync works out which vendors it will touch without holding them: the holders of the pulled ids, the unlinked vendors a pulled name could adopt, and, under a named company, every vendor linked under another company or with a link kept for this one. A merge can change that while the sync waits. So `services/vendor_row_locks.lock_vendors_in_id_order` reads it again, and if a vendor was added it lets go (a savepoint rollback) and takes them all again in order. The set only grows, so this ends.
+3. **A vendor that starts to match after that is left alone,** as if it had appeared after the run. The next sync takes it.
+4. **`FOR NO KEY UPDATE`, for the email staging too.** It excludes every other path that locks a vendor. It does not wait for the foreign-key check of an invoice being added, which a plain `FOR UPDATE` taken in the ERP's order would.
+5. **The vendors a touched vendor was merged into are locked with it.** A sync still matches a retired duplicate, by name or by a link it kept, and recording its re-screen locks the whole merge chain (§988). Taken last, those rows would be out of order again, and the deadlock would lose the screen's result. A merge from before migration 0128 is read from its audit row.
+6. **The provider's answer is stored or the run fails.** The sync used `screen_best_effort`, which swallows any error, so a hit that came back and could not be stored was lost while the new name stayed. The sync now swallows only the provider's own failure. A failure to store the answer rolls the run back, or the page it was on. One provider failure is refused too: where the edit cleared the adjudication of a hit on a vendor merged into another, because that hit then holds nothing.
+7. **No ERP call is made under these locks.** The listing is read first, and a streamed walk commits each page before it asks for the next.
+
+**The other vendor lockers.** Edit, verify, reject, adjudicate, bank and email staging, change-request approval (§917), unlink, link by hand, the re-screen sweep and a vendor's erasure each lock one vendor, and take requests or kept links only after it. Rejecting a request and erasing a portal login lock requests and no vendor. None of them takes the link lock after a vendor. `POST /api/vendors/bulk/screen` does not fit: it writes vendors in the order the request lists them (new follow-up).
+
+**Accepted costs.** The vendors of a run are locked from its start, not from the moment each is reached, so an edit of one can wait a little longer. When the ERP changed a name or a tax id, the sanctions re-screen at the end of a run still calls its provider with the rows held, as before (new follow-up). A sync that cannot store one screen saves nothing and has to be run again.
+
+**Rejected.**
+- *The merge takes the link lock for the companies its vendors are linked in.* The sync also writes vendors linked in no company or in another one, so that names the wrong companies. A streamed page takes no link lock at all, and bulk status would still be out of order.
+- *One lock per workspace for every vendor writer.* Every edit would wait for a whole sync.
+- *Sort the pull by vendor id.* A name link, a restored link and a dropped link are written in separate passes, so one sort does not order them.
+- *Catch the deadlock and try again.* It leaves the update of the retired duplicate as it was.
+
+**Where it is pinned.** `backend/tests/test_vendor_sync_merge_locks.py`, on real Postgres with two sessions and no timed waits: the deadlock, by id, on a page and by name (and links from another company, which passed before too); a sync that waited for a merge, for a whole listing and a page, with the canonical's id lower and higher, writing the canonical once and the duplicate never; an invoice being added while the sync renames, stages and re-screens its vendor; the merge chain held from the start, recorded or on the audit row only; a result that cannot be stored; a provider that is down. A merge that waits for a sync, and links from another company, are guards: they passed before.
+
+Docs: `backend/docs/vendor-management.md` § Vendor lock order, `vendor-risk-screening.md`, `services-map.md`, `data-enrichment.md`.
+
+## 988. A sanctions hit that arrives after a merge blocks the vendor the invoices went to, and a merged-away vendor is no longer screened by hand (closes the follow-up (c) "A sanctions hit recorded on a vendor after it was merged away holds nothing"; follows §477, §946, §979)
+
+**Problem.** A payment hold is read from the invoice's vendor, and a merge moves the invoices. §946 made a merge refuse a duplicate with an undecided hit, which covers hits stored before it. One stored afterwards landed on the retired vendor and held nothing: a manual or bulk screen of it, or a screen waiting on its provider while the merge committed. The re-screen sweep lost such a hit altogether: it re-reads the vendor, finds it inactive and drops the result. Two more ways led to the same state: revoking the adjudication of a retired vendor's hit, and editing its name, tax id or bank details, which takes the adjudication off.
+
+**Decision.**
+
+1. **A new manual screen of a merged-away vendor is refused,** 409 `vendor_screen_merged`, naming the vendor at the end of the merge chain. The bulk screen skips it with a reason. That vendor is the one being paid.
+2. **One exception.** A hit whose own check is of unknown origin (before migration 0202) cannot be adjudicated, and a fresh screen is its only way out (§946, §979). It may be screened while that is so.
+3. **A screen and a merge meet on the vendor's row.** `record_screen`, the one door for every stored screen, locks the vendor and the ones it was merged into, in id order as a merge does. If the merge committed first, the screen reads it. If not, the merge waits, reads the hit and refuses. A manual, bulk or sweep screen still calls the provider with nothing locked. The locks are `FOR NO KEY UPDATE`: they exclude a merge and every other vendor locker or writer, but not an invoice being entered for one of the vendors.
+4. **An undecided hit blocks the canonical:** the sticky block, for a `review` too, because the canonical has no stored screen of its own to hold it by. Its live cards are closed, as on every block, and the audit row names the merged vendor. A canonical already blocked keeps its reason and gets the audit row.
+5. **The hit stays on the retired vendor,** which is still in the review queue, so it is judged against the name it is about. Its check is filed on the canonical and says whom it screened, as a merge leaves it.
+6. **The block cannot be lifted before that,** 409 `vendor_unblock_merged_screen`. For a `match`, whoever adjudicated it may not lift it either: clearing a match takes two people wherever the block is (§477). Unblocking now takes the vendor's lock, so a hit being recorded is either read or lands after it.
+7. **An edit that ends in a screen takes the same locks first, before it changes anything** (`lock_vendor_for_edit`): `PATCH /vendors/{id}`, the W-9 and TIN edits, an enrichment apply, a change-request approval, and a revoke. Holding the retired vendor and then asking for the canonical closed a cycle with whoever took them in order (a sync, a bulk status change, a merge). TIN verification asks its provider first and locks after, so it answers 409 if the TIN on file changed meanwhile.
+8. **An answer that cannot be stored fails the request,** 503, and nothing the request changed is kept (`ScreenNotRecordedError`). The best-effort screen after an edit used to swallow it like a provider that is down, so a deadlock could lose a `match` behind a 200. A provider that is down or fails still does not stop the write.
+9. **A revoke, or an edit that is not followed by a fresh result, holds the canonical the same way.**
+10. **The sweep records a hit on a vendor merged away mid-call,** with three tries because no later tick selects that vendor, and still drops everything else that changed meanwhile.
+11. **The bulk screen commits each vendor.** A recorded hit survives a later failure, and no vendor stays locked during the next one's provider call.
+
+**What changed since §946 and §979,** which refused to put a duplicate's hold on the canonical. There the merge could be refused, or a person could be asked about an old one. Here the merge has happened and the invoices are payable now, so a hit nobody has read must hold something. The cost they named is real: the canonical's own invoices wait too, until the hit is decided.
+
+**Rejected.**
+- *Copy the hit into the canonical's stored screen.* The queue would show another vendor's result as its own (§946), and its next clear screen would erase the hold.
+- *Work the hold out from the merged vendors whenever a gate reads a vendor.* Every gate reads the vendor's columns. One that was missed would pay.
+- *Drop the in-flight result and screen the canonical.* Another name may well come back clear.
+- *Refuse at record time.* The provider has answered, and an answer thrown away is a lost hit.
+- *Retry the edit's screen on a deadlock.* The victim's transaction is gone, the edit with it, and the order that caused it would remain.
+- *Commit the edit and mark the vendor for a new screen.* A window in which a known hit holds nothing.
+- *Hold only the invoices that came from the duplicate.* Nothing on an invoice says which vendor it came from.
+
+**Not covered.** A `pre_payment` screen is not stored as a vendor's status: it refuses or holds the payment it was run for, and a merge refuses a duplicate with an approved, unpaid invoice (§379). Hits already on retired vendors are not blocked by this change; the §979 script lists them, though a canonical that is blocked now cannot be unblocked while one is undecided.
+
+**Where it is pinned.** `backend/tests/test_merged_vendor_screen_in_flight.py`, on real Postgres: a merge committed from inside the provider call for the manual, bulk and sweep screens, each with a `match` and a `review`, and the duplicate's own invoice held; both orders of the two transactions on the lock; a chain of merges; an audit-only merge; a canonical blocked already; its live card closed; a revoke; three edits; the refusals; the exception; and the two-person rule. Also there, with two real sessions: four edits and a revoke beside a session that holds the canonical and then takes the retired vendor; an invoice entered for a vendor being screened; and a `match` that cannot be stored on each edit, a create, a manual, a bulk and a sweep screen. All of these fail on the code before points 7 and 8. `frontend/src/lib/api/codedRefusals.test.ts`: both sentences in six locales.
+
+Docs: `backend/docs/vendor-risk-screening.md` § A hit on a merged-away vendor, `backend/docs/vendor-management.md` § Vendors merged with an unresolved screen, `services-map.md`, `docs/user-management.md`.
+
+**Depends on §987** for the ERP sync, which takes merge chains in its own up-front lock set. Without it a sync that re-screens a retired vendor can still deadlock; it then fails instead of losing the hit.
+
+**Not verified.** The translations have had no native reader.
+
+## 989. The phone names a currency with the symbol the web writes, and reads a list only by its name (closes the follow-ups (c) on the phone's bare `$` and on the phone's list parser; follows §915, §968)
+
+**Problem.** `mobile/lib/utils/money.dart` took its symbols from `intl`'s `simpleCurrency`. That package has one symbol table for every language, and in it 30 currencies are a bare `$`, five are `£`, four are `kr` and nine are `din`. A CAD 3,000.00 payment read `$3,000.00` beside a USD one, in the list, in the announcement a screen reader speaks, and in the sentence that asks a person to confirm a payment run. The web's `Intl` writes `CA$3,000.00`. One figure went round the formatter altogether: an anomaly row on the adaptive screen printed the wire string and the code (`9000.00 EUR`), with no grouping and no decimal comma.
+
+**Decision.**
+
+1. **The phone shows the web's symbol, in each shipped language.** `mobile/lib/utils/currency_symbols.dart` holds one map per language, printed from `Intl.NumberFormat` (CLDR 49) and not typed by hand. The bare `$` is left to the currency a reader of that language means by it: USD in English, German and Japanese. French writes `$US` and `$CA`, Spanish `US$` and `CAD`, Brazilian Portuguese `US$` and `CA$`.
+2. **A code with no symbol in its map is written as its code** (`SEK 1,234.50`, `ZAR 1,234.50`). That is what the web writes, and `kr` or `R` does not say whose. So a rand workspace now reads `ZAR` where the phone used to write `R`, as it already did on the web.
+3. **A symbol that ends in a letter is kept off the digits by a no-break space**, as CLDR does. `intl` does not add it, and only the patterns that set the two side by side (English, Japanese) need it.
+4. **Decimal places do not move.** The code still goes to `intl` as the currency's name, which is where the minor-unit count comes from.
+5. **The compact form uses the same symbol**, and the anomaly row goes through `formatMoneyString`. Its string (`adaptiveAnomaliesAmount`) is removed from every locale.
+6. **The list parser reads `items`, or a bare list, and nothing else.** The fallback to the first list in the reply existed for one route, `GET /api/adaptive/suggestions`, which is now read by its own key. A reply that is an object with content but no `items` list raises a `FormatException`, which a store reports as a failed load. An empty object stays an empty list, like an empty body.
+
+**Rejected.**
+- *A letter prefix added in front of `$` for non-US dollars only.* It leaves `£`, `¥`, `kr` and `din` shared, and it is an English form in French, where the country follows the sign.
+- *The ISO code after every figure.* Unambiguous, but every USD and EUR figure would grow and stop matching the web.
+- *Reading the platform's own formatter through a channel.* Asynchronous, and Android and iOS ship different CLDR versions.
+- *An empty list for a reply in the wrong shape.* "Nothing to approve" over a reply the app could not read is a wrong statement about the queue.
+
+**What differs from the web still.** All 162 currencies `Intl` lists were compared in every shipped language, positive, negative and compact: the only differences are PKR and RSD, which `intl` gives no decimal places and CLDR two. That count is left as it was and tracked as a follow-up. Spanish leaves four-digit figures ungrouped on the web (`1234,50`) and `intl` groups them (`1.234,50`); not a matter of symbols, and unchanged.
+
+**Where it is pinned.** `mobile/test/utils/money_test.dart`: the web's own strings for 19 currencies in the six locales, through `formatMoney` and `formatMoneyString`; no two of 27 currencies that `intl` draws alike share a symbol in any locale; negatives, compact figures and decimal places. `mobile/test/widgets/invoice_list_tile_test.dart`: `CA$` seen and announced. `mobile/test/screens/adaptive_screen_test.dart`: the anomaly row's figure and announcement. `mobile/test/api/api_client_test.dart`: a list under another name is an error. The fixtures that answered `GET /api/invoices` with `{"invoices": [...]}` (seven files) now send the envelope.
+
+Docs: `mobile/CLAUDE.md` § Money formatting, `mobile/docs/i18n.md`, `mobile/docs/project-structure.md`.
+
+## 990. The builder no longer offers a step nothing runs, and the dry run says only what the engine does (closes the follow-up on condition, webhook, email and delay steps; follows §944)
+
+**Problem.** The builder offered seven kinds of step. The engine runs three of them on an invoice, plus `done`. A condition, webhook, email or delay step was read by the dry run and by nothing else.
+
+- The template "Auto-approve small invoices" was a condition in front of an approval step: under 500, skip it. No invoice skipped it. "Webhook + email notify" sent neither.
+- The dry run followed the condition, so it showed an admin a small invoice going straight to the ERP. That was the one place to check the workflow before switching it on, and it was wrong.
+- The dry run also did not read the approval step's own `auto_approve_below`, the setting that does what the template promised.
+- The landing page counted "9 workflow step types", these included.
+
+No approval was lost: the steps were ignored, and approval was asked for.
+
+**Decision.**
+
+1. **The four kinds are withdrawn, not built.** The step library offers extraction, approval and ERP export. The small-invoice template sets `auto_approve_below` to 500 on its approval step, in the reporting currency, and keeps its key. "Webhook + email notify" is gone: without its two steps it is "Simple approval".
+2. **A new one is refused** with 422 `workflow_step_not_run` (`params.step`), in all six languages, on create, edit, import, and when an experiment is created or edited (`services/workflow_unrun_steps.py`).
+3. **A stored one is left alone.** "New" is counted by kind against what is stored: the workflow's steps for an edit and for a new experiment's arms, the experiment's arms for an edit of one. A stored step can be moved, renamed, edited or switched off. A workflow holding one also switches on, starts as an experiment, takes the adaptive threshold and is restored from a version. This differs from §944, which refuses at those doors too: a `parallel` step promises an approval nobody is asked for, while these leave the approval in place.
+4. **The editor says so.** Each such step is marked "Not run on invoices" on the canvas. A notice above offers to remove them all in one click, and does not stop a save. The step's settings are shown read-only, so that what was meant can be set up another way. Their editors are deleted.
+5. **The dry run asks the engine's rule.** A step the engine does not run is `not_run` and takes no branch: the four kinds, a `parallel` step, and any step after the first of its kind. The approval step is answered by `extraction.decide_auto_approve` on the amount in the reporting currency. A sample in another currency has no locked rate, so the limit is not applied and a warning says so. The dialog asks for an amount and a currency only: the vendor, GL account, cost center and department it also asked for fed condition steps and nothing else. The API still accepts them.
+6. **The code that evaluated and "executed" these steps is deleted** (`evaluate_condition`, `resolve_parallel`, `execute_custom_step`, `build_invoice_context`). Nothing called it any more, and it held an email sender. The config checks stay, since a stored step is still saved.
+7. **The landing page figure is 3,** the kinds an admin can add.
+
+**Rejected.**
+- *Run the steps from the engine.* A condition that skips approval is a second way past the approval gate, beside limits that already have a CFO cap, a maximum, segregation and the same-vendor total. The outbound webhooks and notifications already report invoice events.
+- *Turn a stored condition into `auto_approve_below`.* It would start approving invoices without a person in a workspace where every one has been signed until now.
+- *Remove stored steps in a migration.* It would rewrite approval definitions nobody asked to change, to remove something harmless.
+- *Refuse a restore, as §944 does.* The version may be the only copy of an approval chain someone needs back.
+- *Match stored steps by name or number.* Both change in an ordinary edit.
+
+**Known limits.** The dry run does not ask what depends on more than the steps and an amount: the confidence trigger, segregation, a PO or quality hold, the same vendor's other invoices. Each can only send an invoice to a person. An exported file with such a step has to have it removed before it is imported. The mobile app's read-only list still shows a stored one without the mark. Adding or removing a condition is still recorded as a change to who decides approvals (`control_review.approval_controls`, §948), which errs towards a review.
+
+**Where it is pinned.** `backend/tests/test_workflow_unrun_steps.py`: every door, a stored workflow used as before, an invoice on one, and the small-invoice template approving 499.99 and asking at 500.00 on real invoices. `test_workflow_simulation.py`, `test_workflow_templates.py`. `workflowSteps.test.ts`, `codedRefusals.test.ts`. `tests-e2e/workflows/step-add-remove.spec.ts`, `detail.spec.ts`.
+
+Docs: `backend/docs/workflow-design.md`, `api-surface.md`, `services-map.md`, `notifications.md`, `adapter-patterns.md`; `frontend/docs/component-library.md`; `docs/marketing-substantiation.md`, `roadmap_shipped.md`; the help guide on designing workflows.
+
+**Not verified.** The five translations have had no native reader. No stored production definition was read, so whether a workspace has such a step is not known.
+
+## 991. An administrator can test whether a supplier's punch-out returns arrive signed; an unverified return is recorded on that test and nowhere else (closes what §913 and §935 left open; follows §939, §970)
+
+**Problem.** A return that is not verified writes nothing (§913), and only the operator is emailed (§935). A workspace's administrator learned that a supplier does not sign, or signs with the wrong secret, when a buyer's cart was lost. Separately, the session read gave the BuyerCookie to every role that may read a session, not just the buyer who started it.
+
+**Decision.**
+
+1. **A test session.** `POST /api/catalogs/{id}/punchout/test`, administrators only, starts one through the same code as a buyer's start: the same checks, the same refusals, the shared secret bound to its host (§895), an http(s) URL only, and no outbound call from the server. The administrator checks out on the supplier's site. `GET` on the same path answers the catalog's latest test, whichever administrator started it, or `null`.
+2. **What it says.** `verified`; `cart_refused` (the signature was good, a buyer could not have used the cart, with the reason a buyer would read); `not_verified` (no signature, a wrong one, too large to check, or this deployment has no signing secret); or nothing yet, and after the buyer's own three minutes (§916) what to check. With no signing secret, local development lets any return through; a test says so and never "verified".
+3. **The BuyerCookie marks a test. No column, no migration.** We generate every cookie. A test's is `pot_`, 16 random bytes and a 16-byte MAC, keyed from `secret_key` with its own label, over those bytes and the workspace slug: the length of a buyer's. The result goes in the row's `cart_items` JSON, which a test never uses for a cart: one entry, a code and a time.
+4. **A test is never a buyer's session.** The list and the one by-id lookup behind read, convert and discard filter on the prefix, so a test is the 404 of a session that does not exist, for its own administrator too. It can't become a requisition, and it holds no cart to make one from.
+5. **It expires like any other.** The §970 sweep closes a waiting test after a day. After that nothing is recorded on it. A verified return ends the test.
+6. **Audited:** `punchout.test_started`, and `punchout.test_returned` for a signed return, with the outcome and our reason code. An unverified return writes no audit row.
+7. **Deleting a catalog deletes its tests.** The foreign key would otherwise make a tested catalog undeletable. The audit rows stay.
+8. **`buyer_cookie` on the session read is for the buyer who started it;** anyone else reads `null`. So is `start_url`: it carries the cookie, so leaving it would have left the cookie. Whether a manager may convert another buyer's cart is not decided here.
+
+**Why this does not undo §913.** §913 refused a note because the BuyerCookie is not a credential: whoever knows one could write to a buyer's session, lock it, write to the audit trail, and make the route's timing depend on whether a workspace and a cookie exist. For a test:
+
+- *Buyers' sessions are as they were.* An unverified return that names a buyer's cookie, an unknown one or a made-up test cookie is turned away by a prefix check or one MAC. No query, no Redis, no write.
+- *No oracle.* The answer is the same 204. The extra work happens only for a cookie we issued, for that workspace, so its timing tells the sender what they already had to hold. A cookie can't be tried against other workspaces: the slug is inside the MAC. The result is read by administrators of that workspace only.
+- *Nothing is taken from the content.* The cookie comes from the query string of the return address we issued. The body of an unverified return is not parsed, and what is stored is one of our own codes and our own clock.
+- *What a holder of a test cookie can do.* The supplier, the administrator's browser, and anyone the supplier's page leaks its address to can make that one test read "not signed" when the supplier's real return has not come. A verified return is final, so they can't hide one. They can't fake a "verified": that needs the signing secret. The cost is bounded: one write in five seconds per test, a locked row skipped rather than waited for, no growth, no audit row, and nothing after the test ends.
+
+**Choices made.**
+- *A dropped test return still writes the operator's `punchout_return_dropped` line* and counts towards the §935 alarms. A supplier that signs wrongly is the same fault whoever found it, and a quiet path would be one more thing to tell apart.
+- *A return is tied to a test by the query string alone* when it is not verified. A supplier that drops the query string and does not sign reads as "has not arrived". The overdue sentence names that case. Reading the cookie from an unverified body would find it, and would mean parsing a stranger's XML to do it.
+- *Rotating `secret_key` during a test* means an unsigned return is no longer recognised. Start a new test.
+
+**Rejected.**
+- *Recording on any session whose cookie is named, limited in rate.* §913's objections stand; a limit bounds the rows, not the false statement on a buyer's live session.
+- *A new column or table.* The cookie already says it, in a value only we write, and says it without a query.
+- *Keeping the result in Redis.* It would vanish with a restart, and a test would need a second place to be read from.
+- *A server-made test that posts a signed cart to our own route.* It proves our check works, not that the supplier signs.
+- *Letting AP managers test.* The remedy is the signing secret, an administrator's to agree with the supplier.
+- *A distinct status for tests.* Every reader of `status` would have to learn it, and one that did not would show a test to a buyer.
+
+**Where it is pinned.** `backend/tests/test_punchout_return_check.py`: the cookie (one workspace, forged, re-spelled); an unsigned return reaches neither Redis nor the database unless it names a genuine test; each outcome over HTTP; at most one write per interval; no audit row for an unverified return; verified is final; no secret, no "verified"; absent from the list, the read, convert and discard; roles, tenants, expiry, catalog deletion; the session read for the starter and for others. `test_procurement_entity_scope.py`: both routes from another entity. `test_punchout.py`: the return route's exits. `frontend/src/lib/components/modals/PunchoutTestStatus.test.ts`: each state in words, six locales. `tests-e2e/catalogs/punchout-currency.spec.ts`: the panel in a browser.
+
+Docs: `backend/docs/procurement-catalogs.md` (§ Testing a supplier's returns), `api-surface.md`, `services-map.md`, `docs/authentication.md`, the raise-a-requisition help guide.
+
+## 992. An erasure's handover emails each workspace's admins only once the control plane has committed the erasure (amends §962 point 3; closes the follow-up (c) "An erasure's handover in another workspace can email its admins for an erasure that then fails.")
+
+**Problem.** `privacy_erasure.hand_over_or_refuse` commits every OTHER workspace's handover before the erasure's own work, and the erasing workspace's database commits before the control plane. The `approvals_handed_over` email and push were queued on each of those sessions, so they left at that session's commit. An erasure that failed afterwards (a step in between, the workspace's commit or the control plane's) had already emailed those admins that "a member named as an approver left or was erased", while the account still stood. §962 fixed the same thing for a leave and left this path as a follow-up. The erasing workspace's own handover had the same gap, one commit narrower: its admins were emailed at the tenant commit, before the control plane's.
+
+**Decision.**
+1. **Every handover of an erasure hands its notice to the control-plane session.** Right after `Handover.record`, and before any of the sessions commits, `hand_over_or_refuse` calls `Handover.send_admin_notice_with(control_db)` for each other workspace and for this one. Both routes commit `control_db` last, and that commit is what makes the erasure true. It is the one place both of `erase_user`'s branches hand over, so it covers the person's own account deletion, the workspace's erasure (the account's or only the membership's), and a deferred request asked again. No route changes.
+2. **The in-app rows stay in the commit that moves the approvals,** for §962's reason: that move is real whether or not the erasure lands, and a retry hands over nothing there and would tell nobody.
+3. **The owner's `invoice_assigned` notices are left where they are** (§962 point 4): the invoice does wait on the owner from that commit on.
+4. **The text is unchanged.** It names the workspace's own workflows and levels, never the person, the owner or another workspace (§957).
+
+**What is guaranteed, and what is not.**
+- No admin is emailed or pushed for an erasure that did not commit, whether it failed, rolled back or the process died.
+- A workspace whose approvals moved always has the in-app row and the `*.approver_handed_over` audit rows, because they commit with the move.
+- An email goes at most once per workspace per move. A retry moves, and tells, only what is left.
+- The email is NOT guaranteed. A process that dies after the last commit and before the send loses it. So does an erasure that fails after a workspace's handover committed: the retry finds nothing to move there, so that workspace has the in-app notice and no email. The in-app row is the lasting record.
+
+**Not covered because they hand nothing over:** an admin's delete of a member and its override, and the override of a deferred erasure (§859, §864), which refuse or proceed past open records; and the `erasure-deferral-close` sweep, which only closes request rows.
+
+**Rejected.**
+- *A durable outbox for the email.* It would need a new table for a best-effort leg every other notification has, and the in-app row already survives.
+- *Committing the other workspaces last.* They commit early so their invoices are not locked through the storage deletions, and a control plane committed first could strand approvals on an erased id (§868).
+- *Emailing again on the retry for a move that committed earlier.* Nothing is left to say which moves were never emailed, short of reading back audit rows, and guessing would send twice.
+
+**Where it is pinned.** `backend/tests/test_approval_handover.py`: an account deletion across two workspaces whose control-plane commit, or whose own workspace's commit, fails emails nobody, leaves the in-app row where the move committed, and the retry tells only the workspace it still moves something in; a successful one emails each workspace's admin once, naming neither the person nor the other workspace's workflow; the workspace's own erasure, account or membership only, emails nobody when its last commit fails and once on the retry. The failure cases fail on the old code.
+
+Docs: `backend/docs/notifications.md` (`approvals_handed_over` row), `backend/docs/privacy.md` § the admins are told, `backend/docs/services-map.md` (`post_commit.py`).
+
+## 993. The refusal guard follows a route into its own module's helpers, and a status it cannot read fails (follows §960; narrows the follow-up on undeclared refusals)
+
+**Problem.** §960's guard parsed a handler's own body and read only a literal status. Three kinds of refusal passed it unseen: one raised in a helper or dependency of the same file (`_get_vendor_or_404`, `_raise_if`, a `Depends` on a local function), one built elsewhere (`raise refusal.http()`, `raise _pick_expired()`), and one whose status sits in a variable (`code = 409`, then `HTTPException(code)`: the staff `/resubmit` and `/recall-approval`). It listed 133 routes; read this way, 349 came up.
+
+**Decision.**
+
+1. **The guard evaluates every `raise` a route can reach in its own module** (`tests/refusal_scanner.py`). From the handler and the dependencies that module defines it follows same-module functions, nested functions and class methods, transitively, whether called or passed along, with each call's own arguments, so `_refuse(409, ...)` is a 409 for that caller only. A `try` that catches `HTTPException` without re-raising keeps its body's refusals in.
+2. **An exception is followed to whatever built it, in any `app` module.** `ActionRefusal`'s status comes from the function that returned it, so `raise refusal.http()` needs nothing at the call site.
+3. **A status is resolved from** a literal, a constant, a parameter, a conditional, a table of literals, or a local variable assigned from those.
+4. **What cannot be resolved is `?`, and fails like an undeclared status.** Mostly `exc.status_code` of a service's own error. `READ_BY_HAND` records, per route and per expression, the statuses read from the service. It is keyed by route because several routes share one mapper (`_refused(exc)`) and reach different refusals. An entry the scanner no longer reports fails.
+5. **`NEVER_SENT`** lists the few routes whose code can raise a status that no request gets: a create that re-reads the row it has just made, and the credit-memo list, which runs its gates for verdicts. Each has its reason.
+6. **Every route outside the invoice, workflow, workflow-definition, admin, partner and catalog routers declares what the guard finds,** each text written from the raise it describes. Only `responses=` changed. The baseline holds 75 routes, all in those routers; five of them carry a `?` (the ERP bill lookup, confirm and void).
+
+**What it still cannot see.** A refusal raised inside another module (`get_tenant`, `ensure_in_entity_scope`, a `services/` function), and an exception that `app.main` maps to a status. A wrong entry in `READ_BY_HAND` is not caught either, and a status in `NEVER_SENT` is unguarded on that route.
+
+**Rejected.**
+- *Follow every call into `services/`.* Most service refusals are caught and mapped by the caller, and a deep walk reports statuses a given route never sends. Declarations have to be true.
+- *Take every status an exception class can carry.* `OwnerClaimRefused` is a 403, 404, 409 or 503; withdrawing a claim can only answer 403 or 404.
+- *Pass what cannot be resolved and note it in the docstring.* That is how `/resubmit` went unlisted.
+
+**Where it is pinned.** `backend/tests/test_refusal_declarations.py`, no database: the scanner on small handlers (helpers, builders, names, swallowed and unresolvable statuses, a dependency), then the route table.
+
+Docs: `backend/docs/api-surface.md`.
+
+## 994. An approval with corrections asks for its exchange rate and anomaly answer with the invoice unlocked, and is then judged again (closes the §934 follow-up for `services/review.py` and the two agents that approve through it)
+
+**Problem.** Approving with corrections re-runs the invoice's checks. `review.approve_invoice` ran `refresh_warnings` inline, holding the invoice's row lock, so an approval could wait there on the workspace's FX provider and on the opt-in anomaly model (up to 30 seconds). The `amount_mismatch` and `gl_coding` agents approve through it, and hold the exception's and the live payments' locks as well.
+
+**Decision.**
+
+1. **`approve_invoice` never asks. It takes `ahead` and raises.** Once the corrections are applied and their own refusals made (GL chart, paid-invoice freeze, applied credits, the vendor re-link), it calls `settle` (§934). A missing answer raises `OutsideAnswerNeeded` to whoever owns the transaction. `ahead` defaults to "nothing asked", so a new caller that forgets it gets an error, not a provider call under its locks.
+2. **`POST /invoices/{id}/approve` runs under `with_outside_answers`.** An attempt that has to ask is rolled back whole: the correction, a vendor it created, the workflow instance it opened, the queued post-commit jobs. The door then runs again from the lock: entity scope, status, segregation, corrections, checks. Three asks, then the coded 503 `invoice_checks_unsettled` with nothing approved.
+3. **Everything that signs comes after `settle`,** in the attempt that had its answers: the money gates (they read the rate), the receiving and inspecting segregation, the chain reset and level gate, `approved_by`, the signature and audit row, the embedding, the notices and the ERP auto-send. So each happens once.
+4. **A rerun signs only the version the first attempt read.** With `expected_updated_at` that was already the rule (§263). Without it, the first attempt's `updated_at` under the lock now stands in (`api/invoice_version.ApprovedVersion`), and an invoice changed during the ask is a 409 `invoice_stale_approval`. The wait can be long, and the approver has not seen the new figures. It also makes a double click safe on a chain, where the first request leaves the invoice in review.
+5. **The two agents pass `ahead` on.** `run_agent` already ends the transaction, asks, and starts the run again (§982). The purchase order or the vendor's coding is read again, so a correction that no longer holds is not made. After three asks the run escalates.
+6. **A question that cannot be put stops the approval.** The refresh sits in a best-effort `except`, so a failure to read the model's settings used to be logged and the invoice approved with the check undone. It now ends the request with nothing approved. A provider or model that is down is unchanged: that is an answer (§934 point 5).
+
+An approval without corrections re-runs no check, so bulk approve, the email, Slack and Teams links, and the `missing_po` and `multi_po_split` agents (which settle before they approve) ask nothing here and take one attempt.
+
+**Accepted costs.** As in §934 and §977: a door that needs an answer runs twice, and the signed-in person's roles and the workspace's settings are those read when the request began. The refusals only the approval makes after `settle` (a money gate, a receipt or inspection the approver recorded, a chain level that names someone else) can come after a paid call. An unrelated write to the invoice's row during the ask, such as a reviewer being assigned, also answers 409.
+
+**Rejected.**
+- *Let the rerun sign the changed invoice when the client sent no version.* §263 accepts an approval with no token because nothing is awaited between the read and the signature. Here something is.
+- *Make every gate before `settle` as well.* The money gates cannot be: without the rate a foreign-currency invoice is refused. Running the others twice would be a second order of the same controls to keep in step.
+- *Ask first, before the lock.* The questions are about the corrected invoice, vendor re-link included, and a second version of the corrections would drift (§934).
+
+**Where it is pinned.** `backend/tests/test_approval_outside_answers.py`, on real Postgres: the row taken `NOWAIT` from inside the provider and the model with no other transaction open, nothing audited and no job released; one approval row, one learned correction; the CFO gate on the rate asked ahead; an edit, another approver's decision and a receipt the approver records during the ask; never settling; a question that cannot be put; a chain level signed once; refused approvals asking nothing; one attempt when nothing is needed. `backend/tests/test_exception_agents_outside_answers.py`: the same for both agents, with a purchase order or a coding history that moves during the ask.
+
+The route now declares its 409 (§960).
+
+Docs: `backend/docs/invoice-warnings.md` § Outside calls and row locks, `exception-agents.md`, `api-reference.md`, `services-map.md`.
+
+**Still open.** Steps an admin replaced can be restored, and audited, before `settle`, as on `/complete`: in `lambda` audit mode that row is sent even if the attempt then stops to ask (existing follow-up, widened).
+
+## 995. An invoice import asks for its exchange rates and anomaly answers with no transaction open (closes the §934 follow-up for `POST /api/invoices/import-csv`)
+
+**Problem.** The import writes a whole file in one transaction and ran `refresh_warnings` on every live row inside it. Each run could call the workspace's FX provider and the opt-in anomaly model (up to 30 seconds), one row after another, so the transaction stayed open, and its pooled connection stayed taken, for the sum of the calls. A pair was asked for once per row.
+
+**Decision.**
+
+1. **Write the file, compare, ask, start again.** An attempt reads the file, creates its rows and flushes them, then compares what each `new` / `rejected` row's checks need with the answers in hand (`BatchAnswers.settle`, §980). Anything missing rolls the attempt back, is asked for with nothing open, and the file is judged again from the top: vendors, GL codes, duplicates and vendor history as they are then. The limits are §980's: a pair once per file, five calls at a time, 60 seconds and three rounds for the request.
+2. **Nothing is audited before the comparison.** The file's audit batch (§966, §967), the experiment assignment (§943) and the workflow instances are made only by the attempt that is saved, in the order they were. A file with nothing to ask takes one attempt and the same queries as before.
+3. **A file row keeps its ids across attempts.** Its invoice, and the vendor stub it mints, get one id each for the request. An answer is kept by invoice id, and the vendor's id is part of what the anomaly model is asked about: a new vendor whose paid bills are in the same file would otherwise look different on every attempt and never settle.
+4. **A row with no answer in time is left out and reported,** as the row error `invoice_checks_unsettled`, and the rest import. That is the import's own rule, skip and report, and §980's, never unchecked. Importing the same file again makes progress: rows already in are skipped as repeats and ask nothing.
+5. **Left out at the end, not skipped at the start.** The rows are taken back out of the attempt being saved. A later row of the file with the same number was refused or skipped as its repeat, and stays so. Judged without the left-out row, the repeat would land in its place. A left-out row is always live, so it is in no other row's approved history and the other answers stand. A vendor stub only left-out rows named goes too, with its audit row.
+
+**Why not land the row with a hold, as §981 does.** An imported row is one a person still reviews, so it could land with `anomaly_check_unfinished`, which blocks payment until someone clears it. The extraction worker does that because it has nobody to refuse and the read was paid for. Here a person is waiting for the result, the file is still in their hands, and nothing was paid for the row. A slow provider on a large file would leave hundreds of holds to clear by hand, and the importer may not clear them (§169).
+
+**Accepted costs.**
+- A file that needs an answer is written at least twice, for database work only. That includes any live row in a currency other than the reporting one, on the default mock provider too.
+- With the anomaly rule on, a file with many live rows from vendors with approved history can need several imports: each row is its own model call.
+- The request can take a little over 60 seconds plus its attempts.
+- A left-out row and a near repeat of it are both reported, and the repeat's error names a row that did not import.
+- `import_invoices_csv` can roll its session back, so a caller must have nothing else pending on it. The endpoint, its only caller, has not.
+
+**Rejected.**
+- *Refuse the whole file when one row does not settle.* One bad row has never aborted an import.
+- *Commit in pieces.* A failure half-way would leave half a file (§943).
+- *Work out the questions from the file before writing anything.* It needs a second version of vendor resolution, the duplicate rules and the vendor's history with the file's own bills in it, and two versions drift (§934).
+- *A longer time limit for imports.* The request already waits a minute; a job with progress is the shape for more.
+
+**Where it is pinned.** `backend/tests/test_import_outside_answers.py`, on real Postgres: no other transaction open on the tenant database from inside the rate and the model call; one read per pair; one audit batch, one row per thing created, the importer as uploader, one workflow instance each; a repeat, a near repeat and a duplicate only the gate can see that land during the ask; a rate first needed after it; vendor history that changes during it; a new vendor with its own paid bills in the file; a row out of time, its near repeat, and the second import; stubs of left-out rows; the last round; a file with nothing to ask written once. The existing controls: `test_csv_import.py`, `test_import_experiment_assignment.py`.
+
+Docs: `backend/docs/csv-import.md` § Outside answers are asked for with nothing open, `backend/docs/invoice-warnings.md` § Outside calls and row locks, `services-map.md`.
+
+## 996. An invoice's content cannot be edited while an AI read of it is under way (closes the §981 follow-up (c) "A person's edit to an invoice still being read is overwritten"; follows §253, §697, §953)
+
+**Problem.** `PATCH /invoices/{id}` and `PUT /invoices/{id}/line-items` accepted a `pending` invoice. The read replaces the header and the lines when it lands, so the save answered 200 and the correction was gone a moment later, with nothing to say so. Reproduced: a vendor and amount saved while the model was answering came out as the read's. `POST /invoices/bulk-recode-gl` had the same fault for the GL code. The web modal already held its fields on an Extracting row, but only if the copy it opened with said so. The phone offered Edit as usual.
+
+**Decision.**
+
+1. **Both edit doors answer 409 `invoice_still_extracting`,** the code the bulk move to draft already answers, on any field: a read also rewrites the description, the addresses and the GL code. The check runs under the invoice's row lock (`invoice_entry.refuse_edit_under_a_read`). `PATCH` asks it after its stale check, so a client that loaded the invoice before the read began is told to reload, and then finds it held with the reason. The public API has no invoice write.
+2. **"Under way" is read from the queue, not from the status** (`extraction_jobs.read_in_progress`). A read is under way when a worker holds a live lease on the invoice's job, however long it has run, because it can still land; or when the job is waiting and the queue will still run it (less than 24 hours). With the queue sweep off, or in lambda mode where there is no job row, the reaper's time limit since the invoice became `pending` decides.
+3. **Nobody is stranded.** A `pending` invoice with no job, or past those limits, takes the edit, and what is left of its job is deleted in the same transaction, so a queue that comes back to life cannot read over it. A running read is left by `reset-extraction`, open to a clerk as before. A failed or paused read ends at `failed` or `new`, both editable.
+4. **The bulk re-code skips such an invoice and counts it** (`skipped.still_extracting`, shown in the preview when it is not zero).
+5. **The verdict says it first.** `edit_financials` on `GET /review-actions` answers the same refusal. The web modal treats it as an Extracting row even when its own copy is older: fields held, the banner, and a refill when the read lands. The phone's detail screen disables Edit, states the reason and looks again until the read lands.
+6. **Whoever edits such an abandoned `pending` invoice is one of its preparers** (§697): `record_hand_keying` stamps them at once, whatever their role. The reaper moves the bill to `failed` later and a bulk move to draft names nobody, so nothing after the edit would have, and they could have approved figures they typed.
+
+**Accepted costs.** On the web a `pending` invoice whose read is lost still shows held fields: the way on is Reset, or the reaper, as before. The door would take the edit, but the modal's own refill would then write over what is typed. In lambda mode a message that arrives after the time limit can still overwrite an edit made before the reaper's next pass.
+
+**Rejected.**
+- *Refuse every `pending` invoice.* A lost read would hold the invoice until the reaper came, and for good with the reaper off.
+- *Ask the reaper's own question (`queue_holds_invoice`).* It stops counting a worker that is past the limit but still renewing its lease, and that worker's read can still land.
+- *Let the edit win and drop the read,* as a corrected PEPPOL draft does (§953). The read is paid for, and a one-field note would throw all of it away. Reset does this on purpose.
+- *Merge the two, keeping the fields a person touched.* The lines, the totals and the checks are judged together, and nobody would have seen the mixture.
+- *Refuse a file swap too.* The read does not touch the file, and a swap during a read already stops it from approving.
+
+**Where it is pinned.** `backend/tests/test_invoice_edit_while_reading.py`, on real Postgres with the real worker over a held model: the edit refused during the read and kept after it; a waiting, retried, slow and long-queued read; a stuck queue and a job the edit retires; no job; lambda mode either side of the limit; reset; the stale save; the re-code. `test_review_actions_parity.py` (verdict and doors agree on a `pending` invoice without a read). `frontend/src/lib/components/modals/InvoiceModalReading.test.ts`, `tests-e2e/invoices/extraction-poll-orphan.spec.ts`, `mobile/test/screens/invoice_detail_screen_test.dart`.
+
+Docs: `backend/docs/ai-extraction.md` § An edit while the read is under way, `api-reference.md`, `api-surface.md`, `frontend/docs/ui-patterns.md`, `mobile/docs/feature-status.md`.
+
+## 997. A chain's open levels are counted together against the CFOs, each reason they are short is its own news, and a count that is no number never clears a level (closes six follow-ups to §970–§972)
+
+**Problem.** Six gaps in the report on a level open to everyone past the CFO limit (§940, §971), and beside it.
+
+- A level needing two signatures in a workspace with one CFO was told that a CFO "involved in this invoice, or who signs another level" cannot sign there, which was untrue of that CFO.
+- Two open levels were each counted against the CFOs alone, so one CFO looked enough for both, and the second was reported only once the first was signed.
+- The dedupe key did not say which kind of row it was. A dismissed row for a named level hid the row for the same level once it named nobody.
+- The "nobody has the CFO role" row stayed in the queue after a CFO was appointed whom the invoice refuses, beside the row that said so.
+- `_level_satisfied` compared a stored count such as `"2"` with a number and raised once a seat was filled. The sweep then counted a failed instance on every tick.
+- The sweep froze a workflow onto an invoice when any of its approval steps was a chain, though only the first governs, and then passed nothing on. A later edit of the workflow no longer reached the invoice.
+
+**Decision.**
+
+1. **A third reason, `too_few_cfos`, with its own sentence** (`exception.approval_chain_open_level_too_few_cfos`, web and phone, six locales): fewer people hold the role, leaving out who has signed the level, than it still needs signatures. It is asked with nobody refused, so it is true whoever is involved, and the sentence asks for more people who are not involved. `cfos_refused` is left for a workspace that has enough CFOs.
+2. **The levels are counted together** (`_open_levels_short_together`), with `_share_out`, the sharing `later_level_needing` does. The named levels are seated first, then the open ones in the chain's order; the one left short is reported as `cfos_refused`, whose sentence ("or who signs another level of its chain") is the true one. A level short by itself is reported as before. A level that cannot clear anyway takes nobody from the rest, and past `_MAX_CHOICES` each level is counted alone, so only a certain shortage is reported.
+3. **The dedupe key carries the sentence.** This replaces §971 point 7, under which the no-CFO case added nothing to the key. A row stored before is matched by its old digest, and only when its own sentence is one that kind of conflict had then: §940 gave an open level the named level's sentence, §971 gave too few CFOs the refused-CFOs one. No row a person has closed is reopened by the change of key.
+4. **A row whose reason is gone is closed.** On every pass that finds an open level short, a live row with an open-level sentence the invoice no longer has is resolved: `exception.resolved`, no actor, `via: approval_chain_conflict`. It does not wait for a new row: the present reason's row may be live already (as §971 left pairs), or closed by a person, and the old sentence is untrue either way. A live row for the present reason takes over its escalation and note, assignee and deadline (as §705), with its own audit rows. The sweep commits such a pass although nothing was opened (`refresh_conflict_rows`). The closed row loses its key, because nobody judged it: if the old reason returns, it is told again.
+5. **A level's count is read by `_exact_count`.** Text, null, NaN and infinity never satisfy a level and never raise. A number is read as before, except that zero or less now needs one signature, which every approval gives. Saving a workflow with such a count was already refused (§883), and the approval already answers 409 `workflow_approval_invalid`.
+6. **`approval_escalation._has_chain_step` asks the governing step**, through the functions the approval's own reading uses. The SQL markers stay as the wider pre-filter. This replaces §972 point 5: the sweep still creates an instance for every invoice that decision tells to wait, since both now ask one question.
+
+Who may approve does not change. Items 1 to 4 only report. Item 5 can only leave a level unsatisfied, and item 6 only leaves an invoice without an instance until its first approval.
+
+**Rejected.**
+- *Read a stored `"2"` as 2* (`_required_count`, as the follow-up suggested). The approval refuses such a level, and a control should not be cleared by a value nobody could have saved.
+- *Reword the refused-CFOs sentence to cover both.* It would name an involvement that may not exist, or stop naming one that does.
+- *Close a no-CFO row whenever a CFO exists.* The reason has to have changed to another one the check has just found. A level that is no longer short leaves its row to a person, as every row of this type (§606).
+- *`exception.superseded` for the closed row (§705).* Its label says the bill changed. Here the bill is the same and the reason is gone.
+
+**Left as is.**
+- If a person closed the row for the present reason, closing the untrue one leaves the invoice with no live row. That is what they chose (§606).
+
+**Where it is pinned.** `backend/tests/test_open_level_without_cfo.py` (the reasons, the shared count, malformed counts, the key against digests spelled out as they were stored, the closed row and its trail with a new row, a live one and a dismissed one, the sweep over a text count and the 409) and `backend/tests/test_approval_escalation_reviews_without_instance.py` (the governing step, and an edit of the workflow still reaching the invoice).
+
+Docs: `backend/docs/workflow-design.md`, `invoice-warnings.md`, `exception-lifecycle.md`.
+
+## 998. The /expenses copy is a route-loaded slice, and six of /payments' dialogs are fetched when they are opened (follows §300, §959; works the follow-up on the gated web bundle total)
+
+**Problem.** The gated web bundle total (shell + heaviest route + one locale catalogue of each kind) stood at 480,889 bytes of 491,520 (10,631 left). Two terms were the ones worth cutting: the shell (189,198), which carries the English main catalogue, and /payments (66,738), 11 KB heavier than the next route, whose page held the markup, state and calls of dialogs most visits never open.
+
+**Decision.**
+
+1. **An `expenses` slice in all six locales** (`locales/expenses/<loc>.ts`, prefix `expenses.`), built as §959 built `payments`: loaded by a new `routes/expenses/+layout.ts` and by `/help`'s (the expense guide names the controls with `{ui:expenses.…}`), lazy in English too. 218 keys moved. 21 stay in the main catalogue: the status and method labels of `lib/types/expense.ts`, which the coded-refusal registry reads on every page. No string's text changed. `slices.test.ts`' converse check (a key stays in the main catalogue only while shared code renders it) now covers `expenses` too.
+2. **Six /payments dialogs are their own components, fetched through `ui/LazyDialog` when their action is pressed**: `RecordOutsideModal`, `CorridorQuotesModal`, `RunErpSyncModal`, `VoidPaymentModal`, `ComplianceHoldModal`, `SettlementAcceptModal` (`lib/components/payments/`). Each holds its own form state and call; the page keeps the target, the server's verdict on whether a row offers the action, and what to re-read afterwards. `LazyDialog` brings the wait, the failure with Retry, and focus still on the pressed button when the dialog mounts, so closing returns it there. Endpoints, request bodies, confirm steps and wording are unchanged.
+3. **A dialog that writes cannot be closed while its call runs.** Its busy flag now lives and dies with it, so Escape, the backdrop and Cancel are refused until the answer (as the USD-figure and generate-cards dialogs do). Otherwise a void's "card not closed" verdict could be lost with the card still spendable, or the same row sent twice. `onclose` also names the row it was opened on, and the page clears only that row's dialog, so a late answer cannot close another's.
+4. **One small fix came with it.** The route comparison dropped a late answer only if the dialog had moved to another invoice, so switching from cheapest to fastest quickly could leave the older ranking on screen. It now keeps only the newest request's answer.
+
+**Measured** (local production build, `scripts/measure_web_bundle.mjs`; bytes gzipped):
+
+| | Before | After |
+|---|---|---|
+| Gated total | 480,889 (10,631 left) | 468,736 (22,784 left) |
+| App shell | 189,198 | 186,670 |
+| Heaviest route, /payments | 66,738 | 56,378 |
+| Largest main catalogue (ja) | 85,016 | 82,046 |
+| Largest `expenses` catalogue | none | 3,705 |
+
+Most of the 12,153 bytes is the dialogs (10,360). The slice nets about 1,800, because the total counts one catalogue of every kind and so counts the new one. The next routes are close behind /payments (/organization 55,913, /expenses 53,913), so trimming /payments alone gains almost nothing more. No ceiling changed.
+
+**Rejected.**
+
+- *Raising the ceiling.* Nothing here needed it.
+- *Moving `expenseModal.*` and `policyModal.*` too.* They are separate prefixes with their own shared renderers to check, left for the next pass.
+- *Fetching the dialogs as the lists load*, as the run detail dialog is. It costs every visit the bytes this removes; `/invoices` already fetches on click.
+
+**Cost.** /expenses waits for one more small chunk before its first render, as /payments does. The first press of a /payments action waits for that dialog's chunk; a notice appears if it takes over 250 ms.
+
+**Where it is pinned.** `slices.test.ts`, `messages_parity.test.ts`, `components/payments/rowDialogs.test.ts` (each dialog's opening state, and that the page imports none of them statically), `dialogBusyClose.test.ts` (mounted in jsdom: every way out refused mid-call, one send, the card verdict kept), `untranslatedCopy.test.ts` (the new files), and the existing e2e specs for each dialog. Docs: `frontend/docs/i18n.md`, `frontend/docs/component-library.md`.
