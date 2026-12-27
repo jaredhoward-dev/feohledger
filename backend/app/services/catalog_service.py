@@ -25,7 +25,7 @@ import logging
 import math
 import secrets
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import DateTime, func, or_, select
@@ -57,6 +57,7 @@ from app.services.punchout_adapters import (
     UnknownPunchoutProviderError,
     get_punchout_adapter,
 )
+from app.services.punchout_return_check import generate_test_cookie
 from app.tenant import apply_entity_scope
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.minor_units import input_step
@@ -297,6 +298,7 @@ def start_punchout_session(
     entity_id: uuid.UUID | None,
     user_id: uuid.UUID,
     org_settings: dict | None,
+    test: bool = False,
 ) -> PunchoutSession:
     """Build a PunchOutSetupRequest via the adapter and persist a pending session.
 
@@ -304,6 +306,10 @@ def start_punchout_session(
     (so it gets an id) but does NOT commit — the router commits with the audit
     row. Raises :class:`PunchoutError` (PII-free code) when the catalog is not a
     punch-out catalog, has no URL, or the adapter is not configured.
+
+    ``test`` starts an administrator's test of the supplier's returns (decisions
+    §991): the same setup, checks and secret-host binding, under a BuyerCookie
+    that marks the session as one no buyer route will show or convert.
     """
     if catalog.catalog_type != CatalogType.punchout:
         raise PunchoutError("catalog_not_punchout")
@@ -313,7 +319,7 @@ def start_punchout_session(
         raise PunchoutError("no_punchout_url")
 
     adapter = resolve_punchout_adapter(org_settings)
-    buyer_cookie = generate_buyer_cookie()
+    buyer_cookie = generate_test_cookie(tenant_slug) if test else generate_buyer_cookie()
     ctx = PunchoutSetupContext(
         catalog_name=catalog.name,
         punchout_url=catalog.punchout_url,
@@ -410,23 +416,20 @@ def check_cart_line(item) -> tuple[Decimal, Decimal]:
     return fitted_qty, fitted_price
 
 
-def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal:
-    """Store a returned supplier cart on a pending session.
+def check_returned_cart(cart: PunchoutCart) -> tuple[list[dict], Decimal, str]:
+    """The ``(lines, total, currency)`` a returned cart would be stored as, or a
+    :class:`PunchoutError` saying why it can't be. Writes nothing.
 
-    Normalizes cart lines into the JSONB blob (money as string-``Decimal``),
-    sets the exact ``cart_total`` (recomputed from the lines, never trusted from
-    the wire), and flips status ``pending → returned``. Returns the total.
+    The lines are normalized for the JSONB blob (money as string-``Decimal``)
+    and the total is recomputed from them, never trusted from the wire.
 
-    **Refuses a mixed-currency cart** (:class:`PunchoutError`
-    ``mixed_cart_currency``): ``PunchoutCart.total`` sums every line's face
-    value, and money in two currencies is not summable. **Refuses a line, or an
-    empty cart, with no currency** (``invalid_cart_currency``, via
-    :func:`normalize_cart_currency`): no adapter defaults one. Both checks live
-    here, at the one chokepoint every adapter's cart passes through, rather
-    than in each parser.
+    **Refuses a mixed-currency cart** (``mixed_cart_currency``):
+    ``PunchoutCart.total`` sums every line's face value, and money in two
+    currencies is not summable. **Refuses a line, or an empty cart, with no
+    currency** (``invalid_cart_currency``, via :func:`normalize_cart_currency`):
+    no adapter defaults one. Both checks live here, at the one chokepoint every
+    adapter's cart passes through, rather than in each parser.
     """
-    from datetime import UTC, datetime
-
     for it in cart.items:
         # Stored at the columns' scale, so the blob reads as the requisition
         # line will (`12.50`, not the supplier's `12.5000`).
@@ -454,6 +457,14 @@ def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal
     total = cart.total  # exact Decimal, recomputed from the lines
     if total >= _MAX_MONEY:
         raise PunchoutError("invalid_cart_line")
+    return items, total, currency
+
+
+def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal:
+    """Store a returned supplier cart on a pending session and flip it
+    ``pending → returned``. Returns the total. Raises what
+    :func:`check_returned_cart` refuses, leaving the session as it was."""
+    items, total, currency = check_returned_cart(cart)
     session.cart_items = items
     session.cart_total = total
     session.currency = currency

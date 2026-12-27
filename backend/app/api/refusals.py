@@ -667,6 +667,44 @@ def punchout_cart_refusal_detail(code: str) -> dict:
     return coded_refusal(code, message or "The supplier's cart was not accepted.")
 
 
+#: Why the return an administrator's test session got was not accepted (`GET
+#: /api/catalogs/{id}/punchout/test`, `problem`, decisions §991). A return that
+#: was signed but whose cart could not be used reads its PUNCHOUT_CART_MESSAGES
+#: sentence instead. Never names a value the sender sent.
+PUNCHOUT_TEST_NOT_SIGNED = "punchout_test_not_signed"
+PUNCHOUT_TEST_WRONG_SIGNATURE = "punchout_test_wrong_signature"
+PUNCHOUT_TEST_TOO_LARGE = "punchout_test_too_large"
+PUNCHOUT_TEST_COOKIE_MISMATCH = "punchout_test_cookie_mismatch"
+PUNCHOUT_TEST_SECRET_NOT_SET = "punchout_test_secret_not_set"
+PUNCHOUT_TEST_MESSAGES: dict[str, str] = {
+    PUNCHOUT_TEST_NOT_SIGNED: (
+        "The return had no signature. Ask the supplier to sign the carts they send, with the "
+        "signing secret agreed with them."
+    ),
+    PUNCHOUT_TEST_WRONG_SIGNATURE: (
+        "The return's signature is wrong. Ask the supplier to check that they use the signing "
+        "secret agreed with them, and that they sign exactly the content they send."
+    ),
+    PUNCHOUT_TEST_TOO_LARGE: (
+        "The return was too large to be read, so its signature was not checked. Send a smaller "
+        "cart, or ask the supplier what they send."
+    ),
+    PUNCHOUT_TEST_COOKIE_MISMATCH: (
+        "The cart names a different session from the one it was sent for. Ask the supplier to "
+        "send back the BuyerCookie of the session the cart belongs to."
+    ),
+    PUNCHOUT_TEST_SECRET_NOT_SET: (
+        "FeohLedger has no signing secret set, so no return's signature can be checked. "
+        "Contact support."
+    ),
+}
+
+
+def punchout_test_problem_detail(code: str) -> dict:
+    message = PUNCHOUT_TEST_MESSAGES.get(code)
+    return coded_refusal(code, message) if message else punchout_cart_refusal_detail(code)
+
+
 #: A discard asked of a punch-out session that is already closed another way:
 #: converted into a requisition, or expired (`POST
 #: /api/catalogs/punchout/sessions/{id}/discard`, 409, decisions §970). One code

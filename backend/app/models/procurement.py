@@ -646,7 +646,9 @@ class PunchoutSession(Base, EntityMixin, TimestampMixin):
 
     # --- Returned cart -----------------------------------------------------
     # Normalized cart lines (list of dicts: description / sku / quantity /
-    # unit_price (string-Decimal) / uom / currency). Advisory; no PII.
+    # unit_price (string-Decimal) / uom / currency). Advisory; no PII. On an
+    # administrator's test session (``services/punchout_return_check``, decisions
+    # §991) it holds what became of the return instead: a code and a time.
     cart_items: Mapped[list | None] = mapped_column(JSONB)
     # --- Money (Numeric, never float) -------------------------------------
     cart_total: Mapped[Decimal | None] = mapped_column(Money())

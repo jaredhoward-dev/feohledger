@@ -1439,7 +1439,7 @@ def test_every_exit_of_the_return_route_is_the_one_silent_answer():
         (arg,) = call.args
         assert isinstance(arg, ast.Constant), "a drop reason is a literal, never sender input"
         used.add(arg.value)
-    assert accepted == 1
+    assert accepted == 2  # a buyer's cart, and an administrator's test (§991)
     assert used == set(RETURN_DROP_REASONS)
 
 

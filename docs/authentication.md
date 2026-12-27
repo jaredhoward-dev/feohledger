@@ -4217,7 +4217,7 @@ behavioural suites cover (`test_slack_approvals`, `test_webhook_security`,
 | `POST /payments/webhook/{tenant_slug}/{provider}`, `POST /billing/webhook/{provider}` | The adapter's `parse_webhook` verifies the processor HMAC, then event-id dedupe. |
 | `POST /email-intake/inbound/{provider}` | Process-level HMAC over `"<t>." + raw body` with a 300 s replay window (`t=<unix>,v2=<hex>`, decisions §832) plus the opaque per-tenant token in the recipient address. |
 | `POST /peppol/inbound/{organization_id}` | Access Point HMAC; dedupe is the DB `uq_peppol_message_id` index. |
-| `POST /catalogs/punchout/return/{tenant_slug}` | Supplier shared-secret HMAC over the cart body, BuyerCookie-correlated to a pending session. |
+| `POST /catalogs/punchout/return/{tenant_slug}` | Supplier shared-secret HMAC over the cart body, BuyerCookie-correlated to a pending session. A return that fails it writes nothing, except a result code and a time on an administrator's own test session, recognised by a MAC in its cookie (decisions §991). |
 | `GET /invoices/email-action/{token}`, `POST .../confirm` | The signed single-action token in the URL IS the credential (re-verified on the acting request, never trusted from the confirm page). |
 | `POST /approvals/slack/interactivity`, `POST /approvals/teams/interactivity` | The provider request signature **and** the signed single-use action token in the button / card action. |
 | `GET /portal/cards/{token}` | Single-use card-reveal token; `consume_reveal_token` claims it atomically before the PAN is fetched. |
