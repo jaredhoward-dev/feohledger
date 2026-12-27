@@ -113,6 +113,9 @@ async def _write_block(
 ) -> dict | None:
     """Replace ``settings.commerce`` under the org row lock, audited before commit.
 
+    A ``new_block`` built from the stored one is built by a caller that already
+    holds that lock (``lock_organization``, before it reads the settings).
+
     A change that cannot be audited is not made (the ``PUT /organization/sso``
     shape, decisions §239). ``drop_secrets`` names sealed secrets the save
     invalidates; the stored ones among them are cleared through the credential
@@ -255,6 +258,9 @@ async def put_settings(
                 fields=", ".join(sent),
             ),
         )
+    # Merged from what is stored NOW, not when the request began: a location
+    # mapped meanwhile must survive, and the secrets to drop follow from it.
+    org = await lock_organization(db, org)
     stored = _stored(org)
     merged = commerce_catalog.merge_commerce_update(stored, incoming)
     block = await _write_block(
@@ -643,6 +649,15 @@ async def put_locations(
                     COMMERCE_UNKNOWN_ENTITY, "A mapped entity does not exist.", entityId=unknown[0]
                 ),
             )
+    # Re-read under the lock: a store changed, or disconnected, while we checked
+    # must not be put back by a location save (decisions §1021).
+    org = await lock_organization(db, org)
+    stored = _stored(org)
+    if not stored:
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(COMMERCE_NOT_CONFIGURED, "No commerce platform is configured."),
+        )
     new_block = dict(stored)
     location_id = (body.location_id or "").strip()
     if location_id:
@@ -833,8 +848,7 @@ def sync_dict(row: CommerceInventorySync) -> dict:
         "attempts": row.attempts,
         "last_attempt_at": row.last_attempt_at.isoformat() if row.last_attempt_at else None,
         "synced_at": row.synced_at.isoformat() if row.synced_at else None,
-        "can_retry": row.status == "failed"
-        or (row.status == "skipped" and row.reason in commerce_sync.RETRYABLE_SKIPS),
+        "can_retry": commerce_sync.can_retry(row),
     }
 
 

@@ -16,9 +16,17 @@ The shape, end to end:
 3. **Retry.** A retryable failure (timeout, 5xx, 429) is retried by the sweep
    (:func:`run_commerce_sync_loop`, ``FEOH_COMMERCE_SYNC_ENABLED``, off by
    default) with backoff, up to ``FEOH_COMMERCE_SYNC_MAX_ATTEMPTS``; any failed
-   row, and a skip an admin can fix (an unmapped SKU, an unmapped location), can
-   be retried by hand (:func:`request_retry`). A claim left ``in_flight`` by a
-   process that died is reclaimed once stale.
+   row, a skip an admin can fix (an unmapped SKU, an unmapped location), and a
+   row whose push died (:func:`can_retry`) can be retried by hand
+   (:func:`request_retry`). A claim left ``in_flight`` by a process that died is
+   reclaimed once stale.
+
+A lost answer is not a "no" (decisions §1021). A receive's item and location are
+written on its row BEFORE the provider is called (:func:`_pin_target`) and taken
+off again only by a plain refusal. So ``provider_item_id`` on a receive that is
+not ``synced`` means "this may be on the shelf there": a retry goes to the same
+place, where the adapters find the earlier write, and a cancelled receipt
+settles that push before reversing it.
 
 Idempotency is two-sided. Ours: the unique row per line and direction — a
 receipt replayed through its own idempotency key plans nothing new. The
@@ -37,6 +45,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -46,6 +55,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from app.api.refusals import coded_refusal
 from app.config import settings
@@ -100,6 +110,10 @@ RETRYABLE_SKIPS = frozenset({REASON_UNMAPPED_SKU, REASON_NO_LOCATION})
 #: A claim this old is a push that died mid-call; the sweep may take it again.
 #: The provider-side idempotency key makes the re-send safe.
 STALE_CLAIM = timedelta(minutes=15)
+
+#: A row still ``pending`` this long after its last change has no push coming (the
+#: process died after the commit): it is offered for a manual retry.
+PENDING_GRACE = timedelta(minutes=2)
 
 #: Sweep page size (a page, not a cap — the sweep keyset-pages each tenant).
 SWEEP_PAGE = 100
@@ -201,9 +215,13 @@ async def plan_reversal(
 
     * ``synced`` / ``in_flight`` — the quantity is (or may be) on the shelf, so a
       ``reverse`` row takes it back off (an in-flight receive is waited for);
-    * ``pending`` / ``failed`` / ``skipped`` — nothing landed. The receive row
-      becomes ``cancelled`` so no retry ever pushes it, and the reverse row is a
-      skip (``nothing_to_reverse``);
+    * ``pending`` / ``failed`` after a push whose answer was lost
+      (:func:`_may_have_landed`) — it may be on the shelf. The receive is sent
+      again under its own key, which settles it, and the ``reverse`` row waits
+      for that;
+    * otherwise nothing landed. The receive row becomes ``cancelled`` so no
+      retry ever pushes it, and the reverse row is a skip
+      (``nothing_to_reverse``);
     * no receive row — the platform was not connected when the goods arrived;
       nothing to take back, no row.
 
@@ -226,11 +244,19 @@ async def plan_reversal(
         .all()
     )
     rows: list[CommerceInventorySync] = []
+    unsettled: list[uuid.UUID] = []
     for rec in receives:
         if rec.status == SYNC_CANCELLED:
             continue
         pushed = rec.status in (SYNC_SYNCED, SYNC_IN_FLIGHT)
-        if not pushed:
+        if _may_have_landed(rec):
+            pushed = True
+            unsettled.append(rec.id)
+            rec.status = SYNC_PENDING
+            rec.reason = None
+            rec.error_message = None
+            rec.retryable = False
+        elif not pushed:
             rec.status = SYNC_CANCELLED
             rec.reason = REASON_RECEIPT_CANCELLED
             rec.retryable = False
@@ -256,10 +282,23 @@ async def plan_reversal(
     db.add_all(rows)
     await db.flush()
     pending = [r.id for r in rows if r.status == SYNC_PENDING]
-    config = commerce_config(org_settings)
-    if config is not None:
-        _enqueue_push(db, org_id=org_id, tenant_db_name=tenant_db_name, config=config, ids=pending)
+    _enqueue_push(
+        db,
+        org_id=org_id,
+        tenant_db_name=tenant_db_name,
+        config=commerce_config(org_settings),
+        ids=[*unsettled, *pending],
+    )
     return pending
+
+
+def _may_have_landed(receive: CommerceInventorySync) -> bool:
+    """Was this unsettled receive sent, with no answer that it was refused?"""
+    return (
+        receive.status in (SYNC_PENDING, SYNC_FAILED)
+        and receive.provider_item_id is not None
+        and receive.provider_location_id is not None
+    )
 
 
 def _enqueue_push(
@@ -267,18 +306,22 @@ def _enqueue_push(
     *,
     org_id: uuid.UUID,
     tenant_db_name: str | None,
-    config: dict,
+    config: dict | None,
     ids: list[uuid.UUID],
     actor_id: uuid.UUID | None = None,
 ) -> None:
     """Queue the push to run after ``db`` commits (dropped on rollback).
+
+    ``config`` is ``None`` when no platform is connected any more: the push then
+    records ``not_configured``, rather than leaving the row ``pending`` for a
+    sweep that passes over an unconnected tenant.
 
     Without a tenant DB name (a caller outside a request) nothing is queued:
     the rows stay ``pending`` for the sweep or a manual retry.
     """
     if not ids or not tenant_db_name:
         return
-    snapshot = dict(config)
+    snapshot = dict(config) if config is not None else None
     ids = list(ids)
 
     async def _job() -> None:
@@ -335,8 +378,10 @@ async def push_syncs(
     """
     summary = PushSummary()
     adapter, build_failure = await _build_adapter(org_id, config)
+    queue = deque(sync_ids)
     async with tenant_sessionmaker(tenant_db_name)() as db:
-        for sync_id in sync_ids:
+        while queue:
+            sync_id = queue.popleft()
             outcome = await _push_one(
                 db,
                 sync_id=sync_id,
@@ -347,6 +392,9 @@ async def push_syncs(
             )
             if outcome is None:
                 continue
+            waiting = await _reversal_to_push(db, sync_id)
+            if waiting is not None:
+                queue.append(waiting)
             summary.claimed += 1
             if outcome == SYNC_SYNCED:
                 summary.synced += 1
@@ -357,6 +405,43 @@ async def push_syncs(
             else:
                 summary.deferred += 1
     return summary
+
+
+async def _reversal_to_push(db: AsyncSession, sync_id: uuid.UUID) -> uuid.UUID | None:
+    """The line's ``pending`` reversal, when its receive is no longer in doubt.
+
+    Asked after every row pushed, whichever of the two it was: the receive
+    settles before it looks for a waiting reversal, and the reversal goes back to
+    ``pending`` before it looks at the receive, so one of them sees the other.
+    """
+    try:
+        pushed = aliased(CommerceInventorySync)
+        reverse = aliased(CommerceInventorySync)
+        receive = aliased(CommerceInventorySync)
+        waiting = (
+            await db.execute(
+                select(reverse.id)
+                .join(pushed, pushed.gr_line_item_id == reverse.gr_line_item_id)
+                .join(receive, receive.gr_line_item_id == reverse.gr_line_item_id)
+                .where(
+                    pushed.id == sync_id,
+                    reverse.direction == DIRECTION_REVERSE,
+                    reverse.status == SYNC_PENDING,
+                    receive.direction == DIRECTION_RECEIVE,
+                    receive.status != SYNC_IN_FLIGHT,
+                    or_(
+                        receive.status.notin_((SYNC_PENDING, SYNC_FAILED)),
+                        receive.provider_item_id.is_(None),
+                    ),
+                )
+            )
+        ).scalar_one_or_none()
+        await db.commit()
+        return waiting
+    except Exception as exc:  # noqa: BLE001 — the reversal stays pending, retryable
+        await db.rollback()
+        logger.warning("[commerce-sync] reversal lookup failed: %s", type(exc).__name__)
+        return None
 
 
 async def _build_adapter(
@@ -440,14 +525,22 @@ async def _push_one(
     if row is None:
         return None
 
-    outcome: dict[str, Any]
+    outcome: dict[str, Any] | None
+    sent_before = row.provider_item_id is not None
     try:
         outcome = await _attempt(db, row, config=config, adapter=adapter, failure=build_failure)
     except CommerceError as exc:
         outcome = _failed(exc.code, str(exc), retryable=exc.retryable)
+        if not exc.retryable and not sent_before:
+            # A plain "no" to the only push there has been: nothing is on the
+            # shelf, so a retry may follow a corrected mapping.
+            outcome["provider_item_id"] = None
+            outcome["provider_location_id"] = None
     except Exception as exc:  # noqa: BLE001 — recorded on the row; class name only
         logger.warning("[commerce-sync] push raised sync=%s: %s", sync_id, type(exc).__name__)
         outcome = _failed(REASON_UNEXPECTED, f"Unexpected error ({type(exc).__name__}).", True)
+    if outcome is None:
+        return None
     return await _record(db, row, outcome, actor_id=actor_id)
 
 
@@ -471,7 +564,20 @@ async def _attempt(
     config: dict | None,
     adapter: CommerceAdapter | None,
     failure: tuple[str, str] | None,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
+    """Push the row; its outcome, or ``None`` when the claim was lost on the way."""
+    receive: CommerceInventorySync | None = None
+    if row.direction == DIRECTION_REVERSE:
+        # Before any question about the platform: a line that never landed needs
+        # none to be settled.
+        receive = await _receive_of(db, row)
+        if receive is not None and (receive.status == SYNC_IN_FLIGHT or _may_have_landed(receive)):
+            return {"status": SYNC_PENDING, "deferred": True}
+        if receive is None or receive.status != SYNC_SYNCED:
+            if receive is not None and not await _void_receive(db, receive):
+                return {"status": SYNC_PENDING, "deferred": True}
+            return _skipped(REASON_NOTHING_TO_REVERSE)
+
     if failure is not None or adapter is None or config is None:
         reason, message = failure or (REASON_NOT_CONFIGURED, "No commerce platform is connected.")
         return _failed(reason, message, retryable=False)
@@ -483,22 +589,13 @@ async def _attempt(
             retryable=False,
         )
 
-    if row.direction == DIRECTION_REVERSE:
-        receive = (
-            await db.execute(
-                select(CommerceInventorySync).where(
-                    CommerceInventorySync.gr_line_item_id == row.gr_line_item_id,
-                    CommerceInventorySync.direction == DIRECTION_RECEIVE,
-                )
-            )
-        ).scalar_one_or_none()
-        await db.commit()
-        if receive is not None and receive.status == SYNC_IN_FLIGHT:
-            return {"status": SYNC_PENDING, "deferred": True}
-        if receive is None or receive.status != SYNC_SYNCED:
-            return _skipped(REASON_NOTHING_TO_REVERSE)
+    if receive is not None:
         item_id = receive.provider_item_id
         location_id = receive.provider_location_id
+    elif row.provider_item_id is not None and row.provider_location_id is not None:
+        # An earlier push may have landed here, whatever the mapping says now;
+        # anywhere else, the platform would not recognise it as the same one.
+        item_id, location_id = row.provider_item_id, row.provider_location_id
     else:
         location_id = location_for(config, row.entity_id)
         if location_id is None:
@@ -517,6 +614,10 @@ async def _attempt(
             "This platform counts whole units only; the received quantity has a fraction.",
             retryable=False,
         )
+    if row.direction == DIRECTION_RECEIVE and not await _pin_target(
+        db, row, str(item_id), str(location_id)
+    ):
+        return None
     result = await adapter.adjust_available(
         InventoryAdjustment(
             item_id=str(item_id),
@@ -539,6 +640,80 @@ async def _attempt(
         "provider_reference": (result.provider_reference or "")[:255] or None,
         "synced_at": _now(),
     }
+
+
+async def _receive_of(db: AsyncSession, row: CommerceInventorySync) -> CommerceInventorySync | None:
+    receive = (
+        await db.execute(
+            select(CommerceInventorySync)
+            .where(
+                CommerceInventorySync.gr_line_item_id == row.gr_line_item_id,
+                CommerceInventorySync.direction == DIRECTION_RECEIVE,
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    await db.commit()
+    return receive
+
+
+async def _void_receive(db: AsyncSession, receive: CommerceInventorySync) -> bool:
+    """Close a cancelled receipt's receive that never landed, so no retry sends it.
+
+    :func:`plan_reversal` does this for a receive that is idle when the receipt is
+    cancelled; this is the one that was in flight then and came back refused.
+    False when it moved meanwhile (a retry took it).
+    """
+    if receive.status == SYNC_CANCELLED:
+        return True
+    voided = (
+        await db.execute(
+            update(CommerceInventorySync)
+            .where(
+                CommerceInventorySync.id == receive.id,
+                CommerceInventorySync.status.in_((SYNC_PENDING, SYNC_FAILED, SYNC_SKIPPED)),
+                CommerceInventorySync.provider_item_id.is_(None),
+            )
+            .values(
+                status=SYNC_CANCELLED,
+                reason=REASON_RECEIPT_CANCELLED,
+                error_message=None,
+                retryable=False,
+            )
+            .returning(CommerceInventorySync.id)
+        )
+    ).scalar_one_or_none()
+    await db.commit()
+    return voided is not None
+
+
+async def _pin_target(
+    db: AsyncSession, row: CommerceInventorySync, item_id: str, location_id: str
+) -> bool:
+    """Record where this push is going, committed before it goes.
+
+    False when the claim is no longer ours (taken over as stale): the holder
+    sends, not us.
+    """
+    pinned = (
+        await db.execute(
+            update(CommerceInventorySync)
+            .where(*_still_ours(row))
+            .values(provider_item_id=item_id[:255], provider_location_id=location_id[:255])
+            .returning(CommerceInventorySync.id)
+        )
+    ).scalar_one_or_none()
+    await db.commit()
+    return pinned is not None
+
+
+def _still_ours(row: CommerceInventorySync) -> tuple:
+    """The claim ``row`` was loaded under: in flight, at the same attempt."""
+    return (
+        CommerceInventorySync.id == row.id,
+        CommerceInventorySync.status == SYNC_IN_FLIGHT,
+        CommerceInventorySync.attempts == row.attempts,
+    )
 
 
 async def _mapped_item(db: AsyncSession, row: CommerceInventorySync) -> str | None:
@@ -565,7 +740,8 @@ async def _record(
     *,
     actor_id: uuid.UUID | None,
 ) -> str | None:
-    """Write the outcome only if the row is still ours (``in_flight``)."""
+    """Write the outcome only if the claim is still ours (:func:`_still_ours`)."""
+    row_id = row.id  # a rollback expires the row; the log line still names it
     deferred = outcome.pop("deferred", False)
     values = dict(outcome)
     if deferred:
@@ -575,10 +751,7 @@ async def _record(
         written = (
             await db.execute(
                 update(CommerceInventorySync)
-                .where(
-                    CommerceInventorySync.id == row.id,
-                    CommerceInventorySync.status == SYNC_IN_FLIGHT,
-                )
+                .where(*_still_ours(row))
                 .values(**values)
                 .returning(CommerceInventorySync.id)
             )
@@ -592,7 +765,7 @@ async def _record(
         await db.commit()
     except Exception as exc:  # noqa: BLE001 — the stale claim will be reclaimed
         await db.rollback()
-        logger.warning("[commerce-sync] record failed sync=%s: %s", row.id, type(exc).__name__)
+        logger.warning("[commerce-sync] record failed sync=%s: %s", row_id, type(exc).__name__)
         return None
     return SYNC_PENDING if deferred else row.status
 
@@ -640,6 +813,24 @@ def _audit_details(row: CommerceInventorySync) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 
 
+def can_retry(row: CommerceInventorySync, *, now: datetime | None = None) -> bool:
+    """May this row be retried by hand?
+
+    A failed push, a skip an admin can fix, and a row nothing is working on any
+    more: ``in_flight`` past the stale-claim age, or ``pending`` past
+    :data:`PENDING_GRACE`. With the sweep off (the default) nobody else picks
+    those up.
+    """
+    now = now or _now()
+    if row.status == SYNC_SKIPPED:
+        return row.reason in RETRYABLE_SKIPS
+    if row.status == SYNC_IN_FLIGHT:
+        return row.last_attempt_at is None or row.last_attempt_at < now - STALE_CLAIM
+    if row.status == SYNC_PENDING:
+        return row.updated_at < now - PENDING_GRACE
+    return row.status == SYNC_FAILED
+
+
 async def request_retry(
     db: AsyncSession,
     *,
@@ -650,7 +841,7 @@ async def request_retry(
     org_settings: Any,
     tenant_db_name: str | None,
 ) -> CommerceInventorySync:
-    """Reset a failed row, or a fixable skip, to ``pending`` and queue its push.
+    """Reset a row :func:`can_retry` allows to ``pending`` and queue its push.
 
     Re-sends what the receipt already authorised, under the same idempotency
     key — a retry can never push a line twice. Audited with the actor.
@@ -671,8 +862,7 @@ async def request_retry(
             status_code=404,
             detail=coded_refusal(SYNC_NOT_FOUND, "Inventory sync not found."),
         )
-    fixable_skip = row.status == SYNC_SKIPPED and row.reason in RETRYABLE_SKIPS
-    if row.status != SYNC_FAILED and not fixable_skip:
+    if not can_retry(row):
         raise HTTPException(
             status_code=409,
             detail=coded_refusal(
@@ -688,6 +878,8 @@ async def request_retry(
     row.error_message = None
     row.retryable = False
     await db.flush()
+    # The answer reads ``updated_at``, which the database just set.
+    await db.refresh(row)
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
@@ -698,16 +890,14 @@ async def request_retry(
         entity_id=row.goods_receipt_id,
         details={**_audit_details(row), "previous": previous},
     )
-    config = commerce_config(org_settings)
-    if config is not None:
-        _enqueue_push(
-            db,
-            org_id=org_id,
-            tenant_db_name=tenant_db_name,
-            config=config,
-            ids=[row.id],
-            actor_id=actor_id,
-        )
+    _enqueue_push(
+        db,
+        org_id=org_id,
+        tenant_db_name=tenant_db_name,
+        config=commerce_config(org_settings),
+        ids=[row.id],
+        actor_id=actor_id,
+    )
     return row
 
 
