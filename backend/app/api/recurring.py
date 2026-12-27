@@ -44,7 +44,6 @@ from app.models.recurring_invoice import (
     RecurringInvoiceTemplate,
 )
 from app.models.user import User
-from app.models.vendor import Vendor
 from app.schemas.recurring_invoice import (
     GeneratedHistoryResponse,
     GeneratedInvoiceItem,
@@ -68,6 +67,7 @@ from app.services.outside_answers import (
     OutsideAnswers,
 )
 from app.services.segregation_holds import KIND_RECURRING_TEMPLATES
+from app.services.vendor_matching import get_vendor_in_scope
 from app.tenant import (
     apply_entity_scope,
     get_entity_id,
@@ -92,12 +92,34 @@ _SCHEDULE_FIELDS = {"cadence", "day_of_period", "start_date"}
 # --------------------------------------------------------------------------- #
 
 
-async def _resolve_vendor_name(db: AsyncSession, vendor_id: uuid.UUID | None) -> str | None:
+def _parse_vendor_id(value: str | None) -> uuid.UUID | None:
+    if not value:
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid vendor_id")
+
+
+async def _linked_vendor_name(
+    db: AsyncSession,
+    vendor_id: uuid.UUID | None,
+    *,
+    org_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+) -> str | None:
+    """The name of the vendor a template in ``entity_id`` may be billed from,
+    else the opaque 404 of ``get_vendor_in_scope``.
+
+    ``entity_id`` is the TEMPLATE's entity, not the caller's selector: every
+    invoice it raises lands there and pays this vendor (decisions §1017).
+    """
     if vendor_id is None:
         return None
-    return (
-        await db.execute(select(Vendor.name).where(Vendor.id == vendor_id))
-    ).scalar_one_or_none()
+    vendor = await get_vendor_in_scope(
+        db, vendor_id, org_id=org_id, entity_id=entity_id, row_entity=True
+    )
+    return vendor.name
 
 
 async def _get_scoped(
@@ -107,6 +129,9 @@ async def _get_scoped(
     *,
     for_update: bool = False,
 ) -> RecurringInvoiceTemplate:
+    """One template, or 404. Every write passes ``for_update=True`` on its first
+    read: each decides from the row (its status, its cursor, the editor set it
+    adds to), and an unlocked read let two writes undo each other (§1017)."""
     q = apply_entity_scope(
         select(RecurringInvoiceTemplate).where(RecurringInvoiceTemplate.id == template_id),
         RecurringInvoiceTemplate,
@@ -123,13 +148,14 @@ async def _get_scoped(
 def _seed_next_run_on(template: RecurringInvoiceTemplate, *, after: date) -> None:
     """(Re)compute and stamp ``next_run_on`` from the template's own fields.
 
-    Every re-seed from today (resume, a schedule edit, an end-date extension
+    A re-seed from today (resume, a new cadence, an end-date extension
     reviving an exhausted cursor) lands ON today when today is a run day — and
     that period may already have been generated (by the sweep or
     `generate-now`). The cursor must point at the first period still owed, so
     a candidate in the last generated period steps one period forward.
-    Generation only ever covers the current-or-earlier period and the
-    candidate is never before today, so equality is the only overlap.
+    Generation only ever covers the current-or-earlier period, so equality is
+    the only overlap. A schedule edit may seed from an owed period before
+    today; one already raised by then is the sweep's no-op.
     """
     candidate = svc.compute_next_run_on(
         template.cadence,
@@ -402,7 +428,17 @@ async def template_summary(
     )
 
 
-@router.post("", response_model=RecurringTemplateResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=RecurringTemplateResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "`vendor_id` is not a UUID.",
+            404: "`vendor_id` names no vendor the template's entity can use.",
+        }
+    ),
+)
 async def create_template(
     body: RecurringTemplateCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -410,8 +446,8 @@ async def create_template(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID = Depends(get_write_entity_id),
 ):
-    vendor_uuid = uuid.UUID(body.vendor_id) if body.vendor_id else None
-    vendor_name = await _resolve_vendor_name(db, vendor_uuid)
+    vendor_uuid = _parse_vendor_id(body.vendor_id)
+    vendor_name = await _linked_vendor_name(db, vendor_uuid, org_id=org_id, entity_id=entity_id)
     # Every invoice this template raises is coded with this string and lands
     # under the template's entity, so the code has to resolve in THAT entity's
     # chart — never another's, and an active account of it whenever it has any
@@ -487,7 +523,12 @@ async def get_template(
 @router.patch(
     "/{template_id}",
     response_model=RecurringTemplateResponse,
-    responses=refusal_responses({404: "No such recurring template."}),
+    responses=refusal_responses(
+        {
+            400: "`vendor_id` is not a UUID.",
+            404: "No such recurring template, or no such vendor for its entity.",
+        }
+    ),
 )
 async def update_template(
     template_id: uuid.UUID,
@@ -497,7 +538,8 @@ async def update_template(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    template = await _get_scoped(db, template_id, entity_id)
+    template = await _get_scoped(db, template_id, entity_id, for_update=True)
+    cursor_before = template.next_run_on
     data = body.model_dump(exclude_unset=True)
     # The amount is held to the currency the template will have after this
     # edit (decisions §836).
@@ -517,10 +559,17 @@ async def update_template(
     changed: list[str] = []
     for field, value in data.items():
         if field == "vendor_id":
-            new_vendor = uuid.UUID(value) if value else None
+            # Only a CHANGED vendor is judged, like the GL code above: the
+            # form re-sends every field.
+            new_vendor = _parse_vendor_id(value)
             if new_vendor != template.vendor_id:
+                template.vendor_name = await _linked_vendor_name(
+                    db,
+                    new_vendor,
+                    org_id=template.organization_id,
+                    entity_id=template.entity_id,
+                )
                 template.vendor_id = new_vendor
-                template.vendor_name = await _resolve_vendor_name(db, new_vendor)
                 changed.append("vendor_id")
             continue
         if field == "cadence":
@@ -534,7 +583,15 @@ async def update_template(
     # Recompute next_run_on if a schedule-shaping field changed AND the template
     # is still active (paused/ended templates don't carry a live cursor).
     if template.status == STATUS_ACTIVE and (_SCHEDULE_FIELDS & set(changed)):
-        _seed_next_run_on(template, after=max(utc_today(), template.start_date))
+        after = max(utc_today(), template.start_date)
+        if cursor_before is not None and "cadence" not in changed:
+            # The cursor's own period is still owed. Seeding from today lost it
+            # when the new run day had already passed (the 15th moved to the
+            # 5th on the 10th: that month was never raised), and lost a whole
+            # backlog behind it. A new cadence cuts time into other periods,
+            # so it starts from today (decisions §1017).
+            after = min(after, svc.period_start_for(template.cadence, cursor_before))
+        _seed_next_run_on(template, after=after)
     elif template.status == STATUS_ACTIVE and "end_date" in changed:
         # `end_date` bounds the cursor, so moving it has to move the cursor
         # too, in both directions. Shortened: a cursor already past the new end
@@ -605,7 +662,7 @@ async def delete_template(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    template = await _get_scoped(db, template_id, entity_id)
+    template = await _get_scoped(db, template_id, entity_id, for_update=True)
     generated = (
         await db.execute(select(func.count()).where(Invoice.recurring_template_id == template.id))
     ).scalar() or 0
@@ -778,7 +835,7 @@ async def pause_template(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    template = await _get_scoped(db, template_id, entity_id)
+    template = await _get_scoped(db, template_id, entity_id, for_update=True)
     if template.status != STATUS_ACTIVE:
         raise HTTPException(status_code=409, detail="Only an active template can be paused")
     template.status = STATUS_PAUSED
@@ -947,7 +1004,7 @@ async def end_template(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    template = await _get_scoped(db, template_id, entity_id)
+    template = await _get_scoped(db, template_id, entity_id, for_update=True)
     if template.status == STATUS_ENDED:
         raise HTTPException(status_code=409, detail="Template is already ended")
     template.status = STATUS_ENDED
