@@ -25,14 +25,16 @@ export const E_INVOICE_RULE_MESSAGE_KEYS = {
 	'BR-CL-03': 'invoices.modal.einvoice.rule.brCl03',
 	// Country code must be a member of ISO 3166-1 alpha-2
 	'BR-CL-14': 'invoices.modal.einvoice.rule.brCl14',
-	// Payment means code is not shaped like a UNCL4461 code
+	// Payment means code must be a member of UNCL4461
 	'BR-CL-16': 'invoices.modal.einvoice.rule.brCl16',
 	// VAT category code must be a member of the UNCL5305 EN 16931 subset
 	'BR-CL-17': 'invoices.modal.einvoice.rule.brCl17',
 	// Invoiced item VAT category must be a member of the UNCL5305 EN 16931 subset
 	'BR-CL-18': 'invoices.modal.einvoice.rule.brCl18',
-	// Unit of measure is not shaped like a UN/ECE Rec 20 code
+	// Unit of measure must be a UN/ECE Rec 20 or Rec 21 code, such as C62 or KGM
 	'BR-CL-23': 'invoices.modal.einvoice.rule.brCl23',
+	// Electronic address scheme must be on the EAS code list, such as 0088 or 9930
+	'BR-CL-25': 'invoices.modal.einvoice.rule.brCl25',
 	// VAT identifier must start with the ISO 3166-1 country prefix that issued it
 	'BR-CO-09': 'invoices.modal.einvoice.rule.brCo09',
 	// Sum of invoice line net amounts must equal the total of the lines
