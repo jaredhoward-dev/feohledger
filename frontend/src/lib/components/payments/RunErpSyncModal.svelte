@@ -21,18 +21,28 @@
 			total_amount: number | null;
 			currency: string | null;
 		};
-		onclose: () => void;
+		/** Asked with the id it was opened on, so a late call cannot close the
+		 *  dialog of another row. */
+		onclose: (id: string) => void;
 		/** Fired once a sync landed, so the page re-reads what it may have moved. */
 		onsynced: () => void;
 	};
 
 	let { run, onclose, onsynced }: Props = $props();
 
+	// Closing mid-call would drop the answer, and the row could be sent again
+	// while the first call runs (decisions §998). Escape, the backdrop and the
+	// buttons all come through here.
+	function close() {
+		if (!erpSyncBusy) onclose(run.id);
+	}
+
 	let erpSyncBusy = $state(false);
 	let erpSyncResult = $state<RunErpSyncResult | null>(null);
 	let erpSyncError = $state<string | null>(null);
 
 	async function commitErpSync() {
+		if (erpSyncBusy) return;
 		erpSyncBusy = true;
 		erpSyncError = null;
 		try {
@@ -56,7 +66,7 @@
 <Modal
 	ariaLabel={m('payments.erpSync.dialogLabel')}
 	title={m('payments.erpSync.title')}
-	{onclose}
+	onclose={close}
 >
 	<p class="modal-hint">
 		<strong class="mono">{run.id.slice(0, 8)}</strong>
@@ -102,7 +112,7 @@
 		</dl>
 		<p class="modal-hint">{m('payments.erpSync.countsHint')}</p>
 		<div class="modal-footer">
-			<button type="button" class="btn-cancel" onclick={onclose}>
+			<button type="button" class="btn-cancel" disabled={erpSyncBusy} onclick={close}>
 				{m('payments.close')}
 			</button>
 		</div>
@@ -112,7 +122,7 @@
 			<p class="state error" role="alert" data-testid="erp-sync-error">{erpSyncError}</p>
 		{/if}
 		<div class="modal-footer">
-			<button type="button" class="btn-cancel" onclick={onclose}>
+			<button type="button" class="btn-cancel" disabled={erpSyncBusy} onclick={close}>
 				{m('common.cancel')}
 			</button>
 			<button

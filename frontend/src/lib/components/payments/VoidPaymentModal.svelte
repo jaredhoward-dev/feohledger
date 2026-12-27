@@ -15,7 +15,9 @@
 
 	type Props = {
 		payment: Payment;
-		onclose: () => void;
+		/** Asked with the id it was opened on, so a late call cannot close the
+		 *  dialog of another row. */
+		onclose: (id: string) => void;
 		/** Fired once the void (or a later card close) landed, so the page
 		 *  re-reads what it changed. Never rejects into this dialog. */
 		onchanged: () => void;
@@ -51,7 +53,18 @@
 	let voidReasonError = $state('');
 	let voidReasonInput = $state<HTMLInputElement | null>(null);
 
+	// Closing mid-call would drop the answer (a card the void did not close,
+	// still spendable), and the payment could be sent again while the first call
+	// runs (decisions §998). Escape, the backdrop and the buttons all come
+	// through here.
+	const busy = $derived(voiding || retryingCardCancel);
+	function close() {
+		if (!busy) onclose(payment.id);
+	}
+
 	async function commitVoid() {
+		if (busy) return;
+		const id = payment.id;
 		const reason = voidReason.trim();
 		if (!reason) {
 			// A field error, not a toast: beside the input, read with it through
@@ -64,7 +77,7 @@
 		voiding = true;
 		let voided: Payment;
 		try {
-			voided = await voidPayment(payment.id, reason);
+			voided = await voidPayment(id, reason);
 		} catch (err) {
 			voiding = false;
 			toast(errorMessage(err, m('payments.void.failed')), 'error');
@@ -79,7 +92,7 @@
 		if (disposition === 'not_closed_retryable' || disposition === 'not_closed_final') {
 			voidCardResult = voided;
 		} else {
-			onclose();
+			onclose(id);
 		}
 		voidReason = '';
 		// Re-enabled only once the dialog has left the submit state, so no
@@ -95,7 +108,7 @@
 	 * money is in flight (decisions §96).
 	 */
 	async function commitCardCancelRetry() {
-		if (!voidCardResult) return;
+		if (!voidCardResult || busy) return;
 		retryingCardCancel = true;
 		cardRetryError = '';
 		try {
@@ -123,7 +136,7 @@
 	title={voidCardResult && voidCardDisposition !== 'closed'
 		? m('payments.void.card.title')
 		: m('payments.void.title')}
-	{onclose}
+	onclose={close}
 >
 	<p class="modal-hint">
 		<strong>{payment.invoice_number ?? payment.id.slice(0, 8)}</strong>
@@ -166,7 +179,7 @@
 			</p>
 		{/if}
 		<div class="modal-footer">
-			<button type="button" class="btn-cancel" onclick={onclose} data-testid="void-card-close">
+			<button type="button" class="btn-cancel" disabled={busy} onclick={close} data-testid="void-card-close">
 				{m('payments.close')}
 			</button>
 			{#if canRetryCardCancel}
@@ -224,7 +237,7 @@
 			     input is what reads it — no live region (§ Field validation). -->
 			<p class="field-error" id="void-reason-error" data-testid="void-reason-error">{voidReasonError}</p>
 			<div class="modal-footer">
-				<button type="button" class="btn-cancel" onclick={onclose}>
+				<button type="button" class="btn-cancel" disabled={busy} onclick={close}>
 					{m('common.cancel')}
 				</button>
 				<button
